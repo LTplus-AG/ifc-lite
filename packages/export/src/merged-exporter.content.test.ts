@@ -1,0 +1,134 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A later record that repeats an earlier model's GlobalId is unified onto it
+ * only when it is a container or its content matches (#12648). Before, any
+ * repeat was unified, so merging a file with an edited copy of itself lost the
+ * edit without a word.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { IfcParser } from '@ifc-lite/parser';
+import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
+
+const guid = (label: string): string => (label + '0'.repeat(22)).slice(0, 22);
+const WALL = guid('wall');
+const DOOR = guid('door');
+
+async function model(id: string, lines: string[], schema = 'IFC4'): Promise<MergeModelInput> {
+  const text = [
+    'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');", `FILE_SCHEMA(('${schema}'));`,
+    'ENDSEC;', 'DATA;', ...lines, 'ENDSEC;', 'END-ISO-10303-21;',
+  ].join('\n');
+  const dataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+  return { id, name: id, dataStore };
+}
+
+async function merge(models: MergeModelInput[], options: Partial<MergeExportOptions> = {}): Promise<{ content: string; warnings: string[] }> {
+  const result = new MergedExporter(models).export({ schema: 'IFC4', ...options });
+  return { content: new TextDecoder().decode(result.content), warnings: result.stats.warnings };
+}
+
+const linesOf = (content: string, type: string) => content.split('\n').filter(line => line.includes(`=${type}(`));
+const keptApart = (warnings: string[]) => warnings.filter(warning => warning.includes('(#12648)'));
+
+/** A project in `unit` (`$` metre, `.MILLI.`) with a storey, a wall and a door. */
+const building = (tag: string, unit = '$', { wallName = 'Wall', storeyName = 'Level 1', door = `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);` } = {}) => [
+  `#1=IFCPROJECT('${guid(`p${tag}`)}',$,'P',$,$,$,$,$,#3);`,
+  `#2=IFCSIUNIT(*,.LENGTHUNIT.,${unit},.METRE.);`,
+  '#3=IFCUNITASSIGNMENT((#2));',
+  `#4=IFCBUILDINGSTOREY('${guid('storey')}',$,'${storeyName}',$,$,$,$,$,.ELEMENT.,0.);`,
+  `#5=IFCRELAGGREGATES('${guid(`ra${tag}`)}',$,$,$,#1,(#4));`,
+  `#6=IFCWALL('${WALL}',$,'${wallName}',$,$,$,$,'W-1',.STANDARD.);`,
+  door,
+  `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rc${tag}`)}',$,$,$,(#6,#7),#4);`,
+];
+
+describe('MergedExporter compares content before unifying by GlobalId (#12648)', () => {
+  it('keeps an edited copy of a wall apart, re-stamped, and names its GlobalId', async () => {
+    const { content, warnings } = await merge([await model('a', building('a')), await model('b', building('b', '$', { wallName: 'Wall (edited)' }))]);
+    const walls = linesOf(content, 'IFCWALL');
+    expect(walls).toHaveLength(2);
+    expect(walls.filter(line => line.includes(`'${WALL}'`))).toEqual([expect.stringContaining("'Wall'")]);
+    expect(walls.find(line => !line.includes(`'${WALL}'`))).toContain("'Wall (edited)'");
+    expect(linesOf(content, 'IFCDOOR')).toHaveLength(1); // unedited, so still unified
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+    ]);
+  });
+
+  it('still unifies an unedited copy, however it is spelled', async () => {
+    const respelled = [
+      ...building('b').slice(0, 5),
+      `#6 = ifcwall( '${WALL}' , $ ,'Wall',/* same wall */$,$,#99,$,'W-1',.standard.);`,
+      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.10E0,0.900,.DOOR.,$,$);`,
+      building('b')[7],
+      '#99=IFCLOCALPLACEMENT($,$);',
+    ];
+    const { content, warnings } = await merge([await model('a', building('a')), await model('b', respelled)]);
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
+    expect(linesOf(content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('unifies a storey whose Name differs: containers are shared by GlobalId on purpose', async () => {
+    const { content, warnings } = await merge([await model('a', building('a')), await model('b', building('b', '$', { storeyName: 'L1 (structure)' }))]);
+    expect(linesOf(content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('names the first three GlobalIds, in written order, and counts every record kept apart', async () => {
+    const extra = (tag: string, name: string) => [4, 5, 6].map(n => `#${10 + n}=IFCCOLUMN('${guid(`col${n}`)}',$,'${name}',$,$,$,$,$,$);`).concat(building(tag, '$', { wallName: name }));
+    const { warnings } = await merge([await model('a', extra('a', 'A')), await model('b', extra('b', 'B'))]);
+    expect(keptApart(warnings)).toEqual([
+      `4 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}, ${guid('col4')}, ${guid('col5')}`,
+    ]);
+  });
+
+  it('unifies an IFC2X3 file with its IFC4 copy, whose records are written differently', async () => {
+    const ifc2x3 = [
+      ...building('a').slice(0, 5),
+      `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1');`,
+      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9);`,
+      building('a')[7],
+    ];
+    const ifc4 = [...building('b').slice(0, 5), `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1',.NOTDEFINED.);`, ...building('b').slice(6)];
+    const { content, warnings } = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4)]);
+    expect(linesOf(content, 'IFCWALLSTANDARDCASE')).toHaveLength(1);
+    expect(linesOf(content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  for (const unitReconciliation of ['normalize', 'assume-shared'] as const) {
+    it(`unifies a metre door with its millimetre copy under ${unitReconciliation}`, async () => {
+      const mm = building('b', '.MILLI.', { door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);` });
+      const { content, warnings } = await merge([await model('a', building('a')), await model('b', mm)], { unitReconciliation });
+      expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
+      expect(linesOf(content, 'IFCDOOR')).toHaveLength(1);
+      expect(keptApart(warnings)).toEqual([]);
+    });
+  }
+
+  it('the dropEmptyContainers planner reaches the same verdict as the emit pass', async () => {
+    // B's own site holds only an edited copy of A's wall. The emit pass keeps
+    // that wall apart and writes B's containment of it, so the planner must
+    // not resolve the wall onto A's (whose containment would then make B's
+    // edge redundant) and drop B's site as empty.
+    const siteB = [
+      `#1=IFCPROJECT('${guid('pb')}',$,'P',$,$,$,$,$,$);`,
+      `#2=IFCSITE('${guid('siteb')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#3=IFCRELAGGREGATES('${guid('rab')}',$,$,$,#1,(#2));`,
+      `#4=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb')}',$,$,$,(#4),#2);`,
+    ];
+    const { content } = await merge([await model('a', building('a')), await model('b', siteB)], { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(content).toContain(guid('siteb'));
+    const edited = linesOf(content, 'IFCWALL').find(line => line.includes("'Wall (edited)'"))!;
+    const editedId = edited.slice(1, edited.indexOf('='));
+    expect(linesOf(content, 'IFCRELCONTAINEDINSPATIALSTRUCTURE').filter(line => new RegExp(`[(,]#${editedId}[,)]`).test(line))).toHaveLength(1);
+  });
+});

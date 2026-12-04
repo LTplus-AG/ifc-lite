@@ -952,8 +952,8 @@ parametric-objects PRs that touch ingest get a before and after.
   and returns before the cache lookup and the WASM stream. A real IFCX open records `file.read`, `source.fingerprint`,
   `finalize.identityWait`, `camera.fit`, `finalize.publish`, then some after-load spans.
 - **Readiness rule.** The mark is the latest of `finalize.publish` end (the model and its data store are committed),
-  `camera.fit` end (same effect pass as the non-streaming `appendToBatches` upload, so the meshes are in the scene)
-  and the paint after the store settled, under the viewer's settled gate. A load that publishes and settles but records
+  `camera.fit` end (same effect pass as the non-streaming `appendToBatches` upload; a failed upload still fits, so it
+  witnesses the upload pass, not its success) and the paint after the store settled, under the viewer's settled gate. A load that publishes and settles but records
   no `camera.fit` fails the sample after 5 s with that reason; it never takes the publish time as its mark.
   `viewer-load-probe.mjs` picks this rule when every picked file is `.ifcx`.
 - **Lanes.** Only `browser-cold` and `browser-cold-settled`. `native-cold` runs Rust `perf_probe`, which cannot load

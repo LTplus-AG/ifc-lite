@@ -17,8 +17,10 @@
  * - `camera.fit` (useGeometryStreaming.ts, `tracePhaseOnce(activeLoadTrace(), 'camera.fit')`): recorded
  *   in the same effect pass as the non-streaming upload (`scene.appendToBatches(..., false)`, which
  *   runs earlier in that pass), once per load, on the load published by `publishLoadTrace`. An IFCX
- *   model has no queue, no drain and no async finalize, so this span's end is "the meshes are in
- *   the scene and the camera is fitted".
+ *   model has no queue, no drain and no async finalize, so this span's end is "the upload pass ran
+ *   and the camera is fitted". The fit also runs when that upload failed (no pipeline, a GPU
+ *   allocation error), so it does not prove the upload succeeded; the scene-settled gate is the
+ *   only further check.
  *
  * The mark is the latest of: `finalize.publish` end (metadata), `camera.fit` end (geometry), and the
  * paint after the store settled (`armLoadClock`'s `settlePaint`), under the same viewer settled gate
@@ -51,11 +53,14 @@ export function interactiveProbeIfcx(count) {
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
   const published = loads.map((l) => end(l, 'finalize.publish'));
   const models = [...(s.models?.values?.() ?? [])];
+  // A failed parse or composition marks the model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
+  const failed = models.find((m) => m.loadState === 'error');
+  if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
   const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
-  if (published.some((v) => v === null) || !settled) return null;
+  if (published.some((v) => v === null) || !settled) { st.ifcxReadyAt = null; return null; }
   const now = performance.now();
   const fitted = loads.map((l) => end(l, 'camera.fit'));
-  // First time the load was otherwise ready: the clock of both bounded waits below.
+  // Start of the current published-and-settled interval: the clock of the missing camera.fit wait.
   st.ifcxReadyAt ??= now;
   if (fitted.some((v) => v === null)) {
     if (now - st.ifcxReadyAt < MISSING_UPLOAD_CAP_MS) return null;

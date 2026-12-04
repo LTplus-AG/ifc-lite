@@ -268,17 +268,15 @@ export function interactiveProbe(count) {
  * fully interactive. Timings are relative to the input event on the page clock.
  */
 export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000 } = {}) {
-  // IFCX emits neither milestone the IFC rule waits for: its own readiness rule (viewer-load-probe-ifcx.mjs).
-  // Several IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
-  const ifcx = isIfcxOpen(files);
-  const count = ifcx ? 1 : files.length;
+  // IFCX emits neither milestone the IFC rule waits for, so it has its own rule (viewer-load-probe-ifcx.mjs); several
+  // IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
+  const ifcx = isIfcxOpen(files), count = ifcx ? 1 : files.length;
   const t0 = await page.evaluate(armLoadClock, count);
   await page.locator('#file-input-open').setInputFiles(files);
   const handle = await page.waitForFunction(ifcx ? interactiveProbeIfcx : interactiveProbe, count, { timeout: timeoutMs, polling: 100 });
   const value = await handle.jsonValue();
   await page.evaluate(() => globalThis.__benchSettle?.unsub?.());
-  if (value.error) throw new Error(value.error);
-  // A load whose scene never settles is a failed sample with its reason, never a silent mark.
+  if (value.error) throw new Error(value.error); // a failed sample with its reason, never a silent mark: also a scene that never settles
   if (value.sceneSettleTimedOut) throw new Error(`scene never settled: the viewer still reported an unsettled scene ${value.sceneSettleHeldMs} ms after the load was otherwise ready`);
   return { ...value, t0 };
 }

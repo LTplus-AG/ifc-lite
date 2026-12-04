@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { IFCX_LANES, ifcxPlan } from './load-scoreboard-ifcx.mjs';
 import { interactiveProbeIfcx, isIfcxOpen } from './viewer-load-probe-ifcx.mjs';
+import { openAndWaitInteractive } from './viewer-load-probe.mjs';
 
 const span = (name, start, end) => ({ name, start, end, thread: 'main', id: name, parentId: null });
 // Times are ms after the input event (t0); `spans` is what the IFCX branch records on its load.
@@ -53,6 +54,26 @@ test('a published, settled load without a camera.fit span is held, then fails wi
   const failed = interactiveProbeIfcx(1);
   assert.match(failed.error, /no camera\.fit span/);
   assert.equal(failed.interactiveMs, undefined);
+});
+
+test('a model the IFCX branch marked as failed fails the sample at once with its reason', () => {
+  page({ spans: [], hook: () => true });
+  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ loading: false, models: new Map([['m', { loadState: 'error', loadError: 'IFCX parsing failed: bad json' }]]) }) };
+  assert.match(interactiveProbeIfcx(1).error, /IFCX load failed: IFCX parsing failed: bad json/);
+});
+
+test('several IFCX files open as one composed stack: the clock and the rule wait for one load', async () => {
+  const counts = [];
+  const fake = {
+    evaluate: async (fn, arg) => { if (arg !== undefined) counts.push(['arm', arg]); return 0; },
+    locator: () => ({ setInputFiles: async () => {} }),
+    waitForFunction: async (fn, arg) => { counts.push([fn.name, arg]); return { jsonValue: async () => ({ interactiveMs: 1 }) }; },
+  };
+  await openAndWaitInteractive(fake, ['a.ifcx', 'b.ifcx']);
+  assert.deepEqual(counts, [['arm', 1], ['interactiveProbeIfcx', 1]]);
+  counts.length = 0;
+  await openAndWaitInteractive(fake, ['a.ifc', 'b.ifc']);
+  assert.deepEqual(counts, [['arm', 2], ['interactiveProbe', 2]]);
 });
 
 test('the open picks the IFCX rule only when every file is IFCX', () => {

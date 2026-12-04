@@ -53,6 +53,7 @@ function parseArgs(argv) {
 
 function main(opt) {
   if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
+  if (opt.resume && opt.rounds) throw new Error('--rounds cannot change on --resume: the run reuses its order.json');
   const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
   const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
   const out = resolve(opt.out);
@@ -61,9 +62,13 @@ function main(opt) {
   writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
   const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
   if (opt.resume) args.push('--resume');
-  for (const key of ['fixtures', 'aa-reference']) if (opt[key]) args.push(`--${key}`, opt[key]);
+  if (opt.fixtures) args.push('--fixtures', opt.fixtures);
+  if (opt['aa-reference']) args.push('--aa-reference', resolve(opt['aa-reference'])); // the child's cwd is the repo root
   // Fixture paths in the plan are relative to the repository root.
-  return spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..') }).status ?? 1;
+  const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..') });
+  if (child.error) throw child.error;
+  if (child.signal) throw new Error(`load-scoreboard.mjs was killed by ${child.signal}`);
+  return child.status ?? 1;
 }
 
 if (isMainEntry(import.meta.url)) {

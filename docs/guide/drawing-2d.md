@@ -192,6 +192,8 @@ With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut
 
 With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP arrow (`kind: 'stair-arrow'`) for each `IfcStairFlight` and `IfcStair` with treads below the cut whose body is drawn: none beyond the projection depth, for a flight hidden under a slab, or below the cut with `includeProjection: false`. The arrow runs up the flight's centre line over the treads the plan draws, stopping at the cut. The direction comes from the rise of the flight's own geometry, so a flight that does not rise along one straight run, such as a spiral stair, gets no arrow. An `IfcStair` whose body covers a drawn flight adds no arrow of its own. The flight body is still drawn.
 
+`drawing.annotationTexts` carries authored `IfcAnnotation` text, one entry per line: `at` (the anchor), `value`, `height` (drawing units), `direction` (baseline), and `hAlign`/`vAlign` (which edge of the text box sits on `at`). The generator does not fill it; the viewer does, from the labels it paints. `exportToSVG` writes the entries as the `annotation-text` layer and `exportToDXF` as TEXT on `IFC-ANNOTATION-TEXT`.
+
 ### Generating a Section
 
 ```typescript

@@ -272,6 +272,28 @@ export interface SectionCutResult {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
+ * One authored text label of the model (an `IfcTextLiteral` of an
+ * `IfcAnnotation`), in drawing space. A multi-line literal is one entry per
+ * line, already stacked by the producer.
+ */
+export interface AnnotationText {
+  /** The anchor, in drawing space: the point of the text box that `hAlign` and `vAlign` name. */
+  at: Point2D;
+  /** The text of one line. */
+  value: string;
+  /** Glyph height in drawing units (the same units as the geometry). */
+  height: number;
+  /** Baseline direction in drawing space (need not be a unit vector). */
+  direction: Point2D;
+  /** Which edge of the text sits on `at` along the baseline. */
+  hAlign: 'left' | 'center' | 'right';
+  /** Which line of the text sits on `at` across the baseline. */
+  vAlign: 'baseline' | 'bottom' | 'middle' | 'top';
+  /** Express id of the owning `IfcAnnotation`, when known. */
+  entityId?: number;
+}
+
+/**
  * Complete 2D drawing result
  */
 export interface Drawing2D {
@@ -295,6 +317,8 @@ export interface Drawing2D {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
+  /** Authored `IfcAnnotation` text (SVG layer `annotation-text`, DXF layer `IFC-ANNOTATION-TEXT`). */
+  annotationTexts?: AnnotationText[];
 
   /** Bounding box in 2D drawing space */
   bounds: Bounds2D;

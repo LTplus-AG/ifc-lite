@@ -1,0 +1,71 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import { exportToSVG } from './svg-exporter.js';
+import { exportToDXF } from './dxf-exporter.js';
+import { createAnnotationTextLayer } from './svg-annotation-text.js';
+import { parseDxf } from './dxf/parser.js';
+import { DEFAULT_SECTION_CONFIG, type AnnotationText, type Drawing2D } from './types.js';
+import type { DxfTextEntity } from './dxf/types.js';
+
+const drawing = (annotationTexts?: AnnotationText[]): Drawing2D => ({
+  config: { ...DEFAULT_SECTION_CONFIG, plane: { axis: 'y', position: 0, flipped: false }, scale: 100 },
+  lines: [], cutPolygons: [], projectionPolygons: [], annotationTexts,
+  bounds: { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } },
+  stats: { cutLineCount: 0, projectionLineCount: 0, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 0, totalTriangles: 0, processingTimeMs: 0 },
+});
+
+const label: AnnotationText = {
+  at: { x: 5, y: 5 }, value: 'HELLO PLAN', height: 0.175, direction: { x: 1, y: 0 }, hAlign: 'left', vAlign: 'bottom',
+};
+
+describe('annotation text channel', () => {
+  it('DXF: TEXT on IFC-ANNOTATION-TEXT with height, alignment and the baseline angle, umlauts intact', () => {
+    // Drawing Y runs down the sheet on a plan, so a baseline (1, 1) is 45 deg clockwise on paper, -45 deg in the Y-up DXF.
+    const dxf = exportToDXF(drawing([
+      label,
+      { ...label, at: { x: 1, y: 2 }, value: 'Küche', direction: { x: 1, y: 1 }, hAlign: 'center', vAlign: 'middle' },
+    ]));
+    const texts = parseDxf(dxf).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(texts.map((t) => t.layer)).toEqual(['IFC-ANNOTATION-TEXT', 'IFC-ANNOTATION-TEXT']);
+    expect([texts[0].text, texts[0].height, texts[0].x, texts[0].y]).toEqual(['HELLO PLAN', 0.175, 5, -5]);
+    expect([texts[0].hAlign, texts[0].vAlign, texts[0].rotationDeg]).toEqual(['left', 'bottom', 0]);
+    expect(texts[1].text).toBe('Küche');
+    expect([texts[1].hAlign, texts[1].vAlign]).toEqual(['center', 'middle']);
+    expect(texts[1].rotationDeg).toBeCloseTo(-45, 9);
+  });
+
+  it('DXF and SVG write nothing without texts', () => {
+    expect(exportToDXF(drawing())).not.toContain('IFC-ANNOTATION-TEXT');
+    expect(exportToSVG(drawing())).not.toContain('annotation-text');
+    expect(exportToSVG(drawing([]))).not.toContain('annotation-text');
+  });
+
+  it('SVG: an annotation-text layer sized by the output scale, anchored per alignment', () => {
+    const svg = exportToSVG(drawing([label]));
+    const layer = svg.match(/<g id="annotation-text"[^>]*>([^]*?)<\/g>/);
+    expect(layer).not.toBeNull();
+    expect(layer![1]).toContain('>HELLO PLAN</text>');
+    expect(layer![1]).toContain('text-anchor="start"');
+    expect(layer![1]).toContain('dominant-baseline="text-after-edge"');
+    // The glyph size follows the sheet scale: two anchors a unit apart give the millimetres per unit.
+    const two = exportToSVG(drawing([{ ...label, at: { x: 0, y: 0 } }, { ...label, at: { x: 1, y: 0 } }]));
+    const xs = [...two.matchAll(/<text x="([-\d.]+)"/g)].map((m) => Number(m[1]));
+    const perUnit = xs[1] - xs[0];
+    expect(perUnit).toBeGreaterThan(0);
+    expect(Number(layer![1].match(/font-size="([\d.]+)"/)![1])).toBeCloseTo(0.175 * perUnit, 2);
+  });
+
+  it('layer: rotation follows the mapped baseline, escapes markup, skips blanks', () => {
+    const svg = createAnnotationTextLayer([
+      { ...label, value: 'A<B & "C"', direction: { x: 0, y: 1 } },
+      { ...label, value: '   ' },
+    ], (p) => ({ x: p.x * 2, y: p.y * 2 }));
+    expect(svg).toContain('A&lt;B &amp; &quot;C&quot;');
+    expect(svg).toContain('rotate(90.000 10.000 10.000)');
+    expect(svg).toContain('font-size="0.350"');
+    expect(svg.match(/<text /g)).toHaveLength(1);
+  });
+});

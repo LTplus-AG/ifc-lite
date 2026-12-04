@@ -48,7 +48,7 @@ export type {
   SectionCutResult,
 
   // Complete output
-  Drawing2D,
+  Drawing2D, AnnotationText,
 
   // Edge data
   EdgeData,
@@ -169,8 +169,8 @@ export type { HatchLine, HatchResult, CustomHatchSettings } from './hatch-genera
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
-export { SVGExporter, exportToSVG } from './svg-exporter.js';
-export type { SVGExportOptions } from './svg-exporter.js';
+export { SVGExporter, exportToSVG, type SVGExportOptions } from './svg-exporter.js';
+export { createAnnotationTextLayer } from './svg-annotation-text.js';
 
 // Scaled PDF export (issue #2042): pure scale/extent arithmetic only; the
 // viewer assembles the PDF with jsPDF, which is not a dependency of this package.

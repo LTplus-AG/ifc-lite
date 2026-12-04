@@ -19,6 +19,7 @@ import { centerDxfPlacement } from '@/lib/drawing/center-dxf';
 import { useScanSectionLayer } from '@/hooks/useScanSectionLayer';
 import { publishDrawingExportFrame } from '@/lib/drawing/export-view-frame';
 import { useDrawingExport } from '@/hooks/useDrawingExport';
+import { withAnnotationTexts } from '@/lib/drawing/annotation-texts';
 import type { DrawingViewModel } from './useDrawingViewModel';
 
 export function useDrawingLayers(vm: DrawingViewModel) {
@@ -83,10 +84,13 @@ export function useDrawingLayers(vm: DrawingViewModel) {
 
   useEffect(() => { publishDrawingExportFrame({ drawing: vm.sourceDrawing, isPinned: vm.isPinned, cachedSheetTransformRef: vm.cachedSheetTransformRef }); }, [vm.sourceDrawing, vm.isPinned, vm.cachedSheetTransformRef]);
 
+  // The labels the canvas paints go into the files too: SVG layer `annotation-text`, DXF layer `IFC-ANNOTATION-TEXT`.
+  const exportDrawing = useMemo(() => withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.texts), [vm.exportableDrawing, ifcAnnotationData.texts]);
+
   const { handleExportSVG, handleExportDXF, handleExportPDF, handlePrint, getExportDimensionGraphics } = useDrawingExport({
     // Only the drawing on screen exports: a dialog left open while the cut
     // fails must not write the drawing the error now hides.
-    drawing: vm.exportableDrawing, displayOptions, sectionPlane: drawnPlane, activePresetId: vm.activePresetId,
+    drawing: exportDrawing, displayOptions, sectionPlane: drawnPlane, activePresetId: vm.activePresetId,
     entityColorMap: vm.entityColorMap, overridesEnabled: vm.overridesEnabled, overrideEngine: vm.overrideEngine,
     measure2DResults: vm.measure2DResults, polygonArea2DResults: vm.polygonArea2DResults,
     textAnnotations2D: vm.textAnnotations2D, cloudAnnotations2D: vm.cloudAnnotations2D,

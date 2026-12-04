@@ -205,6 +205,11 @@ export class DXFExporter {
       }
     }
 
+    if (drawing.annotationTexts?.length) { // authored IfcAnnotation text, one TEXT per line
+      const layer = writer.layer('IFC-ANNOTATION-TEXT', '#000000');
+      for (const t of drawing.annotationTexts) if (t.value.trim()) writeText(writer, { position: t.at, text: t.value, height: t.height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
+    }
+
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color);
       for (const polyline of extra.polylines) {

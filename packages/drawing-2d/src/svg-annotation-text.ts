@@ -1,0 +1,41 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { AnnotationText, Point2D } from './types.js';
+import { escapeXml, svgNum } from './xml-escape.js';
+
+const BASELINE = {
+  baseline: 'alphabetic',
+  bottom: 'text-after-edge',
+  middle: 'central',
+  top: 'text-before-edge',
+} as const;
+const ANCHOR = { left: 'start', center: 'middle', right: 'end' } as const;
+
+/**
+ * The authored annotation text layer, empty when there is none.
+ *
+ * `map` takes a drawing-space point to the output frame. The anchor, the
+ * baseline angle and the glyph size all come through it, so one writer serves
+ * the sheet export (drawing units to paper mm), the direct export and a
+ * mirrored view alike. Glyphs are turned, never mirrored.
+ */
+export function createAnnotationTextLayer(texts: readonly AnnotationText[], map: (p: Point2D) => Point2D): string {
+  let body = '';
+  for (const t of texts) {
+    if (!t.value.trim()) continue;
+    const at = map(t.at);
+    const tip = map({ x: t.at.x + t.direction.x, y: t.at.y + t.direction.y });
+    const dirLen = Math.hypot(t.direction.x, t.direction.y);
+    const outLen = Math.hypot(tip.x - at.x, tip.y - at.y);
+    // The size follows the output scale: how far a unit of baseline travels.
+    const size = dirLen > 0 ? t.height * (outLen / dirLen) : 0;
+    if (!(size > 0) || !Number.isFinite(size) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) continue;
+    const angle = outLen > 1e-12 ? (Math.atan2(tip.y - at.y, tip.x - at.x) * 180) / Math.PI : 0;
+    const turn = Math.abs(angle) > 1e-9 ? ` transform="rotate(${svgNum(angle)} ${svgNum(at.x)} ${svgNum(at.y)})"` : '';
+    body += `    <text x="${svgNum(at.x)}" y="${svgNum(at.y)}" font-size="${svgNum(size)}" text-anchor="${ANCHOR[t.hAlign]}" dominant-baseline="${BASELINE[t.vAlign]}"${turn}>${escapeXml(t.value)}</text>\n`;
+  }
+  if (!body) return '';
+  return `  <g id="annotation-text" font-family="Arial, sans-serif" fill="#000000" stroke="none">\n${body}  </g>\n`;
+}

@@ -131,17 +131,20 @@ describe('get() after an ordinary property edit agrees with the reparse where th
       await trueOrUntrusted(m.bim, true);
     },
   );
-  it('a conversion set with a TargetCRS and no CRS set is named by the TargetCRS', async () => {
-    const target = single(303, 'TargetCRS', "IFCLABEL('EPSG:2056')");
-    const m = await open('IFC2X3', `${BASE}\n${zeros}\n${target}\n${pset(330, 'ePSet_MapConversion', [300, 301, 302, 303])}`);
-    m.view().setProperty(6, 'ePSet_MapConversion', 'Eastings', 2600000, PropertyValueType.Real, undefined, false, 'IfcLengthMeasure');
-    expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('EPSG:2056');
-    await trueOrUntrusted(m.bim, true);
-  });
-  it('a blank CRS Name with no TargetCRS beside a placing conversion leaves the CRS unnamed', async () => {
+  it.each([['an offset edit', 'Eastings', 2600000], ['an unrelated edit of a zero conversion', 'Scale', 1]])(
+    'a conversion set with a TargetCRS and no CRS set is named by the TargetCRS, after %s',
+    async (_, prop, value) => {
+      const target = single(303, 'TargetCRS', "IFCLABEL('EPSG:2056')");
+      const m = await open('IFC2X3', `${BASE}\n${zeros}\n${target}\n${pset(330, 'ePSet_MapConversion', [300, 301, 302, 303])}`);
+      m.view().setProperty(6, 'ePSet_MapConversion', prop, value, PropertyValueType.Real, undefined, false, 'IfcReal');
+      expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('EPSG:2056');
+      await trueOrUntrusted(m.bim, true);
+    },
+  );
+  it('a blank CRS Name with no TargetCRS beside a placing conversion reads as the reader\'s empty name', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000).replace("IFCLABEL('EPSG:2056')", "IFCLABEL('  ')")}\n${attach(100, 6)}`);
     editDatum(m);
-    expect((await reparsed(m.bim)).ProjectedCRS?.GeodeticDatum).toBe('CH1903+');
+    expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('');
     await trueOrUntrusted(m.bim, true);
   });
 });

@@ -214,7 +214,8 @@ export class GeoreferencingSession {
       mc && [mc.Eastings, mc.Northings, mc.OrthogonalHeight]);
     if (!declared) return none();
     const fromSet = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    const crs = fromSet || declared.crsName ? { ...fromSet, Name: declared.crsName } : null;
+    // With no name to resolve, the reader still names a CRS set '' (#12731).
+    const crs = fromSet || declared.crsName ? { ...fromSet, Name: declared.crsName ?? '' } : null;
     // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.
     const state = { ...stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes | null), pending };
     // The unit's resolution is the source reading's while the label is the file's own; a label the session

@@ -54,6 +54,11 @@ export function interactiveProbeIfcx(count) {
   const published = loads.map((l) => end(l, 'finalize.publish'));
   // Only this load's models (trace loadId = model id): an earlier open's failed model may still be in the store.
   const mine = loads.map((l) => s.models?.get?.(l.loadId));
+  // armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an earlier open would
+  // keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens each sample in a
+  // fresh context; anything else is a failed sample, not a quietly worse mark.
+  const stale = [...(s.models?.keys?.() ?? [])].filter((id) => !loads.some((l) => l.loadId === id));
+  if (stale.length) return { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
   // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
   const failed = mine.find((m) => m?.loadState === 'error');
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };

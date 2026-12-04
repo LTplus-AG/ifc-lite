@@ -58,23 +58,23 @@ test('a published, settled load without a camera.fit span is held, then fails wi
 });
 
 // #12753: a failed IFCX parse used to hold the sample until the scoreboard timeout.
-test('a model the IFCX branch marked as failed fails the sample at once; an earlier open\'s failed model does not', () => {
+test('a model the IFCX branch marked as failed fails the sample at once, with its own reason', () => {
   page({ spans: [], hook: () => true });
   const store = (id) => ({ getState: () => ({ loading: false, models: new Map([[id, { loadState: 'error', loadError: 'IFCX parsing failed: bad json' }]]) }) });
   globalThis.__ifc_lite_viewer_store__ = store('m');
   assert.match(interactiveProbeIfcx(1).error, /IFCX load failed: IFCX parsing failed: bad json/);
   globalThis.__ifc_lite_viewer_store__ = store('older-open');
-  assert.equal(interactiveProbeIfcx(1), null);
+  assert.match(interactiveProbeIfcx(1).error, /needs a fresh page/, 'an earlier open\'s failure is not reported as this load\'s');
 });
 
-// #12758: the settled check also looked at every model, so an earlier failed open held a good sample until the timeout.
-test('a good IFCX load is ready even when an earlier open left a failed model in the store', () => {
+// #12758: a model left by an earlier open kept the shared settle clock from firing, so the mark fell back to the poll time.
+test('an IFCX sample on a page that still holds an earlier open\'s model fails with its reason', () => {
   page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
   globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ loading: false, models: new Map([
     ['older-open', { loadState: 'error', loadError: 'bad json' }], ['m', { loadState: 'complete' }]]) }) };
   const open = interactiveProbeIfcx(1);
-  assert.ok(open && !open.error, 'ready, not failed or held');
-  assert.equal(open.geometryMs, 345);
+  assert.match(open.error, /needs a fresh page/);
+  assert.equal(open.interactiveMs, undefined);
 });
 
 // #12753: several .ifcx files open as one composed load (useFileCommands.tsx routeOpenedFiles), not one per file.

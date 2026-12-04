@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { HiddenLineClassifier } from './hidden-line.js';
+import { depthRasterSize } from './hidden-line-raster.js';
 import { mergeDrawingLines } from './line-merger.js';
 import type { DrawingLine } from './types.js';
 
@@ -531,4 +532,63 @@ describe('HiddenLineClassifier transition point (bisected, not half a sample)', 
       expect(result.segments[1].start.y).toBeCloseTo(1.2, 1);
     },
   );
+});
+
+describe('HiddenLineClassifier raster pixel size on a long drawing (issue #12711)', () => {
+  /**
+   * A 100 m x 3 m elevation: a near wall (view depth 5) covers x in [0, 50];
+   * a far edge (view depth 7) runs up at x = 50.04, 4 cm clear of the wall's
+   * end, so nothing hides it. A raster of 1024 px on the longest axis makes a
+   * pixel about 98 mm here, and the edge samples the pixel whose centre lies
+   * inside the wall. A pixel bounded in model units resolves the gap.
+   */
+  const bounds = { min: { x: 0, y: 0 }, max: { x: 100, y: 3 } };
+  const wall: MeshData = {
+    expressId: 1,
+    positions: new Float32Array([0, 0, -5, 50, 0, -5, 50, 3, -5, 0, 3, -5]),
+    normals: new Float32Array(12),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    color: [1, 1, 1, 1],
+  };
+  const edge = (x: number): DrawingLine => ({
+    line: { start: { x, y: 0.5 }, end: { x, y: 2.5 } },
+    category: 'projection',
+    visibility: 'visible',
+    entityId: 2,
+    ifcType: 'IfcWindow',
+    modelIndex: 0,
+    depth: 7,
+  });
+
+  it('keeps an edge 4 cm clear of a near wall visible', () => {
+    const classifier = new HiddenLineClassifier();
+    classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    expect(classifier.classifyLines([edge(50.04)])[0].overallVisibility).toBe('visible');
+  });
+
+  it('still hides an edge 4 cm inside the wall', () => {
+    const classifier = new HiddenLineClassifier();
+    classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    expect(classifier.classifyLines([edge(49.96)])[0].overallVisibility).toBe('hidden');
+  });
+});
+
+describe('depthRasterSize (issue #12711)', () => {
+  const sizing = { resolution: 1024, maxPixelSize: 0.03, maxPixels: 2 * 1024 * 1024 };
+
+  it('keeps 1024 px on a drawing whose pixels are already under the size', () => {
+    expect(depthRasterSize(18, 7.3, sizing)).toEqual({ width: 1024, height: 415 });
+    expect(depthRasterSize(7.3, 18, sizing)).toEqual({ width: 415, height: 1024 });
+  });
+
+  it('adds pixels so none is larger than maxPixelSize', () => {
+    expect(depthRasterSize(75, 15.6, sizing)).toEqual({ width: 2500, height: 520 });
+  });
+
+  it('caps the total at maxPixels, never below resolution', () => {
+    const { width, height } = depthRasterSize(300, 100, sizing);
+    expect(width * height).toBeLessThanOrEqual(sizing.maxPixels);
+    expect(width).toBe(Math.floor(Math.sqrt(sizing.maxPixels * 3)));
+    expect(depthRasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
+  });
 });

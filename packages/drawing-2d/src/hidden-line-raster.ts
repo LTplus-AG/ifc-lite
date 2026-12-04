@@ -68,13 +68,50 @@ export function buildDepthRaster(
   meshes: MeshData[],
   plane: SectionPlaneConfig,
   occluderDepth: number,
-  resolution: number,
+  size: DepthRasterSizing,
   depthBias: number,
   bounds?: Bounds2D,
 ): DepthRaster | null {
-  const raster = createDepthRaster(bounds ?? computeOccluderBounds(meshes, plane, occluderDepth), resolution);
+  const raster = createDepthRaster(bounds ?? computeOccluderBounds(meshes, plane, occluderDepth), size);
   if (raster) rasterizeOccluders(raster, meshes, plane, occluderDepth, depthBias);
   return raster;
+}
+
+/**
+ * How many pixels a depth raster gets.
+ *
+ * `resolution` is the minimum number of pixels on the longest axis. When that
+ * leaves a pixel larger than `maxPixelSize` (model units), the longest axis
+ * gets `ceil(longest / maxPixelSize)` pixels instead, so a pixel on a long
+ * building is not 1/1024 of its whole length (issue #12711). `maxPixels`
+ * bounds the total, and so memory and rasterization time, on a very long
+ * drawing, where pixels may then exceed `maxPixelSize`; it never takes the
+ * longest axis below `resolution`.
+ */
+export interface DepthRasterSizing {
+  resolution: number;
+  maxPixelSize: number;
+  maxPixels: number;
+}
+
+/** Width and height of a depth raster over a `boundsWidth` x `boundsHeight` extent. */
+export function depthRasterSize(
+  boundsWidth: number,
+  boundsHeight: number,
+  { resolution, maxPixelSize, maxPixels }: DepthRasterSizing,
+): { width: number; height: number } {
+  const aspect = boundsWidth / boundsHeight;
+  const elongation = aspect > 1 ? aspect : 1 / aspect;
+  let pixels = resolution;
+  if (maxPixelSize > 0) pixels = Math.max(pixels, Math.ceil(Math.max(boundsWidth, boundsHeight) / maxPixelSize));
+  // The short axis gets about pixels / elongation, so the total is about
+  // pixels^2 / elongation.
+  if (maxPixels > 0) pixels = Math.max(resolution, Math.min(pixels, Math.floor(Math.sqrt(maxPixels * elongation))));
+  // Same split as the fixed-resolution raster had, so a compact drawing's
+  // raster is unchanged.
+  return aspect > 1
+    ? { width: pixels, height: Math.max(1, Math.floor(pixels / aspect)) }
+    : { width: Math.max(1, Math.floor(pixels * aspect)), height: pixels };
 }
 
 /**
@@ -82,7 +119,7 @@ export function buildDepthRaster(
  * Occluders are added with {@link rasterizeOccluders}, in any number of
  * batches: each pixel keeps the minimum, so the order of batches never matters.
  */
-export function createDepthRaster(b: Bounds2D, resolution: number): DepthRaster | null {
+export function createDepthRaster(b: Bounds2D, size: DepthRasterSizing): DepthRaster | null {
   const boundsWidth = b.max.x - b.min.x;
   const boundsHeight = b.max.y - b.min.y;
 
@@ -95,16 +132,7 @@ export function createDepthRaster(b: Bounds2D, resolution: number): DepthRaster 
     return null;
   }
 
-  let width: number;
-  let height: number;
-  const aspect = boundsWidth / boundsHeight;
-  if (aspect > 1) {
-    width = resolution;
-    height = Math.max(1, Math.floor(resolution / aspect));
-  } else {
-    height = resolution;
-    width = Math.max(1, Math.floor(resolution * aspect));
-  }
+  const { width, height } = depthRasterSize(boundsWidth, boundsHeight, size);
 
   const buffer = new Float32Array(width * height);
   buffer.fill(Infinity);

@@ -28,6 +28,7 @@
  */
 
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { removeProductRecorded } from '@ifc-lite/create';
 import {
   createBimContext,
   type BimContext,
@@ -703,12 +704,9 @@ const IMPLS: Record<string, ToolImpl> = {
   },
   async entity_delete(m, args) {
     const ref = resolveRef(m, args);
-    // The mutate namespace doesn't expose a delete on its public surface, so
-    // go through the backend's editor, like `entity_create` above and the
-    // stdio MCP `entity_delete`. `ensureEditor` creates the mutation overlay
-    // on first use; reading `getMutationView()` instead answered "Mutation
-    // view unavailable." when a delete was the session's first edit (#5681).
-    const ok = m.backend.ensureEditor().removeEntity(ref.expressId);
+    // The mutate namespace has no delete, so go through the backend's editor like the stdio MCP `entity_delete`.
+    // `ensureEditor` creates the overlay on first use; `getMutationView()` answered "Mutation view unavailable." (#5681).
+    const ok = removeProductRecorded(m.store, m.backend.ensureEditor(), ref.expressId);
     return { text: ok ? `Deleted #${ref.expressId}.` : `#${ref.expressId} was not in the store.`, structured: { expressId: ref.expressId, deleted: ok } };
   },
   async mutation_diff(m) {

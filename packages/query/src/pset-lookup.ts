@@ -59,7 +59,9 @@ export function findPropertyInSets<P extends Named>(
 /**
  * Find a quantity by (setName, quantityName) across every quantity set
  * carrying that name, first match across the sequence wins. Returns
- * `undefined` when no same-named set carries a quantity with that name.
+ * `undefined` when no same-named set carries a quantity with that name
+ * (a `Qto_<X>BaseQuantities` lookup then falls back to a legacy
+ * `BaseQuantities` set).
  */
 export function findQuantityInSets<Q extends Named>(
   sets: readonly QuantitySetLike<Q>[],
@@ -71,8 +73,20 @@ export function findQuantityInSets<Q extends Named>(
     const match = set.quantities.find((q) => q.name === quantityName);
     if (match) return match;
   }
+  // IFC2X3 has no `Qto_*BaseQuantities` sets: the same quantities travel in a
+  // set named `BaseQuantities`. An exact `Qto_` hit above always wins.
+  if (LEGACY_BASE_QTO_NAME.test(setName)) {
+    for (const set of sets) {
+      if (set.name !== LEGACY_BASE_QUANTITIES) continue;
+      const match = set.quantities.find((q) => q.name === quantityName);
+      if (match) return match;
+    }
+  }
   return undefined;
 }
+
+const LEGACY_BASE_QUANTITIES = 'BaseQuantities';
+const LEGACY_BASE_QTO_NAME = /^Qto_[A-Za-z0-9]+BaseQuantities$/;
 
 /**
  * Find EVERY property named `propName`, across EVERY same-named

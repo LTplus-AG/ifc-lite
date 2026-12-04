@@ -31,6 +31,8 @@ pub enum CacheOutcome {
 pub enum BypassReason {
     /// A cancellable pass may return a partial result.
     CancellationArmed,
+    /// Analysis requires scan evidence delivered through the sink.
+    AnalysisPass,
     /// An injected entity index is not verified against the bytes.
     InjectedEntityIndex,
     /// `retain_meshes == false`: nothing worth replaying.

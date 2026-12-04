@@ -166,12 +166,17 @@ const modelConvert: Tool = {
         properties: {
           type: { type: 'string' },
           targetType: { type: ['string', 'null'] },
-          kind: { type: 'string', description: "lossy, proxied or blocked; renamed when the records are written as targetType with nothing lost." },
+          kind: { type: 'string' },
           count: { type: 'integer' },
           droppedAttributes: { type: 'array', items: { type: 'string' }, description: 'Attributes the target schema has no slot for.' },
           recordGroups: { type: 'array', description: 'When records of this type convert to different targets: one row per target.', items: { type: 'object' } },
         },
       },
+    },
+    converted: {
+      type: 'array',
+      description: 'Records written as another type with nothing lost, in the lossReport row shape (kind renamed); not part of the loss.',
+      items: { type: 'object' },
     },
   }),
   async handler(input, ctx) {
@@ -205,7 +210,8 @@ const modelConvert: Tool = {
           bytes,
           sourceSchema: source,
           targetSchema: target,
-          lossReport: [...loss.entries, ...loss.converted].map(lossEntryRow),
+          lossReport: loss.entries.map(lossEntryRow),
+          converted: loss.converted.map(lossEntryRow),
         },
       );
     } finally {

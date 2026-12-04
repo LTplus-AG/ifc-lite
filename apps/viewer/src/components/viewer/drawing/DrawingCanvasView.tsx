@@ -62,9 +62,9 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
         </div>
       )}
 
-      {status === 'ready' && drawing && hasContent && (
+      {status === 'ready' && drawing && shown && hasContent && (
         <Drawing2DCanvas
-          drawing={shown ?? drawing}
+          drawing={shown}
           snapshotSourceDrawing={vm.sourceDrawing ?? drawing}
           transform={viewTransform}
           showHiddenLines={displayOptions.showHiddenLines}

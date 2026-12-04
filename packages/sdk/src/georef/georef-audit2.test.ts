@@ -293,12 +293,13 @@ describe('the convention name is written as the convention spells it', () => {
 
 describe('a set\'s name is its record\'s: renames through the generic API', () => {
   const OTHER = (b: number) => sets(b, 5).replace("'ePSet_MapConversion'", "'Pset_Other'").replace("'ePSet_ProjectedCRS'", "'Pset_Other2'");
-  it('a convention set renamed out: the copy is gone, get() agrees and update has nothing to edit', async () => {
+  it('a convention set renamed out: the copy is gone, get() agrees and update asks for a whole conversion', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 1000000)}\n${attach(100, 6)}`);
     m.bim.mutate.setAttribute({ modelId: 'model', expressId: 103 }, 'Name', 'Pset_Other');
     await trueOrUntrusted(m.bim);
     expect(m.bim.georef.get().untrusted).toBeUndefined();
-    expect(refusal(() => m.bim.georef.update({ MapConversion: { OrthogonalHeight: 1 } })).code).toBe('NOT_GEOREFERENCED');
+    // The ePSet_ProjectedCRS left behind still declares the CRS (#12665): update would create the conversion, so it asks for all of it.
+    expect(refusal(() => m.bim.georef.update({ MapConversion: { OrthogonalHeight: 1 } })).code).toBe('MISSING_INPUT');
   });
   it('an unrelated set renamed into ePSet_MapConversion by name: the copy is there, get() agrees', async () => {
     const m = await open('IFC2X3', `${BASE}\n${OTHER(200)}\n${attach(200, 6)}`);

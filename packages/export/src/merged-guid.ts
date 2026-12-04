@@ -89,7 +89,7 @@ export const recordOrigin = (origin: ModelOrigin, localId: number): RecordOrigin
 const textOf = (bytes: IfcSourceBytes, span: RecordSpan) => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
 function contentKeyOf({ origin, span }: RecordOrigin): string {
-  return stepContentKey(span.type.toUpperCase(), textOf(origin.bytes, span), id => {
+  return stepContentKey(textOf(origin.bytes, span), id => {
     const member = origin.index.get(id);
     return member === undefined ? undefined : textOf(origin.bytes, member);
   });

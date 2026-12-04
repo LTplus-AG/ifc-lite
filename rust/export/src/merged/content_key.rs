@@ -17,14 +17,18 @@
 //!   and compared by value, so `1.`, `1.0` and `1.E0` match, as do `.5` and
 //!   `0.5`;
 //! - one exception to positions only: in a property set definition
-//!   ([`has_keyed_members`]), a reference inside a list (`HasProperties`,
+//!   ([`keyed_kind`]), a reference inside a list (`HasProperties`,
 //!   `Quantities`) is replaced by its member's own key, one level deep, in
 //!   list order. A set's own record does not change when a property value is
 //!   edited; its members do. The member keys of each list are sorted, as
 //!   `HasProperties` and `Quantities` are SETs; a property set definition's
-//!   rare LIST attribute is therefore compared as a set too.
+//!   rare LIST attribute is therefore compared as a set too;
+//! - a type object's own property sets (`HasPropertySets`) are part of its
+//!   content: each is replaced by the set's full key, members included, and
+//!   sorted. An edited type property set so keeps its type apart too, and the
+//!   re-stamped type points at it rather than leaving it orphaned.
 //!
-//! Known limitation: beyond that one level, references are positions only, so
+//! Known limitation: beyond those levels, references are positions only, so
 //! an edit inside any other referenced record (a placement's point, a
 //! representation's items) does not change the referencing record's key.
 //!
@@ -46,33 +50,56 @@ const MISSING_MEMBER: &str = "#?";
 /// Resolves a local id to its record's source bytes, in the same model.
 pub(super) type Members<'m> = &'m dyn Fn(u32) -> Option<&'m [u8]>;
 
-/// Property set definitions (IfcPropertySet, IfcElementQuantity, ...): their
-/// list members are keyed by content. TypeScript: `hasKeyedMembers`. Not
-/// cached, unlike the twin: `IfcType::from_str` is a perfect-hash lookup and
-/// `is_subtype_of` an allocation-free walk of the enum's parents.
-fn has_keyed_members(keyword: &str) -> bool {
-    IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition)
+/// Which references a record keys by content: none, every list member of a
+/// property set definition, or a type object's `HasPropertySets`.
+#[derive(Clone, Copy, PartialEq)]
+enum Keyed {
+    None,
+    Members,
+    TypeSets,
+}
+
+/// `HasPropertySets`, IfcTypeObject's sixth attribute in every schema.
+const HAS_PROPERTY_SETS: usize = 5;
+
+/// TypeScript: `keyedKind`. Not cached, unlike the twin: `IfcType::from_str`
+/// is a perfect-hash lookup and `is_subtype_of` an allocation-free walk of
+/// the enum's parents.
+fn keyed_kind(keyword: &str) -> Keyed {
+    let ty = IfcType::from_str(keyword);
+    if ty.is_subtype_of(IfcType::IfcPropertySetDefinition) {
+        Keyed::Members
+    } else if ty.is_subtype_of(IfcType::IfcTypeObject) {
+        Keyed::TypeSets
+    } else {
+        Keyed::None
+    }
+}
+
+/// Whether a reference at `depth` in attribute `attribute` is keyed by content.
+fn keys(keyed: Keyed, depth: i32, attribute: usize) -> bool {
+    depth >= 2 && (keyed == Keyed::Members || (keyed == Keyed::TypeSets && attribute == HAS_PROPERTY_SETS))
 }
 
 /// The content key of one STEP record (`#n=TYPE(...);`), normalised as the
-/// module doc says. `members` resolves the list members of a property set
-/// definition.
+/// module doc says. `members` resolves the members a property set definition
+/// or a type keys, in the same model.
 pub(super) fn content_key(record: &[u8], members: Members<'_>) -> String {
-    let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).is_some_and(has_keyed_members);
-    normalise(record, keyed.then_some(members))
+    let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
+    normalise(record, members, keyed)
 }
 
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
+fn normalise(record: &[u8], members: Members<'_>, keyed: Keyed) -> String {
     // Lossy, as the TypeScript twin decodes the source as UTF-8.
     let text = String::from_utf8_lossy(record);
     let bytes = text.as_bytes();
     let (mut out, mut depth, mut i) = (String::with_capacity(bytes.len()), 0i32, 0usize);
-    // A property set definition's member list, sorted when it closes.
-    let (mut set, mut set_start): (Option<Vec<String>>, usize) = (None, 0);
+    // A keyed member list, sorted when it closes.
+    let (mut set, mut set_start, mut attribute): (Option<Vec<String>>, usize, usize) = (None, 0, 0);
     while i < bytes.len() {
         let byte = bytes[i];
         let past = skip_step_trivia(bytes, i).unwrap_or(bytes.len()); // an unclosed comment runs to the end
@@ -93,14 +120,14 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
         } else if byte == b'#' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
             let start = i + 1;
             i = start + bytes[start..].iter().take_while(|b| b.is_ascii_digit()).count();
-            match members.filter(|_| depth >= 2) {
-                None => out.push_str(PLACEHOLDER),
-                Some(members) => match text[start..i].parse::<u32>().ok().and_then(members) {
-                    Some(member) => {
-                        let _ = write!(out, "#{{{}}}", normalise(member, None));
-                    }
-                    None => out.push_str(MISSING_MEMBER),
-                },
+            if !keys(keyed, depth, attribute) {
+                out.push_str(PLACEHOLDER);
+            } else if let Some(member) = text[start..i].parse::<u32>().ok().and_then(members) {
+                // A set's member is keyed positions only; a type's set is keyed whole, members included.
+                let key = if keyed == Keyed::Members { normalise(member, members, Keyed::None) } else { content_key(member, members) };
+                let _ = write!(out, "#{{{key}}}");
+            } else {
+                out.push_str(MISSING_MEMBER);
             }
         } else if let Some((number, len)) = (i == 0 || !is_word(bytes[i - 1])).then(|| read_step_number(&bytes[i..])).flatten() {
             let value = match number {
@@ -127,12 +154,13 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
             match byte {
                 b'(' => {
                     depth += 1;
-                    if depth == 2 && members.is_some() {
+                    if depth == 2 && keys(keyed, depth, attribute) {
                         set = Some(Vec::new());
                         set_start = out.len() + 1;
                     }
                 }
                 b')' => depth -= 1,
+                b',' if depth == 1 => attribute += 1,
                 _ => {}
             }
             let ch = text[i..].chars().next().unwrap_or('\u{fffd}');

@@ -169,6 +169,28 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('re-stamps a wall type together with its edited property set, so the set is not orphaned', async () => {
+    const typed = (tag: string, value: string) => [
+      ...building(tag),
+      `#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('${value}'),$);`,
+      `#30=IFCPROPERTYSET('${guid('tpset')}',$,'Pset_Type',$,(#20));`,
+      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdt')}',$,$,$,(#6),#40);`,
+    ];
+    const { content, warnings } = await merge([await model('a', typed('a', 'a')), await model('b', typed('b', 'changed'))]);
+    const types = linesOf(content, 'IFCWALLTYPE');
+    expect(types).toHaveLength(2);
+    const edited = types.find(line => !line.includes(`'${guid('walltype')}'`))!;
+    const setId = /,\(#(\d+)\),/.exec(edited)![1];
+    const set = content.split('\n').find(line => line.startsWith(`#${setId}=`))!;
+    expect(set).not.toContain(`'${guid('tpset')}'`);
+    const memberId = /\(#(\d+)\)\);$/.exec(set)![1];
+    expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
+    expect(keptApart(warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('tpset')}, ${guid('walltype')}`,
+    ]);
+  });
+
   it('the dropEmptyContainers planner reaches the same verdict as the emit pass', async () => {
     // B's own site holds only an edited copy of A's wall. The emit pass keeps
     // that wall apart and writes B's containment of it, so the planner must

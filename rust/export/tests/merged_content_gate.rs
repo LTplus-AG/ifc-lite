@@ -218,6 +218,31 @@ fn a_later_models_second_copy_of_a_globalid_counts_as_in_typescript() {
 }
 
 #[test]
+fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orphaned() {
+    let typed = |tag: &str, value: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.push(format!("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('{value}'),$);"));
+        lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_Type',$,(#20));", guid("tpset")));
+        lines.push(format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")));
+        lines.push(format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdt")));
+        lines
+    };
+    let (out, warnings) = merge(&pair(typed("a", "a"), typed("b", "changed")), &ifc4());
+    let types = lines_of(&out, "IFCWALLTYPE");
+    assert_eq!(types.len(), 2, "{out}");
+    let edited = types.iter().find(|l| !l.contains(&format!("'{}'", guid("walltype")))).unwrap();
+    let set_id = edited.split(",(#").nth(1).unwrap().split(')').next().unwrap();
+    let set = out.lines().find(|l| l.starts_with(&format!("#{set_id}="))).unwrap();
+    assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
+    let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
+    assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
+    assert_eq!(warnings, vec![format!(
+        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
+        guid("tpset"), guid("walltype"),
+    )]);
+}
+
+#[test]
 fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
     // B's own site holds only an edited copy of A's wall. The emit loop keeps
     // that wall apart and writes B's containment of it, so the planner must

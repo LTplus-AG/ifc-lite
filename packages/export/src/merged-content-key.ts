@@ -19,14 +19,18 @@
  * - numbers are read by the shared STEP literal reader (`numberEnd`) and
  *   compared by value, so `1.`, `1.0` and `1.E0` match, as do `.5` and `0.5`;
  * - one exception to positions only: in a property set definition
- *   ({@link hasKeyedMembers}), a reference inside a list (`HasProperties`,
+ *   ({@link keyedKind}), a reference inside a list (`HasProperties`,
  *   `Quantities`) is replaced by its member's own key, one level deep, in
  *   list order. A set's own record does not change when a property value is
  *   edited; its members do. The member keys of each list are sorted, as
  *   `HasProperties` and `Quantities` are SETs; a property set definition's
- *   rare LIST attribute is therefore compared as a set too.
+ *   rare LIST attribute is therefore compared as a set too;
+ * - a type object's own property sets (`HasPropertySets`) are part of its
+ *   content: each is replaced by the set's full key, members included, and
+ *   sorted. An edited type property set so keeps its type apart too, and the
+ *   re-stamped type points at it rather than leaving it orphaned.
  *
- * Known limitation: beyond that one level, references are positions only, so
+ * Known limitation: beyond those levels, references are positions only, so
  * an edit inside any other referenced record (a placement's point, a
  * representation's items) does not change the referencing record's key.
  *
@@ -37,6 +41,7 @@
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
+import { stepRecordHead } from './step-record-frame.js';
 
 /** What a reference and an unset value both become. */
 const PLACEHOLDER = '#';
@@ -46,12 +51,23 @@ const MISSING_MEMBER = '#?';
 const isDigit = (code: number) => code >= 0x30 && code <= 0x39;
 const isWordCode = (code: number) => isDigit(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
 
-const keyedMembers = new Map<string, boolean>();
+/**
+ * Which references a record keys by content: none, every list member of a
+ * property set definition, or a type object's `HasPropertySets`.
+ */
+type Keyed = 'none' | 'members' | 'typeSets';
+const keyedKinds = new Map<string, Keyed>();
+/** `HasPropertySets`, IfcTypeObject's sixth attribute in every schema. */
+const HAS_PROPERTY_SETS = 5;
 
-/** Property set definitions (IfcPropertySet, IfcElementQuantity, ...): their list members are keyed by content. Rust: `has_keyed_members`. */
-function hasKeyedMembers(typeUpper: string): boolean {
-  let known = keyedMembers.get(typeUpper);
-  if (known === undefined) keyedMembers.set(typeUpper, known = getInheritanceChainAcrossSchemas(typeUpper).includes('IfcPropertySetDefinition'));
+/** Rust: `keyed_kind`. */
+function keyedKind(typeUpper: string): Keyed {
+  let known = keyedKinds.get(typeUpper);
+  if (known === undefined) {
+    const chain = getInheritanceChainAcrossSchemas(typeUpper);
+    known = chain.includes('IfcPropertySetDefinition') ? 'members' : chain.includes('IfcTypeObject') ? 'typeSets' : 'none';
+    keyedKinds.set(typeUpper, known);
+  }
   return known;
 }
 
@@ -69,19 +85,22 @@ function numberAt(record: string, i: number): number {
 }
 
 /**
- * The content key of one STEP record (`#n=TYPE(...);`) of type `typeUpper`,
- * normalised as the module header says. `member` returns the source text of a
- * record of the same model, for the list members of a property set definition.
+ * The content key of one STEP record (`#n=TYPE(...);`), normalised as the
+ * module header says. `member` returns the source text of a record of the
+ * same model, for the members a property set definition or a type keys.
  */
-export function stepContentKey(typeUpper: string, record: string, member: (id: number) => string | undefined): string {
-  return normalise(record, hasKeyedMembers(typeUpper) ? member : undefined);
+export function stepContentKey(record: string, member: (id: number) => string | undefined): string {
+  const head = stepRecordHead(record);
+  return normalise(record, member, head === null ? 'none' : keyedKind(record.slice(head.typeStart, head.typeEnd).toUpperCase()));
 }
 
-function normalise(record: string, member: ((id: number) => string | undefined) | undefined): string {
+function normalise(record: string, member: (id: number) => string | undefined, keyed: Keyed): string {
   let out = '';
   let depth = 0;
-  let set: string[] | undefined; // a property set definition's member list, sorted when it closes
+  let set: string[] | undefined; // a keyed member list, sorted when it closes
   let setStart = 0;
+  let attribute = 0;
+  const keyedHere = () => keyed === 'members' ? depth >= 2 : keyed === 'typeSets' && depth >= 2 && attribute === HAS_PROPERTY_SETS;
   for (let i = 0; i < record.length;) {
     const code = record.charCodeAt(i);
     const past = skipStepTrivia(record, i);
@@ -97,11 +116,12 @@ function normalise(record: string, member: ((id: number) => string | undefined) 
     } else if (code === 0x23 && isDigit(record.charCodeAt(i + 1))) { // `#n`
       const start = ++i;
       while (isDigit(record.charCodeAt(i))) i++;
-      if (member === undefined || depth < 2) {
+      if (!keyedHere()) {
         out += PLACEHOLDER;
       } else {
         const text = member(Number(record.slice(start, i)));
-        out += text === undefined ? MISSING_MEMBER : `#{${normalise(text, undefined)}}`;
+        // A set's member is keyed positions only; a type's set is keyed whole, members included.
+        out += text === undefined ? MISSING_MEMBER : `#{${keyed === 'members' ? normalise(text, member, 'none') : stepContentKey(text, member)}}`;
       }
     } else {
       const end = numberAt(record, i);
@@ -119,10 +139,11 @@ function normalise(record: string, member: ((id: number) => string | undefined) 
         }
         i++;
       } else {
-        if (code === 0x28 && ++depth === 2 && member !== undefined) {
+        if (code === 0x28 && ++depth === 2 && keyedHere()) {
           set = [];
           setStart = out.length + 1;
         } else if (code === 0x29) depth--;
+        else if (code === 0x2c && depth === 1) attribute++;
         out += code >= 0x61 && code <= 0x7a ? String.fromCharCode(code - 0x20) : record[i];
         i++;
       }

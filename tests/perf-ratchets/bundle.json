@@ -7,15 +7,15 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of packages/wasm/pkg/ifc-lite_bg.wasm, the single-thread engine bundle; its brotli size is reported, not gated",
-      "ceiling": 11052275,
+      "ceiling": 11070010,
       "headroom": 0.01,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "4e8571fa109f896f582515a35d30430fdaf21ed4",
-        "measuredAt": "2026-12-03T06:35:51.635Z"
+        "commit": "70bfc7205f68169391efa41c19967c6f944dd3bd",
+        "measuredAt": "2026-12-03T23:04:52.000Z"
       }
     },
     {

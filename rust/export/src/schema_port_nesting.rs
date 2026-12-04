@@ -20,6 +20,10 @@ use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// One element's lead connection id, its argument strings, its ports in
+/// order and the ids of the connections it absorbs.
+type ConnectionGroup = (u32, Vec<String>, Vec<u32>, Vec<u32>);
+
 #[derive(Default)]
 pub(crate) struct PortNesting {
     /// Lead connection id -> the nesting body it is written as.
@@ -79,7 +83,7 @@ impl PortNesting {
         };
         let mut taken: HashSet<u32> = HashSet::new();
         // Element id -> lead connection (id, args), ports in order, connection ids; ordered by element for a stable write.
-        let mut groups: BTreeMap<u32, (u32, Vec<String>, Vec<u32>, Vec<u32>)> = BTreeMap::new();
+        let mut groups: BTreeMap<u32, ConnectionGroup> = BTreeMap::new();
         for (id, args, port, element) in connections {
             if taken.contains(&port)
                 || !is(element, "IfcElement")

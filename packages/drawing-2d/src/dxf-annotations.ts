@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { AnnotationFill, Point2D } from './types.js';
+import type { AnnotationFill, AnnotationText, Point2D } from './types.js';
+import type { DXFText } from './dxf-exporter.js';
 import type { DxfWriter } from './dxf/writer.js';
 
 /**
@@ -19,5 +20,19 @@ export function writeAnnotationFills(writer: DxfWriter, fills: readonly Annotati
     for (const ring of [fill.polygon.outer, ...fill.polygon.holes]) {
       if (ring.length >= 3) writer.addPolyline(ring.map(map), layer, true, color);
     }
+  }
+}
+
+/** Authored `IfcAnnotation` text, one TEXT per line, on `IFC-ANNOTATION-TEXT`. */
+export function writeAnnotationTexts(
+  writer: DxfWriter,
+  texts: readonly AnnotationText[] | undefined,
+  map: (p: Point2D) => Point2D,
+  writeText: (w: DxfWriter, text: DXFText, layer: ReturnType<DxfWriter['layer']>, map: (p: Point2D) => Point2D) => void,
+): void {
+  if (!texts?.length) return;
+  const layer = writer.layer('IFC-ANNOTATION-TEXT', '#000000');
+  for (const t of texts) {
+    if (t.value.trim()) writeText(writer, { position: t.at, text: t.value, height: t.height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
   }
 }

@@ -35,7 +35,7 @@ import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
-import { writeAnnotationFills } from './dxf-annotation-fill.js';
+import { writeAnnotationFills, writeAnnotationTexts } from './dxf-annotations.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -207,10 +207,7 @@ export class DXFExporter {
       }
     }
 
-    if (drawing.annotationTexts?.length) { // authored IfcAnnotation text, one TEXT per line
-      const layer = writer.layer('IFC-ANNOTATION-TEXT', '#000000');
-      for (const t of drawing.annotationTexts) if (t.value.trim()) writeText(writer, { position: t.at, text: t.value, height: t.height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
-    }
+    writeAnnotationTexts(writer, drawing.annotationTexts, map, writeText);
 
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color);

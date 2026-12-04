@@ -85,6 +85,13 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4)))'))).rejects.toThrow();
   });
 
+  it('reports a SelfIntersect flag and a TagList it drops, as the Rust twin does', async () => {
+    const data = curve("IFCCARTESIANPOINTLIST2D(((0.,0.),(2.,0.)),('a','b'))", '$').replace('IFCINDEXEDPOLYCURVE(#10,$,$)', 'IFCINDEXEDPOLYCURVE(#10,$,.F.)');
+    const { step, warnings } = await convert(data, 'IFC4X3');
+    expect(through(step, 11)).toEqual(['0.,0.', '2.,0.']);
+    expect(warnings.join('\n')).toContain('1 SelfIntersect flag(s) and 1 point-list TagList(s) were dropped');
+  });
+
   it('the loss preview agrees: a line-only curve does not block, an arc does, and a SelfIntersect flag is reported lost', async () => {
     const preview = async (data: string) => analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');
     const lineOnly = await preview(curve(SQUARE, '(IFCLINEINDEX((1,2,3)))'));
@@ -94,9 +101,12 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     expect(flagged.hasBlocking).toBe(false);
     expect(flagged.entries.find((e) => e.sourceType === 'IFCINDEXEDPOLYCURVE')).toMatchObject({ kind: 'lossy', targetType: 'IFCPOLYLINE', droppedAttributes: ['SelfIntersect'], expressIds: [11] });
     expect((await preview(curve(SQUARE, '(IFCARCINDEX((1,2,3)))'))).hasBlocking).toBe(true);
+    // A merge runs no source pre-pass, so its preview keeps the curve blocked.
+    const merge = analyzeConversionLoss(await parse(model('IFC4', curve(SQUARE, '$'))), 'IFC4', 'IFC2X3', { sourcePrePasses: false });
+    expect(merge.hasBlocking).toBe(true);
   });
 
-  it('does nothing for an IFC2X3 source or an IFC4 to IFC4X3 conversion', async () => {
+  it('does nothing for an IFC4 to IFC4X3 conversion', async () => {
     const result = new StepExporter(await parse(model('IFC4', curve(SQUARE, '$')))).export({ schema: 'IFC4X3' });
     expect(new TextDecoder().decode(result.content)).toContain('IFCINDEXEDPOLYCURVE(#10,$,$)');
   });

@@ -161,3 +161,16 @@ fn an_ifc4_to_ifc4x3_conversion_leaves_the_curve_alone() {
             .unwrap();
     assert!(out.contains("IFCINDEXEDPOLYCURVE(#10,$,$)"));
 }
+
+#[test]
+fn a_dropped_self_intersect_flag_and_tag_list_are_reported() {
+    let data = curve("IFCCARTESIANPOINTLIST2D(((0.,0.),(2.,0.)),('a','b'))", "$")
+        .replace("IFCINDEXEDPOLYCURVE(#10,$,$)", "IFCINDEXEDPOLYCURVE(#10,$,.F.)");
+    let (out, _, warnings) =
+        export_step_with_diagnostics(model("IFC4X3", &data).as_bytes(), &to("IFC2X3")).unwrap();
+    assert_eq!(through(&out, 11), ["0.,0.", "2.,0."]);
+    assert!(
+        warnings.join("\n").contains("1 SelfIntersect flag(s) and 1 point-list TagList(s) were dropped"),
+        "{warnings:?}"
+    );
+}

@@ -83,16 +83,28 @@ interface Curve {
   list: number;
   /** The 1-based point indices the polyline runs through, in order. */
   through: readonly number[];
+  /** Whether it set `SelfIntersect`, which IfcPolyline has no slot for. */
+  flagged: boolean;
 }
+
+/** Whether slot `slot` of a record holds a value, `$` and a missing slot being none. */
+const populated = (source: SourceRecords, id: number, slot: number): boolean => {
+  const value = source.slots(id)?.[slot];
+  return value !== undefined && !slotUnset(value);
+};
 
 export class IndexedCurveConversion {
   private readonly curves = new Map<number, Curve>();
   private readonly refused = new Map<number, string>();
   private readonly omitted = new Set<number>();
+  /** Omitted point lists that carried a `TagList`, which IfcCartesianPoint has no slot for. */
+  private readonly tagged = new Set<number>();
   private readonly lists = new Map<number, readonly string[]>();
   private readonly pointIds = new Map<number, Map<number, number>>();
   private readonly pending: string[] = [];
   private written = 0;
+  private droppedFlags = 0;
+  private droppedTags = 0;
   /** The exporter's express-id allocator, for the records written. */
   ids: () => number = () => { throw new Error('indexed curve conversion has no id allocator'); };
 
@@ -116,17 +128,24 @@ export class IndexedCurveConversion {
       if ('refusal' in segments) { this.refused.set(id, segments.refusal); this.refused.set(list, segments.refusal); continue; } // the list is refused too, with the arc's reason, not the generic one
       const through = segments.through ?? points.map((_, i) => i + 1);
       if (through.length < 2 || through.some((i) => i < 1 || i > points.length)) continue;
-      this.curves.set(id, { list, through });
+      this.curves.set(id, { list, through, flagged: !slotUnset(slots[2]) });
       naming.set(list, (naming.get(list) ?? 0) + 1);
     }
     if (naming.size === 0) return;
     const uses = source.referrers(new Set(naming.keys()));
-    for (const [list, n] of naming) if (uses.get(list) === n) this.omitted.add(list);
+    for (const [list, n] of naming) {
+      if (uses.get(list) !== n) continue;
+      this.omitted.add(list);
+      if (populated(source, list, 1)) this.tagged.add(list);
+    }
   }
 
   /** The converted line for a curve at its own id, null for an omitted point list, undefined for any other record. */
   apply(id: number): string | null | undefined {
-    if (this.omitted.has(id)) return null;
+    if (this.omitted.has(id)) {
+      if (this.tagged.has(id)) this.droppedTags++;
+      return null;
+    }
     const refusal = this.refused.get(id);
     if (refusal !== undefined) throw new Error(refusal);
     const curve = this.curves.get(id);
@@ -147,6 +166,7 @@ export class IndexedCurveConversion {
       return `#${pid}`;
     });
     this.written++;
+    if (curve.flagged) this.droppedFlags++;
     return `#${id}=IFCPOLYLINE((${refs.join(',')}));`;
   }
 
@@ -154,7 +174,7 @@ export class IndexedCurveConversion {
   added(): string[] { return this.pending.splice(0); }
 
   warnings(): string[] {
-    return this.written === 0 ? [] : [`${this.written} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).`];
+    return indexedCurveWarnings(this.written, this.droppedFlags, this.droppedTags);
   }
 
   /**
@@ -170,15 +190,22 @@ export class IndexedCurveConversion {
       const expressIds: number[] = [];
       for (const id of ids) {
         handled.add(id);
-        const value = source.slots(id)?.[slot];
-        if (value !== undefined && !slotUnset(value)) expressIds.push(id);
+        if (populated(source, id, slot)) expressIds.push(id);
       }
       if (expressIds.length) entries.push({ sourceType, targetType, kind: 'lossy', droppedAttributes: [attribute], count: expressIds.length, expressIds });
     };
     lost(CURVE, 'IFCPOLYLINE', this.curves.keys(), 2, 'SelfIntersect');
-    for (const type of Object.keys(POINT_LISTS)) lost(type, type, [...this.omitted].filter((id) => source.type(id) === type), 1, 'TagList');
+    for (const type of Object.keys(POINT_LISTS)) lost(type, 'IFCCARTESIANPOINT', [...this.omitted].filter((id) => source.type(id) === type), 1, 'TagList');
     return { entries, handled };
   }
+}
+
+/** The export's report of the conversion; the Rust twin writes the same lines. */
+export function indexedCurveWarnings(written: number, flags: number, tags: number): string[] {
+  if (written === 0) return [];
+  const out = [`${written} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).`];
+  if (flags + tags > 0) out.push(`${flags} SelfIntersect flag(s) and ${tags} point-list TagList(s) were dropped: IfcPolyline and IfcCartesianPoint have no slot for them (#12611).`);
+  return out;
 }
 
 /** `line` through the conversion: the final record text, null for an omitted record, undefined for any other. */

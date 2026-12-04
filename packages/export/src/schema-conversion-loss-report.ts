@@ -257,6 +257,17 @@ function entryAfterRestoration(
   };
 }
 
+/** How the export that follows the preview will run. */
+export interface ConversionLossOptions {
+  /**
+   * False when that export does not run the source pre-passes of an unedited
+   * full `StepExporter` export (a `MergedExporter` merge): the records only
+   * they convert are then previewed as the export will refuse them. Read by
+   * the indexed-curve conversion (#12611).
+   */
+  sourcePrePasses?: boolean;
+}
+
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
  * Source bytes distinguish populated slots, narrowed sets and values preserved by structural
@@ -266,6 +277,7 @@ export function analyzeConversionLoss(
   store: Pick<IfcDataStore, 'entityIndex'> & Partial<Pick<IfcDataStore, 'source' | 'deferredEntityIndex'>>,
   fromSchema: IfcSchemaVersion,
   toSchema: IfcSchemaVersion,
+  options: ConversionLossOptions = {},
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
@@ -276,7 +288,7 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
-    const curves = inventory && previewIndexedCurves(inventory, fromSchema, toSchema); // #12611: as the export reads them
+    const curves = inventory && options.sourcePrePasses !== false && previewIndexedCurves(inventory, fromSchema, toSchema); // #12611: as the export reads them
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).

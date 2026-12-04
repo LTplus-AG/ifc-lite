@@ -55,6 +55,15 @@ pub(crate) struct IndexedCurves {
     /// A curve with an arc segment, and its point list, by the curve's id.
     refused: HashMap<u32, u32>,
     added: Vec<String>,
+    /// Converted curves that set `SelfIntersect`, and omitted point lists that
+    /// carried a `TagList`: values IfcPolyline and IfcCartesianPoint have no slot for.
+    dropped_flags: usize,
+    dropped_tags: usize,
+}
+
+/// Whether a slot token holds a value, a missing slot being none.
+fn populated(slot: Option<&String>) -> bool {
+    slot.is_some_and(|t| !slot_unset(t))
 }
 
 enum Segments {
@@ -210,6 +219,7 @@ impl IndexedCurves {
             }
             out.written
                 .insert(id, format!("#{id}=IFCPOLYLINE(({}));", refs.join(",")));
+            out.dropped_flags += usize::from(populated(slots.get(2)));
             *naming.entry(list).or_insert(0) += 1;
         }
         if naming.is_empty() {
@@ -236,6 +246,7 @@ impl IndexedCurves {
         for (list, n) in naming {
             if uses.get(&list) == Some(&n) {
                 out.omitted.insert(list);
+                out.dropped_tags += usize::from(read(list).is_some_and(|s| populated(s.get(1))));
             }
         }
         out
@@ -261,7 +272,11 @@ impl IndexedCurves {
         if self.written.is_empty() {
             return Vec::new();
         }
-        vec![format!("{} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).", self.written.len())]
+        let mut out = vec![format!("{} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).", self.written.len())];
+        if self.dropped_flags + self.dropped_tags > 0 {
+            out.push(format!("{} SelfIntersect flag(s) and {} point-list TagList(s) were dropped: IfcPolyline and IfcCartesianPoint have no slot for them (#12611).", self.dropped_flags, self.dropped_tags));
+        }
+        out
     }
 }
 

@@ -336,16 +336,14 @@ export default defineConfig(({ mode }) => {
         // dynamic imports of '@ifc-lite/ifcx' (eager code uses the lightweight
         // ifcx modules: types, composition, provenance, appearance-wire,
         // detect-format). The QuickJS runtime group does the same for the
-        // 'sandbox' chunk (#9200). All other chunks keep the previous recursive
-        // behaviour.
+        // 'sandbox' chunk (#9200); other chunks stay recursive. A new lazy-only ifcx
+        // module must join the ifcx-parser regex (the perf ratchet catches a miss).
         codeSplitting: {
           groups: [
             {
               name: 'ifcx-parser',
               priority: 100,
               includeDependenciesRecursively: false,
-              // A new lazy-only ifcx module must be listed here, or the default group
-              // pulls it and its imports into eager code (the perf ratchet catches it).
               test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
             tslibChunkGroup,

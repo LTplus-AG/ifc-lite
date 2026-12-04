@@ -12,7 +12,7 @@
  * sessions (`photoreal-settings-store.ts`).
  */
 
-import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Crosshair, RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import '@/i18n/catalogues/render-panel.register';
@@ -27,7 +27,7 @@ import {
   photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
 import {
-  getPhotorealHdriName, getPhotorealSettings, loadPhotorealHdri,
+  getPhotorealHdriName, getPhotorealSettings,
   resetPhotorealSettings, subscribePhotorealSettings, updatePhotorealSettings,
 } from '@/lib/photoreal/photoreal-settings-store';
 import {
@@ -69,10 +69,6 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
   const hostHasHeader = useContext(PanelHostHeaderContext);
 
-  useEffect(() => {
-    if (settings.environment === 'hdri') void loadPhotorealHdri();
-  }, [settings]);
-
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 border-b p-3">
@@ -98,7 +94,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
         )}
       </div>
 
-      <p role="status" aria-live="polite" className="border-b px-3 py-1.5 text-2xs text-muted-foreground">
+      <output className="block border-b px-3 py-1.5 text-2xs text-muted-foreground">
         {active ? t(photorealStatusKey(stats), {
           samples: stats?.samples ?? 0,
           total: samples,
@@ -109,7 +105,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
         {active && stats?.hdriFailed && (
           <span className="block text-destructive">{t('renderPanel.light.hdriFailed')}</span>
         )}
-      </p>
+      </output>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2 flex flex-col gap-3 text-xs">
         <Section title={t('renderPanel.quality.title')}>
@@ -271,33 +267,52 @@ function FocusPicker({ available, focus, distance }: {
   const [status, setStatus] = useState<PhotorealFocusPickStatus>('idle');
   const release = useRef<(() => void) | undefined>(undefined);
   const armed = status !== 'idle';
-  useEffect(() => () => release.current?.(), [available, focus, distance]);
+  const bindButton = useCallback((button: HTMLButtonElement | null) => {
+    if (button === null) release.current?.();
+  }, []);
 
   const hint = blocker ? FOCUS_PICK_HINTS[blocker] : status === 'miss'
     ? 'renderPanel.camera.focusPickMiss' : armed ? 'renderPanel.camera.focusPickHint' : undefined;
 
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button type="button" variant="toggle" size="sm" aria-pressed={armed}
+      <Button ref={bindButton} type="button" variant="toggle" size="sm" aria-pressed={armed}
         disabled={!available || blocker !== null} aria-describedby={hint ? hintId : undefined}
         onClick={() => {
-          if (armed) release.current?.();
-          else release.current = armPhotorealFocusPick(
+          if (armed) {
+            release.current?.();
+            return;
+          }
+          const focusMatches = () => {
+            const current = getPhotorealSettings();
+            return current.depthOfField && current.focus === focus && current.focusDistance === distance;
+          };
+          let stopWatching: (() => void) | undefined;
+          const stop = armPhotorealFocusPick(
             (focusDistance) => {
-              const current = getPhotorealSettings();
-              if (current.depthOfField && current.focus === focus && current.focusDistance === distance) {
-                updatePhotorealSettings({ focus: 'manual', focusDistance });
-              }
+              if (focusMatches()) updatePhotorealSettings({ focus: 'manual', focusDistance });
             },
-            setStatus,
+            (next) => {
+              if (next === 'idle') stopWatching?.();
+              setStatus(next);
+            },
           );
+          if (!stop) return;
+          release.current = stop;
+          const unsubscribeSettings = subscribePhotorealSettings(() => { if (!focusMatches()) stop(); });
+          const unsubscribeAvailability = subscribePhotoreal(() => { if (!photorealAvailable()) stop(); });
+          stopWatching = () => {
+            unsubscribeSettings();
+            unsubscribeAvailability();
+            release.current = undefined;
+          };
         }}>
         <Crosshair aria-hidden="true" />
         {t('renderPanel.camera.focusPick')}
       </Button>
-      <div role="status" id={hintId} className="text-2xs text-muted-foreground empty:hidden">
+      <output id={hintId} className="text-2xs text-muted-foreground empty:hidden">
         {hint && t(hint)}
-      </div>
+      </output>
     </div>
   );
 }

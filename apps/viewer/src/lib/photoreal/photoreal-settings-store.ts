@@ -69,6 +69,7 @@ export function setPhotorealProject(models: Iterable<{ id?: string; sourceFinger
   settings = load(next);
   hdri = null;
   hdriRestore = null;
+  if (settings.environment === 'hdri') void loadPhotorealHdri();
   notify();
 }
 
@@ -88,6 +89,7 @@ export function updatePhotorealSettings(patch: Partial<PhotorealSettings>): void
   if (next.environment !== settings.environment) hdriRevision++;
   if ((Object.keys(next) as (keyof PhotorealSettings)[]).every((k) => next[k] === settings[k])) return;
   settings = next;
+  if (settings.environment === 'hdri') void loadPhotorealHdri();
   persist();
   notify();
 }

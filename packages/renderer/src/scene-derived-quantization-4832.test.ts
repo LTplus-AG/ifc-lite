@@ -26,6 +26,7 @@ import assert from 'node:assert';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
 import { ModelBoundsTracker } from './model-bounds-tracker.js';
+import { drawableOrigin } from './renderable-coordinates.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import type { BatchedMesh } from './types.js';
 import { MAX_QUANT_EXTENT } from './quantize.js';
@@ -252,6 +253,20 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     const bounded = Number.isFinite(tracker.get()!.min.x);
     assert.strictEqual(drawn, bounded, 'the scene and model bounds agree on the mesh');
     assert.strictEqual(drawn, false, 'an origin past f32 is not drawn, whatever its vertices');
+  });
+
+  it('refuses a mesh for its placed origin alone, so callers that pre-check agree with the append (#12668)', () => {
+    const scene = new Scene();
+    const { device } = fakeDevice();
+    scene.appendToBatches([triangle(1, [0, 0, 0])], device, fakePipeline); // a shared frame exists
+    const sliver = (origin: [number, number, number]): MeshData => ({ ...triangle(2, origin),
+      positions: new Float32Array([0, 0, 0, 0.000001, 0, 0, 0, 1, 0, 1000, 0, 0, 1010, 0, 0, 1000, 10, 0]),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]) });
+    for (const origin of [[0, 0, 0], [800_000_000, 0, 0], [3.4e38, -3.4e38, 0], [3.5e38, 0, 0], [Number.NaN, 0, 0], [0, 0, -Infinity]] as Array<[number, number, number]>) {
+      for (const mesh of [triangle(2, origin), sliver(origin), tinyTriangle(2, origin)]) {
+        assert.strictEqual(scene.refusesBucketPath(mesh), !drawableOrigin(...origin), `origin ${origin}`);
+      }
+    }
   });
 
   it('uploads a wide mesh in its authored frame when recentering collapses a valid sliver (#6515)', () => {

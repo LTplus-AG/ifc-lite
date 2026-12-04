@@ -112,9 +112,10 @@ describe('locator: a set renamed from one convention name to the other', () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 1000000)}\n${attach(100, 6)}`);
     m.bim.mutate.setAttribute({ modelId: 'model', expressId: 103 }, 'Name', 'ePSet_ProjectedCRS');
     await trueOrUntrusted(m.bim);
-    // Two ePSet_ProjectedCRS copies and no operation set: the file declares a CRS and places nothing (#12665).
-    expect(m.bim.georef.get().hasGeoreference).toBe(true);
-    expect(m.bim.georef.get().MapConversion).toBeNull();
+    // Two ePSet_ProjectedCRS copies: which one the file reads first is not known, so get() says so. The file
+    // reads the renamed one, which has no Name, so with no operation set it declares nothing (#12665).
+    expect(m.bim.georef.get().untrusted?.length).toBeGreaterThan(0);
+    expect((await reparsed(m.bim)).hasGeoreference).toBe(false);
   });
 });
 

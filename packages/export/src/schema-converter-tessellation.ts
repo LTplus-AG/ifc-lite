@@ -17,7 +17,8 @@
  *   `Closed` is `.T.`, else `IfcFaceBasedSurfaceModel((#faces))`. An unset
  *   `Closed` is written as the surface model: a solid is a claim the source did
  *   not make, a closed surface model is not a weaker file. So is a closed set
- *   that loses a face or hole naming three or more distinct points: its shell is open;
+ *   that loses a face or hole naming three or more distinct points (a dropped
+ *   face takes its holes): its shell is open;
  * - one `IfcCartesianPoint` per point actually used, shared by every face (and
  *   every face set over the same list) that indexes it; `CoordIndex` is 1-based
  *   and, when `PnIndex` is set, indexes it first;
@@ -289,8 +290,8 @@ export class TessellationConversion {
     if (this.demoted > 0) out.push(`${this.demoted} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).`);
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
-    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) without a loop of three distinct points each named once were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
-    if (this.holes > 0) out.push(`${this.holes} inner loop(s) without three distinct points each named once were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
+    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) whose loop has fewer than three distinct points, or repeats one, were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
+    if (this.holes > 0) out.push(`${this.holes} inner loop(s) with fewer than three distinct points, or repeating one, were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
     return out;
   }
 }

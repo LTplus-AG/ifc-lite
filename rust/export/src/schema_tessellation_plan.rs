@@ -23,9 +23,9 @@ pub(crate) struct Plan {
     pub(crate) faces: Vec<Face>,
     /// Faces left out for want of a valid outer loop.
     pub(crate) left: usize,
-    /// Whether a loop left out, outer or inner, named three or more distinct points: it may have had area, so the shell is open.
+    /// Whether a loop left out, outer or inner (a dropped face's holes included), named three or more distinct points: it may have had area, so the shell is open.
     pub(crate) opened: bool,
-    /// Inner loops of the faces kept that were left out for want of three distinct points each named once: the hole is filled.
+    /// Inner loops of the faces kept that were left out for fewer than three distinct points, or a repeat: the hole is filled.
     pub(crate) inner_left: usize,
 }
 

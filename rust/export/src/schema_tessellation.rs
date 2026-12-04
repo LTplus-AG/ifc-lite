@@ -12,8 +12,8 @@
 //!   when `Closed` is `.T.`, else `IfcFaceBasedSurfaceModel((#faces))`. An
 //!   unset `Closed` is written as the surface model: a solid is a claim the
 //!   source did not make, and a closed surface model is no weaker file. So is
-//!   a closed set that loses a face or hole naming three or more distinct points: its
-//!   shell is open;
+//!   a closed set that loses a face or hole naming three or more distinct
+//!   points (a dropped face takes its holes): its shell is open;
 //! - one `IfcCartesianPoint` per point actually used, shared by every face (and
 //!   every face set over the same list) that indexes it; `CoordIndex` is
 //!   1-based and, when `PnIndex` is set, indexes it first;
@@ -260,10 +260,10 @@ impl Tessellation {
             out.push(format!("{} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).", gone.join(", ")));
         }
         if self.degenerate > 0 {
-            out.push(format!("{} face(s) without a loop of three distinct points each named once were left out of their face set: IfcPolyLoop needs three, each once (#12565).", self.degenerate));
+            out.push(format!("{} face(s) whose loop has fewer than three distinct points, or repeats one, were left out of their face set: IfcPolyLoop needs three, each once (#12565).", self.degenerate));
         }
         if self.holes > 0 {
-            out.push(format!("{} inner loop(s) without three distinct points each named once were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).", self.holes));
+            out.push(format!("{} inner loop(s) with fewer than three distinct points, or repeating one, were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).", self.holes));
         }
         out
     }

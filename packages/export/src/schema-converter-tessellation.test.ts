@@ -189,7 +189,7 @@ ${shape(12, '#11')}`;
     expect(loops).toHaveLength(2);
     for (const loop of loops) expect(new Set(loop).size).toBe(loop.length);
     expect(loops[1]).toHaveLength(3);
-    expect(warnings.join('\n')).toContain('2 face(s) without a loop of three distinct points');
+    expect(warnings.join('\n')).toContain('2 face(s) whose loop has fewer than three distinct points');
   });
 
   it('reports an inner loop it leaves out, and writes a valid one without a warning', async () => {
@@ -200,8 +200,8 @@ ${shape(12, '#11')}`;
     for (const bad of ['(5,6,5)', '(5,6,7,6)']) {
       const { step, warnings } = await convert(face(bad));
       expect(ofType(step, 'IFCFACEBOUND')).toHaveLength(0);
-      expect(warnings.join('\n')).toContain('1 inner loop(s) without three distinct points');
-      expect(warnings.join('\n')).not.toContain('face(s) without a loop');
+      expect(warnings.join('\n')).toContain('1 inner loop(s) with fewer than three distinct points');
+      expect(warnings.join('\n')).not.toContain('face(s) whose loop');
       const entry = analyzeConversionLoss(await parse(model('IFC4', face(bad))), 'IFC4', 'IFC2X3').entries.find((e) => e.sourceType === 'IFCPOLYGONALFACESET');
       expect(entry).toMatchObject({ kind: 'lossy', droppedAttributes: ['Faces'] });
     }
@@ -388,7 +388,9 @@ ${shape(12, '#11')}`;
 #21=IFCINDEXEDPOLYGONALFACE((1,2,3,4));
 #11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21),$);
 ${shape(12, '#11')}`;
-    expect(record((await convert(data)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
+    const { step, warnings } = await convert(data);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
+    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area');
   });
 
   it('reads past a comment before a record: its arguments name nothing, its id keeps the retype', async () => {

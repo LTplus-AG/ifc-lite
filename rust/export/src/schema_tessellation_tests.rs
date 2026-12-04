@@ -263,7 +263,7 @@ fn a_face_repeating_a_point_is_left_out_and_a_closed_ring_is_collapsed() {
     assert!(
         warnings
             .join("\n")
-            .contains("2 face(s) without a loop of three distinct points"),
+            .contains("2 face(s) whose loop has fewer than three distinct points"),
         "{warnings:?}"
     );
 }
@@ -344,10 +344,10 @@ fn an_inner_loop_left_out_is_reported_and_a_valid_one_is_not() {
         assert!(of_type(&out, "IFCFACEBOUND").is_empty(), "{bad}");
         let all = warnings.join("\n");
         assert!(
-            all.contains("1 inner loop(s) without three distinct points"),
+            all.contains("1 inner loop(s) with fewer than three distinct points"),
             "{bad}: {all}"
         );
-        assert!(!all.contains("face(s) without a loop"), "{bad}: {all}");
+        assert!(!all.contains("face(s) whose loop"), "{bad}: {all}");
     }
 }
 
@@ -476,9 +476,12 @@ fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
 fn a_closed_set_that_loses_a_face_whose_hole_had_area_is_a_surface_model() {
     // #20's outer loop names two points and is left out, and its hole (5,6,7) with it.
     let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));\n#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,1),((5,6,7)));\n#21=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21),$);\n{}", shape("#11"));
-    let (out, _) = convert("IFC4", &data).unwrap();
+    let (out, warnings) = convert("IFC4", &data).unwrap();
     assert!(
         record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
         "{out}"
     );
+    assert!(warnings
+        .join("\n")
+        .contains("1 closed face set(s) lost a face or hole that may have had area"));
 }

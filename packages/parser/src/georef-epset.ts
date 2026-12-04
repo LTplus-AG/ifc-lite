@@ -263,10 +263,12 @@ export function extractEPSetMapConversion(
   const used = georefPsetsInUse(found);
   const operationPsets = used.operation.flatMap((key) => found[key] ?? []);
   const rigidPset = used.operation[0] === 'rigidOperation' ? found.rigidOperation : undefined;
-  const pset = operationPsets[operationPsets.length - 1] as IfcEntity | undefined;
+  const pset = operationPsets.at(-1);
+  const crsPset = used.crs && found[used.crs];
   // With no operation set, an ePSet_ProjectedCRS still declares its CRS,
   // placing nothing, as an IfcProjectedCRS without an IfcMapConversion does (#12665).
-  if (!pset && !used.crs) return null;
+  const idOwner = pset ?? crsPset;
+  if (!idOwner) return null;
   const copies = operationPsets.flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, nominal })));
   const values = scalarValues(copies.map(({ name, nominal }) => [name, nominal] as const));
 
@@ -274,12 +276,11 @@ export function extractEPSetMapConversion(
   // operation's TargetCRS (the ifc-georeferencer tool writes both as the
   // same EPSG label). Without this the EPSG code in the file was never
   // surfaced on the property-set path.
-  const crsPset = used.crs && found[used.crs];
   const crs: CrsPset | null = crsPset
     ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
     : null;
   const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
-  const projectedCRS = crsFromPset(crs, crsName, (pset ?? crs!.pset).expressId);
+  const projectedCRS = crsFromPset(crs, crsName, idOwner.expressId);
 
   // The twin of the refusal in `georef-map-conversion.ts`: a placement
   // component the double range cannot hold refuses the placement instead of

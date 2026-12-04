@@ -41,27 +41,31 @@ async function storeFromIfc(ifc: string) {
   return parser.parseLite(source.buffer.slice(0), entityRefs, {});
 }
 
+/** A case from the shared georef parity vectors. */
+function vector(name: string) {
+  const fixturePath = new URL('../../../rust/core/tests/fixtures/georef_vectors.json', import.meta.url);
+  const { cases } = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+    cases: { name: string; ifc: string; expect: Record<string, unknown> }[];
+  };
+  const fixture = cases.find((c) => c.name === name);
+  assert.ok(fixture, name);
+  return fixture;
+}
+
 describe('extractGeoreferencingOnDemand — IFC2x3 ePset fallback', () => {
   it('surfaces the custom projected CRS definition from Description (#12296)', async () => {
-    const fixturePath = new URL('../../../rust/core/tests/fixtures/georef_vectors.json', import.meta.url);
-    const { cases } = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
-      cases: { name: string; ifc: string; expect: { wellKnownText: string } }[];
-    };
-    const fixture = cases.find(({ name }) => name === 'ifc2x3_projected_crs_wkt_description');
-    assert.ok(fixture);
+    const fixture = vector('ifc2x3_projected_crs_wkt_description');
     const georef = extractGeoreferencingOnDemand(await storeFromIfc(fixture.ifc));
     expect(georef?.projectedCRS?.wellKnownText).toBe(fixture.expect.wellKnownText);
   });
 
   it('reads a CRS-only ePSet_ProjectedCRS as that CRS with no placement (#12665)', async () => {
-    const fixturePath = new URL('../../../rust/core/tests/fixtures/georef_vectors.json', import.meta.url);
-    const { cases } = JSON.parse(readFileSync(fixturePath, 'utf8')) as { cases: Array<{ name: string; ifc: string }> };
-    const fixture = cases.find(({ name }) => name === 'epset_projected_crs_only_ifc2x3');
-    assert(fixture);
+    // The parity harness checks this vector through extractGeoreferencing; this is the on-demand path.
+    const fixture = vector('epset_projected_crs_only_ifc2x3');
     const georef = extractGeoreferencingOnDemand(await storeFromIfc(fixture.ifc));
     expect(georef?.hasGeoreference).toBe(true);
-    expect(georef?.projectedCRS?.name).toBe('EPSG:2056');
-    expect(georef?.projectedCRS?.mapUnitScale).toBe(1);
+    expect(georef?.projectedCRS?.name).toBe(fixture.expect.crsName);
+    expect(georef?.projectedCRS?.mapUnitScale).toBe(fixture.expect.mapUnitScale);
     expect(georef?.mapConversion).toBeUndefined();
     expect(georef?.source).toBeUndefined();
   });

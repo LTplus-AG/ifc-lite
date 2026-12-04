@@ -139,8 +139,7 @@ impl GeoRefExtractor {
         // refused when either is. Only the placement fields count, as in TS:
         // an unrepresentable `TargetCRS` or other member does not.
         let mut placement_refused = false;
-        let operated = !operation_psets.is_empty();
-        for pset_id in operation_psets {
+        for &pset_id in &operation_psets {
             let pset = decoder.decode_by_id(pset_id)?;
             let Some(list) = pset.attr(slot::IfcPropertySet::HAS_PROPERTIES).and_then(|attr| attr.as_list()) else {
                 continue;
@@ -172,7 +171,7 @@ impl GeoRefExtractor {
         }
 
         let real = |name: &str| props.get(name).and_then(|prop| prop.real_at(nominal));
-        let placed = operated
+        let placed = !operation_psets.is_empty()
             && !placement_refused
             && if rigid {
                 let target = RigidTarget {

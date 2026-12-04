@@ -19,12 +19,14 @@
  * Output identity is unverifiable for IFCX rows: its meshes carry no element geometry hash, and the report says so.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
+import { loadPlan } from './load-scoreboard.mjs';
+import { primaryKey } from './load-scoreboard-frame-mark.mjs';
 
 export const IFCX_LANES = ['browser-cold', 'browser-cold-settled'];
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -57,8 +59,9 @@ function checkAaReference(plan) {
   let ref;
   try { ref = JSON.parse(readFileSync(plan.aaReference, 'utf8')); } catch (err) { throw new Error(`--aa-reference is not a readable JSON report: ${plan.aaReference} (${err.message})`); }
   if (ref?.kind !== 'aa' || typeof ref.floors !== 'object' || ref.floors === null) throw new Error(`--aa-reference is not an A/A report with floors: ${plan.aaReference}`);
-  for (const f of plan.fixtures) for (const lane of plan.lanes) {
-    if (!Number.isFinite(ref.floors[f.name]?.[lane]?.interactiveMs)) throw new Error(`--aa-reference has no interactiveMs floor for ${f.name} / ${lane}`);
+  if (ref.host?.timedEvidence !== true) throw new Error(`--aa-reference was a dry run, not timed evidence from the benchmark host: ${plan.aaReference}`);
+  for (const f of plan.fixtures) for (const lane of plan.lanes) for (const key of new Set(['interactiveMs', primaryKey(lane, plan.reopenVerdictMark)])) {
+    if (!Number.isFinite(ref.floors[f.name]?.[lane]?.[key])) throw new Error(`--aa-reference has no ${key} floor for ${f.name} / ${lane}`);
   }
 }
 
@@ -96,9 +99,15 @@ function main(opt) {
       rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
     for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
     if (plan.aaReference) checkAaReference(plan);
-    // Written only once every check has passed, so a refused run never leaves a plan behind.
+    for (const name of opt.fixtures?.split(',') ?? []) if (!plan.fixtures.some((f) => f.name === name)) throw new Error(`--fixtures: ${name} is not in the plan`);
+    // Run load-scoreboard's own plan checks (fixture files, unique names) from the repo root before the plan lands,
+    // so a plan the child would refuse never strands the out dir.
     mkdirSync(out, { recursive: true });
-    writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+    const draft = `${planPath}.draft`;
+    writeFileSync(draft, JSON.stringify(plan, null, 2) + '\n');
+    const cwd = process.cwd();
+    try { process.chdir(resolve(HERE, '../..')); loadPlan(draft); } catch (err) { rmSync(draft, { force: true }); throw err; } finally { process.chdir(cwd); }
+    renameSync(draft, planPath);
   }
   const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
   if (opt.resume) args.push('--resume');

@@ -41,8 +41,7 @@ describe('mergeCommand conversion pre-check (#12710)', () => {
   it('refuses a face set a merge into IFC2X3 cannot convert, naming it, and writes nothing', async () => {
     const { a, b, out } = await setup(FACE_SET);
     await expect(mergeCommand([a, b, '--schema', 'IFC2X3', '--out', out])).rejects.toThrow();
-    expect(stderr).toContain('Cannot merge');
-    expect(stderr).toContain('b.ifc');
+    expect(stderr).toContain('Cannot merge b.ifc into IFC2X3');
     expect(stderr).toContain('IFCTRIANGULATEDFACESET');
     await expect(stat(out)).rejects.toThrow();
   });

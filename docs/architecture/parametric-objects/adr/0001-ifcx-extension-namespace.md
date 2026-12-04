@@ -21,7 +21,8 @@ validator rejects keys without a schema, keeps the last schema per key when it f
 not check integers, array bounds or references; the alpha reference viewer fetches import URLs
 without integrity checks. A successful load does not test conflicting schemas. As an IFCX contributor, my position is that
 "the last layer wins" for two schemas of one key, and that a property the stock schemas lack takes
-a publisher key. Neither is a decision of the IFCX group, and there is no public source for either.
+a publisher key. Neither is a decision of the IFCX group, and the group has published no statement of either;
+the validator behaviour above is observed in code, not documented as intended.
 
 ## Decision Drivers
 

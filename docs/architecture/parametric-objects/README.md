@@ -38,7 +38,7 @@ difference) planned for the IFC5 core schema? If yes, I would map ifcx-param's r
 If no, ifcx-param keeps its own optional record schema.
 
 Two earlier questions are no longer asked. The answers below are my position as an IFCX
-contributor, not a decision of the IFCX group, and there is no public source for either. When two files in a federation inline different schemas for one key, the last
+contributor, not a decision of the IFCX group, and the group has published no statement of either. When two files in a federation inline different schemas for one key, the last
 layer wins; and a property that the stock schemas (those buildingSMART publishes, such as
 `prop@v5a`, with `bsi::` keys) lack takes a publisher key, such as
 `org.example::prop::NominalDiameter`. Every key uses the neutral prefix `ifcxparam::`; who

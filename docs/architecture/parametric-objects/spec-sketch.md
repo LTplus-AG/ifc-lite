@@ -872,8 +872,8 @@ are appended. Changing an input's type needs a new id and a `rename` migration.
 **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::` entries
 included, and its `imports` is empty; a non-empty `imports` is a validation error. When two layers
 inline different schemas for one key, the last layer wins. This rule and the publisher-key rule
-below are the author's position as an IFCX contributor, not a decision of the IFCX group, and there
-is no public source for either. ifcx-param's own schemas are the same in every file, so only
+below are the author's position as an IFCX contributor, not a decision of the IFCX group, and the
+group has published no statement of either. ifcx-param's own schemas are the same in every file, so only
 stock or publisher keys can differ. A loader that works offline or on pinned content MUST NOT
 follow an import URL. A writer MUST put a property the stock schemas lack under a publisher key,
 never under `bsi::`: the elbow's nominal diameter is `org.example::prop::NominalDiameter`. An inline
@@ -979,8 +979,10 @@ and the value and slot keys of the pinned definition's `definitionKey` that name
 any other key with those prefixes is a validation error. Absent keys are omitted. A mismatch is a
 recheck trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged,
 the writer refreshes `inputsHash` without re-meshing; otherwise the object is stale. `A` does not
-cover the project's bake profile, so a writer that changes the bake profile MUST recheck every object
-the same way; a writer without an evaluator MUST mark each object stale.
+cover the project's bake profile, so a writer that changes the bake profile MUST recheck the same
+way every object whose effective profile changes; a writer without an evaluator MUST mark each such
+object stale. How a reader without an evaluator detects a profile change that arrives in another
+layer is open ([Annex C](#annex-c-open-items) item 71).
 
 **`dependencies`.** The record lists the document digests evaluation read: `definition`, `uses` (use
 site to digest) and `packages` (table name, prefixed by the use site when nested, to digest; the
@@ -1678,3 +1680,4 @@ Each item names the section it belongs to.
 68. Whether a v1.1 definition declares a void beside a `cutOut` envelope or instead of it ([Envelopes](#envelopes)).
 69. Accessories: an accessory selected by an instance-scoped input or an enum member, an article number or GTIN that differs per row, and how the [export mapping](export-ifc4.md#catalog-fields) writes `accessories` ([Tables and data packages](#tables-and-data-packages)).
 70. Cable port fields: the alignment of `voltage`, `phases` and `crossSection` with ETIM features (unverified), whether `voltage` means AC RMS or allows DC, an upper bound for `phases`, the export of each field, and a declarable `voltage` value type, so that an input can carry a voltage ([Ports](#ports), item 65).
+71. How a reader without an evaluator detects a bake profile change that arrives in another layer, since `inputsHash` does not cover the profile ([Hashes](#hashes)).

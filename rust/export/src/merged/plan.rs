@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use crate::schema_material_referent::MaterialReferents;
 
-use super::guid::{can_unify_converted_type, extract_global_id_fast};
+use super::guid::{can_unify_converted_type, extract_global_id_fast, unifies_by_content, GuidRecord, RecordSource};
 use super::line_edit::rewrite_refs;
 use super::spatial::{
     ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy,
@@ -263,6 +263,8 @@ pub(super) struct ModelPlan {
     pub(super) skip: HashSet<u32>,
     /// Local express id → its source GlobalId (rooted entities only).
     pub(super) local_guids: HashMap<u32, String>,
+    /// Local express ids that repeat an earlier GlobalId with other content (#12648): re-stamped, and reported.
+    pub(super) kept_apart: HashSet<u32>,
 }
 
 impl ModelPlan {
@@ -276,13 +278,6 @@ impl ModelPlan {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct GuidRecord {
-    pub(super) final_id: u32,
-    pub(super) scale: f64,
-    pub(super) can_unify: bool,
-}
-
 /// Immutable-ish context threaded into [`build_plan`].
 pub(super) struct PlanCtx<'a> {
     pub(super) canonical_project: Option<u32>,
@@ -292,8 +287,10 @@ pub(super) struct PlanCtx<'a> {
     pub(super) merge_buildings: ContainerMergeStrategy,
     pub(super) merge_storeys: StoreyMergeStrategy,
     pub(super) primary_scale: f64,
-    pub(super) guid_to_final: &'a HashMap<String, GuidRecord>,
+    pub(super) guid_to_final: &'a HashMap<String, GuidRecord<'a>>,
     pub(super) schemas: (&'static str, &'static str),
+    /// The model's own length unit scale, before any rescale (#12648).
+    pub(super) source_scale: f64,
 }
 
 /// Build the [`ModelPlan`] for one model: project / infrastructure / spatial
@@ -356,7 +353,7 @@ pub(super) fn build_plan(
 
 /// Plan only unifications. A record that survives is checked for an actual
 /// GlobalId collision after conversion, when its final GUID is known.
-fn reconcile_global_ids(index: &ModelIndex, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx) {
+fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx<'a>) {
     let mut seen_local = HashSet::new();
     for &id in &index.order {
         if plan.skip.contains(&id) { continue; }
@@ -364,12 +361,14 @@ fn reconcile_global_ids(index: &ModelIndex, compatible: bool, plan: &mut ModelPl
         if !seen_local.insert(guid) { continue; }
         let Some(prior) = ctx.guid_to_final.get(guid) else { continue };
         let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
-        if compatible && prior.can_unify && units_compatible(prior.scale, ctx.primary_scale)
-            && can_unify_converted_type(ty, ctx.schemas)
-        {
-            plan.shared_remap.insert(id, prior.final_id);
-            plan.skip.insert(id);
+        if !(compatible && prior.can_unify && units_compatible(prior.scale, ctx.primary_scale) && can_unify_converted_type(ty, ctx.schemas)) { continue; }
+        // A repeat whose content differs is re-stamped by the emit loop, and reported (#12648).
+        if !unifies_by_content(ty, &prior.source, &RecordSource::new(ctx.schemas.0, ctx.source_scale, ty, index, id)) {
+            plan.kept_apart.insert(id);
+            continue;
         }
+        plan.shared_remap.insert(id, prior.final_id);
+        plan.skip.insert(id);
     }
 }
 

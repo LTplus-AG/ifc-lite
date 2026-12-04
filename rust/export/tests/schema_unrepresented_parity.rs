@@ -74,8 +74,9 @@ fn merging_models_keeps_distinct_proxy_global_ids_11322() {
 #[test]
 fn native_ifc4_proxies_unify_by_global_id_11322() {
     let guid = "0YvctVUKr0kugbFTf53O9L";
-    let first = source("IFC4", &format!("#5=IFCPROXY('{guid}',$,'First',$,$,$,$,.NOTDEFINED.,$);"));
-    let second = source("IFC4", &format!("#5=IFCPROXY('{guid}',$,'Second',$,$,$,$,.NOTDEFINED.,$);"));
+    // One proxy, repeated: a repeat whose content differs is kept apart (#12648).
+    let first = source("IFC4", &format!("#5=IFCPROXY('{guid}',$,'Proxy',$,$,$,$,.NOTDEFINED.,$);"));
+    let second = first.clone();
     let models = [("First", &first), ("Second", &second)].map(|(id, content)| MergedModel {
         content: content.as_bytes(), id: id.into(), included: None,
     });
@@ -84,7 +85,7 @@ fn native_ifc4_proxies_unify_by_global_id_11322() {
         let (merged, _) = export_merged_models(&models, &options);
         let proxies: Vec<_> = merged.lines().filter(|line| line.contains("=IFCPROXY(")).collect();
         assert_eq!(proxies.len(), 1, "{schema}: {merged}");
-        assert!(proxies[0].contains(&format!("'{guid}'")) && proxies[0].contains("'First'"), "{schema}: {merged}");
+        assert!(proxies[0].contains(&format!("'{guid}'")) && proxies[0].contains("'Proxy'"), "{schema}: {merged}");
     }
 }
 

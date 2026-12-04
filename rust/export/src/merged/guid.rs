@@ -5,10 +5,14 @@
 //! schema-derived rooted-entity check, and the read/replace helpers used to
 //! unify or re-stamp a duplicated GlobalId across federated models.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::rooted_type::is_rooted_type;
-use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}};
+use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
+
+use super::content_key::{content_key, member_ids};
+use super::plan::ModelIndex;
+use super::units::units_compatible;
 
 /// Deterministic 22-char GlobalId from a seed, byte-identical to
 /// `@ifc-lite/parser`'s `deterministicGlobalId`. See [`ifc_lite_core::guid::deterministic`].
@@ -51,6 +55,105 @@ pub(super) fn can_unify_converted_type(ty: &str, (from, to): (&'static str, &'st
     match plan_for(ty, from, to) {
         Plan::Write { renamed, .. } => can_unify_types(ty, renamed.unwrap_or(ty)),
         Plan::ProductProxy | Plan::Unrepresented => false,
+    }
+}
+
+/// IfcProject and every spatial element (site, building, storey, space, the
+/// IFC4X3 facilities and their parts, spatial zones). Discipline models share
+/// these by GlobalId and often differ in Name or Elevation, so a repeat of one
+/// unifies without a content check (#12648). Schema-derived, like
+/// [`is_rooted_entity_type`]; the TypeScript twin is `isSharedContainerType`.
+pub(super) fn is_shared_container_type(type_upper: &str) -> bool {
+    let ty = IfcType::from_str(type_upper);
+    [IfcType::IfcProject, IfcType::IfcContext, IfcType::IfcSpatialElement, IfcType::IfcSpatialStructureElement]
+        .into_iter()
+        .any(|parent| ty.is_subtype_of(parent))
+}
+
+/// A record's source, as [`unifies_by_content`] reads it: its model's own
+/// source schema and length unit scale (before any conversion or rescale), its
+/// source bytes, and, for a property set definition, the records its lists name
+/// (resolved now: the model's index is not kept once the model is written).
+#[derive(Clone)]
+pub(super) struct RecordSource<'a> {
+    pub(super) schema: &'static str,
+    pub(super) scale: f64,
+    line: &'a [u8],
+    members: Vec<(u32, &'a [u8])>,
+}
+
+impl<'a> RecordSource<'a> {
+    pub(super) fn new(schema: &'static str, scale: f64, ty: &str, index: &ModelIndex<'a>, id: u32) -> Self {
+        let line = index.line_bytes(id).unwrap_or_default();
+        let members = member_ids(ty, line).into_iter().filter_map(|m| Some((m, index.line_bytes(m)?))).collect();
+        Self { schema, scale, line, members }
+    }
+
+    fn key(&self, type_upper: &str) -> String {
+        content_key(type_upper, self.line, &|id| self.members.iter().find(|(m, _)| *m == id).map(|&(_, line)| line))
+    }
+}
+
+/// What an emitted GlobalId resolves to: the record that wrote it, its unit
+/// scale, and whether a later repeat may unify onto it.
+#[derive(Clone)]
+pub(super) struct GuidRecord<'a> {
+    pub(super) final_id: u32,
+    pub(super) scale: f64,
+    pub(super) can_unify: bool,
+    pub(super) source: RecordSource<'a>,
+}
+
+/// Whether a later record that repeats the GlobalId `earlier` was written
+/// under, and meets every other condition for unifying onto it, is unified
+/// (#12648). A container always is ([`is_shared_container_type`]). Anything
+/// else is only when its content matches the earlier record's
+/// ([`super::content_key`]); otherwise the caller keeps it, re-stamped, and
+/// reports it. The emit loop (`plan::reconcile_global_ids`) and the drop
+/// planner (`PlannerGuids`) both decide through this, so their verdicts agree.
+/// The TypeScript twin is `unifiesByContent`.
+///
+/// Content is compared only between models with the same source schema and
+/// the same source length unit: across those the same record is written
+/// differently (an IFC2X3 wall has no PredefinedType, a door's OverallHeight
+/// is `2100.` in millimetres and `2.1` in metres), and merging a file with its
+/// own conversion would otherwise duplicate it. Such repeats unify by GlobalId
+/// alone, as before. Known gap: an edit made together with a schema conversion
+/// or a unit change goes undetected.
+pub(super) fn unifies_by_content(type_upper: &str, earlier: &RecordSource, later: &RecordSource) -> bool {
+    is_shared_container_type(type_upper)
+        || earlier.schema != later.schema
+        || !units_compatible(earlier.scale, later.scale)
+        || earlier.key(type_upper) == later.key(type_upper)
+}
+
+/// How many GlobalIds the kept-apart warning names.
+const NAMED_GUIDS: usize = 3;
+
+/// The later records written with a new GlobalId because their content differs
+/// from the earlier record's (#12648), reported once as a merge warning. The
+/// warning names the lowest GlobalIds rather than the first written, as the
+/// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) writes records
+/// in another order.
+#[derive(Default)]
+pub(super) struct KeptApart {
+    count: usize,
+    guids: BTreeSet<String>,
+}
+
+impl KeptApart {
+    /// A record repeating `guid` was kept apart by content and re-stamped.
+    pub(super) fn note(&mut self, guid: &str) {
+        self.count += 1;
+        self.guids.insert(guid.to_owned());
+    }
+
+    pub(super) fn warning(&self) -> Option<String> {
+        let named: Vec<&str> = self.guids.iter().take(NAMED_GUIDS).map(String::as_str).collect();
+        (self.count > 0).then(|| format!(
+            "{} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+            self.count, named.join(", "),
+        ))
     }
 }
 

@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ifc_lite_core::EntityScanner;
 
-use super::{plan::GuidRecord, MergedStats};
+use super::{guid::GuidRecord, MergedStats};
 use crate::step_ids::IdAllocator;
 
 impl MergedStats {
@@ -36,7 +36,7 @@ impl MergedStats {
 /// later model's fold can still keep one omitted here, so its GlobalId stays reserved.
 pub(super) fn forget_omitted_guids(
     body: &str, schema: &str, seeds: &HashSet<u32>, omitted: &mut HashSet<u32>,
-    guids: &mut HashMap<String, GuidRecord>, emitted: &mut HashSet<String>, parents: &mut super::single_parents::ParentClaims,
+    guids: &mut HashMap<String, GuidRecord<'_>>, emitted: &mut HashSet<String>, parents: &mut super::single_parents::ParentClaims,
 ) {
     if seeds.is_empty() {
         return;

@@ -40,6 +40,8 @@ pub struct ModelUnitMode {
     pub compatible: bool,
     /// The unit scale the model's entities live in once merged.
     pub scale: f64,
+    /// The model's own declared length unit scale.
+    pub source_scale: f64,
     /// The model is kept as its own `IfcProject` (incompatible length unit).
     pub federated: bool,
     /// `Normalize` was requested but the model was federated instead.
@@ -63,6 +65,7 @@ pub fn resolve_model_modes(
                 return ModelUnitMode {
                     compatible: true,
                     scale: primary_scale,
+                    source_scale: scale,
                     federated: false,
                     rescale_required: false,
                 };
@@ -77,24 +80,28 @@ pub fn resolve_model_modes(
                 UnitReconciliation::AssumeShared => ModelUnitMode {
                     compatible: true,
                     scale: primary_scale,
+                    source_scale: scale,
                     federated: false,
                     rescale_required: false,
                 },
                 _ if units_compatible(scale, primary_scale) => ModelUnitMode {
                     compatible: true,
                     scale,
+                    source_scale: scale,
                     federated: false,
                     rescale_required: false,
                 },
                 UnitReconciliation::Normalize => ModelUnitMode {
                     compatible: false,
                     scale,
+                    source_scale: scale,
                     federated: true,
                     rescale_required: true,
                 },
                 UnitReconciliation::Auto => ModelUnitMode {
                     compatible: false,
                     scale,
+                    source_scale: scale,
                     federated: true,
                     rescale_required: false,
                 },

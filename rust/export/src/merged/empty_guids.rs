@@ -4,18 +4,19 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast};
+use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, unifies_by_content, RecordSource};
 use super::super::plan::ModelIndex;
 use super::super::units::units_compatible;
 use super::is_container_type;
 
-/// Where the emit loop will have recorded a GlobalId: final id, unit scale, and
-/// whether the writer is a container. `None`: not knowable before emission.
-type Record = Option<(u32, f64, bool)>;
+/// Where the emit loop will have recorded a GlobalId: final id, unit scale,
+/// whether the writer is a container, and its source (#12648). `None`: not
+/// knowable before emission.
+type Record<'c> = Option<(u32, f64, bool, RecordSource<'c>)>;
 
 /// One model as [`PlannerGuids::plan`] sees it, in merge order.
-pub(super) struct GuidModel<'a> {
-    pub(super) index: &'a ModelIndex<'a>,
+pub(super) struct GuidModel<'a, 'c> {
+    pub(super) index: &'a ModelIndex<'c>,
     pub(super) included: &'a HashSet<u32>,
     /// Left out before GlobalId reconciliation: the spatial remap's keys.
     pub(super) remap: &'a HashMap<u32, u32>,
@@ -23,6 +24,8 @@ pub(super) struct GuidModel<'a> {
     pub(super) compatible: bool,
     pub(super) base: u32,
     pub(super) scale: f64,
+    /// The model's own length unit scale, before any rescale.
+    pub(super) source_scale: f64,
     /// Exported across schemas: a placeholder may replace the source GlobalId.
     pub(super) schemas: (&'static str, &'static str),
 }
@@ -41,20 +44,22 @@ pub(super) struct GuidModel<'a> {
 /// container, and anything else only onto a non-container: the drop plan's own
 /// container canonicalisation already puts both copies on one node, so a
 /// container this pass treats as written but the plan drops takes the copies
-/// unified with it along. Missing a unification only keeps a container.
-pub(super) struct PlannerGuids {
+/// unified with it along. Missing a unification only keeps a container. A
+/// repeat whose content differs is kept apart by the emit loop, and decided here
+/// by the same `unifies_by_content` (#12648).
+pub(super) struct PlannerGuids<'c> {
     primary_scale: f64,
-    records: HashMap<String, Record>,
+    records: HashMap<String, Record<'c>>,
 }
 
-impl PlannerGuids {
+impl<'c> PlannerGuids<'c> {
     pub(super) fn new(primary_scale: f64) -> Self {
         Self { primary_scale, records: HashMap::new() }
     }
 
     /// Local id → final id for the entities the emit loop is sure to unify by
     /// GlobalId, then record what this model writes. Call once per model.
-    pub(super) fn plan(&mut self, m: &GuidModel) -> HashMap<u32, u32> {
+    pub(super) fn plan(&mut self, m: &GuidModel<'_, 'c>) -> HashMap<u32, u32> {
         let skipped = |id: &u32| m.remap.contains_key(id) || (!m.first && m.compatible && m.index.projects.contains(id));
         let guids: Vec<(u32, &str, String)> = m.index.order.iter().filter(|id| !skipped(id)).filter_map(|&id| {
             let ty = m.index.type_of.get(&id)?;
@@ -65,23 +70,25 @@ impl PlannerGuids {
             *seen.entry(g.as_str()).or_default() += 1;
         }
         let mut unified = HashMap::new();
-        let mut written: Vec<(String, Record)> = Vec::new();
+        let mut written: Vec<(String, Record<'c>)> = Vec::new();
+        let source = |ty: &str, id: u32| RecordSource::new(m.schemas.0, m.source_scale, ty, m.index, id);
         for (id, ty, g) in &guids {
             let repeated = seen[g.as_str()] > 1;
             match self.records.get(g) {
                 Some(prior) => {
-                    let known = prior.filter(|&(_, scale, container)| {
-                        !repeated && m.compatible && units_compatible(scale, self.primary_scale)
-                            && can_unify_converted_type(ty, m.schemas) && container == is_container_type(ty)
+                    let known = prior.as_ref().filter(|(_, scale, container, prior)| {
+                        !repeated && m.compatible && units_compatible(*scale, self.primary_scale)
+                            && can_unify_converted_type(ty, m.schemas) && *container == is_container_type(ty)
+                            && unifies_by_content(ty, prior, &source(ty, *id))
                     });
-                    if let Some((final_id, _, _)) = known {
+                    if let Some(&(final_id, ..)) = known {
                         unified.insert(*id, final_id);
                     }
                 }
                 None if repeated => written.push((g.clone(), None)),
                 None if m.included.contains(id) => {
                     let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None);
-                    written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty)))));
+                    written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty), source(ty, *id)))));
                 }
                 None => {}
             }

@@ -23,6 +23,7 @@
 //! (kept as its own project, never mis-scaled) and [`MergedStats::unit_rescale_required`]
 //! is set so the caller can gate that case to the JS path.
 
+mod content_key;
 mod empty;
 mod entry_points;
 pub use entry_points::try_export_merged;
@@ -40,10 +41,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::schema_detect::detect_schema;
 
-use guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidMinter};
+use guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidMinter, GuidRecord, KeptApart, RecordSource};
 pub use guid::{deterministic_global_id, extract_global_id_fast, leading_rooted_global_id};
 use line_edit::{rewrite_refs, LineDecision};
-use plan::{build_plan, model_salt, GuidRecord, ModelIndex, PlanCtx};
+use plan::{build_plan, model_salt, ModelIndex, PlanCtx};
 use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use crate::schema_enum::ConversionChecks;
 use units::resolve_model_modes;
@@ -222,6 +223,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     let mut guid_to_final: HashMap<String, GuidRecord> = HashMap::new();
     let mut emitted_guids: HashSet<String> = HashSet::new();
     let mut minter = GuidMinter::new();
+    let mut kept_apart = KeptApart::default(); // #12648
     let mut offset: u32 = 0;
     let mut slot_fill = Ifc2x3SlotFill::new(None);
     let mut checks = ConversionChecks::new(crate::schema_material_referent::MaterialReferents::for_target(crate::schema_convert::canon(&schema)));
@@ -250,12 +252,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         // id-space break above still reports only the models actually merged.
         let mode = &modes[i];
         let (compatible, effective_scale) = (mode.compatible, mode.scale);
-        if mode.federated {
-            stats.federated_model_count += 1;
-        }
-        if mode.rescale_required {
-            stats.unit_rescale_required = true;
-        }
+        stats.federated_model_count += usize::from(mode.federated);
+        stats.unit_rescale_required |= mode.rescale_required;
 
         // Empty spatial containers this model must not write (#3643). The plan
         // covers only the models that will actually be emitted, so a model past
@@ -274,7 +272,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             merge_storeys: opts.merge_storeys,
             primary_scale,
             guid_to_final: &guid_to_final,
-            schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)),
+            schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)), source_scale: mode.source_scale,
         });
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
@@ -370,13 +368,14 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
                 // re-stamp it here so the merged file keeps no duplicate GlobalIds
                 // (Greptile P1 #2952).
                 if emitted_guids.contains(&emitted) {
+                    if plan.kept_apart.contains(&id) { kept_apart.note(&emitted); }
                     let minted = minter.mint(&emitted, &salt, &emitted_guids, &HashSet::new());
                     final_text = replace_global_id(&final_text, &minted);
                     emitted = minted;
                 }
-                let record = GuidRecord { final_id: id.saturating_add(offset), scale: effective_scale,
-                    can_unify: can_unify_by_global_id(ty, converting.then_some(&final_text)) };
-                guid_to_final.insert(emitted.clone(), record);
+                let source = RecordSource::new(crate::schema_convert::canon(&source_schema), mode.source_scale, ty, &index, id);
+                guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), scale: effective_scale,
+                    can_unify: can_unify_by_global_id(ty, converting.then_some(&final_text)), source });
                 emitted_guids.insert(emitted);
             }
 
@@ -389,6 +388,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
         offset = next;
     }
+    stats.warnings.extend(kept_apart.warning());
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
     if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset) {
         return stats.refused(error);

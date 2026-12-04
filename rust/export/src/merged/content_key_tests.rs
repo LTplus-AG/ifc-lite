@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MPL-2.0
+//! The content key's normalisation (#12648).
+
+use super::*;
+
+fn key(record: &str) -> String {
+    content_key("IFCWALL", record.as_bytes(), &|_| None)
+}
+
+#[test]
+fn spelling_is_not_content() {
+    let plain = key("#6=IFCWALL('g',$,'Wall',$,$,#9,$,'W-1',.STANDARD.);");
+    assert_eq!(key("#16 = ifcwall( 'g' , $ ,'Wall',/* same */$,$,$,$,'W-1',.standard.);"), plain);
+    assert_ne!(key("#6=IFCWALL('g',$,'wall',$,$,#9,$,'W-1',.STANDARD.);"), plain, "a literal is kept exactly");
+    assert_ne!(key("#6=IFCWALL('g',$,'Wall',$,$,#9,$,'W-1');"), plain, "a missing slot is content");
+}
+
+#[test]
+fn numbers_compare_by_value() {
+    let door = |h: &str| content_key("IFCDOOR", format!("#7=IFCDOOR('g',$,'D',$,$,$,$,$,{h},0.9);").as_bytes(), &|_| None);
+    for spelling in ["2.1", "2.10", "2.1E0", "2.10e+00", "21.E-1", "+2.1"] {
+        assert_eq!(door(spelling), door("2.1"), "{spelling}");
+    }
+    assert_eq!(door("-0."), door("0"));
+    assert_ne!(door("2100."), door("2.1"));
+    // Digits inside a name are not numbers.
+    assert_ne!(key("#1=IFCX2D(1.);"), key("#1=IFCX2.0D(1.);"));
+}
+
+#[test]
+fn a_property_set_keys_its_members_one_level_deep() {
+    let lines: [(u32, &[u8]); 3] = [
+        (20, b"#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);"),
+        (21, b"#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);"),
+        (22, b"#22=IFCPROPERTYSINGLEVALUE( 'A' ,$,IFCLABEL('a'),#5);"),
+    ];
+    let members = |id: u32| lines.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
+    let set = |member: u32| content_key("IFCPROPERTYSET", format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#{member}));").as_bytes(), &members);
+    assert_ne!(set(20), set(21), "an edited value");
+    assert_eq!(set(20), set(22), "the same value, its own references positions only");
+    assert_ne!(set(20), set(99), "a member with no record");
+    assert_eq!(member_ids("IFCPROPERTYSET", b"#30=IFCPROPERTYSET('g',#5,'(#7)',$,(#20,#21));"), vec![20, 21]);
+    assert_eq!(member_ids("IFCWALL", b"#6=IFCWALL('g',$,$,$,$,(#9),$,$,$);"), Vec::<u32>::new());
+    // Not a property set definition: a list member is a position.
+    assert_eq!(content_key("IFCRELAGGREGATES", b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#20));", &members),
+        content_key("IFCRELAGGREGATES", b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#21));", &members));
+}
+
+#[test]
+fn keyed_member_types_are_the_property_set_definitions() {
+    for ty in ["IFCPROPERTYSET", "IFCELEMENTQUANTITY"] {
+        assert!(has_keyed_members(ty), "{ty}");
+    }
+    for ty in ["IFCWALL", "IFCPROPERTYSINGLEVALUE", "IFCRELDEFINESBYPROPERTIES", "IFCWALLTYPE"] {
+        assert!(!has_keyed_members(ty), "{ty}");
+    }
+}
+

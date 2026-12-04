@@ -17,8 +17,8 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import type { Line2D, Point2D, SectionPlaneConfig } from '../types.js';
-import { projectTo2D, vec3 } from '../math.js';
+import type { Bounds2D, Line2D, Point2D, SectionPlaneConfig } from '../types.js';
+import { boundsCenter, projectTo2D, vec3 } from '../math.js';
 import { generateStairArrow } from './symbol-utils.js';
 import type { PlanSymbol } from './opening-symbols.js';
 import { groupByEntity } from './entity-groups.js';
@@ -36,14 +36,20 @@ const CELL = 0.1;
 /** A cell further than this from the fitted rise, in metres, is off the run (a landing). */
 const ON_RUN = 0.25;
 
-interface StairArrow { symbol: PlanSymbol; ifcType: string; box: { x0: number; y0: number; x1: number; y1: number } }
+interface StairArrow { symbol: PlanSymbol; isFlight: boolean; box: Bounds2D }
+
+/** A stair body counts as covering a flight when the flight's plan box centre lies inside it. */
+function covers(stair: Bounds2D, flight: Bounds2D): boolean {
+  const c = boundsCenter(flight);
+  return c.x >= stair.min.x && c.x <= stair.max.x && c.y >= stair.min.y && c.y <= stair.max.y;
+}
 
 /**
  * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut, for
- * flights reaching within `belowDepth` of it. An `IfcStair` whose body covers one of its
- * flights adds no second arrow.
+ * flights reaching within `belowDepth` of it. An `IfcStair` whose plan box covers a flight's
+ * centre adds no second arrow.
  */
-export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig, belowDepth = Infinity): PlanSymbol[] {
+export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): PlanSymbol[] {
   if (plane.axis !== 'y' || plane.customPlane || !Number.isFinite(plane.position)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
   const arrows: StairArrow[] = [];
@@ -51,11 +57,8 @@ export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: Secti
     const arrow = stairArrow(group, plane, belowDepth);
     if (arrow) arrows.push(arrow);
   }
-  const flights = arrows.filter((a) => a.ifcType.toLowerCase() === 'ifcstairflight');
-  const overlaps = (a: StairArrow['box'], b: StairArrow['box']) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-  return arrows
-    .filter((a) => a.ifcType.toLowerCase() === 'ifcstairflight' || !flights.some((f) => overlaps(f.box, a.box)))
-    .map((a) => a.symbol);
+  const flights = arrows.filter((a) => a.isFlight);
+  return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a.box, f.box))).map((a) => a.symbol);
 }
 
 function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): StairArrow | null {
@@ -132,8 +135,8 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
   const first = group[0];
   const ifcType = first.ifcType ?? 'IfcStairFlight';
   return {
-    ifcType,
-    box: { x0, y0, x1, y1 },
+    isFlight: ifcType.toLowerCase() === 'ifcstairflight',
+    box: { min: { x: x0, y: y0 }, max: { x: x1, y: y1 } },
     symbol: {
       kind: 'stair-arrow',
       entityId: first.expressId,

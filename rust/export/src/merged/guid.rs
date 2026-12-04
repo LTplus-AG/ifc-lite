@@ -262,8 +262,9 @@ impl KeptApart {
         std::iter::once(guid).chain(copies).filter_map(move |g| records.get(g))
     }
 
-    /// The kept-apart warning, then [`duplicate_sets`] over the written `out`.
-    pub(super) fn warnings(&self, out: &str) -> Vec<String> {
+    /// The kept-apart warning, then [`duplicate_sets`]' two over the written `out`. `untyped` pairs each
+    /// occurrence a later typing rel lost to an earlier one with that rel's type.
+    pub(super) fn warnings(&self, out: &str, untyped: &[(u32, u32)]) -> Vec<String> {
         if self.count == 0 {
             return Vec::new();
         }
@@ -272,7 +273,10 @@ impl KeptApart {
             "{} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
             self.count, named.join(", "),
         );
-        std::iter::once(kept).chain(duplicate_sets::duplicate_set_warning(out, &self.ids, &self.models)).collect()
+        std::iter::once(kept)
+            .chain(duplicate_sets::duplicate_set_warning(out, &self.ids, &self.models))
+            .chain(duplicate_sets::untyped_type_warning(out, &self.ids, untyped, &self.models))
+            .collect()
     }
 }
 

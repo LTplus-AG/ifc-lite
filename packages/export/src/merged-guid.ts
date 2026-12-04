@@ -16,7 +16,7 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes } from '@ifc-lite/parser';
 import type { ExportEntityRef } from './entity-iteration.js';
 import { stepContentKey } from './merged-content-key.js';
-import { duplicateSetWarnings } from './merged-duplicate-sets.js';
+import { duplicateSetWarnings, untypedTypeWarnings } from './merged-duplicate-sets.js';
 import { unitScalesEqual } from './merged-context.js';
 import type { GuidShapeSource } from './merged-shared-shape.js';
 import { stepRecordHead } from './step-record-frame.js';
@@ -191,13 +191,21 @@ export class MergedGuids extends Map<string, GuidRecord> {
     return [guid, ...this.copies.get(guid) ?? []].map(g => this.get(g)).filter((r): r is GuidRecord => r !== undefined);
   }
 
-  /** The kept-apart warning, then {@link duplicateSetWarnings} over the written `lines`. */
-  warnings(lines: readonly string[], modelOffsets: ReadonlyMap<string, number>): string[] {
+  /**
+   * The kept-apart warning, then {@link duplicateSetWarnings} and {@link untypedTypeWarnings} over the written
+   * `lines`. `untyped` pairs each occurrence a later typing relation lost to an earlier one with that relation's type.
+   */
+  warnings(
+    lines: readonly string[],
+    modelOffsets: ReadonlyMap<string, number>,
+    untyped: readonly (readonly [number, number])[] = [],
+  ): string[] {
     if (this.keptApart === 0) return [];
     const named = [...this.keptApartGuids].sort().slice(0, NAMED_GUIDS).join(', ');
     return [
       `${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${named}`,
       ...duplicateSetWarnings(lines, this.keptApartIds, modelOffsets, readLeadingGuid),
+      ...untypedTypeWarnings(lines, this.keptApartIds, untyped, modelOffsets, readLeadingGuid),
     ];
   }
 }

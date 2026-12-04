@@ -313,6 +313,10 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
     assert_eq!(warnings, vec![format!(
         "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
         guid("tpset"), guid("walltype"),
+    ), format!(
+        // B's typing relation was dropped by that claim, so the edited type is written untyped: said so.
+        "1 occurrence(s) keep the first model's type; a later model's edited type is written untyped (#12648): wall {} typed by {} in model b",
+        guid("wall"), edited.split('\'').nth(1).unwrap(),
     )]);
 }
 

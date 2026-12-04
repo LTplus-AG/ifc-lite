@@ -167,6 +167,8 @@ pub(super) struct ParentClaims {
     folds: HashMap<u32, (usize, Vec<u32>)>,
     /// Later rels withheld with partners no owner could take: final rel id → how many.
     unfolded: Vec<(u32, usize)>,
+    /// Occurrences a later typing rel lost to an earlier one, each with that rel's type (#12648).
+    pub(super) untyped: Vec<(u32, u32)>,
 }
 
 impl ParentClaims {
@@ -178,7 +180,14 @@ impl ParentClaims {
 
     /// The claims of a merge written as `schema` (any spelling `canon` reads).
     pub(super) fn for_schema(schema: &str) -> Self {
-        Self { schema: crate::schema_convert::canon(schema), claimed: HashMap::new(), owners: HashMap::new(), folds: HashMap::new(), unfolded: Vec::new() }
+        Self {
+            schema: crate::schema_convert::canon(schema),
+            claimed: HashMap::new(),
+            owners: HashMap::new(),
+            folds: HashMap::new(),
+            unfolded: Vec::new(),
+            untyped: Vec::new(),
+        }
     }
 
     /// Decide how to write one final line of type `rel_type`, recording what it
@@ -206,7 +215,13 @@ impl ParentClaims {
                 Some(Side::List(members)) => {
                     let claimed = self.claimed.entry(rule.inverse).or_default();
                     if dedupe {
-                        strip.extend(members.iter().copied().filter(|m| claimed.contains_key(m)));
+                        let redundant: Vec<u32> = members.iter().copied().filter(|m| claimed.contains_key(m)).collect();
+                        // An occurrence keeping an earlier type: warned of when this rel's type was re-stamped (#12648).
+                        let typed_by = (rel_type == "IFCRELDEFINESBYTYPE").then(|| read_side(&line, rule.partner)).flatten();
+                        if let Some(Side::Single(ty)) = typed_by {
+                            self.untyped.extend(redundant.iter().map(|&m| (m, ty)));
+                        }
+                        strip.extend(redundant);
                     }
                 }
                 Some(Side::Single(entity)) => {

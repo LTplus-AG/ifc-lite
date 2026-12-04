@@ -226,8 +226,11 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const original = types.find(line => line.includes(`'${guid('walltype')}'`))!.split('=')[0];
     const typing = linesOf(content, 'IFCRELDEFINESBYTYPE').filter(line => line.includes('(#6)'));
     expect(typing).toEqual([expect.stringMatching(new RegExp(`,${original}\\);$`))]);
+    // B's typing relation was dropped by that claim, so the edited type is written untyped: said so.
+    const editedGuid = /'([^']+)'/.exec(edited)![1];
     expect(keptApart(warnings)).toEqual([
       `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('tpset')}, ${guid('walltype')}`,
+      `1 occurrence(s) keep the first model's type; a later model's edited type is written untyped (#12648): wall ${WALL} typed by ${editedGuid} in model b`,
     ]);
   });
 

@@ -380,10 +380,11 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         offset = next;
     }
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
+    let untyped = std::mem::take(&mut parents.untyped); // occurrences a later typing rel lost (#12648)
     if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset) {
         return stats.refused(error);
     }
-    stats.warnings.extend(kept_apart.warnings(&out)); // on the final records, as TypeScript reads them
+    stats.warnings.extend(kept_apart.warnings(&out, &untyped)); // on the final records, as TypeScript reads them
     (out, stats)
 }
 

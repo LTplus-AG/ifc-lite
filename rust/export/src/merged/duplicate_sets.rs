@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! An element that now carries two property sets of one name (#12648).
+//! An element that now carries two property sets of one name, and an
+//! occurrence whose later type was re-stamped but not attached (#12648).
 //!
 //! A property set kept apart by content is written beside the earlier set it
 //! repeats, and the later model's relation attaches it to the element both
@@ -8,6 +9,11 @@
 //! written records, record by record as a record may span lines, once the
 //! output is final, and only when a copy was re-stamped. The TypeScript twin
 //! is `packages/export/src/merged-duplicate-sets.ts`.
+//!
+//! An occurrence typed in two models keeps the first model's type, as
+//! IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
+//! edited copy, it is written with nothing typed by it, and
+//! [`untyped_type_warning`] says so.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -20,6 +26,11 @@ use crate::step_text::ref_spans;
 
 /// How many elements the warning names.
 const NAMED_ELEMENTS: usize = 3;
+
+/// The model whose id range holds `final_id`: the last one starting below it.
+fn model_of(models: &[(u32, String)], final_id: u32) -> Option<usize> {
+    models.iter().rposition(|&(offset, _)| offset < final_id)
+}
 
 /// The warning for every written element carrying property sets of one name
 /// from different models, where one of them is a re-stamped copy (`kept_apart`,
@@ -50,8 +61,7 @@ pub(super) fn duplicate_set_warning(out: &str, kept_apart: &HashSet<u32>, models
             }
         }
     }
-    // The model whose id range holds `final_id`: the last one starting below it.
-    let model_of = |final_id: u32| models.iter().rposition(|&(offset, _)| offset < final_id);
+    let model_of = |final_id: u32| model_of(models, final_id);
     let (mut entries, mut elements) = (BTreeSet::new(), HashSet::new());
     for (&object, sets) in &sets_of {
         for name in sets.iter().filter(|set| kept_apart.contains(set)).filter_map(|set| names.get(set)) {
@@ -72,5 +82,45 @@ pub(super) fn duplicate_set_warning(out: &str, kept_apart: &HashSet<u32>, models
     (!entries.is_empty()).then(|| format!(
         "{} element(s) now carry property sets of the same name from different models, all kept (#12648): {}",
         elements.len(), named.join("; "),
+    ))
+}
+
+/// The warning for every occurrence that keeps the first model's type while a
+/// later model's typing rel to a re-stamped copy of it was dropped by the
+/// one-parent claim. `untyped` pairs each occurrence with that rel's type, by
+/// final id; the rest is as for [`duplicate_set_warning`].
+pub(super) fn untyped_type_warning(
+    out: &str,
+    kept_apart: &HashSet<u32>,
+    untyped: &[(u32, u32)],
+    models: &[(u32, String)],
+) -> Option<String> {
+    let dropped: Vec<(u32, u32)> = untyped.iter().copied().filter(|(_, ty)| kept_apart.contains(ty)).collect();
+    if dropped.is_empty() {
+        return None;
+    }
+    let wanted: HashSet<u32> = dropped.iter().flat_map(|&(occurrence, ty)| [occurrence, ty]).collect();
+    let mut line_of: HashMap<u32, (&str, &str)> = HashMap::new();
+    let mut scanner = EntityScanner::new(out);
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        if wanted.contains(&id) {
+            line_of.insert(id, (keyword, &out[start..end]));
+        }
+    }
+    let guid = |id: u32| {
+        line_of.get(&id).and_then(|(_, line)| read_leading_guid(line)).unwrap_or_else(|| format!("#{id}"))
+    };
+    let entries: BTreeSet<String> = dropped.iter().map(|&(occurrence, ty)| {
+        let kind = line_of.get(&occurrence).map_or("occurrence".to_owned(), |(keyword, _)| {
+            let lower = keyword.to_ascii_lowercase();
+            lower.strip_prefix("ifc").unwrap_or(&lower).to_owned()
+        });
+        let model = model_of(models, ty).map_or("?", |m| models[m].1.as_str());
+        format!("{kind} {} typed by {} in model {model}", guid(occurrence), guid(ty))
+    }).collect();
+    let named: Vec<&str> = entries.iter().take(NAMED_ELEMENTS).map(String::as_str).collect();
+    Some(format!(
+        "{} occurrence(s) keep the first model's type; a later model's edited type is written untyped (#12648): {}",
+        entries.len(), named.join("; "),
     ))
 }

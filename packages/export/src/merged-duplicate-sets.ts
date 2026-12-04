@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * An element that now carries two property sets of one name (#12648).
+ * An element that now carries two property sets of one name, and an
+ * occurrence whose later type was re-stamped but not attached (#12648).
  *
  * A property set kept apart by content is written beside the earlier set it
  * repeats, and the later model's relation attaches it to the element both
@@ -11,6 +12,11 @@
  * reports each such element with the models the sets came from. Read from the
  * written records, and only when a copy was re-stamped. The Rust twin is
  * `merged/duplicate_sets.rs`.
+ *
+ * An occurrence typed in two models keeps the first model's type, as
+ * IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
+ * edited copy, it is written with nothing typed by it, and
+ * {@link untypedTypeWarnings} says so.
  */
 
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
@@ -22,6 +28,14 @@ import { refsOutsideStrings } from './step-subset-relations.js';
 const NAMED_ELEMENTS = 3;
 
 const refOf = (item: string | undefined): number | undefined => /^#\d+$/.test(item ?? '') ? Number(item!.slice(1)) : undefined;
+
+/** The models in merge order, and the index of the one whose id range holds a final id: the last one starting below it. */
+function modelLabels(
+  modelOffsets: ReadonlyMap<string, number>,
+): { models: [string, number][]; modelOf: (finalId: number) => number } {
+  const models = [...modelOffsets].sort((a, b) => a[1] - b[1]);
+  return { models, modelOf: finalId => models.reduce((found, [, offset], i) => (offset < finalId ? i : found), -1) };
+}
 
 /**
  * The warning for every written element carrying property sets of one name
@@ -51,9 +65,7 @@ export function duplicateSetWarnings(lines: readonly string[], keptApart: Readon
       }
     }
   }
-  const models = [...modelOffsets].sort((a, b) => a[1] - b[1]);
-  // The model whose id range holds `finalId`: the last one starting below it.
-  const modelOf = (finalId: number) => models.reduce((found, [, offset], i) => (offset < finalId ? i : found), -1);
+  const { models, modelOf } = modelLabels(modelOffsets);
   const entries = new Set<string>(), elements = new Set<number>();
   for (const [object, sets] of setsOf) {
     for (const copy of sets.filter(set => keptApart.has(set) && names.has(set))) {
@@ -70,4 +82,38 @@ export function duplicateSetWarnings(lines: readonly string[], keptApart: Readon
   if (entries.size === 0) return [];
   const named = [...entries].sort().slice(0, NAMED_ELEMENTS).join('; ');
   return [`${elements.size} element(s) now carry property sets of the same name from different models, all kept (#12648): ${named}`];
+}
+
+/**
+ * The warning for every occurrence that keeps the first model's type while a
+ * later model's typing relation to a re-stamped copy of it was dropped by the
+ * one-parent claim. `untyped` pairs each occurrence with that relation's type,
+ * by final id; the rest is as for {@link duplicateSetWarnings}.
+ */
+export function untypedTypeWarnings(
+  lines: readonly string[],
+  keptApart: ReadonlySet<number>,
+  untyped: readonly (readonly [number, number])[],
+  modelOffsets: ReadonlyMap<string, number>,
+  guidOf: (line: string) => string | null,
+): string[] {
+  const dropped = untyped.filter(([, type]) => keptApart.has(type));
+  if (dropped.length === 0) return [];
+  const wanted = new Set(dropped.flat()), lineOf = new Map<number, string>();
+  for (const line of lines) {
+    const id = Number(/^\s*#(\d+)\s*=/.exec(line)?.[1]);
+    if (wanted.has(id)) lineOf.set(id, line);
+  }
+  const { models, modelOf } = modelLabels(modelOffsets);
+  const entries = new Set(dropped.map(([occurrence, type]) => {
+    const line = lineOf.get(occurrence) ?? '';
+    const frame = stepRecordFrame(line);
+    const keyword = frame === null ? 'occurrence' : line.slice(frame.head.typeStart, frame.head.typeEnd).toLowerCase();
+    const kind = keyword.replace(/^ifc/, '');
+    const guid = (id: number) => guidOf(lineOf.get(id) ?? '') ?? `#${id}`;
+    return `${kind} ${guid(occurrence)} typed by ${guid(type)} in model ${models[modelOf(type)]?.[0] ?? '?'}`;
+  }));
+  const named = [...entries].sort().slice(0, NAMED_ELEMENTS).join('; ');
+  const head = `${entries.size} occurrence(s) keep the first model's type; a later model's edited type is written untyped`;
+  return [`${head} (#12648): ${named}`];
 }

@@ -78,21 +78,18 @@ Every rule in Part 1 names one of these consequences:
 
 * A *load error* means the document cannot be used at all: a loader rejects it, and nothing that
   pins it is evaluated.
-* An *evaluation error* fails one instance: none of its baked nodes, derived record, properties,
-  `ifclite::param::ifc` values or generated children is written ([step 9](#steps)). The
+* An *evaluation error* fails one instance, and none of its outputs is written ([step 9](#steps)). The
   [Error model](#error-model) lists the evaluation errors and how they propagate.
 * A *validation error* means a file or a node breaks a carrier rule, and a validator reports it
   against that file or node. What a reader or evaluator then does with a failed node is open
   ([Annex C](#annex-c-open-items) item 52).
 * A *lint warning* is reported; nothing fails.
 
-One failure has one kind. A value outside its range or off its step is a load error in a
-definition's `default` and an evaluation error of the instance when it is a stored value
-([Inputs](#inputs)). A validator that evaluates reports an evaluation error of a node as a
+One failure has one kind. A validator that evaluates reports an evaluation error of a node as a
 validation error of that node; this is the only place a failure changes kind. A file that breaks a
 writer MUST is a validation error unless the rule states another kind.
 
-A *diagnostic* is a message a tool reports to its user. No carrier key holds one in v1.0.
+No carrier key holds a diagnostic in v1.0.
 
 ## Definition documents
 
@@ -532,10 +529,7 @@ A profile lies in the local xy plane of the `at` of the `extrude` or `revolve` t
 lower-left corner (rectangles) or centre (circles) at the profile `origin`, default 0. In an op's
 `at`, local x is `refDirection`, local z is `axis`, local y is `axis × refDirection`. An `at` with
 only `origin` keeps the axes of its parent frame: the frame of the enclosing `group`, or else the
-object frame. An op in a `group` is placed in the group's frame. The window shows one case: its
-sash group's `at` has only `origin`, and each handle `use` in it is placed at its own `at` shifted
-by that origin, as the handle children's `usd::xformop` in
-[casement-in-wall.ifcx](examples/casement-in-wall.ifcx) show. Other compositions of frames are open
+object frame. An op in a `group` is placed in the group's frame. Other compositions of frames are open
 ([Annex C](#annex-c-open-items) item 54). A frame's
 `origin` is a `list` of three lengths (two in the `at` of a 2D op or of a group of them,
 [View cut and authored 2D](#view-cut-and-authored-2d)), its `axis` and `refDirection` each a
@@ -608,13 +602,13 @@ the parent's representations. A slot input's `type` is
 `{"slot": {"class": "<IFC class>", "requires": {"inputs"?: {<input id>: <value type>}, "ports"?: [<port id>, …]}}}`:
 the class and the inputs and ports a candidate must have. A slot value whose definition has another
 class, or lacks one of those inputs with that type or one of those ports, is a validation error of
-the node that holds it ([Annex C](#annex-c-open-items) item 52). Its
+the node that holds it. Its
 value is `{definition, digest, values?}`. A slot input is type-scoped unless it says
 `"scope": "instance"`.
 
 **Nested value precedence**, highest first: the `use` op's `values`; the slot value's `values`; the
 nested definition's defaults. A slot value that sets an input the `use` binds is a validation error
-of the node that holds it ([Annex C](#annex-c-open-items) item 52).
+of the node that holds it.
 
 **Generated children carry output, not overrides.** A shared child has no type node. The writer MUST
 store the resolved value of every input of its definition on the child, so a reader sees them
@@ -703,7 +697,7 @@ duplicate key). The IFC GlobalId is the path's 128 bits in IFC base-64: `handle:
 Files use the header of the TypeSpec model (`ifcxVersion`, `dataVersion`) and UUID paths.
 
 Keys use the provisional publisher prefix `ifclite::param::`
-([ADR 0001](adr/0001-ifcx-extension-namespace.md)). Value keys and the `definitionKey` are defined
+([ADR 0001](adr/0001-ifcx-extension-namespace.md)). Value keys, the `definitionKey` and the forms of stored values are defined
 in [Stored values](#stored-values).
 
 | Key | Schema | Release | Meaning |
@@ -786,8 +780,6 @@ core or generated schema that differs from the one regenerated from the pinned d
 validation error. With an unresolved definition, a reader MUST treat the object as baked only and
 MUST NOT trust its inline generated schema.
 
-**Structured values.** Stored values take the forms in [Stored values](#stored-values).
-
 **Baked children.** Names are `<identifier>`, plus `@<targetView>` when the entry has one, plus
 `.<part>` when the representation is split. Solids split by part: an op whose `material` is a bare
 reference to a material input belongs to the part named after that input; any other `material`
@@ -850,8 +842,8 @@ the result.
    context. Their results are written as the property keys and as `ifclite::param::ifc` `{type}`.
    Checks are not evaluated on a type node; they run on each instance.
 7. **Errors.** A value outside its range or off its step, or an evaluation error in step 6, fails
-   the type node's evaluation, and a writer MUST NOT write that type node; a validator reports it
-   as a validation error of the type node ([Error kinds](#error-kinds)).
+   the type node's evaluation ([Error kinds](#error-kinds)), and a writer MUST NOT write that type
+   node.
 
 ## Hashes
 
@@ -961,17 +953,15 @@ error that reaches only an envelope the effective profile leaves out, are open
    are not in canonical form, typecheck, reject cycles in `derived`, op references and `use` value
    bindings within the document (a load error; what a binding cycle is, given that `values` binds in
    the parent scope, is open, [Annex C](#annex-c-open-items) item 59; a cycle through `bind::` keys
-   across nodes is a validation error, [Context](#context)), and compute the static cost bound (the
-   weighted cost of [Resource limits](#resource-limits)), charging every
+   across nodes is a validation error, [Context](#context)), and compute the [static cost bound](#resource-limits), charging every
    expanded `use`; a slot `use` is charged at the candidate its slot value resolves to, read before
    the bound.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys, then the
    reserved `handedness` context. An instance override of a type-scoped input is a validation error
-   of the instance's node ([Annex C](#annex-c-open-items) item 52). A value outside its inclusive
+   of the instance's node. A value outside its inclusive
    range, or off its step by the [step test](#inputs), is an evaluation error (codes `range`, `step`).
 5. **Checks**, reading derived values. Every check is evaluated. A failed `error` check is an
-   evaluation error, so step 9 applies and no geometry, ports, properties or `ifc` values are
-   written; a failed `warning` check fails nothing and is reported as a diagnostic. An error in a check's
+   evaluation error, so step 9 applies; a failed `warning` check fails nothing and is reported as a diagnostic. An error in a check's
    expression fails that check with severity `error`; the other checks are still evaluated.
 6. **Geometry** per representation in the effective bake profile.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
@@ -1235,8 +1225,8 @@ publisher-key route covers ([Annex C](#annex-c-open-items) item 51).
 
 `get` has args `[value, "<field>"]`; a field after any expression that is not a name, a
 parenthesised name included, is `get`. `lambda` is `[variable, body]` and right-associative
-(`x => y => x` is `x => (y => x)`); its left side is one name, not a parenthesised one. A lambda
-is allowed only as a direct argument of `map` ([Builtins](#builtins)). `range` and `map` count against the
+(`x => y => x` is `x => (y => x)`); its left side is one name, not a parenthesised one.
+`range` and `map` count against the
 list length limit. A frame with `rotate` is `{origin, rotate: {axis, angle}}`.
 
 # Annex A. Worked examples (informative)
@@ -1501,9 +1491,9 @@ Each item names the section it belongs to.
 52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: an override of a type-scoped input, a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).
 53. Which operands are geometry arguments, so that an error reaching them stops evaluation (`when`, the op member `material`, an op's `at`, `part`), and whether an error that reaches only an envelope fails the instance when the effective profile leaves out `Clearance` ([Error model](#error-model)).
 54. How frames compose beyond the window's case: a `group` whose `at` has axes, a profile op's own `at` inside an `extrude` or `revolve`, a `use` op's `at` over the ops of a child that is not shared, and a `repeat` body ([Representations](#representations)).
-55. Flex cases: the form of `expect.properties`, and which bake profile a case evaluates under, which decides `geometry: "none"` when an error reaches only an envelope ([Flex cases](#flex-cases)).
+55. Flex cases: the form of `expect.properties`, and which bake profile a case evaluates under ([Flex cases](#flex-cases); see item 53).
 56. Baked child names that collide: a `Clearance` representation entry beside envelopes, and a part named like an envelope (`Clearance.material` against an envelope `material`) ([IFCX carrier](#ifcx-carrier)).
-57. A boolean a kernel rejects is an evaluation error; with no boolean mesh rule, two kernels can disagree on whether an instance fails, and on a flex `geometry: "none"` ([Steps](#steps), item 30).
+57. With no boolean mesh rule, two kernels can disagree on whether a boolean fails, and so on whether an instance fails and on a flex `geometry: "none"` ([Steps](#steps), item 30).
 58. The types of a `repeat`'s `count` (an integer), `max` (an integer literal) and `key` (a string), and whether a value of another type is a load or an evaluation error ([`repeat`](#repeat)).
 59. What a cycle in `use` value bindings is, given that `values` binds in the parent scope ([Steps](#steps), [`use` and slots](#use-and-slots)).
 60. What `lookup` returns for a `null` cell in the column it reads ([Tables and data packages](#tables-and-data-packages)).

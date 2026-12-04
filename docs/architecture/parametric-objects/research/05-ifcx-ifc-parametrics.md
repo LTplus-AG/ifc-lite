@@ -206,8 +206,6 @@ My own list of the IFCX use cases a parametric standard touches:
 
 ## 2. My earlier public proposals
 
-Public:
-
 - **IFC5-development PR #130** "Minimal Tier-M geometry: a JSON triangle mesh + tier-selective
   loading" (open and unmerged, opened 2026-07-02; my own proposal). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
   optional `normals`/`uvs`, plus provenance `derivedFrom`, `sourceHash`, `faceGroups`. A
@@ -579,7 +577,7 @@ The hard problem is the **derived cache under inheritance**. If the type carries
    by whichever tool changed the parameter. Simple, matches #54's "closest wins" behaviour.
 2. `sourceHash` on the cache = hash of (definition id + resolved parameter values). A consumer
    that can evaluate checks it and re-derives; one that can't draws the stale mesh and may flag
-   it. This is the tiers prototype's `sourceHash` generalised from "source record" to "resolved inputs".
+   it. This is my tiers prototype's `sourceHash` generalised from "source record" to "resolved inputs".
 3. Parameters only at type level (IFC's model); instances only place. Loses the main benefit.
 
 Option 1 + 2 together is the only one that keeps dumb viewers correct. It implies a rule:

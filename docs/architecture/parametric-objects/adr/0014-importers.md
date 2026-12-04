@@ -58,7 +58,7 @@ No proprietary host content file is parsed or written.
 
 * An MC class gains product geometry only once its reference definition exists; row data
   alone does not produce a shape.
-* Host integrations are out of scope of this work; the standard defines only the contract
-  they would use.
+* Host integrations are out of scope of this work; the standard defines only the host
+  exchange contract.
 * Host formulas need translation with documented rounding and unit differences. Geometry
   locked to reference planes has no formula to extract, so it arrives as baked types.

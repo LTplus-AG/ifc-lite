@@ -258,11 +258,8 @@ function jsonDepth(x) {
   }
   return max;
 }
-// AST depth: the nodes on the longest root-to-leaf path, a lit's arguments adding none.
+// AST depth: the nodes on the longest root-to-leaf path, a lit's arguments adding none; visitAst checks it.
 const AST_DEPTH = 256;
-const astDepth = (n) => (n.op === 'lit' ? 1 : 1 + Math.max(0, ...n.args.filter((a) => typeof a !== 'string').map(astDepth)));
-// Whether a value holds an op of one of these names at any depth.
-const holdsOp = (x, names) => isPlainObject(x) && names.includes(x.op) || (x !== null && typeof x === 'object' && Object.values(x).some((v) => holdsOp(v, names)));
 // Throws on a cycle in a graph of name -> names it reads.
 function acyclic(graph, what) {
   const state = {};
@@ -279,6 +276,8 @@ const refsOf = (x, out = new Set()) => {
   else if (x !== null && typeof x === 'object') Object.values(x).forEach((v) => refsOf(v, out));
   return out;
 };
+// A value type that is ordered and stepped: a quantity or an integer.
+const ordered = (t) => !!VALUE_TYPES[t]?.dim || t === 'integer';
 const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
 const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
@@ -482,9 +481,10 @@ function loadChecks(d) {
     }
   }
   // The shared namespace: one name, one declaration; `handedness` is reserved, `true` and `false` are literals.
-  const shared = ['inputs', 'derived', 'tables', 'enums', 'datums', 'context'].flatMap((m) => (isPlainObject(d[m]) ? Object.keys(d[m]) : []));
-  for (const [i, n] of shared.entries()) {
-    if (shared.indexOf(n) !== i || ['handedness', 'true', 'false'].includes(n)) throw new Error(`${n} is declared twice or reserved in the shared namespace`);
+  const shared = new Set();
+  for (const n of ['inputs', 'derived', 'tables', 'enums', 'datums', 'context'].flatMap((m) => (isPlainObject(d[m]) ? Object.keys(d[m]) : []))) {
+    if (shared.has(n) || ['handedness', 'true', 'false'].includes(n)) throw new Error(`${n} is declared twice or reserved in the shared namespace`);
+    shared.add(n);
   }
   for (const [id, inp] of Object.entries(d.inputs || {})) {
     if (!ID_GRAMMAR.test(id)) throw new Error(`input id ${JSON.stringify(id)} does not match the id grammar`);
@@ -497,7 +497,7 @@ function loadChecks(d) {
     // Default, range and step literals have the input's type. Only quantity and integer inputs
     // take a range (two bounds) or a step; an angle's range and step all use `deg` or none does.
     const dim = typeof t === 'string' ? VALUE_TYPES[t]?.dim : undefined;
-    const stepped = !!dim || t === 'integer';
+    const stepped = ordered(t);
     if (!stepped && (Object.hasOwn(inp, 'range') || Object.hasOwn(inp, 'step'))) throw new Error(`inputs.${id}: range and step need a quantity or integer input`);
     if (Object.hasOwn(inp, 'range') && !(Array.isArray(inp.range) && inp.range.length === 2)) throw new Error(`inputs.${id}: range is a list of two bounds`);
     const bounds = [...(inp.range || []), ...(Object.hasOwn(inp, 'step') ? [inp.step] : [])];
@@ -574,7 +574,8 @@ function loadChecks(d) {
   // `fieldless` holds the names in scope that cannot take a field: a repeat index joins it in its
   // repeat's key and body, and a lambda variable, which shadows any name, leaves it in its body.
   // A lambda is allowed only as a direct argument of `map`; one as a lambda's body is pending and loads.
-  const visitAst = (n, fieldless, parent) => {
+  const visitAst = (n, fieldless, parent, depth = 1) => {
+    if (depth > AST_DEPTH) throw new Error(`an expression deeper than ${AST_DEPTH} nodes`);
     if (n.op === 'ref' && n.args.length > 1 && fieldless.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
     if (n.op === 'lambda' && parent !== 'map' && parent !== 'lambda') throw new Error('a lambda is allowed only as an argument of map');
     if (n.op === 'lookup') {
@@ -582,27 +583,24 @@ function loadChecks(d) {
       if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
       // On an inline table: a lookup column, one key per key column, and one numeric key column for nearest and range.
       const col = (c) => own(t.columns, c);
-      const numeric = (c) => !!VALUE_TYPES[col(c)?.type]?.dim || col(c)?.type === 'integer';
       if (t.columns && col(n.args[2].args[0])?.role !== 'lookup') throw new Error(`lookup reads ${n.args[2].args[0]}, which is not a lookup column`);
       if (Array.isArray(t.keys) && n.args[1].args.length !== t.keys.length) throw new Error('lookup takes one key value per key column');
-      if (t.columns && n.args[3].args[0] !== 'exact' && !(t.keys?.length === 1 && numeric(t.keys[0]))) throw new Error('nearest and range need one numeric key column');
+      if (t.columns && n.args[3].args[0] !== 'exact' && !(t.keys?.length === 1 && ordered(col(t.keys[0])?.type))) throw new Error('nearest and range need one numeric key column');
     }
     const inner = n.op === 'lambda' ? new Set([...fieldless].filter((x) => x !== n.args[0])) : fieldless;
-    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, inner, n.op);
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, inner, n.op, depth + 1);
   };
   const opIds = new Set(); const opOf = {};
-  const walk = (x, fieldless) => {
-    if (isAstNode(x)) {
-      if (astDepth(x) > AST_DEPTH) throw new Error(`an expression deeper than ${AST_DEPTH} nodes`);
-      return visitAst(x, fieldless);
-    }
-    if (Array.isArray(x)) return x.forEach((v) => walk(v, fieldless));
+  // `keyless`: inside the body of a repeat with no key, where a use or element is a load error.
+  const walk = (x, fieldless, keyless = false) => {
+    if (isAstNode(x)) return visitAst(x, fieldless);
+    if (Array.isArray(x)) return x.forEach((v) => walk(v, fieldless, keyless));
     if (!isPlainObject(x)) return;
     if (typeof x.op === 'string' && Object.hasOwn(OPS, x.op)) {
       if ((x.op === 'use' || x.op === 'element') && typeof x.id !== 'string') throw new Error(`a ${x.op} op needs an id`);
       if (x.op === 'use' && Object.hasOwn(x, 'ref') === Object.hasOwn(x, 'slot')) throw new Error(`use ${x.id} takes exactly one of ref and slot`);
-      if (x.op === 'repeat' && !Object.hasOwn(x, 'key') && holdsOp(x.body, ['use', 'element'])) throw new Error('a repeat whose body holds a use or element needs a key');
-      if (x.op === 'repeat' && (names.has(x.index) || shared.includes(x.index))) throw new Error(`repeat index ${x.index} is a name of the shared namespace`);
+      if (keyless && (x.op === 'use' || x.op === 'element')) throw new Error('a repeat whose body holds a use or element needs a key');
+      if (x.op === 'repeat' && (x.index === 'handedness' || shared.has(x.index))) throw new Error(`repeat index ${x.index} is a name of the shared namespace`);
       if (Object.hasOwn(x, 'id')) {
         if (!ID_GRAMMAR.test(x.id) || opIds.has(x.id)) throw new Error(`op id ${JSON.stringify(x.id)} is outside the id grammar or not unique`);
         opIds.add(x.id); if (Array.isArray(x.of)) opOf[x.id] = x.of;
@@ -610,17 +608,19 @@ function loadChecks(d) {
     }
     if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
     const inner = x.op === 'repeat' && typeof x.index === 'string' ? new Set([...fieldless, x.index]) : fieldless;
-    for (const [k, v] of Object.entries(x)) walk(v, k === 'key' || k === 'body' ? inner : fieldless);
+    const innerKeyless = keyless || (x.op === 'repeat' && !Object.hasOwn(x, 'key'));
+    for (const [k, v] of Object.entries(x)) walk(v, k === 'key' || k === 'body' ? inner : fieldless, k === 'body' ? innerKeyless : keyless);
   };
   for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, names);
   // No cycle among derived values or among op references.
-  acyclic(Object.fromEntries(Object.entries(d.derived || {}).map(([id, e]) => [id, [...refsOf(e?.expr)]])), 'derived');
+  const derivedReads = Object.fromEntries(Object.entries(d.derived || {}).map(([id, e]) => [id, [...refsOf(e?.expr)]]));
+  acyclic(derivedReads, 'derived');
   acyclic(opOf, 'op');
   // `ifc.type` reads no instance-scoped input and no context, directly or through derived values.
   const reads = new Set(); const pendingReads = [...refsOf(d.ifc?.type)];
   while (pendingReads.length) {
     const n = pendingReads.pop(); if (reads.has(n)) continue; reads.add(n);
-    if (Object.hasOwn(d.derived || {}, n)) pendingReads.push(...refsOf(d.derived[n]?.expr));
+    if (Object.hasOwn(derivedReads, n)) pendingReads.push(...derivedReads[n]);
   }
   for (const n of reads) {
     if (n === 'handedness' || Object.hasOwn(d.context || {}, n) || own(d.inputs, n)?.scope === 'instance') throw new Error(`ifc.type reads ${n}, which is instance-scoped or a context`);

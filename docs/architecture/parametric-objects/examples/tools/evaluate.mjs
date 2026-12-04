@@ -301,8 +301,7 @@ export function runFlex(doc, packages = {}) {
       // After an evaluation error no port or property is written: only an absent or empty map may be expected.
       const none = (m) => m === undefined || (isPlainObject(m) && !Object.keys(m).length);
       if (!geometry) {
-        // An expected `properties` that is not a map is already reported above.
-        if (!none(c.expect.ports) || (isMap && !none(c.expect.properties))) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some');
+        if (!none(c.expect.ports) || !none(expected)) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some');
       } else if (evaluated) {
         if (c.expect.ports !== undefined && jcs(ports) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(ports)}`);
         for (const [k, want] of Object.entries(expected)) {

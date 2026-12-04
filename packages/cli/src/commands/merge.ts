@@ -25,11 +25,16 @@ type RootContainerMode = typeof ROOT_CONTAINER_MODES[number];
 const STOREY_MODES = ['by-name', 'by-elevation', 'by-name-then-elevation'] as const;
 type StoreyMode = typeof STOREY_MODES[number];
 
+const MERGE_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3'] as const;
+const isMergeSchema = (v: string | undefined): v is (typeof MERGE_SCHEMAS)[number] => (MERGE_SCHEMAS as readonly (string | undefined)[]).includes(v);
+
 export async function mergeCommand(args: string[]): Promise<void> {
   const outPath = getFlag(args, '--out');
   if (!outPath) fatal('--out is required: ifc-lite merge <file1.ifc> <file2.ifc> --out merged.ifc');
 
-  const schema = getFlag(args, '--schema') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | undefined;
+  // Read as convert reads it, so a lowercase value is neither passed on nor let past the pre-check (#12710).
+  const schema = getFlag(args, '--schema')?.toUpperCase();
+  if (schema !== undefined && !isMergeSchema(schema)) fatal(`--schema must be one of: ${MERGE_SCHEMAS.join(', ')}`);
   const jsonOutput = hasFlag(args, '--json');
 
   // How to reconcile models whose length unit differs from the first file's.
@@ -97,7 +102,6 @@ export async function mergeCommand(args: string[]): Promise<void> {
   // A model in another schema is converted on the way in: the pre-check MCP model_merge runs, so a type the
   // merge cannot convert is refused by name before anything is written (#12710), and before the rest is
   // parsed. MergedExporter runs no source pre-pass (#12692).
-  const previewed = (v: string | undefined): v is 'IFC2X3' | 'IFC4' | 'IFC4X3' => v === 'IFC2X3' || v === 'IFC4' || v === 'IFC4X3';
   const models = [];
   for (let i = 0; i < files.length; i++) {
     const store = await loadIfcFile(files[i]);
@@ -105,7 +109,7 @@ export async function mergeCommand(args: string[]): Promise<void> {
     models.push({ id: `model-${i}`, name, dataStore: store });
     process.stderr.write(`  Loaded ${files[i]} (${store.entityCount} entities)\n`);
     const from = store.schemaVersion;
-    if (from === target || !previewed(from) || !previewed(target)) continue;
+    if (from === target || !isMergeSchema(from)) continue;
     const loss = analyzeConversionLoss(store, from, target, { sourcePrePasses: false });
     for (const line of loss.describe()) process.stderr.write(`  ${name} (${from} to ${target}): ${line}\n`);
     if (loss.hasBlocking) {

@@ -23,6 +23,7 @@ const FACE_SET = `#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.))
 describe('mergeCommand conversion pre-check (#12710)', () => {
   let stderr = '';
   const dirs: string[] = [];
+  const EXIT = 'process.exit called';
   afterEach(async () => {
     vi.restoreAllMocks();
     await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
@@ -30,6 +31,7 @@ describe('mergeCommand conversion pre-check (#12710)', () => {
   const setup = async (second: string) => {
     stderr = '';
     vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => { stderr += chunk; return true; }) as typeof process.stderr.write);
+    vi.spyOn(process, 'exit').mockImplementation((): never => { throw new Error(EXIT); });
     const dir = await mkdtemp(join(tmpdir(), 'ifc-lite-merge-'));
     dirs.push(dir);
     const [a, b, out] = ['a.ifc', 'b.ifc', 'out.ifc'].map((f) => join(dir, f));
@@ -39,11 +41,19 @@ describe('mergeCommand conversion pre-check (#12710)', () => {
   };
 
   it('refuses a face set a merge into IFC2X3 cannot convert, naming it, and writes nothing', async () => {
-    const { a, b, out } = await setup(FACE_SET);
-    await expect(mergeCommand([a, b, '--schema', 'IFC2X3', '--out', out])).rejects.toThrow();
-    expect(stderr).toContain('Cannot merge b.ifc into IFC2X3');
-    expect(stderr).toContain('IFCTRIANGULATEDFACESET');
-    await expect(stat(out)).rejects.toThrow();
+    for (const flag of ['IFC2X3', 'ifc2x3']) { // the flag is read as convert reads it
+      const { a, b, out } = await setup(FACE_SET);
+      await expect(mergeCommand([a, b, '--schema', flag, '--out', out])).rejects.toThrow(EXIT);
+      expect(stderr, flag).toContain('Cannot merge b.ifc into IFC2X3');
+      expect(stderr, flag).toContain('IFCTRIANGULATEDFACESET');
+      await expect(stat(out)).rejects.toThrow();
+    }
+  });
+
+  it('refuses a --schema it cannot merge into', async () => {
+    const { a, b, out } = await setup('');
+    await expect(mergeCommand([a, b, '--schema', 'IFC5', '--out', out])).rejects.toThrow(EXIT);
+    expect(stderr).toContain('--schema must be one of: IFC2X3, IFC4, IFC4X3');
   });
 
   it('still merges into IFC2X3 what converts, and into IFC4 the face set itself', async () => {

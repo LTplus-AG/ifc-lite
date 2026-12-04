@@ -54,7 +54,6 @@ export {
   classifyEntityTypeConversion,
   type ConversionLossReport,
   type ConversionLossEntry,
-  type ConversionLossOptions,
   type EntityConversionInfo,
   type EntityConversionKind,
 } from './schema-conversion-loss-report.js';

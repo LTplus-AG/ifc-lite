@@ -19,9 +19,10 @@ are repo-relative. Each claim points at a file and line unless stated. Nothing h
   faceted/advanced B-rep, 14 profile families, mapped items). Its processor interface is **coupled to
   decoded STEP entities** (`DecodedEntity` + `EntityDecoder`). The only decoder-free surface,
   `OwnedConstructor`, is public as an opaque type but its variants are `pub(crate)`.
-- Every authoring path today (viewer, SDK, flow and the other command surfaces) writes **IFC STEP
+- Geometry authoring today (viewer, SDK, flow and the other command surfaces) writes **IFC STEP
   entities into a `StoreEditor` overlay** and re-meshes by serialising a STEP subgraph back through the
-  wasm load pipeline. IFC5 models are explicitly refused for parametric edits.
+  wasm load pipeline. Edits on an IFCX stack are published as an IFCX layer and reloaded through
+  `loadFile` (`publishLocalLayerDraft` in `apps/viewer/src/lib/layers/draft-workflow.ts`). IFC5 models are explicitly refused for parametric edits.
 - The layer-PR spec already has the right idea for parametric output: P-tier data is identity-bearing and
   merged, derived tiers (tessellation) are keyed by `inputsDigest` and recomputed; `ifclite::derived`
   is stripped from canonical hashes.

@@ -12,8 +12,8 @@ and v1.2.
 
 ## Context and Problem Statement
 
-Every ifc-lite authoring path writes IFC STEP into an overlay and re-meshes a STEP
-subgraph. IFC5 models are refused for parametric edits
+Geometry authoring in ifc-lite writes IFC STEP into an overlay and re-meshes a STEP
+subgraph; edits on an IFCX stack are published as an IFCX layer and reloaded through `loadFile`. IFC5 models are refused for parametric edits
 (`apps/viewer/src/store/slices/mutation-wall-joins.ts:42` and similar slices,
 [research 06](../../research/06-ifclite-seams.md)). The STEP re-mesh path also refuses
 IFCX stores (`apps/viewer/src/lib/remesh/remesh-service.ts:296`). IFCX is ifc-lite's
@@ -55,13 +55,15 @@ Chosen option: "IFCX-native".
   the occurrence's reference to its stale baked node is suppressed before extraction so
   nothing renders twice; a shared baked node is never removed. An evaluator failure
   degrades to the stored baked body plus a diagnostic, with no rollback. The overlay path
-  uses `return await` so its existing rollback still sees composition errors.
+  uses `return await` so a rejection from the finalize step, such as an invalid map conversion,
+  still rolls the layer back.
 * Grip drags preview outside composition and commit one layer on release. That commit
   reloads the model today; M0 will measure it, and M1c adds incremental IFCX recompose if
   the cost misses the target set in M0.5.
 * M1a makes ifc-lite read v1.0 content: MEP type classes become types
   (`packages/data/src/types.ts`), geometry on IFCX type nodes is suppressed, and
-  parameter values surface as properties (`packages/ifcx/src/property-extractor.ts:165`).
+  parameter values surface as properties (`packages/ifcx/src/property-extractor.ts:165` skips
+  every `ifclite::` key except `ifclite::classifications`).
   M1a does not depend on M1b.
 * Viewer edits on IFCX models write layers through the adapter; the IFC5 refusals are
   lifted for parametric instances.

@@ -75,14 +75,17 @@ one exception: readers without an evaluator need document digests, `inputsHash` 
 (the baked-node verifier) in TypeScript (`packages/ifcx`), so those hashes are also computed there.
 No RFC 8785 canonicaliser exists in either language today (`packages/ifcx/src/canonical.ts` does NFC
 plus blake3), so M0 adds one in Rust and one in TypeScript, both gated on one shared vector file.
-This exception sits against the repository's Rust-first rule.
+This exception sits against the repository's Rust-first rule. `packages/param-ts` is a second
+exception, accepted only for the conformance requirement of ADR 0013: a second evaluator written
+from the spec by a different author.
 
 ## Seams and code paths
 
 ### Geometry through the public API
 
-`rust/param` calls what `rust/geometry` already exports. The API is unit-agnostic
-(module docs of `construction/mod.rs`); passing metres is a `rust/param` choice. It uses the
+`rust/param` calls what `rust/geometry` already exports. The public `ClippingProcessor::new()`
+assumes metres (`length_unit_scale` 1.0, `epsilon` 1e-6, `csg/mod.rs`) and its unit-scale
+constructor is crate-private (`csg/consolidate.rs`), so `rust/param` must pass metres. It uses the
 `nalgebra` types `lib.rs` re-exports, not its own `nalgebra` dependency:
 
 | Op | Call | Where | Failure |
@@ -103,7 +106,7 @@ empty (`subtract_single` in `csg/mod.rs`): a hole that moves outside the body is
 evaluation failures. A clip plane on a solid yields an open mesh, so capping is `rust/param` work or
 a later geometry API addition (M3 uses clips). The kernel-level `subtract` and `union` return an
 empty `Mesh` when the kernel budget trips (`kernel/mesh_bridge.rs`). `union` calls `budget::begin()`
-first, and `kernel::budget::tripped()` is public and stays set until the next `begin()`
+first, and `kernel::budget::tripped()` is public and, outside an element scope, stays set until the next `begin()`
 (`kernel/budget.rs`), so a caller can read it right after `union`. `ClippingProcessor::union_mesh`
 (`csg/union.rs`) instead degrades to a plain merge and records a `BoolFailure` readable through
 `take_failures()` (`csg/mod.rs`). M0 picks one union entry for both `difference` and `union`.
@@ -121,7 +124,8 @@ is the first run.
 
 `@ifc-lite/ifcx` depends only on `@ifc-lite/data`, `@ifc-lite/mutations`, `@ifc-lite/pointcloud` and
 `@noble/hashes` (`packages/ifcx/package.json`), and meshes through a small generated kernel
-(`createImportedGeometryKernel` in `packages/ifcx/src/imported-kernel.ts`). It must not pull in the
+(`createImportedGeometryKernel` in `packages/ifcx/src/generated/imported-geometry-static.js`, wrapped
+by `imported-kernel.ts`). It must not pull in the
 full `@ifc-lite/wasm`. So `packages/ifcx` declares an async `Evaluator` interface in its parse
 options. The implementing module is `packages/param-runtime/src/ifcx-evaluator.ts` (proposed), which
 depends on `@ifc-lite/ifcx` types and wraps the worker client. Loaders (viewer ingest, CLI) inject
@@ -129,9 +133,10 @@ it. The `evaluator` option goes on `IfcxParseOptions` (`packages/ifcx/src/parse-
 reaches all three entries. With none injected, a reader shows baked geometry and compares
 `inputsHash`, computed by `packages/ifcx/src/param/inputs-hash.ts` (proposed). These loaders inject
 none: `loadIfcModelFromBytes` in `packages/mcp/src/loader.ts`, `elementsFromIfcx` in
-`packages/clash/src/adapters/ifcx.ts`, `reconstructSlot` in
-`apps/viewer/src/lib/collab/room-reconstruct.ts`, and the collab rebuild path's two calls to
-`parseIfcxViewerModel` (`startCollab` in `apps/viewer/src/store/slices/collabSlice.ts`).
+`packages/clash/src/adapters/ifcx.ts`, and the two `parseIfcxViewerModel` calls in `startCollab`
+(`apps/viewer/src/store/slices/collabSlice.ts`): the owner seed, and the parser passed to
+`createRoomReconstructor`, which `reconstructSlot` in `apps/viewer/src/lib/collab/room-reconstruct.ts`
+calls.
 
 The geometry worker pool does not fit: it serves one streaming STEP load (module docs of
 `packages/geometry/src/geometry-parallel.ts`). IFCX parses on the main thread through a dynamic
@@ -156,8 +161,8 @@ async finalize that all three call and puts the seam there: after composition, b
 reference to its stale baked node in the extraction view, so `node_reply` in
 `rust/imported-geometry/src/graph.rs` does not extract it a second time; it never removes the baked
 node, which other occurrences may share. An evaluator failure degrades to the stored body plus a
-diagnostic. `addIfcxOverlay` keeps its rollback for composition errors; its finalize call becomes
-`return await` so an async rejection reaches that `catch`. The shared core returns the
+diagnostic. `addIfcxOverlay` keeps its rollback, which also covers errors thrown in finalize; its
+finalize call becomes `return await` so an async rejection reaches that `catch`. The shared core returns the
 `IfcxParseResult` fields; the federated wrapper adds `pathToLayers`, opinions and `layerStack` in
 `finalizeFederatedResult`. `parseIfcx` runs `extractGeoreference` before compose reports 100% and
 the federated path after it, so `parseIfcx`'s progress order may shift by one event. Moving the
@@ -197,9 +202,10 @@ No IFCX to STEP writer exists. `rust/export` re-serialises a parsed STEP buffer,
 The only from-scratch STEP writer is `IfcCreator` (`packages/create/src/ifc-creator.ts:75`).
 It emits `IfcRelVoidsElement` (`:2680`), `IfcRelAssociatesMaterial` (`:2173`),
 `IfcMaterialLayerSet` (`:1672`), `IfcRelNests` (`:1880`) and, through
-`ifc-creator-relationships.ts:72`, `IfcRelFillsElement`. It writes bodies only as
-`IfcExtrudedAreaSolid` (`:481`, `:2395`); it has no triangulated body writer, no type
-products, `IfcRepresentationMap`, `IfcMappedItem`, `IfcRelDefinesByType`, library references,
+`ifc-creator-relationships.ts:72`, `IfcRelFillsElement`. Its product bodies are
+`IfcExtrudedAreaSolid` (`:481`, `:2395`); its only tessellated body is the IFC4X3 terrain
+`IfcTriangulatedIrregularNetwork` (`ifc-creator-terrain.ts:166`), and it has no general
+`IfcTriangulatedFaceSet` writer, no type products, `IfcRepresentationMap`, `IfcMappedItem`, `IfcRelDefinesByType`, library references,
 classification references, `IfcMaterialLayerSetUsage` or `IfcMaterialProfileSet`.
 `Placement3D` cannot express a mirrored transform (`packages/create/src/types.ts:23-27`) and
 `GuidSource` takes no arguments (`types.ts:619`), so it cannot mint keyed GlobalIds.
@@ -229,7 +235,7 @@ changeset and an update of `scripts/api-surface.json` (repository guidelines).
 ifc-lite resolves only architectural classes as types (`packages/data/src/types.ts`), so the
 basin and elbow type nodes in `catalog-products.ifcx` parse as occurrences. Type-node
 geometry is suppressed only for STEP-derived types. The property extractor skips every
-`ifclite::` key (`packages/ifcx/src/property-extractor.ts:165`). All three are M1a work items.
+`ifclite::` key except `ifclite::classifications` (`packages/ifcx/src/property-extractor.ts:165`). All three are M1a work items.
 
 ### Hosts, joins and diagnostics (v1.1, v1.2)
 
@@ -387,16 +393,16 @@ below that needs it commits an oracle manifest, `tests/evidence/<slug>/oracle.js
 | # | PR | Size | Gates |
 |---|---|---|---|
 | m0a | `ifc-lite-param` skeleton and publish plumbing above | ~250 lines | workspace `members`; `CRATES` appended last; both `CRATE_FLOOR` constants at 10; `pnpm check:rust-api-surface`; `cargo clippy --workspace --all-targets -- -D warnings` (`rust-tests` job in `.github/workflows/test.yml`); `cargo machete` (same job), so each dependency is declared in the PR that first uses it; the guidelines size check, since this PR adds a line to the repository guidelines, which are near their byte budget |
-| m0b | Lexer, parser, lowering, printer; starts from `examples/tools/lower.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a; oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
+| m0b | Lexer, parser, lowering, printer; starts from `docs/architecture/parametric-objects/examples/tools/lower.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a, plus a perf verdict (repository guidelines, Performance), since `rust/param` is a perf-sensitive path from m0a: no load path calls the crate yet, so it states that nothing is measured and why; oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
 | m0c | Units, type rules, error model | | as m0b |
 | m0d | Math library; waits for the deliverable 1 decision and its ADR 0004 record | | as m0b |
 | m0e | Conformance runner | | as m0b |
-| f | IFCX load probe: an IFCX readiness rule in new sibling modules `scripts/perf/viewer-load-probe-ifcx.mjs` and `load-scoreboard-ifcx.mjs` (both named files are near the 400-line limit, not allowlisted); a plan JSON naming fixtures (the largest `ifc5/*.ifcx` in `tests/models/manifest.json`, such as `IFC_Hero_Model_IFC_Hero_Model.ifcx`) and restricting lanes to `browser-cold` and its settled variant; ledger entry | 300 to 450 lines | `pnpm check:module-size`; an A/A run on main proving the IFCX lane's noise floor; verdict in `scripts/perf/README.md` (repository guidelines, Performance) |
+| f | IFCX load probe: an IFCX readiness rule in new sibling modules `scripts/perf/viewer-load-probe-ifcx.mjs` and `load-scoreboard-ifcx.mjs` (both named files are near the 400-line limit, not allowlisted); a plan JSON naming fixtures (the largest `ifc5/*.ifcx` in `tests/models/manifest.json` (`Tekla_House_TeklaHouse.ifcx`) and `IFC_Hero_Model_IFC_Hero_Model.ifcx`) and restricting lanes to `browser-cold` and its settled variant; ledger entry | 300 to 450 lines | `pnpm check:module-size`; an A/A run on main proving the IFCX lane's noise floor; verdict in `scripts/perf/README.md` (repository guidelines, Performance) |
 | a | One async finalize in a new `packages/ifcx/src/finalize.ts`, shared by `parseIfcx`, `parseFederatedIfcx` and `addIfcxOverlay`; `return await` in the overlay path. The only behavioural change is the `return await` contract, pinned by the overlay rollback test in `georeference.test.ts` | 250 to 350 lines | `pnpm check:module-size` and `pnpm lint:module-size-baseline` to lower `index.ts`'s row; oracle manifest keyed on `packages/ifcx/src/finalize.ts`, mutation removing the `await`, test `packages/ifcx/src/georeference.test.ts`; probe numbers before and after the change; changeset decision recorded (no `models.size` gate: this is a `packages/ifcx` refactor) |
-| b0 | `rust/param` slice: definition subset, `extrude` lowering, `inputsHash`, `sourceHash`, `outputDigest`, derived record; a bake writer (test harness) that produces `param-slice.ifcx` from `rust/param` output; x86_64, arm64 and wasm32 determinism pins for its geometry | ~1,400 lines | `module_size_ratchet` and `function_length_ratchet` (`rust/processing/tests/`); bound tests for the `use` and `inherits` walks ([ADR 0017](adr/0017-resource-limits.md)), since `pnpm check:refwalk-guards` matches only `decode_by_id` and `resolve_ref`; committed pins compared as the repository guidelines (Geometry & WASM) require; perf verdict (repository guidelines, Performance) |
-| b | `rust/param` exported through `@ifc-lite/wasm` | ~600 lines | `pnpm test:wasm-contract`; committed `packages/wasm/pkg/ifc-lite.d.ts` ("Verify committed wasm types are in sync" in the `build` job); wasm bundle-size delta; `.github/workflows/determinism.yml` dispatched on this PR (it runs weekly); `node scripts/retained-notices.mjs --refresh` if a registry crate joins the wasm closure (`--check` runs in the `node-guards` job); `CRATES` entry moved ahead of `ifc-lite-wasm`; perf verdict; changeset |
-| c | `Evaluator` interface in `packages/ifcx`, `src/param/inputs-hash.ts` on the TypeScript canonicaliser, stale check, masking of re-evaluated occurrences' baked references before `extractImportedScene` | ~800 lines | test script widened from `tsx --test src/*.test.ts` to cover `src/param/`; shared hash vectors; `pnpm check:test-wiring`; `pnpm check:api-surface`; oracle manifest under `tests/evidence/` for `src/param/`; changeset |
-| d | `packages/param-runtime`: worker client and `src/ifcx-evaluator.ts` | ~1,200 lines | `pnpm docs:check-readmes`; `pnpm check:test-wiring`; `pnpm check:api-surface` with `scripts/api-surface.json`; `pnpm docs:check-generated`; oracle manifest under `tests/evidence/`; changeset |
+| b0 | `rust/param` slice: definition subset, `extrude` lowering, `inputsHash`, `sourceHash`, `outputDigest`, derived record; a bake writer (test harness) that produces `param-slice.ifcx` from `rust/param` output; x86_64, arm64 and wasm32 determinism pins for its geometry | ~1,400 lines | `module_size_ratchet` and `function_length_ratchet` (`rust/processing/tests/`); bound tests for the `use` and `inherits` walks ([ADR 0017](adr/0017-resource-limits.md)), since `pnpm check:refwalk-guards` does not scan `rust/param` and matches only `decode_by_id`, `resolve_ref` and `resolve_ref_list`; committed pins compared as the repository guidelines (Geometry & WASM) require; perf verdict (repository guidelines, Performance) |
+| b | `rust/param` exported through `@ifc-lite/wasm` | ~600 lines | `pnpm test:wasm-contract` extended to call the new `rust/param` export, run after `scripts/build-wasm.sh`; committed `packages/wasm/pkg/ifc-lite.d.ts` ("Verify committed wasm types are in sync" in the `build` job); wasm bundle-size delta; `.github/workflows/determinism.yml` dispatched on this PR (it runs weekly); `node scripts/retained-notices.mjs --refresh --cargo-only` if a registry crate joins the wasm closure (`--check` runs in the `node-guards` job); `CRATES` entry moved ahead of `ifc-lite-wasm`; perf verdict; changeset |
+| c | `Evaluator` interface in `packages/ifcx`, not yet exported from `index.ts`; `src/param/inputs-hash.ts` on the TypeScript canonicaliser, stale check, masking of re-evaluated occurrences' baked references before `extractImportedScene` | ~800 lines | test script widened from `tsx --test src/*.test.ts` to cover `src/param/`; shared hash vectors; `pnpm check:test-wiring`; `pnpm check:api-surface`; oracle manifest under `tests/evidence/` for `src/param/`; changeset |
+| d | `packages/param-runtime`: worker client and `src/ifcx-evaluator.ts`; `packages/ifcx` exports `Evaluator` in this PR, with its first consumer | ~1,200 lines | `pnpm docs:check-readmes`; `pnpm check:test-wiring`; `pnpm check:api-surface` with `scripts/api-surface.json`; `pnpm docs:check-generated`; oracle manifest under `tests/evidence/`; changeset |
 | e | Viewer injects the evaluator in ingest; commits `apps/viewer/public/samples/param-slice.ifcx` from b0's bake writer and a layer that changes one value | ~300 lines | tests at `models.size` 1 and N (repository guidelines, Models & federation); `pnpm check:asset-usage`; reviewed counts in `check-single-load-path`; probe numbers before and after the change, and perf verdict; a screenshot |
 | h | Recorded decision on exposing `rust/param` through `rust/python` | small | |
 
@@ -413,7 +419,7 @@ Before M0.5 starts, a maintainer opens the tracking issue with the `ready` label
 close (repository guidelines, Work selection) and decides the stacking plan for about 9,000 to
 11,000 lines over thirteen PRs.
 
-The example tools under `examples/tools/` exceed the repository's file length guidance (`build.mjs`,
+The example tools under `docs/architecture/parametric-objects/examples/tools/` exceed the repository's file length guidance (`build.mjs`,
 `lower.mjs` and `selftest.mjs` are over 400 lines). No gate scans `docs/`, so nothing trips.
 
 ## Performance
@@ -438,7 +444,7 @@ in ingest (M1c); `ifcxViewerPayload` converts meshes per occurrence today
 
 | Risk | Mitigation |
 |---|---|
-| No pinned trig library is both pure Rust and permissively licensed with a JS counterpart. `libm` 0.2.16 rounds only `cbrt` correctly; pxfm has separate FMA and non-FMA paths and only empirical error bounds; the `core-math` crate needs a C compiler. | First M0 task decides by experiment; `param-ts` loads the Rust library as wasm, so one algorithm runs everywhere. |
+| No pinned trig library is both pure Rust and permissively licensed with a JS counterpart. Among its transcendental functions, `libm` 0.2.16 rounds only `cbrt` correctly; pxfm has separate FMA and non-FMA paths and only empirical error bounds; the `core-math` crate needs a C compiler. | First M0 task decides by experiment; `param-ts` loads the Rust library as wasm, so one algorithm runs everywhere. |
 | Crate dependency weight: the crate would depend on `ifc-lite-geometry` and `ifc-lite-core`, which pull in `jpeg-decoder` (`rust/geometry/Cargo.toml`) and `futures-util` (`rust/core/Cargo.toml`). | Measure in M0.5; slim before the M1d npm and wheel releases. |
 | The public geometry API does not cover an op, or differs between wasm32 and native. | M0 wasm32 check, `union` included; uncovered ops move to the release that needs them; revolve tessellated in `rust/param`. |
 | Every layer commit reloads the whole model. | Measured in M0; incremental recompose in M1c if needed. |

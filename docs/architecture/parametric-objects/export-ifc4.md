@@ -22,7 +22,9 @@ outside review ([what was run](review-log.md)).
 Status: settled: another document in this folder states the rule; draft: proposed here. "Type
 node", "occurrence" and "instance" are as in the [glossary](spec-sketch.md#glossary). An *export error* belongs to this mapping
 only and is not one of the sketch's [error kinds](spec-sketch.md#error-kinds): the exporter
-writes nothing for the entity or occurrence named and reports it.
+writes nothing for the entity or occurrence named and reports it. Schema facts stated here were
+read in `IFC4_ADD2_TC1.exp` and, for IFC4.3, in `IFC4X3.exp` (the development snapshot
+`IFC4X3_DEV_923b0514`, not ADD2), both in `packages/codegen/schemas`.
 
 ## Identity
 
@@ -38,9 +40,9 @@ row here.
 
 | Anchor | Role | Entity |
 |---|---|---|
-| project node | `#site`, `#building`, `#storey` | synthesized `IfcSite`, `IfcBuilding`, `IfcBuildingStorey` |
+| project node | `#site`, `#building` | synthesized `IfcSite`, `IfcBuilding` |
 | project node | `#site/aggregates`, `#building/aggregates` | `IfcRelAggregates` from a synthesized site or building |
-| project node | `#storey/contains` | `IfcRelContainedInSpatialStructure` of a synthesized storey |
+| building node; for a synthesized building, the project node path plus `/#building` | `#storey`, `#storey/contains` | synthesized `IfcBuildingStorey` and its `IfcRelContainedInSpatialStructure` |
 | project node | `#declares` | `IfcRelDeclares` project to every type |
 | project or spatial node | `#aggregates` | `IfcRelAggregates` to its spatial children, written or synthesized |
 | storey node | `#contains` | `IfcRelContainedInSpatialStructure` |
@@ -49,9 +51,14 @@ row here.
 | type node or instance | `#pset/<set name>` | `IfcxParam_Values` or `IfcxParam_Catalog` |
 | instance | `#definesByProperties` | `IfcRelDefinesByProperties` for its values set |
 | type node or instance | `#port/<port id>`, `#port/<port id>/pset`, `#port/<port id>/definesByProperties`, `#nestsPorts` | `IfcDistributionPort`, its `IfcxParam_Port` set and relationship, `IfcRelNests` |
+| type node | `#port/<port id>/definesByObject` | `IfcRelDefinesByObject` from a type port |
 | type node or instance | `#material` | `IfcRelAssociatesMaterial` |
 | type node | `#classification/<n>` (`n` the entry's index, from 0) | `IfcRelAssociatesClassification` |
 | type node, or instance with its own `ifclite::param::ref` | `#library` | `IfcRelAssociatesLibrary` |
+
+A relationship is written only when its related set is not empty, since `RelatedObjects` and
+`RelatedDefinitions` are `[1:?]` in both schemas. A type with no occurrence has no
+`IfcRelDefinesByType`, no `RepresentationMaps` and no ports.
 
 ## File, project and spatial structure
 
@@ -59,30 +66,31 @@ row here.
 |---|---|---|
 | Header | `FILE_SCHEMA(('IFC4'))` or `(('IFC4X3_ADD2'))`; `FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1')` for IFC4 and `FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1')` for IFC4.3, for files without openings; the view names are not yet checked against the published view definitions; `FILE_NAME` name `<header id>.ifc` and time stamp the IFCX header `timestamp`; the other `FILE_NAME` fields are the exporter's | draft |
 | `IfcOwnerHistory` | `$` on every rooted entity (optional in both schemas) | draft |
-| Units | SI `IfcUnitAssignment`: metre, radian, square metre, cubic metre, plus kilogram `(MASSUNIT, .KILO., .GRAM.)`, watt or kelvin when a property of that measure is written | settled for SI ([ADR 0012](adr/0012-ifc4-export.md)); unit set draft |
-| Contexts | one `IfcGeometricRepresentationContext` (`Model`, dimension 3, precision 1e-5, world origin); one subcontext per identifier and view, `ContextIdentifier` the identifier, `TargetView` the baked name's `@<view>` or `MODEL_VIEW` | draft |
+| Units | SI `IfcUnitAssignment`: metre, radian, square metre, cubic metre, plus kilogram `(MASSUNIT, .KILO., .GRAM.)`, watt, kelvin, pascal, second or m3/s when a property of that measure is written | settled for SI ([ADR 0012](adr/0012-ifc4-export.md)); unit set draft |
+| Contexts | one `IfcGeometricRepresentationContext` (`Model`, dimension 3, precision 1e-5, world origin); one subcontext per identifier and view, `ContextIdentifier` the identifier, `TargetView` the baked name's `@<view>` or `MODEL_VIEW`; a view not in `IfcGeometricProjectionEnum` is `USERDEFINED` with `UserDefinedTargetView` the view name (rule `UserTargetProvided`) | draft |
 | Project | `IfcProject` from the node with class `IfcProject`; `Name` the IFCX header `id` | draft |
 | Spatial nodes | a node of class `IfcSite`, `IfcBuilding` or `IfcBuildingStorey` that is a child of the project or of a written spatial node is written, `Name` its child name; each project or spatial node aggregates its spatial children | draft |
 | Missing levels | of project, site, building and storey, only the levels missing above a written spatial node are synthesized, with role GlobalIds, `Name` `$`, identity placements, `CompositionType` `ELEMENT`; each written or synthesized building without a storey gets one (role `#storey`, anchored on the building), which contains the elements with no element parent whose nearest spatial ancestor is that building; such elements under a site or the project go to the first building's storey | draft |
 | Spatial placement | a written spatial node is placed from its `usd::xformop` like an element; a storey's `Elevation` is the z of that translation, `$` without one | draft |
 | Types | `IfcRelDeclares` from the project to every exported type | draft |
 | Strings | NFC, then ISO 10303-21 encoding (`''`, `\\`, `\X2\`, `\X4\`); never read as STEP syntax | settled ([sketch](spec-sketch.md#trust-and-strings)) |
-| String length | counted in code points after NFC, before encoding; a property value over 255 is `IfcText` whatever type its row names; an entity attribute string over 255 is an export error for that entity | draft |
+| String length | counted in code points after NFC, before encoding; a property value over 255 is `IfcText` whatever type its row names, and in an `IfcPropertyListValue` every member is then `IfcText` (rule WR31); an entity attribute string over 255 is an export error for that entity | draft |
 | Reals | the shortest digits that read back as the same binary64, always with a `.` and an upper-case `E` exponent (`0.`, `0.45`, `1.E-05`) | draft |
 
 ## Types and occurrences
 
 | Item | Rule | Status |
 |---|---|---|
-| Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`); IFC2x3 rules in ADR 0012 | settled |
+| Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`), with a `StandardCase` suffix dropped (`IfcWallStandardCase` gives `IfcWallType`); a class absent from the target schema (`IfcBuiltElement` in IFC4), or with no `*Type`, is an export error; IFC2x3 rules in ADR 0012 | settled for the specific type ([ADR 0012](adr/0012-ifc4-export.md)); the rest draft |
 | Type `Name` | `bsi::ifc::prop::TypeName`, else `ifclite::param::row`, else the definition id | draft |
 | Type `Tag` | catalog `articleNumber`, else `$` | draft |
-| Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema: for example `PredefinedType` on most types, `PartitioningType` on `IfcWindowType`, `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
+| Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema: for example `PredefinedType` on most types, `PartitioningType` on `IfcWindowType`, `OperationType` on `IfcDoorType`); a value not in the target schema's enumeration (`WIRELESS` on a port, `LIFTING_*` door operations, both IFC4.3 only) is an export error for that entity, and so is `USERDEFINED` on a type whose key lacks `ElementType` (rule `CorrectPredefinedType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
 | Type attribute defaults | on `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` FALSE when the key lacks it | draft |
 | Type property sets | through `HasPropertySets` on the type | draft |
 | Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it; an occurrence with no storey ancestor in a file that has storeys is written uncontained and reported | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |
-| Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
+| Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent; a value not in the target schema's enumeration is an export error | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
+| Instance status | an instance whose `ifclite::param::stale` is `stale` or `failed`, or that has no derived record, is an export error, since its stored geometry and its current values can disagree | draft |
 | Generated child | a child of an instance whose name, with `~` read as `/`, is a key of the parent's `derived.dependencies.uses`, or is the id of an `element` op of the parent's pinned definition with any `:<key>` suffix | draft |
 | Generated children | `IfcRelAggregates` from the parent element; never contained | draft |
 
@@ -100,8 +108,8 @@ row here.
 
 | Value type | IFC4 ADD2 TC1 | IFC4.3 ADD2 | Status |
 |---|---|---|---|
-| `length` | `IfcLengthMeasure` | same | settled (measure types, ADR 0012) |
-| `angle` | `IfcPlaneAngleMeasure`, radians | same | settled |
+| `length` | `IfcLengthMeasure` | same | draft |
+| `angle` | `IfcPlaneAngleMeasure`, radians | same | draft |
 | `area`, `volume`, `mass` | `IfcAreaMeasure`, `IfcVolumeMeasure`, `IfcMassMeasure` | same | draft |
 | `power`, `temperatureDifference` | `IfcPowerMeasure`, `IfcThermodynamicTemperatureMeasure` (kelvin); a reader sees an absolute temperature, since neither schema has a difference measure | same | draft |
 | `integer`, `boolean` | `IfcInteger`, `IfcBoolean` | same | draft |
@@ -109,6 +117,10 @@ row here.
 | `{"enum"}` | `IfcLabel` holding the member id | same | draft |
 | `material` | `IfcPropertyReferenceValue` to the material node's `IfcMaterial`; a `{uri}` default with no material node is omitted and reported | same | draft |
 | slot | `IfcLabel` holding `<id>@<version>` of the slot value | same | draft |
+| expression of another dimension: pressure, volumetric flow, time, dimensionless | `IfcPressureMeasure` (pascal), `IfcVolumetricFlowRateMeasure` (an `IfcDerivedUnit` of m3/s, to be confirmed against the schema documentation), `IfcTimeMeasure` (second), `IfcReal`; any other dimension is an export error | same | draft |
+| quantities | no `IfcElementQuantity` and no `Qto_` set: the sketch's `ifc` key holds only `type` and `occurrence` attributes, and `area`, `volume`, `mass` go to the values set; `Qto_` names differ between the schemas (to be confirmed against the schema documentation) | same | draft |
+
+ADR 0012 settles IFC measure types in SI units; the type names above are draft.
 
 ## Catalog fields
 
@@ -127,7 +139,11 @@ there.
 | `validFrom`, `validTo` | `ValidFrom`, `ValidTo` | `IfcDate` | `IfcDate` |
 | `text`, `disclaimer` | `CatalogText`, `Disclaimer` | localised text, below | same |
 | `package`, `digest` | not exported: together they are the package pin | n/a | n/a |
-| `ifclite::param::row` | not exported, except as type `Name` | n/a | n/a |
+| `ifclite::param::row` | not exported, except as type `Name` and `ModelLabel` | n/a | n/a |
+
+The type also gets `Pset_ManufacturerTypeInformation` (in both schemas): `Manufacturer`,
+`ArticleNumber`, `GlobalTradeItemNumber` from `gtin`, `ModelLabel` from `ifclite::param::row`
+(draft).
 
 Localised text is one `IfcPropertyTableValue`: `DefiningValues` the BCP 47 tags as `IfcLabel`,
 sorted, `DefinedValues` the texts as `IfcText` (draft).
@@ -139,13 +155,13 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Matrix | `usd::xformop` `transform` is row-vector: rows 0 to 2 are the images of x, y, z, row 3 the translation | draft |
 | Placement | `IfcLocalPlacement` relative to the placement of the parent node's entity (spatial node or parent element), since `usd::xformop` is parent-relative; a synthesized storey does not change this; an element whose parent is the project has `PlacementRelTo` `$`; a hosted occurrence as in [Hosted openings](#hosted-openings-v11-direction); `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
 | Non-rigid | rows 0 to 2 not orthonormal within 1e-9: export error for that occurrence | draft |
-| Mirrored | determinant −1: placement as above, no map (see Maps), points written with z negated and each triangle's index order reversed | draft |
+| Mirrored | determinant −1: placement as above, no map (see Maps), points written with z negated and each triangle's index order reversed; a left-handed `MappingTarget` is legal but not used, since viewers handle it unevenly | draft |
 | Digest check | each baked node checked before export; a failure withholds that geometry and is reported | settled ([ADR 0012](adr/0012-ifc4-export.md)) |
 | Body | each baked child an `IfcTriangulatedFaceSet` (indices + 1, `Closed` `$`, no normals); split parts (`Body.<part>`) are items of one representation, sorted by child name | settled for the face set; the rest draft |
 | Representation type | `Tessellation` for a representation of face sets (on a map, or on an occurrence without one); `MappedRepresentation` for an occurrence representation that holds an `IfcMappedItem` | draft |
-| Maps | decided once per type for all identifiers: when every occurrence of the type uses the same baked node paths for every identifier and none is mirrored, one `IfcRepresentationMap` per identifier and view on the type, `MappingOrigin` the object origin, used through `IfcMappedItem` with an identity operator; otherwise every identifier per occurrence | settled for the criterion ([ADR 0012](adr/0012-ifc4-export.md)); the rest draft |
+| Maps | decided once per type for all identifiers: when every occurrence of the type uses the same baked node paths for every identifier and none is mirrored, one `IfcRepresentationMap` per identifier and view on the type, `MappingOrigin` the object origin, used through `IfcMappedItem` with an identity operator; otherwise every identifier per occurrence | settled for the shared-body criterion ([ADR 0012](adr/0012-ifc4-export.md)); all identifiers, the mirrored exclusion and the rest draft |
 | Clearance | one `Clearance` representation with one closed face set per envelope (`Closed` `.T.`); per envelope an `IfcShapeAspect` with its own `IfcShapeRepresentation` (`Clearance`, `Tessellation`, that one face set), `Name` the envelope id, `Description` its kind from the pinned definition (else `$`), `ProductDefinitional` FALSE, `PartOfProductDefinitionShape` the map or the occurrence shape | draft |
-| Body parts | an `IfcShapeAspect` per `Body.<part>`: open, no rule yet | draft |
+| Body parts | an `IfcShapeAspect` per `Body.<part>`, `Name` the part name, `ProductDefinitional` TRUE, holding that part's items; IFC4 links a constituent to its aspect by equal names (to be confirmed against the schema documentation) | draft |
 | Clearance in IFC2x3 | dropped and reported | settled |
 
 ## Ports
@@ -156,8 +172,8 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Source | the derived record's evaluated ports, object frame, SI | settled |
 | On the type | when every occurrence of the type has the same evaluated ports and none is mirrored; `PlacementRelTo` `$`, frame in the object frame (the map origin) | settled for the same-ports condition ([sketch](spec-sketch.md#ifcx-carrier)); the mirrored exclusion and the rest draft |
 | On each instance | always, so instances can be connected; `PlacementRelTo` the instance placement | draft |
-| Type ports to instance ports | linking them (for example through `IfcRelDefinesByObject`): open, not specified | draft |
-| Placement | `Location` frame `origin`, `Axis` frame `axis`, `RefDirection` frame `refDirection`; z negated on a mirrored occurrence | draft |
+| Type ports to instance ports | `IfcRelDefinesByObject` from each type port to the instance ports with the same port id (to be confirmed against the schema documentation) | draft |
+| Placement | `Location` frame `origin`, `Axis` frame `axis`, `RefDirection` frame `refDirection`; on a mirrored occurrence, the z of all three negated | draft |
 | `IfcxParam_Port` | per port with any of these fields: `Code` `IfcIdentifier`; `ConnectionTypes` `IfcPropertyListValue` of `IfcLabel` (IFC4) or `IfcURIReference` (IFC4.3); `NominalSize` `IfcLabel`; `Size` `IfcPositiveLengthMeasure` | draft |
 
 ## Materials, classification, library reference
@@ -165,9 +181,9 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Item | Rule | Status |
 |---|---|---|
 | Material | one `IfcMaterial` per material node, `Name` its `bsi::ifc::material` `code`; its `uri` as an `IfcLibraryReference` (`Location` the URI, `Identification` the code) through `IfcExternalReferenceRelationship` | draft |
-| Material source | the material nodes the `Body` baked children inherit, else the node's own `material` edge: one gives `IfcMaterial`, several an `IfcMaterialConstituentSet` with constituent `Name` the part name | draft |
+| Material source | the material nodes the `Body` baked children inherit, else the node's own `material` edge: one gives `IfcMaterial`, several an `IfcMaterialConstituentSet` with constituent `Name` the part name; on `IfcWindow`, `IfcDoor` and their types a part not named `Lining`, `Framing` or `Glazing` is reported (names to be confirmed against the schema documentation) | draft |
 | Material target | `IfcRelAssociatesMaterial` on the type when every occurrence has the same materials, otherwise on each occurrence; a generated child gets its own | settled for the relationship ([ADR 0012](adr/0012-ifc4-export.md)); target draft |
-| Classification | per entry: `IfcClassification` (`Name` `system`, `Edition` `version`) shared per system and version; `IfcClassificationReference` (`Identification` `code`, `Location` `uri`) shared per entry; one `IfcRelAssociatesClassification` per type node and entry | settled for the relationship ([ADR 0012](adr/0012-ifc4-export.md)); attributes draft |
+| Classification | per entry: `IfcClassification` (`Name` `system`, `Edition` `version`) shared per system and version; `IfcClassificationReference` (`Identification` `code`, `Location` `uri`, `ReferencedSource` the system's `IfcClassification`) shared per entry; one `IfcRelAssociatesClassification` per type node and entry | settled for the relationship ([ADR 0012](adr/0012-ifc4-export.md)); attributes draft |
 | Library reference | `IfcLibraryReference` shared per pin: `Location` the catalog `uri` (for an instance without a type node, the pinned definition's `uri` when resolved, else `$`), `Identification` `id@version`, `Name` `$`, `Description` `ref.digest`; one `IfcRelAssociatesLibrary` per type node, and per instance that has its own `ifclite::param::ref` and no type node | draft |
 
 ## Skipped nodes
@@ -175,6 +191,8 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 Nodes with `ifclite::param::definition`, material nodes, baked nodes (written as geometry of
 the occurrence that uses them) and nodes without `bsi::ifc::class` are not written as entities.
 A node whose class is not a product, spatial element or project is skipped and reported (draft).
+Not exported (draft): `ifclite::param::bakeProfile` (the exported identifiers are those baked),
+`ifclite::param::bind`, the derived record except its ports, and `usd::usdgeom::visibility`.
 
 ## Evaluating exporters
 
@@ -191,8 +209,8 @@ draft, and none was exported.
 
 | Item | Rule |
 |---|---|
-| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (to be confirmed against the schema text); without an opening the occurrence is placed relative to the host; a mirrored hosted occurrence is not covered |
+| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (IFC4 product local placement concept, to be confirmed against the schema documentation); the `IfcOpeningElement`, `PredefinedType` `OPENING`, is neither contained nor given a material (rule `NoVoidElement`); without an opening the occurrence is placed relative to the host; a mirrored hosted occurrence is not covered |
 | Roles | on the hosted occurrence: `#opening` (`IfcOpeningElement`), `#voids` (`IfcRelVoidsElement`), `#fills` (`IfcRelFillsElement`); never the `Void` node path, which equal windows share |
 | Host with `baseKnown: true` | its `BodyBase` written under identifier `Body`; each filling's `Void` written as the `Body` of its `IfcOpeningElement`; neither `BodyBase` nor `Void` written under its own identifier |
 | Host with `baseKnown: false` | its stored `Body`, no `IfcOpeningElement`, fillings without `IfcRelFillsElement`, the loss reported per host ([ADR 0012](adr/0012-ifc4-export.md)) |
-| Model view | whether a reference view shows a host voided through `IfcRelVoidsElement` is unconfirmed; until it is, a file with openings declares no model view |
+| Model view | the Reference View expects bodies already cut, so a file with openings declares the Design Transfer View; a Reference View export writes the host's stored cut `Body` and no `IfcRelVoidsElement` (view names and practice to be confirmed against the schema documentation) |

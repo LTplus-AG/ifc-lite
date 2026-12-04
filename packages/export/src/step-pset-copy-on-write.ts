@@ -48,22 +48,22 @@ interface SourceSet { setId: number; relIds: number[] }
 
 /**
  * Notes that the element reached source set `setId`, named `name`, through
- * `relId`. Says whether it is the first set seen under the name, or the second
- * distinct one, which leaves the name with no source set.
+ * `relId`. Says whether it is the first set seen under the name, the second
+ * distinct one, which leaves the name with no source set, or the same set again.
  */
-export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, relId?: number): 'first' | 'conflict' | undefined {
+export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, relId?: number): 'first' | 'conflict' | 'again' {
   const seen = sets.get(name);
   if (seen === undefined) {
     sets.set(name, { setId, relIds: relId === undefined ? [] : [relId] });
     return 'first';
   }
-  if (seen === null) return undefined;
+  if (seen === null) return 'again';
   if (seen.setId !== setId) {
     sets.set(name, null);
     return 'conflict';
   }
   if (relId !== undefined) seen.relIds.push(relId);
-  return undefined;
+  return 'again';
 }
 
 /** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */

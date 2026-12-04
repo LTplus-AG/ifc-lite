@@ -1,5 +1,6 @@
 {
   "form": "source",
+  "kind": "definition",
   "id": "example.org/windows/casement",
   "version": "2.0.0",
   "language": "ifcx-param/1.0",
@@ -35,7 +36,7 @@
                          "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/GLASS"} },
     "handleModel": { "type": {"slot": {"class": "IfcDiscreteAccessory", "requires": {"inputs": {"projection": "length"}}}},
                      "default": {"definition": "example.org/hardware/lever-handle@1.0.0",
-                                 "digest": "sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad",
+                                 "digest": "sha256-63ac6cceb71302c1174037091f131aee94b13aa1f06eb01a87eca267d3e3f387",
                                  "values": {}},
                      "label": {"en": "Handle"} }
   },

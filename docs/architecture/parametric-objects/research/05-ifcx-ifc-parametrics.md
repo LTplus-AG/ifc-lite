@@ -1,4 +1,4 @@
-# 05 — IFC5/IFCX and past parametric attempts in IFC/openBIM
+# 05: IFC5/IFCX and past parametric attempts in IFC/openBIM
 
 Research input for an open parametric-object standard built into ifc-lite and aligned with IFCX.
 Date of research: 2026-12-03. Sources were read through `gh` (read-only) and the web.
@@ -92,7 +92,7 @@ Details that matter for a parametric standard:
   layer can write an opinion on `wallUuid/Window/Frame`, i.e. on an occurrence of a
   type's child. This is the IFCX answer to IfcTypeObject not being able to instantiate child
   parts per occurrence.
-- **Attribute values are replaced whole.** `node.attributes.set(attrID, attr)` — no deep merge
+- **Attribute values are replaced whole.** `node.attributes.set(attrID, attr)`; no deep merge
   of object-valued attributes. aothms in issue #54 leans to keep it so ("I think the atomicity
   makes sense, i.e. to for example not allow a 'mesh' (point + indices) to be composed
   granularly"), but says it is "not really formally decided" whether
@@ -273,7 +273,7 @@ rules connecting the numbers. Inventory, with what each teaches.
     receiving systems may retrieve values for them by external reference …, or estimate them,
     or simply assume zero values." Ambiguous defaults are the main interop failure mode.
   - IFC4 changed radius params to `IfcNonNegativeLengthMeasure` "to explicitly specify zero
-    radius" — distinguish "absent" from "zero".
+    radius"; distinguish "absent" from "zero".
 - `IfcDerivedProfileDef` (profile + 2D operator), `IfcMirroredProfileDef`,
   `IfcCompositeProfileDef`, `IfcArbitraryProfileDefWithVoids`.
 - `IfcExtrudedAreaSolid`, `IfcRevolvedAreaSolid`, `IfcSweptDiskSolid`, `IfcSurfaceCurveSweptAreaSolid`,
@@ -426,7 +426,7 @@ a full solver with matching semantics, so nothing shipped. The surviving form is
 - IFCX already points classes and materials at bSDD URIs (`bsi::ifc::class.uri`), so parameter
   definitions can carry a `uri` to a bSDD property the same way.
 
-### 3.9 ETIM MC (Modelling Classes) — in depth
+### 3.9 ETIM MC (Modelling Classes), in depth
 
 Source: ETIM Modelling Class Guidelines 2.0 (published 2025-12-09),
 https://www.etim-international.com/wp-content/uploads/2026/01/ETIM-Modelling-Class-Guidelines-2.0.pdf

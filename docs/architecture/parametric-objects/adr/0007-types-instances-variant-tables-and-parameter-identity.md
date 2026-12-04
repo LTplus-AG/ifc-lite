@@ -1,0 +1,83 @@
+---
+status: accepted
+date: 2026-12-04
+decision-makers: Louis Trümpler
+---
+
+# Types and instances via `inherits`, one attribute per parameter, tables and parameter identity
+
+**Release:** v1.0.
+
+**Awaiting owner ratification:** catalog data packages, the catalog roles, `classification`, optional inputs and dictionary URIs as schedule identity were added in review.
+
+## Context and Problem Statement
+
+Revit's type/instance split and type catalogs are the most valued part of families
+([01](../research/01-revit-families.md)); ETIM MC shows most manufacturer content is one
+generic definition plus a value table ([05](../research/05-ifcx-ifc-parametrics.md)). IFCX
+composition replaces attribute values whole, so one "all parameters" object would block
+single-value overrides. A parameter name used as storage key gives no localisation and no
+cross-definition identity: `Width` from two manufacturers schedules as two columns.
+
+## Considered Options
+
+* `inherits` for type to instance, one key per stable input id, tables in the definition or in data packages, labels and dictionary URIs as metadata
+* One object-valued parameters attribute per node
+* One IFCX node per table row
+* GUID per parameter, Revit style
+
+## Decision Outcome
+
+Chosen option: "`inherits`, one key per stable input id". A type node carries
+`ifclite::param::ref`, `catalog`, `classification` and
+`ifclite::param::value::<definitionKey>::<inputId>` keys
+([0001](0001-ifcx-extension-namespace.md)). Occurrences inherit it through the edge named
+after their class (`windowType`, `sanitaryTerminalType`) and override single keys. Inputs
+declare `scope: type | instance` (default `type`). Detail is in the
+[spec sketch](../spec-sketch.md#tables-and-data-packages).
+
+* **Identity.** Each input has a stable id (`[a-z][A-Za-z0-9]*`), part of the value key.
+  Its type, enum included, is fixed for that id; a change needs a `rename` migration. An
+  enum may grow by appending members; a member is an id or `{id, code?, label?}`.
+* **Optional inputs.** `optional: true` allows no value; a table cell may be `null`.
+  `isSet(name)` tests it; any other use of an unset input is an error.
+* **Labels and UI.** `label` maps language tags to text, for inputs, enum members and
+  catalog text. `displayUnit` keeps a curated mm or inch presentation over SI storage. `ui`
+  holds literal `group`, `order`, `tooltip`, `hidden`, `readOnly`, and expression-valued
+  `enabled` and `visible`. None of these affect evaluation.
+* **Schedule identity.** An input marked `schedulable: true` carries a `uri`; schedules
+  group by `(uri, portCode?)`, where `portCode` names the port a per-connection feature
+  belongs to. A bSDD URI is preferred; otherwise any https URL with dimension and unit per
+  ISO 23386.
+* **Classification.** `classification: [{system, code, version, uri}]` on definitions and
+  type nodes, exported with `IfcRelAssociatesClassification`. A definition may declare
+  `frameConvention: "etim-mc"`; a lint then checks origin and axes against that convention.
+* **Tables** have typed columns with a role, rows keyed by row id, and an ordered `keys`
+  list. `lookup` reads only columns with role `lookup`. `input` columns reach evaluation
+  through value resolution. `property`, `article`, `gtin`, `gln`, `status` (`active`,
+  `discontinued`), `successor`, `validFrom`, `validTo` and `text` columns never affect
+  evaluation. Packages carry no prices.
+* **Data packages** have `kind: "package"`, `id`, `version` and `for`. A catalog table is
+  `{catalog: "<package id>", mustMatchRow?}`; the type node pins the exact version in
+  `ifclite::param::catalog`, so a catalog change never changes a definition pin or a hash.
+  A package-splitting rule bounds package size; its limits are placeholders until M0.
+* **Rows are authoring sugar.** Writing a row expands `input` columns to value keys and the
+  commercial roles to fields of `ifclite::param::catalog`, and records
+  `ifclite::param::row`.
+* **Catalog fields** (`manufacturer`, `uri`, `articleNumber` and the roles above) are
+  mandatory in the format and conformant exporters keep them
+  ([0012](0012-ifc4-export.md)). Nothing prevents a third party from stripping them.
+* **Two digests** ([hashes](../spec-sketch.md#hashes)). The document digest covers every
+  canonical byte and is what pins verify. The evaluation digest removes metadata at
+  schema-defined locations only; `sourceHash` uses it, so a metadata-only release does not
+  make instances stale.
+
+### Consequences
+
+* Good, because no new composition machinery is needed, and edits to commercial catalog
+  columns do not touch geometry hashes.
+* Good, because two manufacturers' widths schedule together when they cite the same URI.
+* Bad, because publishers must pick URIs; a validator flags schedulable inputs without one.
+* Bad, because ifc-lite's `bake.ts` flattens `inherits` today and must keep it for
+  ifcx-param content ([0006](0006-always-baked-geometry.md)), and ifc-lite resolves only
+  architectural type classes until M1a.

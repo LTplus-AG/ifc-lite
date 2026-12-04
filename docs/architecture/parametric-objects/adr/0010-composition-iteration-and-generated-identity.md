@@ -1,0 +1,80 @@
+---
+status: accepted
+date: 2026-12-04
+decision-makers: Louis Trümpler
+---
+
+# Composition: nested definitions, child elements, bounded iteration and generated identity
+
+**Release:** v1.0 for `use`, slots, `element`, and `repeat` that produces no child elements.
+Keyed `repeat` producing shared-use children is v1.1; `repeat` over `element` is v1.3.
+
+**Awaiting owner ratification:** review added `use` with typed slots, the `element` op and the
+fixed UUIDv5 identity scheme to the original bounded-iteration decision.
+
+## Context and Problem Statement
+
+A door is a leaf, a handle and a closer; content teams swap the handle per door type and
+schedule handles separately. Revit does this with nested shared families and Family Type
+parameters ([01](../research/01-revit-families.md)). Curtain walls and stairs generate
+many children (`IfcPlate`, `IfcMember`, flights) with their own class and schedules, and
+data attached to them must survive regeneration. CATIA knowledge patterns and PythonParts
+lose that data when counts change, because identity is a list position
+([02](../research/02-gdl-pythonparts.md), [04](../research/04-catia-mcad-codecad.md)).
+
+## Considered Options
+
+* `use` with pinned references and typed slots, an `element` op, keyed bounded `repeat`
+* Copy-in of nested definitions at authoring time; children by list position
+* Mapped geometry only, no nested parameters or child elements
+
+## Decision Outcome
+
+Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sketch under
+[`use` and slots](../spec-sketch.md#use-and-slots) and
+[generated identity](../spec-sketch.md#generated-identity).
+
+* **`use`** has a required `id` and either `ref` (`{definition: "<id>@<version>", digest}`)
+  or `slot` (a slot input's name). It binds nested inputs with expressions in the parent's
+  scope (`values`), places the result with `at`, and passes context only when listed.
+* A **slot input** declares an IFC class and the inputs and ports a candidate must have.
+  Its value is `{definition, digest, values}`, stored as
+  `ifclite::param::slot::<definitionKey>::<inputId>`. A candidate lacking a required input
+  or port is a load error. Precedence, highest first: the `use` op's `values`, the slot
+  value's `values`, the nested defaults; a slot value setting an input the `use` binds is a
+  validation error.
+* `shared: true` makes the result a child element carrying class, pin, resolved values and
+  baked `Body`. Without it the geometry merges into the parent's representations.
+  Mirroring a `use` passes `handedness: mirrored`.
+* **`element`** has a required `id` and declares a child with `class`, an `ifc` block,
+  `properties`, `material`, its own `representations` and optionally its own `interface`.
+  Elements may nest.
+* **`repeat`** takes a `count` expression, a literal `max`, an `index` binding and a `key`
+  expression. `key` is required when the body produces child elements and optional
+  otherwise. `count` outside `0..max` or not an integer, and two iterations with the same
+  key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` are the
+  expression-level counterparts. Every expansion counts against the
+  [resource limits](0017-resource-limits.md).
+* **Identity.** A generated child's path is UUIDv5(identity namespace,
+  `<parent path>/<op id>` plus `/<key>` per enclosing `repeat`); its child name is
+  `<op id>[:<key>...]`. The IFC GlobalId is the path compressed to IFC base-64. The same
+  address, repeat keys included, names the use site in `sourceHash` and in the stamp's
+  `dependencies`.
+* Nested **evaluation digests** enter the parent's `sourceHash` by use site, not
+  deduplicated. A repin that changes only metadata (labels, licence, flex cases) leaves the
+  evaluation digest and so `sourceHash` unchanged. Cycles between definitions are a load
+  error. A trust policy pins slot candidates and their dependencies by digest
+  ([0011](0011-versioning-distribution-and-resolution.md)).
+* A count change keeps existing keys. A key no longer produced is deleted by the writer in
+  its own layer, which reports the removed keys. A key computed from the index alone gets a
+  lint warning unless the repeat says `keyKind: ordinal` (stair steps, railing posts).
+
+### Consequences
+
+* Good, because manufacturers publish hardware once and many doors and windows use it;
+  swapping a slot is one value key.
+* Good, because data attached to a generated child survives regeneration, and its GlobalId
+  is stable across exports.
+* Bad, because evaluation now depends on other definitions, so resolution must be
+  offline-first and digest-checked.
+* Bad, because deleted keys drop attached data; the writer must report it, not hide it.

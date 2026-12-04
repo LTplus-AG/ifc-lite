@@ -1,0 +1,89 @@
+---
+status: accepted
+date: 2026-12-04
+decision-makers: Louis Trümpler
+---
+
+# Typed, total expression language with units and geometric types
+
+**Release:** v1.0. `path` and the path functions are v1.2.
+
+**Awaiting owner ratification:** the source and canonical forms, the fixed lowering rules, the radian angle base with one fixed `deg` factor, and the geometric value types were added in review.
+
+## Context and Problem Statement
+
+Formulas drive derived values, checks, geometry arguments and visibility. Revit's formula
+language lacks strings, lists, `<=` and safe units, and authors write "multiply by 1 mm" to
+coerce units ([01](../research/01-revit-families.md)). JSONLogic and JSONata are defined by
+their JS reference implementations and drift between ports
+([07](../research/07-ecosystem-runtime.md)). IFCX has no units yet
+([05](../research/05-ifcx-ifc-parametrics.md)). Hinge sides, handing, pipe elbows and
+railing posts need rotation, frames and mirroring, not only translation.
+
+## Decision Drivers
+
+* Specifiable precisely, implementable twice.
+* Always terminates, with a cost bound known at load time.
+* Familiar to people who write Revit or Excel formulas.
+* Unit errors fail at load, not on site.
+
+## Considered Options
+
+* New language with CEL-like semantics, a canonical JSON AST, formula-style text, dimensioned quantities and geometric value types
+* CEL as-is
+* JSONLogic or JSONata
+* Revit formula grammar with lengths stored in metres and units as display metadata
+
+## Decision Outcome
+
+Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric types in the
+type system". Types: boolean, integer, quantity, string, enum, list, record, `point`,
+`vector`, `frame` and `path`. No user-defined functions, no recursion, no unbounded loops;
+list operations take a declared maximum length. `derived` expressions form a DAG; cycles
+are a load error.
+
+* **Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In `form: "source"`
+  a string beginning with `=` in an expression position is text in the normative grammar.
+  In `form: "canonical"`, used for publishing, pins and every digest, an expression position
+  holds an AST node (`{op, args}`) or a typed literal, never text. Tools lower source to
+  canonical by fixed rules ([lowering](../spec-sketch.md#lowering)): a literal becomes
+  `lit` with its SI double and dimension, unary minus on a literal folds into it, enum
+  members become typed `lit`, input and context names become `ref`, and unit names are
+  reserved tokens.
+* **Units** ([unit table](../spec-sketch.md#units)). A quantity has integer exponents over
+  the SI base units plus a separate angle base, the radian. `sqrt` needs even exponents.
+  Affine units are banned; temperature differences only. A literal's value is the binary64
+  nearest the exact `decimal × factor` for rational factors (`mm`, `in`, `ft`); a `deg`
+  literal is `double(decimal) × 0.017453292519943295`, one multiplication. IFCX stores SI
+  numbers, angles in radians.
+* **Errors.** An error propagates strictly; `if`, `switch`, `&&` and `||` evaluate lazily,
+  left to right ([errors](../spec-sketch.md#evaluation-and-errors)). An error reaching
+  geometry, an output or an `error` check stops geometry.
+* **Numbers.** Integers are 53-bit; overflow is an error. `/` gives a dimensionless
+  quantity; `div` floors. Every result normalises `-0` to `+0`. `==` is exact;
+  `approx(a, b, tol)` is the tolerant form.
+* **Functions.** `if`, `switch`, `min`, `max`, `abs`, `floor`, `ceil`, `round`, `roundTo`,
+  `sqrt`, `pow` (non-negative integer literal exponent, fixed multiplication order), `sin`,
+  `cos`, `tan`, `atan2`, `concat`, `format` (pinned pattern grammar, round-half-even),
+  `len`, `at`, `range`, `map`, `sum`, `flatten`, `isBound`, `isSet`, `approx` and
+  `lookup(table, keys, column, mode)`. Path functions (v1.2): `length`, `pointAt`,
+  `tangentAt`, `frameAt`, `offsetPath`.
+* **Frames.** `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
+  or `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
+  `mirror` is an op; its output keeps outward normals and placements keep determinant +1.
+  Mirroring a `use` passes the reserved context `handedness: mirrored`.
+* **Cost.** The static cost bound and runtime counters are in
+  [0017](0017-resource-limits.md).
+
+Signatures, golden vectors, the text grammar and the full unit table are M0 deliverables.
+
+### Consequences
+
+* Good, because termination and a cost bound are checked before evaluation.
+* Good, because diffs, hashes and conformance cases use the AST while people write text.
+* Good, because ETIM MC values in mm and inch map without conversion code in definitions.
+* Bad, because it is a new language: we own its spec, parser and suite. CEL's spec is the
+  starting text.
+* Bad, because `sin(180 deg)` is about 1.2e-16, not 0; exact quarter turns are not promised.
+* Bad, because mirrored components cannot share a mapped representation with unmirrored
+  ones; they bake their own body.

@@ -1,0 +1,62 @@
+---
+status: draft
+date: 2026-12-04
+decision-makers: Louis Trümpler
+---
+
+# Materials, layer sets and profile sets
+
+**Release:** v1.0. `layerSet`, `profileSet`, `sweepLayers` and joins are v1.2.
+
+## Context and Problem Statement
+
+Manufacturer doors carry frame and panel material parameters. Takeoff, rendering and IFC
+export need materials, walls need layer sets and mullions need profile sets. ifc-lite's
+Rust layer slicer (`material_layer_index.rs` in `rust/geometry`) refuses layers with
+offsets or taper.
+
+## Considered Options
+
+* Material inputs, `material` on ops, `layerSet` and `profileSet` value types
+* Materials as plain string properties
+* Materials left to the host tool
+
+## Decision Outcome
+
+Chosen option: "material inputs and set types".
+
+* An input of type `material` is stored in IFCX as an Object `{"ref": <path>}` (schema
+  Object with a String `ref`) naming an IFCX material node, a node with
+  `bsi::ifc::material`. Its default in the definition is a dictionary `uri` (bSDD or
+  another); the writer creates or reuses a matching material node.
+* Every solid op and `element` takes `material`. Baked children are split per part: an op
+  whose `material` is a bare reference to a material input belongs to the part named
+  after that input (`Body.frameMaterial`); any other expression needs an explicit `part`.
+  A representation that resolves to one part is stored unsplit as `Body`. Each part
+  inherits its material node.
+* `layerSet` is a value type: layers listed exterior first, each with name, material,
+  thickness and function (`core`, `finish`, `insulation`, `membrane`). `sweepLayers`
+  sweeps one rectangle per layer along a path from a reference offset. The STEP layer
+  slicer is not used.
+* Joins arrive as context records `{end, plane: {point, normal}, mode: butt | miter}`.
+  Solid ops take `clips: list<plane>`. Layer-priority cleanup (core joins core, finishes
+  wrap) is not part of v1.
+* `profileSet` is a value type: named profiles with materials, swept along a path, for
+  mullions and members. Its encoding is an M3 deliverable.
+* IFC4 export uses `IfcRelAssociatesMaterial` with `IfcMaterial`,
+  `IfcMaterialLayerSetUsage` or `IfcMaterialProfileSetUsage`. Windows and doors use
+  `IfcMaterialConstituentSet`.
+
+### Consequences
+
+* Good, because takeoff and rendering read materials without evaluating.
+* Good, because layered walls with offsets work, which the slicer path cannot do.
+* Bad, because per-layer sweeps produce more solids than a sliced body.
+* Bad, because material inputs enter the baked content, so two colours of one window are
+  two baked nodes.
+* Bad, because v1 walls meet with plane clips only.
+
+### More Information
+
+The material input and its carrier are in the [spec sketch](../spec-sketch.md#ifcx-carrier).
+Export rules are in [0012](0012-ifc4-export.md).

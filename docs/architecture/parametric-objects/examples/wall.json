@@ -1,5 +1,6 @@
 {
   "form": "source",
+  "kind": "definition",
   "id": "example.org/walls/layered",
   "version": "0.1.0",
   "language": "ifcx-param/1.0",
@@ -39,7 +40,7 @@
   },
 
   "derived": {
-    "thickness": { "type": "length", "expr": "= sum(map(buildUp.layers, l => l.thickness, 16))" },
+    "thickness": { "type": "length", "expr": "= sum(map(buildUp.layers, layer => layer.thickness, 16))" },
     "coreCentre": { "type": "length",
                     "expr": "= sum(map(range(coreLayer, 16), i => at(buildUp.layers, i).thickness, 16)) + at(buildUp.layers, coreLayer).thickness / 2" },
     "refOffset": { "type": "length",

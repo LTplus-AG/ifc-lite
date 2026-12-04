@@ -1,5 +1,6 @@
 {
   "form": "source",
+  "kind": "definition",
   "id": "example.org/railings/post-baluster",
   "version": "0.1.0",
   "language": "ifcx-param/1.0",

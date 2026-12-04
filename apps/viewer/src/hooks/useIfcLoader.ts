@@ -2065,7 +2065,7 @@ export function useIfcLoader() {
             firstVisibleGeometryMs,
             streamCompleteMs,
             totalCsgFailures: finalCsgFailures,
-            wasHidden: wasHidden(),
+            wasHidden: wasHidden(), compactRecords: isCompactCellSize(geometryProcessor.compactCellSize),
           }),
           // Geometry attribution (#2388): the CSG-failure counts this load
           // actually recorded, plus the two fidelity inputs (tier + small-cut

@@ -33,14 +33,20 @@ const COMPACT_CODE_WAIT_MS = 10_000;
  * Nothing of the compact path is in the eager bundle: a load past the tier
  * fetches compactGeometryConfig.ts and, through it, the record decoder and the
  * renderer's page code. A load that stays on f32 fetches nothing.
+ *
+ * @param loadCode fetches the compact code and returns its cell size; tests replace it.
  */
-export async function compactCellSizeForLoad(kind: 'primary' | 'federated', byteLength: number): Promise<number | undefined> {
+export async function compactCellSizeForLoad(
+  kind: 'primary' | 'federated',
+  byteLength: number,
+  loadCode: () => Promise<number> = () => import('./compactGeometryConfig.js').then((config) => config.enableCompactGeometry()),
+): Promise<number | undefined> {
   if (!compactGeometryExpected(kind, byteLength)) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // A fetch that stalls must not hold the load: after the wait it proceeds on f32 meshes.
     const stalled = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), COMPACT_CODE_WAIT_MS); });
-    return await Promise.race([import('./compactGeometryConfig.js').then((config) => config.enableCompactGeometry()), stalled]);
+    return await Promise.race([loadCode(), stalled]);
   } catch (error) {
     console.warn('[compactGeom] code failed to load; f32 meshes', error);
     return undefined;

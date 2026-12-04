@@ -44,6 +44,7 @@ function inputs(over: Partial<ModelLoadedInputs> = {}): ModelLoadedInputs {
     streamCompleteMs: 32508.9,
     totalCsgFailures: 3,
     wasHidden: false,
+    compactRecords: true,
     ...over,
   };
 }
@@ -75,6 +76,13 @@ test('#2388 total_csg_failures: 0 survives, and is distinct from "cannot tell yo
 
 test('#2385 a nonzero CSG failure count is carried through unrounded', () => {
   assert.equal(buildModelLoadedPayload(inputs({ totalCsgFailures: 3 })).total_csg_failures, 3);
+});
+
+test('compact_records reports what the load ran, false included', () => {
+  assert.equal(buildModelLoadedPayload(inputs()).compact_records, true);
+  const f32 = buildModelLoadedPayload(inputs({ compactRecords: false }));
+  assert.ok('compact_records' in f32, 'an f32 load (small-file tier, federated, or the compact code failed to fetch) must say so');
+  assert.equal(f32.compact_records, false);
 });
 
 test('#2385 an unreached milestone is omitted, not sent as null or 0', () => {

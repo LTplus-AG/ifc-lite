@@ -46,6 +46,8 @@ export interface ModelLoadedInputs {
   totalCsgFailures: number | null;
   /** Was the tab hidden at any point during this load? */
   wasHidden: boolean;
+  /** Did the geometry workers make compact GPU records (`compactCellSizeForLoad`)? */
+  compactRecords: boolean;
 }
 
 /** Round a milestone, preserving "not measured" as an omitted property. */
@@ -80,6 +82,9 @@ export function buildModelLoadedPayload(
     // user's absence as work. Lets the perf queries drop those rows on
     // evidence rather than on a magic duration threshold (#2385).
     was_hidden: input.wasHidden,
+    // Compact records follow from the load (primary, past the small-file tier), except when their code failed to
+    // fetch or stalled: then the load ran f32 meshes. Sent as a measurement so that fallback stays visible.
+    compact_records: input.compactRecords,
   };
 }
 

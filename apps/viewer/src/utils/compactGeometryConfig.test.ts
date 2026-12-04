@@ -8,6 +8,7 @@ import { GLOBAL_INSTANCING_MIN_BYTES } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, COMPACT_CELL_METRES, type CompactPayload } from '@ifc-lite/geometry/compact';
 import { enableCompactGeometry } from './compactGeometryConfig.js';
 import { compactCellSizeForLoad, compactGeometryExpected } from './compactGeometryLoad.js';
+import { PERF_FLAGS } from '../lib/perf/flags.js';
 
 /** A source past the small-file tier: compact records apply to it. */
 const LARGE = GLOBAL_INSTANCING_MIN_BYTES;
@@ -50,13 +51,18 @@ describe('the cell size for a load', () => {
     assert.equal(COMPACT_CELL_METRES, 32, 'the largest cell the encoder accepts');
   });
 
-  it('ignores the deleted ?compactGeom switch', async () => {
-    Object.defineProperty(globalThis, 'location', { value: { search: '?compactGeom=0' }, configurable: true, writable: true });
-    try {
-      assert.equal(await compactCellSizeForLoad('primary', LARGE), COMPACT_CELL_METRES);
-    } finally {
-      Reflect.deleteProperty(globalThis, 'location');
-    }
+  it('falls back to f32 meshes when the compact code fails to fetch or stalls past the wait', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    assert.equal(await compactCellSizeForLoad('primary', LARGE, () => Promise.reject(new Error('chunk 404'))), undefined, 'a failed fetch');
+    assert.equal(warn.mock.callCount(), 1, 'the failure is logged, not swallowed');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const stalled = compactCellSizeForLoad('primary', LARGE, () => new Promise<number>(() => {}));
+    t.mock.timers.tick(10_000);
+    assert.equal(await stalled, undefined, 'a fetch still pending after 10 s');
+  });
+
+  it('is not a registered perf flag any more (no URL param, no PostHog ramp)', () => {
+    assert.equal(PERF_FLAGS.some((flag) => (flag.id as string) === 'compactGeom'), false);
   });
 });
 

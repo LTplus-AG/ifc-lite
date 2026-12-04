@@ -35,6 +35,8 @@ pub(crate) struct Set {
     pub(crate) opened: bool,
     pub(crate) unset: bool,
     pub(crate) demoted: bool,
+    /// Marked closed, but the faces fall into patches that share no point: an `IfcClosedShell` is one connected shell, so each patch is a face set of a surface model.
+    pub(crate) split: bool,
     pub(crate) normals: bool,
     pub(crate) points: u32,
     /// The polygonal face records it names; empty for a triangulated set.
@@ -193,10 +195,14 @@ impl<'a> Index<'a> {
                 .and_then(|raw| plan_faces(list.len(), &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
             let opened = closed == ".T." && plan.opened;
+            let split = closed == ".T."
+                && !opened
+                && crate::schema_tessellation::patches(&plan.faces).len() > 1;
             sets.push(Set {
                 id,
-                closed: closed == ".T." && !opened,
+                closed: closed == ".T." && !opened && !split,
                 opened,
+                split,
                 unset: closed == "$",
                 demoted: false,
                 normals: triangles && !slot_unset(&slots[1]),

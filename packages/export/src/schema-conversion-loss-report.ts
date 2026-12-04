@@ -78,6 +78,14 @@ export interface EntityConversionInfo {
  * `toSchema` will do, mirroring `schema-converter.ts`'s `convertRecord`
  * decision tree exactly (same helpers, same order) without needing a STEP
  * line to run it on.
+ *
+ * It sees a type name, not records. For the tessellation types going to IFC2X3
+ * (#12565) the answer is what a record that is consumed converts to: an
+ * `IfcCartesianPointList3D` or `IfcIndexedPolygonalFace` is `renamed` because
+ * the face set that names it writes its values, yet the export refuses one no
+ * converted set names. Which records are refused is a fact of the file, so
+ * read it from `analyzeConversionLoss`, which classifies them record by record
+ * and reports the refused ones as `blocked`.
  */
 export function classifyEntityTypeConversion(
   entityType: string,

@@ -18,7 +18,9 @@
  *   `Closed` is written as the surface model: a solid is a claim the source did
  *   not make, a closed surface model is not a weaker file. So is a closed set
  *   that loses a face or hole naming three or more distinct points (a dropped
- *   face takes its holes): its shell is open;
+ *   face takes its holes): its shell is open. So is a closed set whose faces
+ *   fall into patches that share no point: an IfcClosedShell is one connected
+ *   shell, so each patch is a face set of the surface model;
  * - one `IfcCartesianPoint` per point actually used, shared by every face (and
  *   every face set over the same list) that indexes it; `CoordIndex` is 1-based
  *   and, when `PnIndex` is set, indexes it first;
@@ -68,6 +70,8 @@ interface FaceSet {
   opened: boolean;
   /** `Closed` was `.T.` but a mixed representation needs a surface model. */
   demoted: boolean;
+  /** `Closed` was `.T.` but the faces fall into patches that share no point: an IfcClosedShell is one connected shell, so each patch is a face set of a surface model. */
+  split: boolean;
   /** Faces or inner loops the plan leaves out: the written set is not the source's. */
   lossy: boolean;
 }
@@ -94,6 +98,7 @@ export class TessellationConversion {
   private unset = 0;
   private opened = 0;
   private demoted = 0;
+  private split = 0;
   private degenerate = 0;
   private holes = 0;
   /** The exporter's express-id allocator, for the records written. */
@@ -131,7 +136,8 @@ export class TessellationConversion {
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
         const opened = closed === '.T.' && why.opened;
-        this.sets.set(id, { kind: closed === '.T.' && !opened ? 'brep' : 'surface', unset: closed === '$', opened, demoted: false, lossy: why.left > 0 || why.innerLeft > 0 });
+        const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
+        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, demoted: false, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
@@ -143,6 +149,7 @@ export class TessellationConversion {
       if (set.unset) this.unset++;
       if (set.opened) this.opened++;
       if (set.demoted) this.demoted++;
+      if (set.split) this.split++;
     }
   }
 
@@ -286,6 +293,7 @@ export class TessellationConversion {
     }
     if (this.unset > 0) out.push(`${this.unset} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
     if (this.opened > 0) out.push(`${this.opened} closed face set(s) lost a face or hole that may have had area and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
+    if (this.split > 0) out.push(`${this.split} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).`);
     if (this.demoted > 0) out.push(`${this.demoted} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).`);
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);

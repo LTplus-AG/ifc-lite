@@ -19,7 +19,7 @@
 //! full export arms it. Twin of `schema-converter-georef-psets.ts`.
 use crate::schema_georef_records::{unit_label, unquoted, Index, Records};
 use crate::schema_structural_axes::list_items;
-use crate::schema_structural_links::{slot_ref, slot_unset};
+use crate::schema_structural_links::{slot_is, slot_ref, slot_unset};
 use crate::schema_structural_values::{bare_measure, step_string};
 use std::collections::HashSet;
 
@@ -74,7 +74,8 @@ fn sole_model_context(rec: &Records, host: u32, context: Option<u32>) -> bool {
     let Some(contexts) = rec.slots(host).and_then(|s| list_items(s.get(7)?)) else {
         return false;
     };
-    let mut models = contexts
+    // RepresentationContexts is a SET: a context listed twice is still one.
+    let models: HashSet<u32> = contexts
         .iter()
         .filter_map(|item| slot_ref(item))
         .filter(|&id| {
@@ -82,9 +83,10 @@ fn sole_model_context(rec: &Records, host: u32, context: Option<u32>) -> bool {
                 .is_some_and(|ty| ty.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT"))
                 && rec
                     .slots(id)
-                    .is_some_and(|s| s.get(2).is_some_and(|d| d.trim() == "3"))
-        });
-    matches!((models.next(), models.next()), (Some(only), None) if Some(only) == context)
+                    .is_some_and(|s| s.get(2).is_some_and(|d| slot_is(d, b"3")))
+        })
+        .collect();
+    models.len() == 1 && context.is_some_and(|id| models.contains(&id))
 }
 
 /// The draft of the map conversion `conversion`, which must name `crs` as its TargetCRS

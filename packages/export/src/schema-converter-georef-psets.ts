@@ -80,9 +80,10 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
  * georeference only when no other 3D context stands beside it.
  */
 function soleModelContext(source: SourceRecords, host: number, context: number | null): boolean {
-  const models = (listItems(source.slots(host)?.[7]) ?? []).map((item) => slotRef(item)).filter((id): id is number =>
-    id !== null && source.type(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT' && withoutComments(source.slots(id)?.[2] ?? '').trim() === '3');
-  return models.length === 1 && models[0] === context;
+  // RepresentationContexts is a SET: a context listed twice is still one.
+  const models = new Set((listItems(source.slots(host)?.[7]) ?? []).map((item) => slotRef(item)).filter((id): id is number =>
+    id !== null && source.type(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT' && withoutComments(source.slots(id)?.[2] ?? '').trim() === '3'));
+  return models.size === 1 && context !== null && models.has(context);
 }
 
 export class GeorefPsets {

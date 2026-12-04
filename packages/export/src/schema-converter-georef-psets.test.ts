@@ -119,6 +119,9 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     const listed = IFC4.replace('(#11),#8)', '(#11,#20),#8)');
     // A 2D Plan context beside the model context, the conversion on the model: carried.
     expect(record(text(down(await parse(model('IFC4', `${listed}\n${plan}`)))), 'IFCPROPERTYSET')).toHaveLength(2);
+    // The model context listed twice, its dimension behind a comment: still the one 3D context.
+    const twice = IFC4.replace('(#11),#8)', '(#11,#11),#8)').replace("'Model',3,", "'Model',3/*dim*/,");
+    expect(record(text(down(await parse(model('IFC4', twice)))), 'IFCPROPERTYSET')).toHaveLength(2);
     const refuses = async (ifc4: string) => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', ifc4))))).rejects.toThrow(/Cannot convert #1[23]=IFC(PROJECTEDCRS|MAPCONVERSION)/);
     };

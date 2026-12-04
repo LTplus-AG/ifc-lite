@@ -292,6 +292,12 @@ fn a_conversion_on_a_context_other_than_the_sole_model_context_refuses_12564() {
     let beside = format!("{}\n{plan}", ifc4().replace("(#11),#8)", "(#11,#20),#8)"));
     let (out, _) = down(&model("IFC4", &beside)).unwrap();
     assert!(set_names(&out).contains(&"ePSet_MapConversion".to_string()));
+    // The model context listed twice, its dimension behind a comment: still the one 3D context.
+    let twice = ifc4()
+        .replace("(#11),#8)", "(#11,#11),#8)")
+        .replace("'Model',3,", "'Model',3/*dim*/,");
+    let (out, _) = down(&model("IFC4", &twice)).unwrap();
+    assert!(set_names(&out).contains(&"ePSet_MapConversion".to_string()));
     for source in [
         // The conversion on the Plan context.
         format!(

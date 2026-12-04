@@ -1,0 +1,7 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-session.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-session.ts
+@@ -135,3 +135,3 @@
+   private onWorkerUpdate(event: PhotorealWorkerUpdate, startedAt: number): void {
+-    if (this.disposed || this.traceKey !== this.imageKey()) return;
++    if (this.disposed || event.revision !== this.traceRevision || this.traceKey !== this.imageKey()) return;
+     if (event.type === 'sample') {

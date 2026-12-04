@@ -106,7 +106,7 @@ function draftSources(task: ScheduleTaskInfo | null): DraftValues {
   const [startIso, finishIso, duration] = [taskStartIso(task), taskExplicitFinishIso(task), taskDurationIso(task)];
   const start = parseIsoDate(startIso);
   const finish = parseIsoDate(finishIso);
-  let durationDays = 0;
+  let durationDays: number | undefined;
   if (start !== undefined && finish !== undefined) {
     durationDays = Math.round(((finish - start) / MS_PER_DAY) * 100) / 100;
   } else if (duration) {
@@ -116,7 +116,7 @@ function draftSources(task: ScheduleTaskInfo | null): DraftValues {
     ...text,
     start: toDatetimeLocal(startIso),
     finish: toDatetimeLocal(finishIso),
-    duration: durationDays === 0 ? '' : String(durationDays),
+    duration: durationDays === undefined ? '' : String(durationDays),
   };
 }
 
@@ -130,11 +130,11 @@ function toDatetimeLocal(iso?: string): string {
   return trimmed.slice(0, 16);
 }
 
-function isoDurationToDays(iso: string): number {
+function isoDurationToDays(iso: string): number | undefined {
   const match = iso.match(
     /^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/,
   );
-  if (!match) return 0;
+  if (!match) return undefined;
   const [, y, mo, w, d, h, mi, s] = match;
   const days =
     (y ? parseFloat(y) * 365.2425 : 0) +

@@ -19,7 +19,7 @@ export function cloneOverlay<T>(value: T, path = 'overlay'): T {
   try {
     return structuredClone(value);
   } catch (error) {
-    if ((error as { name?: unknown } | null)?.name !== 'DataCloneError') throw error;
+    if (!(error instanceof Error) || error.name !== 'DataCloneError') throw error;
     throw new OverlayCloneError(refusedPath(value, path, new Set()), { cause: error });
   }
 }
@@ -33,19 +33,17 @@ function refusedPath(value: unknown, path: string, seen: Set<object>): string {
   if (!value || typeof value !== 'object' || seen.has(value)) return path;
   seen.add(value);
   for (const [key, child] of children(value)) {
-    if (!clones(child)) return refusedPath(child, path + key, seen);
+    if (!clones(child)) return refusedPath(child, path + key(), seen);
   }
   return path;
 }
 
-function children(value: object): Array<[string, unknown]> {
-  // Own properties first: WebKit also clones those on Maps, Sets and arrays.
-  const own = Object.keys(value).map((key): [string, unknown] =>
-    [Array.isArray(value) ? `[${key}]` : `.${key}`, Reflect.get(value, key)]);
-  if (value instanceof Map) {
-    return [...own, ...Array.from(value, ([key, child], i): Array<[string, unknown]> =>
-      [[`.keys()[${i}]`, key], [`.get(${String(key)})`, child]]).flat()];
+/** Own properties first: WebKit also clones those on Maps, Sets and arrays. */
+function* children(value: object): Generator<[() => string, unknown]> {
+  for (const key of Object.keys(value)) yield [() => Array.isArray(value) ? `[${key}]` : `.${key}`, Reflect.get(value, key)];
+  if (value instanceof Map) for (const [key, child] of value) yield [() => `.get(${String(key)})`, child];
+  else if (value instanceof Set) {
+    let i = 0;
+    for (const child of value) { const at = i++; yield [() => `.values()[${at}]`, child]; }
   }
-  if (value instanceof Set) return [...own, ...Array.from(value, (child, i): [string, unknown] => [`.values()[${i}]`, child])];
-  return own;
 }

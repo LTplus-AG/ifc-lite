@@ -112,9 +112,9 @@ Details that matter for a parametric standard:
 - **Schema validation runs on flattened nodes**, before inheritance expansion
   (`LoadIfcxFile` → `Validate(file.schemas, compositionNodes)`). aothms in #44: "Do you apply
   schema constraints before or after composition? You probably need both."
-- Layer stack ordering: `IfcxLayerStackBuilder` walks `imports` depth-first; open PR #148
-  ("Federate imports before the layer that imports them") changes this, and open PR #145 ("Add
-  nested imports to the layer stack once") also changes the layer stack. Ordering is not settled.
+- Layer stack ordering: `IfcxLayerStackBuilder` walks `imports` depth-first; open PRs #148
+  ("Federate imports before the layer that imports them") and #145 ("Add nested imports to the
+  layer stack once") both change this. Ordering is not settled.
 
 ### 1.4 Post-alpha shape (PR #105, not merged)
 
@@ -154,12 +154,11 @@ This matters: a parametric definition would most naturally be **one attribute ta
   `StartRadiusOfCurvature`, etc., while 24 other nodes carry `usd::usdgeom::basiscurves`. That is
   the same pattern a parametric standard needs: a declarative definition plus an explicit
   evaluation that a dumb viewer can draw.
-- How IFCX represents display geometry is still under discussion; PR #130 (below, open and
-  unmerged) is the public proposal. It argues for the
-  simplest JSON triangle mesh that maps to both USD and glTF. My own reading, not a bSI
-  position: display geometry and parametric geometry are different axes and likely need
-  separate decisions, and parametrics is best treated as an optional domain extension that
-  need not block core geometry.
+- How IFCX represents display geometry is still under discussion. My PR #130 (below, open and
+  unmerged) argues for the simplest JSON triangle mesh that maps to both USD and glTF. My own
+  reading, not a bSI position: display geometry and parametric geometry are different axes and
+  likely need separate decisions, and parametrics is best treated as an optional domain
+  extension that need not block core geometry.
 - aothms in issue #5 sets the philosophy: "the focus being established here is
   'reliability/explicit first' and especially this approach also allows for embedding
   secondary schemas in the exchange where much richer parametric intent can be encoded."
@@ -191,22 +190,29 @@ cross-component; "IFC5 has children at the exchange specification level, not at 
 much of it "might be better fit for IDS." No decision. There is **no derived-value or formula
 mechanism in IFCX today**.
 
-### 1.7 IFCX use cases that a parametric standard should serve
+### 1.7 IFCX Not-Use-Cases that a parametric standard touches
 
-The IFC5 development repository publishes a list of use cases, the "Nominally Useful Concepts"
-(NUC), at https://github.com/buildingSMART/IFC5-development/blob/main/web/nuc/index.html.
-These are the ones a parametric standard touches:
+The IFC5 development repository publishes "IFCX Not-Use-Cases (NUC)" at
+https://github.com/buildingSMART/IFC5-development/blob/main/web/nuc/index.html. The page is
+marked as a draft. It says it "presents a set of not-use-cases", each with a problem statement,
+an "IFCX Approach", success criteria, IFC/STEP limitations and business scenarios. An
+editor's note explains the name: "Use case is an extremely overloaded term", so "anyone can
+argue that these are not use cases", and "the focus moves to what these do, not what they're
+called". Each NUC describes a capability IFCX is meant to provide, with criteria for a prototype
+to pass. It is a draft, not a released feature list. These are the NUCs a parametric standard touches:
 
-- **NUC 9, "Formal assembly type instantiation"**: a typed assembly defined once and referenced
-  by every instance, so a type change reaches all instances; manufacturers publishing versioned
-  IFCX type libraries as endpoints. The page notes that IfcTypeObject covers single objects
-  only. I add that IfcMappedItem covers geometry only and IfcLibraryReference has no live
-  resolution.
-- **NUC 2, "IFCX data inheritance (broadcasting)"**: the page notes there is "no mechanism for
-  higher order typical objects (types of types)".
+- **NUC 9, "Formal assembly type instantiation"**: its IFCX Approach is a typed assembly defined
+  once and referenced by every instance, so a type change reaches all instances, and
+  manufacturers publishing versioned IFCX type libraries as endpoints. The page notes that
+  IfcTypeObject covers single objects only. I add that IfcMappedItem covers geometry only and
+  IfcLibraryReference has no live resolution.
+- **NUC 2, "Collaboration in a decentralized, low-trust data environment with evolving and
+  partial information"**: its IFCX Approach is "IFCX data inheritance (broadcasting)". Its IFC
+  limitations note that IFC has "no mechanism for higher order typical objects (types of types)".
 - **NUC 4, "Third-party typed domain extensions without schema governance"**.
-- **NUC 12, "First-class options without duplication"**. My addition: parametric variants
-  overlap with this.
+- **NUC 12, "First-class options without duplication"**. The page says "IFCX does not currently
+  provide first-class option semantics" and describes what an option definition would need. My
+  addition: parametric variants overlap with this.
 
 ---
 
@@ -312,16 +318,15 @@ All of this is evaluated geometry *inputs*, not parameters. Nothing says "Depth 
 - `IfcMaterialLayerSetUsage` (`LayerSetDirection`, `DirectionSense`, `OffsetFromReferenceLine`,
   `ReferenceExtent`) and `IfcMaterialProfileSetUsage`(`Tapering`): a wall is axis + layer set +
   height, and a receiver *can* rebuild the body from that. IFC4 had `IfcWallStandardCase`,
-  `IfcSlabStandardCase` etc. to flag that the body is consistent with the layer usage. The
-  StandardCase subtypes are deprecated; the IFC 4.3 development repository lists them as
-  deprecated entities
-  (https://github.com/buildingSMART/IFC4.3.x-development/blob/ifc4.3-main/reference_schemas/deprecated_entities_Ifc4.0.2.2.json). The
-  lesson: "parametric by convention" (body must agree with the layer set) was never checkable
+  `IfcSlabStandardCase` etc. to flag that the body is consistent with the layer usage. IFC 4.3
+  lists the StandardCase subtypes as deprecated
+  (https://github.com/buildingSMART/IFC4.3.x-development/blob/ifc4.3-main/reference_schemas/deprecated_entities_Ifc4.0.2.2.json).
+  The lesson: "parametric by convention" (body must agree with the layer set) was never checkable
   and tools drifted.
 - Door/window shape parameters: `IfcDoorLiningProperties`, `IfcDoorPanelProperties`,
   `IfcWindowLiningProperties`, `IfcWindowPanelProperties` plus `OperationType` /
   `PartitioningType`. These were designed so a receiver could regenerate a standard door from
-  parameters (**unverified** wording; I did not re-read the IFC4.3 text). In practice almost all
+  parameters (**unverified** wording). In practice almost all
   exporters ship explicit bodies and fill these sets inconsistently **(unverified, practitioner
   knowledge)**.
 - Stairs: `IfcStairFlight` `NumberOfRisers`, `NumberOfTreads`, `RiserHeight`, `TreadLength`.
@@ -353,8 +358,8 @@ deterministic and specified, and (b) a validator checks agreement.
 - These express *checks* (weight ≤ 21), not *drivers*. There is no evaluation semantics for
   re-solving geometry. Adoption is close to zero in exported files **(unverified, but no tool I
   know writes them)**. An IfcOpenShell maintainer has said IFC is unlikely to define parametric
-  rules beyond "standard case" scenarios (https://github.com/IfcOpenShell/IfcOpenShell/discussions/4394,
-  via search summary, not re-read).
+  rules beyond "standard case" scenarios
+  (https://github.com/IfcOpenShell/IfcOpenShell/discussions/4394; **unverified** wording).
 - `IfcReference`'s idea survives well in IFCX: a path is already the address. A parameter
   binding in the new standard is "attribute key at path", e.g. `</wall/Body>` +
   `bsi::ifc::geometry::procedural::extruded_area_solid.Depth`.
@@ -399,10 +404,10 @@ and ignored.
 - Sacks, Eastman, Lee, "Parametric 3D modeling in building construction with examples from
   precast concrete", *Automation in Construction* 13(3), 2004, pp. 291–312,
   DOI 10.1016/S0926-5805(03)00043-8 (https://doi.org/10.1016/S0926-5805(03)00043-8).
-- A TUM paper (https://mediatum.ub.tum.de/doc/1749096/1749096.pdf, could not be fetched;
-  per a search summary) says "parametric data is lost in the exchange process, making the exchanged
-  model static" and that export modules make little use of advanced IFC features; it proposes
-  post-hoc enrichment of design logic.
+- A TUM paper (https://mediatum.ub.tum.de/doc/1749096/1749096.pdf; I have not read the full
+  text, so this is **unverified**) says "parametric data is lost in the exchange process,
+  making the exchanged model static" and that export modules make little use of advanced IFC
+  features; it proposes post-hoc enrichment of design logic.
 - STEP did this before IFC: ISO 10303-108 (parameterization and constraints for explicit
   geometric models), -111 (elements for the procedural modelling of solid shapes, i.e. design
   features), -55 (procedural and hybrid representation, i.e. construction history). NIST IR 7433
@@ -440,7 +445,7 @@ a full solver with matching semantics, so nothing shipped. The surviving form is
 
 Source: ETIM Modelling Classification Guidelines 2.0 (published 2025-12-09),
 https://www.etim-international.com/wp-content/uploads/2026/01/ETIM-Modelling-Class-Guidelines-2.0.pdf
-(read in full text via pdftotext).
+(read in full).
 
 **What it is.** An extension of the ETIM product classification (EC classes, used for
 electrical/HVAC/plumbing product data across European wholesale) that "describe product geometry
@@ -458,7 +463,7 @@ using parametric features and 2D reference drawings". Each MC has:
 Count: an ETIM UK slide deck from 2019 says MC "Started as ETIM NL project for 360 'most
 modelled' products"
 (https://www.etim-uk-and-ie.org/wp-content/uploads/2019/12/ETIM-International-2019-12-02-ETIM-UK-BIM.pdf);
-a CADENAS article says 105+. The checked figure is the bSDD count below. In bSDD, the dictionary
+a CADENAS article says 105+. In bSDD, the dictionary
 `https://identifier.buildingsmart.org/uri/etim/etim-mc/2025` (ETIM Modelling Classes 2025) has
 status Preview and 586 entries across all class types, including connection types and groups
 (bSDD API, checked 2026-12-04). MCs are "linked to IFC 4.3" per vendor/ETIM web pages.
@@ -570,7 +575,7 @@ attributes, tools that don't know it ignore it. Concretely (alpha form):
 
 | Parametric concept | IFCX mechanism | Notes |
 |---|---|---|
-| Parametric definition (the "family") | A node, or an external IFCX file referenced by `imports` | Versioned URI + `integrity`. Manufacturer endpoints are a target use case. |
+| Parametric definition (the "family") | A node, or an external IFCX file referenced by `imports` | Versioned URI + `integrity`. The draft NUC page describes manufacturer type-library endpoints (NUC 9). |
 | Type (definition + chosen values) | Node with parameter values that occurrences `inherits` | Hello Wall's `windowType` pattern. |
 | Instance | Node that `inherits` the type and has its own placement | Own attributes beat inherited ones. |
 | Instance override of one parameter | Own attribute `param::value::Width` on the instance | Works **only if each parameter is its own attribute key**, because attribute values replace whole (#54). A single `param::values: {…}` object would force restating all values. |
@@ -617,9 +622,9 @@ standard must say what a viewer does then.
   to generated sub-objects when parameter changes alter the count.
 - **Import order in the layer stack is still under review** (open PRs #145 and #148). Parameter
   resolution should not depend on import order.
-- **USD naming in geometry keys may change**: PR #130 proposes a mesh that maps to both USD and
-  glTF without a normative OpenUSD dependency. A parametric schema is safer referencing Tier M through whatever key the standard settles on than building
-  `usd::` into itself.
+- **USD naming in geometry keys may change**: my PR #130 proposes a mesh that maps to both USD
+  and glTF without a normative OpenUSD dependency. A parametric schema is safer referencing
+  Tier M through whatever key the standard settles on than building `usd::` into itself.
 
 ---
 

@@ -152,21 +152,23 @@ Bilbao as the project where CATIA made Gehry's forms buildable
 ([3DS blog](https://blog.3ds.com/industries/architecture-engineering-construction/frank-gehry-and-the-digital-breakthrough-that-made-the-guggenheim-bilbao-possible/),
 vendor source).
 
-Scale indicator from the Fondation Louis Vuitton (vendor source): about 16,000 facade tiles
-on over 2,000 aluminium wall panels, each panel generated in Grasshopper and imported into
-Tekla through its open API; Gehry Technologies built a model server for exchange between
+Scale indicator from the Fondation Louis Vuitton (vendor source): about 16,000 ceramic facade
+tiles on over 2,000 aluminium wall panels. The Grasshopper route covers those aluminium
+cladding panels: geometry from the Digital Project models went into Grasshopper/Rhino, each
+panel was generated semi-automatically there with its joints and detailing, and imported into
+Tekla through its open API. Gehry Technologies built a model server for exchange between
 parties
 ([Tekla/Trimble case study](https://www.trimble.com/en/blog/construction/article/fondation-louis-vuitton-a-dream-come-constructable)).
 The Museo Soumaya facade material from Gehry Technologies documents a panel naming
 convention agreed with engineers and fabricators so that panels could be tracked through
 fabrication and installation
 ([Gehry Technologies, Issuu](https://issuu.com/gehrytech/docs/sou_06_issuu_version/30)).
-Panel production for Louis Vuitton was also automated in Tekla
-([Tekla developer page](https://developer.tekla.com/node/3)), which tells you the parametric
-definition did not travel between tools: geometry and identifiers did.
+The Tekla step ([Tekla developer page](https://developer.tekla.com/node/3)) shows that the
+parametric definition did not travel between tools: geometry and identifiers did.
 
 What I could **not** verify with a primary source: the exact mechanism by which panel
 templates were instantiated (PowerCopy vs UDF vs Knowledge Pattern) on these projects.
+For Louis Vuitton the Tekla case study names Grasshopper, not a CATIA template.
 Practitioner accounts describe Knowledge Pattern / EKL loops instantiating a panel template
 over a subdivided reference surface, which matches the documented Knowledge Pattern
 semantics **(unverified for these specific projects)**. A paper on parametric collaboration
@@ -259,8 +261,7 @@ public **(unverified)**.
 
 **Determinism.** Onshape requires that a Part Studio regenerate identically for every user and
 every client, which is what makes real-time collaboration on a server-side model possible
-**(claimed in a search summary; I did not find the exact sentence in the docs, so
-unverified)**. Pinned language versions are the mechanism that makes this hold across time.
+**(I did not find this stated in the docs, so unverified)**. Pinned language versions are the mechanism that makes this hold across time.
 
 What FeatureScript does *not* solve: it is portable only within Onshape. The kernel is
 Parasolid, and the std library calls kernel operations (`opExtrude`, `opFillet`, etc.)
@@ -290,8 +291,7 @@ solved TNP.
 - **OpenSCAD** is pure CSG with no B-rep sub-element references at all, so it has no TNP.
   The price is no fillets on selected edges, no "this face" references. Its Customizer reads
   specially formatted comments on top-level variables to build a parameter UI
-  ([OpenSCAD manual: Customizer](https://en.wikibooks.org/wiki/OpenSCAD_User_Manual/Customizer),
-  not re-read for this report). This is a cheap, useful idea: parameter metadata (range,
+  ([OpenSCAD manual: Customizer](https://en.wikibooks.org/wiki/OpenSCAD_User_Manual/Customizer)). This is a cheap, useful idea: parameter metadata (range,
   step, enum choices, groups) declared next to the parameter in source.
 - **CadQuery** selects topology with string selectors such as `faces(">Z")`; **build123d**,
   derived from CadQuery and restructured, prefers explicit Python sort/filter
@@ -432,9 +432,7 @@ Ranked by how reliably it has worked in practice:
    inputs, CATIA publications, Hypar's `input_schema` and ShapeDiver parameters all
    approximate. It is kernel-free.
 4. **Pure formulas and checks** in a small, specified expression language. Portable if the
-   language is specified with exact numeric semantics and no side effects. (Part 108 stores
-   expressions as operator and operand entities, for upwards compatibility, per NISTIR 7433
-   §5.3.4.)
+   language is specified with exact numeric semantics and no side effects.
 5. **Procedural recipe with a pinned evaluator.** Works when the evaluator is named,
    versioned and available (FeatureScript, OpenSCAD, a WASM module). It is reproducible,
    not neutral.

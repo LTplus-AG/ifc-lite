@@ -35,7 +35,7 @@ Formula language per [Autodesk](https://help.autodesk.com/cloudhelp/2023/ENU/Rev
 - Arithmetic `+ - * / ^`, `sqrt`, `exp`, `ln`, `log`, trig and inverse trig, `pi`, `abs`, `round`, `roundup`, `rounddown` (the rounding functions take unitless arguments) ([evolve MEP summary](https://help-electrical.evolvemep.com/tips-tricks-evolve-electrical/revit-formulas-for-everyday-usage)).
 - `IF(cond, a, b)`, nestable; `AND`, `OR`, `NOT`; comparisons `<`, `>`, `=` only. Autodesk: "Currently, <= and >= are not implemented", use `NOT(a>b)`.
 - Yes/No parameters accept a bare condition (`=Length > 40`).
-- `size_lookup(table, column, default, key...)` reads CSV lookup tables embedded in the family (common in MEP fittings) **(syntax from practitioner knowledge; not on the fetched page)**.
+- `size_lookup(table, column, default, key...)` reads CSV lookup tables embedded in the family (common in MEP fittings) **(syntax from practitioner knowledge; not in the cited docs, so unverified)**.
 - Units: Revit tracks dimensional consistency and "guesses the units of the number" when a constant is unitless; Autodesk's own best practice is to give every constant a unit, and the community "multiply by 1 unit" trick exists to fix dimensional errors ([Autodesk troubleshooting: dimensional errors](https://help.autodesk.com/cloudhelp/2019/ENU/Revit-Troubleshooting/files/GUID-A08A3FE2-1199-4B13-8518-0F6E3DDDA786.htm)).
 - Arrays: the count must be an integer >= 2, so every array is wrapped in `IF(n < 2, 2, n)` and a visibility toggle to fake 0 and 1.
 
@@ -132,9 +132,9 @@ Lesson: name-only identity fails (no schedules), GUID-only identity fails (no hu
 
 Reloading a family into a project either overwrites or creates `Family 2`, `Family (1)` duplicates ([McNeel forum, Rhino.Inside case](https://discourse.mcneel.com/t/overwrite-family-issue/133694)). There is no semantic version on a family, no record of which library version a project instance came from, and no upgrade path except "reload and hope parameter values survive". **(Unverified that Revit stores no source path/version metadata at all; it does not expose one in the UI that I could source.)**
 
-### 3.8 Cannot be driven from outside
+### 3.8 Only Revit's engine can evaluate it
 
-A family's parameters can be set from a type catalog at load time, from the Revit API, or from Dynamo/pyRevit inside a running Revit. Only Revit's own engine evaluates a family: desktop Revit, or Autodesk's Design Automation API for Revit, which runs Revit headless on Autodesk's servers as a paid cloud service ([Design Automation overview](https://aps.autodesk.com/en/docs/design-automation/v3/developers_guide/overview)). No other tool can evaluate a family, and none runs in a browser. Dynamo is a visual scripting add-on whose graphs live outside the family and need Revit to run. Generating families from code means scripting the Family Editor via the API. This is the single biggest architectural gap relative to what an open, file-based standard can offer.
+A family's parameters can be set from a type catalog at load time, from the Revit API, or from Dynamo/pyRevit inside a running Revit. Only Revit's own engine evaluates a family: desktop Revit, or Autodesk's Design Automation API for Revit, which runs Revit headless on Autodesk's servers as a paid cloud service ([Design Automation overview](https://aps.autodesk.com/en/docs/design-automation/v3/developers_guide/overview)). Neither runs in a browser. Dynamo is a visual scripting add-on whose graphs live outside the family and need Revit to run. Generating families from code means scripting the Family Editor via the API. This is the single biggest architectural gap relative to what an open, file-based standard can offer.
 
 ### 3.9 Platform and geometry lock
 

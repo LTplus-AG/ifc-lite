@@ -64,7 +64,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const respelled = [
       ...building('b').slice(0, 5),
       `#6 = ifcwall( '${WALL}' , $ ,'Wall',/* same wall */$,$,#99,$,'W-1',.standard.);`,
-      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.10E0,0.900,.DOOR.,$,$);`,
+      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.10E0,.900,.DOOR.,$,$);`, // `.900` is `0.9`: the shared STEP number reader
       building('b')[7],
       '#99=IFCLOCALPLACEMENT($,$);',
     ];

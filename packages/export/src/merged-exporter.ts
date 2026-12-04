@@ -42,7 +42,7 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import {
-  canUnifyByGlobalId, canUnifyEmittedRecord, unifiesByContent, MergedGuids,
+  canUnifyByGlobalId, canUnifyEmittedRecord, unifiesByContent, recordOrigin, MergedGuids,
   isRootedType, isRelationshipType, type ModelOrigin,
   mintUniqueGuid,
   readLeadingGuid, replaceGlobalId, readLocalGuids,
@@ -119,6 +119,8 @@ interface MergeSetup {
   firstProjectIds: number[];
   /** Spatial lookup built from the primary model. */
   spatialLookup: SpatialLookup;
+  /** Each model's source as the GlobalId content check reads it (#12648), by model id. */
+  origins: Map<string, ModelOrigin>;
   /** Final ids that already fill a single-valued inverse of the output schema: primary's, grown per later model (#5471, #5726, #5774). */
   parentClaims: InverseClaims;
   /** Length unit scale of the primary model — the unit other models merge into. */
@@ -775,8 +777,7 @@ export class MergedExporter {
       const claimParents = () => {
         const typeOf = (id: number) => entities.get(id)!.type.toUpperCase(); // GlobalId unification the emit pass is sure to repeat (#5937)
         const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4', to = options.schema || 'IFC4';
-        const origin: ModelOrigin = { schema: from, scale: this.resolveUnitScale(model), bytes: asSourceBytes(source), index: entities };
-        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, origin, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
+        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, origin: setup.origins.get(model.id)!, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
           effectiveScale: mode.effectiveScale, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
           unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT') });
         const withheld = { sharedRemap: new Map([...sharedRemap, ...unified]), skipEntityIds: new Set<number>(), relMemberStrip: new Map<number, Set<number>>() };
@@ -868,6 +869,7 @@ export class MergedExporter {
       mergeSites: options.mergeSites,
       mergeBuildings: options.mergeBuildings,
       mergeStoreys: options.mergeStoreys,
+      origins: new Map<string, ModelOrigin>(models.filter(m => m.dataStore.source).map(m => [m.id, { schema: m.dataStore.schemaVersion || 'IFC4', scale: this.resolveUnitScale(m), bytes: asSourceBytes(m.dataStore.source!), index: getCompleteEntityIndex(m.dataStore) }])),
     };
   }
 
@@ -1062,7 +1064,7 @@ export class MergedExporter {
     const skipEntityIds = new Set<number>();
     const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
     const relMemberStrip = new Map<number, Set<number>>(), keptApart = new Set<number>();
-    const origin: ModelOrigin = { schema: sourceSchema, scale: this.resolveUnitScale(model), bytes: asSourceBytes(source), index: completeIndex };
+    const origin = setup.origins.get(model.id)!;
 
     // One cheap pass to read each rooted entity's GlobalId (first attribute).
     const localGuids = readLocalGuids(completeIndex, source);
@@ -1102,7 +1104,7 @@ export class MergedExporter {
         const emitterIsPrimaryUnit = unitScalesEqual(prior.scale, setup.primaryScale);
         if (!compatible || !emitterIsPrimaryUnit || !prior.canUnify || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
         // A repeat whose content differs is re-stamped by renderEntity, and reported (#12648).
-        if (!unifiesByContent(type, prior, { origin, span: completeIndex.get(id)! })) { keptApart.add(id); continue; }
+        if (!unifiesByContent(type, prior, recordOrigin(origin, id))) { keptApart.add(id); continue; }
         sharedRemap.set(id, prior.finalId);
         skipEntityIds.add(id);
       }

@@ -14,7 +14,8 @@
  *   references count as positions only. A `$` against a `#n` placement or
  *   representation still matches, which the shape adoption of #12265
  *   (`merged-shared-shape.ts`) depends on;
- * - numbers are compared by value, so `1.`, `1.0` and `1.E0` match;
+ * - numbers are read by the shared STEP literal reader (`numberEnd`) and
+ *   compared by value, so `1.`, `1.0` and `1.E0` match, as do `.5` and `0.5`;
  * - one exception to positions only: in a property set definition
  *   ({@link hasKeyedMembers}), a reference inside a list (`HasProperties`,
  *   `Quantities`) is replaced by its member's own key, one level deep, in
@@ -31,9 +32,8 @@
 
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { isStepSpaceCode } from './step-slot-grammar.js';
+import { isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
 
-const NUMBER = /[+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?/y;
 /** What a reference and an unset value both become. */
 const PLACEHOLDER = '#';
 /** What a member reference with no record becomes. */
@@ -42,9 +42,26 @@ const MISSING_MEMBER = '#?';
 const isDigit = (code: number) => code >= 0x30 && code <= 0x39;
 const isWordCode = (code: number) => isDigit(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
 
+const keyedMembers = new Map<string, boolean>();
+
 /** Property set definitions (IfcPropertySet, IfcElementQuantity, ...): their list members are keyed by content. Rust: `has_keyed_members`. */
-export function hasKeyedMembers(typeUpper: string): boolean {
-  return getInheritanceChainAcrossSchemas(typeUpper).includes('IfcPropertySetDefinition');
+function hasKeyedMembers(typeUpper: string): boolean {
+  let known = keyedMembers.get(typeUpper);
+  if (known === undefined) keyedMembers.set(typeUpper, known = getInheritanceChainAcrossSchemas(typeUpper).includes('IfcPropertySetDefinition'));
+  return known;
+}
+
+/**
+ * The end of the number at `i`, or -1. The shared literal reader, followed by
+ * what may follow a list item, as core's `read_step_number` requires; never
+ * inside a name (`IFCCARTESIANPOINTLIST2D`).
+ */
+function numberAt(record: string, i: number): number {
+  if (i > 0 && isWordCode(record.charCodeAt(i - 1))) return -1;
+  const end = numberEnd(record, i);
+  if (end === -1 || end === record.length) return end;
+  const next = record.charCodeAt(end);
+  return next === 0x2c || next === 0x29 || isStepSpaceCode(next) || (next === 0x2f && record.charCodeAt(end + 1) === 0x2a) ? end : -1;
 }
 
 /**
@@ -61,16 +78,14 @@ function normalise(record: string, member: ((id: number) => string | undefined) 
   let depth = 0;
   for (let i = 0; i < record.length;) {
     const code = record.charCodeAt(i);
-    if (code === 0x27) { // a string literal, kept exactly
+    const past = skipStepTrivia(record, i);
+    if (past !== i) { // whitespace and comments; an unclosed comment runs to the end
+      i = past === -1 ? record.length : past;
+    } else if (code === 0x27) { // a string literal, kept exactly
       const end = stepStringLiteralEnd(record, i);
       const stop = end === -1 ? record.length : end;
       out += record.slice(i, stop);
       i = stop;
-    } else if (code === 0x2f && record.charCodeAt(i + 1) === 0x2a) { // a comment
-      const close = record.indexOf('*/', i + 2);
-      i = close === -1 ? record.length : close + 2;
-    } else if (isStepSpaceCode(code)) {
-      i++;
     } else if (code === 0x24) { // `$`
       out += PLACEHOLDER;
       i++;
@@ -84,12 +99,11 @@ function normalise(record: string, member: ((id: number) => string | undefined) 
         out += text === undefined ? MISSING_MEMBER : `#{${normalise(text, undefined)}}`;
       }
     } else {
-      NUMBER.lastIndex = i;
-      const number = i > 0 && isWordCode(record.charCodeAt(i - 1)) ? null : NUMBER.exec(record);
-      if (number !== null) {
-        const value = Number(number[0]);
+      const end = numberAt(record, i);
+      if (end !== -1) {
+        const value = Number(record.slice(i, end));
         out += String(value === 0 ? 0 : value); // `-0.` is `0.`
-        i += number[0].length;
+        i = end;
       } else {
         if (code === 0x28) depth++;
         else if (code === 0x29) depth--;

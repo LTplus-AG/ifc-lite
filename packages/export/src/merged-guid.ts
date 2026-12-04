@@ -52,13 +52,19 @@ export function canUnifyByGlobalId(sourceType: string, writtenType = sourceType)
  * {@link isRootedType}; the Rust twin is `guid::is_shared_container_type`.
  */
 export function isSharedContainerType(typeUpper: string): boolean {
-  const chain = getInheritanceChainAcrossSchemas(typeUpper);
-  return chain.includes('IfcProject') || chain.includes('IfcContext')
-    || chain.includes('IfcSpatialElement') || chain.includes('IfcSpatialStructureElement');
+  let known = sharedContainers.get(typeUpper);
+  if (known === undefined) {
+    const chain = getInheritanceChainAcrossSchemas(typeUpper);
+    known = chain.includes('IfcProject') || chain.includes('IfcContext')
+      || chain.includes('IfcSpatialElement') || chain.includes('IfcSpatialStructureElement');
+    sharedContainers.set(typeUpper, known);
+  }
+  return known;
 }
+const sharedContainers = new Map<string, boolean>();
 
-/** Where a record's source bytes are in its model. */
-export interface RecordSpan { byteOffset: number; byteLength: number }
+/** Where a record's source bytes are in its model, and its type. */
+export interface RecordSpan { byteOffset: number; byteLength: number; type: string }
 
 /** One model's source, as {@link unifiesByContent} reads records from it. */
 export interface ModelOrigin {
@@ -70,16 +76,20 @@ export interface ModelOrigin {
   index: { get(localId: number): RecordSpan | undefined };
 }
 
-/** A record's source: its model, and its span there. */
+/** A record's source: its model, and its span there. `key` caches its content key once read. */
 export interface RecordOrigin {
   origin: ModelOrigin;
   span: RecordSpan;
+  key?: string;
 }
+
+/** Local id `localId` of the model `origin` describes, as {@link unifiesByContent} reads it. */
+export const recordOrigin = (origin: ModelOrigin, localId: number): RecordOrigin => ({ origin, span: origin.index.get(localId)! });
 
 const textOf = (bytes: IfcSourceBytes, span: RecordSpan) => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
-function contentKeyOf(typeUpper: string, { origin, span }: RecordOrigin): string {
-  return stepContentKey(typeUpper, textOf(origin.bytes, span), id => {
+function contentKeyOf({ origin, span }: RecordOrigin): string {
+  return stepContentKey(span.type.toUpperCase(), textOf(origin.bytes, span), id => {
     const member = origin.index.get(id);
     return member === undefined ? undefined : textOf(origin.bytes, member);
   });
@@ -106,7 +116,8 @@ function contentKeyOf(typeUpper: string, { origin, span }: RecordOrigin): string
 export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
   if (isSharedContainerType(typeUpper)) return true;
   if (earlier.origin.schema !== later.origin.schema || !unitScalesEqual(earlier.origin.scale, later.origin.scale)) return true;
-  return contentKeyOf(typeUpper, earlier) === contentKeyOf(typeUpper, later);
+  // The earlier record's key is kept: a self-merge, or N models repeating one record, reads it once.
+  return (earlier.key ??= contentKeyOf(earlier)) === contentKeyOf(later);
 }
 
 /** How many GlobalIds the kept-apart warning names. */

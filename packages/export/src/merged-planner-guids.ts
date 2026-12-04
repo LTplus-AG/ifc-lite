@@ -37,7 +37,7 @@
  * along: the edges to them are withheld by the drop either way.
  */
 
-import { canUnifyByGlobalId, unifiesByContent, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
+import { canUnifyByGlobalId, recordOrigin, unifiesByContent, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
 type GuidRecord = ({ finalId: number; scale: number; container: boolean } & RecordOrigin) | null;
@@ -88,7 +88,8 @@ export class PlannerGuids {
       settled.add(id);
       const prior = this.records.get(guid)!;
       const canUnify = !model.isFirst && model.compatible && prior !== null && this.isPrimaryUnit(prior.scale) && model.canUnify(type);
-      if (canUnify && prior.container === this.isContainer(type) && unifiesByContent(type, prior, { origin: model.origin, span: model.origin.index.get(id)! })) {
+      // `isContainer` is the droppable set the plan decides on; `unifiesByContent` lets IfcProject and every spatial element unify without a content check.
+      if (canUnify && prior.container === this.isContainer(type) && unifiesByContent(type, prior, recordOrigin(model.origin, id))) {
         unified.set(id, prior.finalId);
       }
     }
@@ -97,7 +98,7 @@ export class PlannerGuids {
       if (written.has(guid) || settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
       const type = model.typeOf(id);
       const known = model.keepsGuids && canUnifyByGlobalId(type);
-      written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), origin: model.origin, span: model.origin.index.get(id)! } : null);
+      written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...recordOrigin(model.origin, id) } : null);
     }
     for (const [guid, record] of written) this.records.set(guid, record);
     return unified;

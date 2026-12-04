@@ -47,9 +47,10 @@ export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[]
 /** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
 export interface KeptSetGlobalIdOptions {
   /**
-   * Give every regenerated set and relation a new GlobalId, as before #12616.
-   * The merge bake sets it: there a kept GlobalId would unify the edited set
-   * onto another model's unedited copy, and the edit would be lost.
+   * Internal, set only by the merge bake: give every regenerated set and
+   * relation a new GlobalId, as before #12616. The merge unifies records by
+   * GlobalId without comparing content (#12648), so a kept GlobalId would
+   * unify the edited set onto another model's copy and lose the edit.
    */
   freshEditedSetGlobalIds?: boolean;
 }
@@ -195,7 +196,8 @@ export function keptSourceGlobalIds(
   return (setName, part) => {
     const source = sourceSets?.get(setName);
     const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
-    const id = (part === 'set' ? [source?.setId] : source?.relIds ?? []).find((c) => c !== undefined && withheld.has(c) && !claimed.has(c));
+    const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
+    const id = candidates.find((c) => withheld.has(c) && !claimed.has(c));
     if (id === undefined) return undefined;
     const text = entityLineText(ctx, id);
     const guid = text === null ? null : readLeadingGuid(text);

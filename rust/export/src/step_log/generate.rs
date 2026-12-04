@@ -18,7 +18,7 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::{SourceMembers, SourceSets};
+use super::cow::ReuseByName;
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -60,7 +60,10 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
 /// replaces one from the file keeps its identity and none is written twice;
 /// the element edited first keeps it (#12616).
 fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
-    let id = ids.iter().copied().find(|id| !pass.fresh_set_global_ids && pass.skip.contains(id) && !claimed.contains(id))?;
+    if pass.fresh_set_global_ids {
+        return None;
+    }
+    let id = ids.iter().copied().find(|id| pass.skip.contains(id) && !claimed.contains(id))?;
     let guid = source_global_id(pass, id).filter(|g| ifc_lite_core::guid::is_global_id_shaped(g))?;
     claimed.insert(id);
     Some(guid)
@@ -86,8 +89,7 @@ fn pset_lines(
     host: u32,
     psets: &[PSet],
     type_owned: &[String],
-    source_members: &SourceMembers,
-    source_sets: &SourceSets,
+    reuse: &ReuseByName,
     claimed: &mut HashSet<u32>,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
@@ -98,7 +100,7 @@ fn pset_lines(
             continue;
         }
         let mut refs = Vec::new();
-        let members = source_members.get(&pset.name);
+        let members = reuse.members.get(&pset.name);
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
@@ -120,7 +122,7 @@ fn pset_lines(
             refs.push(format!("#{id}"));
         }
         let set_id = pass.allocate()?;
-        let source = source_sets.get(&pset.name).and_then(Option::as_ref);
+        let source = reuse.sources.get(&pset.name).and_then(Option::as_ref);
         let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
             .unwrap_or_else(|| global_id(pass, host, set_id));
         lines.push((
@@ -209,13 +211,13 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
     // Source sets and relations whose GlobalId a copy has already kept (#12616).
     let mut claimed: HashSet<u32> = HashSet::new();
-    for (host, psets, source_members, source_sets) in &collected.new_psets {
+    for (host, psets, reuse) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_sets, &mut claimed)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, reuse, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

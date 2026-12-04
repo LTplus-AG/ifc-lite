@@ -140,8 +140,11 @@ export function collectPropertyAndQuantitySetMutations(
     const reuseSourceMembers = (psetName: string, psetId: number, relId?: number): void => {
       if (!regeneratedPsetNames.has(psetName)) return;
       const seen = sourceSets.get(psetName);
-      if (seen?.setId === psetId && relId !== undefined) seen.relIds.push(relId);
-      if (seen === null || seen?.setId === psetId) return;
+      if (seen === null) return;
+      if (seen?.setId === psetId) {
+        if (relId !== undefined) seen.relIds.push(relId);
+        return;
+      }
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
         sourceSets.set(psetName, null);

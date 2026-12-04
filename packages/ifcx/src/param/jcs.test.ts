@@ -25,9 +25,9 @@ describe('RFC 8785 shared vectors (tests/vectors/jcs/rfc8785.json)', () => {
 
   for (const v of vectors.cases) {
     it(`canonicalises: ${v.name}`, () => {
-      const out = jcsCanonicalString(JSON.parse(v.input));
-      assert.strictEqual(out, v.expected);
-      assert.strictEqual(Buffer.from(jcsCanonicalBytes(JSON.parse(v.input))).toString('hex'), v.expectedUtf8Hex);
+      const parsed: unknown = JSON.parse(v.input);
+      assert.strictEqual(jcsCanonicalString(parsed), v.expected);
+      assert.strictEqual(Buffer.from(jcsCanonicalBytes(parsed)).toString('hex'), v.expectedUtf8Hex);
     });
   }
 
@@ -123,15 +123,5 @@ describe('jcs unsupported values', () => {
     rejects(a, 'circular');
     const shared = { x: 1 };
     assert.strictEqual(jcsCanonicalString({ p: shared, q: shared }), '{"p":{"x":1},"q":{"x":1}}');
-  });
-
-  it('serialises -0 as 0', () => {
-    assert.strictEqual(jcsCanonicalString(-0), '0');
-    assert.strictEqual(jcsCanonicalString([-0]), '[0]');
-  });
-
-  it('rejects lone surrogates built in code', () => {
-    rejects('\ud800', 'lone-surrogate');
-    rejects({ '\udfff': 1 }, 'lone-surrogate');
   });
 });

@@ -66,11 +66,6 @@ function serialiseString(s: string): string {
   return `${out}"`;
 }
 
-function isPlainObject(v: object): boolean {
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
-
 /**
  * Guard against runaway recursion; not a normative limit. The loader rejects
  * documents nested past the spec's limit (600), and hash preimages wrap that
@@ -103,20 +98,19 @@ function serialise(value: unknown, path: Set<object>): string {
   if (path.size >= JCS_MAX_DEPTH) {
     throw new JcsError('too-deep', `nesting exceeds ${JCS_MAX_DEPTH} levels`);
   }
+  const proto = Object.getPrototypeOf(obj);
+  const isArray = Array.isArray(obj);
+  if (isArray ? proto !== Array.prototype : proto !== Object.prototype && proto !== null) {
+    throw new JcsError('non-plain-object', 'only plain objects and arrays are supported');
+  }
   path.add(obj);
   try {
-    if (Array.isArray(obj)) {
-      if (Object.getPrototypeOf(obj) !== Array.prototype) {
-        throw new JcsError('non-plain-object', 'array has a custom prototype');
-      }
+    if (isArray) {
       // An own key beyond the indices and `length` (symbol, named, hidden) would be dropped.
       if (Reflect.ownKeys(obj).length !== obj.length + 1) {
         throw new JcsError('unsupported-type', 'array has holes or non-index properties');
       }
       return `[${obj.map((item) => serialise(item, path)).join(',')}]`;
-    }
-    if (!isPlainObject(obj)) {
-      throw new JcsError('non-plain-object', 'only plain objects and arrays are supported');
     }
     // Symbol keys and non-enumerable properties would be dropped.
     const keys = Object.keys(obj);
@@ -136,7 +130,9 @@ export function jcsCanonicalString(value: unknown): string {
   return serialise(value, new Set());
 }
 
+const UTF8 = new TextEncoder();
+
 /** The RFC 8785 canonical form of a JSON value, as UTF-8 bytes. */
 export function jcsCanonicalBytes(value: unknown): Uint8Array {
-  return new TextEncoder().encode(jcsCanonicalString(value));
+  return UTF8.encode(jcsCanonicalString(value));
 }

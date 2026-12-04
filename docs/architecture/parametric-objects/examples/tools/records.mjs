@@ -5,7 +5,7 @@
 // Evaluation projections, digests, hash preimages, the baked node and the ifcx-param key table.
 import { digestOf, uuidv5, ID_NS, own } from './canon.mjs';
 import { si } from './units.mjs';
-import { isMap } from './lower.mjs';
+import { propExpr } from './lower.mjs';
 
 // The ifcx-param key table: the core keys, the value, slot and bind prefixes (each followed by
 // <definition key>::<id>), and the members of ifclite::param::catalog.
@@ -35,7 +35,10 @@ export function evaluationProjection(doc) {
   for (const members of Object.values(d.enums || {})) {
     for (const m of members) if (typeof m === 'object') { delete m.label; delete m.code; }
   }
-  for (const p of Object.values(d.properties || {})) if (isMap(p)) delete p.displayUnit;
+  // A property's displayUnit is metadata: {expr, displayUnit} projects to its bare expression,
+  // at the top level and in an op's properties.
+  const bareProperties = (props) => { for (const k of Object.keys(props)) props[k] = propExpr(props[k]); };
+  if (d.properties) bareProperties(d.properties);
   for (const inp of Object.values(d.inputs || {})) {
     delete inp.label; delete inp.description; delete inp.ui; delete inp.displayUnit;
     if (inp.type && typeof inp.type === 'object' && inp.type.slot && inp.default) {
@@ -51,6 +54,8 @@ export function evaluationProjection(doc) {
     if (Array.isArray(x)) return x.forEach(ops);
     if (!x || typeof x !== 'object') return;
     if (x.op === 'use' && x.ref) x.ref = { definition: stripPin(x.ref.definition) };
+    // Only an op has a string `op` and a `properties` member; an AST node has neither of the latter.
+    if (typeof x.op === 'string' && x.properties && typeof x.properties === 'object') bareProperties(x.properties);
     Object.values(x).forEach(ops);
   };
   ops(d.representations);

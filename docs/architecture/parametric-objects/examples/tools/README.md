@@ -58,7 +58,9 @@ node tools/selftest.mjs .
 Lowering rejects, besides the expression rules: an id outside the id grammar, a `version`
 that is not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an
 unknown member of an input, port, envelope, check, derived value, enum member, flex case or
-classification entry, an unknown input type, a schedulable input without `uri`, an enum
+classification entry, an unknown input type, a derived value, interface output, or `lookup` or
+`property` column whose `type` is not a value type, a `step` of zero or below, a schedulable
+input without `uri`, an enum
 member id outside the id grammar, a port without `size` outside `CABLE`, an envelope other
 than a `block`, a field read from an input, derived value, table or enum, a `lookup` on a
 catalog or undeclared table, a `pow` exponent above 16, a document nested deeper than 600, and
@@ -69,7 +71,7 @@ for the M0 error codes.
 
 ### What `verify.mjs` checks
 
-It first rejects a file with a duplicate member name anywhere. It then recomputes, with the
+It first rejects a file that is not JSON, then one with a duplicate member name anywhere. It then recomputes, with the
 preimages in the [sketch](../../spec-sketch.md#hashes): embedded document paths and project
 child names, canonical form and identity fields, and that each embedded document passes the
 load rules above unchanged (lowering is a fixed point on it); lookup packages
@@ -81,7 +83,8 @@ target, or marked by a `*Type` class, a row or catalog fields) and failed first 
 record, no baked children); a baked node no record lists is reported as a note, not a
 failure, since it may await compaction;
 `inputsHash` and `sourceHash`; derived record members by role (occurrence or generated child,
-plain host); the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
+parametric host with both `cuts` and `baseKnown`, plain host); ranges and length steps of the
+values an instance is evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
 properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the
 record's `context`; classification and catalog fields present exactly when the source
 supplies them, and no other catalog field; `TypeName` equal to the row id; no
@@ -118,14 +121,17 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
   expression there.
 - The document's literal-only `flex` and `migrations` and its structural identity members:
   lowering keeps an AST node or expression text there.
-- Value rules on stored values: ranges, steps, enum membership of value keys, that only
+- Value rules on stored values: angle steps, enum membership of value keys, that only
   optional inputs lack a default, and instance overrides of type-scoped inputs (composition
-  lets the occurrence win). Flex cases check ranges and length steps; angle steps are not
-  checked.
+  lets the occurrence win). Ranges and length steps are checked on instances and in flex
+  cases.
 - Strings: encoding for export or display, lone surrogates outside embedded documents, bidi
   controls. Two project nodes, two documents with one `id@version`, and the content of
   `ifclite::param::stale` and of slot `values`.
-- Nested use sites (child names with `~`): no example has one.
+- Nested use sites: it does not expand a non-shared `use`. A child named through one (`~` in
+  the name) fails with "cannot resolve nested child name", and a non-shared `use` whose
+  definition is not embedded or generates children fails with "cannot check generated
+  children". No example has one.
 - The values of record stamp fields `evaluator`, `language` and `tolerance`, and that the
   `*Type` edge name matches the class.
 - `Clearance` visibility, part material edges, and that generated children carry every

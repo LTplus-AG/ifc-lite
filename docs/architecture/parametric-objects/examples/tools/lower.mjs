@@ -4,7 +4,7 @@
 
 // Expression text to canonical AST, lowering by position, and the load rules on a lowered document.
 import { own } from './canon.mjs';
-import { UNITS, VALUE_TYPES, decimalToDouble, norm, quantity } from './units.mjs';
+import { UNITS, VALUE_TYPES, decimalToDouble, norm, quantity, si } from './units.mjs';
 
 const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach((ops, i) => ops.split(' ').forEach((o) => { PRIO[o] = i + 1; }));
 const ast = (op, ...args) => ({ op, args });
@@ -183,6 +183,8 @@ const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
 const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 export const isMap = (x) => isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x);
+// A property's expression: the value itself, or the expr of {expr, displayUnit}.
+export const propExpr = (p) => (isMap(p) ? p.expr : p);
 const isExpressionText = (x) => typeof x === 'string' && x.startsWith('=');
 
 // Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
@@ -289,11 +291,26 @@ function loadChecks(d) {
     const known = typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) || t === 'material' || LATER_INPUT_TYPES.has(t)
       : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
     if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
+    if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
     if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
     if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);
     if (isPlainObject(inp.default) && Object.hasOwn(inp.default, 'uri')) https(inp.default.uri, `inputs.${id}.default.uri`);
   }
-  for (const [id, e] of Object.entries(d.derived || {})) closed(e, ['type', 'expr', 'label', 'description'], `derived.${id}`);
+  // A value type: a name in the value-type table, or an enum of this document. A package names
+  // its definition's enums, which it does not carry, so there any enum name passes.
+  const valueType = (t, where) => {
+    const ok = typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t)
+      : isPlainObject(t) && Object.keys(t).join() === 'enum' && (d.kind === 'package' || Object.hasOwn(enums, t.enum));
+    if (!ok) throw new Error(`${where}: ${JSON.stringify(t)} is not a value type`);
+  };
+  for (const [id, e] of Object.entries(d.derived || {})) { closed(e, ['type', 'expr', 'label', 'description'], `derived.${id}`); valueType(e.type, `derived.${id}`); }
+  for (const [id, e] of Object.entries(d.interface?.outputs || {})) valueType(e.type, `interface.outputs.${id}`);
+  // A lookup or property column has a value type; an input column takes its input's type, and any
+  // other column states one only optionally.
+  const columns = [['columns', d.columns], ...Object.entries(d.tables || {}).map(([t, x]) => [`tables.${t}.columns`, x.columns])];
+  for (const [where, cols] of columns) for (const [id, c] of Object.entries(cols || {})) {
+    if (Object.hasOwn(c, 'type') || c.role === 'lookup' || c.role === 'property') valueType(c.type, `${where}.${id}`);
+  }
   for (const [id, c] of Object.entries(d.checks || {})) closed(c, ['expr', 'severity', 'message', 'label', 'description'], `checks.${id}`);
   for (const [id, p] of Object.entries(d.interface?.ports || {})) {
     closed(p, PORT_MEMBERS, `interface.ports.${id}`);

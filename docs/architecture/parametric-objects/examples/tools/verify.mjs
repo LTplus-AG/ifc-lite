@@ -10,18 +10,20 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
-  globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
+  globalId, effectiveProfile, evaluator, checkValues, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
   lower, propExpr, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
 } from './lib.mjs';
 
 // Duplicate member names in a JSON text: the first duplicate's member name, or null. Different
-// parsers keep different copies, so a file with one is rejected before anything is read.
+// parsers keep different copies, so a file with one is rejected before anything is read. Text that
+// is not JSON throws the parse error first, so the scan below only sees terminated strings.
 export function duplicateKey(text) {
+  JSON.parse(text);
   const stack = []; let i = 0; let expectKey = false;
   while (i < text.length) {
     const c = text[i];
     if (c === '"') {
-      let j = i + 1; while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      let j = i + 1; while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
       if (expectKey) {
         const k = JSON.parse(text.slice(i, j + 1)); const keys = stack[stack.length - 1];
         if (keys.has(k)) return k; keys.add(k); expectKey = false;
@@ -139,29 +141,37 @@ export function verify(file) {
   // still checked as a type and an occurrence carrying a row is not exempt from the record rule.
   const ownTypeMark = (a) => /Type$/.test(a?.['bsi::ifc::class']?.code || '') || Object.hasOwn(a || {}, 'ifclite::param::row') || Object.hasOwn(a || {}, 'ifclite::param::catalog');
   const typeNodes = new Set([...data.map(typeEdge).filter(Boolean).map(([, p]) => p), ...data.filter((n) => !typeEdge(n) && ownTypeMark(n.attributes)).map((n) => n.path)]);
-  // Generated children are named after a `use` or `element` op of the parent's pinned definition.
-  // Each such op with the repeat that encloses it, if any.
+  // Generated children are named after a shared `use` or an `element` op of the parent's pinned
+  // definition: each such op with the repeat that encloses it, if any. Children of a non-shared
+  // `use` are named through it (`<use id>~...`); this tool does not expand one, so it lists them
+  // and fails such a child or such a use instead of passing it unchecked.
   const generatedOps = (doc) => {
-    const ops = new Map();
+    const ops = new Map(); const nested = [];
     const walk = (x, repeat) => { if (Array.isArray(x)) return x.forEach((v) => walk(v, repeat)); if (!x || typeof x !== 'object') return;
       if ((x.op === 'use' && x.shared) || x.op === 'element') ops.set(x.id, { op: x, repeat });
+      else if (x.op === 'use') nested.push(x);
       for (const v of Object.values(x)) walk(v, x.op === 'repeat' ? x : repeat); };
     walk(doc?.representations, null);
-    return ops;
+    return { ops, nested };
   };
   const generated = []; // [parent, child name, child path]
   for (const n of data) {
-    const ops = generatedOps(pinned(composed(n)));
-    for (const [name, p] of Object.entries(n.children || {})) if (ops.has(name.split(':')[0])) generated.push([n, name, p]);
+    const doc = pinned(composed(n)); if (!doc) continue;
+    const { ops, nested } = generatedOps(doc);
+    for (const [name, p] of Object.entries(n.children || {})) {
+      const site = name.split(':')[0];
+      if (name.includes('~') || nested.some((u) => u.id === site)) ok(false, `cannot resolve nested child name ${name} of ${n.path}`);
+      else if (ops.has(site)) generated.push([n, name, p]);
+    }
   }
   const generatedPaths = new Set(generated.map(([, , p]) => p));
 
   // Derived record roles: members [required, optional] and the checks particular to the role. An
   // instance is an occurrence or a generated child; a parametric host is an instance whose record
-  // has cuts or baseKnown; a plain host is an unpinned node with a record.
+  // has cuts or baseKnown, and then needs both; a plain host is an unpinned node with a record.
   const ROLES = {
     instance: { label: 'instance', members: [INSTANCE_REQUIRED, INSTANCE_OPTIONAL], check: checkInstance },
-    parametricHost: { label: 'parametric host', members: [INSTANCE_REQUIRED, [...INSTANCE_OPTIONAL, 'cuts', 'baseKnown']], check: checkInstance },
+    parametricHost: { label: 'parametric host', members: [[...INSTANCE_REQUIRED, 'cuts', 'baseKnown'], INSTANCE_OPTIONAL], check: checkInstance },
     plainHost: { label: 'plain host', members: [['sourceHash', 'outputDigest', 'cuts', 'baseKnown', 'evaluator'], []], check: checkPlainHost },
   };
 
@@ -246,16 +256,26 @@ export function verify(file) {
     ok(rec.sourceHash === digestOf(pre), `sourceHash ${n.path}`);
     // Children named after the effective bake profile's identifiers only (Void is v1.1).
     ok(Object.keys(rec.outputDigest || {}).every((c) => eff.representations.includes(c.split(/[.@]/)[0]) || c === 'Void'), `representations within the bake profile ${n.path}`);
-    // Re-evaluate the scalar outputs with the context the record states.
+    // Re-evaluate the scalar outputs with the context the record states, after the range and step
+    // checks of step 4: a rejected value has no outputs to compare.
+    const rejected = checkValues(doc, given);
+    if (!ok(!rejected, `values of ${n.path} pass the ${rejected} check`)) return;
     attempt(`re-evaluation of ${n.path}`, () => {
       const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
+      const usePin = (op) => { const sv = op.slot && (A[`ifclite::param::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
+        return op.ref ?? (sv && { definition: sv.definition, digest: sv.digest }); };
+      const { ops, nested } = generatedOps(doc);
+      // A non-shared use whose definition generates children, or is not embedded, is not expanded here.
+      for (const u of nested) {
+        const inner = docs.get(usePin(u)?.digest); const g = inner && generatedOps(inner);
+        ok(g && !g.ops.size && !g.nested.length, `cannot check generated children under the non-shared use ${u.id} of ${doc.id}`);
+      }
       const want = new Map();
-      for (const [id, { op, repeat }] of generatedOps(doc)) {
-        const slotValue = op.slot && (A[`ifclite::param::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
-        const pin = op.ref ?? (slotValue && { definition: slotValue.definition, digest: slotValue.digest });
+      for (const [id, { op, repeat }] of ops) {
+        const pin = usePin(op);
         if (!repeat) { if (op.when === undefined || ev(op.when)) want.set(id, pin); continue; }
         const count = ev(repeat.count);
         for (let i = 0; i < count; i++) {
@@ -337,9 +357,9 @@ if (isMain()) {
   let file;
   try {
     const text = readFileSync(input, 'utf8');
+    file = JSON.parse(text);
     const dup = duplicateKey(text);
     if (dup !== null) throw new Error(`duplicate member name ${JSON.stringify(dup)}`);
-    file = JSON.parse(text);
   } catch (e) {
     console.error(`FAIL cannot read ${input}: ${e.message}`);
     process.exit(1);

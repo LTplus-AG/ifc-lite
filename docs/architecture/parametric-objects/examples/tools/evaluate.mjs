@@ -5,7 +5,7 @@
 // A small evaluator over canonical ASTs for the scalar parts of the examples, flex cases and ports.
 import { jcs, own } from './canon.mjs';
 import { VALUE_TYPES, norm, si } from './units.mjs';
-import { CMP, checkAst, isMap, isName } from './lower.mjs';
+import { CMP, checkAst, isName, propExpr } from './lower.mjs';
 
 // Unset rule: a missing value key or null cell leaves an input unset. Reading it gives its declared
 // default; without a default every read is an error except inside isSet().
@@ -20,8 +20,6 @@ const finite = (v) => { if (typeof v === 'number') { if (!Number.isFinite(v)) fa
 // Round half to even; a double of magnitude 2^52 or more is already an integer.
 const roundHalfEven = (x) => { const f = Math.floor(x); const d = x - f; return d > 0.5 || (d === 0.5 && f % 2 !== 0) ? f + 1 : f; };
 const DECLARED_DIM = { ...Object.fromEntries(Object.entries(VALUE_TYPES).filter(([, t]) => t.dim).map(([k, t]) => [k, t.dim])), integer: {} };
-// A property's expression: the value itself, or the expr of {expr, displayUnit}.
-export const propExpr = (p) => (isMap(p) ? p.expr : p);
 // The exact value of a finite double as numerator and power-of-two denominator.
 function exactRational(x) {
   const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, Math.abs(x));
@@ -54,12 +52,18 @@ export function evaluator(doc, given, packages = {}, context = {}) {
   const has = Object.hasOwn;
   // Names bound by an enclosing op, such as a repeat index.
   const locals = new Map();
+  // A derived value or datum is evaluated once, at definition scope: a repeat index read there is
+  // an unbound name, never a value that would then be cached for every iteration.
+  const outside = (fn) => {
+    const saved = new Map(locals); locals.clear();
+    try { return fn(); } finally { for (const [k, v] of saved) locals.set(k, v); }
+  };
   const get = (name) => {
     if (locals.has(name)) return locals.get(name);
     if (has(values, name)) { if (values[name] === null) fail('unset input ' + name); return values[name]; }
     if (has(derived, name)) return derived[name];
-    if (has(doc.derived || {}, name)) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
-    if (has(doc.datums || {}, name)) { if (!has(datums, name)) datums[name] = datum(doc.datums[name], name); return datums[name]; }
+    if (has(doc.derived || {}, name)) { derived[name] = outside(() => ev(doc.derived[name].expr)); return derived[name]; }
+    if (has(doc.datums || {}, name)) { if (!has(datums, name)) datums[name] = outside(() => datum(doc.datums[name], name)); return datums[name]; }
     if (has(doc.context || {}, name)) return field([name]);
     // The reserved handedness context reads as a bare name, normal unless a mirroring use set it.
     if (name === 'handedness') return own(context, 'handedness') ?? 'normal';
@@ -188,7 +192,8 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     const col = colNode.args[0]; const mode = modeNode.args[0];
     for (const c of [col, ...t.keys]) if (own(t.columns, c)?.role !== 'lookup') throw new Error(`lookup reads column ${c} whose role is not lookup`);
     const keys = ev(keysNode);
-    const rows = Object.values(t.rows);
+    // A row with a null key cell is skipped by every mode.
+    const rows = Object.values(t.rows).filter((row) => t.keys.every((k) => own(row, k) != null));
     if (mode === 'exact') {
       for (const row of rows) if (t.keys.every((k, i) => si(own(row, k)) === keys[i])) return si(own(row, col));
       fail('exact lookup miss');

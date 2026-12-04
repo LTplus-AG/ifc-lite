@@ -82,7 +82,8 @@ unique within the definition and live in their own namespace.
 **Inputs.** An input has `type`, and optionally `default`, `range`, `step`, `optional`,
 `scope` (`type` or `instance`, default `type`), `schedulable`, `uri`, `portCode`,
 `displayUnit`, `label` (localised), `description` and `ui`. Values are stored in SI;
-`displayUnit` only sets how an editor shows them. Only an `"optional": true` input may lack
+`displayUnit` only sets how an editor shows them. A `step` is positive; zero or a negative
+step is a load error. Only an `"optional": true` input may lack
 a default. A schedulable input needs `uri`; its identity on schedules is `(uri, portCode?)`:
 `portCode` tells apart two inputs with the same `uri`, such as the drain diameter of port 1
 and port 2. v1.0 input types are the value types below, `material`, `{"enum": "<name>"}`
@@ -103,7 +104,8 @@ Inputs, derived values, interface outputs and table columns take these types.
 **Logic and output.** A derived value, and an interface output (v1.1), is `{type, expr}`. A check is
 `{expr, severity, message}` with severity `error` or `warning`; any other severity is a load
 error. `interface.anchors` maps an id to `{point}`. `properties` maps a property key to an
-expression, or to `{expr, displayUnit}`; a writer puts it on the type
+expression, or to `{expr, displayUnit}`, where `displayUnit` is metadata like an input's
+([Hashes](#hashes)); a writer puts it on the type
 node when every input it reads is type-scoped, otherwise on each occurrence. A type node
 written from a row also carries `bsi::ifc::prop::TypeName` set to the row id.
 
@@ -492,7 +494,7 @@ evaluation through value resolution, never through `lookup`. `keys` is a `list` 
 unique within a table; a duplicate is a load error. `exact` compares with `==`; `nearest` and
 `range` take one numeric key column. `nearest` returns the row with the least `abs(key - k)`,
 the smaller key on a tie; `range` returns the row with the greatest key `<= k`, an error if
-none.
+none. A row whose key cell is `null` is skipped by every mode.
 
 **Data packages.** A data package is a canonical document with `kind: "package"`, `id`,
 `version`, `for` (the definition id), `language`, `licence`, `outputGrant`, `columns`,
@@ -757,9 +759,11 @@ All hashes are SHA-256 over RFC 8785 bytes of the stated preimage, written
 **Evaluation digest.** Metadata is removed only at these locations: top-level `version`,
 `licence`, `outputGrant`, `disclaimer`, `migrations`, `flex`, `label`, `description`,
 `manufacturer`, `uri`, `classification` and `frameConvention`; `label` and `code` of each
-enum member; `label`, `description`, `ui` and `displayUnit` of each input; `message` of
-each check; columns whose role is not `input` or `lookup`, with their cells, in inline
-tables. Pins reduce to ids: a `use` op's `ref` becomes `{definition: "<id>"}`, a slot default
+enum member; `label`, `description`, `ui` and `displayUnit` of each input; `displayUnit` of
+each property in the top-level `properties` and in an op's `properties`, a property written
+`{expr, displayUnit}` becoming its bare expression; `message` of each check; columns whose
+role is not `input` or `lookup`, with their cells (a property column's `displayUnit` with
+them), in inline tables. Pins reduce to ids: a `use` op's `ref` becomes `{definition: "<id>"}`, a slot default
 keeps `definition` as the id and drops `digest`, a lookup package keeps `package` as the id
 and drops `digest`. The resolved versions enter `sourceHash` through `uses` and `packages`,
 so a metadata-only repin of a nested definition leaves `sourceHash` unchanged.

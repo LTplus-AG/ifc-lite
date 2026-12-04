@@ -6,9 +6,11 @@
 // catalog-products.ifcx (or a definition) and states whether the change must be caught
 // (verification fails) or correctly ignored (verification passes). Exits 1 if any case
 // disagrees. Usage: node selftest.mjs <examples dir>
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si } from './lib.mjs';
+import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest } from './lib.mjs';
 import { verify, duplicateKey } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
@@ -173,6 +175,9 @@ const cases = [
   ['a value key for an undeclared input and one for a foreign definition, restamped', 'caught', (f) => {
     const a = typeRow(f, 'B600').attributes; a[P + 'value::org.example::sanitary.wall-basin::notDeclared'] = 'x'; a[P + 'value::com.evil::x::y'] = 1;
     restamp(f); }],
+  ['a pinned record with baseKnown and no cuts', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'derived'].baseKnown = true; }],
+  ['B600 width 600 mm outside a width range narrowed to 550 mm, repinned and restamped', 'caught', (f) => {
+    editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; }); }],
 ].map(([name, want, edit, note]) => [name, want, edit, note, original]).concat([
   ['casement: generated child key with / and .., restamped', 'caught', (f) => {
     const w = windowOcc(f); const key = 'sash1/../x'; const old = w.children['handle:sash1']; const p = uuidv5(ID_NS, [w.path, 'handle', key].join('/'));
@@ -187,6 +192,12 @@ const cases = [
     h.attributes[P + 'ref'] = { ...t.attributes[P + 'ref'] }; h.attributes[P + 'derived'].dependencies.definition = t.attributes[P + 'ref'].digest;
     w.attributes[P + 'derived'].dependencies.uses['handle:sash1'] = t.attributes[P + 'ref'].digest; restamp(f, { source: true }); }],
   ['casement: the plain host record without cuts', 'caught', (f) => { delete f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown).attributes[P + 'derived'].cuts; }],
+  ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {
+    const w = windowOcc(f); w.children['frame~handle:sash1'] = uuidv5(ID_NS, [w.path, 'frame', 'handle', 'sash1'].join('/')); }],
+  ['casement: a non-shared use of a definition the file does not embed, repinned and restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'kit', op: 'use',
+      ref: { definition: 'example.org/windows/kit@1.0.0', digest: 'sha256-' + '0'.repeat(64) } }); });
+    restamp(f, { source: true }); }],
   ['casement: unchanged', 'ignored', () => {}],
 ].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
@@ -214,7 +225,7 @@ const source = (f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).doc;
 const lowered = (doc) => lower({ inputs: {}, ...doc }).doc;
 const lit = (v) => ({ op: 'lit', args: [v] });
 // The lowered AST of one expression, given as text (or any expression value), with optional enums.
-const exprOf = (t, enums) => lowered({ ...(enums && { enums }), derived: { a: { expr: t } } }).derived.a.expr;
+const exprOf = (t, enums) => lowered({ ...(enums && { enums }), derived: { a: { type: 'string', expr: t } } }).derived.a.expr;
 const window = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const isLit = (n, dim) => n.op === 'lit' && (dim ? n.args.length === 2 : n.args.length === 1);
 const len = (q) => ({ q, u: 'm' });
@@ -225,7 +236,7 @@ const direct = [
   ['isSet is false for an unset input', () => evaluator(basin, {}).ev({ op: 'isSet', args: [ref('tapHoleOffset')] }) === false],
   ['a null value reads the declared default', () => evaluator(basin, { width: null }).ev(ref('width')) === 0.6],
   ['a port without nominalSize evaluates and omits the field', () => !('nominalSize' in evalPort(supply, evaluator(basin, {}).ev))],
-  ['lowering rejects a ref whose argument is not a name', () => throws(() => lowered({ derived: { a: { expr: { op: 'ref', args: [{ op: 'lit', args: ['x'] }] } } } }))],
+  ['lowering rejects a ref whose argument is not a name', () => throws(() => lowered({ derived: { a: { type: 'length', expr: { op: 'ref', args: [{ op: 'lit', args: ['x'] }] } } } }))],
   ['derived values and checks named step, max, label lower by position, not by name', () => {
     const d = lowered({ derived: { step: { type: 'length', expr: '= 1 m' }, max: { type: 'length', expr: 2 } }, checks: { label: { severity: 'error', expr: '= 1 < 2' } } });
     return isLit(d.derived.step.expr, true) && isLit(d.derived.max.expr) && d.checks.label.expr.op === '<'; }],
@@ -240,7 +251,7 @@ const direct = [
     { inputs: { w: { type: 'length', default: ref('x') } } }, { inputs: { w: { type: 'length', range: [len('1'), ref('x')] } } },
     { inputs: { w: { type: 'length', step: ref('x') } } },
     { inputs: {}, representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: ref('x'), index: 'i', body: [] }] }] },
-    { inputs: {}, tables: { t: { columns: { a: { role: 'lookup' } }, rows: { r: { a: ref('x') } } } } },
+    { inputs: {}, tables: { t: { columns: { a: { role: 'lookup', type: 'length' } }, rows: { r: { a: ref('x') } } } } },
   ].every((d) => throws(() => lower(d)))],
   ['a use binding or property named op does not turn its map into an op', () => {
     const d = lowered({ properties: { op: '= 2' }, representations: [{ identifier: 'Body', ops: [
@@ -273,7 +284,7 @@ const direct = [
     return isLit(sw.cases.a[0].x, true) && isLit(sw.cases.b.x, true) && isLit(d.interface.voids.v[0].x, true) && isLit(d.interface.envelopes.e.x, true)
       && throws(() => lowered({ interface: { envelopes: { e: ops } } })); }],
   ['a JSON array and the text [a, b] in an expression position lower to the same list node', () => {
-    const d = lowered({ derived: { a: { expr: [0, { q: '1', u: 'm' }] }, b: { expr: '= [0, 1 m]' } } }).derived;
+    const d = lowered({ derived: { a: { type: 'length', expr: [0, { q: '1', u: 'm' }] }, b: { type: 'length', expr: '= [0, 1 m]' } } }).derived;
     return d.a.expr.op === 'list' && jcs(d.a.expr) === jcs(d.b.expr) && jcs(lowered({ derived: { a: d.a } }).derived.a.expr) === jcs(d.a.expr); }],
   ['expression text or an AST node in a structural member is rejected', () => [
     { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: '= x' }] }] },
@@ -295,7 +306,7 @@ const direct = [
   ].every((w) => throws(() => lower({ inputs: { w } })))
     && ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'].every((k) => throws(() => lower({ inputs: {}, tables: { t: { [k]: ['= x'] } } })))
     && lower({ inputs: { w: { type: { slot: 'IfcDoor' }, optional: true, displayUnit: 'mm', ui: { group: 'g', visible: '= true' } } },
-      tables: { t: { keys: ['a'], columns: { a: { role: 'lookup' } }, mustMatchRow: true, rows: {} } } }).doc.inputs.w.ui.visible.op === 'lit'],
+      tables: { t: { keys: ['a'], columns: { a: { role: 'lookup', type: 'length' } }, mustMatchRow: true, rows: {} } } }).doc.inputs.w.ui.visible.op === 'lit'],
   ['an object in an expression position is rejected except a frame, a frame rotation and a mirror plane', () => {
     const block = (extra) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', ...extra }] }] });
     const d = lowered({ ...block({ at: { origin: [0, 0, '= 1 m'], rotate: { axis: [1, 0, 0], angle: '= 1 rad' } } }),
@@ -306,7 +317,7 @@ const direct = [
     return b.at.origin.op === 'list' && isLit(b.at.rotate.angle, true) && d.datums.f.frame.rotate.axis.op === 'list'
       && d.interface.ports.p.frame.axis.op === 'list' && isLit(m.representations[0].ops[0].plane.x, true)
       && [block({ x: { op: 'block', id: 'c' } }), block({ x: { foo: '= 1 m' } }), block({ material: { uri: 'https://example.org/m' } }),
-        block({ at: { origin: { foo: 1 } } }), { properties: { P: { a: '= 1' } } }, { derived: { a: { expr: [{ op: 'block' }] } } },
+        block({ at: { origin: { foo: 1 } } }), { properties: { P: { a: '= 1' } } }, { derived: { a: { type: 'length', expr: [{ op: 'block' }] } } },
       ].every((x) => throws(() => lowered(x))); }],
   ['a profile is one op, not a list', () => {
     const extrude = (profile) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'extrude', id: 'e', depth: '= 1 m', profile }] }] });
@@ -322,7 +333,7 @@ const direct = [
     && throws(() => exprOf({ op: 'frobnicate', args: [] }))
     && exprOf('= max(1, 2)').op === 'max'],
   ['a derived value is evaluated on demand: an error nothing reads does not fail a flex case', () => {
-    const bad = { expr: { op: '/', args: [lit(1), lit(0)] } };
+    const bad = { type: 'integer', expr: { op: '/', args: [lit(1), lit(0)] } };
     const flex = [{ values: {}, expect: { checks: { c: 'pass' } } }];
     const quiet = { inputs: {}, derived: { bad }, checks: { c: { expr: lit(true), severity: 'error' } }, flex };
     const read = { ...quiet, checks: { c: { expr: { op: '==', args: [ref('bad'), lit(1)] }, severity: 'error' } } };
@@ -346,9 +357,9 @@ const direct = [
     ['0x10', '', ' 5', '1.2.3', '+1', '1e3', '.5', 5].every((q) => throws(() => si({ q, u: 'm' })))
     && ['constructor', 'toString', '__proto__'].every((u) => throws(() => si({ q: '1', u }))) && si({ q: '-0.5', u: 'mm' }) === -0.0005],
   ['a JSON number is an integer literal only when it is a safe integer; in text the lexeme decides', () => {
-    const d = lowered({ derived: { a: { expr: 1.0 }, b: { expr: 2 ** 60 }, c: { expr: 0.5 }, t: { expr: '= 1.0' }, u: { expr: '= 1' } } }).derived;
+    const d = lowered({ derived: { a: { type: 'integer', expr: 1.0 }, b: { type: 'integer', expr: 2 ** 60 }, c: { type: 'integer', expr: 0.5 }, t: { type: 'integer', expr: '= 1.0' }, u: { type: 'integer', expr: '= 1' } } }).derived;
     return isLit(d.a.expr) && isLit(d.b.expr, true) && isLit(d.c.expr, true) && isLit(d.t.expr, true) && isLit(d.u.expr)
-      && throws(() => lowered({ derived: { x: { expr: '= 9007199254740993' } } })); }],
+      && throws(() => lowered({ derived: { x: { type: 'integer', expr: '= 9007199254740993' } } })); }],
   ['a field path reads bound context; an unbound or undeclared path is an error', () => {
     const doc = { inputs: {}, context: { host: {} } };
     const host = (ctx, path) => evaluator(doc, {}, {}, ctx).ev({ op: 'ref', args: path });
@@ -369,8 +380,8 @@ const direct = [
       '= isSet(1)'].every((t) => throws(() => exprOf(t)))
       && throws(() => exprOf({ op: 'if', args: [lit(true), lit(1)] }))
       && exprOf('= pow(x, 2)').op === 'pow' && exprOf('= format(1.5, "0.0")').op === 'format'
-      && lowered({ tables: { T: { keys: ['k'], columns: { k: { role: 'lookup' }, v: { role: 'lookup' } }, rows: {} } },
-        derived: { a: { expr: '= lookup(T, [k], "v", "nearest")' } } }).derived.a.expr.op === 'lookup'; }],
+      && lowered({ tables: { T: { keys: ['k'], columns: { k: { role: 'lookup', type: 'length' }, v: { role: 'lookup', type: 'length' } }, rows: {} } },
+        derived: { a: { type: 'length', expr: '= lookup(T, [k], "v", "nearest")' } } }).derived.a.expr.op === 'lookup'; }],
   ['enum members are unordered and a bare or unknown enum name is an error; ordering takes numbers', () => {
     const e = (t) => exprOf(t, { DN: ['dn25', 'dn32'] });
     return ['= DN.dn25 < DN.dn32', '= DN.dn25 >= d', '= DN', '= DN.dn99'].every((t) => throws(() => e(t)))
@@ -417,10 +428,10 @@ const direct = [
     const e = 'é';
     const d = lower({ inputs: { n: { type: 'string', default: e, label: { en: e } } }, tables: { t: { rows: { r: { a: e } } } }, label: { en: e },
       checks: { c: { expr: true, severity: 'error', message: { en: e } } }, context: { host: { from: 'parent', class: [e] } },
-      representations: [{ identifier: 'Body', label: e, ops: [{ op: 'block', id: e }] }], derived: { x: { expr: lit(e) } } }).doc;
+      representations: [{ identifier: 'Body', label: e, ops: [{ op: 'block', id: e }] }], derived: { x: { type: 'string', expr: lit(e) } } }).doc;
     return !jcs(d).includes('́') && jcs(d).includes('é')
       && [{ inputs: { n: { type: 'string', label: { en: '\ud800' } } } }, { inputs: {}, tables: { t: { rows: { r: { a: '\ud800' } } } } },
-        { inputs: {}, derived: { x: { expr: lit('\ud800') } } }, { inputs: {}, label: '\ud800' }].every((x) => throws(() => lower(x))); }],
+        { inputs: {}, derived: { x: { type: 'string', expr: lit('\ud800') } } }, { inputs: {}, label: '\ud800' }].every((x) => throws(() => lower(x))); }],
   ['a context declaration is structural', () =>
     [{ host: { from: '= x' } }, { host: { from: 'parent', provides: { t: { type: ref('x') } } } }].every((context) => throws(() => lowered({ context })))
     && lowered({ context: { cut: { kind: 'viewCut', required: false } } }).context.cut.kind === 'viewCut'],
@@ -447,19 +458,19 @@ const direct = [
     const v = (t) => evaluator(doc, {}).ev(exprOf(t));
     return v('= round(length / 200 mm) * 200 mm == length') === false && v('= mod(round(length / 1 mm), 200) == 0') === true; }],
   ['nearest and range lookups; a lookup on a catalog table or an unknown table is a load error', () => {
-    const t = { keys: ['k'], columns: { k: { role: 'lookup' }, v: { role: 'lookup' } }, rows: { a: { k: len('1'), v: 10 }, b: { k: len('2'), v: 20 }, c: { k: len('3'), v: 30 } } };
-    const doc = (mode) => lowered({ tables: { t }, derived: { x: { expr: `= lookup(t, [k], "v", "${mode}")` } }, inputs: { k: { type: 'length', default: len('2.5') } } });
+    const t = { keys: ['k'], columns: { k: { role: 'lookup', type: 'length' }, v: { role: 'lookup', type: 'integer' } }, rows: { a: { k: len('1'), v: 10 }, b: { k: len('2'), v: 20 }, c: { k: len('3'), v: 30 } } };
+    const doc = (mode) => lowered({ tables: { t }, derived: { x: { type: 'integer', expr: `= lookup(t, [k], "v", "${mode}")` } }, inputs: { k: { type: 'length', default: len('2.5') } } });
     const at = (mode, k) => evaluator(doc(mode), { k }).ev(ref('x'));
     return at('nearest', 2.5) === 20 && at('nearest', 2.6) === 30 && at('range', 2.9) === 20 && at('range', 3) === 30 && throws(() => at('range', 0.5))
-      && throws(() => at('exact', 2.5)) && throws(() => lowered({ tables: { t: { catalog: 'example.org/x' } }, derived: { x: { expr: '= lookup(t, [1], "v", "exact")' } } }))
-      && throws(() => lowered({ derived: { x: { expr: '= lookup(u, [1], "v", "exact")' } } })); }],
+      && throws(() => at('exact', 2.5)) && throws(() => lowered({ tables: { t: { catalog: 'example.org/x' } }, derived: { x: { type: 'length', expr: '= lookup(t, [1], "v", "exact")' } } }))
+      && throws(() => lowered({ derived: { x: { type: 'length', expr: '= lookup(u, [1], "v", "exact")' } } })); }],
   ['load errors: an extrude envelope, an unknown input type or member, a field of an input, a schedulable input without uri, an enum id "11", pow beyond 16', () => [
     { interface: { envelopes: { e: { kind: 'installation', op: 'extrude', profile: { op: 'circle', radius: '= 1 m' }, depth: '= 1 m' } } } },
     { interface: { envelopes: { e: { kind: 'clearance', op: 'block', x: '= [0 m, 1 m]' } } } },
     { inputs: { w: { type: 'colour' } } }, { inputs: { w: { type: 'length', allowed: [] } } },
-    { inputs: { t: { type: { enum: 'T' } } }, enums: { T: ['a'] }, derived: { x: { expr: '= t.code' } } },
+    { inputs: { t: { type: { enum: 'T' } } }, enums: { T: ['a'] }, derived: { x: { type: 'string', expr: '= t.code' } } },
     { inputs: { w: { type: 'length', schedulable: true } } }, { inputs: {}, enums: { T: ['11'] } },
-    { inputs: {}, derived: { x: { expr: '= pow(2, 17)' } } }, { inputs: { w: { type: 'length', uri: 'http://example.org/p' } } },
+    { inputs: {}, derived: { x: { type: 'integer', expr: '= pow(2, 17)' } } }, { inputs: { w: { type: 'length', uri: 'http://example.org/p' } } },
   ].every((d) => throws(() => lower(d))) && lowered({ inputs: { p: { type: 'power', default: { q: '1.2', u: 'kW' } } } }).inputs.p.type === 'power'],
   ['a document nested beyond the depth cap is a load error, not a crash', () => {
     let op = { op: 'block', id: 'b' }; for (let i = 0; i < 5000; i++) op = { op: 'group', id: `g${i}`, ops: [op] };
@@ -481,9 +492,13 @@ const direct = [
   ['handedness reads as a bare name, normal by default', () => {
     const d = lowered({ derived: { m: { type: 'boolean', expr: '= handedness == "mirrored"' } } });
     return evaluator(d, {}).ev(ref('m')) === false && evaluator(d, {}, {}, { handedness: 'mirrored' }).ev(ref('m')) === true; }],
-  ['a property may state a display unit; it leaves the evaluation digest unchanged', () => {
+  ['a property may state a display unit; bare, mm and cm forms share one evaluation digest, at the top level and on an element op', () => {
     const d = lowered({ properties: { 'x::P': { expr: '= 1 m', displayUnit: 'mm' } } });
+    const forms = ['= 1 m', { expr: '= 1 m', displayUnit: 'mm' }, { expr: '= 1 m', displayUnit: 'cm' }];
+    const one = (make) => new Set(forms.map((p) => evaluationDigest(lowered(make({ 'x::P': p }))))).size === 1;
     return isLit(d.properties['x::P'].expr, true) && d.properties['x::P'].displayUnit === 'mm'
+      && one((properties) => ({ properties }))
+      && one((properties) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'element', id: 'e', class: 'IfcMember', properties }] }] }))
       && throws(() => lowered({ properties: { 'x::P': { expr: '= 1 m', unit: 'mm' } } })); }],
   ['flex cases check ranges, length steps, ports, properties and expected errors', () => {
     const base = { inputs: { w: { type: 'length', default: len('1'), range: [len('0.4'), len('3')], step: { q: '100', u: 'mm' } } },
@@ -500,6 +515,33 @@ const direct = [
   ['a JSON text with a duplicate member name is found; the example files have none', () =>
     duplicateKey('{"a": {"b": 1, "c": [{"d": 1}, {"d": 2}], "b": 2}}') === 'b' && duplicateKey('{"a": [{"x": 1}, {"x": 1}]}') === null
     && ['catalog-products.ifcx', 'casement-in-wall.ifcx'].every((f) => duplicateKey(readFileSync(`${EX}/${f}`, 'utf8')) === null)],
+  ['truncated JSON is a parse error, not a hang: duplicateKey throws and verify.mjs exits 1 within its timeout', () => {
+    const text = readFileSync(`${EX}/catalog-products.ifcx`, 'utf8').slice(0, 5000);
+    const dir = mkdtempSync(join(tmpdir(), 'ifcx-param-')); const file = join(dir, 'truncated.ifcx'); writeFileSync(file, text);
+    try {
+      const r = spawnSync(process.execPath, [new URL('./verify.mjs', import.meta.url).pathname, file], { timeout: 5000 });
+      return throws(() => duplicateKey(text)) && throws(() => duplicateKey('{"a": "abc')) && r.status === 1;
+    } finally { rmSync(dir, { recursive: true, force: true }); } }],
+  ['a step of zero or below is a load error', () =>
+    [{ q: '0', u: 'mm' }, { q: '-10', u: 'mm' }, 0].every((step) => throws(() => lowered({ inputs: { w: { type: 'length', default: len('1'), step } } })))
+    && lowered({ inputs: { w: { type: 'length', default: len('1'), step: { q: '10', u: 'mm' } } } }).inputs.w.step.q === '10'],
+  ['a derived value read inside a repeat does not see the repeat index', () => {
+    const e = evaluator(lowered({ derived: { d: { type: 'length', expr: '= i * 1 m' } } }), {});
+    return throws(() => e.evWith({ i: 2 }, ref('d'))) && throws(() => e.ev(ref('d'))); }],
+  ['a row with a null key cell is skipped by nearest, range and exact lookups', () => {
+    const t = { keys: ['k'], columns: { k: { role: 'lookup', type: 'length' }, v: { role: 'lookup', type: 'integer' } },
+      rows: { z: { k: null, v: 0 }, a: { k: len('1'), v: 10 }, b: { k: len('2'), v: 20 } } };
+    const at = (mode, k) => evaluator(lowered({ tables: { t }, inputs: { k: { type: 'length', default: len('1') } },
+      derived: { x: { type: 'integer', expr: `= lookup(t, [k], "v", "${mode}")` } } }), { k }).ev(ref('x'));
+    return at('nearest', 0.1) === 10 && throws(() => at('range', 0.5)) && at('exact', 2) === 20; }],
+  ['a derived value, an interface output and a lookup or property column need a value type', () => [
+    { derived: { a: { type: 'colour', expr: 1 } } }, { derived: { a: { expr: 1 } } }, { derived: { a: { type: { enum: 'Nope' }, expr: 1 } } },
+    { interface: { outputs: { o: { type: 'colour', expr: 1 } } } },
+    { tables: { t: { keys: ['k'], columns: { k: { role: 'lookup', type: 'colour' } }, rows: {} } } },
+    { tables: { t: { columns: { p: { role: 'property', property: 'x::P' } }, rows: {} } } },
+    { kind: 'package', columns: { k: { role: 'lookup', type: 'colour' } }, rows: {} },
+  ].every((d) => throws(() => lowered(d)))
+    && lowered({ kind: 'package', columns: { k: { role: 'lookup', type: { enum: 'DN' } } }, rows: {} }).columns.k.type.enum === 'DN'],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
 ];

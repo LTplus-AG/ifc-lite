@@ -49,7 +49,7 @@ import {
 } from './geometry.js';
 import { readCoordinateInfo, writeCoordinateInfo } from './coordinate-info.js';
 import { validateGeometryDirectory } from './geometry-directory.js';
-import { adoptCompactRows, readCompactBlock, writeCompactBlock } from './geometry-compact.js';
+import { adoptCompactRows, readCompactBlock, storableMeshes, writeCompactBlock } from './geometry-compact.js';
 import { chunkAabb, groupMeshesIntoChunks } from './geometry-chunk-layout.js';
 export { groupMeshesIntoChunks } from './geometry-chunk-layout.js';
 
@@ -86,7 +86,7 @@ export async function buildGeometrySectionV13(
   options: { compress?: boolean; compressInWorker?: boolean; onOrder?: (meshes: readonly MeshData[]) => void } = {}
 ): Promise<ArrayBuffer> {
   const compress = options.compress ?? true;
-  const { validMeshes, actualTotalVertices, actualTotalTriangles } = validateMeshes(meshes);
+  const { validMeshes, actualTotalVertices, actualTotalTriangles } = validateMeshes(storableMeshes(meshes));
   const pool = collectSourcePool(validMeshes);
   const groups = groupMeshesIntoChunks(validMeshes, undefined, pool);
   options.onOrder?.(groups.flat());

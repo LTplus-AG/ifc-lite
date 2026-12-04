@@ -34,7 +34,9 @@ import {
   COMPACT_RECORD_BYTES,
   compactMeshBounds,
   compactRow,
+  copyMeshShell,
   loadCompactGeometry,
+  materializeCompactMesh,
   type CompactPayload,
 } from '@ifc-lite/geometry/compact';
 import type { BufferReader, BufferWriter } from '../utils/buffer-utils.js';
@@ -84,6 +86,25 @@ export function compactAnchor(mesh: MeshData): [number, number, number] | null {
 export function compactWorldBounds(mesh: MeshData): { min: [number, number, number]; max: [number, number, number] } | null {
   const box = compactMeshBounds(mesh);
   return box && { min: [box[0], box[1], box[2]], max: [box[3], box[4], box[5]] };
+}
+
+function moved(mesh: MeshData): boolean {
+  const now = mesh.origin, then = mesh.compact?.origin;
+  return !!mesh.compact && [0, 1, 2].some((axis) => (now?.[axis] ?? 0) !== (then?.[axis] ?? 0));
+}
+
+/**
+ * The meshes as stored: a compact mesh moved since its records were adopted (its `origin` changed) is stored as
+ * an f32 copy, since its records, windows and bounds stay in the frame they were adopted in. The live mesh is untouched.
+ */
+export function storableMeshes(meshes: MeshData[]): MeshData[] {
+  if (!meshes.some(moved)) return meshes;
+  return meshes.map((mesh) => {
+    if (!moved(mesh)) return mesh;
+    const copy = copyMeshShell(mesh);
+    materializeCompactMesh(copy);
+    return copy;
+  });
 }
 
 /** Write the block for `chunk` (its meshes in record order). */

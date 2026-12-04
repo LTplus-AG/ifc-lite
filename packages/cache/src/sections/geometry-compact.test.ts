@@ -125,6 +125,18 @@ describe('v29 compact rows', () => {
     for (const mesh of flat) expect([...byId.get(mesh.expressId)!.positions]).toEqual([...mesh.positions]);
   });
 
+  it('stores a compact mesh moved since adoption as f32 where it is now, and leaves the live mesh compact', async () => {
+    const [mesh] = compactMeshes(boxPayload(1, 600, { anchors: true }), 600, [10, 0, 0]);
+    const adopted = [...mesh.positions];
+    (mesh as { origin?: [number, number, number] }).origin = [110, 0, 0]; // e.g. a model moved before the delayed write
+    const { byId } = await roundTrip([mesh], false);
+    const read = byId.get(600)!;
+    expect(read.compact, 'its records would reopen it in the adopted frame').toBeUndefined();
+    expect(read.origin).toEqual([110, 0, 0]);
+    expect([...read.positions]).toEqual(adopted);
+    expect(mesh.compact, 'the live mesh is not materialized by the write').toBeDefined();
+  });
+
   it('flags only the chunks that hold a compact mesh; a chunk of f32 meshes is laid out as in v28', async () => {
     // Far apart (the compact box sits at x = 5000 in its own records): different spatial cells, so different chunks.
     const flat = [f32Mesh(1, 0), f32Mesh(2, 1)];

@@ -4,6 +4,7 @@
 
 import { useMemo } from 'react';
 import { resolvedElementTags, elementTagsSvg } from '@/lib/drawing/element-tags';
+import { drawingAnnotationsDxf } from '@/lib/export/drawing-annotations-dxf';
 import { elementTagsDxf, drawElementTagsPdf } from '@/lib/drawing/element-tag-export';
 import { buildDxfUnderlaySvg, drawDxfUnderlaysPdf, mappedDxfUnderlayOptions } from '@/lib/export/drawing-vector-underlays';
 import { drawingReferenceSvg, snapshotDrawingReferences, rasterizeReferenceLayer } from '@/lib/export/drawing-raster-references';
@@ -26,7 +27,7 @@ import {
   type DrawingSheet,
   type TitleBlockExtras,
 } from '@ifc-lite/drawing-2d';
-import { computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
+import { axisFlipForSection, computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
 import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
@@ -684,6 +685,10 @@ export function createDrawingExport({
     const metadataComment = isGeoreferenced
       ? `ifc-lite section export - units: metres, CRS: ${georeference!.projectedCRS.name || 'unknown'}`
       : undefined;
+    const annotationLayers = drawingAnnotationsDxf({
+      texts: textAnnotations2D, areas: polygonArea2DResults, clouds: cloudAnnotations2D,
+      effectiveScale: svgExportScale(displayOptions.scale), ...axisFlipForSection(sectionPlane.axis),
+    });
     const dxf = exportToDXF(drawing, {
       showHiddenLines: displayOptions.showHiddenLines,
       coordinateTransform,
@@ -691,7 +696,8 @@ export function createDrawingExport({
       underlays: [...mappedDxfUnderlayOptions(dxfUnderlays, sectionPlane.axis), elementTagsDxf(drawing, 3.5 * displayOptions.scale / 1000)],
       // The traced scan outline (#6871) on its own layer, through the same
       // georeference transform as the cut.
-      polylineLayers: displayOptions.showScanSection ? scanOutlineDxfLayers(scanSection.outline) : [],
+      polylineLayers: [...(displayOptions.showScanSection ? scanOutlineDxfLayers(scanSection.outline) : []), ...annotationLayers.polylineLayers],
+      textLayers: annotationLayers.textLayers,
       dimensions: dimensionGraphicsAt(displayOptions.scale, sectionPlane.axis),
     });
     const stem = `section-${sectionPlane.axis}-${sectionPlane.position}`;

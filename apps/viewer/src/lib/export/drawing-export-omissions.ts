@@ -41,7 +41,8 @@ export function drawingExportOmissions(
   const currentLinearCount = Math.max(0, (markupCounts.dimensions ?? 0) - otherCutDimensionCount);
   const unknown = Math.max(0, markupCounts.measurements + currentLinearCount - graphics.length);
   const rejected = graphics.filter(g => !isDxfDimensionExportable(g)).length;
-  const includesOrdinaryMarkups = (format === 'svg' || format === 'print') && sheetScale === null;
+  // DXF always carries text boxes, area labels and clouds (drawing-annotations-dxf.ts), sheet or not.
+  const includesOrdinaryMarkups = format === 'dxf' || ((format === 'svg' || format === 'print') && sheetScale === null);
   const unsupportedMarkup = includesOrdinaryMarkups ? 0 : markupCounts.areas + markupCounts.texts + markupCounts.clouds;
   if (unknown + rejected + unsupportedMarkup > 0) {
     omissions.push('markups');

@@ -47,10 +47,11 @@ produce is open for M2.
 **Supplied meshes.** The v1.0 op `mesh` places a mesh the publisher supplies, such as a moulded
 basin, named by its mesh digest in the definition or through an input a catalog row sets. No input
 deforms it: it may be placed by a rigid frame and unioned with generated geometry, and it is
-never in a `difference` operand at any depth. Its bytes travel in the file bundle or the
-content-addressed cache by digest, and the stamp lists the digest under `dependencies.meshes`
-([Supplied meshes](../spec-sketch.md#supplied-meshes)). Open details, a mesh a slot selects
-included, are [Annex C](../spec-sketch.md#annex-c-open-items) item 51.
+never in a `difference` operand at any depth, except that a mesh reached through a `use` with
+`slot` is open. Its bytes travel in the file bundle or the content-addressed cache by digest, and
+the stamp lists the digest under `dependencies.meshes`
+([Supplied meshes](../spec-sketch.md#supplied-meshes)). Open details are
+[Annex C](../spec-sketch.md#annex-c-open-items) item 51.
 
 **Kernel.** A kernel meshes records under the segment-count rules
 ([0004](0004-numeric-determinism.md)) and the [mesh rules](../spec-sketch.md#meshes), both

@@ -275,6 +275,7 @@ export function outlineToProjectionLines(
         ifcType: meta.ifcType,
         modelIndex: meta.modelIndex,
         depth,
+        nearestExtent: true,
       });
     }
   }

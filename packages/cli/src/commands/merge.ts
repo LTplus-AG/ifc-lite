@@ -91,34 +91,29 @@ export async function mergeCommand(args: string[]): Promise<void> {
 
   process.stderr.write(`Loading ${files.length} files...\n`);
 
-  const models = [];
-  for (let i = 0; i < files.length; i++) {
-    const store = await loadIfcFile(files[i]);
-    models.push({
-      id: `model-${i}`,
-      name: basename(files[i]),
-      dataStore: store,
-    });
-    process.stderr.write(`  Loaded ${files[i]} (${store.entityCount} entities)\n`);
-  }
-
   // Dynamic import to avoid loading the exporter unless needed
   const { MergedExporter, analyzeConversionLoss } = await import('@ifc-lite/export');
   const target = schema ?? 'IFC4';
   // A model in another schema is converted on the way in: the pre-check MCP model_merge runs, so a type the
-  // merge cannot convert is refused by name before anything is written (#12710). MergedExporter runs no
-  // source pre-pass (#12692).
+  // merge cannot convert is refused by name before anything is written (#12710), and before the rest is
+  // parsed. MergedExporter runs no source pre-pass (#12692).
   const previewed = (v: string | undefined): v is 'IFC2X3' | 'IFC4' | 'IFC4X3' => v === 'IFC2X3' || v === 'IFC4' || v === 'IFC4X3';
-  for (const m of models) {
-    const from = m.dataStore.schemaVersion;
+  const models = [];
+  for (let i = 0; i < files.length; i++) {
+    const store = await loadIfcFile(files[i]);
+    const name = basename(files[i]);
+    models.push({ id: `model-${i}`, name, dataStore: store });
+    process.stderr.write(`  Loaded ${files[i]} (${store.entityCount} entities)\n`);
+    const from = store.schemaVersion;
     if (from === target || !previewed(from) || !previewed(target)) continue;
-    const loss = analyzeConversionLoss(m.dataStore, from, target, { sourcePrePasses: false });
-    for (const line of loss.describe()) process.stderr.write(`  ${m.name} (${from} to ${target}): ${line}\n`);
+    const loss = analyzeConversionLoss(store, from, target, { sourcePrePasses: false });
+    for (const line of loss.describe()) process.stderr.write(`  ${name} (${from} to ${target}): ${line}\n`);
     if (loss.hasBlocking) {
-      fatal(`Cannot merge ${m.name} into ${target}: some of its entity types have no ${target} representation and can be ` +
+      fatal(`Cannot merge ${name} into ${target}: some of its entity types have no ${target} representation and can be ` +
         'neither dropped nor replaced (see the entries logged above).');
     }
   }
+
   const exporter = new MergedExporter(models);
   const result = exporter.export({
     schema: target,

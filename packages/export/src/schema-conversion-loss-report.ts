@@ -275,10 +275,11 @@ export function analyzeConversionLoss(
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
   const dependent = bytes && new Set([...previewUpgradeDependents(bytes, fromSchema, toSchema, boundaryIds), ...orphans ?? []]);
   if (fromSchema !== toSchema) {
+    const prePasses = options.sourcePrePasses !== false;
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
-    try { tessellated = options.sourcePrePasses !== false && inventory ? previewTessellation(inventory, fromSchema, toSchema) : undefined; } catch (error) {
+    try { tessellated = prePasses && inventory ? previewTessellation(inventory, fromSchema, toSchema) : undefined; } catch (error) {
       console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
       inventory = undefined; // the other record readers would fail the same way
     }
@@ -325,12 +326,12 @@ export function analyzeConversionLoss(
       : NO_ROUND_TRIP;
     const links = new DocumentLinks();
     try {
-      if (records && options.sourcePrePasses !== false) links.fromSource(records, fromSchema, toSchema);
+      if (records && prePasses) links.fromSource(records, fromSchema, toSchema);
     } catch (error) {
       // As for the carriers: the schema-only preview stands if the prepass fails.
       console.warn('[analyzeConversionLoss] Could not evaluate document links', error);
     }
-    const restored = new Map(options.sourcePrePasses === false ? [] : [...round.restored, ...links.restored]); // varying actions stay: a merge defers them
+    const restored = new Map([...prePasses ? round.restored : [], ...links.restored]); // varying actions stay: a merge defers them
     const typedUpgrade = fromSchema === 'IFC2X3' && (toSchema === 'IFC4' || toSchema === 'IFC4X3');
     const retainedTyped = records && typedUpgrade
       ? previewTypedPropertyNames(records, getCompleteEntityIndex(store), typed.flatMap(([type, ids, info]) => {

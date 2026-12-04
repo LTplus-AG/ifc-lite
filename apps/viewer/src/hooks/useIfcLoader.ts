@@ -110,7 +110,7 @@ import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } fr
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { createStepScanOutcome } from './ingest/stepScanOutcome.js'; import { reportRenderStats } from '../utils/renderStatsReport.js';
 import { nextFrameOrTimeout } from '../utils/frameWait.js'; import { configureOutOfCore, resetOutOfCoreArm } from '../utils/outOfCoreConfig.js';
-import { compactCellSizeForLoad, compactGeometryExpected } from '../utils/compactGeometryFlag.js'; import { configureGlobalInstancing, resetGlobalInstancingArm } from '../utils/gpuInstancingConfig.js';
+import { compactCellSizeForLoad, compactGeometryExpected } from '../utils/compactGeometryLoad.js'; import { configureGlobalInstancing, resetGlobalInstancingArm } from '../utils/gpuInstancingConfig.js';
 import { isCompactCellSize, meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import { visibilityWitness } from '../utils/visibilityWitness.js';
 import { buildModelLoadedPayload, captureModelLoaded, clearModelLoadedSnapshot, snapshotFromGeometry } from '../utils/loadTelemetry.js';
@@ -1182,7 +1182,7 @@ export function useIfcLoader() {
               // and the load parses as an f32 miss (reading it would wait on the same code, and its error would delete the entry).
               // The model's epoch is taken before the wait, as `loadFromCache` takes it before its own awaits: a discard during it supersedes.
               : await (async () => {
-                const epoch = instancedShardSupplyToken(modelId).epoch, size = compactKey ? await compactCellSizeForLoad(target.kind, loadedBufferByteLength, { isCurrent: () => !isStale() }) : undefined;
+                const epoch = instancedShardSupplyToken(modelId).epoch, size = compactKey ? await compactCellSizeForLoad(target.kind, loadedBufferByteLength) : undefined;
                 if (instancedShardSupplyToken(modelId).epoch !== epoch) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
                 if (compactKey && !isCompactCellSize(size)) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false };
                 return loadFromCache(cacheResult, file.name, modelId, cacheKey, buffer, () => isStale(), trace);
@@ -1312,7 +1312,7 @@ export function useIfcLoader() {
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
       loadStage = 'engine-init';
-      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactCellSizeForLoad(target.kind, loadedBufferByteLength, { isCurrent: () => !isStale() }).then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // ?compactGeom's code is fetched beside the engine (never for a small-file-tier source); a load superseded during the wait stops here
+      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactCellSizeForLoad(target.kind, loadedBufferByteLength).then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // the compact code is fetched beside the engine (never for a small-file-tier source or a federated add); a load superseded during the wait stops here
       loadStage = 'parse';
       // Issue #924: enable RTC-invariant per-entity geometry fingerprints so
       // the model-compare feature can detect geometry changes. The hash rides

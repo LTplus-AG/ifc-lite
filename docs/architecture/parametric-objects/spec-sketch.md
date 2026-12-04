@@ -1100,9 +1100,9 @@ arguments, and an error that reaches only an envelope the effective profile leav
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). Before kernel work on any representation, a supplied mesh in a
    `difference` operand of a procedural record from step 6 is an evaluation error
-   ([union only](#supplied-meshes); a limit that stops evaluation first leaves the instance
-   pending, [Resource limits](#resource-limits)). A boolean the kernel rejects is an evaluation
-   error; with no boolean mesh rule yet, two kernels can disagree on it
+   ([union only](#supplied-meshes)). If a limit stops evaluation before this check, the instance
+   stays pending ([Resource limits](#resource-limits)). A boolean the kernel rejects is an
+   evaluation error; with no boolean mesh rule yet, two kernels can disagree on it
    ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and

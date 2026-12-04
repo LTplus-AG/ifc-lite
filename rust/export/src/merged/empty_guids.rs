@@ -42,22 +42,23 @@ pub(super) struct GuidModel<'a, 'c> {
 /// pass would withhold an edge the emit loop writes and could drop the parent
 /// of a full storey (WR41). So a GlobalId whose emit verdict the plan cannot
 /// see is recorded as unknown and resolves nothing afterwards: one a model
-/// exports across schemas, a relationship's, one a model repeats (the emit
-/// loop re-stamps all but the first, and registers the source id through a
-/// re-stamped copy when the first is hidden), and a set a repeating type
-/// names, which `type_sets` may withhold with it. A container unifies only
-/// onto a container, and anything else only onto a non-container: the drop
-/// plan's own container canonicalisation already puts both copies on one
-/// node, so a container this pass treats as written but the plan drops takes
-/// the copies unified with it along. Missing a unification only keeps a
-/// container.
+/// exports across schemas, a relationship's, one first introduced by a model
+/// that repeats it (the emit loop re-stamps all but the first, and registers
+/// the source id through a re-stamped copy when the first is hidden), and a
+/// set a repeating type names, which `type_sets` may withhold with it. A
+/// container unifies only onto a container, and anything else only onto a
+/// non-container: the drop plan's own container canonicalisation already puts
+/// both copies on one node, so a container this pass treats as written but
+/// the plan drops takes the copies unified with it along. Missing a
+/// unification only keeps a container.
 ///
 /// A repeat unifies onto the first recorded copy whose content matches; one whose
 /// content matches none is kept apart and re-stamped by the emit loop, which then
 /// remembers that copy too. Both decide through the same `match_copy` (#12648).
 /// This pass records such a copy only when it knows the emit loop made it. A
-/// GlobalId a model repeats is replayed too: the emit loop compares every local
-/// copy, keeps each that matches no copy apart, and unifies only the first.
+/// model repeating a GlobalId an earlier model wrote is replayed, not unknown:
+/// the emit loop compares every local copy, keeps each that matches no copy
+/// apart, and unifies only the first.
 pub(super) struct PlannerGuids<'c> {
     primary_scale: f64,
     records: HashMap<String, Record<'c>>,

@@ -29,6 +29,9 @@ import { isFeatureElementType } from './feature-elements.js';
 import { projectionBandMeshes } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
 
+/** Vertical-circulation types whose crossing flight is split at the plan cut (exact names, not a substring test). */
+const SPLIT_AT_CUT_TYPES: ReadonlySet<string> = new Set(['IfcStair', 'IfcStairFlight', 'IfcRamp', 'IfcRampFlight']);
+
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
   outlineProvider?: (mesh: MeshData, axis: SectionAxis, flipped: boolean) => MeshOutline2D | null;
@@ -93,9 +96,10 @@ export class ProjectionCollector {
         if (outline && outline.contours.length > 0) {
           // Unclipped, an outline that straddles the cut is classified as one
           // piece and drawn entirely solid, so the part of a stair or ramp flight
-          // ABOVE the cut reads as below it. Split it at the cut and outline each
-          // band on its own, exactly as the bounded-projection path already does.
-          if (!config.clipProjectionBands && outlineSpansCut(outline, config.plane, bands)) {
+          // ABOVE the cut reads as below it. Split those types at the cut and
+          // outline each band on its own, as the bounded-projection path does.
+          // Other elements (doors, railings, walls) keep the single-piece output.
+          if (!config.clipProjectionBands && SPLIT_AT_CUT_TYPES.has(mesh.ifcType ?? '') && outlineSpansCut(outline, config.plane, bands)) {
             const halves = projectionBandMeshes(mesh, config.plane, bands.below, bands.above);
             if (halves.length > 1) {
               this.splitSpanning = true;

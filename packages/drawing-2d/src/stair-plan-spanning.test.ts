@@ -12,8 +12,8 @@ import type { MeshOutline2D, SectionAxis } from './types.js';
  * from y = 0 to y = 3 (Y-up). Cut at y = 1.2 it crosses the plan cut at run
  * z = 1.6: the run below 1.6 is under the cut, the rest is above it.
  */
-const flight = (): MeshData => ({
-  expressId: 1891, ifcType: 'IfcStairFlight', modelIndex: 0, color: [1, 1, 1, 1],
+const flight = (ifcType = 'IfcStairFlight'): MeshData => ({
+  expressId: 1891, ifcType, modelIndex: 0, color: [1, 1, 1, 1],
   positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 3, 4, 0, 3, 4]),
   normals: new Float32Array(12),
   indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
@@ -33,8 +33,8 @@ function outlineOf(mesh: MeshData, axis: SectionAxis): MeshOutline2D | null {
   return { contours: [new Float32Array(ring)], axisMin: Math.min(...ys), axisMax: Math.max(...ys) };
 }
 
-async function plan(cutY: number) {
-  const drawing = await new Drawing2DGenerator().generate([flight()], {
+async function plan(cutY: number, ifcType = 'IfcStairFlight') {
+  const drawing = await new Drawing2DGenerator().generate([flight(ifcType)], {
     plane: { axis: 'y', position: cutY, flipped: false },
     projectionDepth: 5, projectionBelowDepth: 5, projectionAboveDepth: 5,
     includeHiddenLines: false, creaseAngle: 30, scale: 100,
@@ -81,5 +81,18 @@ describe('stair flight crossing the plan cut', () => {
     const above = await plan(-1);
     expect(above.solid).toEqual([]);
     expect(above.dashed.length).toBeGreaterThan(0);
+  });
+
+  it.each(['IfcStair', 'IfcRamp', 'IfcRampFlight'])('also splits %s', async (type) => {
+    const { dashed } = await plan(1.2, type);
+    expect(dashed.length).toBeGreaterThan(0);
+  });
+
+  it('leaves other elements that cross the cut as one solid piece', async () => {
+    for (const type of ['IfcDoor', 'IfcRailing', 'IfcWallStandardCase', 'IfcStairFlightType']) {
+      const { solid, dashed, far } = await plan(1.2, type);
+      expect(dashed, type).toEqual([]);
+      expect(solid.some((r) => Math.abs(r - far) < 1e-4), type).toBe(true);
+    }
   });
 });

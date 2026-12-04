@@ -14,6 +14,7 @@
  * Target: about 3 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { activityAnchor, TOUR_ANCHORS } from '../anchors';
 import type { TourDefinition } from '../types';
 
@@ -40,7 +41,7 @@ async function resolveAuditTemplate(): Promise<void> {
 
 export const SCRIPTING_TOUR: TourDefinition = {
   id: 'scripting',
-  title: 'Automate with scripts',
+  get title() { return resolve('tours.title.scripting'); },
   description: 'Run a ready-made audit script against the model and read its scored findings.',
   minutes: 3,
   version: 1,

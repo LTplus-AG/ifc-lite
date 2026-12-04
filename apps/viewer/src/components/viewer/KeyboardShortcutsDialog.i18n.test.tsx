@@ -136,7 +136,9 @@ describe('KeyboardShortcutsDialog localization (#4918)', () => {
       b.textContent?.includes('Local model viewing runs on your device.'),
     );
     assert.ok(privacyToggle, 'expected the privacy disclosure toggle');
+    assert.equal(privacyToggle.getAttribute('aria-expanded'), 'false');
     act(() => privacyToggle.click());
+    assert.equal(privacyToggle.getAttribute('aria-expanded'), 'true');
 
     render(<KeyboardShortcutsDialog open onClose={() => {}} initialTab="whatsnew" />);
     await whatsNewLoaded();

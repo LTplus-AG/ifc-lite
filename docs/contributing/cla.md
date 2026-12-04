@@ -22,6 +22,8 @@ When you open a pull request, the **CLA** check tells you whether you have signe
 I have read the CLA Document and I hereby sign the CLA
 ```
 
+The comment must be only this sentence (case and a final full stop don't matter). If you add other text on your own pull request, the check replies and asks you to post the sentence on its own.
+
 The check turns green, and you won't be asked again for later pull requests. Everyone who authored a commit in the pull request signs for themselves.
 
 If someone else's commits are in your pull request, they need to sign too. The check can only match commits to people through GitHub accounts, so a commit made with an email that isn't linked to any account blocks it. Add that email to your GitHub account and comment `recheck`, or re-author the commits with a linked email.

@@ -325,10 +325,13 @@ impl ConversionChecks {
             writeln!(body, "{record}")?;
         }
         // Varying actions mint ids above the final DATA ids, including typed properties.
-        let typed_added = body.rewrite_held(|text| self.finish_typed_properties(text, || ids));
+        let typed_added = if self.typed_properties.defers() { body.rewrite_held(|text| self.finish_typed_properties(text, || ids)) } else { 0 };
+        // Nothing deferred leaves the held section in chunks (#9209 memory fix).
+        // Names every pass the `deferred` closure below runs.
+        let defers = self.structural.defers_varying() || self.forms.defers_temporal_values();
         let varying_ids = std::cell::RefCell::new(Vec::new());
         let surviving_deferred = std::cell::Cell::new(typed_added);
-        let body_delta = body.finish_with_header(&mut |text| {
+        let deferred: &mut crate::schema_ifc2x3_body::DeferredBody<'_> = &mut |text| {
             let varying = self.structural.finish_effective_varying(text, &mut self.attribute_values_dropped)?
                 .map(|(text, ids)| { varying_ids.replace(ids); text });
             let added = varying_ids.borrow().len() as isize;
@@ -337,7 +340,8 @@ impl ConversionChecks {
                 Some((body, delta)) => Some((body, added + delta)),
                 None => varying.map(|body| (body, added)),
             })
-        }, &mut |out, omitted| {
+        };
+        let body_delta = body.finish_with_header(defers.then_some(deferred), &mut |out, omitted| {
             let varying = varying_ids.borrow().iter().filter(|id| !omitted.contains(id)).count();
             // Typed properties reserve a contiguous range starting at the supplied allocator.
             let typed_removed = ids.peek().map_or(0, |first| omitted.iter()

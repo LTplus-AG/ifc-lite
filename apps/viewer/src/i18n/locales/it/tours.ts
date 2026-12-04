@@ -5,6 +5,18 @@
 import type { Catalogue } from '../../registry';
 
 export const toursIt = {
+  "tours.title.welcome": "Primi passi",
+  "tours.title.ribbon": "La nuova barra multifunzione",
+  "tours.title.measure-section": "Misurare e sezionare il modello",
+  "tours.title.ids": "Validare il modello con IDS",
+  "tours.title.clash": "Individuare le interferenze",
+  "tours.title.compare": "Confrontare due revisioni",
+  "tours.title.layers": "Livelli: gestire le versioni del modello come per il codice",
+  "tours.title.lens": "Colorare il modello con le regole di visualizzazione",
+  "tours.title.scripting": "Automatizzare con gli script",
+  "tours.title.bcf": "Creare segnalazioni BCF",
+  "tours.learnTab.startNamed": "Avvia il tour «{title}»",
+  "tours.learnTab.replayNamed": "Ripeti il tour «{title}»",
   'tours.learnTab.description':
     'Le guide interattive si svolgono sul tuo modello o sul progetto dimostrativo incluso. Ogni passaggio può essere saltato.',
   'tours.learnTab.completedAriaLabel': 'Completato',

@@ -17,16 +17,13 @@ import { useViewerStore } from '@/store';
 import { preflightWorkflow, isAutomationGraph } from '../flow/preflight';
 import { startWorkflowRun } from '../flow/run-session';
 import { flowRegistry, viewerFlowFeatures } from '../flow/runner';
-import { mutationPermission, type MutationDenialReason } from '@/store/mutation-permission';
+import { mutationDenialKey, mutationPermission, type MutationDenialReason } from '@/store/mutation-permission';
 import type { TranslatableMessage, TranslationKey } from '@/i18n';
 
 /** Viewer refusals are catalogued; native `preflightWorkflow` errors are shown verbatim through `preflightNative`. */
-const DENIAL_KEY: Record<MutationDenialReason, TranslationKey> = {
-  'switched-off': 'mutationPermission.switchedOff',
+const DENIAL_KEY: Partial<Record<MutationDenialReason, TranslationKey>> = {
   'workflow-running': 'flowAssistant.preflightDeniedWorkflow', 'edit-mode': 'flowAssistant.preflightDeniedEditMode',
   'collab-role': 'flowAssistant.preflightDeniedRole', 'model-unavailable': 'flowAssistant.preflightDeniedModel',
-  'properties-loading': 'mutationPermission.propertiesLoading', 'properties-failed': 'mutationPermission.propertiesFailed',
-  'id-space-exhausted': 'mutationPermission.idSpaceExhausted',
 };
 const native = (error: unknown): TranslatableMessage =>
   ({ labelKey: 'flowAssistant.preflightNative', params: { message: error instanceof Error ? error.message : String(error) } });
@@ -50,7 +47,7 @@ export async function preflightOpenFlow(): Promise<FlowPreflightResult> {
   const writers = graph.nodes.filter(node => flowRegistry().get(node.type)?.writes === 'model').map(node => node.id);
   const permission = writers.length && state.activeModelId ? mutationPermission(state, state.activeModelId) : null;
   const editDenial = permission && !permission.allowed ? permission.reason : null;
-  if (editDenial) problems.push({ labelKey: DENIAL_KEY[editDenial], params: { nodes: writers.join(', ') } });
+  if (editDenial) problems.push({ labelKey: DENIAL_KEY[editDenial] ?? mutationDenialKey(editDenial), params: { nodes: writers.join(', ') } });
   const secrets = [...new Set(referencedSecrets(graph).map(ref => ref.name))];
   if (secrets.length) problems.push({ labelKey: 'flowAssistant.preflightSecrets', params: { names: secrets.join(', ') } });
   if (!problems.length) {

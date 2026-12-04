@@ -10,7 +10,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import type { Drawing2D, DrawingSheet } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { render, cleanup, mouseDown } from '@/test/render.js';
+import { render, renderCommits, cleanup, mouseDown } from '@/test/render.js';
 import type { DrawnSectionPlane } from '@/store/slices/drawing2DSlice';
 import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import { drawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
@@ -576,4 +576,15 @@ it('placing a dimension with the tool is undoable from the keyboard', () => {
   assert.equal(useViewerStore.getState().dimensions2D.length, 0);
   press(canvas, 'z', { shiftKey: true });
   assert.equal(useViewerStore.getState().dimensions2D.length, 1);
+});
+
+// #12305: the snap, markers and cursor were cleared in an effect, so the first commit after a
+// regenerated drawing still showed the old geometry's snap and key-point markers.
+it('#12305 a regenerated drawing clears the snap and markers on its first commit', () => {
+  useViewerStore.setState({ drawing2D: drawing(), annotation2DActiveTool: 'dimension' });
+  const ui = renderCommits(<Harness />, () => `${tool.snapMode}|markers:${tool.scene?.markers?.length ?? 0}`);
+  mouseMove(ui.container.firstElementChild!, { clientX: 4, clientY: 3 });
+  assert.equal(tool.snapMode, 'endpoint', 'the corner snaps before the drawing changes');
+  assert.ok(tool.scene?.markers?.length, 'and its key points are marked');
+  assert.deepEqual(ui.during(() => useViewerStore.setState({ drawing2D: drawing() })), ['null|markers:0']);
 });

@@ -23,7 +23,7 @@
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Download, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -90,11 +90,9 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
     [models],
   );
 
-  useEffect(() => {
-    if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
-      setSelectedModelId(modelList[0].id);
-    }
-  }, [modelList, selectedModelId]);
+  if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
+    setSelectedModelId(modelList[0].id);
+  }
 
   const selectedModel = useMemo(
     () => modelList.find((m) => m.id === selectedModelId),

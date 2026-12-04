@@ -213,3 +213,91 @@ fn an_ifc4x3_point_list_with_a_tag_list_converts() {
     assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("));
     assert_eq!(of_type(&out, "IFCFACE").len(), 12);
 }
+
+#[test]
+fn a_closed_slot_with_comments_around_its_value_is_read() {
+    let (out, _) = convert("IFC4", &cube("/* solid */.T. /* yes */", "$")).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("));
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));"
+    );
+}
+
+#[test]
+fn a_face_repeating_a_point_is_left_out_and_a_closed_ring_is_collapsed() {
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.)));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20,#21,#22,#23),$);\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#21=IFCINDEXEDPOLYGONALFACE((1,2,1));\n#22=IFCINDEXEDPOLYGONALFACE((1,3,4,1));\n#23=IFCINDEXEDPOLYGONALFACE((1,2,3,2));\n{}", shape("#11"));
+    let (out, warnings) = convert("IFC4", &data).unwrap();
+    let loops = of_type(&out, "IFCPOLYLOOP");
+    assert_eq!(loops.len(), 2, "{loops:?}");
+    for l in &loops {
+        let points = refs(l);
+        let unique: std::collections::HashSet<_> = points.iter().collect();
+        assert_eq!(unique.len(), points.len(), "{l}");
+    }
+    assert_eq!(refs(&loops[1]).len(), 3);
+    assert!(
+        warnings
+            .join("\n")
+            .contains("2 face(s) without a loop of three distinct points"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn an_index_outside_the_list_refuses_the_set_even_in_a_loop_too_short_to_keep() {
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20,#21),$);\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#21=IFCINDEXEDPOLYGONALFACE((1,99));\n{}", shape("#11"));
+    assert!(convert("IFC4", &data).is_err());
+}
+
+#[test]
+fn a_polygonal_texture_map_goes_with_its_texture_coordinate_records() {
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n#32=IFCINDEXEDPOLYGONALTEXTUREMAP((),#11,#30,(#31));\n{}", shape("#11"));
+    let (out, warnings) = convert("IFC4", &data).unwrap();
+    assert!(
+        !out.contains("TEXTURE")
+            && !out.contains("INDEXEDPOLYGONALFACE")
+            && !out.contains("POINTLIST3D"),
+        "{out}"
+    );
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    assert!(
+        warnings
+            .join("\n")
+            .contains("1 IfcIndexedPolygonalTextureMap dropped"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn a_face_another_record_still_names_is_kept_and_refuses_the_export() {
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n{}", shape("#11"));
+    assert!(convert("IFC4", &data).is_err());
+}
+
+#[test]
+fn a_tag_list_an_ifc4x3_point_list_discards_is_reported() {
+    let tagged = cube(".T.", "$").replace(
+        &format!("POINTLIST3D({CUBE_POINTS})"),
+        &format!("POINTLIST3D({CUBE_POINTS},('a','b','c','d','e','f','g','h'))"),
+    );
+    let (_, warnings) = convert("IFC4X3", &tagged).unwrap();
+    assert!(
+        warnings
+            .join("\n")
+            .contains("1 IfcCartesianPointList3D TagList"),
+        "{warnings:?}"
+    );
+    let unset = cube(".T.", "$").replace(
+        &format!("POINTLIST3D({CUBE_POINTS})"),
+        &format!("POINTLIST3D({CUBE_POINTS},$)"),
+    );
+    let (_, warnings) = convert("IFC4X3", &unset).unwrap();
+    assert!(!warnings.join("\n").contains("TagList"), "{warnings:?}");
+}
+
+#[test]
+fn a_point_list_that_is_not_3d_leaves_the_set_to_the_refusal() {
+    let data = cube(".T.", "$").replace("(0.,0.,0.),(1.,0.,0.)", "(0.,0.),(1.,0.,0.)");
+    assert!(convert("IFC4", &data).is_err());
+}

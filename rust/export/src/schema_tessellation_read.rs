@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: MPL-2.0
+//! Reading a source for the tessellation conversion (#12565): the records
+//! that matter, the sets the pre-pass can write with their faces planned, the
+//! representations over them, and the demotion that gives each one kind.
+//! Part of `schema_tessellation.rs`.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::schema_structural_axes::list_items;
+use crate::schema_structural_links::{slot_ref, slot_unset};
+use crate::schema_tessellation_omit::{
+    COLOUR_MAP, POLYGONAL_TEXTURE_MAP, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS, TEXTURE_MAP,
+};
+use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan};
+
+pub(crate) const TRIANGULATED: &str = "IFCTRIANGULATEDFACESET";
+pub(crate) const POLYGONAL: &str = "IFCPOLYGONALFACESET";
+pub(crate) const POINTS: &str = "IFCCARTESIANPOINTLIST3D";
+pub(crate) const FACE: &str = "IFCINDEXEDPOLYGONALFACE";
+pub(crate) const FACE_WITH_VOIDS: &str = "IFCINDEXEDPOLYGONALFACEWITHVOIDS";
+pub(crate) const SHAPE: &str = "IFCSHAPEREPRESENTATION";
+pub(crate) const STYLED: &str = "IFCSTYLEDITEM";
+pub(crate) const REPRESENTATION_TYPE: usize = 2;
+
+pub(crate) struct Span {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+pub(crate) struct Set {
+    pub(crate) id: u32,
+    pub(crate) closed: bool,
+    pub(crate) unset: bool,
+    pub(crate) demoted: bool,
+    pub(crate) normals: bool,
+    pub(crate) points: u32,
+    /// The polygonal face records it names; empty for a triangulated set.
+    pub(crate) face_records: Vec<u32>,
+    pub(crate) list: Rc<Vec<String>>,
+    pub(crate) plan: Plan,
+}
+
+fn text(content: &[u8], s: &Span) -> String {
+    String::from_utf8_lossy(&content[s.start..s.end]).into_owned()
+}
+
+/// Whether the slot is the string `Tessellation`, in any case.
+fn is_tessellation(slot: &str) -> bool {
+    let t = slot.trim();
+    t.len() >= 2
+        && t.starts_with('\'')
+        && t.ends_with('\'')
+        && t[1..t.len() - 1].eq_ignore_ascii_case("tessellation")
+}
+
+/// The tessellation-related records of a source: their types, spans, and the sets in file order.
+pub(crate) struct Index<'a> {
+    pub(crate) content: &'a [u8],
+    pub(crate) kinds: HashMap<u32, String>,
+    pub(crate) spans: HashMap<u32, Span>,
+    pub(crate) order: Vec<u32>,
+}
+
+impl<'a> Index<'a> {
+    pub(crate) fn read(content: &'a [u8], kept: &dyn Fn(u32, usize) -> bool) -> Self {
+        let mut index = Index {
+            content,
+            kinds: HashMap::new(),
+            spans: HashMap::new(),
+            order: Vec::new(),
+        };
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        while let Some((id, ty, start, end)) = scanner.next_entity() {
+            if !kept(id, start) {
+                continue;
+            }
+            let ty = ty.to_ascii_uppercase();
+            let related = matches!(
+                ty.as_str(),
+                TRIANGULATED
+                    | POLYGONAL
+                    | POINTS
+                    | FACE
+                    | FACE_WITH_VOIDS
+                    | COLOUR_MAP
+                    | TEXTURE_MAP
+                    | POLYGONAL_TEXTURE_MAP
+                    | TEXTURE_INDICES
+                    | TEXTURE_INDICES_WITH_VOIDS
+                    | SHAPE
+                    | STYLED
+            );
+            if related {
+                if ty == TRIANGULATED || ty == POLYGONAL {
+                    index.order.push(id);
+                }
+                index.spans.insert(id, Span { start, end });
+                index.kinds.insert(id, ty);
+            }
+        }
+        index
+    }
+
+    fn read_record(&self, id: u32) -> Option<(String, Vec<String>)> {
+        crate::step_log::read_slots(&text(self.content, self.spans.get(&id)?))
+    }
+
+    fn type_of(&self, id: u32) -> Option<&str> {
+        self.kinds.get(&id).map(String::as_str)
+    }
+
+    fn faces_of(&self, token: &str) -> Option<Vec<u32>> {
+        let refs: Vec<u32> = list_items(token)?
+            .iter()
+            .map(|m| slot_ref(m))
+            .collect::<Option<_>>()?;
+        (!refs.is_empty()
+            && refs
+                .iter()
+                .all(|r| matches!(self.type_of(*r), Some(FACE | FACE_WITH_VOIDS))))
+        .then_some(refs)
+    }
+
+    /// The faces of a set as its CoordIndex or face records spell them, before any index is resolved.
+    fn raw_faces(&self, triangles: bool, slots: &[String]) -> Option<Vec<Face>> {
+        if triangles {
+            let triples = list_items(&slots[3]).filter(|t| !t.is_empty())?;
+            return triples
+                .iter()
+                .map(|t| match index_list(t) {
+                    Some(i) if i.len() == 3 => Some((i, Vec::new())),
+                    _ => None,
+                })
+                .collect();
+        }
+        self.faces_of(&slots[2])?
+            .into_iter()
+            .map(|f| {
+                let (fty, fs) = self.read_record(f)?;
+                let outer = fs.first().and_then(|t| index_list(t))?;
+                let voids: Vec<Vec<usize>> = if fty == FACE_WITH_VOIDS {
+                    fs.get(1)
+                        .and_then(|t| list_items(t))
+                        .and_then(|m| m.iter().map(|v| index_list(v)).collect())?
+                } else {
+                    Vec::new()
+                };
+                Some((outer, voids))
+            })
+            .collect()
+    }
+
+    /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces.
+    pub(crate) fn sets(&self) -> Vec<Set> {
+        let mut lists: HashMap<u32, Option<Rc<Vec<String>>>> = HashMap::new();
+        let mut sets: Vec<Set> = Vec::new();
+        for &id in &self.order {
+            let Some((ty, slots)) = self.read_record(id) else {
+                continue;
+            };
+            let triangles = ty == TRIANGULATED;
+            let (closed_at, pn_at, arity) = if triangles { (2, 4, 5) } else { (1, 3, 4) };
+            if slots.len() != arity {
+                continue;
+            }
+            let Some(points) = slot_ref(&slots[0]).filter(|p| self.type_of(*p) == Some(POINTS))
+            else {
+                continue;
+            };
+            let closed = crate::step_slot::without_comments(&slots[closed_at]).to_ascii_uppercase();
+            if !matches!(closed.as_str(), ".T." | ".F." | "$") {
+                continue;
+            }
+            let face_records = if triangles {
+                Vec::new()
+            } else {
+                match self.faces_of(&slots[2]) {
+                    Some(faces) => faces,
+                    None => continue,
+                }
+            };
+            let list = lists
+                .entry(points)
+                .or_insert_with(|| {
+                    let (_, point_slots) = self.read_record(points)?;
+                    read_points(point_slots.first()?).map(Rc::new)
+                })
+                .clone();
+            let Some(list) = list else { continue };
+            let plan = self
+                .raw_faces(triangles, &slots)
+                .and_then(|raw| plan_faces(list.len(), &slots[pn_at], &raw));
+            let Some(plan) = plan else { continue };
+            sets.push(Set {
+                id,
+                closed: closed == ".T.",
+                unset: closed == "$",
+                demoted: false,
+                normals: triangles && !slot_unset(&slots[1]),
+                points,
+                face_records,
+                list,
+                plan,
+            });
+        }
+        sets
+    }
+
+    /// Every all-converted `Tessellation` representation, with its items as indices into `sets`.
+    pub(crate) fn representations(&self, sets: &[Set]) -> Vec<(u32, Vec<usize>)> {
+        let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+        let mut reps: Vec<(u32, Vec<usize>)> = Vec::new();
+        for (&id, ty) in &self.kinds {
+            if ty != SHAPE {
+                continue;
+            }
+            let Some((_, slots)) = self.read_record(id) else {
+                continue;
+            };
+            if slots.len() <= 3 || !is_tessellation(&slots[REPRESENTATION_TYPE]) {
+                continue;
+            }
+            let Some(refs) = list_items(&slots[3])
+                .and_then(|m| m.iter().map(|r| slot_ref(r)).collect::<Option<Vec<u32>>>())
+            else {
+                continue;
+            };
+            let items: Vec<u32> = refs
+                .into_iter()
+                .filter(|r| self.type_of(*r) != Some(STYLED))
+                .collect();
+            if !items.is_empty() && items.iter().all(|i| by_id.contains_key(i)) {
+                reps.push((id, items.iter().map(|i| by_id[i]).collect()));
+            }
+        }
+        reps.sort_by_key(|(id, _)| *id);
+        reps
+    }
+}
+
+/// Demotes the closed sets that share a representation with an open one, until every representation holds one kind.
+pub(crate) fn demote(sets: &mut [Set], reps: &[(u32, Vec<usize>)]) {
+    loop {
+        let mut changed = false;
+        for (_, items) in reps {
+            if items.iter().all(|&i| sets[i].closed) {
+                continue;
+            }
+            for &i in items {
+                if sets[i].closed {
+                    sets[i].closed = false;
+                    sets[i].demoted = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}

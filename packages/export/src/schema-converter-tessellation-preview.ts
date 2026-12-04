@@ -1,0 +1,87 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The loss preview of an IFC4 / IFC4X3 -> IFC2X3 conversion, record by record
+ * for every tessellation type (#12565). What a face set becomes, and whether
+ * a point list, face record or map is written, omitted or refused, depends on
+ * the records, so this runs the conversion's own reading of the source rather
+ * than classifying types: the preview and the export cannot disagree about
+ * what is blocked.
+ */
+import type { ConversionLossEntry } from './schema-conversion-loss-report.js';
+import { slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
+import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
+import { FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, TRIANGULATED, TessellationConversion } from './schema-converter-tessellation.js';
+import { MAP_TYPES, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS } from './schema-converter-tessellation-omit.js';
+
+/** Records of one source type that share one outcome. */
+interface TessellationGroup {
+  sourceType: string;
+  targetType: string;
+  kind: 'lossy' | 'blocked';
+  droppedAttributes: readonly string[];
+  expressIds: number[];
+}
+
+/** One entry per source type and kind, with record groups where its records end differently. */
+function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] {
+  const byKind = new Map<string, TessellationGroup[]>();
+  for (const group of groups) byKind.set(`${group.sourceType}|${group.kind}`, [...byKind.get(`${group.sourceType}|${group.kind}`) ?? [], group]);
+  return [...byKind.values()].map((same) => {
+    const expressIds = same.flatMap((g) => g.expressIds);
+    const recordGroups = same.map(({ expressIds: ids, droppedAttributes, targetType }) => ({ expressIds: ids, count: ids.length, droppedAttributes, targetType }));
+    return {
+      sourceType: same[0].sourceType, targetType: same[0].targetType, kind: same[0].kind, droppedAttributes: [...new Set(same.flatMap((g) => g.droppedAttributes))],
+      count: expressIds.length, expressIds, ...(same.length > 1 ? { recordGroups } : {}),
+    };
+  });
+}
+
+/** The entries the preview reports, and every record they speak for (a record with no loss is handled, and not reported). */
+export function previewTessellation(source: SourceRecords, from: IfcSchemaVersion, to: IfcSchemaVersion): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
+  if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return undefined;
+  const conversion = new TessellationConversion();
+  conversion.fromSource(source, from, to);
+  const omitted = conversion.omittedIds();
+  const handled = new Set<number>();
+  const groups = new Map<string, TessellationGroup>();
+  const attributes = (type: string): readonly string[] => attrNameTable(from)?.get(type) ?? [];
+  const note = (sourceType: string, id: number, targetType: string, kind: 'renamed' | 'lossy' | 'blocked', droppedAttributes: readonly string[]) => {
+    handled.add(id);
+    if (kind === 'renamed') return;
+    const key = [sourceType, targetType, kind, ...droppedAttributes].join('|');
+    const group = groups.get(key) ?? { sourceType, targetType, kind, droppedAttributes, expressIds: [] };
+    group.expressIds.push(id);
+    groups.set(key, group);
+  };
+  const populated = (id: number, slot: number): boolean => {
+    const slots = source.slots(id);
+    return slots !== undefined && slots.length > slot && !slotUnset(slots[slot]);
+  };
+  for (const type of [TRIANGULATED, POLYGONAL]) {
+    for (const id of source.ids(type)) {
+      const kind = conversion.setKind(id);
+      if (kind === undefined) { note(type, id, type, 'blocked', attributes(type)); continue; }
+      const normals = type === TRIANGULATED && populated(id, 1) ? ['Normals'] : [];
+      note(type, id, kind === 'brep' ? 'IFCFACETEDBREP' : 'IFCFACEBASEDSURFACEMODEL', normals.length > 0 ? 'lossy' : 'renamed', normals);
+    }
+  }
+  for (const id of source.ids(POINTS)) {
+    if (!omitted.has(id)) note(POINTS, id, POINTS, 'blocked', attributes(POINTS));
+    else note(POINTS, id, POINTS, populated(id, 1) ? 'lossy' : 'renamed', populated(id, 1) ? ['TagList'] : []);
+  }
+  for (const type of [FACE, FACE_WITH_VOIDS]) {
+    for (const id of source.ids(type)) note(type, id, type, omitted.has(id) ? 'renamed' : 'blocked', omitted.has(id) ? [] : attributes(type));
+  }
+  for (const type of [...MAP_TYPES, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS]) {
+    for (const id of source.ids(type)) note(type, id, type, omitted.has(id) ? 'lossy' : 'blocked', attributes(type));
+  }
+  // The lists only an omitted map names go with it.
+  for (const id of omitted) {
+    const type = source.type(id);
+    if (!handled.has(id) && type !== undefined) note(type, id, type, 'lossy', attributes(type));
+  }
+  return { entries: entriesOf([...groups.values()]), handled };
+}

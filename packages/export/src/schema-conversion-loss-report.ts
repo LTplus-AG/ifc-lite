@@ -34,6 +34,7 @@ import { holdsValue } from './step-comment-skip.js';
 import { ORPHAN_DATE, orphanDateRecords } from './schema-calendar-dates.js';
 import { isRootedEntityType, missingTypeRoute } from './schema-untranslatable.js';
 import { tessellationClassification } from './schema-converter-tessellation.js';
+import { previewTessellation } from './schema-converter-tessellation-preview.js';
 
 /** How one entity TYPE's data survives a schema conversion. */
 export type EntityConversionKind =
@@ -279,6 +280,7 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
+    const tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); // #12565: record by record, as the export reads them
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).
@@ -304,6 +306,7 @@ export function analyzeConversionLoss(
           expressIds = expressIds.filter(id => !dependent.has(id));
         }
       }
+      if (tessellated) expressIds = expressIds.filter((id) => !tessellated.handled.has(id));
       if (expressIds.length === 0) continue;
       if (isLoss) typed.push([sourceType.toUpperCase(), expressIds, info]);
       else if (varyingAction) varying.push([sourceType.toUpperCase(), expressIds]);
@@ -369,6 +372,7 @@ export function analyzeConversionLoss(
     }
     entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
+    if (tessellated) entries.push(...tessellated.entries);
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {

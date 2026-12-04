@@ -148,6 +148,127 @@ ${shape(12, '#11')}`;
     expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
   });
 
+  it('reads a Closed slot with a comment around its value', async () => {
+    const { step } = await convert(cube('/* solid */.T. /* yes */'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    expect(record(step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
+  });
+
+  it('leaves out a face whose loop repeats a point (back to back or not), and collapses a ring that names its first point again', async () => {
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.)));
+#11=IFCPOLYGONALFACESET(#10,.F.,(#20,#21,#22,#23),$);
+#20=IFCINDEXEDPOLYGONALFACE((1,2,3));
+#21=IFCINDEXEDPOLYGONALFACE((1,2,1));
+#22=IFCINDEXEDPOLYGONALFACE((1,3,4,1));
+#23=IFCINDEXEDPOLYGONALFACE((1,2,3,2));
+${shape(12, '#11')}`;
+    const { step, warnings } = await convert(data);
+    const loops = ofType(step, 'IFCPOLYLOOP').map((l) => [...l.matchAll(/#(\d+)/g)].slice(1).map((m) => m[1]));
+    expect(loops).toHaveLength(2);
+    for (const loop of loops) expect(new Set(loop).size).toBe(loop.length);
+    expect(loops[1]).toHaveLength(3);
+    expect(warnings.join('\n')).toContain('2 face(s) without a loop of three distinct points');
+  });
+
+  it('refuses an index outside the list even in a face whose loop is too short to keep', async () => {
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#11=IFCPOLYGONALFACESET(#10,.F.,(#20,#21),$);
+#20=IFCINDEXEDPOLYGONALFACE((1,2,3));
+#21=IFCINDEXEDPOLYGONALFACE((1,99));
+${shape(12, '#11')}`;
+    await expect(convert(data)).rejects.toThrow(/#11 \(IFCPOLYGONALFACESET\).*index 99 of 3/);
+  });
+
+  it('drops a polygonal texture map with its texture coordinate records, so no face is left naming them', async () => {
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#20=IFCINDEXEDPOLYGONALFACE((1,2,3));
+#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
+#30=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.)));
+#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);
+#32=IFCINDEXEDPOLYGONALTEXTUREMAP((),#11,#30,(#31));
+${shape(12, '#11')}`;
+    const { step, warnings } = await convert(data, 'IFC4');
+    expect(step).not.toMatch(/TEXTURE|IFCINDEXEDPOLYGONALFACE|POINTLIST3D/);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    expect(warnings.join('\n')).toMatch(/1 IfcIndexedPolygonalTextureMap dropped/);
+    const report = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');
+    expect(report.hasBlocking).toBe(false);
+    expect(report.entries.find((e) => e.sourceType === 'IFCTEXTURECOORDINATEINDICES')).toMatchObject({ kind: 'lossy', expressIds: [31] });
+  });
+
+  it('keeps a face that another record still names', async () => {
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#20=IFCINDEXEDPOLYGONALFACE((1,2,3));
+#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
+#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);
+${shape(12, '#11')}`;
+    await expect(convert(data)).rejects.toThrow(/IFCINDEXEDPOLYGONALFACE|IFCTEXTURECOORDINATEINDICES/);
+  });
+
+  it('reports the TagList of an IFC4X3 point list it discards, in the export and in the preview', async () => {
+    const data = cube('.T.').replace(`POINTLIST3D(${CUBE_POINTS})`, `POINTLIST3D(${CUBE_POINTS},('a','b','c','d','e','f','g','h'))`);
+    expect((await convert(data, 'IFC4X3')).warnings.join('\n')).toMatch(/1 IfcCartesianPointList3D TagList.* dropped/);
+    const report = analyzeConversionLoss(await parse(model('IFC4X3', data)), 'IFC4X3', 'IFC2X3');
+    expect(report.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toMatchObject({ kind: 'lossy', droppedAttributes: ['TagList'], expressIds: [10] });
+    const unset = analyzeConversionLoss(await parse(model('IFC4X3', cube('.T.').replace(`POINTLIST3D(${CUBE_POINTS})`, `POINTLIST3D(${CUBE_POINTS},$)`))), 'IFC4X3', 'IFC2X3');
+    expect(unset.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toBeUndefined();
+  });
+
+  it('writes a set of many faces without passing its records as arguments', async () => {
+    // 50,000 triangles over 25,001 points make some 250,000 records: one `push(...records)` would exceed the argument limit.
+    const n = 50000;
+    const points = Array.from({ length: n / 2 + 1 }, (_, i) => `(${i}.,0.,${i % 7}.)`).join(',');
+    const faces = Array.from({ length: n }, (_, i) => `(${(i % (n / 2 - 1)) + 1},${(i % (n / 2 - 1)) + 2},${n / 2 + 1})`).join(',');
+    const data = `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D((${points}));\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,(${faces}),$);\n${shape(12, '#11')}`;
+    const { step } = await convert(data);
+    expect(ofType(step, 'IFCFACE')).toHaveLength(n);
+  }, 120_000);
+
+  it('drains the records of many small sets without passing them as arguments', async () => {
+    // 20,000 one-triangle sets make some 140,000 records, each set well under the limit, the model over it.
+    const sets = Array.from({ length: 20000 }, (_, i) => `#${100 + 2 * i}=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#${101 + 2 * i}=IFCTRIANGULATEDFACESET(#${100 + 2 * i},$,.F.,((1,2,3)),$);`).join('\n');
+    const { step } = await convert(`${CONTEXT}\n${sets}`);
+    expect(ofType(step, 'IFCFACE')).toHaveLength(20000);
+  }, 120_000);
+
+  describe('the preview names what the export does, record by record', () => {
+    const preview = async (data: string, schema = 'IFC4') => analyzeConversionLoss(await parse(model(schema, data)), schema as 'IFC4', 'IFC2X3');
+
+    it('blocks a point list no converted set consumes: the export would refuse it', async () => {
+      const data = `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});`;
+      const report = await preview(data);
+      expect(report.hasBlocking).toBe(true);
+      expect(report.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toMatchObject({ kind: 'blocked', expressIds: [10] });
+      await expect(convert(data)).rejects.toThrow(/IFCCARTESIANPOINTLIST3D/);
+    });
+
+    it('does not block the colour list a dropped colour map takes with it', async () => {
+      const data = `${cube('.T.')}\n#30=IFCCOLOURRGBLIST(((1.,0.,0.)));\n#31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));`;
+      const report = await preview(data);
+      expect(report.hasBlocking).toBe(false);
+      expect(report.entries.find((e) => e.sourceType === 'IFCCOLOURRGBLIST')).toMatchObject({ kind: 'lossy', expressIds: [30] });
+      expect((await convert(data)).step).not.toMatch(/IFCCOLOURRGBLIST/);
+    });
+
+    it('blocks a set whose point list is not 3D, as the export refuses it', async () => {
+      const data = cube('.T.').replace('(0.,0.,0.),(1.,0.,0.)', '(0.,0.),(1.,0.,0.)');
+      expect((await preview(data)).hasBlocking).toBe(true);
+      await expect(convert(data)).rejects.toThrow(/3D points/);
+    });
+
+    it('names the target each set is written as, and no other', async () => {
+      const closed = await preview(cube('.T.', '(((0.,0.,1.)))'));
+      expect(closed.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
+      const open = await preview(cube('.F.', '(((0.,0.,1.)))'));
+      expect(open.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'lossy' });
+      expect((await preview(cube('.T.'))).entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toBeUndefined();
+    });
+  });
+
   it('leaves the same file untouched when the schema does not change', async () => {
     const store = await parse(model('IFC4', cube('.T.')));
     expect(exportToStep(store, { schema: 'IFC4' })).toContain('#11=IFCTRIANGULATEDFACESET(');

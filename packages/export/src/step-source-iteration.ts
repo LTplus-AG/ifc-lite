@@ -351,7 +351,7 @@ export function writeSourceEntityLines(
         pass.entities.push(nextEntityText);
       }
     }
-    pass.entities.push(...pass.enums.tessellation.added());
+    for (const added of pass.enums.tessellation.added()) pass.entities.push(added); // one at a time: a spread of a large model's records passes more arguments than the engine takes
     // IFC2X3 requires an OwnerHistory on the rooted records added there.
     pass.entities.push(...pass.enums.structural.added().map((line) => (pass.schema === 'IFC2X3' ? pass.slotFill.apply(line) : line)));
   }

@@ -22,32 +22,37 @@
  *   and, when `PnIndex` is set, indexes it first;
  * - one `IfcPolyLoop`, `IfcFaceOuterBound`, `IfcFace` per face; a polygonal
  *   face's `InnerCoordIndices` become `IfcFaceBound` loops;
- * - the point list, the polygonal face records and the colour and texture maps
- *   of a converted set are omitted, but only when no other record names them;
+ * - the point list, the polygonal face records, the colour and texture maps
+ *   (and the lists and texture coordinate records only those maps name) of a
+ *   converted set are omitted, but only when no other record names them;
  * - an `IfcShapeRepresentation` of type `Tessellation` whose items are all
  *   converted sets becomes `Brep` or `SurfaceModel`. Where its items mix, the
  *   closed ones are written as surface models so one type holds for all;
- * - `Normals`, colour maps and texture maps have no IFC2X3 slot: dropped and
- *   reported.
+ * - `Normals`, a point list's `TagList`, colour maps and texture maps have no
+ *   IFC2X3 slot: dropped and reported.
  *
  * A set whose lists the pre-pass cannot read is left alone (the export then
- * refuses it as before); one whose indices fall outside its list throws.
- * Armed only for an unedited full export, like the structural pre-passes.
+ * refuses it as before); one it can read but whose faces it cannot write (an
+ * index outside its list, a point list that is not 3D) is refused at the
+ * record, and the loss preview reports it blocked: both are decided when the
+ * source is read, before any record is written. Armed only for an unedited
+ * full export, like the structural pre-passes.
  */
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { replaceStepArgument } from './step-argument-parser.js';
-import { parseStepNumber } from './step-slot-grammar.js';
+import { withoutComments } from './step-comment-skip.js';
+import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
+import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
-const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
-const POLYGONAL = 'IFCPOLYGONALFACESET';
-const POINTS = 'IFCCARTESIANPOINTLIST3D';
-const FACE = 'IFCINDEXEDPOLYGONALFACE';
-const FACE_WITH_VOIDS = 'IFCINDEXEDPOLYGONALFACEWITHVOIDS';
-const COLOUR_MAP = 'IFCINDEXEDCOLOURMAP';
-const TEXTURE_MAP = 'IFCINDEXEDTRIANGLETEXTUREMAP';
+export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
+export const POLYGONAL = 'IFCPOLYGONALFACESET';
+export const POINTS = 'IFCCARTESIANPOINTLIST3D';
+export const FACE = 'IFCINDEXEDPOLYGONALFACE';
+export const FACE_WITH_VOIDS = 'IFCINDEXEDPOLYGONALFACEWITHVOIDS';
 const SHAPE = 'IFCSHAPEREPRESENTATION';
 const REPRESENTATION_TYPE = 2;
+const BOTH_TARGETS = 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL';
 
 type Kind = 'brep' | 'surface';
 interface FaceSet {
@@ -58,26 +63,23 @@ interface FaceSet {
   demoted: boolean;
 }
 
-/** The IFC4 slots of the sets, in the order of {@link readSet}. */
+/** The IFC4 slots of the sets that matter here. */
 const SLOTS = { [TRIANGULATED]: { points: 0, normals: 1, closed: 2 }, [POLYGONAL]: { points: 0, normals: -1, closed: 1 } } as const;
-
-const isIndex = (s: string): boolean => /^\s*\d+\s*$/.test(s);
-const indexList = (token: string | undefined): number[] | null => {
-  const items = listItems(token);
-  return items && items.every(isIndex) ? items.map(Number) : null;
-};
 
 export class TessellationConversion {
   private readonly sets = new Map<number, FaceSet>();
+  /** Sets the pre-pass reads but cannot write, with why: refused at the record. */
+  private readonly refused = new Map<number, string>();
   private readonly omitted = new Set<number>();
   private readonly retyped = new Map<number, string>();
   private source: SourceRecords | undefined;
   private readonly pointIds = new Map<number, Map<number, number>>();
-  private readonly pointLists = new Map<number, readonly string[]>();
+  private readonly pointLists = new Map<number, readonly string[] | string>();
   private readonly pending: string[] = [];
   private normals = 0;
-  private colourMaps = 0;
-  private textureMaps = 0;
+  private tagLists = 0;
+  /** Dropped maps, by source type. */
+  private readonly maps = new Map<string, number>();
   private brep = 0;
   private surface = 0;
   private unset = 0;
@@ -86,12 +88,18 @@ export class TessellationConversion {
   /** The exporter's express-id allocator, for the records written. */
   ids: () => number = () => { throw new Error('tessellation conversion has no id allocator'); };
 
-  get armed(): boolean { return this.sets.size > 0; }
+  get armed(): boolean { return this.sets.size > 0 || this.refused.size > 0; }
 
   isRetype(id: number): boolean { return this.retyped.has(id); }
 
-  /** Whether `id` is a record this conversion writes, omits or retypes. */
-  touches(id: number): boolean { return this.sets.has(id) || this.omitted.has(id) || this.retyped.has(id); }
+  /** Whether `id` is a record this conversion writes, omits, retypes or refuses. */
+  touches(id: number): boolean { return this.sets.has(id) || this.refused.has(id) || this.omitted.has(id) || this.retyped.has(id); }
+
+  /** The records the conversion leaves out, by express id. */
+  omittedIds(): ReadonlySet<number> { return this.omitted; }
+
+  /** How a set the pre-pass can write goes out; undefined for any other record. */
+  setKind(id: number): Kind | undefined { return this.sets.get(id)?.kind; }
 
   /** Reads the source; arms nothing unless it is an IFC4 or IFC4X3 source going to IFC2X3. */
   fromSource(source: SourceRecords, from: string, to: string): void {
@@ -103,18 +111,21 @@ export class TessellationConversion {
         const slots = source.slots(id);
         const where = SLOTS[type];
         const points = slotRef(slots?.[where.points]);
-        const closed = (slots?.[where.closed] ?? '').trim().toUpperCase();
+        const closed = withoutComments(slots?.[where.closed] ?? '').toUpperCase();
         const readable = slots !== undefined && points !== null && source.type(points) === POINTS && ['.T.', '.F.', '$'].includes(closed)
           && (type === TRIANGULATED ? slots.length === 5 : slots.length === 4 && this.polygonalFaces(slots[2]) !== null);
-        if (!readable) continue;
-        this.sets.set(id, { kind: closed === '.T.' ? 'brep' : 'surface', unset: closed === '$', demoted: false });
+        if (!readable || slots === undefined) continue;
+        const why = this.plan(id, type, slots);
+        // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
+        if (typeof why === 'string') { this.refused.set(id, why); continue; }
+        this.sets.set(id, { kind: closed === '.T.' ? 'brep' : 'surface', unset: closed === '$', demoted: false });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
-    if (this.sets.size === 0) return;
+    if (this.sets.size + this.refused.size === 0) return;
     this.settleRepresentations(source);
-    this.omitResources(source, lists);
+    this.tagLists = omitResources(source, this.sets, [...this.sets.keys(), ...this.refused.keys()], lists, this.omitted, this.maps, (id) => this.polygonalFaces(source.slots(id)?.[2]));
     for (const set of this.sets.values()) {
       if (set.kind === 'brep') this.brep++; else this.surface++;
       if (set.unset) this.unset++;
@@ -149,37 +160,8 @@ export class TessellationConversion {
         }
       }
     }
+    // Every item now holds the one kind, so the first stands for all.
     for (const { id, items } of reps) this.retyped.set(id, this.sets.get(items[0])!.kind === 'brep' ? 'Brep' : 'SurfaceModel');
-  }
-
-  /** The records only converted sets name: omitted, whatever the file says about them elsewhere. */
-  private omitResources(source: SourceRecords, lists: ReadonlyMap<number, number>): void {
-    const naming = new Map<number, number>(lists);
-    const faces = new Map<number, number>();
-    for (const id of this.sets.keys()) {
-      for (const f of this.polygonalFaces(source.slots(id)?.[2]) ?? []) faces.set(f, (faces.get(f) ?? 0) + 1);
-    }
-    const maps: { id: number; list: number | null }[] = [];
-    for (const [type, mapped, list] of [[COLOUR_MAP, 0, 2], [TEXTURE_MAP, 1, 2]] as const) {
-      for (const id of source.ids(type)) {
-        const slots = source.slots(id);
-        const target = slotRef(slots?.[mapped]);
-        if (target === null || !this.sets.has(target)) continue;
-        this.omitted.add(id);
-        if (type === COLOUR_MAP) this.colourMaps++; else this.textureMaps++;
-        maps.push({ id, list: slotRef(slots?.[list]) });
-      }
-    }
-    const resources = new Set<number>([...naming.keys(), ...faces.keys(), ...maps.flatMap((m) => (m.list === null ? [] : [m.list]))]);
-    const uses = source.referrers(resources);
-    const listUses = new Map<number, number>();
-    for (const { list } of maps) if (list !== null) listUses.set(list, (listUses.get(list) ?? 0) + 1);
-    const only = (counts: ReadonlyMap<number, number>) => {
-      for (const [id, n] of counts) if (uses.get(id) === n) this.omitted.add(id);
-    };
-    only(naming);
-    only(faces);
-    only(listUses);
   }
 
   /**
@@ -191,43 +173,60 @@ export class TessellationConversion {
     if (this.omitted.has(id)) return null;
     const retyped = this.retyped.get(id);
     if (retyped !== undefined) return replaceStepArgument(line, REPRESENTATION_TYPE, `'${retyped}'`) ?? undefined;
+    const why = this.refused.get(id);
+    if (why !== undefined) throw new Error(`Cannot convert #${id} (${this.source!.type(id)}) to IFC2X3: ${why}.`);
     const set = this.sets.get(id);
     if (!set || !this.source) return undefined;
     return this.write(id, set);
   }
 
-  private points(list: number): readonly string[] {
+  /** The point list `list` as written points, or why it is not one. */
+  private points(list: number): readonly string[] | string {
     let points = this.pointLists.get(list);
-    if (!points) {
-      const members = listItems(this.source!.slots(list)?.[0]);
-      if (!members || members.length === 0 || members.some((m) => listItems(m)?.length !== 3 || !listItems(m)!.every((n) => Number.isFinite(parseStepNumber(n))))) {
-        throw new Error(`Cannot convert #${list} (IfcCartesianPointList3D) to IFC2X3: its CoordList is not a list of 3D points.`);
-      }
-      points = members.map((m) => m.trim());
+    if (points === undefined) {
+      points = readPoints(this.source!.slots(list)?.[0]);
       this.pointLists.set(list, points);
     }
     return points;
   }
 
-  private write(id: number, set: FaceSet): string {
-    const source = this.source!;
-    const slots = source.slots(id)!;
-    const type = source.type(id)!;
-    const refuse = (why: string): never => { throw new Error(`Cannot convert #${id} (${type}) to IFC2X3: ${why}.`); };
-    const list = slotRef(slots[0])!;
-    const points = this.points(list);
+  /** The faces of set `id` resolved to point numbers, or why the set cannot be written. */
+  private plan(id: number, type: string, slots: readonly string[]) {
+    const points = this.points(slotRef(slots[0])!);
+    if (typeof points === 'string') return points;
     const triangles = type === TRIANGULATED;
-    const pnIndex = indexList(slots[triangles ? 4 : 3]);
-    if (!slotUnset(slots[triangles ? 4 : 3]) && pnIndex === null) refuse('its PnIndex is not a list of indices');
-    const reach = pnIndex ? pnIndex.length : points.length;
+    const faces: Face[] = [];
+    if (triangles) {
+      const triples = listItems(slots[3]);
+      if (!triples || triples.length === 0) return 'its CoordIndex is not a list of triangles';
+      for (const t of triples) {
+        const index = indexList(t);
+        if (index?.length !== 3) return 'its CoordIndex holds a face that is not a triangle';
+        faces.push({ outer: index, inner: [] });
+      }
+    } else {
+      for (const f of this.polygonalFaces(slots[2])!) {
+        const fs = this.source!.slots(f);
+        const outer = indexList(fs?.[0]);
+        const voids = this.source!.type(f) === FACE_WITH_VOIDS ? listItems(fs?.[1])?.map(indexList) : [];
+        if (!outer || !voids || voids.includes(null)) return `face #${f} has an unreadable CoordIndex`;
+        faces.push({ outer, inner: voids as number[][] });
+      }
+    }
+    return planFaces(points, slots[triangles ? 4 : 3], faces);
+  }
+
+  private write(id: number, set: FaceSet): string {
+    const slots = this.source!.slots(id)!;
+    const list = slotRef(slots[0])!;
+    const points = this.points(list) as readonly string[];
+    const plan = this.plan(id, this.source!.type(id)!, slots);
+    if (typeof plan === 'string') throw new Error(`Cannot convert #${id} to IFC2X3: ${plan}.`);
     // The point a face's 1-based index names; the cache is per point list, so sets over one list share points.
     const used = this.pointIds.get(list) ?? new Map<number, number>();
     this.pointIds.set(list, used);
     const lines: string[] = [];
-    const point = (index: number): number => {
-      if (index < 1 || index > reach) refuse(`a face names index ${index} of ${reach}`);
-      const at = pnIndex ? pnIndex[index - 1] : index;
-      if (at < 1 || at > points.length) refuse(`PnIndex names point ${at} of ${points.length}`);
+    const point = (at: number): number => {
       let pid = used.get(at);
       if (pid === undefined) {
         pid = this.ids();
@@ -236,51 +235,26 @@ export class TessellationConversion {
       }
       return pid;
     };
-    type Face = { outer: number[]; inner: number[][] };
-    const faces: Face[] = [];
-    if (triangles) {
-      const triples = listItems(slots[3]);
-      if (!triples || triples.length === 0) refuse('its CoordIndex is not a list of triangles');
-      for (const t of triples!) {
-        const index = indexList(t);
-        if (index?.length !== 3) refuse('its CoordIndex holds a face that is not a triangle');
-        faces.push({ outer: index!, inner: [] });
-      }
-    } else {
-      for (const f of this.polygonalFaces(slots[2])!) {
-        const fs = source.slots(f);
-        const outer = indexList(fs?.[0]);
-        const voids = source.type(f) === FACE_WITH_VOIDS ? listItems(fs?.[1])?.map(indexList) : [];
-        if (!outer || !voids || voids.includes(null)) refuse(`face #${f} has an unreadable CoordIndex`);
-        faces.push({ outer: outer!, inner: voids as number[][] });
-      }
-    }
-    // A loop needs three points (IfcPolyLoop WR21); a face whose outer loop has fewer is left out.
-    const faceIds: number[] = [];
-    const loop = (indices: number[]): number => {
+    const bound = (indices: number[], outer: boolean): number => {
       const refs = indices.map((i) => `#${point(i)}`).join(',');
       const lid = this.ids();
       lines.push(`#${lid}=IFCPOLYLOOP((${refs}));`);
-      return lid;
+      const bid = this.ids();
+      lines.push(`#${bid}=${outer ? 'IFCFACEOUTERBOUND' : 'IFCFACEBOUND'}(#${lid},.T.);`);
+      return bid;
     };
-    for (const face of faces) {
-      if (face.outer.length < 3) { this.degenerate++; continue; }
-      const loops = [{ id: 0, outer: true, indices: face.outer }, ...face.inner.filter((i) => i.length >= 3).map((indices) => ({ id: 0, outer: false, indices }))];
-      const bounds = loops.map((l) => {
-        const lid = loop(l.indices);
-        const bid = this.ids();
-        lines.push(`#${bid}=${l.outer ? 'IFCFACEOUTERBOUND' : 'IFCFACEBOUND'}(#${lid},.T.);`);
-        return bid;
-      });
+    const faceIds = plan.faces.map(({ outer, inner }) => {
+      const bounds = [bound(outer, true), ...inner.map((i) => bound(i, false))];
       const fid = this.ids();
       lines.push(`#${fid}=IFCFACE((${bounds.map((b) => `#${b}`).join(',')}));`);
-      faceIds.push(fid);
-    }
-    if (faceIds.length === 0) refuse('it has no face with three or more points');
+      return fid;
+    });
+    this.degenerate += plan.left;
     const refs = faceIds.map((f) => `#${f}`).join(',');
     const shell = this.ids();
     lines.push(set.kind === 'brep' ? `#${shell}=IFCCLOSEDSHELL((${refs}));` : `#${shell}=IFCCONNECTEDFACESET((${refs}));`);
-    this.pending.push(...lines);
+    // One at a time: a spread of a large set's records is an argument list past the engine's limit.
+    for (const line of lines) this.pending.push(line);
     return set.kind === 'brep' ? `#${id}=IFCFACETEDBREP(#${shell});` : `#${id}=IFCFACEBASEDSURFACEMODEL((#${shell}));`;
   }
 
@@ -294,9 +268,9 @@ export class TessellationConversion {
     }
     if (this.unset > 0) out.push(`${this.unset} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
     if (this.demoted > 0) out.push(`${this.demoted} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).`);
-    const gone = [[this.normals, 'face set Normals'], [this.colourMaps, 'IfcIndexedColourMap'], [this.textureMaps, 'IfcIndexedTriangleTextureMap']].filter(([n]) => (n as number) > 0);
-    if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, colours or textures (#12565).`);
-    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) with fewer than three points were left out of their face set: IfcPolyLoop needs three (#12565).`);
+    const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
+    if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
+    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) without a loop of three distinct points were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
     return out;
   }
 }
@@ -310,13 +284,14 @@ export function tessellationRecord(tessellation: TessellationConversion, line: s
   return { line: out, done: out === null || !tessellation.isRetype(id) };
 }
 
-/** The loss-preview classification of a tessellation type going to IFC2X3 (#12565), or undefined for any other type. */
+/** The loss-preview classification of a tessellation type going to IFC2X3 when no source records say more (#12565), or undefined for any other type. */
 export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
   if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return undefined;
-  if (type === TRIANGULATED) return { targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] };
-  if (type === POLYGONAL) return { targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'renamed', droppedAttributes: [] };
+  // Closed, and so the target, is a value of the record: without the record both are possible.
+  if (type === TRIANGULATED) return { targetType: BOTH_TARGETS, kind: 'lossy', droppedAttributes: ['Normals'] };
+  if (type === POLYGONAL) return { targetType: BOTH_TARGETS, kind: 'renamed', droppedAttributes: [] };
   // Their values are written into the face records; a map has no IFC2X3 home.
   if ([POINTS, FACE, FACE_WITH_VOIDS].includes(type)) return { targetType: type, kind: 'renamed', droppedAttributes: [] };
-  if ([COLOUR_MAP, TEXTURE_MAP].includes(type)) return { targetType: type, kind: 'lossy', droppedAttributes: attributes ?? [] };
+  if (MAP_TYPES.includes(type as MapType)) return { targetType: type, kind: 'lossy', droppedAttributes: attributes ?? [] };
   return undefined;
 }

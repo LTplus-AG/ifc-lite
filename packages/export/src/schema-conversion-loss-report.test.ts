@@ -70,7 +70,7 @@ describe('classifyEntityTypeConversion', () => {
   });
 
   it('classifies a tessellated face set as written, not blocked (#12565)', () => {
-    expect(classifyEntityTypeConversion('IFCTRIANGULATEDFACESET', 'IFC4', 'IFC2X3')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
+    expect(classifyEntityTypeConversion('IFCTRIANGULATEDFACESET', 'IFC4', 'IFC2X3')).toMatchObject({ targetType: 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL', kind: 'lossy', droppedAttributes: ['Normals'] }); // Closed is a value of the record, so a type alone names both
     expect(classifyEntityTypeConversion('IFCCARTESIANPOINTLIST3D', 'IFC4X3', 'IFC2X3').kind).toBe('renamed');
   });
 

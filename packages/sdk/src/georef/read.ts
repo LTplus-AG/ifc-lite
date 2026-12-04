@@ -157,7 +157,9 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
     state.ProjectedCRS = compact({
       type,
       expressId: crs.id,
-      Name: crs.name,
+      // The reader gives a set's blank name as '': no name, as `ePSetDeclaration` says and the session's
+      // read-back already reports it (#12731). The state type still says Name is always there.
+      Name: (fromSet && !crs.name.trim() ? undefined : crs.name) as string,
       Description: crs.description,
       GeodeticDatum: crs.geodeticDatum,
       VerticalDatum: crs.verticalDatum,

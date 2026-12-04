@@ -124,6 +124,8 @@ export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './ge
 export {
   GEOREF_PSET_NAMES, ePSetDeclaration, georefPsetKey, georefPsetsInUse, isCountedValue, type GeorefPsetKey,
 } from './georef-epset.js';
+// The reader's refusal of a placement component, for bim.georef's read-back to apply the same (#12731).
+export { isUnrepresentableNumericValue } from './attribute-helpers.js';
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
 export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';

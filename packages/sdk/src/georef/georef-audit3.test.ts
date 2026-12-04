@@ -147,6 +147,13 @@ describe('get() after an ordinary property edit agrees with the reparse where th
     expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('');
     await trueOrUntrusted(m.bim, true);
   });
+  it('a placement component the reader refuses refuses the conversion in get() too', async () => {
+    const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000).replace("IFCLABEL('EPSG:2056')", "IFCLABEL('  ')")}\n${attach(100, 6)}`);
+    // Number() reads '0x10' as 16; the reader refuses it as a malformed numeric literal.
+    m.view().setProperty(6, 'ePSet_MapConversion', 'Eastings', '0x10', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect((await reparsed(m.bim)).hasGeoreference).toBe(false);
+    await trueOrUntrusted(m.bim, true);
+  });
 });
 
 describe('locator: a set renamed from one convention name to the other', () => {

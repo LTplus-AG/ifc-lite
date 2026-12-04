@@ -181,6 +181,43 @@ fn a_property_set_whose_members_are_the_same_still_unifies() {
 }
 
 #[test]
+fn a_property_set_whose_members_are_listed_in_another_order_unifies_has_properties_is_a_set() {
+    let two_members = |tag: &str, list: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.push("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);".into());
+        lines.push("#21=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('b'),$);".into());
+        lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_Own',$,{list});", guid("pset")));
+        lines.push(format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdp")));
+        lines
+    };
+    let (out, warnings) = merge(&pair(two_members("a", "(#20,#21)"), two_members("b", "(#21,#20)")), &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_copy_whose_text_is_escaped_another_way_unifies() {
+    let a = Building { wall_name: r"Wand S\X2\00FC\X0\d", ..Default::default() };
+    let b = Building { wall_name: r"Wand S\X\FCd", ..Default::default() }; // both `Wand Süd`
+    let (out, warnings) = merge(&pair(building("a", &a), building("b", &b)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_later_models_second_copy_of_a_globalid_counts_as_in_typescript() {
+    // B repeats A's wall unchanged (unified) and again, edited, under the same GlobalId.
+    let mut b = building("b", &Building::default());
+    b.push(format!("#9=IFCWALL('{}',$,'Wall (copy)',$,$,$,$,'W-2',.STANDARD.);", guid("wall")));
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), b), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 2, "{out}");
+    assert_eq!(warnings, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+}
+
+#[test]
 fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
     // B's own site holds only an edited copy of A's wall. The emit loop keeps
     // that wall apart and writes B's containment of it, so the planner must

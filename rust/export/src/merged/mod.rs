@@ -218,6 +218,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     for (i, model) in models.iter().enumerate() {
         let is_first = i == 0;
         let index = ModelIndex::build(model.content);
+        origins[i].share(&index); // content keys read members through it (#12648)
         let included = plan::resolve_included(&index, &model.included, Some(&mut refused_refs_total));
         // Placing this model would push the merged EXPRESS-id space past u32::MAX,
         // so stop here instead: the file emitted so far is valid, and the unmerged

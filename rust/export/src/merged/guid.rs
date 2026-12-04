@@ -5,8 +5,9 @@
 //! schema-derived rooted-entity check, and the read/replace helpers used to
 //! unify or re-stamp a duplicated GlobalId across federated models.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::{Rc, Weak};
 
 use crate::rooted_type::is_rooted_type;
 use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
@@ -14,6 +15,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 use crate::step_index::RecordIndex;
 
 use content_key::content_key;
+use super::plan::ModelIndex;
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
 
@@ -80,10 +82,15 @@ pub(super) struct Origin<'a> {
     schema: &'static str,
     scale: f64,
     content: &'a [u8],
-    /// id → record span, indexed the first time a property set's members are
-    /// keyed: the per-model index is gone by the time a later model repeats it.
-    spans: OnceCell<HashMap<u32, (usize, usize)>>,
+    /// The live [`ModelIndex`]'s spans, shared rather than indexed again.
+    live: RefCell<Weak<Spans>>,
+    /// Indexed once, only when a key needs a member after the model's index
+    /// is gone: an earlier model's index is dropped once it is written.
+    own: OnceCell<Rc<Spans>>,
 }
+
+/// id → `(start, end)` of the record's text in its model.
+pub(super) type Spans = HashMap<u32, (usize, usize)>;
 
 impl<'a> Origin<'a> {
     /// One per model, its scale the model's own (`ModelUnitMode::source_scale`).
@@ -92,8 +99,14 @@ impl<'a> Origin<'a> {
             schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
             scale: mode.source_scale,
             content: model.content,
-            spans: OnceCell::new(),
+            live: RefCell::new(Weak::new()),
+            own: OnceCell::new(),
         }).collect()
+    }
+
+    /// Read members through `index`, this model's, while it is alive.
+    pub(super) fn share(&self, index: &ModelIndex) {
+        *self.live.borrow_mut() = Rc::downgrade(index.spans());
     }
 
     /// The source record of `id` in this model, read lazily: nothing is keyed
@@ -103,7 +116,8 @@ impl<'a> Origin<'a> {
     }
 
     fn line(&self, id: u32) -> Option<&'a [u8]> {
-        let spans = self.spans.get_or_init(|| RecordIndex::build(self.content, |_, _, _| {}).spans);
+        let live = self.live.borrow().upgrade();
+        let spans = live.unwrap_or_else(|| Rc::clone(self.own.get_or_init(|| Rc::new(RecordIndex::build(self.content, |_, _, _| {}).spans))));
         spans.get(&id).map(|&(start, end)| &self.content[start..end])
     }
 }

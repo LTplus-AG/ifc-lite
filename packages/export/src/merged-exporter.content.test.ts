@@ -138,6 +138,37 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(warnings)).toEqual([]);
   });
 
+  it('unifies a property set whose members are listed in another order: HasProperties is a SET', async () => {
+    const twoMembers = (tag: string, list: string) => [
+      ...building(tag),
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+      "#21=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('b'),$);",
+      `#30=IFCPROPERTYSET('${guid('pset')}',$,'Pset_Own',$,${list});`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdp')}',$,$,$,(#6),#30);`,
+    ];
+    const { content, warnings } = await merge([await model('a', twoMembers('a', '(#20,#21)')), await model('b', twoMembers('b', '(#21,#20)'))]);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('unifies a copy whose text is escaped another way', async () => {
+    const a = building('a', '$', { wallName: 'Wand S\\X2\\00FC\\X0\\d' });
+    const b = building('b', '$', { wallName: 'Wand S\\X\\FCd' }); // both `Wand Süd`
+    const { content, warnings } = await merge([await model('a', a), await model('b', b)]);
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('counts a later model\'s second copy of a GlobalId as the Rust writer does', async () => {
+    // B repeats A's wall unchanged (unified) and again, edited, under the same GlobalId.
+    const b = [...building('b'), `#9=IFCWALL('${WALL}',$,'Wall (copy)',$,$,$,$,'W-2',.STANDARD.);`];
+    const { content, warnings } = await merge([await model('a', building('a')), await model('b', b)]);
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+    ]);
+  });
+
   it('the dropEmptyContainers planner reaches the same verdict as the emit pass', async () => {
     // B's own site holds only an edited copy of A's wall. The emit pass keeps
     // that wall apart and writes B's containment of it, so the planner must

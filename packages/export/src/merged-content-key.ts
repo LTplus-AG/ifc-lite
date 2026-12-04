@@ -9,7 +9,9 @@
  *
  * - outside string literals, comments and whitespace are dropped and ASCII
  *   letters upper-cased (the type name, enumerations, typed-value names);
- * - string literals are kept exactly;
+ * - string literals are compared by their decoded text (the shared
+ *   `decodeStepStringLiteral`), so `\X2\00FC\X0\`, `\X\FC` and a raw `ü`
+ *   match; the text itself is kept exactly, case included;
  * - every reference `#n` and every unset `$` become one placeholder, so
  *   references count as positions only. A `$` against a `#n` placement or
  *   representation still matches, which the shape adoption of #12265
@@ -20,7 +22,9 @@
  *   ({@link hasKeyedMembers}), a reference inside a list (`HasProperties`,
  *   `Quantities`) is replaced by its member's own key, one level deep, in
  *   list order. A set's own record does not change when a property value is
- *   edited; its members do.
+ *   edited; its members do. The member keys of each list are sorted, as
+ *   `HasProperties` and `Quantities` are SETs; a property set definition's
+ *   rare LIST attribute is therefore compared as a set too.
  *
  * Known limitation: beyond that one level, references are positions only, so
  * an edit inside any other referenced record (a placement's point, a
@@ -31,7 +35,7 @@
  */
 
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
-import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
 
 /** What a reference and an unset value both become. */
@@ -76,16 +80,17 @@ export function stepContentKey(typeUpper: string, record: string, member: (id: n
 function normalise(record: string, member: ((id: number) => string | undefined) | undefined): string {
   let out = '';
   let depth = 0;
+  let set: string[] | undefined; // a property set definition's member list, sorted when it closes
+  let setStart = 0;
   for (let i = 0; i < record.length;) {
     const code = record.charCodeAt(i);
     const past = skipStepTrivia(record, i);
     if (past !== i) { // whitespace and comments; an unclosed comment runs to the end
       i = past === -1 ? record.length : past;
-    } else if (code === 0x27) { // a string literal, kept exactly
+    } else if (code === 0x27) { // a string literal, by its decoded text
       const end = stepStringLiteralEnd(record, i);
-      const stop = end === -1 ? record.length : end;
-      out += record.slice(i, stop);
-      i = stop;
+      out += end === -1 ? record.slice(i) : `'${decodeStepStringLiteral(record.slice(i + 1, end - 1)).replaceAll("'", "''")}'`;
+      i = end === -1 ? record.length : end;
     } else if (code === 0x24) { // `$`
       out += PLACEHOLDER;
       i++;
@@ -104,9 +109,20 @@ function normalise(record: string, member: ((id: number) => string | undefined) 
         const value = Number(record.slice(i, end));
         out += String(value === 0 ? 0 : value); // `-0.` is `0.`
         i = end;
+      } else if (set !== undefined && depth === 2 && (code === 0x2c || code === 0x29)) { // a SET member ends
+        set.push(out.slice(setStart));
+        out = out.slice(0, setStart);
+        if (code === 0x29) {
+          out += `${set.sort().join(',')})`;
+          set = undefined;
+          depth--;
+        }
+        i++;
       } else {
-        if (code === 0x28) depth++;
-        else if (code === 0x29) depth--;
+        if (code === 0x28 && ++depth === 2 && member !== undefined) {
+          set = [];
+          setStart = out.length + 1;
+        } else if (code === 0x29) depth--;
         out += code >= 0x61 && code <= 0x7a ? String.fromCharCode(code - 0x20) : record[i];
         i++;
       }

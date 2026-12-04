@@ -12,6 +12,11 @@ fn spelling_is_not_content() {
     let plain = key("#6=IFCWALL('g',$,'Wall',$,$,#9,$,'W-1',.STANDARD.);");
     assert_eq!(key("#16 = ifcwall( 'g' , $ ,'Wall',/* same */$,$,$,$,'W-1',.standard.);"), plain);
     assert_ne!(key("#6=IFCWALL('g',$,'wall',$,$,#9,$,'W-1',.STANDARD.);"), plain, "a literal is kept exactly");
+    let named = |name: &str| key(&format!("#6=IFCWALL('g',$,'{name}',$,$,#9,$,'W-1',.STANDARD.);"));
+    assert_eq!(named(r"S\X2\00FC\X0\d"), named("Süd"), "a literal is compared decoded");
+    assert_eq!(named(r"S\X\FCd"), named("Süd"));
+    assert_eq!(named("it''s"), named(r"it\X\27s"));
+    assert_ne!(named("a''b"), named("a',$,'b"));
     assert_ne!(key("#6=IFCWALL('g',$,'Wall',$,$,#9,$,'W-1');"), plain, "a missing slot is content");
 }
 
@@ -44,6 +49,9 @@ fn a_property_set_keys_its_members_one_level_deep() {
     // Only list members are looked up: not the owner history, not a reference in a literal.
     let only_lists = |id: u32| if id == 20 { members(id) } else { panic!("looked up #{id}") };
     content_key(b"#30=IFCPROPERTYSET('g',#5,'(#7)',$,(#20));", &only_lists);
+    let pair = |list: &str| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,{list});").as_bytes(), &members);
+    assert_eq!(pair("(#20,#21)"), pair("(#21,#20)"), "HasProperties is a SET");
+    assert_ne!(pair("(#20,#21)"), pair("(#20,#20)"));
     // Not a property set definition: a list member is a position.
     assert_eq!(content_key(b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#20));", &members),
         content_key(b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#21));", &members));

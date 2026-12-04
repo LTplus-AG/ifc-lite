@@ -5,9 +5,10 @@
 //! and spatial unification.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use crate::schema_material_referent::MaterialReferents;
 
-use super::guid::{can_unify_converted_type, extract_global_id_fast, unifies_by_content, GuidRecord, Origin};
+use super::guid::{can_unify_converted_type, extract_global_id_fast, unifies_by_content, GuidRecord, Origin, Spans};
 use super::line_edit::rewrite_refs;
 use super::spatial::{
     ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy,
@@ -41,8 +42,9 @@ pub struct ModelIndex<'a> {
     content: &'a [u8],
     /// Express ids in source order, each once, at its kept (last) record.
     pub order: Vec<u32>,
-    /// id → byte span of the raw entity line.
-    line_of: HashMap<u32, (usize, usize)>,
+    /// id → byte span of the raw entity line, shared with the model's
+    /// [`Origin`] for the content keys (#12648).
+    line_of: Rc<Spans>,
     /// id → STEP type token, folded to uppercase.
     pub type_of: HashMap<u32, String>,
     /// All `IFCPROJECT` ids in the model.
@@ -88,7 +90,12 @@ impl<'a> ModelIndex<'a> {
             }
         }
         let RecordIndex { order, spans, duplicates, .. } = records;
-        ModelIndex { content, order, line_of: spans, type_of, projects, first_infra, site_count, building_count, duplicates }
+        ModelIndex { content, order, line_of: Rc::new(spans), type_of, projects, first_infra, site_count, building_count, duplicates }
+    }
+
+    /// The record spans, for [`Origin::share`].
+    pub(super) fn spans(&self) -> &Rc<Spans> {
+        &self.line_of
     }
 
     /// Raw bytes of the entity line for `id`.
@@ -358,15 +365,18 @@ fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut
     for &id in &index.order {
         if plan.skip.contains(&id) { continue; }
         let Some(guid) = plan.local_guids.get(&id) else { continue };
-        if !seen_local.insert(guid) { continue; }
+        let first_local = seen_local.insert(guid);
         let Some(prior) = ctx.guid_to_final.get(guid) else { continue };
         let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
         if !(compatible && prior.can_unify && units_compatible(prior.scale, ctx.primary_scale) && can_unify_converted_type(ty, ctx.schemas)) { continue; }
         // A repeat whose content differs is re-stamped by the emit loop, and reported (#12648).
+        // Every local copy is compared, so the count matches the TypeScript writer's.
         if !unifies_by_content(ty, &prior.source, &ctx.origin.record(index.line_bytes(id))) {
             plan.kept_apart.insert(id);
             continue;
         }
+        // Only the first local copy unifies; the emit loop re-stamps the others.
+        if !first_local { continue; }
         plan.shared_remap.insert(id, prior.final_id);
         plan.skip.insert(id);
     }

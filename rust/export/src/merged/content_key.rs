@@ -6,7 +6,9 @@
 //!
 //! - outside string literals, comments and whitespace are dropped and ASCII
 //!   letters upper-cased (the type name, enumerations, typed-value names);
-//! - string literals are kept exactly;
+//! - string literals are compared by their decoded text (core's
+//!   [`decode_step_literal`]), so `\X2\00FC\X0\`, `\X\FC` and a raw `ü`
+//!   match; the text itself is kept exactly, case included;
 //! - every reference `#n` and every unset `$` become one placeholder, so
 //!   references count as positions only. A `$` against a `#n` placement or
 //!   representation still matches, which the TypeScript shape adoption of
@@ -18,7 +20,9 @@
 //!   ([`has_keyed_members`]), a reference inside a list (`HasProperties`,
 //!   `Quantities`) is replaced by its member's own key, one level deep, in
 //!   list order. A set's own record does not change when a property value is
-//!   edited; its members do.
+//!   edited; its members do. The member keys of each list are sorted, as
+//!   `HasProperties` and `Quantities` are SETs; a property set definition's
+//!   rare LIST attribute is therefore compared as a set too.
 //!
 //! Known limitation: beyond that one level, references are positions only, so
 //! an edit inside any other referenced record (a placement's point, a
@@ -31,7 +35,7 @@
 use std::fmt::Write as _;
 
 use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber, StepRecord};
-use ifc_lite_core::step_encoding::step_string_literal_end;
+use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 use ifc_lite_core::IfcType;
 
 /// What a reference and an unset value both become.
@@ -67,6 +71,8 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
     let text = String::from_utf8_lossy(record);
     let bytes = text.as_bytes();
     let (mut out, mut depth, mut i) = (String::with_capacity(bytes.len()), 0i32, 0usize);
+    // A property set definition's member list, sorted when it closes.
+    let (mut set, mut set_start): (Option<Vec<String>>, usize) = (None, 0);
     while i < bytes.len() {
         let byte = bytes[i];
         let past = skip_step_trivia(bytes, i).unwrap_or(bytes.len()); // an unclosed comment runs to the end
@@ -74,7 +80,12 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
             i = past;
         } else if byte == b'\'' {
             let stop = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
-            out.push_str(&text[i..stop]);
+            match decode_step_literal(&bytes[i..stop]) {
+                Some(decoded) => {
+                    let _ = write!(out, "'{}'", decoded.replace('\'', "''"));
+                }
+                None => out.push_str(&text[i..stop]), // unclosed: runs to the end
+            }
             i = stop;
         } else if byte == b'$' {
             out.push_str(PLACEHOLDER);
@@ -101,9 +112,26 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
             let value = if value == 0.0 { 0.0 } else { value }; // `-0.` is `0.`
             let _ = write!(out, "{value}");
             i += len;
+        } else if let Some(items) = set.as_mut().filter(|_| depth == 2 && matches!(byte, b',' | b')')) {
+            // A SET member ends.
+            items.push(out.split_off(set_start));
+            if byte == b')' {
+                items.sort_unstable();
+                out.push_str(&items.join(","));
+                out.push(')');
+                set = None;
+                depth -= 1;
+            }
+            i += 1;
         } else {
             match byte {
-                b'(' => depth += 1,
+                b'(' => {
+                    depth += 1;
+                    if depth == 2 && members.is_some() {
+                        set = Some(Vec::new());
+                        set_start = out.len() + 1;
+                    }
+                }
                 b')' => depth -= 1,
                 _ => {}
             }

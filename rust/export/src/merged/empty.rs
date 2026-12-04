@@ -151,6 +151,7 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
 
     for (i, model) in models.iter().enumerate() {
         let index = ModelIndex::build(model.content);
+        ctx.origins[i].share(&index); // content keys read members through it (#12648)
         // `None`: this pre-pass recomputes the SAME reachable set the emit
         // loop in `mod.rs` computes for real (same rule, one home, per the
         // comment below) and that loop's own `resolve_included` call already

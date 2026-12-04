@@ -60,6 +60,8 @@ const nodeValues = (doc, A) => {
 };
 const INSTANCE_REQUIRED = ['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance'];
 const INSTANCE_OPTIONAL = ['context', 'outputs', 'ports'];
+// Record members of a release after 1.0 (the role table of the sketch's IFCX carrier).
+const RECORD_SINCE = { outputs: '1.1', cuts: '1.1', baseKnown: '1.1' };
 
 export function verify(file) {
   const lines = []; let checks = 0; let fails = 0;
@@ -220,10 +222,12 @@ export function verify(file) {
     const A = composed(n);
     const role = ROLES[!A['ifclite::param::ref'] ? 'plainHost'
       : Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown') ? 'parametricHost' : 'instance'];
-    // An optional member of a later release than the pinned definition's (`outputs` is v1.1) is absent.
-    const required = role.members[0];
-    const optional = role.members[1].filter((k) => releaseAllows(pinned(A)?.language, 'record', k));
-    ok(required.every((k) => Object.hasOwn(rec, k)) && Object.keys(rec).every((k) => required.includes(k) || optional.includes(k)), `${role.label} record members ${n.path}`);
+    // A member of a later release than the pinned definition's (`outputs`, `cuts`) is not allowed.
+    const [required, optional] = role.members;
+    const language = pinned(A)?.language;
+    ok(required.every((k) => Object.hasOwn(rec, k))
+      && Object.keys(rec).every((k) => (required.includes(k) || optional.includes(k)) && releaseAllows(language, RECORD_SINCE[k] ?? '1.0')),
+    `${role.label} record members ${n.path}`);
     // Every baked child edge has an outputDigest entry and every entry names a baked child edge.
     const bakedEdges = Object.entries(n.children || {}).filter(([, p]) => baked.has(p)).map(([k]) => k).sort();
     ok(same(bakedEdges, Object.keys(rec.outputDigest || {}).sort()), `${n.path} outputDigest lists exactly its baked children`);

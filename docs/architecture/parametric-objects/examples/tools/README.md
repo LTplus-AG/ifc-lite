@@ -77,8 +77,9 @@ tables ([Release](../../spec-sketch.md#definition-documents)): for each construc
 first allows it. Its kinds are document and package members, `interface` and representation entry
 members, input types, ops and their members, builtins, frame, datum and context declaration
 members, context sources, the names a flex case's `context` binds, and derived record members, plus
-three forms: a field path (v1.1), a shared `use` in a repeat body (v1.1) and an `element` in a
-repeat body at any depth (v1.3). In a document that declares a `language`, a `language` other than
+three forms: a field path, a shared `use` in a repeat body and an `element` in a repeat body at any
+depth, whose releases are in the field-path row of [Builtins](../../spec-sketch.md#builtins) and
+the `repeat` row of [Ops](../../spec-sketch.md#ops). In a document that declares a `language`, a `language` other than
 `ifcx-param/1.0` to `ifcx-param/1.3` is a load error, and so is a construct with no row or one of a
 later release than the declared one, so every member list is closed in every release. A document
 that declares a later release than its constructs need gets a lint warning, which `lower()`

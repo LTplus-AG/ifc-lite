@@ -10,10 +10,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues } from './lib.mjs';
+import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues, RELEASES } from './lib.mjs';
 import { verify, duplicateKey } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
+// The source examples by declared release: v1.0, and later.
+const V10_SOURCES = ['wall-basin.json', 'pipe-elbow.json', 'lever-handle.json'];
+const LATER_SOURCES = ['casement-window.json', 'interior-door.json', 'wall.json', 'railing.json', 'stair.json'];
 const original = JSON.parse(readFileSync(`${EX}/catalog-products.ifcx`, 'utf8'));
 const P = 'ifclite::param::';
 const docNode = (f, id) => f.data.find((n) => n.attributes?.[P + 'definition'] && JSON.parse(n.attributes[P + 'definition']).id === id);
@@ -219,6 +222,8 @@ const cases = [
     node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'].ports = {}; }],
   ['casement: outputs in the record of the v1.0 handle', 'caught', (f) => {
     node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'].outputs = {}; }],
+  ['casement: cuts and baseKnown in the record of the v1.0 handle', 'caught', (f) => {
+    Object.assign(node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'], { cuts: [], baseKnown: false }); }],
   ['casement: unchanged', 'ignored', () => {}],
 ].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
@@ -582,7 +587,7 @@ const direct = [
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
   ['a language other than the four release strings is a load error; each release string loads', () =>
     ['ifcx-param/1.4', 'ifcx-param/2.0', 'ifcx-param/1', 1].every((language) => throws(() => lowered({ language })))
-    && ['1.0', '1.1', '1.2', '1.3'].every((r) => lowered({ language: `ifcx-param/${r}` }).language === `ifcx-param/${r}`)],
+    && RELEASES.every((r) => lowered({ language: `ifcx-param/${r}` }).language === `ifcx-param/${r}`)],
   ['in a v1.0 document a context member, on the definition or on a use op, and a field path are load errors; in v1.1 they load', () => {
     const v10 = { language: 'ifcx-param/1.0' }; const v11 = { language: 'ifcx-param/1.1' };
     const ctx = { context: { host: { from: 'parent' } } };
@@ -620,22 +625,22 @@ const direct = [
       ['1.3', body({ ...b, at: { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } } })],
       ['1.3', { datums: { f: { frame: { origin: o, axis: '= [0, 0, 1]', refDirection: '= [1, 0, 0]' } }, a: { plane: 'x', at: '= 0 m', in: 'f' } } }],
     ];
-    const before = { '1.1': '1.0', '1.2': '1.1', '1.3': '1.2' };
-    return cases.every(([r, d]) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d })) && throws(() => lowered({ language: `ifcx-param/${before[r]}`, ...d })));
+    return cases.every(([r, d]) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))
+      && throws(() => lowered({ language: `ifcx-param/${RELEASES[RELEASES.indexOf(r) - 1]}`, ...d })));
   }],
   ['member lists are closed in every release; a document with no language gets no release check', () => {
     const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
     const docs = [{ bogus: 1 }, body({ op: 'block', id: 'b', bogus: '= 1' }), body({ op: 'fill', id: 'f' }), { interface: { bogus: {} } },
       { datums: { a: { plane: 'x', at: '= 0 m', bogus: 'x' } } }, { context: { c: { kind: 'viewCut', bogus: true } } },
       { context: { c: { kind: 'storey' } } }, { flex: [{ values: {}, context: { host: {} }, expect: {} }] }];
-    return docs.every((d) => ['1.0', '1.1', '1.2', '1.3'].every((r) => throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))))
+    return docs.every((d) => RELEASES.every((r) => throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))))
       && docs.slice(1, 3).every((d) => !throws(() => lowered(d)))
       && !throws(() => lowered({ language: 'ifcx-param/1.0', flex: [{ values: {}, context: { handedness: 'mirrored' }, expect: {} }] })); }],
   ['a document that declares a later release than its constructs need gets a lint warning and loads', () => {
     const w = (d) => lower({ inputs: {}, ...d }).warnings;
     return w({ language: 'ifcx-param/1.2', datums: { a: { plane: 'x', at: '= 0 m' } } }).length === 1
       && w({ language: 'ifcx-param/1.1', datums: { a: { plane: 'x', at: '= 0 m' } } }).length === 0 && w({}).length === 0
-      && ['wall-basin.json', 'pipe-elbow.json', 'casement-window.json', 'interior-door.json', 'wall.json', 'railing.json', 'stair.json']
+      && [...V10_SOURCES, ...LATER_SOURCES]
         .every((f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).warnings.length === 0); }],
   ['a frame or mirror plane of the wrong shape is a load error in every release, `rotate` before v1.3, and an enum member needs an id', () => {
     const b = { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' };
@@ -661,8 +666,8 @@ const direct = [
     { inputs: { p: { type: 'path', optional: true } } }, { derived: { n: { type: 'length', expr: '= length(1)' } } },
   ].every((d) => throws(() => lowered({ language: 'ifcx-param/1.0', ...d })))],
   ['the v1.0 examples load as v1.0; each later-release example fails to load when it declares ifcx-param/1.0', () =>
-    ['wall-basin.json', 'pipe-elbow.json', 'lever-handle.json'].every((f) => source(f).language === 'ifcx-param/1.0')
-    && ['casement-window.json', 'interior-door.json', 'wall.json', 'railing.json', 'stair.json'].every((f) => {
+    V10_SOURCES.every((f) => source(f).language === 'ifcx-param/1.0')
+    && LATER_SOURCES.every((f) => {
       const d = JSON.parse(readFileSync(`${EX}/${f}`, 'utf8')); return d.language !== 'ifcx-param/1.0' && throws(() => lower({ ...d, language: 'ifcx-param/1.0' })); })],
   ['a reversed range, or a default outside its range or off its step, is a load error; bounds are inclusive', () => {
     const w = (extra) => ({ inputs: { w: { type: 'length', ...extra } } });

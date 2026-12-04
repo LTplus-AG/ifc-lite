@@ -154,9 +154,9 @@ class Parser {
 // depth is an error) or literal only (L: kept as written, an AST node is an error). In every
 // shape `label` and `description` are literal only and other unlisted members are expressions;
 // the release check below closes the member lists of a document that declares a release. A plain
-// object is accepted only where
-// a shape says so: a frame, a mirror plane, an id map, or an op. Anywhere else in an expression
-// position it is an error. User-chosen ids (derived values, checks, datums, ports, switch cases,
+// object is accepted only where a shape says so: a frame, a mirror plane, an id map, or an op.
+// Anywhere else in an expression position it is an error. User-chosen ids (derived values, checks,
+// datums, ports, switch cases,
 // `use` value bindings) are map keys, so they never decide how their value lowers: in an id map
 // (`values`, `properties`) a key named `op` does not make the map an op. `ifc.type`,
 // `ifc.occurrence` and an op's `ifc` are shapes with no listed members. A JSON array in
@@ -279,28 +279,35 @@ function checkIfc(map, kind, cls, where) {
 // first allows the construct. A construct with no row is in no release, so every member list is
 // closed in every release. A document that declares a release has every construct it uses checked
 // against it; a document with no `language` gets no release check.
-const RELEASES = ['1.0', '1.1', '1.2', '1.3'];
-const releaseIndex = (language) => (typeof language === 'string' && language.startsWith('ifcx-param/') ? RELEASES.indexOf(language.slice(11)) : -1);
+export const RELEASES = ['1.0', '1.1', '1.2', '1.3'];
+const LANGUAGES = RELEASES.map((r) => `ifcx-param/${r}`);
+// A table's release as its position in RELEASES; a release the list lacks is a mistake in a table.
+function releaseIndex(release) {
+  const i = RELEASES.indexOf(release);
+  if (i < 0) throw new Error(`release ${release} in a release table is not a release`);
+  return i;
+}
 const COMMON = rows('1.0', ['id', 'op', 'when', 'emit', 'at', 'label', 'description']);
 const SOLID = { ...rows('1.0', ['material', 'part']), clips: '1.2' };
 const PLANAR = rows('1.1', ['class', 'style']);
-// An Ops row: the op's release and its members, the common ones included.
-const opRow = (release, members) => ({ release, members: { ...COMMON, ...members } });
+// An Ops row: the op's release and its members: the common ones, those named (of the op's
+// release) and any others.
+const opRow = (release, names, extra = {}) => ({ release, members: { ...COMMON, ...rows(release, names), ...extra } });
 const OPS = {
-  rectangle: opRow('1.0', rows('1.0', ['x', 'y', 'origin'])), rectangleHollow: opRow('1.0', rows('1.0', ['x', 'y', 'wall', 'origin'])),
-  circle: opRow('1.0', rows('1.0', ['radius', 'origin'])), circleHollow: opRow('1.0', rows('1.0', ['radius', 'wall', 'origin'])),
-  polygon: opRow('1.0', rows('1.0', ['points'])), block: opRow('1.0', { ...rows('1.0', ['x', 'y', 'z']), ...SOLID }),
-  extrude: opRow('1.0', { ...rows('1.0', ['profile', 'depth']), ...SOLID }), revolve: opRow('1.0', { ...rows('1.0', ['profile', 'angle']), ...SOLID }),
-  difference: opRow('1.0', { of: '1.0', ...SOLID }), union: opRow('1.0', { of: '1.0', ...SOLID }),
-  group: opRow('1.0', rows('1.0', ['ops'])), place: opRow('1.0', rows('1.0', ['of'])), mirror: opRow('1.0', rows('1.0', ['of', 'plane'])),
-  switch: opRow('1.0', rows('1.0', ['on', 'cases'])), repeat: opRow('1.0', rows('1.0', ['count', 'max', 'index', 'key', 'keyKind', 'body'])),
-  use: opRow('1.0', { ...rows('1.0', ['ref', 'slot', 'values', 'shared']), context: '1.1' }),
-  element: opRow('1.0', rows('1.0', ['class', 'material', 'ifc', 'representations', 'properties'])),
-  line: opRow('1.1', { ...PLANAR, ...rows('1.1', ['from', 'to']) }), arc: opRow('1.1', { ...PLANAR, ...rows('1.1', ['center', 'radius', 'start', 'end']) }),
-  polyline: opRow('1.1', { ...PLANAR, ...rows('1.1', ['points', 'closed']) }),
-  sweep: opRow('1.2', { ...rows('1.2', ['profile', 'path']), ...SOLID }),
-  sweepLayers: opRow('1.2', { ...rows('1.2', ['layers', 'path', 'height', 'offset']), ...SOLID }),
-  polyline3: opRow('1.2', rows('1.2', ['path', 'style'])),
+  rectangle: opRow('1.0', ['x', 'y', 'origin']), rectangleHollow: opRow('1.0', ['x', 'y', 'wall', 'origin']),
+  circle: opRow('1.0', ['radius', 'origin']), circleHollow: opRow('1.0', ['radius', 'wall', 'origin']),
+  polygon: opRow('1.0', ['points']), block: opRow('1.0', ['x', 'y', 'z'], SOLID),
+  extrude: opRow('1.0', ['profile', 'depth'], SOLID), revolve: opRow('1.0', ['profile', 'angle'], SOLID),
+  difference: opRow('1.0', ['of'], SOLID), union: opRow('1.0', ['of'], SOLID),
+  group: opRow('1.0', ['ops']), place: opRow('1.0', ['of']), mirror: opRow('1.0', ['of', 'plane']),
+  switch: opRow('1.0', ['on', 'cases']), repeat: opRow('1.0', ['count', 'max', 'index', 'key', 'keyKind', 'body']),
+  use: opRow('1.0', ['ref', 'slot', 'values', 'shared'], { context: '1.1' }),
+  element: opRow('1.0', ['class', 'material', 'ifc', 'representations', 'properties']),
+  line: opRow('1.1', ['from', 'to'], PLANAR), arc: opRow('1.1', ['center', 'radius', 'start', 'end'], PLANAR),
+  polyline: opRow('1.1', ['points', 'closed'], PLANAR),
+  sweep: opRow('1.2', ['profile', 'path'], SOLID),
+  sweepLayers: opRow('1.2', ['layers', 'path', 'height', 'offset'], SOLID),
+  polyline3: opRow('1.2', ['path', 'style']),
 };
 const SINCE = {
   member: { ...rows('1.0', ['form', 'kind', 'id', 'version', 'language', 'class', 'manufacturer', 'uri', 'classification', 'frameConvention',
@@ -321,18 +328,16 @@ const SINCE = {
   contextSource: { ...rows('1.1', ['parent', 'viewCut']), ...rows('1.2', ['level', 'joins']) },
   // A flex case's context binds `handedness` or a declared context.
   flexContext: { handedness: '1.0', 'a declared context': '1.1' },
-  // Derived record members (the role table of the sketch's IFCX carrier).
-  record: { ...rows('1.0', ['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance', 'ports', 'context']),
-    ...rows('1.1', ['outputs', 'cuts', 'baseKnown']) },
 };
-const inputTypeName = (t) => (typeof t === 'string' ? t : isPlainObject(t) && ['enum', 'slot'].includes(Object.keys(t).join()) ? `{${Object.keys(t).join()}}` : JSON.stringify(t));
-// Every construct a lowered document uses, as [its release, or undefined when no table lists it, where].
-function uses(d) {
-  const out = [];
-  const use = (kind, name, where) => out.push([own(SINCE[kind], name), `${where}: ${kind} ${name}`]);
+// An input type's row name. The load checks have already rejected any other type.
+const inputTypeName = (t) => (typeof t === 'string' ? t : `{${Object.keys(t)[0]}}`);
+// Calls see(release, kind, name, where) for every construct a lowered document uses; the release
+// is undefined when no table lists the construct.
+function uses(d, see) {
+  const use = (kind, name, where) => see(own(SINCE[kind], name), kind, name, where);
   for (const k of Object.keys(d)) use(d.kind === 'package' ? 'package' : 'member', k, 'document');
   if (isPlainObject(d.interface)) for (const k of Object.keys(d.interface)) use('interface', k, 'interface');
-  for (const [id, inp] of Object.entries(d.inputs || {})) use('inputType', inputTypeName(inp?.type), `inputs.${id}`);
+  for (const [id, inp] of Object.entries(d.inputs || {})) use('inputType', inputTypeName(inp.type), `inputs.${id}`);
   for (const [n, c] of Object.entries(d.context || {})) {
     if (!isPlainObject(c)) { use('context', JSON.stringify(c), `context.${n}`); continue; }
     for (const k of Object.keys(c)) use('context', k, `context.${n}`);
@@ -342,14 +347,14 @@ function uses(d) {
   for (const [n, x] of Object.entries(d.datums || {})) { for (const k of Object.keys(x)) use('datum', k, `datums.${n}`); frame(x.frame, `datums.${n}.frame`); }
   for (const [n, p] of Object.entries(d.interface?.ports || {})) frame(p.frame, `interface.ports.${n}.frame`);
   for (const [n, e] of Object.entries(d.interface?.envelopes || {})) frame(e.at, `interface.envelopes.${n}.at`);
-  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) for (const n of Object.keys(c?.context || {})) {
+  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) for (const n of Object.keys(c.context || {})) {
     use('flexContext', n !== 'handedness' && Object.hasOwn(d.context || {}, n) ? 'a declared context' : n, `flex[${i}].context`);
   }
   const ops = (x, inRepeat, where) => {
     if (Array.isArray(x)) return x.forEach((o, i) => ops(o, inRepeat, `${where}[${i}]`));
     if (!isPlainObject(x)) return;
     use('op', x.op, where);
-    for (const k of Object.keys(x)) out.push([own(own(OPS, x.op)?.members, k), `${where}: ${x.op} member ${k}`]);
+    for (const k of Object.keys(x)) see(own(own(OPS, x.op)?.members, k), `${x.op} member`, k, where);
     frame(x.at, `${where}.at`);
     if (inRepeat && x.op === 'use' && x.shared) use('form', 'sharedUseInRepeat', where);
     if (inRepeat && x.op === 'element') use('form', 'elementInRepeat', where);
@@ -374,28 +379,28 @@ function uses(d) {
     if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, `${where}.${k}`);
   };
   walk(d, 'document');
-  return out;
 }
 // The release check: a construct no table lists, or one of a later release than the document
 // declares, is a load error. Returns the lint warning for a document that declares a later release
 // than its constructs need.
 function releaseCheck(d) {
   if (!Object.hasOwn(d, 'language')) return [];
-  const declared = releaseIndex(d.language);
+  const declared = LANGUAGES.indexOf(d.language);
   if (declared < 0) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
   let needed = 0;
-  for (const [since, what] of uses(d)) {
-    if (since === undefined) throw new Error(`${what} is in no release`);
-    if (RELEASES.indexOf(since) > declared) throw new Error(`${what} needs ifcx-param/${since}`);
-    needed = Math.max(needed, RELEASES.indexOf(since));
-  }
+  uses(d, (since, kind, name, where) => {
+    if (since === undefined) throw new Error(`${where}: ${kind} ${name} is in no release`);
+    const i = releaseIndex(since);
+    if (i > declared) throw new Error(`${where}: ${kind} ${name} needs ifcx-param/${since}`);
+    if (i > needed) needed = i;
+  });
   return needed < declared ? [`declares ${d.language}; its constructs need only ifcx-param/${RELEASES[needed]}`] : [];
 }
-// Whether a document that declares this language may use the construct. A language this loader
-// does not implement allows everything: that error belongs to the document's own load.
-export function releaseAllows(language, kind, name) {
-  const declared = releaseIndex(language); const since = own(SINCE[kind], name);
-  return declared < 0 || (since !== undefined && RELEASES.indexOf(since) <= declared);
+// Whether a document that declares this language may use a construct of this release. A language
+// this loader does not implement allows everything: that error belongs to the document's own load.
+export function releaseAllows(language, release) {
+  const declared = LANGUAGES.indexOf(language);
+  return declared < 0 || releaseIndex(release) <= declared;
 }
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {

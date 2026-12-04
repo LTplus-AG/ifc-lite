@@ -23,10 +23,9 @@ consequence describes; it adds no requirement. Placeholders and undecided rules 
 
 The Release columns of this sketch's tables give the release of each construct
 ([Release](#definition-documents)); the [README](README.md#releases) summarises the releases in
-plain words. Part 1 covers v1.0; Part 2 covers v1.1; Part 3 gives direction for v1.2 and v1.3. A
-document declares its release in `language` ([Definition documents](#definition-documents)). Annex
-A holds worked examples, Annex B observations about other implementations and Annex C the open
-items.
+plain words. Part 2 covers v1.1; Part 3 gives direction for v1.2 and v1.3. A document declares its
+release in `language` ([Definition documents](#definition-documents)). Annex A holds worked
+examples, Annex B observations about other implementations and Annex C the open items.
 
 ## Glossary
 
@@ -70,7 +69,7 @@ Every document declares `form` (`"source"` or `"canonical"`), `kind` (`"definiti
 | Parameters | `enums`, `inputs`, `tables` | yes, without the metadata listed under [Hashes](#hashes) | 1.0 |
 | Context | `context` ([Context](#context)) | yes | 1.1 |
 | Logic | `derived`, `checks`, `datums` (1.1) | yes, without check `message` | 1.0 |
-| Output | `representations`, `interface`, `properties`, `ifc` | yes | 1.0 |
+| Output | `representations`, `interface` (`anchors`, `ports`, `envelopes`, `outputs` (1.1), `voids` (1.1), `label`, `description`), `properties`, `ifc` | yes | 1.0 |
 | Metadata | `migrations`, `flex`, `label`, `description` | no | 1.0 |
 
 The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
@@ -95,19 +94,17 @@ for members, [Member kinds](#member-kinds) for the parts of a document,
 functions and expression forms, [Ops](#ops) for ops and op members, and
 [IFCX carrier](#ifcx-carrier) for keys and record roles. A member written with a release in
 parentheses, such as `datums` (1.1), has that release; any other member has its row's. Members
-Part 1 lists outside these tables (of inputs, ports, checks, flex cases, data packages and
-table columns) are 1.0. A document that uses a construct of a later release than it declares, or
+Part 1 lists outside these tables (of inputs, ports, checks, data packages and table
+columns) are 1.0. A document that uses a construct of a later release than it declares, or
 one that no list in this sketch allows, is a load error, whichever loader reads it: every member
 list is closed in every release. A document that declares a later release than its constructs
 need gets a lint warning. A loader that implements release N MUST reject a document that declares a
-later release (a load error) and loads one that declares N or an earlier one under N's rules. Rows
-and members of releases after 1.0 are design direction
-([Part 2](#part-2-v11-hosted-openings-design-direction),
-[Part 3](#part-3-v12-and-v13-design-direction)); for a v1.0 document they say only that the
-construct is not in v1.0.
+later release (a load error) and loads one that declares N or an earlier one under N's rules. In
+the [IFCX carrier](#ifcx-carrier) the same rule reads the record's `language`: a record member, or
+a key on an instance, whose release is later than that `language` is a validation error, and the
+rule reads values on nodes, never the schema descriptors every file carries.
 
-Before 1.1 the only context is the reserved `handedness`, a string `normal` or `mirrored`
-([Mirroring](#use-and-slots)).
+`handedness` is a reserved context, a string `normal` or `mirrored` ([Mirroring](#use-and-slots)).
 
 ## Member kinds
 
@@ -118,9 +115,8 @@ check, port, case and property ids) are names, never expressions. An object is a
 expression position only where a row below gives its members (a frame, a mirror plane); any other
 object there is a load error. Where this sketch lists a part's members (inputs, ports, envelopes,
 checks, flex cases, the rows of the table below, the [Ops](#ops) table), any other member is a load
-error. A definition's members are those of the layer table in [Definition
-documents](#definition-documents); `interface` holds `anchors`, `ports`, `envelopes`, `outputs`
-(1.1), `voids` (1.1), `label` and `description`.
+error. A definition's members, `interface`'s included, are those of the layer table in
+[Definition documents](#definition-documents).
 
 | Part | Release | Expressions | Structural | Literal-only |
 |---|---|---|---|---|
@@ -139,6 +135,7 @@ documents](#definition-documents); `interface` holds `anchors`, `ports`, `envelo
 | Anchor | 1.0 | `point` | | `label` |
 | `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | 1.0 | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` |
 | Document | 1.0 | | identity members | `flex`, `migrations` |
+| Flex case ([Flex cases](#flex-cases)) | 1.0 | | | `values`, `expect`, `context`, which binds `handedness`, or a declared context (1.1) |
 | Context declaration ([Context](#context)) | 1.1 | | every member: `from` (`parent`), `kind` (`viewCut`; `level` (1.2), `joins` (1.2)), `class`, `required`, `provides`, `max` (1.2) | |
 | Datum ([Datums](#datums)) | 1.1 | `at`, `by`; `frame` (1.3) | `plane`, `offset`, `midpoint`, `mirror`, `about`; `in` (1.3) | |
 | Interface output | 1.1 | `expr` | `type` | |
@@ -311,10 +308,9 @@ and so is an id or key that is not NFC.
 
 ### Builtins
 
-Operators, `lit`, `ref`, `list` and `neg` are 1.0.
-
 | Function | Release | Arguments | Result |
 |---|---|---|---|
+| operators, `lit`, `ref`, `list`, `neg` | 1.0 | as in [Lowering](#lowering) | |
 | `if(c, a, b)` | 1.0 | `c` boolean; `a`, `b` unify | the unified type; only the taken branch is evaluated |
 | `min`, `max` | 1.0 | two or more of equal dimension | that dimension |
 | `abs(x)` | 1.0 | quantity or integer | same |
@@ -673,9 +669,8 @@ error:
 | Cut host ([Hosts and cutting](#hosts-and-cutting)) | 1.1 | as an occurrence, plus `cuts`, `baseKnown` | as an occurrence |
 | Plain host | 1.1 | `sourceHash`, `outputDigest`, `cuts`, `baseKnown`, `evaluator` | none |
 
-The record's `language` is the pinned definition's. A record member, or a key on an instance, whose
-release is later than that `language` is a validation error; the rule reads values on nodes, never
-the schema descriptors every file carries. An `ifclite::param::` key the key table above does not
+The record's `language` is the pinned definition's; [Release](#definition-documents) gives the rule
+for later members and keys. An `ifclite::param::` key the key table above does not
 list is a validation error.
 
 **Generated schema.** Produced from the pinned definition: one entry per input, typed after the
@@ -799,9 +794,9 @@ defaults (quantities as SI doubles, enums as member ids, unset inputs without a 
 materials as bare node path strings, never a URI, slots as `{definition: "<id>", values}` with the
 slot value's own `values` as stored, neither the `use` op's bindings nor the child's defaults, which
 enter the child's own `values`); `context` holds `handedness`, a string, `normal` by default,
-present when an expression names it and always for an element produced by a `use`, and in v1.0
-nothing else (Part 2 adds [declared contexts](#context)); `cuts` is `[]` in v1.0 (Part 2 fills it on
-a [cut host](#hosts-and-cutting)).
+present when an expression names it and always for an element produced by a `use`, and the
+[declared contexts](#context) evaluation reads; `cuts` is `[]` except on a
+[cut host](#hosts-and-cutting).
 
 **`outputDigest` and baked node paths.** The preimage is the baked node's own attributes in
 layer-composed form, without its `ifclite::param::baked` marker, and its own `inherits`, `{}` when
@@ -875,8 +870,8 @@ name in a definition, a package or an extension attribute is a load error.
 
 Flex cases are
 `{values, context?, expect: {derived?, checks?, ports?, properties?, error?, geometry?: "none"}}`.
-A case's `context` binds `handedness`, or a context the definition declares (1.1); any other name
-is a load error. Cases compare bit-exact: an expected quantity is a decimal that converts to
+A case's `context` binds a context its [Member kinds](#member-kinds) row allows; any other name is
+a load error. Cases compare bit-exact: an expected quantity is a decimal that converts to
 exactly the evaluated double, and `ports` are compared as the derived record stores them. `"none"`
 holds exactly when an `error` check fails. `error` names the error the case must raise: `range` or
 `step` for a rejected value, or an error code ([Annex C](#annex-c-open-items)). A flex case whose
@@ -988,8 +983,7 @@ file may hold baked nodes that no record lists; ifcx-param readers MUST ignore t
 
 # Part 2. v1.1 hosted openings (design direction)
 
-Part 2 is not normative. Each item names the Part 1 section it extends; the Release column of each
-Part 1 table gives the release of each construct this Part describes.
+Part 2 is not normative. Each item names the Part 1 section it extends.
 
 ## Context
 
@@ -1014,7 +1008,7 @@ nodes is a validation error.
 ## Datums
 
 A datum is a plane normal to x, y or z, or an axis where two such planes meet, in a named frame:
-the object frame by default, or (v1.3) a frame datum given by `in`. Planes are defined by `plane` +
+the object frame by default, or a frame datum given by `in`. Planes are defined by `plane` +
 `at`, `offset` + `by`, `midpoint` of two parallel planes, or `mirror` + `about` (the plane `mirror`
 reflected about the plane `about`). An `offset` whose `by` is a single input reference is a
 labelled dimension the viewer draws with a grip. In an expression a datum is its signed offset, a
@@ -1089,27 +1083,19 @@ cut. The `at` of a 2D op, or of a group of them, has an `origin` of two lengths.
 
 # Part 3. v1.2 and v1.3 (design direction)
 
-These sections record direction only; the Release column of each Part 1 table gives the release of
-each construct they describe. Findings against their draft examples are open points in
+These sections record direction only. Findings against their draft examples are open points in
 [examples/README.md](examples/README.md).
 
-v1.2 adds path inputs (a start point and line or arc segments, `pointAt`, `tangentAt`,
-`frameAt`, `offsetPath`), `layerSet` and `profileSet` inputs, `sweepLayers`, and join records
-`{end, plane: {point, normal}, mode: butt | miter}` applied as `clips` on solids
-([ADR 0015](adr/0015-materials-and-layer-sets.md)). v1.3 adds `repeat` over `element`, nested or
-not, and frame datums derived from expressions (a stair's pitch frame). Drafts:
-[wall.json](examples/wall.json), [railing.json](examples/railing.json),
-[stair.json](examples/stair.json).
+A path input is a start point and line or arc segments. A join record is
+`{end, plane: {point, normal}, mode: butt | miter}`, applied as `clips` on solids
+([ADR 0015](adr/0015-materials-and-layer-sets.md)). A frame datum can be derived from expressions,
+such as a stair's pitch frame. Drafts: [wall.json](examples/wall.json),
+[railing.json](examples/railing.json), [stair.json](examples/stair.json).
 
-Additions to Part 1 in v1.2: `get` reads a field of a value that is not a name, with args
-`[value, "<field>"]`; a field after any other expression, a parenthesised name included, is
-`get`. `lambda` is `[variable, body]`, right-associative (`x => y => x` is `x => (y => x)`), its
-left side one name. `range` and `map` (`map` takes a lambda) give a list, and count against the
-list length limit; the path functions take a path
-([ADR 0015](adr/0015-materials-and-layer-sets.md)).
-
-Additions in v1.3: a frame may be `{origin, rotate: {axis, angle}}`, and a datum may carry `frame`
-and `in`.
+`get` has args `[value, "<field>"]`; a field after any expression that is not a name, a
+parenthesised name included, is `get`. `lambda` is `[variable, body]` and right-associative
+(`x => y => x` is `x => (y => x)`); its left side is one name. `range` and `map` count against the
+list length limit. A frame with `rotate` is `{origin, rotate: {axis, angle}}`.
 
 # Annex A. Worked examples (informative)
 

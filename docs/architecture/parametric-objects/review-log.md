@@ -4,35 +4,16 @@ No person or organisation outside the project has reviewed this work.
 
 ## Checks anyone can rerun from this folder
 
-The scripts are in [examples/tools/](examples/tools/README.md), with the setup and every command.
-Run from `examples/` with Node 22 or later. The current counts and outputs are in
+The scripts, their setup and every command are in [examples/tools/](examples/tools/README.md).
+Each step, with its current counts and outputs, is in
 [What was run](examples/README.md#what-was-run) in the examples README.
-
-```sh
-node tools/build.mjs . "$EXT/schemas" "$EXT/build.log"   # lower, evaluate flex cases, bake, write
-node tools/verify.mjs catalog-products.ifcx              # recompute digests, paths and hashes
-node tools/verify.mjs casement-in-wall.ifcx
-node tools/selftest.mjs .                                # mutation cases that must be caught
-```
-
-- `build.mjs` lowers every source definition, runs the flex cases of the v1.0 and v1.1 examples
-  bit-exact with the example scalar evaluator, and regenerates the files; a second run matches
-  the committed files byte for byte.
-- `verify.mjs` recomputes every digest, baked path and hash in one IFCX file from that file
-  alone ([what it checks](examples/tools/README.md#what-verifymjs-checks)).
-- `selftest.mjs` is the only check of the example lowering.
-
-Two further checks need an external checkout, with commands in the tools README: the IFC5
-reference validator ([reference validator](examples/tools/README.md#reference-validator)) and
-the ifc-lite IFCX parser ([ifc-lite parser](examples/tools/README.md#ifc-lite-parser)).
 
 ## Checks that ran but whose code is not in this folder
 
 None of these programs or outputs is published, and none is an outside review.
 
 - **Reference validator.** Both example IFCX files load in the public IFC5 reference validator
-  (buildingSMART/IFC5-development) with 0 errors, and federate in either order. The scripts are
-  in this folder; the validator needs an external checkout.
+  (buildingSMART/IFC5-development) with 0 errors, and federate in either order.
 - **A second program written from the spec sketch alone.** Its author did not read the example
   tools. It reproduced every embedded document, pin, hash, baked path and all flex cases. In its
   latest run it regenerated the elbow, handle and clearance meshes element by element. The basin

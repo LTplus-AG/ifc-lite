@@ -64,7 +64,7 @@ Background: the [decision records](adr/README.md), [what was run](review-log.md)
 ## Releases
 
 One specification, released in stages. Only v1.0 is worked out in detail; later rows are direction.
-The construct-by-construct release table is in the [spec sketch](spec-sketch.md).
+Each construct's release is in a Release column of the [spec sketch](spec-sketch.md#releases).
 
 | Release | Covers |
 |---|---|

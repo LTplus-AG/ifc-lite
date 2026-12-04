@@ -762,11 +762,13 @@ export function extractPropertiesOnDemand(
  * The names of the predefined property sets (`IfcDoorLiningProperties` and its
  * kin) `entityId` carries, including one with no valued attribute, which
  * {@link extractPropertiesOnDemand} leaves out like an empty `IfcPropertySet`.
- * For an edit guard that must see the record, not its values.
+ * For an edit guard that must see the record, not its values. The view is
+ * required: only the view path reads a type's own `HasPropertySets`, where
+ * the predefined sets live.
  */
 export function extractPredefinedPropertySetNames(
     store: IfcDataStore,
-    entityId: number, view?: MetadataReadView, occurrenceId = entityId
+    entityId: number, view: MetadataReadView, occurrenceId = entityId
 ): string[] {
     return readPredefinedPropertySetNames(() => readPropertySets(store, entityId, view, occurrenceId));
 }

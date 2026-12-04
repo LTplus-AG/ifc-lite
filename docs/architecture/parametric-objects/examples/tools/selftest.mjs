@@ -454,13 +454,18 @@ const direct = [
       && ev({ context: { constructor: {} } }, { op: 'isBound', args: [ref('constructor')] }, {}) === false
       && throws(() => ev({ tables: {} }, { op: 'lookup', args: [ref('constructor'), { op: 'list', args: [] }, lit('v'), lit('exact')] }))
       && verify(f).lines.includes(`FAIL row constructor exists ${typeRow(f, 'constructor').path}`); }],
-  ['only a spec evaluation error fails a check; a tool limitation propagates and an error fails a flex case', () => {
+  ['only a spec evaluation error fails a check; a tool limitation propagates; a check failed by an error compares as failed in a flex case', () => {
     const check = (expr) => ({ inputs: { u: { type: 'length', optional: true } }, checks: { c: { severity: 'warning', expr } } });
     const unset = check({ op: '>', args: [ref('u'), { op: 'lit', args: [0, { m: 1 }] }] });
     return throws(() => evaluator(check({ op: 'len', args: [lit(1)] }), {}).run())
       && throws(() => evaluator(check({ op: 'lookup', args: [ref('t'), { op: 'list', args: [] }, lit('v'), lit('nearest')] }), {}).run())
       && evaluator(unset, {}).run().errors.c === 'unset input u'
-      && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'fail' }, geometry: 'none' } }] })[0].problems.join() === 'check c: unset input u'; }],
+      && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'fail' }, geometry: 'none' } }] })[0].problems.join() === ''
+      && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'pass' }, geometry: 'none' } }] })[0].problems.join() === 'check c: expected pass, computed fail (unset input u)'; }],
+  ['a flex values key that names no input fails the case', () => {
+    const doc = { inputs: { w: { type: 'length', default: len('1') } }, flex: [{ values: { v: len('2') }, expect: {} }, { values: { w: len('2') }, expect: {} }] };
+    const [bad, good] = runFlex(lowered(doc));
+    return bad.problems.join() === 'value v: not an input' && !good.problems.length; }],
   ['min, max, abs, if of integers and floor, ceil, round of a dimensionless value are range-checked integers', () => {
     const doc = { inputs: { n: { type: 'integer', default: 9007199254740991 }, w: { type: 'length', default: len('1') } } };
     const v = (t) => evaluator(lowered(doc), {}).ev(exprOf(t));

@@ -67,7 +67,7 @@ length. `derived` expressions form a DAG; cycles are a load error.
   nearest the exact `decimal × factor` for rational factors (`mm`, `in`, `ft`); a `deg`
   literal is `double(decimal) × 0.017453292519943295`, one multiplication. IFCX stores SI
   numbers, angles in radians.
-* **Errors.** An error propagates strictly; `if`, `switch`, `&&` and `||` evaluate lazily,
+* **Errors.** An error propagates strictly; `if`, `switch` (1.1), `&&` and `||` evaluate lazily,
   left to right. When an error in a derived value takes effect is in the
   [error model](../spec-sketch.md#error-model).
 * **Numbers.** Integers are 53-bit; overflow is an error. `/` subtracts dimension

@@ -137,8 +137,7 @@ across documents; a `switch` case key that is not a member of the enum it switch
 pins; byte rules, which belong to intake before `lower()` sees a parsed value: duplicate member
 names (see `verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or
 a `properties` keyed exactly
-`op` and `args` is an id map, which it reads as an AST node and rejects. The flex runner ignores a
-`values` entry that names no input. A flex case's `error`
+`op` and `args` is an id map, which it reads as an AST node and rejects. A flex case's `error`
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
 error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check;
 any other `geometry` value fails the case. After a rejected value no derived value or check is

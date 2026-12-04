@@ -38,9 +38,9 @@ error codes; the limit values and test vectors remain open.
   the instance **failed**, and each error gets a specified error code. A load error never
   depends on a node's values, so a slot candidate is charged per instance
   ([step 4](../spec-sketch.md#steps)). A *per-file limit* that is exceeded leaves the remaining
-  instances, the one being evaluated included, **pending**. The draft proposes a conformance case for each semantic counter. Which instances are pending after a
-  per-file limit depends on evaluation order, which is not fixed, so those limits are tested
-  at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
+  instances, the one being evaluated included, **pending**. The draft proposes a conformance
+  case for each semantic counter. Which instances are pending after a per-file limit depends
+  on evaluation order, which is not fixed, so those limits are tested at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
   limits and are not conformance-tested: a per-instance watchdog that fires leaves the instance
   **pending**, never failed. The per-file wall time stops evaluation like a per-file limit.

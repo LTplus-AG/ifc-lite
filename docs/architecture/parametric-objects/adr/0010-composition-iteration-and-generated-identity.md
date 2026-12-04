@@ -7,7 +7,7 @@ decision-makers: Louis Trümpler
 # Composition: nested definitions, child elements, bounded iteration and generated identity
 
 **Release:** v1.0 for `use`, slots, and `repeat` that produces no child elements. `element`
-outside a repeat, `mirror` and keyed `repeat` producing shared-use children are v1.1; `repeat`
+outside a repeat, `place`, `mirror` and keyed `repeat` producing shared-use children are v1.1; `repeat`
 over `element` is v1.3 ([Release](../spec-sketch.md#definition-documents)).
 
 
@@ -73,10 +73,8 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   deduplicated. A repin that changes only metadata the evaluation digest leaves out (licence
   fields, flex cases, top-level and input labels; [Hashes](../spec-sketch.md#hashes)) leaves the
   evaluation digest and so `sourceHash` unchanged. A cycle between definitions through `ref`
-  is a load error. A slot candidate loads or fails as a document by itself; the limits that sum
-  over the expanded tree, and a cycle that closes through a slot value, are charged per
-  instance ([step 4](../spec-sketch.md#steps)). A trust policy pins slot candidates and their
-  dependencies by digest ([0011](0011-versioning-distribution-and-resolution.md)).
+  is a load error. Slot candidates are checked per instance ([step 4](../spec-sketch.md#steps)).
+  A trust policy pins slot candidates and their dependencies by digest ([0011](0011-versioning-distribution-and-resolution.md)).
 * **Errors in children.** A generated child is evaluated with the top-level instance that
   generates it. An error while evaluating the child is an evaluation error of that top-level
   instance, and the outputs of the whole tree are written or none are

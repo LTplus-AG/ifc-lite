@@ -92,9 +92,10 @@ error; it leaves instances pending ([Resource limits](#resource-limits)).
 * A *lint warning* is reported; nothing fails.
 
 One failure has one kind. A load error never depends on a node's values. A validator that
-evaluates reports an evaluation error of a node as a validation error of that node. An evaluation error or a rejected value while expanding a type node
-is a validation error of that type node ([step 7](#expanding-a-type-node)). A file that breaks a
-writer MUST is a validation error unless the rule states another kind.
+evaluates reports an evaluation error of a node as a validation error of that node. An evaluation
+error or a rejected value while expanding a type node is a validation error of that type node
+([step 7](#expanding-a-type-node)). A file that breaks a writer MUST is a validation error unless
+the rule states another kind.
 
 No carrier key holds a diagnostic in v1.0.
 
@@ -102,8 +103,8 @@ No carrier key holds a diagnostic in v1.0.
 
 Every document declares `form` (`"source"` or `"canonical"`), `kind` (`"definition"` or
 `"package"`) and `language` ([Release](#definition-documents)), and is identified by `id` and
-`version`. A `form` or `kind` outside these values is a load error. A definition's members fall into layers. [Hashes](#hashes) lists the metadata the
-evaluation digest leaves out.
+`version`. A `form` or `kind` outside these values is a load error. A definition's members fall
+into layers. [Hashes](#hashes) lists the metadata the evaluation digest leaves out.
 
 | Layer | Members | Release |
 |---|---|---|
@@ -549,14 +550,14 @@ object frame. An op in a `group` is placed in the group's frame. Other compositi
 
 ### Ops
 
-Every op takes `id` (required on `element` and `use`; unique in the definition), `when` (false gives
+Every op takes `id` (required on `element` (1.1) and `use`; unique in the definition), `when` (false gives
 an empty result and its arguments are not evaluated), `emit` (default `true`), `at` (a rigid
 frame, [Representations](#representations)), `label` and `description`. Solids (`block`, `extrude`,
 `revolve`, `difference`, `union`, `sweep`, `sweepLayers`) also take the op member `material`
 ([ADR 0015](adr/0015-materials-and-layer-sets.md)), `part` ([Baked children](#ifcx-carrier)) and
 `clips` (1.2). A length interval is a `list` of two lengths; sizes are lengths. The rows for 1.1
-and 1.2 name their members only; what they mean, and what `place`, `mirror` and `element` produce,
-is pending ([Annex C](#annex-c-open-items) items 4, 37 and 39).
+and 1.2 name their members only; what they mean is pending ([Annex C](#annex-c-open-items) items 4,
+37 and 39).
 
 | Op | Release | Members |
 |---|---|---|
@@ -681,7 +682,7 @@ computed. An exporter skips an allowlisted attribute the target schema lacks, wi
 A writer MUST store the evaluated attributes in `ifclite::param::ifc` with the value `{"type":
 {<attribute>: <value>}}` on a type node (`ifc.type`, evaluated with the type node's values) and
 `{"occurrence": {<attribute>: <value>}}` on an instance (`ifc.occurrence`, or for a child an
-`element` op produces, that op's `ifc`), leaving out `label` and `description`. The key is present
+`element` op (1.1) produces, that op's `ifc`), leaving out `label` and `description`. The key is present
 exactly when the definition declares that member ([Layering](#ifcx-carrier)); a missing, extra or different key is a validation error; on any
 other node the key is a validation error. An `ifc.type` expression that reads an instance-scoped
 input or a context, directly or through derived values, is a load error. An exporter MUST read IFC
@@ -689,16 +690,16 @@ attributes only from this key.
 
 ## Generated identity
 
-Every `element` and `use` op has a required `id`. A generated child's path is UUIDv5(identity
+Every `element` (1.1) and `use` op has a required `id`. A generated child's path is UUIDv5(identity
 namespace, `<parent path>` then, for each enclosing non-shared `use` and the op itself,
 `"/" <op id>` plus `"/" <key>` for each enclosing `repeat`, outermost first), over UTF-8, so a
 shared `use` nested in two non-shared uses gets two GlobalIds. The identity namespace is
 `6694cf7f-4e93-5e1a-b699-8a6a365d411b`, which is UUIDv5(URL namespace, `urn:ifcx-param:identity:1`).
 A use site is `<op id>` plus `:<key>` per enclosing repeat; nested use sites join with `/`. The
 child's name in its parent's `children` is its use site with `/` replaced by `~`, since a child name
-never contains `/`. A key outside `[A-Za-z0-9_.-]{1,64}` is an evaluation error. `group`, `place`,
-`mirror` and `switch` ops add nothing to identity; placing one `use` twice is an evaluation error (a
-duplicate key). The IFC GlobalId is the path's 128 bits in IFC base-64: `handle:sash1` in
+never contains `/`. A key outside `[A-Za-z0-9_.-]{1,64}` is an evaluation error. `group`, `place`
+(1.1), `mirror` (1.1) and `switch` ops add nothing to identity; placing one `use` twice (1.1) is an
+evaluation error (a duplicate key). The IFC GlobalId is the path's 128 bits in IFC base-64: `handle:sash1` in
 [casement-in-wall.ifcx](examples/casement-in-wall.ifcx) has path
 `c79d1f0d-8531-5a03-ac5b-b70f4e291478` and GlobalId `37dHyDXJ5Q0wnRjmzEAHHu`.
 
@@ -946,7 +947,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A value outside its range or off its step | 4; 6 for a value a `use` binds | [step 4](#steps) |
 | A slot candidate over a limit that sums over the expanded tree; a cycle that closes through a slot value | 4 | [step 4](#steps) |
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
-| A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
+| A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
 | The geometry errors | 6 | after the [Ops](#ops) table |
 | A boolean the kernel rejects | 7 | [step 7](#steps) |
 
@@ -972,25 +973,29 @@ arguments, and an error that reaches only an envelope the effective profile leav
    across nodes is a validation error, [Context](#context)), and compute the
    [static cost bound](#resource-limits), charging every expanded `use` and each slot `use` at zero.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys, then the
-   reserved `handedness` context. A value the instance holds outside its inclusive range, or off its
-   step by the [step test](#inputs), is an evaluation error (codes `range`, `step`). A value a `use`
-   binds into a nested definition is tested against the nested input's range and step when step 6
-   expands the `use`; a failure is an evaluation error of the top-level instance, with the same
-   codes. Values from a type node are tested once, on the type node
-   ([Expanding a type node](#expanding-a-type-node) step 7); when that test fails, its occurrences
-   are not evaluable. An instance override of a type-scoped input is only a validation error of the
-   instance's node; the instance is not evaluable. A slot candidate is a document: it loads or fails
-   by itself, never depending on a node's values. An instance whose slot value resolves to a
-   candidate that fails to load, is unresolved or is not pinned is not evaluable. The limits that sum
-   over the expanded tree (the [Resource limits](#resource-limits) rows that point here) are then
-   charged per instance, with the candidates its slot values select; exceeding one is an evaluation
-   error of the instance. A cycle between definitions through `ref` is a load error; one that closes
-   through a slot value is found here and is an evaluation error of the instance.
+   reserved `handedness` context. Then:
+   * **Values.** A value the instance holds outside its inclusive range, or off its step by the
+     [step test](#inputs), is an evaluation error (codes `range`, `step`). Every resolved value of a
+     nested definition, whether a `use` binds it or a slot value's `values` carries it, is tested
+     against the nested input's range and step when step 6 expands the `use`; a failure is an
+     evaluation error of the top-level instance, with the same codes.
+   * **Type-node values** are tested once, on the type node
+     ([Expanding a type node](#expanding-a-type-node) step 7); when that test fails, its occurrences
+     are not evaluable. An instance override of a type-scoped input is only a validation error of
+     the instance's node; the instance is not evaluable.
+   * **Slot candidates.** A candidate is a document: it loads or fails by itself, never depending
+     on a node's values. An instance whose slot value resolves to a candidate that fails to load,
+     is unresolved or is not pinned is not evaluable.
+   * **Per-instance charges.** The limits that sum over the expanded tree (the
+     [Resource limits](#resource-limits) rows that point here) are charged with the candidates the
+     instance's slot values select; exceeding one is an evaluation error of the instance. A cycle
+     between definitions through `ref` is a load error; one that closes through a slot value is
+     found here and is an evaluation error of the instance.
 5. **Checks** of the root definition, reading derived values. A failed `error` check is an
    evaluation error, so step 9 applies; a failed `warning` check is a lint warning. An error in a
    check's expression fails that check with severity `error`; the other checks are still evaluated.
-6. **Geometry** per representation in the effective profile. Expanding a `use` evaluates the nested
-   definition's checks as step 5 says. Only expanded uses are checked: those inside the effective
+6. **Geometry** per representation in the effective profile. Expanding a `use` tests the nested
+   definition's resolved values as step 4 says and evaluates its checks as step 5 says. Only expanded uses are checked: those inside the effective
    profile and in taken `when` and `switch` branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error; with no boolean mesh
@@ -1009,7 +1014,7 @@ arguments, and an error that reaches only an envelope the effective profile leav
 | stale | `stale` | An instance whose stamps no longer match its inputs; its stored geometry stays until it is rebaked. |
 | failed | `failed`, or none | An instance whose evaluation ended in an evaluation error; it stores no new result. |
 | pending | none | An instance that a watchdog or a per-file limit stopped ([Resource limits](#resource-limits)), or that waits for evaluation; not an error. |
-| not evaluable | none | Never evaluated: its definition or a slot candidate fails to load, is unresolved or is not pinned, its type node is invalid, its node overrides a type-scoped input, or its file exceeds an intake limit ([steps](#steps) 1 to 4). Its stored body is shown with a diagnostic unless the file is over an intake limit. |
+| not evaluable | none | Never evaluated: its definition or a slot candidate fails to load, is unresolved or is not pinned, its type node fails the value test, its node overrides a type-scoped input, or its file exceeds an intake limit ([steps](#steps) 1 to 4). Its stored body is shown with a diagnostic unless the file is over an intake limit. |
 | current, unverified | none | `current` only after the reader evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
 
 A reader computes every status; a marker is the value of `ifclite::param::stale`. Any party may set
@@ -1022,7 +1027,8 @@ that waits; after a later failure it may. A reader takes the topmost opinion.
 
 Flex cases are
 `{values, context?, expect: {derived?, checks?, ports?, properties?, error?, geometry?: "none"}}`.
-`values` maps input ids to typed literals and sits over the definition's defaults. Each value is
+`values` maps input ids to typed literals and sits over the definition's defaults; a key that names
+no input fails the case. Each value is
 tested against its input's range and step as if the instance held it, whatever the input's scope,
 since a case has no type node ([step 4](#steps)); a rejected one gives the code `range` or `step`.
 A case's `context` binds a context its [Member kinds](#member-kinds) row allows; any other name is
@@ -1031,12 +1037,15 @@ a load error. `expect.derived` maps a derived value id to a typed literal of its
 Cases compare bit-exact: an expected quantity is a decimal that converts to exactly the evaluated
 double, and `ports` are compared as the derived record stores them. `"none"` holds exactly when
 evaluation ends in an evaluation error, a failed `error` check included; an absent `geometry`
-expects that evaluation produces geometry. `error` names the error the case must raise: `range` or
-`step` for a rejected value, or an error code ([Annex C](#annex-c-open-items) item 8); an absent
-`error` expects that no value is rejected and no error code is raised. `derived`, `checks`, `ports`
-and `properties` are compared only when present, and a check or derived value not listed is not
-compared. After a rejected value no derived value or check is computed, so
-a non-empty `derived` or `checks` expectation fails the case. The form of `expect.properties`,
+expects that evaluation does not end in an evaluation error. `error` names the code the case must
+raise: `range` or `step` for a rejected value, or an error code ([Annex C](#annex-c-open-items)
+item 8); an absent `error` expects that no value is rejected and no error code is raised. A failed
+`error` check raises no code, so a case that expects one writes `checks: {<id>: "fail"}` and
+`geometry: "none"` without `error`. `derived`, `checks`, `ports` and `properties` are compared only
+when present, and a check or derived value not listed is not compared. After a value rejected in
+[step 4](#steps) no derived value or check is computed, so a non-empty `derived` or `checks`
+expectation fails the case; after a nested value rejected in step 6 the root's derived values and
+checks were computed and are compared. The form of `expect.properties`,
 which no example uses, and the bake profile a case evaluates under are open
 ([Annex C](#annex-c-open-items) item 55). A failing case is reported against the definition
 document, and in a file it is a validation error of the node that embeds the definition
@@ -1257,6 +1266,9 @@ the definition declares a view cut. The `at` of a 2D op, or of a group of them, 
   output are each `{type, expr}`; interface outputs take the [value types](#values-types-and-units).
 - [Representations](#representations): `interface.voids` is an id map; each value is one op or
   a list of ops.
+- [Ops](#ops) and [Builtins](#builtins): the ops `place`, `mirror` and `element` and the builtins
+  `switch`, `len`, `at`, `sum` and `flatten`. Their rows are in the Part 1 tables; their rules are
+  open ([Annex C](#annex-c-open-items) items 4 and 6).
 
 # Part 3. v1.2 and v1.3 (design direction)
 
@@ -1487,7 +1499,7 @@ Each item names the section it belongs to.
 3. Frame convention lint (M1b) is not written ([Frame convention](#frame-convention)).
 4. Remaining op member defaults and signatures beyond the closed lists; what `place`, `mirror` and `element` produce (the frame `place` composes, the plane through which origin `mirror` reflects, and an `element` child's record, values and identity); whether an op named in a `difference`, `union`, `place` or `mirror` `of` is also drawn on its own, and whether an `emit: false` operand takes part ([Ops](#ops), [Member kinds](#member-kinds)).
 5. Full unit table, other catalog units, remaining base units and the compound-unit grammar (`kg/m3`, `W/(m2.K)`), an M0 deliverable ([Units](#units)).
-6. Signatures of `switch`, `len`, `at`, `sum`, `flatten` (M0) ([Builtins](#builtins)).
+6. Signatures of `switch`, `len`, `at`, `sum`, `flatten` (M2) ([Builtins](#builtins)).
 7. The closed per-class `ifc` attribute allowlist (M0) ([Properties and IFC attributes](#properties-and-ifc-attributes)).
 8. Error codes (M0), for flex `error`, limits and the error model ([Flex cases](#flex-cases), [Resource limits](#resource-limits)).
 9. How a definition names the packages of a split catalog: its `catalog` member names one package id, while a type node pins the package that holds its row ([Tables and data packages](#tables-and-data-packages)).

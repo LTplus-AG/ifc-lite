@@ -265,6 +265,8 @@ export function runFlex(doc, packages = {}) {
       }
     };
     attempt('case', () => {
+      // `values` keys are input ids; a key that names no input fails the case.
+      for (const k of Object.keys(c.values)) if (!Object.hasOwn(doc.inputs || {}, k)) problems.push(`value ${k}: not an input`);
       const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
       let raised = checkValues(doc, given); let geometry = !raised; let ports = {}; let properties = {}; let evaluated = false;
       // An expected `derived`, `checks` or `properties` that is not a map is reported once and its keys are not read.
@@ -279,9 +281,10 @@ export function runFlex(doc, packages = {}) {
           const got = attempt(`derived ${id}`, () => r.read(id), (err) => problems.push(`${id}: ${err.message}`));
           if (w && got && !Object.is(w[0], got[0])) problems.push(`${id}: expected ${w[0]}, computed ${got[0]}`);
         }
-        for (const [id, want] of Object.entries(wantChecks)) if (own(r.checks, id) !== want) problems.push(`check ${id}: expected ${want}, computed ${own(r.checks, id)}`);
-        // A check that failed through an error fails the case: the expected result was not computed.
-        for (const [id, message] of Object.entries(r.errors)) problems.push(`check ${id}: ${message}`);
+        // A check whose expression raised an evaluation error compares as failed, with severity error.
+        for (const [id, want] of Object.entries(wantChecks)) if (own(r.checks, id) !== want) {
+          problems.push(`check ${id}: expected ${want}, computed ${own(r.checks, id)}${Object.hasOwn(r.errors, id) ? ` (${r.errors[id]})` : ''}`);
+        }
         // After a failed `error` check evaluation has ended. Otherwise each port and property is
         // evaluated on its own; an evaluation error there is what `error: "evaluation"` expects.
         geometry = r.geometry;

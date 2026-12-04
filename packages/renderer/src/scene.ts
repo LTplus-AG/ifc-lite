@@ -48,7 +48,7 @@ import {
 } from './scene-raycaster.js';
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
-import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
+import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -73,7 +73,7 @@ import { translateSceneModel, rotateSceneModelInstances, releaseInstanceVertices
 import { ModelTranslations, assertModelTranslation, assertModelYaw, yawEqual, type ModelYaw } from './model-translation.js';
 import { unionInstancedWorldAabb as unionInstanceBounds } from './scene-instance-bounds.js';
 import { DerivedMeshProvenance } from './scene-derived-mesh-provenance.js';
-import { forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
+import { bucketModelIndex, forgetEmptyModelFrames, rebuildSceneBatches } from './scene-batch-rebuild.js';
 import { regroupStreamedBuckets, type FinalizeRegroup } from './scene-finalize-regroup.js';
 import { StreamingFragmentPieces, groupStreamingPieces } from './scene-fragment-pieces.js';
 import { perfCount, perfCounters, perfTally, type LoadTrace } from '@ifc-lite/load-trace';
@@ -1423,6 +1423,11 @@ export class Scene {
    * the mesh would keep its stale cell key, so the partial-batch piece
    * filter (which re-derives keys from CURRENT positions) would silently
    * drop it under hide/isolate. Same move mechanics as updateMeshColors.
+   *
+   * Also when the move took the mesh out of its bucket's f32 frame: routing
+   * admitted it there for where it was, and left in place the bucket's next
+   * rebuild finds no frame holding every member and throws "Unable to resolve
+   * a topology-safe GPU frame". Routed again, it joins a bucket that holds it.
    */
   private rebucketMovedMesh(meshData: MeshData, affectedKeys: Set<string>): void {
     const bucket = this.meshDataBucket.get(meshData);
@@ -1431,12 +1436,20 @@ export class Scene {
       // Moved geometry diverges from the cache entry — see markBucketDirty.
       this.markBucketDirty(bucket.key);
     }
-    if (!this.spatialChunking || !bucket) return;
+    if (!bucket) return;
+    const frame = bucket.frameOrigin ?? bucket.batchedMesh?.origin;
+    const stranded = frame !== undefined && !originPreservesTriangleTopology([meshData], frame);
+    if (!this.spatialChunking && !stranded) return;
 
     const newBaseKey = this.bucketBaseKey(meshData);
-    if (this.baseColorKey(bucket.key) === newBaseKey) return;
+    if (!stranded && this.baseColorKey(bucket.key) === newBaseKey) return;
 
     const newBucketKey = this.resolveActiveBucket(newBaseKey, meshData);
+    if (newBucketKey === bucket.key) {
+      // Routing kept it where it is (it fits the bucket's active frame after all): undo its byte count.
+      bucket.vertexBytes -= (meshData.positions.length / 3) * BATCH_CONSTANTS.BYTES_PER_VERTEX;
+      return;
+    }
     this.markBucketDirty(newBucketKey);
     // Swap-remove from the old bucket + decrement its byte accounting
     const idx = bucket.meshData.indexOf(meshData);
@@ -1647,9 +1660,28 @@ export class Scene {
       this.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
       this.keyedInstancing.seal(this as unknown as InstanceUploadHost, modelIndex); // placement sizes records from instanceData
     }
+    const previous = this.modelTranslations.get(modelIndex);
     const changed = translateSceneModel(this.translationScope(), modelIndex, translation);
+    if (changed) this.moveBucketFrames(modelIndex, previous, translation);
     this.dropOrphanedSuppressedBounds(); if (changed) this.bumpPickGeometryRevision();
     return changed;
+  }
+
+  /**
+   * A bucket's routing frame is a placed (world) point, like its batch origin, so it moves with its
+   * model. Left behind, routing judged later arrivals against a frame the bucket no longer draws in:
+   * a mesh admitted there could share no frame with the meshes already in the bucket, and the next
+   * rebuild threw "Unable to resolve a topology-safe GPU frame". The stream's topology verdicts
+   * were taken against the old placement too.
+   */
+  private moveBucketFrames(modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
+    const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const;
+    for (const bucket of this.buckets.values()) {
+      if (!bucket.frameOrigin || bucketModelIndex(bucket.key) !== modelIndex) continue;
+      const [x, y, z] = bucket.frameOrigin;
+      bucket.frameOrigin = [x + delta[0], y + delta[1], z + delta[2]];
+    }
+    this.streamWork.forgetVerdicts();
   }
 
   /** Absolute workspace yaw, renderer Y-up radians about the render-frame

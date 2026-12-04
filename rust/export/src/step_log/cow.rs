@@ -5,15 +5,16 @@
 //! The edited element gets its own regenerated set and relation (the
 //! generation phase writes both), it leaves the shared relation's
 //! `RelatedObjects`, and every other element keeps the original set. A
-//! relation and its set are withheld only when no element this export writes
-//! is left on them; a type-owned set likewise stays while another type object
-//! or surviving relation names it. The regenerated copy references the source
+//! relation is withheld only when no element this export writes is left on
+//! it, and a set only when no surviving relation or type object names it
+//! (#12647). The regenerated copy references the source
 //! member atom of every property the session did not edit, so list,
 //! enumerated, bounded, table, reference and complex members keep their class.
 
 use std::collections::{HashMap, HashSet};
 
 use super::collect::is_type_class;
+use super::jsval::JsVal;
 use super::pass::Pass;
 use super::readers;
 use super::refilter::detach_related_objects;
@@ -58,36 +59,44 @@ impl SharedSetDetachments {
         related_by_rel: &HashMap<u32, Vec<u32>>,
         rels_by_entity: &HashMap<u32, Vec<(u32, u32)>>,
     ) {
-        let mut kept_by_relation: HashSet<u32> = HashSet::new();
+        // Every touched set is a candidate; it is withheld only once no
+        // surviving relation or type object names it (#9296, #12647).
+        let mut candidates: HashSet<u32> = self.type_owned.iter().map(|(set, _)| *set).collect();
+        let mut still_named: HashSet<u32> = HashSet::new();
         let mut touched_rels: HashSet<u32> = HashSet::new();
         for (rel, set, detached) in self.by_rel {
             touched_rels.insert(rel);
+            candidates.insert(set);
             let related = related_by_rel.get(&rel).map(Vec::as_slice).unwrap_or(&[]);
             if related.iter().any(|id| !detached.contains(id) && !pass.is_omitted(*id)) {
                 pass.detached.insert(rel, detached);
-                kept_by_relation.insert(set);
+                still_named.insert(set);
                 continue;
             }
             pass.skip.insert(rel);
-            withhold(pass, set);
         }
-        if self.type_owned.is_empty() {
+        // A set a narrowed relation keeps needs no scan: the usual case for a shared set.
+        candidates.retain(|set| !still_named.contains(set));
+        if candidates.is_empty() {
             return;
         }
         let owners_of = |set: u32| self.type_owned.iter().find(|(s, _)| *s == set).map(|(_, o)| o);
-        let mut still_named = kept_by_relation;
         for (&entity, rels) in rels_by_entity {
             if pass.is_omitted(entity) {
                 continue;
             }
             for &(rel, set) in rels {
-                if touched_rels.contains(&rel) || owners_of(set).is_none() {
+                if touched_rels.contains(&rel) || !candidates.contains(&set) {
                     continue;
                 }
                 if !pass.skip.contains(&rel) {
                     still_named.insert(set);
                 }
             }
+        }
+        candidates.retain(|set| !still_named.contains(set));
+        if candidates.is_empty() {
+            return;
         }
         let live: Vec<u32> = pass
             .src
@@ -101,14 +110,14 @@ impl SharedSetDetachments {
                 continue;
             }
             for set in super::collect::type_owned_ids(pass, ty) {
-                if owners_of(set).is_some_and(|o| !o.contains(&ty)) {
+                if candidates.contains(&set) && !owners_of(set).is_some_and(|o| o.contains(&ty)) {
                     still_named.insert(set);
                 }
             }
         }
-        for (set, _) in &self.type_owned {
-            if !still_named.contains(set) {
-                withhold(pass, *set);
+        for set in candidates {
+            if !still_named.contains(&set) {
+                withhold(pass, set);
             }
         }
     }
@@ -142,11 +151,43 @@ pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_na
     members
 }
 
+/// `editedSourceMemberUnits`: property name -> the source member's `Unit`
+/// reference, for every member the session EDITED without naming a unit of its
+/// own. An edit changes the value, not the unit it is measured in, and a
+/// regenerated member can only name a length unit from the symbol it carries.
+pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32) -> HashMap<String, u32> {
+    let mut units = HashMap::new();
+    let Some(line) = pass.src.line(set) else { return units };
+    let mut seen: HashSet<String> = HashSet::new();
+    for member in readers::property_ids_in_set(&line) {
+        let Some((ty, attrs)) = pass.src.entity(member) else { continue };
+        let Some(name) = attrs.first().and_then(|v| v.as_str()) else { continue };
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else { continue };
+        if edit.unit.is_some() {
+            continue;
+        }
+        let slot = match ty.to_uppercase().as_str() {
+            "IFCPROPERTYBOUNDEDVALUE" => 4,
+            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
+            _ => continue,
+        };
+        if let Some(JsVal::Num(n)) = attrs.get(slot) {
+            units.insert(name.to_string(), *n as u32);
+        }
+    }
+    units
+}
+
 /// `reuseSourceMembers` for one element: keyed by set NAME, so a name two
 /// distinct source sets share on the element reuses nothing.
 #[derive(Default)]
 pub(crate) struct ReuseByName {
     pub(crate) members: SourceMembers,
+    /// Set name -> edited property -> its source `Unit` reference.
+    pub(crate) units: SourceMembers,
     seen: HashMap<String, u32>,
 }
 
@@ -159,10 +200,12 @@ impl ReuseByName {
             Some(&seen) if seen == set => {}
             Some(_) => {
                 self.members.insert(name.to_string(), HashMap::new());
+                self.units.insert(name.to_string(), HashMap::new());
             }
             None => {
                 self.seen.insert(name.to_string(), set);
                 self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
+                self.units.insert(name.to_string(), edited_source_member_units(pass, entity, name, set));
             }
         }
     }

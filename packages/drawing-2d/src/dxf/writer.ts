@@ -156,9 +156,8 @@ export interface DxfWriterOptions {
 /**
  * Accumulates DXF entities and layer definitions, then assembles the full
  * ASCII DXF R12 (AC1009) document text. One writer instance == one DXF
- * file; layers are registered on first use (`addPolyline`/`addLine`/
- * `addText`) via a CSS colour, resolved to the nearest ACI with
- * {@link cssToAci}.
+ * file; register each layer with {@link layer} (CSS colour, resolved to the
+ * nearest ACI) before adding entities to it, so their colour can be BYLAYER.
  */
 export class DxfWriter {
   private readonly layers = new Map<string, DxfLayerRecord>(); // uppercase sanitized names
@@ -222,25 +221,24 @@ export class DxfWriter {
     return safe;
   }
 
-  /** `62\n<aci>\n` when an entity overrides its layer's colour, else ''. */
-  private colorOverrideGroup(cssColor: string | undefined): string {
-    return cssColor !== undefined ? '62\n' + cssToAci(cssColor) + '\n' : '';
+  /** `62\n<aci>\n` when the entity's colour differs from its layer's; else '' so the entity is BYLAYER (#12667). */
+  private colorOverrideGroup(layer: string, cssColor: string | undefined): string {
+    const aci = cssColor === undefined ? undefined : cssToAci(cssColor);
+    return aci === undefined || aci === this.layers.get(layer.toUpperCase())?.aci ? '' : '62\n' + aci + '\n';
   }
 
   /**
    * Add a closed or open polyline (tessellated arcs/circles are pre-sampled
    * by the caller), written as classic `POLYLINE` + `VERTEX`* + `SEQEND` —
    * `LWPOLYLINE` does not exist before R14. `colorOverride` (CSS colour)
-   * emits a per-entity ACI (group 62) on the POLYLINE header instead of
-   * inheriting the layer colour — used when several IFC types share one
-   * category layer but render with distinct colours in the source drawing
-   * (matching the SVG exporter's per-entity fill/stroke).
+   * writes a per-entity ACI (group 62) when it differs from the layer's, for
+   * IFC types that share a category layer but keep their own colour (SVG parity).
    */
   addPolyline(points: readonly Point2D[], layer: string, closed: boolean, colorOverride?: string): void {
     if (points.length < 2) return;
     for (const p of points) this.extend(p);
     const pts = points.slice();
-    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, colorOverride);
     this.entities.push(() => {
       // The 10/20/30 "dummy point" (always 0) is part of the R12 POLYLINE
       // entity — the real coordinates live on the VERTEX chain.
@@ -259,7 +257,7 @@ export class DxfWriter {
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
     this.extend(start);
     this.extend(end);
-    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, colorOverride);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +
@@ -297,7 +295,7 @@ export class DxfWriter {
     const rotationDeg = options.rotationDeg ?? 0;
     const [hCode, vCode] = options.fitTo ? [options.fitUniform ? 3 : 5, 0] : [H_ALIGN_CODE[options.hAlign ?? 'left'], V_ALIGN_CODE[options.vAlign ?? 'baseline']];
     const needsAlignPoint = hCode !== 0 || vCode !== 0;
-    const colorGroup = this.colorOverrideGroup(options.colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, options.colorOverride);
     const widthScale = options.fitTo ? undefined : dxfWidthFactor(options.widthScale);
     this.entities.push(() => {
       let s =

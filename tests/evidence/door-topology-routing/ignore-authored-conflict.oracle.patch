@@ -1,0 +1,14 @@
+diff --git a/rust/processing/src/topology_route.rs b/rust/processing/src/topology_route.rs
+--- a/rust/processing/src/topology_route.rs
++++ b/rust/processing/src/topology_route.rs
+@@ -17,3 +17,9 @@
+         let pair = self.spaces?;
+-        (self.status == DoorStatus::Connected && pair[0] != pair[1]).then_some(pair)
++        (self.status == DoorStatus::Connected
++            && pair[0] != pair[1]
++            && self
++                .authored_boundaries
++                .iter()
++                .all(|row| pair.contains(&row.space)))
++        .then_some(pair)
+     }

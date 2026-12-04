@@ -76,6 +76,16 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
     expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('ABANDONED'\),\$\);/);
   });
 
+  it('writes a single value when the same session removed that value from the enumeration', async () => {
+    const { store, view } = await setup();
+    // #20 allows NEW, EXISTING and DEMOLISH in the source; the session narrows it to NEW and DEMOLISH, then picks EXISTING.
+    view.setPositionalAttribute(20, 1, [{ typed: { type: 'IfcLabel', value: 'NEW' } }, { typed: { type: 'IfcLabel', value: 'DEMOLISH' } }] as never);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
+  });
+
   it('writes the joined display form of several members as several members', async () => {
     const { store, view } = await setup();
     view.setProperty(8, 'Pset_WallCommon', 'Status', 'NEW, DEMOLISH', PropertyValueType.String);

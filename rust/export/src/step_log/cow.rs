@@ -24,6 +24,10 @@ use super::refilter::detach_related_objects;
 /// Property name -> source member atom id, per regenerated set name.
 pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 
+/// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
+/// changes what the enumeration allows.
+const ENUMERATION_VALUES_SLOT: usize = 1;
+
 /// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference and the
 /// STEP token each allowed value is written with.
 pub(crate) struct SourceEnumeration {
@@ -178,6 +182,14 @@ pub(crate) fn edited_source_enumerations(
             continue;
         }
         let Some(reference) = attrs.get(3).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
+        // An enumeration whose values the same session edited, retyped or deleted is not the one in the source.
+        if pass.overlay.tombstones.contains(&reference)
+            || pass.overlay.retypes.contains_key(&reference)
+            || pass.overlay.positional.get(&reference).is_some_and(|edits| edits.iter().any(|(slot, _)| *slot == ENUMERATION_VALUES_SLOT))
+            || pass.overlay.attributes.get(&reference).is_some_and(|edits| edits.iter().any(|(name, _)| name == "EnumerationValues"))
+        {
+            continue;
+        }
         let Some((_, enum_attrs)) = pass.src.entity(reference) else { continue };
         let Some(members) = enum_attrs.get(1).and_then(JsVal::as_arr) else { continue };
         let mut tokens = HashMap::new();

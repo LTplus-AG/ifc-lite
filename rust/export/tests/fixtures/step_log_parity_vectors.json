@@ -7326,6 +7326,88 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "edited-enumeration-values-fall-back-to-single-value",
+   "why": "UPDATE_PROPERTY on an IfcPropertyEnumeratedValue whose IfcPropertyEnumeration the same log edited (EnumerationValues no longer holds EXISTING): the value is written as a single value, never an enumerated one naming an enumeration that does not allow it (#12552).",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 19,
+      "attributeName": "@1",
+      "oldValue": null,
+      "newValue": [
+       {
+        "typed": {
+         "type": "IfcLabel",
+         "value": "NEW"
+        }
+       },
+       {
+        "typed": {
+         "type": "IfcLabel",
+         "value": "DEMOLISH"
+        }
+       }
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Status",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#19=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('DEMOLISH')),$);",
+    "#21=IFCPROPERTYENUMERATEDVALUE('Phases',$,(IFCLABEL('NEW')),#19);",
+    "#22=IFCPROPERTYENUMERATEDVALUE('Stage',$,(IFCLABEL('NEW')),#19);",
+    "#23=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);",
+    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#26,#21,#22,#23));",
+    "#28=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#27);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [

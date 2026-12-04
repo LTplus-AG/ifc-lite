@@ -165,6 +165,9 @@ export interface SourceEnumeration {
   readonly tokens: ReadonlyMap<string, string>;
 }
 
+/** `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot changes what the enumeration allows. */
+const ENUMERATION_VALUES_SLOT = 1;
+
 /** The string-valued `IfcValue` wrappers an enumeration of labels uses. */
 const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
 
@@ -200,6 +203,10 @@ export function editedSourceEnumerations(
     if (view.getPropertyMutation(entityId, setName, name) === undefined) continue;
     const enumRef = entity.attributes[3];
     if (typeof enumRef !== 'number') continue;
+    // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
+    if (view.isDeleted(enumRef) || view.getTypeMutations().has(enumRef)
+      || view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_VALUES_SLOT)
+      || view.getAttributeMutationsForEntity(enumRef).some((edit) => edit.name === 'EnumerationValues')) continue;
     const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);
     if (!enumEntry || !ctx.isReadableSourceRef(enumEntry)) continue;
     const members = extractor.extractEntity(enumEntry)?.attributes[1];

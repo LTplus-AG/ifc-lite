@@ -152,7 +152,8 @@ function getMaterialPropertyIndex(store: IfcDataStore, view?: MaterialProperties
                 };
                 copyParsedExtras(entry, pv);
                 // Same own-Unit read as the element property reader (#12550).
-                const unit = resolvePropertyUnit(store, extractor, propEntity.type, propAttrs, pv.dataType);
+                // The live overlay's unit edits count here too: the unit record is read through the same effective reader.
+                const unit = resolvePropertyUnit(store, extractor, propEntity.type, propAttrs, pv.dataType, undefined, view ? id => read(id) : undefined);
                 if (unit) entry.unit = unit.symbol;
                 if (unit?.siScale !== undefined) entry.unitSiScale = unit.siScale;
                 if (unit?.siOffset !== undefined) entry.unitSiOffset = unit.siOffset;

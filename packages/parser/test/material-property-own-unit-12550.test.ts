@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { IfcParser } from '../src/index.js';
 import { extractMaterialPropertiesForMaterialId, extractPropertiesOnDemand } from '../src/columnar-parser.js';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 
 function ifc(schema: 'IFC4' | 'IFC2X3'): string {
   const mat = schema === 'IFC2X3' ? `#20=IFCMATERIAL('Concrete');` : `#20=IFCMATERIAL('Concrete',$,$);`;
@@ -68,5 +69,21 @@ describe.each(['IFC4', 'IFC2X3'] as const)('material property own Unit (%s, #125
     expect(width.value).toBe(300);
     expect('unit' in width).toBe(false);
     expect('unitSiScale' in width).toBe(false);
+  });
+});
+
+describe('a live unit edit reaches a material property too (#12550)', () => {
+  it('reports the edited unit scale, like the ordinary property reader', async () => {
+    const store = await parse('IFC4');
+    const view = new MutablePropertyView(null, 'm');
+    // The shared length unit #9 turns from MILLI to CENTI.
+    view.setPositionalAttribute(9, 2, '.CENTI.');
+    const material = extractMaterialPropertiesForMaterialId(store, 20, view).flatMap(g => g.psets).flatMap(p => p.properties).find(p => p.name === 'Thickness')!;
+    const ordinary = extractPropertiesOnDemand(store, 40, view).flatMap(p => p.properties).find(p => p.name === 'Thickness')!;
+    expect(ordinary.unitSiScale).toBeCloseTo(0.01, 12);
+    expect(material.unitSiScale).toBeCloseTo(0.01, 12);
+    expect(material.unit).toBe(ordinary.unit);
+    // Control: without the overlay the scale is the source's.
+    expect(extractMaterialPropertiesForMaterialId(store, 20).flatMap(g => g.psets).flatMap(p => p.properties).find(p => p.name === 'Thickness')!.unitSiScale).toBeCloseTo(0.001, 12);
   });
 });

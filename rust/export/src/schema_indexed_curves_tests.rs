@@ -194,3 +194,19 @@ fn a_comment_in_a_coordinate_is_read_past() {
     let (out, _) = convert(&curve("IFCCARTESIANPOINTLIST2D(((0.,0.),(/* s */2.,0.)))", "$")).unwrap();
     assert_eq!(through(&out, 11), ["0.,0.", "/* s */2.,0."]);
 }
+
+#[test]
+fn comments_around_a_segment_and_between_its_indices_are_read_past() {
+    let (out, _) = convert(&curve(SQUARE, "(IFCLINEINDEX/* run */((1,/* join */2,3)))")).unwrap();
+    assert_eq!(through(&out, 11), ["0.,0.", "2.,0.", "2.,1."]);
+}
+
+#[test]
+fn the_first_arc_curve_over_a_shared_point_list_is_named() {
+    let data = format!(
+        "{}\n#13=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((2,3,4))),$);",
+        curve(SQUARE, "(IFCARCINDEX((1,2,3)))")
+    );
+    let err = convert(&data).unwrap_err();
+    assert!(err.contains("#11 (IfcIndexedPolyCurve)"), "{err}");
+}

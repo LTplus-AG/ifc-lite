@@ -34,6 +34,7 @@ import type { ConversionLossEntry } from './schema-conversion-loss-report.js';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
 import { parseStepNumber } from './step-slot-grammar.js';
+import { withoutComments } from './step-comment-skip.js';
 
 const CURVE = 'IFCINDEXEDPOLYCURVE';
 const POINT_LISTS: Readonly<Record<string, number>> = { IFCCARTESIANPOINTLIST2D: 2, IFCCARTESIANPOINTLIST3D: 3 };
@@ -66,7 +67,7 @@ function readSegments(id: number, token: string): { through: readonly number[] |
   if (!segments || segments.length === 0) return undefined;
   const through: number[] = [];
   for (const segment of segments) {
-    const match = SEGMENT.exec(segment);
+    const match = SEGMENT.exec(withoutComments(segment)); // STEP comments may part its tokens
     if (!match) return undefined;
     if (match[1].toUpperCase() === 'IFCARCINDEX') {
       return { refusal: `Cannot convert #${id} (IfcIndexedPolyCurve) to IFC2X3: it has an IfcArcIndex segment, and IFC2X3 has no polyline that is exactly an arc.` };
@@ -127,7 +128,12 @@ export class IndexedCurveConversion {
       if (!points) continue;
       const segments = readSegments(id, slots[1]);
       if (segments === undefined) continue;
-      if ('refusal' in segments) { this.refused.set(id, segments.refusal); this.refused.set(list, segments.refusal); continue; } // the list is refused too, with the arc's reason, not the generic one
+      if ('refusal' in segments) {
+        this.refused.set(id, segments.refusal);
+        // The list is refused too, with its first arc curve's reason, not the generic one.
+        if (!this.refused.has(list)) this.refused.set(list, segments.refusal);
+        continue;
+      }
       const through = segments.through ?? points.map((_, i) => i + 1);
       if (through.length < 2 || through.some((i) => i < 1 || i > points.length)) continue;
       this.curves.set(id, { list, through, flagged: !slotUnset(slots[2]) });

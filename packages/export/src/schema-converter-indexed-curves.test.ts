@@ -58,6 +58,11 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     expect(through(step, 11)).toEqual(['0.,0.', '/* s */2.,0.']);
   });
 
+  it('reads past comments around a segment and between its indices', async () => {
+    const { step } = await convert(curve(SQUARE, '(IFCLINEINDEX/* run */((1,/* join */2,3)))'));
+    expect(through(step, 11)).toEqual(['0.,0.', '2.,0.', '2.,1.']);
+  });
+
   it('joins consecutive runs at their shared point and skips unused points', async () => {
     const { step } = await convert(curve(SQUARE, '(IFCLINEINDEX((3,4)),IFCLINEINDEX((4,1)))'));
     expect(through(step, 11)).toEqual(['2.,1.', '0.,1.', '0.,0.']);
@@ -85,6 +90,11 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
 
   it('refuses a curve with an arc segment, naming the segment', async () => {
     await expect(convert(curve(SQUARE, '(IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)))'))).rejects.toThrow(/#11 \(IfcIndexedPolyCurve\).*IfcArcIndex/);
+  });
+
+  it('names the first arc curve when two share a point list', async () => {
+    const data = `${curve(SQUARE, '(IFCARCINDEX((1,2,3)))')}\n#13=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((2,3,4))),$);`;
+    await expect(convert(data)).rejects.toThrow(/#11 \(IfcIndexedPolyCurve\)/);
   });
 
   it('leaves a curve with an index outside its list to the generic refusal, as the Rust twin does', async () => {

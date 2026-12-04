@@ -117,7 +117,8 @@ fn read_segments(token: &str) -> Option<Segments> {
     let segments = list_items(token).filter(|s| !s.is_empty())?;
     let mut through: Vec<usize> = Vec::new();
     for segment in &segments {
-        let (keyword, inner) = typed_segment(segment)?;
+        let segment = without_comments(segment); // STEP comments may part its tokens
+        let (keyword, inner) = typed_segment(&segment)?;
         if keyword.eq_ignore_ascii_case("IFCARCINDEX") {
             return Some(Segments::Arc);
         }
@@ -204,7 +205,7 @@ impl IndexedCurves {
                 None => continue,
                 Some(Segments::Arc) => {
                     out.refused.insert(id, id);
-                    out.refused.insert(list, id);
+                    out.refused.entry(list).or_insert(id); // named by its first arc curve
                     continue;
                 }
                 Some(Segments::Whole) => (1..=points.len()).collect(),

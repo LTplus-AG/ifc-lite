@@ -17,12 +17,16 @@ import { formatLocaleList, formatLocaleNumber } from '@/i18n/intlFormat';
 import type { HostClashSide } from '@/lib/clash/host-rules';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
-import { useClash } from '@/hooks/useClash';
 import { SEVERITY_COLOR } from '../useManualClashGroups';
 
-/** Nothing without host rules. Reads the rules and runs them itself, so the clash panel only places it. */
-export function ClashHostRules() {
-  const { hostRules: rules, setHostRuleEnabled: onToggle, runHostRules, running } = useClash();
+/**
+ * Nothing without host rules. Reads them from the store; `run` is the clash panel's own runner, so the panel's
+ * cancel and its later runs reach a run started here (useClash keeps the run in per-instance refs).
+ */
+export function ClashHostRules({ run }: { run: () => Promise<void> }) {
+  const rules = useViewerStore((s) => s.clashHostRules);
+  const onToggle = useViewerStore((s) => s.setClashHostRuleEnabled);
+  const running = useViewerStore((s) => s.clashRunning);
   const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const { t, locale } = useTranslation();
   // Model names only, in slot order, so the panel re-renders when one changes and not on other model updates.
@@ -69,7 +73,7 @@ export function ClashHostRules() {
           </li>
         ))}
       </ul>
-      <Button className="h-8 w-full" disabled={running || shapeOnly || selected === 0} onClick={() => void runHostRules()} title={shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : t('clashPanel.hostRules.runTooltip')}>
+      <Button className="h-8 w-full" disabled={running || shapeOnly || selected === 0} onClick={() => void run()} title={shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : t('clashPanel.hostRules.runTooltip')}>
         <ListChecks className="mr-1.5 h-4 w-4" aria-hidden="true" />
         {t('clashPanel.hostRules.run')}
       </Button>

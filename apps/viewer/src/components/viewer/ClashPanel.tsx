@@ -708,7 +708,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
         {controlsOpen && (
           <>
-            <ClashHostRules />
+            <ClashHostRules run={runHostRules} />
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
                 {(['hard', 'clearance'] as const).map((m) => (

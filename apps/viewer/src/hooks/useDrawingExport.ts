@@ -683,7 +683,7 @@ export function createDrawingExport({
     const metadataComment = isGeoreferenced
       ? `ifc-lite section export - units: metres, CRS: ${georeference!.projectedCRS.name || 'unknown'}`
       : undefined;
-    const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, displayOptions.scale, coordinateTransform);
+    const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
     const dxf = exportToDXF(drawing, {
       showHiddenLines: displayOptions.showHiddenLines,
       coordinateTransform,

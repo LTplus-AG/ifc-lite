@@ -131,6 +131,7 @@ export interface DXFPolylineLayer {
   closed?: boolean;
   /** Per-polyline CSS colour (by index) overriding the layer's. */
   colors?: readonly (string | undefined)[];
+  dashed?: boolean; // DASHED layer linetype, default CONTINUOUS
 }
 
 /** One DXF reference underlay to embed (mirrors `SVGUnderlayOptions`). */
@@ -211,7 +212,7 @@ export class DXFExporter {
     }
 
     for (const extra of polylineLayers) {
-      const layer = writer.layer(extra.name, extra.color);
+      const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
     }
 

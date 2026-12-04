@@ -6,19 +6,27 @@ import type { Point2D, SectionPlaneConfig } from '../types.js';
 import { dxfSheetFlips } from '../svg-transform.js';
 
 /**
- * Paper right and down, as unit vectors in drawing space, for a DXF written by
- * `exportToDXF` with this `coordinateTransform`: lay out paper-relative content
- * (a note box, a legend) along them and it reads as it does on the SVG sheet.
- * A transform that mirrors (a flipped plan in world coordinates) turns right
- * back, so text still runs left to right. Right stays a drawing axis, so a
- * rotating transform turns the layout with the drawing, as it does the cut.
+ * Paper axes in drawing space for a DXF written by `exportToDXF` with this
+ * `coordinateTransform`, to lay out paper-relative content (a note box, a
+ * legend). `right` is the drawing X direction that reads left to right in the
+ * output (bottom to top when vertical), `down` the drawing Y direction a
+ * quarter turn clockwise from it, whatever the transform rotates or mirrors.
+ * `scale` is the output length of one drawing unit, for text heights.
  */
-export function dxfPaperAxes(plane: SectionPlaneConfig, coordinateTransform: (p: Point2D) => Point2D): { right: Point2D; down: Point2D } {
+export function dxfPaperAxes(plane: SectionPlaneConfig, coordinateTransform: (p: Point2D) => Point2D): { right: Point2D; down: Point2D; scale: number } {
   const { flipX, flipY } = dxfSheetFlips(plane);
   const o = coordinateTransform({ x: 0, y: 0 });
-  const ex = coordinateTransform({ x: 1, y: 0 });
-  const ey = coordinateTransform({ x: 0, y: 1 });
-  const mirrored = (ex.x - o.x) * (ey.y - o.y) - (ex.y - o.y) * (ey.x - o.x) < 0;
-  // DXF is y-up, so paper down is -y after the sheet flip.
-  return { right: { x: flipX !== mirrored ? -1 : 1, y: 0 }, down: { x: 0, y: flipY ? 1 : -1 } };
+  const out = (x: number, y: number): Point2D => {
+    const p = coordinateTransform({ x: flipX ? -x : x, y: flipY ? -y : y });
+    return { x: p.x - o.x, y: p.y - o.y };
+  };
+  const ex = out(1, 0);
+  const ey = out(0, 1);
+  const scale = Math.hypot(ex.x, ex.y);
+  const eps = 1e-9 * scale;
+  // Upright like keepUpright text: rightwards, or upwards when vertical.
+  const sx = ex.x < -eps || (Math.abs(ex.x) <= eps && ex.y < 0) ? -1 : 1;
+  // Down is clockwise of right in the Y-up output: a negative cross product.
+  const sy = sx * (ex.x * ey.y - ex.y * ey.x) > 0 ? -1 : 1;
+  return { right: { x: sx, y: 0 }, down: { x: 0, y: sy }, scale };
 }

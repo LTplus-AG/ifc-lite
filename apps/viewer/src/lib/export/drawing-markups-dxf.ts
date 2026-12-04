@@ -33,11 +33,11 @@ export function markupsDxf(
   scale: number,
   coordinateTransform: (p: Point2D) => Point2D,
 ): Required<Pick<DXFExportOptions, 'polylineLayers' | 'textLayers'>> {
+  const { right, down, scale: outputScale } = dxfPaperAxes(drawing.config.plane, coordinateTransform);
   const mm = (paperMm: number) => paperMm * scale / 1000;
-  const { right, down } = dxfPaperAxes(drawing.config.plane, coordinateTransform);
   const at = (p: Point2D, r: number, d: number): Point2D => ({ x: p.x + right.x * r + down.x * d, y: p.y + right.y * r + down.y * d });
   const label = (position: Point2D, text: string, color: string): DXFText =>
-    ({ position, text, height: mm(3), color, direction: right, keepUpright: true, hAlign: 'center', vAlign: 'middle' });
+    ({ position, text, height: mm(3) * outputScale, color, direction: right, keepUpright: true, hAlign: 'center', vAlign: 'middle' });
 
   const drawnAreas = areas.filter(a => a.points.length >= 3);
   const drawnClouds = clouds.filter(c => c.points.length >= 2);
@@ -53,12 +53,12 @@ export function markupsDxf(
       note,
       corners: [p, at(p, width, 0), at(p, width, height), at(p, 0, height)],
       lines: lines.map((text, i): DXFText => ({ position: at(p, padding, padding + font * 0.8 + i * lineHeight),
-        text, height: font, color: note.color, direction: right, hAlign: 'left', vAlign: 'baseline' })),
+        text, height: font * outputScale, color: note.color, direction: right, hAlign: 'left', vAlign: 'baseline' })),
     };
   });
 
   const layers: (DXFPolylineLayer & DXFTextLayer)[] = [
-    { name: 'MARKUP-AREA', color: '#2196F3', polylines: drawnAreas.map(a => a.points),
+    { name: 'MARKUP-AREA', color: '#2196F3', dashed: true, polylines: drawnAreas.map(a => a.points),
       texts: drawnAreas.map(a => label(computePolygonCentroid(a.points), formatArea(a.area), '#000000')) },
     { name: 'MARKUP-TEXT', color: '#000000', polylines: boxes.map(b => b.corners), colors: boxes.map(b => b.note.borderColor),
       texts: boxes.flatMap(b => b.lines) },

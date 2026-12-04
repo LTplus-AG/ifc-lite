@@ -12,9 +12,9 @@ import type { MeshOutline2D, SectionAxis } from './types.js';
  * from y = 0 to y = 3 (Y-up). Cut at y = 1.2 it crosses the plan cut at run
  * z = 1.6: the run below 1.6 is under the cut, the rest is above it.
  */
-const flight = (): MeshData => ({
+const flight = (drop = 0): MeshData => ({
   expressId: 1891, ifcType: 'IfcStairFlight', modelIndex: 0, color: [1, 1, 1, 1],
-  positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 3, 4, 0, 3, 4]),
+  positions: new Float32Array([0, -drop, 0, 1, -drop, 0, 1, 3 - drop, 4, 0, 3 - drop, 4]),
   normals: new Float32Array(12),
   indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
 });
@@ -54,21 +54,22 @@ async function plan(cutY: number) {
     solid: ends(lines.filter((l) => l.visibility === 'visible')),
     dashed: ends(dashedLines),
     dashedSegs: dashedLines.map((l) => [run(l.line.start), run(l.line.end)]),
-    lo: Math.min(a0, a16), cutRun: a16, far: a4,
+    start: a0, cutRun: a16, far: a4,
   };
 }
 
 describe('stair flight crossing the plan cut', () => {
   it('draws the run below the cut solid and the run above it dashed', async () => {
-    const { solid, dashed, cutRun, far } = await plan(1.2);
+    const { solid, dashed, start, cutRun, far } = await plan(1.2);
     const tol = 1e-4;
-    const beyondCut = (r: number) => Math.abs(r - far) < Math.abs(r - cutRun) - tol;
-    // Nothing solid reaches the far (above-the-cut) end of the flight ...
-    expect(solid.length).toBeGreaterThan(0);
-    expect(solid.some(beyondCut)).toBe(false);
-    // ... that part is dashed instead.
-    expect(dashed.length).toBeGreaterThan(0);
-    expect(dashed.some((r) => Math.abs(r - far) < tol)).toBe(true);
+    const within = (r: number, a: number, b: number) => r >= Math.min(a, b) - tol && r <= Math.max(a, b) + tol;
+    const near = (r: number, a: number) => Math.abs(r - a) < tol;
+    // Solid from the start of the run up to the cut at z = 1.6, dashed from there to the far end.
+    expect(solid.every((r) => within(r, start, cutRun))).toBe(true);
+    expect(solid.some((r) => near(r, cutRun))).toBe(true);
+    expect(dashed.every((r) => within(r, cutRun, far))).toBe(true);
+    expect(dashed.some((r) => near(r, cutRun))).toBe(true);
+    expect(dashed.some((r) => near(r, far))).toBe(true);
   });
 
   it('does not draw the shared cut boundary a second time as a dashed line', async () => {
@@ -91,5 +92,15 @@ describe('stair flight crossing the plan cut', () => {
       (await new Drawing2DGenerator().generate([flight()], planConfig(1.2), { ...planOptions, outlineProvider }))
         .lines.filter((l) => l.category === 'projection');
     expect(await projection(() => null)).toEqual(await projection());
+  });
+
+  it('trims overhead across every mesh of one element, as the bounded path does', async () => {
+    // Two pieces of one element crossing the cut at z = 1.6 and z = 2.6: the first one's dashed
+    // sides over 1.6..2.6 lie on the second one's solid sides.
+    const projection = async (clipProjectionBands: boolean) =>
+      (await new Drawing2DGenerator().generate([flight(), flight(0.75)], { ...planConfig(1.2), clipProjectionBands },
+        { ...planOptions, outlineProvider: outlineOf })).lines
+        .filter((l) => l.category === 'projection').map((l) => JSON.stringify(l)).sort();
+    expect(await projection(false)).toEqual(await projection(true));
   });
 });

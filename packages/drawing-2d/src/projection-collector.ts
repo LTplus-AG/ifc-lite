@@ -37,6 +37,8 @@ export interface ProjectionCollectorOptions {
 export class ProjectionCollector {
   private lines: DrawingLine[] = [];
   private readonly coveredKeys = new Set<EntityKey>();
+  /** Entities with a mesh split at the plan cut; finish() keeps their shared boundary once. */
+  private readonly splitKeys = new Set<EntityKey>();
   private readonly bands: ProjectionBandDepths;
   private readonly outlineProvider: ProjectionCollectorOptions['outlineProvider'];
 
@@ -117,8 +119,8 @@ export class ProjectionCollector {
       if (!outlined) return false;
       lines.push(...outlined);
     }
-    // The halves share the cut boundary: keep it once, as finish() does for clipped bands.
-    this.lines.push(...removeCoveredOverhead(lines));
+    this.lines.push(...lines);
+    this.splitKeys.add(makeEntityKey(source.modelIndex ?? 0, source.expressId));
     return true;
   }
 
@@ -135,7 +137,10 @@ export class ProjectionCollector {
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */
   finish(): DrawingLine[] {
     const { config } = this;
-    return config.clipProjectionBands && config.plane.axis === 'y' && !config.plane.customPlane
-      ? removeCoveredOverhead(this.lines) : this.lines;
+    // Split bands share the cut boundary: keep it once, across every mesh of the entity.
+    if (config.clipProjectionBands) {
+      return config.plane.axis === 'y' && !config.plane.customPlane ? removeCoveredOverhead(this.lines) : this.lines;
+    }
+    return this.splitKeys.size > 0 ? removeCoveredOverhead(this.lines, this.splitKeys) : this.lines;
   }
 }

@@ -1,18 +1,19 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import type { DrawingLine, Line2D } from './types.js';
+import { makeEntityKey, type DrawingLine, type EntityKey, type Line2D } from './types.js';
 import { EPSILON, point2DLerp } from './math.js';
 import { mergeCollinearLines } from './line-merger.js';
 
 /** #6615: splitting a spanning mesh into two depth bands must not draw its
  * footprint twice. Subtract only SAME-ENTITY retained edges from overhead;
- * different overhead contours and other federation entities remain intact. */
-export function removeCoveredOverhead(lines: DrawingLine[]): DrawingLine[] {
+ * different overhead contours and other federation entities remain intact.
+ * With `entities`, only those entities' overhead is trimmed (#12652). */
+export function removeCoveredOverhead(lines: DrawingLine[], entities?: ReadonlySet<EntityKey>): DrawingLine[] {
   const retained = new Map<string, Line2D[]>();
-  const key = (line: DrawingLine) => `${line.modelIndex}:${line.entityId}`;
+  const key = (line: DrawingLine) => makeEntityKey(line.modelIndex, line.entityId);
   for (const line of lines) {
-    if (line.visibility !== 'visible') continue;
+    if (line.visibility !== 'visible' || (entities && !entities.has(key(line)))) continue;
     const group = retained.get(key(line)) ?? [];
     group.push(line.line); retained.set(key(line), group);
   }

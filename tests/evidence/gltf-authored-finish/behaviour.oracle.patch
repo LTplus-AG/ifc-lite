@@ -1,0 +1,7 @@
+--- a/rust/export/src/gltf/finish.rs
++++ b/rust/export/src/gltf/finish.rs
+@@ -11,3 +11,3 @@
+     fn on_finishes(&mut self, finishes: &[Finish]) {
++        self.0.extend_from_slice(finishes);
+-        self.0.resize(self.0.len() + finishes.len(), None);
+     }

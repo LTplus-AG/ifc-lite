@@ -182,7 +182,7 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | On the type | when every occurrence of the type has the same evaluated ports and none is mirrored; `PlacementRelTo` `$`, frame in the object frame (the map origin) | settled for the same-ports condition ([sketch](spec-sketch.md#ifcx-carrier)); the mirrored exclusion and the rest draft |
 | On each instance | always, so instances can be connected; `PlacementRelTo` the instance placement | draft |
 | Type ports to instance ports | `IfcRelDefinesByObject` from each type port to the instance ports with the same port id (unconfirmed) | draft |
-| Placement | `Location` frame `origin`, `Axis` frame `axis`, `RefDirection` frame `refDirection`; on a mirrored occurrence or generated child (after the negation in [Mirrored](#placement-and-geometry)), the z of all three negated | draft |
+| Placement | `Location` frame `origin`, `Axis` frame `axis`, `RefDirection` frame `refDirection`; on a mirrored occurrence or mirrored generated child (after the negation in [Mirrored](#placement-and-geometry)), the z of all three negated | draft |
 | `IfcxParam_Port` | per port with any of these fields: `Code` `IfcIdentifier`; `ConnectionTypes` `IfcPropertyListValue` of `IfcLabel` (IFC4) or `IfcURIReference` (IFC4.3); `NominalSize` `IfcLabel`; `Size` `IfcPositiveLengthMeasure` | draft |
 
 ## Materials, classification, library reference
@@ -218,7 +218,7 @@ draft, and none was exported.
 
 | Item | Rule |
 |---|---|
-| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (unconfirmed); without an opening the occurrence is placed relative to the host; a hosted occurrence that has a `Void` and is an export error, is mirrored or sits in a mirrored host (both after the negation in [Mirrored](#placement-and-geometry), and outside the sketch's [placement restriction](spec-sketch.md#hosts-and-cutting)) gets no opening, and its host is written as a host with `baseKnown: false` |
+| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (unconfirmed); without an opening the occurrence is placed relative to the host; a hosted occurrence that has a `Void` and either is an export error, is mirrored or sits in a mirrored host (both after the negation in [Mirrored](#placement-and-geometry), and outside the sketch's [placement restriction](spec-sketch.md#hosts-and-cutting)) gets no opening, and its host is written as a host with `baseKnown: false` |
 | Opening element | `IfcOpeningElement`, `PredefinedType` `OPENING`; neither contained nor given a material (rule `NoVoidElement`) |
 | Roles | on the hosted occurrence: `#opening` (`IfcOpeningElement`), `#voids` (`IfcRelVoidsElement`), `#fills` (`IfcRelFillsElement`); never the `Void` node path, which equal windows share |
 | Host with `baseKnown: true` | its `BodyBase` written under identifier `Body`; each filling's `Void` written as the `Body` of its `IfcOpeningElement`; neither `BodyBase` nor `Void` written under its own identifier |

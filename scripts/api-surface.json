@@ -7171,6 +7171,7 @@
     "WorkerCountInputs: interface",
     "WorkerCountResult: interface",
     "applySpatialPlacement: function",
+    "canRunWorkerPool: function",
     "cityJsonRefusalReason: function",
     "compileSharedWasmModule: function",
     "computeWorkerCount: function",

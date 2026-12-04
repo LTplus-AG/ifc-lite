@@ -77,6 +77,26 @@ describe('geometry-stream failure leaves the model in a terminal state', () => {
     assert.equal(first.was_hidden, false);
   });
 
+  it('aborts the geometry stream before asking its iterator to return (#4884)', { skip }, async () => {
+    assert.ok(hook);
+    const abortStates: boolean[] = [];
+    mock.method(GeometryProcessor.prototype, 'processAdaptive', (
+      _bytes: Uint8Array, options?: Parameters<GeometryProcessor['processAdaptive']>[1],
+    ) => ({
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error('geometry kernel exploded on element 8')),
+        return: async () => {
+          abortStates.push(options?.signal?.aborted === true);
+          return { done: true, value: undefined };
+        },
+      }),
+    }));
+
+    await act(async () => hook!.loadFile(blankFile('METRE'), { kind: 'primary' }));
+
+    assert.deepEqual(abortStates, [true], 'iterator cleanup must follow abort');
+  });
+
   it('disarms the stall watchdog when the stream fails outright', { skip }, async () => {
     // A rejected pull used to skip the clearTimeout after the race, leaving
     // the watchdog armed for its whole window after the load had already

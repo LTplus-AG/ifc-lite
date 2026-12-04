@@ -40,14 +40,23 @@ export function typeSetIds(record: string): number[] {
 }
 
 /** The local ids of one later model that no written record would name: see the module header. */
-export function withheldTypeSets(index: CompleteEntityIndex, bytes: IfcSourceBytes, skipped: ReadonlySet<number>, rooted: ReadonlyMap<number, string>): number[] {
-  const refsOf = (id: number) => { const ref = index.get(id)!; return argRefs(bytes.slice(ref.byteOffset, ref.byteOffset + ref.byteLength)); };
+export function withheldTypeSets(
+  index: CompleteEntityIndex,
+  bytes: IfcSourceBytes,
+  skipped: ReadonlySet<number>,
+  rooted: ReadonlyMap<number, string>,
+): number[] {
+  const refsOf = (id: number) => {
+    const ref = index.get(id)!;
+    return argRefs(bytes.slice(ref.byteOffset, ref.byteOffset + ref.byteLength));
+  };
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (!skipped.has(id) || !isTypeObject(index.get(id)!.type.toUpperCase())) continue;
     for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
       const ref = index.get(set);
-      if (ref !== undefined && !skipped.has(set) && isPropertySetDefinition(ref.type.toUpperCase())) candidates.add(set);
+      const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());
+      if (isSet && !skipped.has(set)) candidates.add(set);
     }
   }
   if (candidates.size === 0) return [];

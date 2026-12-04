@@ -25,6 +25,11 @@ The `bim` object (a `BimContext`) groups its capabilities into namespaces, plus 
 | `bim.style` | Persistent colour: writes `IfcSurfaceStyle` / `IfcStyledItem` into the model so the exported file opens coloured. Headless contexts (CLI, MCP) only; a backend without store access, including the browser viewer's, throws |
 | `bim.files`, `bim.schedule`, `bim.spatial`, `bim.spaces`, `bim.drawing`, `bim.list`, `bim.bsdd`, `bim.events`, `bim.sandbox` | Supporting namespaces (file access, scheduling, spatial ops, space program, 2D drawings, entity tables, bSDD lookups, events, sandboxed sub-scripts) |
 
+With a viewer backend, `await bim.model.bounds(ref)` reads an element's
+axis-aligned world bounds in IFC Z-up metres. The reference identifies the
+owning model and local EXPRESS ID. The method returns `null` when no
+bounds are available.
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js
@@ -602,3 +607,25 @@ For direct action builders borrowing imported configurations or station aspects,
 or the varying surface builder copying an imported thickness aspect,
 pass the parsed source store as the optional fourth argument so validation reads
 source attributes and pending edits together. SDK methods provide it automatically.
+
+### Hosted door topology
+
+Use `analyzeDoorTopology` from `@ifc-lite/sdk` with IFC STEP bytes to get
+model-local space IDs and door evidence. Each door carries its opening and
+host IDs, inferred spaces, and any authored `IfcRelSpaceBoundary` record IDs.
+`routing_eligible` marks the inferred pairs available to route queries.
+A valid authored association outside the inferred pair makes the door
+ineligible, including an association to an `IfcExternalSpatialElement`.
+Clearance is sampled at three widths and three heights, and room contact is
+sampled just beyond the host faces. A recess or an obstruction in the host
+mesh gives `blocked_aperture`. Missing host face evidence gives
+`unavailable_host_geometry`. Both statuses exclude routing.
+
+`findDoorTopologyRoute(bytes, from, to)` returns the shortest sequence by
+door count in the known graph. The result carries spaces in visit order and
+one door ID for each transition. `no_known_route` reflects the available evidence and may
+include gaps in the model. Both `found` and `no_known_route` report
+`work_limit_reached` when the work budget stopped analysis of any door.
+A shorter route may exist when the flag is true. This API handles
+hosted doors and closed space bodies within one STEP model. Run analyses of
+large files in a worker when calling from a browser UI.

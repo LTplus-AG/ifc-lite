@@ -6,6 +6,7 @@
  * Bridge schema — bim.model namespace methods.
  */
 
+import { toRef } from './bridge-helpers.js';
 import type { NamespaceSchema } from './bridge-schema.js';
 
 export function buildModelNamespace(): NamespaceSchema {
@@ -36,6 +37,19 @@ export function buildModelNamespace(): NamespaceSchema {
         args: [],
         tsReturn: 'string | null',
         call: (sdk) => sdk.model.activeId(),
+        returns: 'value',
+      },
+      {
+        name: 'bounds',
+        doc: 'Get an element’s world-space axis-aligned bounds in IFC Z-up metres, or null when unavailable.',
+        args: ['dump'],
+        paramNames: ['entity'],
+        tsParamTypes: ['BimEntity | BimEntity["ref"]'],
+        tsReturn: 'Promise<{ min: [number, number, number]; max: [number, number, number] } | null>',
+        call: async (sdk, [entity]) => {
+          const ref = toRef(entity);
+          return ref ? sdk.model.bounds(ref) : null;
+        },
         returns: 'value',
       },
       {

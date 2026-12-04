@@ -260,51 +260,25 @@ export class DoorSymbolGenerator {
     const halfWidth = width / 2;
     const leafWidth = halfWidth;
 
-    // Left hinge point
-    const leftHinge: Point2D = {
-      x: center.x - wallDir.x * halfWidth,
-      y: center.y - wallDir.y * halfWidth,
-    };
-
-    // Right hinge point
-    const rightHinge: Point2D = {
-      x: center.x + wallDir.x * halfWidth,
-      y: center.y + wallDir.y * halfWidth,
-    };
-
     const swingAngleRad = (this.config.swingAngle * Math.PI) / 180;
-
-    // Left door leaf and arc
-    if (this.config.showLeaf) {
-      lines.push({
-        start: leftHinge,
-        end: {
-          x: leftHinge.x + swingDir.x * leafWidth,
-          y: leftHinge.y + swingDir.y * leafWidth,
-        },
-      });
-    }
     const hand = handedness(wallDir, swingDir);
-    lines.push(...generateArc(this.config.arcSegments, leftHinge, leafWidth, swingDir, hand, swingAngleRad));
-
-    // Right door leaf and arc
-    if (this.config.showLeaf) {
-      lines.push({
-        start: rightHinge,
-        end: {
-          x: rightHinge.x + swingDir.x * leafWidth,
-          y: rightHinge.y + swingDir.y * leafWidth,
-        },
-      });
+    // Left leaf, then right leaf: hinge at the jamb, arc closing on the centre of the opening.
+    const leaves = [
+      { hinge: { x: center.x - wallDir.x * halfWidth, y: center.y - wallDir.y * halfWidth }, sense: hand },
+      { hinge: { x: center.x + wallDir.x * halfWidth, y: center.y + wallDir.y * halfWidth }, sense: -hand as 1 | -1 },
+    ];
+    for (const { hinge, sense } of leaves) {
+      if (this.config.showLeaf) {
+        lines.push({ start: hinge, end: { x: hinge.x + swingDir.x * leafWidth, y: hinge.y + swingDir.y * leafWidth } });
+      }
+      lines.push(...generateArc(this.config.arcSegments, hinge, leafWidth, swingDir, sense, swingAngleRad));
     }
-    lines.push(...generateArc(this.config.arcSegments, rightHinge, leafWidth, swingDir, -hand as 1 | -1, swingAngleRad));
-
-    // Each leaf also swings the other way: the mirror image across the wall line, drawn as
-    // an arc only, as for a single leaf that swings both ways.
+    // A leaf that swings both ways also gets the mirror-image arc across the wall line.
     if (bothWays) {
       const opposite: Point2D = { x: -swingDir.x, y: -swingDir.y };
-      lines.push(...generateArc(this.config.arcSegments, leftHinge, leafWidth, opposite, -hand as 1 | -1, swingAngleRad));
-      lines.push(...generateArc(this.config.arcSegments, rightHinge, leafWidth, opposite, hand, swingAngleRad));
+      for (const { hinge, sense } of leaves) {
+        lines.push(...generateArc(this.config.arcSegments, hinge, leafWidth, opposite, -sense as 1 | -1, swingAngleRad));
+      }
     }
 
     const params: DoorSwingParameters = {

@@ -29,8 +29,6 @@ export function clipMeshToProjectionWindow(
   return far && clipAtDepth(far, plane, 'min', minDepth);
 }
 
-// A half's extent reaches the cut only up to float32 rounding, so its band comes from the side
-// it was clipped to, not from that extent (#12652).
 const banded = (below: MeshData | null, above: MeshData | null): BandedMesh[] => [
   ...(below ? [{ mesh: below, band: 'visible' as const }] : []),
   ...(above ? [{ mesh: above, band: 'overhead' as const }] : []),
@@ -45,7 +43,10 @@ export function splitMeshAtCut(mesh: MeshData, plane: SectionPlaneConfig): Bande
   return banded(clipAtDepth(mesh, plane, 'min', 0), clipAtDepth(mesh, plane, 'max', 0));
 }
 
-/** Whether a mesh's vertical extent straddles a plan cut, so one band would misclassify part of it (#12652). */
+/**
+ * Whether a mesh's vertical extent straddles a plan cut, so one band would misclassify part of it
+ * (#12652). Cardinal plan cuts only: reads world Y against `plane.position`.
+ */
 export function meshSpansPlanCut(mesh: MeshData, plane: SectionPlaneConfig, depths: ProjectionBandDepths): boolean {
   const bounds = worldBoundsOfMeshes([mesh]);
   if (!bounds) return false;

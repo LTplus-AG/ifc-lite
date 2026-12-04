@@ -234,7 +234,10 @@ export function outlineToProjectionLines(
   meta: { entityId: number; ifcType: string; modelIndex: number },
   plane: SectionPlaneConfig,
   depths: ProjectionBandDepths,
-  /** The band of a mesh clipped to one side of the cut, which its extent can misstate (#12652). */
+  /**
+   * The band of a mesh clipped to one side of the cut. Its extent reaches the cut only up to
+   * float32 rounding and can read `spanning`; that reading takes this band instead (#12652).
+   */
   band?: ProjectionBand,
 ): DrawingLine[] {
   // The outline provider itself is cardinal-only: `axisMin`/`axisMax` are
@@ -248,7 +251,8 @@ export function outlineToProjectionLines(
   const pos = plane.customPlane ? plane.customPlane.distance : plane.position;
   const dMin = signedAxisDepth(outline.axisMin, pos, plane.flipped);
   const dMax = signedAxisDepth(outline.axisMax, pos, plane.flipped);
-  const visibility = bandVisibility(band ?? classifyDepthRange(dMin, dMax, depths));
+  const classified = classifyDepthRange(dMin, dMax, depths);
+  const visibility = bandVisibility(band && classified === 'spanning' ? band : classified);
   if (visibility === null) return [];
 
   // Contours are 2D-only, so a scalar depth is all the geometry supports:

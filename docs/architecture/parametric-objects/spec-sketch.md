@@ -638,12 +638,15 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or
-  contains one at any depth is a load error. Containment is static: it follows the ops an op holds
-  or names in `of` and every `use` with `ref`, shared or not, and counts every `switch` case and
-  every op regardless of `when`. It stops at a `use` with `slot`; a mesh reached through a `use` with
-  `slot`, and a v1.1 host cut of a body that holds a supplied mesh, are open
-  ([Annex C](#annex-c-open-items) item 51). In a `union` a supplied mesh skips the kernel's
-  boolean: its triangles are appended to the result of the other operands.
+  contains one at any depth is a load error. Containment is static. It follows the ops an op
+  holds, the ops it names in `of`, and the ops of every representation of the definition each
+  `use` with `ref` inserts, shared or not. It counts every `switch` case, every op and every
+  representation entry regardless of `when`. It runs after [step 2](#steps) resolves the `ref`
+  children; an unresolved child makes the instance not evaluable, as for any unresolved
+  definition. It stops at a `use` with `slot`: a mesh reached through one, and a v1.1 host cut of
+  a body that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In a
+  `union` a supplied mesh skips the kernel's boolean: its triangles are appended to the result of
+  the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is
   SHA-256 over its RFC 8785 bytes. It travels in the file bundle as an embedded mesh node
@@ -1649,7 +1652,7 @@ Each item names the section it belongs to.
 48. The key of a nested lookup package in `dependencies.packages` and in `sourceHash` `packages`: how the use site prefixes the table name ([Hashes](#hashes)).
 49. What a file without `ifcxparam::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).
 50. Who runs flex cases and when, including those of definitions a file pins but does not embed ([Flex cases](#flex-cases)).
-51. Supplied meshes: whether a mesh digest must be on the locally provisioned pin list; whether a data package can carry mesh bytes; the status of an instance whose mesh digest is computed in step 6 and found unresolved, since `not evaluable` means never evaluated; whether a supplied mesh must be closed, and whether it carries normals or more than one material; what `mirror` (1.1) does to one; how the export mapping writes one; the exact schema of the mesh object; what the union-only rule does with a mesh reached through a `use` with `slot` (a value on a type node or an instance, a slot `default`, a value a `use` op's `values` binds, or a nested slot inside a candidate), which error kind and step apply, and whether a branch not taken counts; whether a host cut (1.1) may subtract from a body that holds a supplied mesh; and, outside meshes, what a shared `use` means as a `difference` operand ([Supplied meshes](#supplied-meshes)).
+51. Supplied meshes: whether a mesh digest must be on the locally provisioned pin list; whether a data package can carry mesh bytes; the status of an instance whose mesh digest is computed in step 6 and found unresolved, since `not evaluable` means never evaluated; whether a supplied mesh must be closed, and whether it carries normals or more than one material; what `mirror` (1.1) does to one; how the export mapping writes one; the exact schema of the mesh object; what the union-only rule does with a mesh reached through a `use` with `slot` (a value on a type node or an instance, a slot `default`, a value a `use` op's `values` binds, or a nested slot inside a candidate), which error kind and step apply, and whether a branch not taken counts; whether a host cut (1.1) may subtract from a body that holds a supplied mesh; and what a shared `use` means as a `difference` operand at all (the union-only check already counts shared uses) ([Supplied meshes](#supplied-meshes)).
 52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).
 53. Which operands are geometry arguments, so that an error reaching them stops evaluation (`when`, the op member `material`, an op's `at`, `part`), whether an error that reaches only `ui.enabled` or `ui.visible` fails the instance, and whether an error that reaches only an envelope fails the instance when the effective profile leaves out `Clearance` ([Error model](#error-model)).
 54. How frames compose beyond the window's case: a `group` whose `at` has axes, a profile op's own `at` inside an `extrude` or `revolve`, a `use` op's `at` over the ops of a child that is not shared, and a `repeat` body ([Representations](#representations)).

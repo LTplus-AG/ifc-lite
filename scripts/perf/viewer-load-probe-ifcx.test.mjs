@@ -1,0 +1,75 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// The IFCX readiness rule (viewer-load-probe-ifcx.mjs), driven in Node through the page globals it reads, and the
+// IFCX plan rules (load-scoreboard-ifcx.mjs).
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { IFCX_LANES, ifcxPlan } from './load-scoreboard-ifcx.mjs';
+import { interactiveProbeIfcx, isIfcxOpen } from './viewer-load-probe-ifcx.mjs';
+
+const span = (name, start, end) => ({ name, start, end, thread: 'main', id: name, parentId: null });
+// Times are ms after the input event (t0); `spans` is what the IFCX branch records on its load.
+function page({ spans, settled = true, hook, settleAt = 400 }) {
+  const t0 = performance.now() - 20000;
+  const at = (ms) => (ms === null ? null : t0 + ms);
+  globalThis.__benchT0 = t0;
+  globalThis.__benchSettle = { at: at(settleAt), settlePaint: at(settleAt + 10), publish: at(300), publishPaint: at(310), change: t0 };
+  // An IFCX load never finishes its trace: end stays null.
+  globalThis.__IFC_LITE_LOAD_TRACE__ = { loads: () => [{ start: t0 + 1, end: null, attrs: {}, spans: spans.map((s) => ({ ...s, start: at(s.start), end: at(s.end) })) }] };
+  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ loading: !settled, models: new Map([['m', { loadState: settled ? 'complete' : 'loading' }]]) }) };
+  if (hook === undefined) delete globalThis.__ifc_lite_scene_settled__; else globalThis.__ifc_lite_scene_settled__ = hook;
+  globalThis.__ifc_lite_scene_settled_supported__ = true;
+}
+
+test('an IFCX load with no streamComplete or parser.complete is ready at the later of publish, camera.fit and the settle paint', () => {
+  page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
+  const open = interactiveProbeIfcx(1);
+  assert.ok(open, 'ready without the IFC milestones');
+  assert.equal(open.propsMs, 300);
+  assert.equal(open.geometryMs, 345);
+  assert.equal(open.interactiveMs, 410, 'the settle paint (settleAt + 10) is last');
+  assert.deepEqual(open.loadPaths, ['ifcx']);
+  assert.equal(open.sceneSettledCheck, 'settled');
+});
+
+test('not ready until the model is published, the store has settled and the scene hook agrees', () => {
+  page({ spans: [span('camera.fit', 330, 345)], hook: () => true });
+  assert.equal(interactiveProbeIfcx(1), null, 'no finalize.publish yet');
+  page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], settled: false, hook: () => true });
+  assert.equal(interactiveProbeIfcx(1), null, 'store still loading');
+  page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => false });
+  assert.equal(interactiveProbeIfcx(1), null, 'the viewer reports an unsettled scene (bounded hold)');
+});
+
+test('a published, settled load without a camera.fit span is held, then fails with its reason; it never takes a mark from the publish alone', () => {
+  page({ spans: [span('finalize.publish', 290, 300)], hook: () => true });
+  globalThis.__benchSettle.ifcxReadyAt = undefined;
+  assert.equal(interactiveProbeIfcx(1), null, 'inside the cap');
+  globalThis.__benchSettle.ifcxReadyAt = performance.now() - 6000;
+  const failed = interactiveProbeIfcx(1);
+  assert.match(failed.error, /no camera\.fit span/);
+  assert.equal(failed.interactiveMs, undefined);
+});
+
+test('the open picks the IFCX rule only when every file is IFCX', () => {
+  assert.equal(isIfcxOpen(['a/Tekla.ifcx']), true);
+  assert.equal(isIfcxOpen(['a.ifcx', 'b.ifc']), false);
+  assert.equal(isIfcxOpen([]), false);
+});
+
+test('the committed plan names the two fixtures and only the cold lanes; other lanes and formats are refused', () => {
+  const template = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
+  assert.deepEqual(template.lanes, IFCX_LANES);
+  assert.deepEqual(template.fixtures.map((f) => f.path.split('/').pop()), ['Tekla_House_TeklaHouse.ifcx', 'IFC_Hero_Model_IFC_Hero_Model.ifcx']);
+  const plan = ifcxPlan(template, { baseDist: 'dist', branchDist: 'dist', aa: true });
+  assert.deepEqual([plan.kind, plan.sides.base.label, plan.sides.branch.label], ['aa', 'main-A', 'main-B']);
+  for (const lanes of [['native-cold'], ['browser-warm'], ['browser-cold', 'boot']]) {
+    assert.throws(() => ifcxPlan({ ...template, lanes }, { baseDist: 'd', branchDist: 'd' }), /not measurable for IFCX/);
+  }
+  assert.throws(() => ifcxPlan({ ...template, fixtures: [{ name: 'x', path: 'a.ifc' }] }, { baseDist: 'd', branchDist: 'd' }), /not an \.ifcx/);
+  assert.throws(() => ifcxPlan(template, { baseDist: 'd' }), /required/);
+});

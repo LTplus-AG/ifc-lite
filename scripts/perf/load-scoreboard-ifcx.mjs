@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * IFCX entry to the load scoreboard. It fixes what an IFCX plan may ask for, fills in the two sides, and runs
+ * `load-scoreboard.mjs` unchanged:
+ *
+ *   node scripts/perf/load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] \
+ *     [--plan scripts/perf/ifcx-load-plan.json] [--resume] [--fixtures a,b] [--aa-reference aa/report.json]
+ *
+ * Lanes are `browser-cold` and `browser-cold-settled` only (README, "IFCX load probe"):
+ * - `native-cold` runs Rust `perf_probe`, which cannot load IFCX (load-scoreboard-native.mjs);
+ * - the warm lanes read a cache the IFCX branch does not write: it returns before the cache lookup
+ *   (useIfcLoader.ts, the `format === 'ifcx'` branch precedes `cache.lookup`), so a reopen would time another cold load;
+ * - `boot` and `-early` do not depend on the format and keep their own plans.
+ * `--aa` labels the two sides main-A and main-B, two copies of one build (the noise-floor run).
+ * Output identity is unverifiable for IFCX rows: its meshes carry no element geometry hash, and the report says so.
+ */
+
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isMainEntry } from '../lib/is-main-entry.mjs';
+
+export const IFCX_LANES = ['browser-cold', 'browser-cold-settled'];
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+
+/** The plan with its sides filled in; throws on a lane, a fixture or a side the IFCX probe cannot measure. */
+export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds } = {}) {
+  const lanes = template.lanes ?? IFCX_LANES;
+  if (lanes.length === 0) throw new Error('plan.lanes is empty');
+  for (const lane of lanes) if (!IFCX_LANES.includes(lane)) throw new Error(`lane ${lane} is not measurable for IFCX (allowed: ${IFCX_LANES.join(', ')})`);
+  if (!Array.isArray(template.fixtures) || template.fixtures.length === 0) throw new Error('plan.fixtures is empty');
+  for (const f of template.fixtures) if (!/\.ifcx$/i.test(f.path ?? '')) throw new Error(`fixture ${f.name} is not an .ifcx file: ${f.path}`);
+  if (!baseDist || !branchDist) throw new Error('--base-dist and --branch-dist are required (an A/A run passes the same dist twice)');
+  const [base, branch] = aa ? ['main-A', 'main-B'] : ['base', 'branch'];
+  return { ...template, kind: aa ? 'aa' : 'compare', lanes, rounds: rounds ?? template.rounds,
+    sides: { base: { label: base, dist: resolve(baseDist) }, branch: { label: branch, dist: resolve(branchDist) } } };
+}
+
+function parseArgs(argv) {
+  const opt = { command: argv[0] };
+  for (let i = 1; i < argv.length; i++) {
+    const key = argv[i].replace(/^--/, '');
+    opt[key] = key === 'resume' || key === 'aa' ? true : argv[++i];
+  }
+  return opt;
+}
+
+function main(opt) {
+  if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
+  const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
+  const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
+  const out = resolve(opt.out);
+  mkdirSync(out, { recursive: true });
+  const planPath = join(out, 'ifcx-plan.json');
+  writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
+  if (opt.resume) args.push('--resume');
+  for (const key of ['fixtures', 'aa-reference']) if (opt[key]) args.push(`--${key}`, opt[key]);
+  // Fixture paths in the plan are relative to the repository root.
+  return spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..') }).status ?? 1;
+}
+
+if (isMainEntry(import.meta.url)) {
+  try { process.exit(main(parseArgs(process.argv.slice(2)))); } catch (err) { console.error(err.message); process.exit(2); }
+}

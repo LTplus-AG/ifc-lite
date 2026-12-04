@@ -1786,7 +1786,7 @@ export class Scene {
    */
   queueMeshes(meshes: MeshData[]): void {
     this.triangleCounts.noteSources(meshes, true); this.geometryChanges.changed();
-    meshes = (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.take(meshes) ?? materializeCompactMeshes(meshes);
+    meshes = this.compactPages()?.take(meshes) ?? materializeCompactMeshes(meshes);
     for (let i = 0; i < meshes.length; i++) {
       const fragments = this.splitMeshForStreaming(meshes[i]);
       for (let j = 0; j < fragments.length; j++) {
@@ -1796,10 +1796,11 @@ export class Scene {
     }
   }
 
-  /** @internal scene-compact.ts host: a decoded paged mesh's bucket pieces for an armed capture (whole only if hydration would not split it). */
-  noteCapturedPieces(source: MeshData, pieces?: readonly MeshData[]): void { if (this.snapshots.capturing) for (const piece of pieces ?? (this.splitMeshForStreaming(source).length === 1 ? [source] : [])) this.snapshots.notePiece(piece, source); }
+  /** @internal scene-compact.ts host: a decoded paged mesh's bucket pieces (as it split them for the stream) for an armed capture. */
+  noteCapturedPieces(source: MeshData, pieces: readonly MeshData[]): void { if (this.snapshots.capturing) for (const piece of pieces) this.snapshots.notePiece(piece, source); }
   /** @internal scene-snapshot-lifecycle.ts host: a hydrating reopen's compact meshes go back to pages; false when a page refuses one. */
-  restoreCompactMeshes(meshes: readonly MeshData[]): boolean { return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.restore(meshes) ?? false; }
+  restoreCompactMeshes(meshes: readonly MeshData[]): boolean { return this.compactPages()?.restore(meshes) ?? false; }
+  private compactPages(): SceneCompact | null { return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost)); } // on first compact use
 
   /** True if the mesh queue has pending work. */
   hasQueuedMeshes(): boolean {

@@ -169,6 +169,41 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(captured.unchanged(), false, 'a paged mesh moved to a bucket since the swap');
   });
 
+  it('captures a compact mesh demoted mid-stream as the pieces it split into, and a reopen hydrates them all', async () => {
+    const gpu = fakeGpu();
+    const limits = Scene as unknown as { STREAMING_FRAGMENT_MAX_INDICES: number };
+    const maxIndices = limits.STREAMING_FRAGMENT_MAX_INDICES;
+    limits.STREAMING_FRAGMENT_MAX_INDICES = 18; // a box (36 indices) splits in two
+    try {
+      const scene = await newScene();
+      const out: { captured: { snapshot: SceneSnapshot } | null; dropped: string | null } = { captured: null, dropped: null };
+      scene.captureNextFinalize((snapshot) => { out.captured = { snapshot }; }, (reason) => { out.dropped = reason; });
+      scene.clearFlatGeometry();
+      scene.queueMeshes([triangle(1, 0, RED), ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }])]);
+      flushAll(scene, gpu);
+      assert.deepEqual(ids(pages(scene)), [11], 'paged while the stream is still open');
+      assert.equal(scene.demoteCompact(), true); // joins the open stream as fragments
+      flushAll(scene, gpu);
+      await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+      flushAll(scene, gpu);
+      assert.equal(out.dropped, null);
+      assert.ok(out.captured, 'the demoted mesh\'s pieces are the bucket\'s pieces');
+      assert.equal(out.captured.snapshot.pieceCount, 3, 'the triangle and both halves of #11');
+      assert.deepEqual(ids(buckets(scene)), [1, 11, 11]);
+      assert.deepEqual(pages(scene), []);
+
+      const reopen = await newScene();
+      const adoption = reopen.adoptSceneSnapshot(await roundTrip(out.captured.snapshot), gpu.device, gpu.pipeline)!;
+      assert.ok(adoption);
+      // The cache stores #11 as the settle decoded it: f32, split again by the hydration.
+      assert.equal(reopen.hydrateSceneSnapshot(adoption, [triangle(1, 0, RED), f32Box({ expressId: 11, at: [0, 0, 0], color: GREY })]), true);
+      assert.deepEqual(ids(buckets(reopen)), [1, 11, 11]);
+      assert.equal(reopen['meshDataMap'].get(11)?.length, 2, 'both pieces registered for picking');
+    } finally {
+      limits.STREAMING_FRAGMENT_MAX_INDICES = maxIndices;
+    }
+  });
+
   it('reopens with the stored bucket batches and the compact meshes on pages, decoding none, and settles without a finalize', async () => {
     const gpu = fakeGpu();
     const { captured } = await coldLoad(load(), gpu);

@@ -39,8 +39,8 @@ export interface SceneCompactHost {
   colorKey(color: readonly [number, number, number, number], material?: MeshData['material']): string;
   addMeshData(mesh: MeshData): void;
   splitMeshForStreaming(mesh: MeshData): MeshData[];
-  /** A decoded mesh joins the stream's buckets: a finished-scene capture counts it as queued (`pieces`: its queued pieces; else it is appended whole). */
-  noteCapturedPieces(source: MeshData, pieces?: readonly MeshData[]): void;
+  /** A decoded mesh joins the stream's buckets as `pieces` (split as any streamed mesh): a finished-scene capture counts them as queued. */
+  noteCapturedPieces(source: MeshData, pieces: readonly MeshData[]): void;
   appendToBatches(meshes: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean, sourceCounted: boolean): void;
   /** `appendToBatches`' own per-mesh validation: whether it would refuse `mesh` (no topology-safe f32 frame). */
   refusesBucketPath(mesh: MeshData): boolean;

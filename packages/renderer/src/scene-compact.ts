@@ -336,12 +336,15 @@ export class SceneCompact {
     // `drain` uploaded them, so its device is known. While a stream or its finalize is under way they
     // join it as fragments; a synchronous rebuild would republish the batch list without the stream's.
     const streaming = this.streaming;
-    if (streaming) for (const [source, kept] of moving) { this.editPieces.add(kept); scene.noteCapturedPieces(source); }
+    // Streamed, they join split like any streamed mesh: a capture notes exactly those pieces, as a reopen splits them.
+    const appended = streaming ? sources.flatMap((source) => { const pieces = scene.splitMeshForStreaming(source); scene.noteCapturedPieces(source, pieces); return pieces; }) : sources;
+    const placed = appended.map((piece) => scene.modelTranslations.placeMesh(piece));
+    if (streaming) for (const piece of placed) this.editPieces.add(piece);
     let failure: unknown, failed = false;
-    try { scene.appendToBatches(sources, this.gpu!.device, this.gpu!.pipeline, streaming, true); } catch (error) { failure = error; failed = true; }
+    try { scene.appendToBatches(appended, this.gpu!.device, this.gpu!.pipeline, streaming, true); } catch (error) { failure = error; failed = true; }
     // The append validates before it changes anything and builds GPU batches last. If it refused the
     // meshes outright they are in no bucket: the pages still draw them, so pages and registrations stay.
-    if (failed && !moving.every(([, kept]) => scene.meshDataMap.get(kept.expressId)?.includes(kept))) {
+    if (failed && !placed.every((piece) => scene.meshDataMap.get(piece.expressId)?.includes(piece))) {
       for (const source of sources) scene.addMeshData(source);
       throw failure;
     }

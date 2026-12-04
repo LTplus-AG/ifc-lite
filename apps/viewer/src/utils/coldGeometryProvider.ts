@@ -104,8 +104,9 @@ export function makeColdGeometryProvider(input: {
     const start = geometrySectionOffset + info.byteOffset;
     const stored = await readRange(source, start, start + info.byteLength);
     const meshes = await decodeGeometryChunk(stored, info, version, { sharedArena: true });
-    // Do not evict useful neighbours for a chunk that cannot itself be retained.
-    if (budget === 0 || heldBytes([meshes]) > budget) return meshes;
+    // Do not evict useful neighbours for a chunk that cannot itself be retained; the cache is still re-measured,
+    // since a cached compact chunk may have grown past the budget by a decode since its last access.
+    if (budget === 0 || heldBytes([meshes]) > budget) { trim(); return meshes; }
     lru.set(index, meshes);
     trim();
     return meshes;

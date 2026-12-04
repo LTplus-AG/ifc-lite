@@ -172,6 +172,28 @@ describe('makeColdGeometryProvider', () => {
     assert.ok(restored.compact, 'read back compact, undecoded');
   });
 
+  it('an oversized miss still re-measures the cache: a cached compact chunk grown by a decode is evicted then', async () => {
+    const large = mesh(2, [1000, 0, 0]);
+    large.positions = new Float32Array(3000);
+    large.normals = new Float32Array(3000);
+    const { section, chunks } = await compactFixture([large]);
+    const [probe] = await makeColdGeometryProvider({ source: section, geometrySectionOffset: 0, chunks, version: FORMAT_VERSION })
+      .loadMeshesInBounds([-1, -1, -1], [2, 2, 2]);
+    const p = probe.compact!.payload;
+    const stored = [...new Set([p.records, p.indices, p.table, p.windows, p.bounds, p.cells].map((a) => a.buffer))].reduce((sum, b) => sum + b.byteLength, 0);
+    const source = new ReadCountingBlob([section]);
+    const provider = makeColdGeometryProvider({ source, geometrySectionOffset: 0, chunks, version: FORMAT_VERSION, decodedCacheBytes: stored });
+    const [first] = await provider.loadMeshesInBounds([-1, -1, -1], [2, 2, 2]);
+    assert.ok(copyMeshShell(first).positions.length > 0); // grows past the budget after it entered, with no hit since
+    const [far] = await provider.loadMeshesInBounds([1000, 0, 0], [1002, 2, 2]);
+    assert.equal(far.positions.length, 3000, 'the oversized chunk is served, not retained');
+    assert.equal(source.reads, 2);
+    const [restored] = await provider.loadMeshesInBounds([-1, -1, -1], [2, 2, 2]);
+    assert.equal(source.reads, 3, 'that miss trimmed the grown compact chunk, so this load reads it back');
+    assert.notStrictEqual(restored, first);
+    assert.ok(restored.compact, 'read back compact, undecoded');
+  });
+
   it('#10264 rejects invalid cache budgets instead of silently losing the byte bound', async () => {
     const { section, chunks } = await makeFixture();
     for (const decodedCacheBytes of [-1, NaN, Infinity, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
@@ -181,8 +203,8 @@ describe('makeColdGeometryProvider', () => {
   });
 });
 
-/** A section of one compact unit box, as a geometry worker encodes it (level 10, cell 0). */
-async function compactFixture() {
+/** A section of one compact unit box, as a geometry worker encodes it (level 10, cell 0), and any `extra` f32 meshes. */
+async function compactFixture(extra: readonly MeshData[] = []) {
   await loadCompactGeometry();
   // One unit box as a geometry worker encodes it (level 10, cell 0).
   const payload: CompactPayload = { records: new Uint8Array(96), indices: Uint16Array.from([0, 1, 2, 1, 3, 2, 4, 6, 5, 5, 6, 7]),
@@ -195,6 +217,6 @@ async function compactFixture() {
   const compact = [{ expressId: 7, positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0),
     color: [1, 0, 0, 1], ifcType: 'IFCWALL', compact: { batch: 0, row: 0 } }] as unknown as MeshData[];
   adoptCompactMeshes(compact, [payload]);
-  const section = await buildGeometrySectionV13(compact, coordInfo);
+  const section = await buildGeometrySectionV13([...compact, ...extra], coordInfo);
   return { section, chunks: openGeometryChunksV13(section, 0, FORMAT_VERSION).chunks };
 }

@@ -115,6 +115,7 @@ export function buildLevelMarkers(
       // Right-aligned against the symbol in drawing space (the exporters turn
       // that around on a sheet that mirrors X).
       text: { at: { x: lineStart - symbol / 2, y }, heightM: textHeight, value: label },
+      paperMm: { symbol: options.symbolMm ?? 3, text: options.textMm ?? 2.5 },
     };
   });
 }

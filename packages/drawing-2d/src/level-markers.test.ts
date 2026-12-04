@@ -145,4 +145,45 @@ describe('level markers', () => {
     const plain = text(await marked('z'));
     expect(plain.map((t) => [t.hAlign, t.rotationDeg])).toEqual([['right', 0], ['right', 0], ['right', 0]]);
   });
+
+  it('puts the markers on a drawing finished from a batch session, as generateFromSource does', async () => {
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const config = createSectionConfig('z', 0, { projectionDepth: 10, scale: 100 });
+    const levelMarkerOptions = { textMm: 3 };
+    const session = generator.beginDrawing(config, { useGPU: false, mergeLines: false, levelStoreys: STOREYS, levelMarkerOptions });
+    await session.addGeometry([wall()]);
+    const needs = session.endGeometry();
+    if (needs.depthRaster || needs.openSurfaceEntities.size > 0) session.addOcclusion([wall()]);
+    const drawing = session.finish();
+    expect(drawing.levelMarkers?.map((m) => m.label)).toEqual(['Ground ±0.00', 'First +3.10', 'Roof +6.15']);
+    const whole = await generator.generate([wall()], config, { useGPU: false, mergeLines: false, levelStoreys: STOREYS, levelMarkerOptions });
+    expect(drawing.levelMarkers).toEqual(whole.levelMarkers);
+    expect(drawing.bounds).toEqual(whole.bounds);
+  });
+
+  it('keeps the symbol and label at their paper size when the sheet is exported at another scale', async () => {
+    const drawing = await marked(); // built at 1:100: 3 mm symbol, 2.5 mm label
+    const at = (factor: number) => {
+      const svg = exportToSVG(drawing, { paperSize: PAPER_SIZES.A3_LANDSCAPE, scale: COMMON_SCALES.find((s) => s.factor === factor)! });
+      const group = /<g data-level="Ground"[^>]*>([\s\S]*?)<\/g>/.exec(svg)![1];
+      const lines = [...group.matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+      return { fontSize: Number(/font-size="([\d.]+)"/.exec(group)![1]), symbolMm: Math.abs(lines[1][0] - lines[1][2]), datum: lines[0] };
+    };
+    for (const factor of [100, 200, 50]) {
+      const { fontSize, symbolMm, datum } = at(factor);
+      expect(fontSize, `1:${factor}`).toBeCloseTo(2.5, 3);
+      expect(symbolMm, `1:${factor}`).toBeCloseTo(3, 3);
+      // The datum line still starts at the symbol's outer edge and runs across the drawing.
+      expect(Math.abs(datum[2] - datum[0]), `1:${factor}`).toBeGreaterThan(1.5);
+    }
+  });
+
+  it('aligns the DXF label away from the drawing under a coordinateTransform that turns the sheet', async () => {
+    const turned = parseDxf(exportToDXF(await marked('z'), { coordinateTransform: (p) => ({ x: -p.x, y: -p.y }) }))
+      .entities.filter((e): e is DxfTextEntity => e.kind === 'text' && e.layer === 'IFC-LEVELS');
+    expect(turned.length).toBe(3);
+    // Drawing -X (away from the drawing) is output +X: the text hangs from its left and still reads upright.
+    expect(turned.map((t) => [t.hAlign, t.rotationDeg])).toEqual([['left', 0], ['left', 0], ['left', 0]]);
+  });
 });

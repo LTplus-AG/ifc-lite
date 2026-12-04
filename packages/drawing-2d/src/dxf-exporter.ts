@@ -206,7 +206,7 @@ export class DXFExporter {
       }
     }
 
-    writeLevelMarkers(writer, drawing.levelMarkers, map, flipX, (text, layer) => writeText(writer, text, layer, map));
+    writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
 
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color);

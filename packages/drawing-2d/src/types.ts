@@ -290,6 +290,8 @@ export interface LevelMarker {
   symbol: Line2D[];
   /** The label, set to the side of the symbol that faces away from the drawing. */
   text: { at: Point2D; heightM: number; value: string };
+  /** Symbol width and label height on paper (mm) the geometry was sized for; an SVG export at another scale keeps them. */
+  paperMm?: { symbol: number; text: number };
 }
 
 /**

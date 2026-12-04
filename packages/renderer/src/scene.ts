@@ -1112,8 +1112,8 @@ export class Scene {
     let refused: Set<MeshData> | undefined;
     for (const meshData of meshDataArray) if (this.refusesBucketPath(meshData, topology)) (refused ??= new Set()).add(meshData);
     if (refused) {
-      const [first] = refused;
-      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first.expressId}${refused.size > 1 ? ' and others' : ''} have no topology-safe f32 frame; skipped`);
+      const ids = new Set(Array.from(refused, (mesh) => mesh.expressId)), [first] = ids;
+      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have no topology-safe f32 frame; skipped`);
       meshDataArray = meshDataArray.filter((meshData) => !refused.has(meshData));
       if (meshDataArray.length === 0) return;
     }

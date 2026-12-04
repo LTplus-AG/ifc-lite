@@ -43,6 +43,12 @@ fn line_of<'a>(output: &'a str, ty: &str, needle: &str) -> &'a str {
     output.lines().find(|l| l.contains(&format!("={ty}(")) && l.contains(needle)).unwrap_or_else(|| panic!("no {ty} with {needle}:\n{output}"))
 }
 
+/// The regenerated copy of set `name`: its line that is not source record `source`.
+fn copy_of<'a>(output: &'a str, name: &str, source: u32) -> &'a str {
+    let prefix = format!("#{source}=");
+    output.lines().find(|l| l.contains(&format!("'{name}'")) && !l.starts_with(&prefix)).unwrap_or_else(|| panic!("no copy of {name}:\n{output}"))
+}
+
 #[test]
 fn an_edited_set_of_one_element_keeps_its_global_ids() {
     let output = export_edit("Pset_Own", "A");
@@ -57,7 +63,7 @@ fn of_two_relations_the_withheld_one_gives_its_global_id() {
     let output = export_edit("Pset_Dup", "D");
     // TS also asserts #61 is still written with its GlobalId, and the copy gets
     // a new one; Rust withholds #61 there (#12647), whose PR adds both checks.
-    let copy = output.lines().find(|l| l.contains("'Pset_Dup'") && !l.starts_with("#61=")).expect("copy");
+    let copy = copy_of(&output, "Pset_Dup", 61);
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('4dupRelOwnGlobalId0001'"), "{output}");
 }
@@ -66,7 +72,7 @@ fn of_two_relations_the_withheld_one_gives_its_global_id() {
 fn of_two_elements_on_separate_relations_the_edited_one_keeps_its_relation_global_id() {
     let output = export_edit("Pset_TwoRels", "T");
     // As above: the set checks come with the #12647 fix.
-    let copy = output.lines().find(|l| l.contains("'Pset_TwoRels'") && !l.starts_with("#51=")).expect("copy");
+    let copy = copy_of(&output, "Pset_TwoRels", 51);
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('3twoRelRelAGlobalId001'"), "{output}");
 }
@@ -76,6 +82,6 @@ fn a_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
     let output = export_edit("Pset_Shared", "S");
     assert!(output.contains("#41=IFCPROPERTYSET('2sharedSetGlobalId0001'"), "{output}");
     assert!(output.contains("#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#9),#41);"), "{output}");
-    let copy = output.lines().find(|l| l.contains("'Pset_Shared'") && !l.starts_with("#41=")).expect("copy");
-    assert!(!copy.contains("'2sharedSetGlobalId0001'"), "{output}");
+    // `export_edit` rules out the copy repeating #41's GlobalId.
+    copy_of(&output, "Pset_Shared", 41);
 }

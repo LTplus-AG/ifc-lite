@@ -320,14 +320,18 @@ export function tessellationRecord(tessellation: TessellationConversion, line: s
   return { line: out, done: out === null || !tessellation.isRetype(id) };
 }
 
+/** Whether `type` is written only into a converted set's records: with no source records to say a set consumes it, it stands alone and blocks the export (#12565). */
+export const consumedBySet = (type: string, from: string, to: string): boolean =>
+  to === 'IFC2X3' && (from === 'IFC4' || from === 'IFC4X3') && [POINTS, FACE, FACE_WITH_VOIDS].includes(type);
+
 /** The loss-preview classification of a tessellation type going to IFC2X3 when no source records say more (#12565), or undefined for any other type. */
-export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed' | 'blocked'; droppedAttributes: readonly string[] } | undefined {
+export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
   if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return undefined;
   // Closed, and so the target, is a value of the record: without the record both are possible.
   if (type === TRIANGULATED) return { targetType: BOTH_TARGETS, kind: 'lossy', droppedAttributes: ['Normals'] };
   if (type === POLYGONAL) return { targetType: BOTH_TARGETS, kind: 'renamed', droppedAttributes: [] };
-  // Their values are written into the face records, but only a converted set consumes them, and without the records none is known to: a point list or face record that stands alone blocks the export.
-  if ([POINTS, FACE, FACE_WITH_VOIDS].includes(type)) return { targetType: type, kind: 'blocked', droppedAttributes: attributes ?? [] };
+  // Their values are written into the face records; a map has no IFC2X3 home.
+  if ([POINTS, FACE, FACE_WITH_VOIDS].includes(type)) return { targetType: type, kind: 'renamed', droppedAttributes: [] };
   if (MAP_TYPES.includes(type as MapType)) return { targetType: type, kind: 'lossy', droppedAttributes: attributes ?? [] };
   return undefined;
 }

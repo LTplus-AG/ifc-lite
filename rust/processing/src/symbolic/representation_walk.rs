@@ -94,7 +94,7 @@ pub(super) fn walk_own_representations(
         let rep_identifier = shape_rep
             .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
             .unwrap_or("");
-        if !is_symbolic_identifier(rep_identifier) {
+        if !is_symbolic_representation(&shape_rep, decoder) {
             continue;
         }
         has_symbolic = true;
@@ -126,4 +126,70 @@ pub(super) fn walk_own_representations(
 
 pub(super) fn is_symbolic_identifier(rep_identifier: &str) -> bool {
     matches!(rep_identifier, "Plan" | "Annotation" | "FootPrint" | "Axis")
+}
+
+/// `RepresentationType` values of a 3D body. A representation of one of these
+/// is never a plan symbol, whatever its context.
+fn is_three_d_body_type(rep_type: &str) -> bool {
+    matches!(
+        rep_type,
+        "SweptSolid"
+            | "AdvancedSweptSolid"
+            | "Brep"
+            | "AdvancedBrep"
+            | "CSG"
+            | "Clipping"
+            | "SurfaceModel"
+            | "SolidModel"
+            | "Tessellation"
+            | "BoundingBox"
+            | "SectionedSpine"
+    )
+}
+
+/// Whether the context of `shape_rep`, or a parent of it, has `ContextType`
+/// `Plan`. A subcontext's own `ContextType` may be derived (`*`), so the
+/// `ParentContext` chain is followed, bounded and cycle-safe.
+fn in_plan_context(shape_rep: &ifc_lite_core::DecodedEntity, decoder: &mut EntityDecoder) -> bool {
+    let mut next = shape_rep.get_ref(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index());
+    let mut seen = Vec::new();
+    while let Some(id) = next {
+        if seen.len() >= ifc_lite_core::MAX_CONTEXT_DEPTH || seen.contains(&id) {
+            return false;
+        }
+        seen.push(id);
+        let Ok(context) = decoder.decode_by_id(id) else {
+            return false;
+        };
+        if context.string_at(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE) == Some("Plan")
+        {
+            return true;
+        }
+        next = (context.ifc_type == IfcType::IfcGeometricRepresentationSubContext)
+            .then(|| {
+                context.get_ref(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT.index())
+            })
+            .flatten();
+    }
+    false
+}
+
+/// Whether an `IfcShapeRepresentation` carries plan symbols: an enumerated
+/// identifier, or `Annotation2D` (Bonsai writes window symbols as 'Body' /
+/// 'Annotation2D'), or a `Plan` context with a non-3D-body type (#12675).
+pub(super) fn is_symbolic_representation(
+    shape_rep: &ifc_lite_core::DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> bool {
+    let identifier = shape_rep
+        .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
+        .unwrap_or("");
+    if is_symbolic_identifier(identifier) {
+        return true;
+    }
+    let rep_type = shape_rep
+        .string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE)
+        .unwrap_or("");
+    rep_type == "Annotation2D"
+        || (!is_three_d_body_type(rep_type) && in_plan_context(shape_rep, decoder))
 }

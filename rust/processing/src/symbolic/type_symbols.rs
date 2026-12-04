@@ -14,8 +14,8 @@
 use super::items::resolve_mapping_origin;
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
+use super::representation_walk::{emit_shape_representation, is_symbolic_representation};
 use super::transform::{compose_transforms, resolve_context_transform, resolve_object_placement};
-use super::representation_walk::{emit_shape_representation, is_symbolic_identifier};
 use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
@@ -82,7 +82,7 @@ pub(super) fn walk_type_representation_maps(
         let rep_identifier = shape_rep
             .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
             .unwrap_or("");
-        if !is_symbolic_identifier(rep_identifier) {
+        if !is_symbolic_representation(&shape_rep, decoder) {
             continue;
         }
         // As if wrapped in an occurrence representation of the same context

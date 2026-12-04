@@ -55,13 +55,17 @@ fn copy_of<'a>(output: &'a str, name: &str, source: u32) -> &'a str {
     output.lines().find(|l| l.contains(&format!("'{name}'")) && !l.starts_with(&prefix)).unwrap_or_else(|| panic!("no copy of {name}:\n{output}"))
 }
 
+/// The relation line whose RelatingPropertyDefinition is the record on `set_line`.
+fn rel_of<'a>(output: &'a str, set_line: &str) -> &'a str {
+    line_of(output, "IFCRELDEFINESBYPROPERTIES", &format!(",#{});", &set_line[1..set_line.find('=').unwrap()]))
+}
+
 #[test]
 fn an_edited_set_of_one_element_keeps_its_global_ids() {
     let output = export_edit("Pset_Own", "A");
     let set = line_of(&output, "IFCPROPERTYSET", "'Pset_Own'");
     assert!(set.contains("('1ownSetGlobalId0000001'") && !set.starts_with("#32="), "{output}");
-    let set_ref = format!(",#{});", &set[1..set.find('=').unwrap()]);
-    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('1ownRelGlobalId0000001'"), "{output}");
+    assert!(rel_of(&output, set).contains("('1ownRelGlobalId0000001'"), "{output}");
 }
 
 #[test]
@@ -70,8 +74,7 @@ fn of_two_relations_the_withheld_one_gives_its_global_id() {
     // TS also asserts #61 is still written with its GlobalId, and the copy gets
     // a new one; Rust withholds #61 there (#12647), whose PR adds both checks.
     let copy = copy_of(&output, "Pset_Dup", 61);
-    let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
-    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('4dupRelOwnGlobalId0001'"), "{output}");
+    assert!(rel_of(&output, copy).contains("('4dupRelOwnGlobalId0001'"), "{output}");
 }
 
 #[test]
@@ -79,8 +82,7 @@ fn of_two_elements_on_separate_relations_the_edited_one_keeps_its_relation_globa
     let output = export_edit("Pset_TwoRels", "T");
     // As above: the set checks come with the #12647 fix.
     let copy = copy_of(&output, "Pset_TwoRels", 51);
-    let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
-    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('3twoRelRelAGlobalId001'"), "{output}");
+    assert!(rel_of(&output, copy).contains("('3twoRelRelAGlobalId001'"), "{output}");
 }
 
 #[test]
@@ -88,10 +90,10 @@ fn a_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
     let output = export_edit("Pset_Shared", "S");
     // #41 is written as it was, with #9's unedited value, and #42 relates #9 alone.
     let set = line_of(&output, "IFCPROPERTYSET", "'2sharedSetGlobalId0001'");
-    assert!(set.starts_with("#41=") && set.ends_with(",(#40));") && line_of(&output, "IFCPROPERTYSINGLEVALUE", "IFCLABEL('s')").starts_with("#40="), "{output}");
+    assert!(set.starts_with("#41=") && set.ends_with(",(#40));"), "{output}");
+    assert!(line_of(&output, "IFCPROPERTYSINGLEVALUE", "IFCLABEL('s')").starts_with("#40="), "{output}");
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", "'2sharedRelGlobalId0001'").ends_with(",(#9),#41);"), "{output}");
     // The copy is related to #8; `export_edit` rules out it repeating either GlobalId.
     let copy = copy_of(&output, "Pset_Shared", 41);
-    let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
-    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains(",(#8),"), "{output}");
+    assert!(rel_of(&output, copy).contains(",(#8),"), "{output}");
 }

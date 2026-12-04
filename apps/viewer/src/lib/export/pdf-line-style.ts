@@ -12,14 +12,15 @@
  * changes a weight — printing the same model at two different line hierarchies
  * from one app, with nothing failing. Both writers now read this table.
  *
- * The values are the shipped section-PDF ones, moved verbatim: this extraction
- * is behaviour-preserving, so the section PDF's bytes must not change.
+ * The pen itself (per-category and per-IFC-type width, hidden dash) now lives
+ * in `resolveDrawingPen` in drawing-2d, shared with the SVG and canvas writers
+ * (#12697); this only adapts it to jsPDF's shape.
  *
  * mm on paper, not world units — line weights are a drafting convention and do
  * NOT scale with the drawing's 1:N factor.
  */
 
-import type { LineCategory, VisibilityState } from '@ifc-lite/drawing-2d';
+import { resolveDrawingPen, type LineCategory, type VisibilityState } from '@ifc-lite/drawing-2d';
 
 /** Stroke style for one line, in PDF page units (mm). */
 export interface PdfLineStyle {
@@ -28,25 +29,6 @@ export interface PdfLineStyle {
   /** jsPDF dash pattern in mm. Empty means a solid stroke. */
   dash: number[];
 }
-
-/** Base stroke width per category, in mm on paper. */
-const BASE_LINE_WIDTH_MM: Readonly<Record<LineCategory, number>> = {
-  // Matches the cut-polygon outline stroke width; category `cut` lines are the
-  // fallback path for entities whose polygon reconstruction failed (#2119).
-  cut: 0.5,
-  hidden: 0.18,
-  silhouette: 0.35,
-  crease: 0.18,
-  boundary: 0.25,
-  annotation: 0.13,
-  projection: 0.25,
-};
-
-/** Width for a category the table does not know (kept from the old `default:`). */
-const FALLBACK_LINE_WIDTH_MM = 0.25;
-
-/** The one dash pattern used for anything occluded, in mm. */
-const HIDDEN_DASH_MM: readonly number[] = [1, 0.6];
 
 /**
  * Weight and dash for a drawing line.
@@ -62,11 +44,8 @@ const HIDDEN_DASH_MM: readonly number[] = [1, 0.6];
 export function pdfLineStyleFor(
   category: LineCategory,
   visibility: VisibilityState,
+  ifcType?: string,
 ): PdfLineStyle {
-  const base = BASE_LINE_WIDTH_MM[category] ?? FALLBACK_LINE_WIDTH_MM;
-  const dashed = category === 'hidden' || visibility === 'hidden';
-  return {
-    lineWidthMm: visibility === 'hidden' ? base * 0.7 : base,
-    dash: dashed ? [...HIDDEN_DASH_MM] : [],
-  };
+  const { widthMm, dashMm } = resolveDrawingPen(category, visibility, ifcType);
+  return { lineWidthMm: widthMm, dash: dashMm };
 }

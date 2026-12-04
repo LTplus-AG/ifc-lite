@@ -338,7 +338,7 @@ function writeDrawing(
 
     // Shared with the section PDF so the two writers cannot drift into two
     // different line hierarchies for the same model.
-    const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility);
+    const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
     const p0: Point2D = worldPointToPdfMm(start, transform);
     const p1: Point2D = worldPointToPdfMm(end, transform);
     doc.setLineWidth(lineWidthMm);

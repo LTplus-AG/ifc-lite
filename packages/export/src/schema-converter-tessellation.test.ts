@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /** #12565, as Rust `schema_tessellation_tests.rs`: tessellated face sets reach IFC2X3 as faceted breps or surface models. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter, exportToStep } from './step-exporter.js';
 import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
@@ -350,6 +350,20 @@ ${shape(12, '#11')}`;
       }
     });
 
+    it('blocks the face set, rather than throw, when the source cannot be read record by record', async () => {
+      // The wall's PredefinedType has no IFC2X3 slot: a lossy type whose records the report reads again later.
+      const store = await parse(model('IFC4', `${cube('.T.')}\n#20=IFCWALL('2O2Fr$t4X7Zf8NOew3FLOH',$,'W',$,$,$,$,$,.SOLIDWALL.);`));
+      const read = vi.spyOn(store.entityIndex.byId, 'get').mockImplementation(() => { throw new Error('source record is unavailable'); });
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        expect(analyzeConversionLoss(store, 'IFC4', 'IFC2X3').entries).toContainEqual(expect.objectContaining({ sourceType: 'IFCTRIANGULATEDFACESET', kind: 'blocked', expressIds: [11] }));
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining('Could not read the tessellated records'), expect.any(Error));
+      } finally {
+        read.mockRestore();
+        warning.mockRestore();
+      }
+    });
+
     it('names the target each set is written as, and no other', async () => {
       const closed = await preview(cube('.T.', '(((0.,0.,1.)))'));
       expect(closed.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
@@ -425,6 +439,11 @@ ${shape(12, '#11')}`;
     expect(record(step, 10)).toBeUndefined();
     const noted = cube('.T.').replace('#12=IFCSHAPEREPRESENTATION', '/* note */ #12=IFCSHAPEREPRESENTATION');
     expect(record((await convert(noted)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
+  });
+
+  it('reads an escaped Tessellation label as Tessellation, and retypes it', async () => {
+    const escaped = cube('.T.').replace("'Tessellation'", "'\\X2\\0054\\X0\\essellation'");
+    expect(record((await convert(escaped)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
   });
 });
 

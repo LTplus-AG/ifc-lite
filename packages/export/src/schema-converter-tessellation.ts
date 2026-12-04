@@ -40,6 +40,7 @@
  * source is read, before any record is written. Armed only for an unedited
  * full export, like the structural pre-passes.
  */
+import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { replaceStepArgument } from './step-argument-parser.js';
@@ -155,7 +156,7 @@ export class TessellationConversion {
     const reps: { id: number; items: number[] }[] = [];
     for (const id of source.ids(SHAPE)) {
       const slots = source.slots(id);
-      if (stepString(slots?.[REPRESENTATION_TYPE])?.toLowerCase() !== 'tessellation') continue;
+      if (decodeStepStringLiteral(stepString(slots?.[REPRESENTATION_TYPE]) ?? '').toLowerCase() !== 'tessellation') continue;
       const refs = listItems(slots?.[3])?.map(slotRef);
       if (!refs || refs.some((r) => r === null)) continue;
       // A styled item may sit among the items; it names one of them and says nothing of the shape.

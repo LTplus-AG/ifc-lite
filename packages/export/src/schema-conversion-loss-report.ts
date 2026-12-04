@@ -280,7 +280,10 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
-    const tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); // #12565: record by record, as the export reads them
+    let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
+    try { tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
+      console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
+    }
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).

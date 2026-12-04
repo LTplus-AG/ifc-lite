@@ -47,14 +47,11 @@ fn text(content: &[u8], s: &Span) -> String {
     String::from_utf8_lossy(&content[s.start..s.end]).into_owned()
 }
 
-/// Whether the slot is the string `Tessellation`, in any case.
+/// Whether the slot is the string `Tessellation`, in any case, escapes decoded.
 fn is_tessellation(slot: &str) -> bool {
     let bare = crate::step_slot::without_comments(slot);
-    let t = bare.as_str();
-    t.len() >= 2
-        && t.starts_with('\'')
-        && t.ends_with('\'')
-        && t[1..t.len() - 1].eq_ignore_ascii_case("tessellation")
+    ifc_lite_core::step_encoding::decode_step_literal(bare.as_bytes())
+        .is_some_and(|t| t.eq_ignore_ascii_case("tessellation"))
 }
 
 /// The tessellation-related records of a source: their types, spans, and the sets in file order.

@@ -83,6 +83,16 @@ fn a_closed_triangulated_set_is_a_faceted_brep_with_shared_points() {
 }
 
 #[test]
+fn an_escaped_tessellation_label_is_read_as_tessellation() {
+    let escaped = cube(".T.", "$").replace("'Tessellation'", r"'\X2\0054\X0\essellation'");
+    let (out, _) = convert("IFC4", &escaped).unwrap();
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));"
+    );
+}
+
+#[test]
 fn coord_index_is_one_based() {
     let (out, _) = convert("IFC4", &cube(".T.", "$")).unwrap();
     let loop_ = of_type(&out, "IFCPOLYLOOP").remove(0);

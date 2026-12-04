@@ -49,8 +49,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const gatherElements = gatherClashElements;
   const PAINT_FRAME_WAIT_MS = 250;
   /**
-   * Why a run over the gathered elements cannot go ahead, or null. Every runner and re-run passes here after
-   * gathering, so a shape-only model the panel's disabled buttons guard against cannot reach the engine another way.
+   * Why a run over the gathered elements cannot go ahead, or null. Every runner here, and so every re-run,
+   * passes it after gathering, so it refuses a shape-only model as the panel's disabled run buttons do.
    */
   const refusalFor = (elements: readonly ClashElement[]): string | null => {
     if (hasRetainedShapeOnlyModel(useViewerStore.getState().models)) return CLASH_SHAPE_ONLY;

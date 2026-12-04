@@ -353,6 +353,9 @@ describe('ClashPanel localization (#4918)', { skip: !HAS_CATALOGUE && 'clash-pan
           // A slot id that is also an Object.prototype key, not loaded: named as given.
           id: 'self', name: 'Self', a: { slots: ['constructor'], selector: '*' }, b: null,
           mode: 'clearance', tolerance: 0.01, clearance: 0.05, reportTouch: false, severity: 'minor', enabled: false,
+        }, {
+          id: 'gap', name: 'Gap', a: { slots: ['arc'], selector: 'IfcDuct' }, b: null,
+          mode: 'clearance', tolerance: 0, clearance: 0.02, reportTouch: false, severity: 'info', enabled: false,
         }],
       },
     });
@@ -361,7 +364,9 @@ describe('ClashPanel localization (#4918)', { skip: !HAS_CATALOGUE && 'clash-pan
     assert.ok([...english].some((s) => s.includes('constructor')), 'an unloaded slot is named by its id');
     assert.ok([...english].some((s) => s.includes('Clearance 50\u00a0mm') && s.includes('Tolerance 10\u00a0mm')),
       'a clearance rule shows its touch band too');
-    for (const text of ['Project rules: Round matrix', '1 of 2 selected', 'Run project rules']) assert.ok(english.has(text), `${text} is shown`);
+    assert.ok([...english].some((s) => s.includes('Clearance 20\u00a0mm') && !s.includes('Tolerance')),
+      'a clearance rule without a touch band shows only its clearance');
+    for (const text of ['Project rules: Round matrix', '1 of 3 selected', 'Run project rules']) assert.ok(english.has(text), `${text} is shown`);
     assert.ok([...english].some((s) => s.includes('ARC vs no model') && s.includes('Tolerance 10\u00a0mm')), 'the rule names its models and tolerance');
     registerLocale(PSEUDO_LOCALE, PSEUDO);
     act(() => setLocale(PSEUDO_LOCALE));

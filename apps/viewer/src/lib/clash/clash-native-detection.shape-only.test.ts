@@ -4,7 +4,7 @@
 
 /**
  * The panel disables its run buttons on a shape-only retained model, but a re-run (the stale-result
- * banner, the header action, an agent tool) calls the runners directly. Each runner must refuse too (#12605).
+ * banner, the header action, the native run agent tool) calls the runners directly. Each runner must refuse too (#12605).
  */
 
 import { after, afterEach, before, describe, it } from 'node:test';

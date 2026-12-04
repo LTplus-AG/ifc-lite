@@ -152,9 +152,10 @@ Bilbao as the project where CATIA made Gehry's forms buildable
 ([3DS blog](https://blog.3ds.com/industries/architecture-engineering-construction/frank-gehry-and-the-digital-breakthrough-that-made-the-guggenheim-bilbao-possible/),
 vendor source).
 
-Scale indicators from the Fondation Louis Vuitton (secondary, vendor sources): about 19,000
-unique glass-fibre reinforced concrete panels and over 3,500 unique curved glass panels; the
-team built a model server for exchange between parties
+Scale indicator from the Fondation Louis Vuitton (vendor source): about 16,000 facade tiles
+on over 2,000 aluminium wall panels, each panel generated in Grasshopper and imported into
+Tekla through its open API; Gehry Technologies built a model server for exchange between
+parties
 ([Tekla/Trimble case study](https://www.trimble.com/en/blog/construction/article/fondation-louis-vuitton-a-dream-come-constructable)).
 The Museo Soumaya facade material from Gehry Technologies documents a panel naming
 convention agreed with engineers and fabricators so that panels could be tracked through
@@ -271,12 +272,13 @@ The FreeCAD wiki describes the topological naming problem (TNP) as features refe
 sub-elements (Face6, Edge3) by index, and those indices changing when upstream geometry is
 edited, so downstream features attach to the wrong element or fail. FreeCAD 1.0 (November
 2024) merged an algorithm developed by Zheng Lei ("realthunder") in his LinkStage3 fork that
-names elements by their generation history (an element map), and the wiki explicitly says it
-is "not intended to fix every failure" and that more assisted repair will come later
-([FreeCAD wiki: Topological naming problem](https://wiki.freecad.org/Topological_naming_problem);
+names elements by their generation history (an element map). The release announcement calls
+it a mitigation algorithm, says the result is not yet bug-free, and says it is still being
+extended to the rest of FreeCAD
+([FreeCAD 1.0 release announcement](https://freecad.github.io/Website/news/freecad-version-1-0-released/);
+[FreeCAD wiki: Topological naming problem](https://wiki.freecad.org/Topological_naming_problem);
 [realthunder's write-up](https://github.com/realthunder/FreeCAD_assembly3/wiki/Topological-Naming);
 [Hackaday on 1.0](https://hackaday.com/2024/11/20/freecad-version-1-0-released)).
-Hackaday's reviewer still called mid-tree fillets "fragile". (The wiki page could not be loaded; these quotes come via search snippets.)
 
 Lessons: history-encoded names are the best known mitigation and they took FreeCAD about a
 decade to land; they are kernel- and implementation-specific (they encode OCCT's operation
@@ -323,8 +325,9 @@ Three products turn definitions into callable functions:
 - **Hypar** functions declare inputs in an `input_schema` in `hypar.json` (JSON Schema) and
   outputs as typed elements; functions can be C#, Excel, or Grasshopper; Hypar receives only
   the compiled binary; the Elements/Functions SDK is open source
-  ([Hypar input types](https://docs.hypar.io/developing-on-hypar/types/input-types);
-  [Grasshopper functions](https://docs.hypar.io/developing-on-hypar/making-hypar-functions/grasshopper-and-rhino);
+  (Hypar's former developer docs, archived:
+  [input types](https://web.archive.org/web/20240617194638/https://docs.hypar.io/developing-on-hypar/types/input-types);
+  [Grasshopper functions](https://web.archive.org/web/20240617204631/https://docs.hypar.io/developing-on-hypar/making-hypar-functions/grasshopper-and-rhino);
   [Hypar.Functions NuGet](https://www.nuget.org/packages/Hypar.Functions)).
 
 The common shape: a **typed signature** (JSON-Schema-like inputs, typed outputs), an
@@ -429,8 +432,9 @@ Ranked by how reliably it has worked in practice:
    inputs, CATIA publications, Hypar's `input_schema` and ShapeDiver parameters all
    approximate. It is kernel-free.
 4. **Pure formulas and checks** in a small, specified expression language. Portable if the
-   language is specified with exact numeric semantics and no side effects (Part 108 sends
-   expressions as operator/operand trees for this reason, per NISTIR 7433 §5.3).
+   language is specified with exact numeric semantics and no side effects. (Part 108 stores
+   expressions as operator and operand entities, for upwards compatibility, per NISTIR 7433
+   §5.3.4.)
 5. **Procedural recipe with a pinned evaluator.** Works when the evaluator is named,
    versioned and available (FeatureScript, OpenSCAD, a WASM module). It is reproducible,
    not neutral.

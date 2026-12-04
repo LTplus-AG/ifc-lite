@@ -12,7 +12,7 @@ Claims I could not check against a primary source are marked **(unverified)**.
 
 ### 1.1 Repo and status
 
-- Repo: https://github.com/buildingSMART/IFC5-development (245 stars, last push 2026-11-28).
+- Repo: https://github.com/buildingSMART/IFC5-development (245 stars; main at 1a63082, last pushed 2026-09-08).
   README still calls everything "preliminary", "alpha", "educational and testing purposes only".
 - Schema source: TypeSpec, `schema/ifcx.tsp`. The header comment is honest about scope:
 
@@ -26,7 +26,7 @@ Claims I could not check against a primary source are marked **(unverified)**.
   IFCX files whose `data` is empty and whose `schemas` block carries the definitions.
 - Reference implementation (MIT viewer + TS core): `src/ifcx-core/composition/compose.ts`,
   `layers/layer-stack.ts`, `schema/schema-validation.ts`.
-- Two forward proposals are open and unmerged:
+- Two forward proposals are open drafts:
   - **PR #105 "Post alpha"** (tomvandig, open since 2026-02-19): JSON Schema components, split
     attribute tables (NDJSON/Parquet) in a zip, explicit opinions, OpenAPI + SDKs, delta API.
   - **PR #93 "[WIP] Procedural window frame"** (aothms): the first procedural geometry sketch.
@@ -97,9 +97,11 @@ Details that matter for a parametric standard:
   type's child. This is the IFCX answer to IfcTypeObject not being able to instantiate child
   parts per occurrence.
 - **Attribute values are replaced whole.** `node.attributes.set(attrID, attr)`; no deep merge
-  of object-valued attributes. aothms in issue #54 leans to keep it so ("I think the atomicity
-  makes sense, i.e. to for example not allow a 'mesh' (point + indices) to be composed
-  granularly"), but says it is "not really formally decided" whether
+  of object-valued attributes. In issue #54 aothms accepts atomicity for meshes ("I think the
+  atomicity makes sense, i.e to for example not allow a 'mesh' (point + indices) to be composed
+  granularly") but later warns that it "has far stretching consequences" and lists "No or
+  optional atomicity in schemas" as an option. tomvandig favours atomic attributes ("big fan of
+  atomicity"). aothms also says it is "not really formally decided" whether
   `bsi::ifc::presentation::diffuseColor` and `bsi::ifc::presentation: {diffuseColor}` compose
   the same. https://github.com/buildingSMART/IFC5-development/issues/54
 - **`null` deletes children and inherits but not attributes** in the reference code (issue #132,
@@ -110,8 +112,9 @@ Details that matter for a parametric standard:
 - **Schema validation runs on flattened nodes**, before inheritance expansion
   (`LoadIfcxFile` → `Validate(file.schemas, compositionNodes)`). aothms in #44: "Do you apply
   schema constraints before or after composition? You probably need both."
-- Layer stack ordering: `IfcxLayerStackBuilder` walks `imports` depth-first; open PRs #145/#148
-  change this ("Federate imports before the layer that imports them"). Ordering is not settled.
+- Layer stack ordering: `IfcxLayerStackBuilder` walks `imports` depth-first; open PR #148
+  ("Federate imports before the layer that imports them") changes this, and open PR #145 ("Add
+  nested imports to the layer stack once") also changes the layer stack. Ordering is not settled.
 
 ### 1.4 Post-alpha shape (PR #105, not merged)
 
@@ -151,8 +154,8 @@ This matters: a parametric definition would most naturally be **one attribute ta
   `StartRadiusOfCurvature`, etc., while 24 other nodes carry `usd::usdgeom::basiscurves`. That is
   the same pattern a parametric standard needs: a declarative definition plus an explicit
   evaluation that a dumb viewer can draw.
-- Whether IFCX defaults to USD geometric representations, and how that relates to exact and
-  parametric geometry, is an open question. PR #130 (below, open and unmerged) argues for the
+- How IFCX represents display geometry is still under discussion; PR #130 (below, open and
+  unmerged) is the public proposal. It argues for the
   simplest JSON triangle mesh that maps to both USD and glTF. My own reading, not a bSI
   position: display geometry and parametric geometry are different axes and likely need
   separate decisions, and parametrics is best treated as an optional domain extension that
@@ -190,17 +193,20 @@ mechanism in IFCX today**.
 
 ### 1.7 IFCX use cases that a parametric standard should serve
 
-My own list of the IFCX use cases a parametric standard touches:
+The IFC5 development repository publishes a list of use cases, the "Nominally Useful Concepts"
+(NUC), at https://github.com/buildingSMART/IFC5-development/blob/main/web/nuc/index.html.
+These are the ones a parametric standard touches:
 
-- **Assembly type instantiation**: a typed assembly defined once and referenced by every
-  instance, so a type change reaches all instances; manufacturers publishing versioned IFCX type
-  libraries at stable endpoints. In IFC today IfcTypeObject covers single objects only,
-  IfcMappedItem covers geometry only, and IfcLibraryReference has no live resolution.
-- **Data inheritance (broadcasting)**: IFC has no concept of higher-order typical objects
-  (types of types).
-- **Third-party typed namespaces** that tools handle rather than drop.
-- **First-class options without duplication**: IFCX has no option semantics today. Parametric
-  variants overlap with this.
+- **NUC 9, "Formal assembly type instantiation"**: a typed assembly defined once and referenced
+  by every instance, so a type change reaches all instances; manufacturers publishing versioned
+  IFCX type libraries as endpoints. The page notes that IfcTypeObject covers single objects
+  only. I add that IfcMappedItem covers geometry only and IfcLibraryReference has no live
+  resolution.
+- **NUC 2, "IFCX data inheritance (broadcasting)"**: the page notes there is "no mechanism for
+  higher order typical objects (types of types)".
+- **NUC 4, "Third-party typed domain extensions without schema governance"**.
+- **NUC 12, "First-class options without duplication"**. My addition: parametric variants
+  overlap with this.
 
 ---
 
@@ -306,8 +312,10 @@ All of this is evaluated geometry *inputs*, not parameters. Nothing says "Depth 
 - `IfcMaterialLayerSetUsage` (`LayerSetDirection`, `DirectionSense`, `OffsetFromReferenceLine`,
   `ReferenceExtent`) and `IfcMaterialProfileSetUsage`(`Tapering`): a wall is axis + layer set +
   height, and a receiver *can* rebuild the body from that. IFC4 had `IfcWallStandardCase`,
-  `IfcSlabStandardCase` etc. to flag that the body is consistent with the layer usage; IFC4.3
-  deprecated those subtypes (from memory; **unverified** against the 4.3 deprecation list). The
+  `IfcSlabStandardCase` etc. to flag that the body is consistent with the layer usage. The
+  StandardCase subtypes are deprecated; the IFC 4.3 development repository lists them as
+  deprecated entities
+  (https://github.com/buildingSMART/IFC4.3.x-development/blob/ifc4.3-main/reference_schemas/deprecated_entities_Ifc4.0.2.2.json). The
   lesson: "parametric by convention" (body must agree with the layer set) was never checkable
   and tools drifted.
 - Door/window shape parameters: `IfcDoorLiningProperties`, `IfcDoorPanelProperties`,
@@ -384,23 +392,24 @@ and ignored.
   https://doi.org/10.1061/(ASCE)CP.1943-5487.0000286
   Not adopted into IFC4.3 Bridge, which stayed explicit **(unverified as to why)**.
 - Lee, Sacks, Eastman, "Specifying parametric building object behavior (BOB) for a building
-  information modeling system", *Automation in Construction* 15(6), 2006 (from memory; the search
-  returned a Scribd copy titled "specifying-parametric-building-object-behavior-bob"). Argues
+  information modeling system", *Automation in Construction* 15(6), 2006, pp. 758–776,
+  DOI 10.1016/j.autcon.2005.09.009 (https://doi.org/10.1016/j.autcon.2005.09.009). Argues
   object behaviour (rules, constraints) is the core of parametric BIM and is not representable
   in IFC.
 - Sacks, Eastman, Lee, "Parametric 3D modeling in building construction with examples from
-  precast concrete", *Automation in Construction* 13(3), 2004 (from memory, **unverified**
-  citation details).
+  precast concrete", *Automation in Construction* 13(3), 2004, pp. 291–312,
+  DOI 10.1016/S0926-5805(03)00043-8 (https://doi.org/10.1016/S0926-5805(03)00043-8).
 - A TUM paper (https://mediatum.ub.tum.de/doc/1749096/1749096.pdf, could not be fetched;
   per a search summary) says "parametric data is lost in the exchange process, making the exchanged
   model static" and that export modules make little use of advanced IFC features; it proposes
   post-hoc enrichment of design logic.
 - STEP did this before IFC: ISO 10303-108 (parameterization and constraints for explicit
-  geometric models), -111 (construction-history features), -55 (procedural and hybrid
-  representation). Their uptake in mechanical CAD exchange is minimal; aothms (#5) on automotive:
-  vendors "more or less gave up on vendor neutral exchange between modelling kernels and settled
-  on point to point translators" (his impression, not data). These part numbers are from memory
-  **(unverified)**.
+  geometric models), -111 (elements for the procedural modelling of solid shapes, i.e. design
+  features), -55 (procedural and hybrid representation, i.e. construction history). NIST IR 7433
+  tested them together (https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir7433.pdf). Their
+  uptake in mechanical CAD exchange is minimal; aothms (#5) on automotive: vendors "more or less
+  gave up on vendor neutral exchange between modelling kernels and settled on point to point
+  translators" (his impression, not data).
 
 The repeated pattern: research schemas could carry sketches + constraints, but receivers needed
 a full solver with matching semantics, so nothing shipped. The surviving form is
@@ -429,7 +438,7 @@ a full solver with matching semantics, so nothing shipped. The surviving form is
 
 ### 3.9 ETIM MC (Modelling Classes), in depth
 
-Source: ETIM Modelling Class Guidelines 2.0 (published 2025-12-09),
+Source: ETIM Modelling Classification Guidelines 2.0 (published 2025-12-09),
 https://www.etim-international.com/wp-content/uploads/2026/01/ETIM-Modelling-Class-Guidelines-2.0.pdf
 (read in full text via pdftotext).
 
@@ -446,8 +455,10 @@ using parametric features and 2D reference drawings". Each MC has:
 | Engineering features | flow rate, load capacity |
 | Variants | "A single Product Class may be represented by multiple MCs to account for geometric variants (e.g., rectangular vs. circular)" |
 
-Count: ETIM UK says ~360 classes "for the 'most modelled' products"; a CADENAS article says 105+
-**(conflicting, unverified)**. In bSDD, the dictionary
+Count: an ETIM UK slide deck from 2019 says MC "Started as ETIM NL project for 360 'most
+modelled' products"
+(https://www.etim-uk-and-ie.org/wp-content/uploads/2019/12/ETIM-International-2019-12-02-ETIM-UK-BIM.pdf);
+a CADENAS article says 105+. The checked figure is the bSDD count below. In bSDD, the dictionary
 `https://identifier.buildingsmart.org/uri/etim/etim-mc/2025` (ETIM Modelling Classes 2025) has
 status Preview and 586 entries across all class types, including connection types and groups
 (bSDD API, checked 2026-12-04). MCs are "linked to IFC 4.3" per vendor/ETIM web pages.
@@ -502,10 +513,9 @@ meaning, adopt the MC frame and port model as an option, and keep installation/f
 as named child volumes. ISO 16757 (VDI 3805 lineage) took the opposite route: it standardises
 CSG-from-primitives parametric geometry for building-services catalogues, because "Building
 services products can have millions of variant dimensions. To avoid the exchange of millions of
-geometries, a parametric model is introduced." (ISO 16757-2 abstract, https://www.iso.org/standard/62080.html).
+geometries, a parametric model is introduced." (ISO 16757-2:2016 abstract, https://committee.iso.org/standard/62080.html).
 It is a closer precedent for "parametric geometry as data" than anything in IFC, compared in its own
-report, [research 08](08-iso-16757-vdi-3805.md). (The quoted abstract could not be re-fetched for this edition;
-treat the wording as unverified.)
+report, [research 08](08-iso-16757-vdi-3805.md).
 
 ---
 
@@ -605,10 +615,10 @@ standard must say what a viewer does then.
   deterministic names so other layers can attach data and survive regeneration. My tiers
   prototype already says derived names are "not guaranteed stable across kernels"; the same caveat applies
   to generated sub-objects when parameter changes alter the count.
-- **Composition order is still moving** (PRs #145, #148, #152, #153). Parameter resolution
-  should not depend on import order.
-- **USD naming in geometry keys is contested**: it pulls USD terminology into IFCX. A parametric
-  schema is safer referencing Tier M through whatever key the standard settles on than building
+- **Import order in the layer stack is still under review** (open PRs #145 and #148). Parameter
+  resolution should not depend on import order.
+- **USD naming in geometry keys may change**: PR #130 proposes a mesh that maps to both USD and
+  glTF without a normative OpenUSD dependency. A parametric schema is safer referencing Tier M through whatever key the standard settles on than building
   `usd::` into itself.
 
 ---

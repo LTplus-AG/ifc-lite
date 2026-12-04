@@ -48,7 +48,7 @@ Formula language per [Autodesk](https://help.autodesk.com/cloudhelp/2023/ENU/Rev
 | Project parameter | in the project, bound to categories | name or shared GUID | yes |
 | Global parameter | project only | name | drives dimensions/instance params |
 
-The shared-parameter file is a plain text file Autodesk says not to edit by hand ([Definition File](https://help.autodesk.com/cloudhelp/2014/ENU/Revit/files/GUID-9C7F6E02-05C2-4F72-8108-60F2175FB9E3.htm)). Global parameters "may be created only in project documents, not in families" ([API docs](https://help.autodesk.com/cloudhelp/2017/ENU/Revit-API/files/GUID-24FE1FF0-A13C-4053-802A-72E4C77FD752.htm)) and cannot drive array counts ([Revit Ideas](https://forums.autodesk.com/t5/revit-ideas/enable-global-parameters-for-array-numbers/idc-p/8935502)). Since 2023/24 Autodesk offers a cloud **Parameters Service** in ACC to manage shared parameters centrally, US/EU servers only ([Autodesk help](https://help.autodesk.com/cloudhelp/2024/ENU/Revit-Model/files/GUID-05406C56-B144-46FD-AD28-EE24C02BE1A9.htm)); users report it cannot group parameters and rejects GUID collisions even with archived parameters ([forum](https://forums.autodesk.com/t5/revit-architecture-forum/parameter-service-r2024-how-useful-in-practice-is-it/m-p/12446838)). The fix for a 20-year-old problem is a proprietary cloud registry.
+The shared-parameter file is a plain text file Autodesk says not to edit by hand ([Definition File](https://help.autodesk.com/cloudhelp/2014/ENU/Revit/files/GUID-9C7F6E02-05C2-4F72-8108-60F2175FB9E3.htm)). Global parameters "may be created only in project documents, not in families" ([API docs](https://help.autodesk.com/cloudhelp/2017/ENU/Revit-API/files/GUID-24FE1FF0-A13C-4053-802A-72E4C77FD752.htm)) and cannot drive array counts ([Revit Ideas](https://forums.autodesk.com/t5/revit-ideas/enable-global-parameters-for-array-numbers/idc-p/8935502)). Since 2023/24 Autodesk offers a cloud **Parameters Service** in ACC to manage shared parameters centrally; it runs in several regional data centres and allows one parameter collection per account ([Autodesk help](https://help.autodesk.com/cloudhelp/2024/ENU/Revit-Model/files/GUID-05406C56-B144-46FD-AD28-EE24C02BE1A9.htm)); users report it cannot group parameters and rejects GUID collisions even with archived parameters ([forum](https://forums.autodesk.com/t5/revit-architecture-forum/parameter-service-r2024-how-useful-in-practice-is-it/m-p/12446838)). The fix for a 20-year-old problem is a proprietary cloud registry.
 
 ### 1.7 Nesting, sharing, swapping
 
@@ -134,7 +134,7 @@ Reloading a family into a project either overwrites or creates `Family 2`, `Fami
 
 ### 3.8 Cannot be driven from outside
 
-A family's parameters can be set from a type catalog at load time, from the Revit API, or from Dynamo/pyRevit inside a running Revit. There is no headless evaluator: you cannot evaluate a family on a server, in a browser, or in another tool without a licensed Revit. Dynamo is a visual scripting add-on whose graphs live outside the family and need Revit to run. Generating families from code means scripting the Family Editor via the API. This is the single biggest architectural gap relative to what an open, file-based standard can offer.
+A family's parameters can be set from a type catalog at load time, from the Revit API, or from Dynamo/pyRevit inside a running Revit. Only Revit's own engine evaluates a family: desktop Revit, or Autodesk's Design Automation API for Revit, which runs Revit headless on Autodesk's servers as a paid cloud service ([Design Automation overview](https://aps.autodesk.com/en/docs/design-automation/v3/developers_guide/overview)). No other tool can evaluate a family, and none runs in a browser. Dynamo is a visual scripting add-on whose graphs live outside the family and need Revit to run. Generating families from code means scripting the Family Editor via the API. This is the single biggest architectural gap relative to what an open, file-based standard can offer.
 
 ### 3.9 Platform and geometry lock
 
@@ -146,7 +146,7 @@ Hosting, cutting, category, and many IFC defaults are chosen at template time an
 
 ### 3.11 Cost and stagnation
 
-The 2020 open letter from UK firms (ZHA, Grimshaw, RSHP and others, later ~100 firms) complained that core Revit "hasn't advanced meaningfully in the past five years" while costs rose up to 70% ([Dezeen](https://www.dezeen.com/2020/07/28/autodesk-revit-bim-software-criticism/); [AEC Magazine](https://aecmag.com/bim/letter-to-autodesk-aec-customers-demand-better-value/)). I could not confirm that the Family Editor was named specifically in the letter **(unverified)**; the family-tooling complaints above are from forums.
+The 2020 open letter from 17 UK firms (ZHA, Grimshaw, RSHP and others; ENR later reported over 100 firms backing it) complained of "limited development" while the cost of a Revit seat rose by 70% or more in five years ([AEC Magazine](https://aecmag.com/bim/letter-to-autodesk-aec-customers-demand-better-value/); [Dezeen](https://www.dezeen.com/2020/07/28/autodesk-revit-bim-software-criticism/); [ENR](https://www.enr.com/articles/49825-autodesk-admits-its-underinvested-in-revit-development-over-100-firms-want-change)). I could not confirm that the Family Editor was named specifically in the letter **(unverified)**; the family-tooling complaints above are from forums.
 
 ## 4. How Revit family content reaches IFC today
 
@@ -171,7 +171,7 @@ The 2020 open letter from UK firms (ZHA, Grimshaw, RSHP and others, later ~100 f
 | Host-cut voids | `IfcOpeningElement` when exported well, otherwise baked into geometry |
 | Family identity / version | `IfcTypeObject.Name` text, sometimes `Tag` = Revit ElementId |
 
-Round-tripping IFC back to Revit turns everything into generic, non-editable content ([forum](https://forums.autodesk.com/t5/revit-architecture-forum/revit-ifc-export-and-import-families-type-and-parameters-lost/td-p/6588909)). IFC4 has a type/occurrence split and representation maps, so **instancing survives; parametric intent does not**. IFC has never had a widely implemented way to carry a parameter-to-geometry function (IFC4's `IfcParameterizedProfileDef` covers profiles only, and constraint entities are effectively unused **(unverified usage claim)**).
+Round-tripping IFC back to Revit turns everything into generic, non-editable content ([forum](https://forums.autodesk.com/t5/revit-architecture-forum/revit-ifc-export-and-import-families-type-and-parameters-lost/td-p/6588909)). IFC4 has a type/occurrence split and representation maps, so **instancing survives; parametric intent does not**. IFC has never had a widely implemented way to carry a parameter-to-geometry function (IFC's `IfcParameterizedProfileDef`, which predates IFC4, covers profiles only ([IFC 4.3 documentation source](https://github.com/buildingSMART/IFC4.3.x-development/blob/master/docs/schemas/resource/IfcProfileResource/Entities/IfcParameterizedProfileDef.md)), and constraint entities are effectively unused **(unverified usage claim)**).
 
 ## 5. Lessons for an IFCX-based standard
 
@@ -210,7 +210,7 @@ Round-tripping IFC back to Revit turns everything into generic, non-editable con
 - Behaviour hard-wired by template/category (hosting, cutting, category fixed at creation).
 - Exactly three detail levels.
 - Copy-per-project geometry with no version/provenance link back to the library.
-- Evaluation that requires a licensed desktop app; scripting bolted on outside the object (Dynamo).
+- Evaluation that only the vendor's engine can perform, on the desktop or as the vendor's cloud service; scripting bolted on outside the object (Dynamo).
 - Exporting only evaluated geometry and flat psets, which throws away intent; and depending on reverse-engineered `.rfa` parsing for import.
 
 ## Open questions

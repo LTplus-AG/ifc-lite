@@ -14,8 +14,9 @@ The rest of this document is background to them.
 When a parametric object is exported to IFC, its formulas and the link between parameters and
 shape are lost; values survive as flat properties and the shape is frozen ([01](research/01-revit-families.md),
 [02](research/02-gdl-pythonparts.md), [03](research/03-bricscad-autocad.md)). STEP's
-parametric parts are rarely used, because kernels solve constraints differently
-([04](research/04-catia-mcad-codecad.md)). IFC's `IfcPropertyDependencyRelationship` has an
+parametric parts are rarely used: a NIST trial found that implicit defaults, different
+operation granularity, tolerances and the naming of picked geometry kept exchange to a limited
+class of models ([04](research/04-catia-mcad-codecad.md)). IFC's `IfcPropertyDependencyRelationship` has an
 `Expression` attribute, but its documentation says the IFC model cannot derive the dependent
 value from it ([IFC 4.3 documentation source](https://github.com/buildingSMART/IFC4.3.x-development/blob/master/docs/schemas/resource/IfcPropertyResource/Entities/IfcPropertyDependencyRelationship.md)).
 ifcx-param proposes a formula language that is not executable code, designed so that two tools

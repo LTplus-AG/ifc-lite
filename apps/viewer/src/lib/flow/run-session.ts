@@ -4,6 +4,17 @@
 
 /** Execution lease survives component unmounts and cancellation drain. */
 let active: WorkflowRun | null = null;
+const modelReadListeners = new Set<() => void>();
+
+export function subscribeWorkflowModelReads(listener: () => void): () => void {
+  modelReadListeners.add(listener);
+  return () => { modelReadListeners.delete(listener); };
+}
+
+function notifyModelReads() {
+  for (const listener of modelReadListeners) listener();
+}
+
 export class WorkflowRun {
   /** `flow` runs a flow document; a document edit cancels only those. */
   constructor(readonly kind: 'flow' | 'realign' | 'refresh' = 'flow') {}
@@ -16,8 +27,15 @@ export class WorkflowRun {
   phase = '';
   modelReaders = 0;
   async withModelRead<T>(operation: () => Promise<T>): Promise<T> {
-    this.check(); this.modelReaders++;
-    try { return await operation(); } finally { this.modelReaders--; }
+    this.check();
+    this.modelReaders++;
+    try {
+      if (this.modelReaders === 1) notifyModelReads();
+      return await operation();
+    } finally {
+      this.modelReaders--;
+      if (this.modelReaders === 0 && active === this) notifyModelReads();
+    }
   }
   onProgress?: (phase: string) => void;
 
@@ -41,7 +59,10 @@ export class WorkflowRun {
   cancel(): void { this.controller.abort(); }
   release(): void {
     this.files.clear(); this.text.clear(); this.resources.clear();
-    if (active === this) active = null;
+    if (active === this) {
+      active = null;
+      if (this.modelReaders > 0) notifyModelReads();
+    }
   }
 }
 export function startWorkflowRun(kind: WorkflowRun['kind'] = 'flow'): WorkflowRun {

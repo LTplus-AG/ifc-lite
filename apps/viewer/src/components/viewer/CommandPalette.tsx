@@ -24,6 +24,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard';
 import { canRunPaletteCommand, palettePrerequisites } from './palette-availability';
 import { useMountedFileHost, getMountedFileHost } from './toolbar/mounted-file-host';
+import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { useWebGPU } from '@/hooks/useWebGPU';
 import type { SurfaceCommandContext } from './surface-command-types';
 import { useViewerStore } from '@/store';
@@ -141,7 +142,10 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
 
   // Retain export ownership while closed without following invisible command prerequisites.
   const copyClipboard = useSyncExternalStore(subscribeCopyClipboard, readCopyClipboard, readCopyClipboard);
-  const prerequisites = useViewerStore(useShallow(s => open || agentActive ? palettePrerequisites(s) : null));
+  const historyDenial = useTransientMutationDenialReason();
+  const prerequisites = useViewerStore(useShallow(s =>
+    open || agentActive ? { ...palettePrerequisites(s), historyDenial } : null,
+  ));
   const collabRole = prerequisites?.role ?? null;
   const canEditInSession = collabRole === null || collabRole === 'editor' || collabRole === 'admin';
   // Cesium only has something to show once a model carries georeferencing.

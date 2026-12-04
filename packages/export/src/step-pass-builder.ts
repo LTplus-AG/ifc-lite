@@ -343,6 +343,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
+  // #12611: indexed poly curves written as polylines; reads the source, so an unedited full export only.
+  if ((!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry) pass.enums.curves.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
   // Structural and document-link prepasses read source types and references, so only an unedited full export arms them.
   // The schema pair is tested first (the document pairs include the structural ones): no other export reads the options here.
   if (documentLinksApply(sourceSchema, schema) && (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly

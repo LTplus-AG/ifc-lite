@@ -142,6 +142,7 @@ export function writeSourceEntityLines(
     // Structural conversion adds records: load configurations, 'Causes' relationships, property sets.
     if (pass.converting) pass.enums.structural.ids = ctx.propertySetContext().allocateExpressId;
 
+    if (pass.converting) pass.enums.curves.ids = ctx.propertySetContext().allocateExpressId; // #12611
     // Extract existing entities from source. The effective index has already
     // dropped everything the overlay tombstoned, so there is no separate
     // deleted check to forget here.
@@ -346,6 +347,7 @@ export function writeSourceEntityLines(
       if (pass.converting) {
         const converted = convertStepLineFlattening(pass.styleFlatten, nextEntityText, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums);
         if (converted !== null) pass.entities.push(converted);
+        pass.entities.push(...pass.enums.curves.added()); // #12611: the points of a polyline just written
       } else {
         pass.entities.push(nextEntityText);
       }

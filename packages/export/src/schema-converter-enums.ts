@@ -30,6 +30,7 @@ import { MaterialReferents } from './schema-converter-material-referent.js';
 import { SpaceBoundaryElements } from './schema-converter-space-boundary.js';
 import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from '@ifc-lite/parser';
 import { escapeStepString } from './step-serialization.js';
+import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { breaksUserDefinedRule, userDefinedRule } from './schema-converter-userdefined.js';
 import { isUnset } from './schema-converter-userdefined-label.js';
@@ -85,6 +86,8 @@ export class EnumReconciliation {
   readonly forms: ValueForms;
   /** The IfcMaterial a downgraded IfcMaterialProperties names (#10763). */
   readonly materials: MaterialReferents;
+  /** Indexed poly curves written as polylines for IFC2X3 (#12611). */
+  readonly curves = new IndexedCurveConversion();
   /** The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element. */
   readonly boundaries = new SpaceBoundaryElements();
 
@@ -165,6 +168,7 @@ export class EnumReconciliation {
       const total = [...where.values()].reduce((a, b) => a + b, 0);
       out.push(`${total} enum value(s) the target schema does not define were ${LOSS_TEXT[loss]}: ${[...where.keys()].join(', ')} (#5365).`);
     }
+    out.push(...this.curves.warnings());
     if (this.unlabelled.size > 0) {
       const total = [...this.unlabelled.values()].reduce((a, b) => a + b, 0);
       out.push(`${total} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${[...this.unlabelled.keys()].join(', ')} (#10780).`);

@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: MPL-2.0
+//! IFC4 / IFC4X3 -> IFC2X3: an indexed poly curve made of straight segments
+//! becomes an `IfcPolyline` (#12611). Twin of `schema-converter-indexed-curves.ts`.
+//!
+//! IFC2X3 has no `IfcIndexedPolyCurve`, `IfcCartesianPointList2D` or
+//! `IfcLineIndex`, and each is a non-rooted resource that cannot be proxied, so
+//! the export refused the file. A curve whose `Segments` is `$` or holds only
+//! `IfcLineIndex` values is exactly a polyline through the listed points, so
+//! this pre-pass reads the source once and rewrites:
+//!
+//! - the curve stays at its own id (every `IfcShapeRepresentation.Items`,
+//!   `IfcStyledItem.Item` or profile naming it stays valid) as
+//!   `IfcPolyline((#points))`, with one `IfcCartesianPoint` per point used (2D
+//!   or 3D as its list is), shared by every curve over the same list; a closed
+//!   curve names its first point again, as it did through the same index;
+//! - with no `Segments` the polyline runs through the whole list in order;
+//!   with `IfcLineIndex` runs it follows them, a run starting at the point the
+//!   previous one ended at, and a run that starts anywhere else leaves the
+//!   curve as it was;
+//! - the point list is omitted, but only when no other record names it.
+//!
+//! An `IfcArcIndex` segment has no exact IFC2X3 polyline equivalent: the curve
+//! is refused, naming the segment (and so is its point list, which the export
+//! would otherwise refuse first without saying why). A curve whose lists
+//! cannot be read, or whose indices fall outside its list, is left alone, so
+//! the export refuses it as before (the TypeScript twin throws for the
+//! second). Only an unedited full export arms it, with every record converted
+//! here at scan time and its ids taken from the writer's allocator in file
+//! order.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::schema_structural_axes::list_items;
+use crate::schema_structural_links::{slot_ref, slot_unset};
+
+const CURVE: &str = "IFCINDEXEDPOLYCURVE";
+const LIST_2D: &str = "IFCCARTESIANPOINTLIST2D";
+const LIST_3D: &str = "IFCCARTESIANPOINTLIST3D";
+
+/// Why the TypeScript twin and this one refuse a curve with an arc segment.
+pub(crate) const ARC_REASON: &str =
+    "it has an IfcArcIndex segment, and IFC2X3 has no polyline that is exactly an arc.";
+
+/// What [`IndexedCurves::apply`] decided for one record.
+pub(crate) enum Applied {
+    /// The record's final text, or empty for a record the conversion omits.
+    Done(String),
+    /// The export is refused because of this curve's arc segment.
+    Refused(u32),
+}
+
+#[derive(Default)]
+pub(crate) struct IndexedCurves {
+    written: HashMap<u32, String>,
+    omitted: HashSet<u32>,
+    /// A curve with an arc segment, and its point list, by the curve's id.
+    refused: HashMap<u32, u32>,
+    added: Vec<String>,
+    count: usize,
+}
+
+enum Segments {
+    /// `$`: the whole list in order.
+    Whole,
+    Through(Vec<usize>),
+    Arc,
+}
+
+fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn index_list(token: &str) -> Option<Vec<usize>> {
+    list_items(token)?
+        .iter()
+        .map(|t| {
+            let t = t.trim();
+            (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| t.parse().ok())
+                .flatten()
+        })
+        .collect()
+}
+
+/// Whether a coordinate token spells a finite number.
+fn finite(token: &str) -> bool {
+    let t = token.trim();
+    t.bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.'))
+        && t.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+/// `IFCLINEINDEX((1,2))` or `IFCARCINDEX((1,2,3))`: the keyword upper-cased and the index list's text.
+fn typed_segment(token: &str) -> Option<(String, &str)> {
+    let t = token.trim();
+    let open = t.find('(')?;
+    let keyword = t[..open].trim().to_ascii_uppercase();
+    let inner = t[open + 1..].strip_suffix(')')?.trim();
+    (inner.starts_with('(') && inner.ends_with(')')).then_some((keyword, inner))
+}
+
+fn read_segments(token: &str) -> Option<Segments> {
+    if slot_unset(token) {
+        return Some(Segments::Whole);
+    }
+    let segments = list_items(token).filter(|s| !s.is_empty())?;
+    let mut through: Vec<usize> = Vec::new();
+    for segment in &segments {
+        let (keyword, inner) = typed_segment(segment)?;
+        match keyword.as_str() {
+            "IFCARCINDEX" => return Some(Segments::Arc),
+            "IFCLINEINDEX" => {}
+            _ => return None,
+        }
+        let mut run = index_list(inner).filter(|r| r.len() >= 2)?;
+        if let Some(last) = through.last() {
+            if *last != run[0] {
+                return None;
+            }
+            run.remove(0);
+        }
+        through.extend(run);
+    }
+    Some(Segments::Through(through))
+}
+
+/// Every `#n` the record names after its own id, outside strings.
+fn names(record: &str, out: &mut Vec<u32>) {
+    if let Some(open) = record.find('(') {
+        crate::step_text::refs_in_line(&record.as_bytes()[open..], out);
+    }
+}
+
+impl IndexedCurves {
+    /// Reads an IFC4 or IFC4X3 source going to IFC2X3; anything else arms nothing.
+    #[inline(never)]
+    pub(crate) fn scan(
+        content: &[u8],
+        from: &str,
+        to: &str,
+        kept: &dyn Fn(u32, usize) -> bool,
+        allocate: &mut dyn FnMut() -> Option<u32>,
+    ) -> Self {
+        if to != "IFC2X3" || !matches!(from, "IFC4" | "IFC4X3") {
+            return Self::default();
+        }
+        if !contains_ci(content, CURVE.as_bytes()) {
+            return Self::default();
+        }
+        let mut kinds: HashMap<u32, String> = HashMap::new();
+        let mut spans: HashMap<u32, (usize, usize)> = HashMap::new();
+        let mut order: Vec<u32> = Vec::new();
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        while let Some((id, ty, start, end)) = scanner.next_entity() {
+            if !kept(id, start) {
+                continue;
+            }
+            let ty = ty.to_ascii_uppercase();
+            if matches!(ty.as_str(), CURVE | LIST_2D | LIST_3D) {
+                if ty == CURVE {
+                    order.push(id);
+                }
+                spans.insert(id, (start, end));
+                kinds.insert(id, ty);
+            }
+        }
+        let read = |id: u32| -> Option<Vec<String>> {
+            let &(start, end) = spans.get(&id)?;
+            crate::step_log::read_slots(&String::from_utf8_lossy(&content[start..end]))
+                .map(|(_, slots)| slots)
+        };
+        let mut lists: HashMap<u32, Option<Vec<String>>> = HashMap::new();
+        let mut out = Self::default();
+        let mut point_ids: HashMap<(u32, usize), u32> = HashMap::new();
+        let mut naming: HashMap<u32, usize> = HashMap::new();
+        for id in order {
+            let Some(slots) = read(id).filter(|s| s.len() == 3) else {
+                continue;
+            };
+            let Some(list) = slot_ref(&slots[0]) else {
+                continue;
+            };
+            let dim = match kinds.get(&list).map(String::as_str) {
+                Some(LIST_2D) => 2,
+                Some(LIST_3D) => 3,
+                _ => continue,
+            };
+            let points = lists.entry(list).or_insert_with(|| {
+                let members = read(list)?.first().and_then(|t| list_items(t))?;
+                (!members.is_empty()
+                    && members.iter().all(|m| {
+                        list_items(m).is_some_and(|c| c.len() == dim && c.iter().all(|x| finite(x)))
+                    }))
+                .then(|| members.iter().map(|m| m.trim().to_string()).collect())
+            });
+            let Some(points) = points.clone() else {
+                continue;
+            };
+            let through = match read_segments(&slots[1]) {
+                None => continue,
+                Some(Segments::Arc) => {
+                    out.refused.insert(id, id);
+                    out.refused.insert(list, id);
+                    continue;
+                }
+                Some(Segments::Whole) => (1..=points.len()).collect(),
+                Some(Segments::Through(t)) => t,
+            };
+            if through.len() < 2 || through.iter().any(|i| !(1..=points.len()).contains(i)) {
+                continue;
+            }
+            let mut refs = Vec::new();
+            let mut lines = Vec::new();
+            let mut ok = true;
+            for index in &through {
+                let p = match point_ids.get(&(list, *index)) {
+                    Some(&p) => p,
+                    None => {
+                        let Some(p) = allocate() else {
+                            ok = false;
+                            break;
+                        };
+                        point_ids.insert((list, *index), p);
+                        lines.push(format!("#{p}=IFCCARTESIANPOINT({});", points[index - 1]));
+                        p
+                    }
+                };
+                refs.push(format!("#{p}"));
+            }
+            if !ok {
+                return Self::default();
+            }
+            out.added.extend(lines);
+            out.written
+                .insert(id, format!("#{id}=IFCPOLYLINE(({}));", refs.join(",")));
+            out.count += 1;
+            *naming.entry(list).or_insert(0) += 1;
+        }
+        if naming.is_empty() {
+            return out;
+        }
+        // Reference counts over every kept record, to omit only the lists no one else names.
+        let mut uses: HashMap<u32, usize> = HashMap::new();
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        let mut refs = Vec::new();
+        while let Some((id, _, start, end)) = scanner.next_entity() {
+            if !kept(id, start) {
+                continue;
+            }
+            refs.clear();
+            names(&String::from_utf8_lossy(&content[start..end]), &mut refs);
+            refs.sort_unstable();
+            refs.dedup();
+            for r in &refs {
+                if naming.contains_key(r) {
+                    *uses.entry(*r).or_insert(0) += 1;
+                }
+            }
+        }
+        for (list, n) in naming {
+            if uses.get(&list) == Some(&n) {
+                out.omitted.insert(list);
+            }
+        }
+        out
+    }
+
+    /// The conversion of source record `id`, `None` for a record it leaves to the generic path.
+    pub(crate) fn apply(&self, id: u32) -> Option<Applied> {
+        if let Some(curve) = self.refused.get(&id) {
+            return Some(Applied::Refused(*curve));
+        }
+        if self.omitted.contains(&id) {
+            return Some(Applied::Done(String::new()));
+        }
+        self.written.get(&id).map(|t| Applied::Done(t.clone()))
+    }
+
+    /// Records written, to append after the source records.
+    pub(crate) fn added(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.added)
+    }
+
+    pub(crate) fn warnings(&self) -> Vec<String> {
+        if self.count == 0 {
+            return Vec::new();
+        }
+        vec![format!("{} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).", self.count)]
+    }
+}
+
+#[cfg(test)]
+#[path = "schema_indexed_curves_tests.rs"]
+mod tests;

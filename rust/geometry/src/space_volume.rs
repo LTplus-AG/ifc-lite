@@ -19,6 +19,7 @@ pub enum SpaceMembership {
     Indeterminate,
 }
 
+#[derive(Clone)]
 pub struct SpaceVolume<'a> {
     mesh: &'a Mesh,
     low: Vector3<f64>,
@@ -57,6 +58,14 @@ impl<'a> SpaceVolume<'a> {
 
     pub(crate) fn triangle_count(&self) -> usize {
         self.mesh.indices.len() / 3
+    }
+
+    /// Bounds in the common frame, with the surface tolerance included.
+    pub(crate) fn world_bounds(&self) -> [[f64; 3]; 2] {
+        [
+            std::array::from_fn(|axis| self.mesh.origin[axis] + self.low[axis] - SPATIAL_PROBE_SURFACE_EPS_M),
+            std::array::from_fn(|axis| self.mesh.origin[axis] + self.high[axis] + SPATIAL_PROBE_SURFACE_EPS_M),
+        ]
     }
 
     pub(crate) fn bounds_contains(&self, point: [f64; 3]) -> bool {

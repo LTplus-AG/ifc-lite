@@ -167,7 +167,7 @@
    508 packages/data/src/types.ts
    502 packages/drawing-2d/src/dxf/convert.ts
    706 packages/drawing-2d/src/dxf/parser.ts
-   413 packages/drawing-2d/src/dxf/writer.ts
+   411 packages/drawing-2d/src/dxf/writer.ts
    421 packages/drawing-2d/src/edge-extractor.ts
    565 packages/drawing-2d/src/gpu-section-cutter.ts
    470 packages/drawing-2d/src/graphic-overrides/presets.ts

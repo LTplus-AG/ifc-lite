@@ -339,7 +339,7 @@ export type {
 // ARCHITECTURAL SYMBOLS
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
+export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow, withoutSymbolizedBodies } from './symbols/index.js';
 export { buildOpeningSymbols, type PlanSymbol, type PlanOpeningInfo, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 
 export type {

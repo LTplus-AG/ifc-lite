@@ -293,7 +293,11 @@ export interface Drawing2D {
 
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
-  /** Door and window symbols standing in for their bodies; set by `generateFloorPlan`. */
+  /**
+   * Door and window symbols standing in for their bodies; set by `generateFloorPlan`,
+   * which leaves the bodies out. A drawing that keeps them is rendered through
+   * `withoutSymbolizedBodies`.
+   */
   planSymbols?: PlanSymbol[];
 
   /** Bounding box in 2D drawing space */

@@ -190,6 +190,8 @@ console.log(`${drawing.stats.projectionLineCount} projection lines`);
 
 With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without a width the mesh extent is used. A door gets a symbol only when it states an operation that has one: a door whose operation is `NOTDEFINED`, unstated, or has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
 
+To symbolize a drawing you cut yourself, call `buildOpeningSymbols(meshes, plane, openings)` and set the result as `planSymbols`. You may keep the bodies in the drawing, as the viewer does for tags, snapping and section caps: `exportToSVG` and `exportToDXF` leave out the body of every entity that has a plan symbol, and `withoutSymbolizedBodies(drawing)` gives any other renderer the drawing as it should be drawn.
+
 ### Generating a Section
 
 ```typescript

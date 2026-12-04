@@ -834,7 +834,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
-      completedDrawing = planSymbols.attach(completedDrawing, entitiesWithSymbols); // after the symbolic merge: an authored symbol wins
+      completedDrawing = planSymbols.attach(completedDrawing, { store: ifcDataStore, entities: entitiesWithSymbols }); // an authored symbol wins
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

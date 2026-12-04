@@ -9,6 +9,8 @@ import { Spinner } from '@/components/ui/spinner';
  *  still floats over the paper, the text annotation editor. */
 
 
+import { useMemo } from 'react';
+import { withoutSymbolizedBodies } from '@ifc-lite/drawing-2d';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { Drawing2DCanvas } from '../Drawing2DCanvas';
@@ -27,6 +29,8 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
   const editingAnnotation = vm.textAnnotation2DEditing
     ? vm.textAnnotations2D.find((a) => a.id === vm.textAnnotation2DEditing) ?? null
     : null;
+  // A door with a plan symbol is drawn as its swing; the store keeps its body for tags, snapping and caps (#12672).
+  const shown = useMemo(() => drawing && withoutSymbolizedBodies(drawing), [drawing]);
 
   return (
     <div
@@ -60,7 +64,7 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
 
       {status === 'ready' && drawing && hasContent && (
         <Drawing2DCanvas
-          drawing={drawing}
+          drawing={shown ?? drawing}
           snapshotSourceDrawing={vm.sourceDrawing ?? drawing}
           transform={viewTransform}
           showHiddenLines={displayOptions.showHiddenLines}

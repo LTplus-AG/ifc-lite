@@ -1,8 +1,6 @@
 # @ifc-lite/queue-bot
 
-This private workspace package holds the self-built merge queue that will replace Mergify.
-`docs/contributing/grok-bot-pipeline-build-plan.md` describes it, in workstreams WS-C and WS-D.
-Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and Mergify still runs the queue.
+This private workspace package implements a merge queue as a Cloudflare Worker. Its readiness rules and batching policy are configured in [the queue policy](../../.github/queue-bot.yml). The [deployment workflow](../../.github/workflows/queue-bot-deploy.yml) is gated by the repository variable `QUEUE_BOT_DEPLOY_ENABLED`.
 
 ## What exists
 
@@ -17,7 +15,7 @@ Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and M
 | C-10 | `scripts/queue/replay.mjs`, `collect-history.mjs`, `metrics.mjs` | Replays a recorded Mergify week through `step()` and reports the differences. See "Replay" below. |
 
 `src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
-The GitHub side lives in `src/github/` (client, tree builder, merge path). It comes in a separate PR stacked on this one.
+The GitHub side lives in `src/github/` (client, tree builder, merge path).
 
 ## How a tick works
 
@@ -259,7 +257,7 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 
 ## Runtime
 
-The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `wrangler.toml` holds placeholders and `.github/workflows/queue-bot-deploy.yml` stays inert until the repository variable `QUEUE_BOT_DEPLOY_ENABLED` is `true`.
+The Worker entry point and environment-specific bindings are in [wrangler.toml](wrangler.toml).
 
 | Module | What it does |
 |---|---|
@@ -275,7 +273,7 @@ The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `
 - `QUEUE_ENABLED` (repo variable): only `true` enables mutations. Missing or unreadable means report-only (shadow).
 - `GROK_BOT_KILL_SWITCH` (repo variable): `off` lets Grok traffic through, `on` blocks it, and anything else, including an unreadable value, is `unknown`. An open `grok-bot:halt` item counts as `on`.
 - `GROK_MANAGER_ENABLED` (Worker variable): anything but `true` forces the kill switch on inside the Worker. `/control grok-halt` does the same until a maintainer sends `grok-enable`.
-- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded less than 10 minutes ago, and that tick read the kill switch as `off`. `scripts/grok-bot/check-kill-switch.sh` reads this field.
+- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker is configured, the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded within the past 10 minutes, and that tick read the kill switch as `off`. When the field is false, `grokHaltReasons` lists the failed conditions.
 
 ### Which head a comment was made on
 

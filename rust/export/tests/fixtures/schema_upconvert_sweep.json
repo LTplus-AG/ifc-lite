@@ -76,7 +76,7 @@
    "from": "IFC2X3",
    "to": "IFC4",
    "line": "#7=IFCDISCRETEACCESSORYTYPE($,$,$,$,$,$,$,$,$);",
-   "expect": "#7=IFCDISCRETEACCESSORYTYPE($,$,$,$,$,$,$,$,$,$);"
+   "expect": "#7=IFCDISCRETEACCESSORYTYPE($,$,$,$,$,$,$,$,$,.NOTDEFINED.);"
   },
   {
    "why": "appended attributes are padded (IFCDISTRIBUTIONCHAMBERELEMENT 8 -> 9)",
@@ -125,7 +125,7 @@
    "from": "IFC2X3",
    "to": "IFC4",
    "line": "#7=IFCFASTENERTYPE($,$,$,$,$,$,$,$,$);",
-   "expect": "#7=IFCFASTENERTYPE($,$,$,$,$,$,$,$,$,$);"
+   "expect": "#7=IFCFASTENERTYPE($,$,$,$,$,$,$,$,$,.NOTDEFINED.);"
   },
   {
    "why": "appended attributes are padded (IFCFILLAREASTYLE 2 -> 3)",
@@ -195,7 +195,7 @@
    "from": "IFC2X3",
    "to": "IFC4",
    "line": "#7=IFCMECHANICALFASTENERTYPE($,$,$,$,$,$,$,$,$);",
-   "expect": "#7=IFCMECHANICALFASTENERTYPE($,$,$,$,$,$,$,$,$,$,$,$);"
+   "expect": "#7=IFCMECHANICALFASTENERTYPE($,$,$,$,$,$,$,$,$,.NOTDEFINED.,$,$);"
   },
   {
    "why": "appended attributes are padded (IFCMEMBER 8 -> 9)",
@@ -538,7 +538,7 @@
    "from": "IFC2X3",
    "to": "IFC4X3",
    "line": "#7=IFCDISCRETEACCESSORYTYPE($,$,$,$,$,$,$,$,$);",
-   "expect": "#7=IFCDISCRETEACCESSORYTYPE($,$,$,$,$,$,$,$,$,$);"
+   "expect": "#7=IFCDISCRETEACCESSORYTYPE($,$,$,$,$,$,$,$,$,.NOTDEFINED.);"
   },
   {
    "why": "appended attributes are padded (IFCDISTRIBUTIONCHAMBERELEMENT 8 -> 9)",
@@ -587,7 +587,7 @@
    "from": "IFC2X3",
    "to": "IFC4X3",
    "line": "#7=IFCFASTENERTYPE($,$,$,$,$,$,$,$,$);",
-   "expect": "#7=IFCFASTENERTYPE($,$,$,$,$,$,$,$,$,$);"
+   "expect": "#7=IFCFASTENERTYPE($,$,$,$,$,$,$,$,$,.NOTDEFINED.);"
   },
   {
    "why": "appended attributes are padded (IFCFILLAREASTYLE 2 -> 3)",
@@ -657,7 +657,7 @@
    "from": "IFC2X3",
    "to": "IFC4X3",
    "line": "#7=IFCMECHANICALFASTENERTYPE($,$,$,$,$,$,$,$,$);",
-   "expect": "#7=IFCMECHANICALFASTENERTYPE($,$,$,$,$,$,$,$,$,$,$,$);"
+   "expect": "#7=IFCMECHANICALFASTENERTYPE($,$,$,$,$,$,$,$,$,.NOTDEFINED.,$,$);"
   },
   {
    "why": "appended attributes are padded (IFCMEMBER 8 -> 9)",
@@ -2962,6 +2962,48 @@
    "to": "IFC4",
    "line": "#7=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,'p',#8,1.,2.,0.5,0.6,$,$,0.8,$,/* not given */$);",
    "expect": "#7=IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,'p',#8,1.,2.,0.5,0.6,$,$,0.8,$,/* not given */$,$,$,$);"
+  },
+  {
+   "why": "a padded required enum slot is written NOTDEFINED and the carried ElementType stays (IFCDISCRETEACCESSORYTYPE 9 -> 10)",
+   "from": "IFC2X3",
+   "to": "IFC4",
+   "line": "#7=IFCDISCRETEACCESSORYTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8');",
+   "expect": "#7=IFCDISCRETEACCESSORYTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8',.NOTDEFINED.);"
+  },
+  {
+   "why": "a padded required enum slot is written NOTDEFINED and the carried ElementType stays (IFCFASTENERTYPE 9 -> 10)",
+   "from": "IFC2X3",
+   "to": "IFC4",
+   "line": "#7=IFCFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8');",
+   "expect": "#7=IFCFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8',.NOTDEFINED.);"
+  },
+  {
+   "why": "a padded required enum slot is written NOTDEFINED and the carried ElementType stays (IFCMECHANICALFASTENERTYPE 9 -> 12)",
+   "from": "IFC2X3",
+   "to": "IFC4",
+   "line": "#7=IFCMECHANICALFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8');",
+   "expect": "#7=IFCMECHANICALFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8',.NOTDEFINED.,$,$);"
+  },
+  {
+   "why": "a padded required enum slot is written NOTDEFINED and the carried ElementType stays (IFCDISCRETEACCESSORYTYPE 9 -> 10)",
+   "from": "IFC2X3",
+   "to": "IFC4X3",
+   "line": "#7=IFCDISCRETEACCESSORYTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8');",
+   "expect": "#7=IFCDISCRETEACCESSORYTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8',.NOTDEFINED.);"
+  },
+  {
+   "why": "a padded required enum slot is written NOTDEFINED and the carried ElementType stays (IFCFASTENERTYPE 9 -> 10)",
+   "from": "IFC2X3",
+   "to": "IFC4X3",
+   "line": "#7=IFCFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8');",
+   "expect": "#7=IFCFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8',.NOTDEFINED.);"
+  },
+  {
+   "why": "a padded required enum slot is written NOTDEFINED and the carried ElementType stays (IFCMECHANICALFASTENERTYPE 9 -> 12)",
+   "from": "IFC2X3",
+   "to": "IFC4X3",
+   "line": "#7=IFCMECHANICALFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8');",
+   "expect": "#7=IFCMECHANICALFASTENERTYPE('a0','a1','a2','a3','a4','a5','a6','a7','a8',.NOTDEFINED.,$,$);"
   }
  ]
 }

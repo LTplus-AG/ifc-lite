@@ -4,6 +4,7 @@
 
 import { effectiveMetadataRecord, extractPropertiesOnDemand, extractQuantitiesOnDemand, ProjectUnits, readCurrentProjectUnits } from '@ifc-lite/parser';
 import { QuantityType } from '@ifc-lite/data';
+import { findQuantityInSets } from '@ifc-lite/query';
 import { resolveQuantityDisplay } from '@/lib/units/display';
 import { escapeXml } from '@ifc-lite/drawing-2d';
 import type { Drawing2D, DrawingPolygon } from '@ifc-lite/drawing-2d';
@@ -32,8 +33,7 @@ export function resolveElementTagLabel(tag: TagAnnotation2D): string | null {
   }
   const base = (id: number) => extractQuantitiesOnDemand(store, id);
   const sets = view ? view.getQuantitiesForEntity(tag.entityId, view.hasQuantityBase() ? undefined : base) : base(tag.entityId);
-  const quantity = sets.filter(set => set.name === 'Qto_SpaceBaseQuantities')
-    .flatMap(set => set.quantities).find(candidate => candidate.name === 'NetFloorArea');
+  const quantity = findQuantityInSets(sets, 'Qto_SpaceBaseQuantities', 'NetFloorArea');
   // A room tag carries number and name: Name is often only the number, LongName the room name.
   const longName = attr('LongName');
   const title = [name, longName === name ? '' : longName].filter(Boolean).join(' ') || 'IfcSpace';

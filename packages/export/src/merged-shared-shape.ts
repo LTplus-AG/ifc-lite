@@ -26,13 +26,14 @@
  *    content is not different: shapes are compared by a hash of the record
  *    graph (numbers canonical, ids by content), placements by world frame.
  *
- * Unused shapes are still written; removing them is a separate change.
+ * Unused shapes are withheld from the output (`withholdOrphanedShapes`, #12290).
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { getProductTypes } from './entity-type-sets.js';
 import { WCS_TOLERANCE_M, unitScalesEqual } from './merged-context.js';
+import { withholdOrphanedShapes } from './merged-orphan-shape.js';
 import { decodeEntity } from './merged-subcontext.js';
 import { readStepSlots, replaceStepArgument, splitTopLevelListItems, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -217,6 +218,7 @@ export class SharedProductShapes {
   private readonly stores = new Map<string, IfcDataStore>();
   private readonly kept = new Map<number, Kept>();
   private readonly differing = new Set<string>();
+  private readonly dropped = new Set<number>();
 
   constructor(models: ReadonlyArray<{ id: string; dataStore: IfcDataStore }>) {
     for (const model of models) this.stores.set(model.id, model.dataStore);
@@ -229,6 +231,15 @@ export class SharedProductShapes {
     const more = this.differing.size > NAMED_GUIDS ? ` and ${this.differing.size - NAMED_GUIDS} more` : '';
     const noun = this.differing.size === 1 ? 'product' : 'products';
     return [`${this.differing.size} ${noun} shared by GlobalId differ in shape or placement between models; the first model's was kept and the other is not used (GlobalIds: ${named}${more}).`];
+  }
+
+  /**
+   * After every model is written: withhold the shapes and placements of the products dropped as repeats that no written record
+   * still names (`withholdOrphanedShapes`), then the warnings.
+   */
+  finish(lines: string[]): string[] {
+    withholdOrphanedShapes(lines, this.dropped);
+    return this.warnings();
   }
 
   reconcile(input: ShapeReconcileInput): void {
@@ -245,6 +256,9 @@ export class SharedProductShapes {
       if (kept === null) continue;
       const lateRep = later.slots[REPRESENTATION_SLOT], latePlacement = later.slots[PLACEMENT_SLOT];
       const repOwned = this.owned(model.dataStore, lateRep, metres), placementOwned = this.owned(model.dataStore, latePlacement, metres);
+      // Whether adopted or not: an adopted record is named by the kept product, which keeps it.
+      if (repOwned !== null) this.dropped.add(repOwned.id + input.offset);
+      if (placementOwned !== null) this.dropped.add(placementOwned.id + input.offset);
       if (repOwned !== null && !kept.repSet) {
         const adoption = this.canAdopt(input, kept, repOwned, placementOwned, latePlacement);
         if (adoption !== null) {

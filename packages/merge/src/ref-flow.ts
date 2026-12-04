@@ -13,8 +13,8 @@
  * collab-server) — one decision procedure, two transports, no drift.
  */
 
-import type { IfcxFile, ProvenanceBase, ProvenanceManifest, WaivedCheck } from '@ifc-lite/ifcx';
-import { computeStackHash, getProvenance } from '@ifc-lite/ifcx';
+import type { IfcxFile, ProvenanceBase, StoredProvenance, WaivedCheck } from '@ifc-lite/ifcx';
+import { computeStackHash, readProvenance } from '@ifc-lite/ifcx';
 import { applyResolutions, buildMergeLayer } from './merge-layer.js';
 import { planThreeWayMerge } from './three-way.js';
 import type { MergeConflict, MergePlan, ResolutionInput } from './types.js';
@@ -98,7 +98,7 @@ export interface Waiver {
 /** Returns a failure message when the ref's policy blocks completion. */
 export function checkRefPolicy(
   entry: RefEntry,
-  manifest: ProvenanceManifest | undefined,
+  manifest: StoredProvenance | undefined,
   waivers: readonly Waiver[],
   approvedBy: string | undefined
 ): string | undefined {
@@ -113,15 +113,14 @@ export function checkRefPolicy(
       return `required check "${spec}" did not pass on the candidate (waive with --waive "${spec}" --reason "...")`;
     }
   }
-  // Fail closed on unknown authorship: a candidate with no provenance
-  // manifest could be an agent layer with the manifest stripped — the
-  // approval gate must not be bypassable that way.
+  // An author needs both a readable kind and a nonblank principal.
+  const author = manifest?.author;
   if (
     policy.requireHumanApproval &&
-    (manifest === undefined || manifest.author.kind === 'agent') &&
-    approvedBy === undefined
+    !approvedBy?.trim() &&
+    (author?.kind === undefined || author.kind === 'agent' || !author.principal?.trim())
   ) {
-    return 'ref requires human approval for agent-authored (or manifest-less) layers (pass --approved-by <principal>)';
+    return 'ref requires human approval for agent-authored (or unattributed) layers (pass --approved-by <principal>)';
   }
   return undefined;
 }
@@ -168,7 +167,7 @@ export type MergeOutcome =
  */
 function waiversConsumed(
   entry: RefEntry,
-  manifest: ProvenanceManifest | undefined,
+  manifest: StoredProvenance | undefined,
   waivers: readonly Waiver[]
 ): boolean {
   const required = entry.policy?.requiredChecks ?? [];
@@ -185,7 +184,7 @@ function waiversConsumed(
 export function mergeIntoRef(store: LayerRefStore, init: MergeInit): MergeOutcome {
   const candidateId = store.resolveLayerId ? store.resolveLayerId(init.candidateId) : init.candidateId;
   const candidate = store.loadLayer(candidateId);
-  const manifest = getProvenance(candidate);
+  const manifest = readProvenance(candidate);
   const entry = store.getRef(init.into);
   if (!entry) throw new Error(`No ref named "${init.into}"`);
   const oursIds = [...entry.layers];

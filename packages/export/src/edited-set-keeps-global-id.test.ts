@@ -241,7 +241,10 @@ describe('an edited quantity set keeps its GlobalId (#12656)', () => {
     const text = await exportEdited(QTO_SOURCE, (v) => v.deleteQuantity(WALL, 'Qto_Own', 'Area'));
     const [set] = recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Own');
     expect(set.startsWith('#32=')).toBe(false);
-    expect(set).not.toContain('#31');
+    // Quantities are written at new ids, so check what the set's one member is.
+    const members = /,\(([^()]*)\)\);$/.exec(set)![1].split(',');
+    expect(members).toHaveLength(1);
+    expect(text).toContain(`${members[0]}=IFCQUANTITYLENGTH('Length'`);
     expect(globalIdOf(set)).toBe('1ownQsetGlobalId000001');
     expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownQrelGlobalId000001');
   });

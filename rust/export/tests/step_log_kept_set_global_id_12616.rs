@@ -151,7 +151,10 @@ fn an_edited_quantity_set_of_one_element_keeps_its_global_ids() {
 fn deleting_one_quantity_keeps_them_too() {
     let output = export(QTO_SOURCE, r#"{"type":"DELETE_QUANTITY","entityId":8,"psetName":"Qto_Own","propName":"Area"}"#);
     let set = copy_of(&output, "Qto_Own", 32);
-    assert!(!set.contains("#31"), "{output}");
+    // Quantities are written at new ids, so check what the set's one member is.
+    let members = &set[set.rfind(",(").unwrap() + 2..set.rfind("));").unwrap()];
+    assert!(!members.contains(','), "{output}");
+    assert!(output.contains(&format!("{members}=IFCQUANTITYLENGTH('Length'")), "{output}");
     assert!(set.contains("('1ownQsetGlobalId000001'"), "{output}");
     assert!(rel_of(&output, set).contains("('1ownQrelGlobalId000001'"), "{output}");
 }

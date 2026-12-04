@@ -44,6 +44,7 @@ whether solid records belong upstream in IFC5 PR #93
 | [spec-sketch.md](spec-sketch.md) | implementers | Glossary, data shapes, lowering, hashes, limits, worked examples |
 | [adr/](adr/README.md) | reviewers | 18 decisions for the standard and 3 for ifc-lite, MADR 4 |
 | [examples/](examples/README.md) | implementers | Definitions, data packages, two IFCX files, the scripts that generate and check them |
+| [export-ifc4.md](export-ifc4.md) | implementers | IFC4 and IFC4.3 export mapping for a baked-only exporter, one rule per row |
 | [implementation.md](implementation.md) | ifc-lite contributors | Modules, seams, code paths, milestones M0 to M6, first pull requests, risks |
 | [review-log.md](review-log.md) | everyone | Change log per round: what was examined, what ran, what changed |
 | research/ | background | Eight source reports: [Revit](research/01-revit-families.md), [GDL](research/02-gdl-pythonparts.md), [BricsCAD](research/03-bricscad-autocad.md), [CATIA](research/04-catia-mcad-codecad.md), [IFC5](research/05-ifcx-ifc-parametrics.md), [ifc-lite](research/06-ifclite-seams.md), [content ecosystems](research/07-ecosystem-runtime.md), [ISO 16757 and VDI 3805](research/08-iso-16757-vdi-3805.md) |

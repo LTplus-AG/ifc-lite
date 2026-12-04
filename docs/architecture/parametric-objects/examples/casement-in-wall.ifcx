@@ -86,6 +86,17 @@
         }
       }
     },
+    "ifclite::param::ifc": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "type": {"dataType": "Object", "optional": true},
+            "occurrence": {"dataType": "Object", "optional": true}
+          }
+        }
+      }
+    },
     "ifclite::param::derived": {
       "value": {
         "dataType": "Object",
@@ -299,6 +310,16 @@
           "definition": "example.org/hardware/lever-handle@1.0.0",
           "digest": "sha256-304c23bed51decaec839fa4f6ed093d25c0988d8c412128d5155bf3a2bf9321b",
           "values": {}
+        },
+        "ifclite::param::ifc": {
+          "type": {
+            "PredefinedType": "WINDOW",
+            "PartitioningType": "DOUBLE_PANEL_VERTICAL",
+            "ParameterTakesPrecedence": false,
+            "ConstructionType": "WOOD",
+            "OperationType": "DOUBLE_PANEL_VERTICAL",
+            "Sizeable": false
+          }
         }
       }
     },
@@ -389,6 +410,7 @@
         },
         "usd::xformop": {"transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1, 1]]},
         "bsi::ifc::prop::Height": 1.2,
+        "ifclite::param::ifc": {"occurrence": {"OverallWidth": 1.5, "OverallHeight": 1.2}},
         "ifclite::param::derived": {
           "inputsHash": "sha256-8413bccac47f64dc699f76f08d23b5433d312d736718a66556272254a819bfc6",
           "sourceHash": "sha256-851efb1be6e3e025836af19dd4406de85784afc71ed86ddf90ee5907a133aa67",

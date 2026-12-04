@@ -10,7 +10,7 @@ import { propExpr } from './lower.mjs';
 // The ifcx-param key table: the core keys, the value, slot and bind prefixes (each followed by
 // <definition key>::<id>), and the members of ifclite::param::catalog.
 const PARAM = 'ifclite::param::';
-export const CORE_KEYS = ['ref', 'row', 'catalog', 'classification', 'derived', 'baked', 'bakeProfile', 'definition', 'stale'].map((k) => PARAM + k);
+export const CORE_KEYS = ['ref', 'row', 'catalog', 'classification', 'ifc', 'derived', 'baked', 'bakeProfile', 'definition', 'stale'].map((k) => PARAM + k);
 export const INPUT_KEY_PREFIXES = ['value', 'slot', 'bind'].map((k) => `${PARAM}${k}::`);
 // Catalog column role to its field in ifclite::param::catalog.
 export const ROLE_FIELD = { article: 'articleNumber', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', text: 'text' };

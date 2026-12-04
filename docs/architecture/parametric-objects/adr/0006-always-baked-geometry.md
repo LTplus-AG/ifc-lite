@@ -58,7 +58,7 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
   [Hashes](../spec-sketch.md#hashes) section.
 * **Reader status.** A reader reports `current` only after evaluating locally against its
   pin list. A reader that only checks stamps and digests, or skips the digest check,
-  reports `unverified` ([glossary](../spec-sketch.md#glossary)).
+  reports `unverified` ([glossary](../spec-sketch.md#instance-status)).
 * **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
   keeps the stored body and adds a diagnostic. Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked

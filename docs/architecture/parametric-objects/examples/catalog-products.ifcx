@@ -106,6 +106,17 @@
         }
       }
     },
+    "ifclite::param::ifc": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "type": {"dataType": "Object", "optional": true},
+            "occurrence": {"dataType": "Object", "optional": true}
+          }
+        }
+      }
+    },
     "ifclite::param::derived": {
       "value": {
         "dataType": "Object",
@@ -291,6 +302,7 @@
             "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000287"
           }
         ],
+        "ifclite::param::ifc": {"type": {"PredefinedType": "WASHHANDBASIN"}},
         "ifclite::param::value::org.example::sanitary.wall-basin::material": {"ref": "a243b7a1-718b-572d-82be-88907b548174"},
         "ifclite::param::value::org.example::sanitary.wall-basin::depth": 0.45,
         "ifclite::param::value::org.example::sanitary.wall-basin::tapHoleOffset": 0.09,
@@ -372,6 +384,7 @@
             "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000287"
           }
         ],
+        "ifclite::param::ifc": {"type": {"PredefinedType": "WASHHANDBASIN"}},
         "ifclite::param::value::org.example::sanitary.wall-basin::material": {"ref": "a243b7a1-718b-572d-82be-88907b548174"},
         "ifclite::param::value::org.example::sanitary.wall-basin::depth": 0.4,
         "ifclite::param::value::org.example::sanitary.wall-basin::width": 0.5,
@@ -429,6 +442,7 @@
           "manufacturer": "Example Pipe Systems Ltd",
           "uri": "https://example.org/ifcx-param/pipe/copper-elbow/1.0.0.json"
         },
+        "ifclite::param::ifc": {"type": {"PredefinedType": "BEND"}},
         "ifclite::param::value::org.example::pipe.copper-elbow::dn": "dn25",
         "ifclite::param::value::org.example::pipe.copper-elbow::angle": 1.5707963267948966,
         "ifclite::param::value::org.example::pipe.copper-elbow::material": {"ref": "8c8baaf4-b687-5882-a6e5-8df51bf56aa3"},

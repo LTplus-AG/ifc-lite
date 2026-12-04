@@ -146,7 +146,8 @@ class Parser {
 // is an expression (E), structural (S: kept as written; expression text or an AST node at any
 // depth is an error) or literal only (L: kept as written, an AST node is an error). In every
 // shape `label` and `description` are literal only and other unlisted members are expressions;
-// the sketch has no closed member list to reject against. A plain object is accepted only where
+// the sketch closes op member lists for v1.0, but this tool does not reject an unlisted op member,
+// since the later-release drafts use some. A plain object is accepted only where
 // a shape says so: a frame, a mirror plane, an id map, or an op. Anywhere else in an expression
 // position it is an error. User-chosen ids (derived values, checks, datums, ports, switch cases,
 // `use` value bindings) are map keys, so they never decide how their value lowers: in an id map

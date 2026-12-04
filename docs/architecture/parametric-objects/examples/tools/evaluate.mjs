@@ -4,7 +4,7 @@
 
 // A small evaluator over canonical ASTs for the scalar parts of the examples, flex cases and ports.
 import { jcs, own } from './canon.mjs';
-import { VALUE_TYPES, norm, si } from './units.mjs';
+import { VALUE_TYPES, norm, onStep, si } from './units.mjs';
 import { CMP, checkAst, isName, propExpr } from './lower.mjs';
 
 // Unset rule: a missing value key or null cell leaves an input unset. Reading it gives its declared
@@ -237,28 +237,15 @@ export function evaluator(doc, given, packages = {}, context = {}) {
 // A flex case's context in SI: each binding's fields through si().
 const flexContext = (ctx = {}) => Object.fromEntries(Object.entries(ctx).map(([k, b]) => [k,
   b && typeof b === 'object' && !Array.isArray(b) ? Object.fromEntries(Object.entries(b).map(([f, v]) => [f, si(v)])) : b]));
-// The exact decimal of a double's shortest round-trip form, as [digits, scale]: value = digits / 10^scale.
-function shortestDecimal(x) {
-  const [m, e = '0'] = String(x).split('e'); const [ip, fp = ''] = m.split('.');
-  const scale = fp.length - Number(e);
-  return scale >= 0 ? [BigInt(ip + fp), scale] : [BigInt(ip + fp) * 10n ** BigInt(-scale), 0];
-}
 // Range and step of the given values (step 4 of Evaluation and errors): the error code, or null.
-// A length step is measured from the range's lower bound, or from 0 without a range, on the
-// shortest round-trip decimals of the stored doubles.
+// A step is measured from the range's lower bound, or from 0 without a range (onStep in units.mjs).
 export function checkValues(doc, given) {
   for (const [id, inp] of Object.entries(doc.inputs || {})) {
     const v = own(given, id);
     if (typeof v !== 'number') continue;
     const [lo, hi] = Array.isArray(inp.range) ? inp.range.map(si) : [];
     if (lo !== undefined && (v < lo || v > hi)) return 'range';
-    // Only length steps are checked on decimals (the sketch's rule); other steps are M0.
-    if (inp.step !== undefined && inp.type === 'length') {
-      const parts = [v, lo ?? 0, si(inp.step)].map(shortestDecimal);
-      const scale = Math.max(...parts.map(([, sc]) => sc));
-      const [x, base, st] = parts.map(([d, sc]) => d * 10n ** BigInt(scale - sc));
-      if ((x - base) % st !== 0n) return 'step';
-    }
+    if (inp.step !== undefined && !onStep(v, inp.step, Array.isArray(inp.range) ? inp.range[0] : null)) return 'step';
   }
   return null;
 }
@@ -313,3 +300,7 @@ export function evalPort(p, ev) {
 // A port whose `when` is false is absent.
 export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {})
   .filter(([, p]) => p.when === undefined || ev(p.when)).map(([id, p]) => [id, evalPort(p, ev)]));
+// The evaluated `ifc` attributes stored in ifclite::param::ifc: `label` and `description` are
+// metadata, not IFC attributes, and are left out. Undefined when the definition declares none.
+export const evalIfc = (map, ev) => (map === undefined ? undefined
+  : Object.fromEntries(Object.entries(map).filter(([k]) => k !== 'label' && k !== 'description').map(([k, x]) => [k, ev(x)])));

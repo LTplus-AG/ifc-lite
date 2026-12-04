@@ -36,7 +36,8 @@ op are in the [spec sketch](../spec-sketch.md#ops). Later groups: 2D ops `line`,
 ([0016](0016-2d-symbols-and-representations.md)); `sweep`, `sweepLayers` and
 `clips: list<plane>` on solids in v1.2 ([0015](0015-materials-and-layer-sets.md)). The v1.0
 worked examples are a wall-hung basin and a pipe elbow ([examples](../examples/README.md)).
-The field-level catalogue with defaults is an M0 deliverable.
+The member lists there are closed for v1.0; defaults and the remaining signatures are
+[open items](../spec-sketch.md#annex-c-open-items) for M0.
 
 **Kernel.** A kernel meshes records under the segment-count rules
 ([0004](0004-numeric-determinism.md)). A boolean the kernel rejects is an evaluation

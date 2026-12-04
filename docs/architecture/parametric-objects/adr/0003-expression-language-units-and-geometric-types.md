@@ -39,7 +39,7 @@ Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric type
 type system". Types: boolean, integer, quantity, string, enum, list, record, `point`,
 `vector`, `frame` and `path`; a quantity input or value is typed by its kind (`length`,
 `angle`, `area`, `power` and the others in the
-[value-type table](../spec-sketch.md#definition-documents)).
+[value-type table](../spec-sketch.md#values-types-and-units)).
 No user-defined functions (lambdas, v1.2, appear only as `map` arguments), no recursion, no unbounded loops;
 list operations take a declared maximum length. `derived` expressions form a DAG; cycles
 are a load error.
@@ -61,7 +61,7 @@ are a load error.
   numbers, angles in radians.
 * **Errors.** An error propagates strictly; `if`, `switch`, `&&` and `||` evaluate lazily,
   left to right. When an error in a derived value takes effect is in the
-  [error model](../spec-sketch.md#evaluation-and-errors).
+  [error model](../spec-sketch.md#error-model).
 * **Numbers.** Integers are 53-bit; overflow is an error. `/` subtracts dimension
   exponents: a quantity divided by a dimensionless value keeps its dimension (`depth / 4` is
   a length, `angle / 2` an angle), and a quotient whose exponents cancel is dimensionless.
@@ -72,7 +72,7 @@ are a load error.
   [spec sketch](../spec-sketch.md#builtins); a call to any other name is a load error.
   `pow` takes an integer literal exponent within a load limit, with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
-* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
+* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths), `axis` (local z) and `refDirection` (local x), each three dimensionless numbers,
   or (v1.3, the stair draft's pitch frame) `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
   `mirror` is an op; its output keeps outward normals and placements keep determinant +1.
   Mirroring a `use` passes the reserved context `handedness: mirrored`.

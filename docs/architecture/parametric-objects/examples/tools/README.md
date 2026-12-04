@@ -83,11 +83,13 @@ target, or marked by a `*Type` class, a row or catalog fields) and failed first 
 record, no baked children); a baked node no record lists is reported as a note, not a
 failure, since it may await compaction;
 `inputsHash` and `sourceHash`; derived record members by role (occurrence or generated child,
-parametric host with both `cuts` and `baseKnown`, plain host); ranges and length steps of the
+parametric host with both `cuts` and `baseKnown`, plain host); ranges and steps of the
 values an instance is evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
 properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the
 record's `context`; classification and catalog fields present exactly when the source
-supplies them, and no other catalog field; `TypeName` equal to the row id; no
+supplies them, and no other catalog field; `TypeName` equal to the row id;
+`ifclite::param::ifc` equal to the evaluated `ifc.type` on type nodes and `ifc.occurrence` on
+instances, and absent where the definition declares none; no
 `ifclite::param::` key outside the core keys and the value, slot and bind prefixes; value,
 slot and bind keys naming declared inputs of the pinned definition; `property` targets; row
 input values only under `mustMatchRow`; baked meshes with finite 3D points and triangle
@@ -117,14 +119,12 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
   duplicate lookup key tuples, the AST depth cap, the arity of builtins whose signature is
   pending, closed member lists of ops, and expression text left in an unevaluated member of a
   canonical document.
-- Enumeration membership of `ifc` values against the IFC schema, and values computed by an
-  expression there.
+- Enumeration membership of `ifc` values against the IFC schema.
 - The document's literal-only `flex` and `migrations` and its structural identity members:
   lowering keeps an AST node or expression text there.
-- Value rules on stored values: angle steps, enum membership of value keys, that only
-  optional inputs lack a default, and instance overrides of type-scoped inputs (composition
-  lets the occurrence win). Ranges and length steps are checked on instances and in flex
-  cases.
+- Value rules on stored values: enum membership of value keys, that only optional inputs lack
+  a default, and instance overrides of type-scoped inputs (composition lets the occurrence
+  win). Ranges and steps are checked on instances and in flex cases.
 - Strings: encoding for export or display, lone surrogates outside embedded documents, bidi
   controls. Two project nodes, two documents with one `id@version`, and the content of
   `ifclite::param::stale` and of slot `values`.

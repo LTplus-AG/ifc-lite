@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest } from './lib.mjs';
+import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues } from './lib.mjs';
 import { verify, duplicateKey } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
@@ -178,6 +178,11 @@ const cases = [
   ['a pinned record with baseKnown and no cuts', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'derived'].baseKnown = true; }],
   ['B600 width 600 mm outside a width range narrowed to 550 mm, repinned and restamped', 'caught', (f) => {
     editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; }); }],
+  ['ifc PredefinedType on the B600 type differs from the evaluated ifc.type', 'caught', (f) => {
+    typeRow(f, 'B600').attributes[P + 'ifc'].type.PredefinedType = 'PEDESTAL'; }],
+  ['ifc key removed from the elbow type', 'caught', (f) => { delete elbowType(f).attributes[P + 'ifc']; }],
+  ['the B600 type ifc key copied onto Basin_1, which declares no ifc.occurrence', 'caught', (f) => {
+    node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = structuredClone(typeRow(f, 'B600').attributes[P + 'ifc']); }],
 ].map(([name, want, edit, note]) => [name, want, edit, note, original]).concat([
   ['casement: generated child key with / and .., restamped', 'caught', (f) => {
     const w = windowOcc(f); const key = 'sash1/../x'; const old = w.children['handle:sash1']; const p = uuidv5(ID_NS, [w.path, 'handle', key].join('/'));
@@ -198,6 +203,8 @@ const cases = [
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'kit', op: 'use',
       ref: { definition: 'example.org/windows/kit@1.0.0', digest: 'sha256-' + '0'.repeat(64) } }); });
     restamp(f, { source: true }); }],
+  ['casement: OverallWidth in the occurrence ifc key differs from the evaluated width', 'caught', (f) => {
+    windowOcc(f).attributes[P + 'ifc'].occurrence.OverallWidth = 1.6; }],
   ['casement: unchanged', 'ignored', () => {}],
 ].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
@@ -500,7 +507,7 @@ const direct = [
       && one((properties) => ({ properties }))
       && one((properties) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'element', id: 'e', class: 'IfcMember', properties }] }] }))
       && throws(() => lowered({ properties: { 'x::P': { expr: '= 1 m', unit: 'mm' } } })); }],
-  ['flex cases check ranges, length steps, ports, properties and expected errors', () => {
+  ['flex cases check ranges, steps, ports, properties and expected errors', () => {
     const base = { inputs: { w: { type: 'length', default: len('1'), range: [len('0.4'), len('3')], step: { q: '100', u: 'mm' } } },
       properties: { 'x::W': '= w' }, interface: { ports: { p: { frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'PIPE', flow: 'SINK', size: '= w' } } } };
     const run = (c) => runFlex(lowered({ ...base, flex: [c] }))[0].problems.length === 0;
@@ -522,6 +529,13 @@ const direct = [
       const r = spawnSync(process.execPath, [new URL('./verify.mjs', import.meta.url).pathname, file], { timeout: 5000 });
       return throws(() => duplicateKey(text)) && throws(() => duplicateKey('{"a": "abc')) && r.status === 1;
     } finally { rmSync(dir, { recursive: true, force: true }); } }],
+  ['the step check covers every stepped type: angle, length with a base in another unit, integer', () => {
+    const at = (inp, v) => checkValues(lowered({ inputs: { x: inp } }), { x: v });
+    const deg = (q) => ({ q, u: 'deg' }); const elbow = { type: 'angle', default: deg('90'), range: [deg('15'), deg('90')], step: deg('15') };
+    const mm = { type: 'length', default: len('1'), range: [len('0.4'), len('3')], step: { q: '5', u: 'mm' } };
+    const n = { type: 'integer', default: 2, range: [1, 9], step: 2 };
+    return at(elbow, si(deg('45'))) === null && at(elbow, si(deg('90'))) === null && at(elbow, si(deg('50'))) === 'step'
+      && at(mm, 1.405) === null && at(mm, 1.4049) === 'step' && at(n, 5) === null && at(n, 4) === 'step'; }],
   ['a step of zero or below is a load error', () =>
     [{ q: '0', u: 'mm' }, { q: '-10', u: 'mm' }, 0].every((step) => throws(() => lowered({ inputs: { w: { type: 'length', default: len('1'), step } } })))
     && lowered({ inputs: { w: { type: 'length', default: len('1'), step: { q: '10', u: 'mm' } } } }).inputs.w.step.q === '10'],

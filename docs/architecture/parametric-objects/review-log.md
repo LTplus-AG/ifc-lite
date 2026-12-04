@@ -15,7 +15,6 @@ Examined: language and specification design, content authoring, security and lic
 geometry and object modelling, ifc-lite architecture, buildingSMART fit.
 Findings: 20 blocker, 45 major, 19 minor.
 Run: nothing; established by reading.
-
 Changed: the publisher prefix and generated schemas; SI values in IFCX and AST nodes in
 documents; nesting, child elements, materials, authored 2D, datums and mirroring; three
 hashes on a derived record; a resource profile; offline resolution by digest; a licence and
@@ -28,7 +27,6 @@ documents, five definitions drafted against the documents, delivery, standards f
 Findings: 30 blocker, 55 major, 12 minor.
 Run natively (code not published): the worked window's records, flex values and hashes; a
 GUID compression check of one hello-wall path against its IFC GlobalId.
-
 Changed: hash preimages and their limits; `definitionKey` from the definition id; inlined
 schemas; owners rebake only their own layers; `BodyBase`/`Body` cutting; the IFC export
 mapping per schema; the evaluator worker and one evaluation seam.
@@ -41,7 +39,6 @@ Findings: 18 blocker, 51 major, 16 minor.
 Run natively: ifc-lite's parser and the buildingSMART IFCX reference validator on the IFCX
 example. Run natively (code not published): scalar flex expectations of the window, door,
 elbow and stair, all matched; a canonicalisation check of the IFCX example.
-
 Changed: the release cut, catalog products first; meshes hashed as layer data, baked paths
 from the output digest; one trust policy with pins outside model data; geometry through the
 public `rust/geometry` API, no STEP fallback; pilot participants, outcomes and an evidence
@@ -58,7 +55,6 @@ definitions byte for byte, with matching digests, hashes, markers, ports and sch
 of four flex cases matched, the fourth showed a wrong basin expectation, since corrected, and
 a `lookup` property column changed output without changing the source hash. Calls into
 `rust/geometry` from a separate crate, natively and compiled only for wasm32.
-
 Changed: the document set and the ADRs; one output digest rule; masking a stale shared
 node; the stamp's dependency list; `lookup` reads only `lookup` columns; ETIM fit
 (classification, optional inputs, port codes, catalog roles, `Clearance` envelopes); the
@@ -73,7 +69,6 @@ Findings: 13 blocker, 34 major, 18 minor.
 Run natively: the published tools in a standalone copy, where both validator commands failed
 until an ESM marker was added; mutation tests on the catalog file, where the verifier missed
 four changes and crashed on a fifth; the docs build, navigation and licence header checks.
-
 Changed: the ask; an M0 comparison with ISO 16757; every ADR a draft; per-role
 conformance; enums typed `String`; division keeps dimensions; keyed repeats around `use`
 and `element`; one unset rule; deterministic limits fail, watchdogs leave pending; a pinned
@@ -90,7 +85,6 @@ matched every input hash, output digest and baked path in `catalog-products.ifcx
 five flex cases; two document digests and four source hashes matched only after it treated
 IFC attribute values as expressions. After editing: the steps in
 [what was run](examples/README.md#what-was-run).
-
 Changed: one canonical list form; sketch tables for member kinds, precedence, builtins and
 ops; derived values evaluated on demand; the ask cut to three questions; export acceptance
 on the buildingSMART validation service and an IDS; the first milestone in five PRs.
@@ -104,7 +98,6 @@ Run natively (code not published): a second program written from the sketch alon
 platform math library. It matched every embedded document, pin, hash and baked path and all
 thirteen flex cases in both example files. Run natively: the steps in
 [what was run](examples/README.md#what-was-run).
-
 Changed: a token grammar, an operand-type table and one-line definitions of the rounding and
 lookup builtins; the `context` declaration shape and how context enters the hashes; one
 release label per feature; the Wasm scope removed from M4; one licence statement; this log
@@ -118,8 +111,20 @@ Findings: 2 blocker, 28 major, 30 minor (carrier 1, 6, 2; authoring 0, 8, 16; mu
 Run natively (code not published): the public IFCX alpha loader and compositor on both
 examples and the probes; the example tools on the two products and the 23 mutations, all of
 which passed the verifier before fixes.
-
 Changed: one `derived` schema with per-role checks; empty imports; publisher keys for missing
 stock properties; explicit layer order; stale and cut pending detection in the reader; an
 attribute allowlist; strings as data; an `unverified` status; fetch locations from local
 policy; new resource bounds; port `when`; one value-type table.
+
+## Round 9
+
+Examined: a structural edit of the sketch, which found 57 forward or undefined references and
+27 pending v1.0 rules; a third independent implementation from the sketch alone; an IFC4
+export written by hand from the documents alone.
+Findings: export 14 blocker, 11 major, 10 minor.
+Run natively (code not published): the third implementation, which matched everything except
+one source hash, caused by a sketch sentence since corrected; the export of the catalog
+example under the new mapping, 0 schema and rule issues in IfcOpenShell 0.8.2, parsed in ifc-lite.
+Changed: the sketch restructured into a v1.0 part in dependency order, later-release parts and
+annexes with one open-items list; one step rule for every stepped type; a stored key for
+evaluated IFC attributes; the [export mapping](export-ifc4.md).

@@ -10,7 +10,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
-  globalId, effectiveProfile, evaluator, checkValues, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
+  globalId, effectiveProfile, evaluator, checkValues, runFlex, evalPorts, evalIfc, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
   lower, propExpr, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
 } from './lib.mjs';
 
@@ -46,6 +46,18 @@ function inputKey(k, doc, allowBind) {
   const declared = kind === 'bind' ? allowBind && Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id);
   return { kind, id, named: rest.join('::') === definitionKey(doc.id) && declared };
 }
+// ifclite::param::ifc as a writer stores it: the evaluated `ifc.type` on a type node, the evaluated
+// `ifc.occurrence` on an instance, each absent when the definition declares no such member.
+const ifcValue = (doc, member, ev) => { const m = evalIfc(doc.ifc?.[member], ev); return m && { [member]: m }; };
+// Scalar input values written on a node: material and slot values do not reach the evaluator.
+const scalarValues = (doc, A) => {
+  const key = definitionKey(doc.id); const out = {};
+  for (const [id, inp] of Object.entries(doc.inputs)) {
+    const v = A[`ifclite::param::value::${key}::${id}`];
+    if (v !== undefined && inp.type !== 'material') out[id] = v;
+  }
+  return out;
+};
 const INSTANCE_REQUIRED = ['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance'];
 const INSTANCE_OPTIONAL = ['context', 'outputs', 'ports'];
 
@@ -263,6 +275,8 @@ export function verify(file) {
     attempt(`re-evaluation of ${n.path}`, () => {
       const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
+      // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
+      ok(same(n.attributes['ifclite::param::ifc'], ifcValue(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
       const usePin = (op) => { const sv = op.slot && (A[`ifclite::param::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
@@ -308,6 +322,10 @@ export function verify(file) {
     const key = definitionKey(doc.id);
     if (A['ifclite::param::row'] !== undefined) ok(A['bsi::ifc::prop::TypeName'] === A['ifclite::param::row'], `TypeName is the row id ${p}`);
     for (const k of Object.keys(A).filter(isInputKey)) ok(inputKey(k, doc, false).named, `${k} names a declared input of ${doc.id} on ${p}`);
+    attempt(`ifc attributes of type node ${p}`, () => {
+      const { ev } = evaluator(doc, scalarValues(doc, A), resolvePackages(doc, ` for ${p}`).packages);
+      ok(same(A['ifclite::param::ifc'], ifcValue(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+    });
     const cat = A['ifclite::param::catalog'] || {};
     ok(cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
     ok(same(cat.disclaimer, doc.disclaimer), `catalog disclaimer present exactly when the definition has one ${p}`);

@@ -27,13 +27,18 @@ const DEG = 0.017453292519943295;
 
 // An exact decimal string: optional minus, digits, optional fraction. No exponent, no plus sign.
 const DECIMAL = /^-?[0-9]+(\.[0-9]+)?$/;
-export function decimalToDouble(q, num = 1n, den = 1n) {
+// An exact decimal string as a signed rational [n, d], d > 0.
+function decimalRational(q) {
   if (typeof q !== 'string' || !DECIMAL.test(q)) throw new Error(`not an exact decimal string: ${JSON.stringify(q)}`);
-  const neg = q.startsWith('-');
   const [ip, fp = ''] = q.replace('-', '').split('.');
-  const n = BigInt(ip + fp) * num; const d = 10n ** BigInt(fp.length) * den;
-  const v = ratToDouble(n, d);
-  return neg && v !== 0 ? -v : v;
+  const n = BigInt(ip + fp);
+  return [q.startsWith('-') ? -n : n, 10n ** BigInt(fp.length)];
+}
+// The binary64 nearest to the signed rational n / d, ties to even.
+const signedToDouble = (n, d) => (n < 0n ? -ratToDouble(-n, d) : ratToDouble(n, d));
+export function decimalToDouble(q, num = 1n, den = 1n) {
+  const [n, d] = decimalRational(q);
+  return signedToDouble(n * num, d * den);
 }
 // The binary64 nearest to n / d (n >= 0, d > 0), ties to even. Normal range only.
 function ratToDouble(n, d) {
@@ -58,6 +63,26 @@ export function quantity(lit) {
   return { value: norm(decimalToDouble(lit.q, u[0], u[1])), dim: u[2] };
 }
 export const norm = (v) => (v === 0 ? 0 : v);
+// The step check of Evaluation step 4, for every stepped type. `step` and `base` (the range's lower
+// bound, or null for 0) are literals as written. With k the nearest integer to (v - base) / step, v
+// passes when the SI double of the exact decimal base + k * step, in the unit the step is written
+// in, equals v. Integer steps compare integers.
+export function onStep(v, step, base) {
+  if (typeof step === 'number') { const b = base ?? 0; return b + Math.round((v - b) / step) * step === v; }
+  const s = UNITS.get(step.u);
+  if (!s) throw new Error('unknown unit ' + step.u);
+  const k = BigInt(Math.round((v - (base ? quantity(base).value : 0)) / quantity(step).value));
+  let [bn, bd] = base ? decimalRational(base.q) : [0n, 1n];
+  if (base && base.u !== step.u) {
+    const b = UNITS.get(base.u);
+    if (!b || base.u === 'deg' || step.u === 'deg') throw new Error(`a step in ${step.u} with a base in ${base.u} has no exact decimal`);
+    bn *= b[0] * s[1]; bd *= b[1] * s[0];
+  }
+  const [sn, sd] = decimalRational(step.q);
+  const n = bn * sd + k * sn * bd; const d = bd * sd;
+  const x = step.u === 'deg' ? signedToDouble(n, d) * DEG : signedToDouble(n * s[0], d * s[1]);
+  return norm(x) === v;
+}
 // Any literal cell or default to its evaluation value.
 export function si(lit) {
   if (lit === null || lit === undefined) return null;

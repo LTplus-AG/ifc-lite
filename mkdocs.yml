@@ -259,6 +259,7 @@ nav:
         - Overview: architecture/parametric-objects/README.md
         - Proposal: architecture/parametric-objects/proposal.md
         - Specification sketch: architecture/parametric-objects/spec-sketch.md
+        - IFC4 export mapping: architecture/parametric-objects/export-ifc4.md
         - Implementation plan: architecture/parametric-objects/implementation.md
         - ADR index: architecture/parametric-objects/adr/README.md
     - A2UI Result Surfaces: architecture/a2ui.md

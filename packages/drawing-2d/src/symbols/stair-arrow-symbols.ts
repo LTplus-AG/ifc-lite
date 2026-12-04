@@ -9,11 +9,12 @@
  * gradient of height over plan position, which rises along the run whatever
  * the placement axes are. The arrow starts at the lowest tread on the flight's
  * centre line and points up the run; a flight that crosses the cut stops at the
- * cut height, a flight whose treads all lie above the cut gets none. The plan
- * keeps an arrow only where its flight body has visible linework. A mesh whose height does not follow one run
- * (landings only, a U or winding stair in one mesh) gets no arrow. A landing in
- * the same mesh as the flight is trimmed off the arrow. Not handled: an L flight
- * in one mesh whose height rises evenly along the diagonal reads as one run.
+ * cut height, a flight whose treads all lie above the cut gets none. A mesh whose
+ * height does not follow one run (landings only, a U or winding stair in one
+ * mesh) gets no arrow. A landing in the same mesh as the flight is trimmed off
+ * the arrow. Not handled: an L flight in one mesh whose height rises evenly along
+ * the diagonal reads as one run. `generateWithPlanSymbols` then keeps an arrow
+ * only where its flight body has visible linework.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -62,11 +63,11 @@ export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: Secti
 }
 
 function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): StairArrow | null {
-  // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
-  // stringer undersides do not pull the fit down.
   // Plan position of a world point, as `projectTo2D` gives it for a cardinal y cut.
   const ex = projectTo2D(vec3(1, 0, 0), 'y', plane.flipped);
   const ez = projectTo2D(vec3(0, 0, 1), 'y', plane.flipped);
+  // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
+  // stringer undersides do not pull the fit down.
   const cells = new Map<number, { x: number; y: number; h: number }>();
   for (const mesh of group) {
     const o = mesh.origin ?? [0, 0, 0];
@@ -88,11 +89,13 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): Stai
   for (const q of points) { cx += q.x; cy += q.y; hm += q.h; }
   cx /= n; cy /= n; hm /= n;
   let sxx = 0, sxy = 0, syy = 0, sxh = 0, syh = 0, shh = 0, minH = Infinity, maxH = -Infinity;
+  const box: Bounds2D = { min: { x: Infinity, y: Infinity }, max: { x: -Infinity, y: -Infinity } };
   for (const q of points) {
     const x = q.x - cx, y = q.y - cy, h = q.h - hm;
     sxx += x * x; sxy += x * y; syy += y * y; sxh += x * h; syh += y * h; shh += h * h;
-    if (q.h < minH) minH = q.h;
-    if (q.h > maxH) maxH = q.h;
+    minH = Math.min(minH, q.h); maxH = Math.max(maxH, q.h);
+    box.min.x = Math.min(box.min.x, q.x); box.min.y = Math.min(box.min.y, q.y);
+    box.max.x = Math.max(box.max.x, q.x); box.max.y = Math.max(box.max.y, q.y);
   }
   if (minH >= plane.position) return null; // every tread is above the cut
   const det = sxx * syy - sxy * sxy;
@@ -105,9 +108,7 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): Stai
   const dir = { x: gx / slope, y: gy / slope };
   const side = { x: -dir.y, y: dir.x };
   let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const q of points) {
-    x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y);
     const s = (q.x - cx) * dir.x + (q.y - cy) * dir.y;
     if (Math.abs(q.h - hm - slope * s) > ON_RUN) continue; // a landing, not a tread
     const t = (q.x - cx) * side.x + (q.y - cy) * side.y;
@@ -135,7 +136,7 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): Stai
   const ifcType = first.ifcType ?? 'IfcStairFlight';
   return {
     isFlight: ifcType.toLowerCase() === 'ifcstairflight',
-    box: { min: { x: x0, y: y0 }, max: { x: x1, y: y1 } },
+    box,
     minH,
     maxH,
     symbol: {

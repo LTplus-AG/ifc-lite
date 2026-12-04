@@ -165,7 +165,7 @@ export async function generateWithPlanSymbols(
   // Door and window symbols replace their element's body; a stair arrow is drawn over it.
   const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
-  const planSymbols = wantArrows ? [...openingSymbols, ...visibleArrows(buildStairArrowSymbols(meshes, config.plane), drawing)] : openingSymbols;
+  const planSymbols = [...openingSymbols, ...(wantArrows ? visibleArrows(buildStairArrowSymbols(meshes, config.plane), drawing) : [])];
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
   return { ...drawing, planSymbols, bounds };
@@ -176,10 +176,23 @@ export async function generateWithPlanSymbols(
  * beyond the projection depth, under a slab, or below the cut without projection.
  */
 function visibleArrows(arrows: PlanSymbol[], drawing: Drawing2D): PlanSymbol[] {
-  const shown = new Set<EntityKey>();
-  for (const line of drawing.lines) if (line.visibility !== 'hidden') shown.add(makeEntityKey(line.modelIndex, line.entityId));
-  for (const polygon of drawing.cutPolygons) shown.add(makeEntityKey(polygon.modelIndex, polygon.entityId));
-  return arrows.filter((a) => shown.has(makeEntityKey(a.modelIndex, a.entityId)));
+  // Stair ids per model not yet seen drawn; the scan stops once every one is.
+  const unseen = new Map<number, Set<number>>();
+  for (const a of arrows) {
+    const ids = unseen.get(a.modelIndex) ?? new Set<number>();
+    unseen.set(a.modelIndex, ids.add(a.entityId));
+  }
+  let left = arrows.length;
+  const seen = (modelIndex: number, entityId: number) => { if (unseen.get(modelIndex)?.delete(entityId)) left--; };
+  for (const line of drawing.lines) {
+    if (left === 0) break;
+    if (line.visibility !== 'hidden') seen(line.modelIndex, line.entityId);
+  }
+  for (const polygon of drawing.cutPolygons) {
+    if (left === 0) break;
+    seen(polygon.modelIndex, polygon.entityId);
+  }
+  return arrows.filter((a) => !unseen.get(a.modelIndex)?.has(a.entityId));
 }
 
 /** The placement's axes in the plan, or `null` when they are singular there. */

@@ -113,11 +113,12 @@ defining pairs; a missing `language`; that a `use` op's `values` or a `propertie
 `op` and `args` is an id map, which it reads as an AST node and rejects. A flex case's `error`
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
 error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check.
-After any such error no port or property is written, so a case that states a non-empty `ports`
-or `properties` then fails, and none is compared. Anything else thrown while running a case (a
-builtin the example evaluator lacks, a malformed expected value or document) is a tool error: the
-case then reports only its tool errors, each with the check, port, property or derived value where
-it happened, and compares nothing else.
+After any such error no port or property is written, so a case that expects anything but an
+absent or empty map for `ports` or `properties` then fails, and none is compared. Anything else
+thrown while running a case (a builtin the example evaluator lacks, a malformed expected value or
+document) is a tool error: the case then reports only its tool errors, each with the check, port,
+property or derived value where it happened, or `case` when it is none of these, and compares
+nothing else.
 
 ### What `verify.mjs` checks
 

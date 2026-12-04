@@ -596,7 +596,11 @@ const direct = [
       && flex({ properties: proto('= w') }, { values: {}, expect: { properties: proto(len('2')) } })[0] === 'property __proto__: expected 2, computed 1'
       && flex({ interface: { ports: proto(port('= w')) } }, { values: {}, expect: { ports: proto({ ...port(1), size: 1 }) } })[0] === ''
       && flex({ inputs: { ...w, n: { type: 'string', default: 'ab' } }, interface: { ports: { u: port('= len(n)') } } }, { values: {}, expect: { ports: { u: {} } } })[0] === 'port u: evaluator does not implement len'
-      && flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', ports: {}, properties: {} } })[0] === ''; }],
+      && flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', ports: {}, properties: {} } })[0] === ''
+      && [[], null, 5, true].every((m) => flex({ properties: { 'x::W': '= w' } }, { values: {}, expect: { properties: m } })[0] === 'properties: expected a map')
+      && flex({ derived: { d: { type: 'length', expr: '= w' } } }, { values: {}, expect: { derived: { q: len('1'), d: len('2') } } })[0] === 'derived q: not declared; d: expected 2, computed 1'
+      && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } }, properties: { 'x::W': '= w' }, interface: { ports: { p: port('= w') } } },
+        { values: { w: len('1') }, expect: { error: 'range', ports: { p: {} }, properties: { 'x::W': len('7') } } })[0] === 'expected error range, got none'; }],
   ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [
     { inputs: {}, id: 'Example.org/x' }, { inputs: {}, classification: [{ system: 'ETIM', code: 'EC1', uri: 'file:///etc/passwd' }] },
     { inputs: {}, classification: [{ system: 'ETIM' }] }, { inputs: {}, uri: 'https://user@example.org/x' },
@@ -813,11 +817,12 @@ const direct = [
       && throws(() => lower(at({ key: '= i.x' })))
       // These two load only because the tools do not check undeclared names; revisit when they do.
       && !throws(() => lower(at({ count: '= i.x' }))) && !throws(() => lower(at({}, '= i.x'))); }],
-  ['a lambda is a variable name and a body that is a node, a typed literal, a number or a boolean', () => {
+  ['a lambda is a variable name and a body that is a node, a typed literal, a list, a number or a boolean', () => {
     const lambda = (args) => () => lowered({ language: 'ifcx-param/1.2', derived: { r: { type: 'length', expr: { op: 'lambda', args } } } });
     const malformed = (args) => { try { lambda(args)(); return false; } catch (e) { return e.message.startsWith('malformed lambda'); } };
-    return ['y', null, [], { a: 1 }].every((body) => malformed(['x', body])) && malformed([5, { op: 'lit', args: [1] }])
-      && [5, true, { q: '1', u: 'm' }, { op: 'lit', args: [1] }].every((body) => !throws(lambda(['x', body]))); }],
+    return ['y', null, { a: 1 }].every((body) => malformed(['x', body])) && malformed([5, { op: 'lit', args: [1] }])
+      && [5, true, [], [1, 2], { q: '1', u: 'm' }, { op: 'lit', args: [1] }].every((body) => !throws(lambda(['x', body])))
+      && lambda(['x', [1, 2]])().derived.r.expr.args[1].op === 'list'; }],
   ['a field path on a lambda variable is pending and loads, whatever input it shadows; outside the lambda it is checked', () => {
     const d = (expr) => ({ language: 'ifcx-param/1.2', inputs: { w: { type: 'length', default: len('1') } }, derived: { r: { type: 'length', expr } } });
     return !throws(() => lower(d('= sum(map(range(3), w => w.x))'))) && !throws(() => lower(d('= sum(map(range(3), v => v.x))')))

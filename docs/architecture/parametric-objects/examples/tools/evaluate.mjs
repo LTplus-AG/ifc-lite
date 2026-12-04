@@ -5,7 +5,7 @@
 // A small evaluator over canonical ASTs for the scalar parts of the examples, flex cases and ports.
 import { jcs, own } from './canon.mjs';
 import { VALUE_TYPES, norm, rangeStepError, si } from './units.mjs';
-import { CMP, checkAst, isName, propExpr } from './lower.mjs';
+import { CMP, checkAst, isMap, isName, propExpr } from './lower.mjs';
 
 // Unset rule: a missing value key or null cell leaves an input unset. Reading it gives its declared
 // default; without a default every read is an error except inside isSet().
@@ -266,11 +266,12 @@ export function runFlex(doc, packages = {}) {
     };
     attempt('case', () => {
       const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
-      let raised = checkValues(doc, given); let geometry = !raised; let ports = {}; let properties = {};
+      let raised = checkValues(doc, given); let geometry = !raised; let ports = {}; let properties = {}; let evaluated = false;
       if (!raised && c.expect.error !== 'range' && c.expect.error !== 'step') {
-        const e = evaluator(doc, given, packages, flexContext(c.context));
+        const e = evaluator(doc, given, packages, flexContext(c.context)); evaluated = true;
         r = e.run((id, err) => tool.push(`check ${id}: ${err.message}`));
         for (const [id, want] of Object.entries(c.expect.derived || {})) {
+          if (!Object.hasOwn(doc.derived || {}, id)) { problems.push(`derived ${id}: not declared`); continue; }
           const w = attempt(`derived ${id}`, () => si(want));
           const got = attempt(`derived ${id}`, () => r.read(id), (err) => problems.push(`${id}: ${err.message}`));
           if (w && got && !Object.is(w[0], got[0])) problems.push(`${id}: expected ${w[0]}, computed ${got[0]}`);
@@ -293,10 +294,11 @@ export function runFlex(doc, packages = {}) {
       for (const k of Object.keys(c.expect.properties || {})) if (!Object.hasOwn(doc.properties || {}, k)) problems.push(`property ${k}: not declared`);
       geometry &&= !raised;
       // After an evaluation error no port or property is written: only an absent or empty map may be expected.
-      const none = (m) => m === undefined || (typeof m === 'object' && m !== null && !Array.isArray(m) && !Object.keys(m).length);
+      const none = (m) => m === undefined || (isMap(m) && !Object.keys(m).length);
       if (!geometry) {
         if (!none(c.expect.ports) || !none(c.expect.properties)) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some');
-      } else {
+      } else if (evaluated) {
+        if (c.expect.properties !== undefined && !isMap(c.expect.properties)) problems.push('properties: expected a map');
         if (c.expect.ports !== undefined && jcs(ports) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(ports)}`);
         for (const [k, want] of Object.entries(c.expect.properties || {})) {
           const w = attempt(`property ${k}`, () => si(want));

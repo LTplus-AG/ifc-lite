@@ -212,10 +212,10 @@ export function checkAst(n) {
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 ? typeof n.args[0] !== 'number' || Number.isSafeInteger(n.args[0])
     : n.args.length === 2 && Number.isFinite(n.args[0]) && isPlainObject(n.args[1]))) throw new Error('malformed lit ' + JSON.stringify(n));
-  // A lambda is a variable name and a body: a node, a typed literal, a number or a boolean.
+  // A lambda is a variable name and a body: a node, a typed literal, a list, a number or a boolean.
   const body = n.args[1];
   if (n.op === 'lambda' && !(n.args.length === 2 && typeof n.args[0] === 'string'
-    && (isAstNode(body) || isTypedLiteral(body) || typeof body === 'number' || typeof body === 'boolean'))) throw new Error('malformed lambda ' + JSON.stringify(n));
+    && (isAstNode(body) || isTypedLiteral(body) || Array.isArray(body) || typeof body === 'number' || typeof body === 'boolean'))) throw new Error('malformed lambda ' + JSON.stringify(n));
   checkCall(n);
 }
 // The same checks on every node of a parsed tree; lit arguments and name strings are not nodes.

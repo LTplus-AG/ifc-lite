@@ -227,6 +227,10 @@ export class GeoreferencingSession {
       const fromFile = readSourceGeoreferencing(this.deps.store, this.deps.modelId).ProjectedCRS;
       state.ProjectedCRS.mapUnitResolved = unit === fromFile?.MapUnit ? fromFile.mapUnitResolved !== false : isExpressibleMapUnit(String(unit));
     }
+    // The convention requires all three offsets and the reader takes a missing one as 0. Left out here, so update
+    // still asks for it; said here, not as a trust reason, which would refuse update outright (#12731).
+    const unset = mc ? (['Eastings', 'Northings', 'OrthogonalHeight'] as const).filter((f) => mc[f] === undefined) : [];
+    if (unset.length > 0) state.untrusted = [`ePSet_MapConversion has no ${unset.join(', ')}, which the reader takes as 0`];
     return state;
   }
 

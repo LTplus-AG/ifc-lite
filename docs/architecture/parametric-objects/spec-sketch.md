@@ -272,9 +272,9 @@ and so is an id or key that is not NFC.
 10. A call to a name that is not a [builtin](#builtins) is a load error. A structural member holding
     expression text or an AST node is a load error ([Member kinds](#member-kinds)). Builtin arity,
     literal-only arguments and argument types are checked at load, in untaken branches too. For a
-    builtin whose signature is pending, the constraints its [Builtins](#builtins) row states are
-    checked at load and nothing else is; an expression that contains such a call is not
-    typechecked beyond that ([Annex C](#annex-c-open-items) items 6 and 37).
+    builtin whose signature is pending, only its name, its release and the constraints in its
+    [Builtins](#builtins) row are checked at load, and an expression containing the call is not
+    typechecked further ([Annex C](#annex-c-open-items) items 6 and 37).
 
 ### Builtins
 
@@ -1057,7 +1057,7 @@ expectation fails the case; after a nested value rejected in step 6 the root's d
 checks were computed and are compared. The form of `expect.properties`,
 which no example uses, and the bake profile a case evaluates under are open
 ([Annex C](#annex-c-open-items) item 55). When a definition document is checked on its own, the
-runner reports the failing case; that is not a load error and has no error kind. In a file, a
+runner reports the failing case and the document still loads. In a file, a
 failing case is a validation error of the node that embeds the definition
 ([Embedded documents](#ifcx-carrier)); who runs flex cases, and when, is open
 ([Annex C](#annex-c-open-items) item 50).

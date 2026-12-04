@@ -225,7 +225,8 @@ of the expression language is requested yet.
    key in a file bundle a validation error.
 2. **Publisher keys.** Should a property that `prop@v5a` lacks, such as a pipe elbow's nominal
    diameter, take a publisher key (`org.example::prop::NominalDiameter`) rather than a `bsi::` key?
-   The sketch assumes yes; the v1.2 and v1.3 example drafts are not aligned yet. The open part is how such a property later enters the stock schemas.
+   The sketch assumes yes, but the v1.2 and v1.3 example drafts still put such properties under
+   `bsi::` keys. The open part is how such a property later enters the stock schemas.
    If no, I would use the key the group names.
 3. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
    planned for the IFC5 core schema?

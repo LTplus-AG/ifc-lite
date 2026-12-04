@@ -4,10 +4,10 @@
 
 /**
  * The panel disables its run buttons on a shape-only retained model, but a re-run (the stale-result
- * banner, the header action, an agent tool) calls the runners directly. Each runner must refuse too.
+ * banner, the header action, an agent tool) calls the runners directly. Each runner must refuse too (#12605).
  */
 
-import { afterEach, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore } from '@/store';
 import type { RetainedGeometrySummary } from '@/store/retainedGeometry';
@@ -18,16 +18,18 @@ const SHAPE_ONLY: RetainedGeometrySummary = {
   kernel: 'retained', candidates: 1, started: true, published: 0, refused: [], cancelled: 0, obligationsUnmet: [], completeness: 'incomplete',
 };
 
-describe('clash runners on a shape-only model', () => {
-  afterEach(() => useViewerStore.setState({ models: new Map(), clashHostRules: null, clashError: null, clashErrorKind: null, clashRunning: false }));
+describe('clash runners on a shape-only model (#12605)', () => {
+  let initial: ReturnType<typeof useViewerStore.getState>;
+  before(() => { initial = useViewerStore.getState(); });
+  afterEach(() => useViewerStore.setState(initial, true));
+  after(() => useViewerStore.setState(initial, true));
 
-  const requests: ClashRunRequest[] = [
-    { kind: 'host' }, { kind: 'all' }, { kind: 'matrix' }, { kind: 'duplicates' }, { kind: 'preset', presetId: 'p', name: 'P' },
-  ];
-  for (const request of requests) {
-    it(`a re-run of a ${request.kind} run refuses without starting`, async () => {
+  for (const kind of ['host', 'all', 'matrix', 'duplicates', 'preset'] as const) {
+    it(`a re-run of a ${kind} run refuses and publishes nothing`, async () => {
+      const presets = useViewerStore.getState().clashPresets.map((p) => ({ ...p, enabled: true }));
       useViewerStore.setState({
         models: new Map([['m', { retainedGeometry: SHAPE_ONLY }]]) as never,
+        clashPresets: presets,
         clashHostRules: {
           name: 'Round',
           rules: [{
@@ -36,18 +38,15 @@ describe('clash runners on a shape-only model', () => {
           }],
         },
       });
+      const request: ClashRunRequest = kind === 'preset' ? { kind, presetId: presets[0]!.id, name: 'P' } : { kind };
+      const seq = useViewerStore.getState().clashRunSeq;
       const runner = createClashDetection({ runEpochRef: { current: 0 }, runAbortRef: { current: null }, discardSolidPresentation: () => {} });
-      const running: boolean[] = [];
-      const unsubscribe = useViewerStore.subscribe((s) => running.push(s.clashRunning));
-      try {
-        await rerunClashRequest(request, runner);
-      } finally {
-        unsubscribe();
-      }
+      await rerunClashRequest(request, runner);
       const state = useViewerStore.getState();
       assert.match(state.clashError ?? '', /shape-only/);
       assert.equal(state.clashErrorKind, 'unavailable');
-      assert.ok(!running.includes(true), 'the run never started');
+      assert.equal(state.clashRunSeq, seq, 'no result was published');
+      assert.equal(state.clashRunning, false);
     });
   }
 });

@@ -35,7 +35,7 @@ const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
 const CLASH_RULE_GONE = 'That rule no longer exists — pick a rule to run, or restore it in Clash settings (⚙).';
 const CLASH_NO_HOST_RULES = 'No project rule is selected — select at least one to run.';
-const CLASH_SHAPE_ONLY = 'A model\'s retained geometry is incomplete or shape-only. Reload it with the exact kernel to run clash detection.';
+const CLASH_SHAPE_ONLY = 'A model\'s retained geometry is still loading, incomplete or shape-only. Wait for it, or reload it with the exact kernel.';
 interface RunRefs {
   runEpochRef: { current: number };
   runAbortRef: { current: AbortController | null };
@@ -48,6 +48,14 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const elementIdentity = (e: Pick<ClashElement, 'model' | 'key'>) => JSON.stringify([e.model, e.key]);
   const gatherElements = gatherClashElements;
   const PAINT_FRAME_WAIT_MS = 250;
+  /**
+   * Why a run over the gathered elements cannot go ahead, or null. Every runner and re-run passes here after
+   * gathering, so a shape-only model the panel's disabled buttons guard against cannot reach the engine another way.
+   */
+  const refusalFor = (elements: readonly ClashElement[]): string | null => {
+    if (hasRetainedShapeOnlyModel(useViewerStore.getState().models)) return CLASH_SHAPE_ONLY;
+    return elements.length === 0 ? CLASH_NO_GEOMETRY : null;
+  };
   const publishClashResult = (
     federationIdentity: ClashFederationIdentity,
     res: ClashResult,
@@ -102,8 +110,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       if (!owns()) return;
       const { elements, exclusions, federationIdentity } = gatherElements();
       guard.track(federationIdentity);
-      if (elements.length === 0) {
-        state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+      const refusal = refusalFor(elements);
+      if (refusal) {
+        state.setClashError(refusal, 'unavailable');
         return;
       }
       elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
@@ -215,8 +224,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
       const { elements, exclusions, federationIdentity } = gatherElements();
-      if (elements.length === 0) {
-        state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
+      const refusal = refusalFor(elements);
+      if (refusal) {
+        state.setClashError(refusal, 'unavailable');
         return;
       }
       const res = findDuplicates(elements, {
@@ -244,22 +254,5 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
     }
   };
-  /**
-   * Every runner refuses on a shape-only model, so a re-run (the stale-result banner, the header action, an
-   * agent tool) is held to the same rule as the panel's disabled run buttons.
-   */
-  const unlessShapeOnly = <A extends unknown[]>(runner: (...args: A) => Promise<void>) => (...args: A): Promise<void> => {
-    const state = useViewerStore.getState();
-    if (!hasRetainedShapeOnlyModel(state.models)) return runner(...args);
-    state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
-    return Promise.resolve();
-  };
-  return {
-    run: unlessShapeOnly(run),
-    runAll: unlessShapeOnly(runAll),
-    runMatrix: unlessShapeOnly(runMatrix),
-    runHostRules: unlessShapeOnly(runHostRules),
-    runPreset: unlessShapeOnly(runPreset),
-    runDuplicates: unlessShapeOnly(runDuplicates),
-  };
+  return { run, runAll, runMatrix, runHostRules, runPreset, runDuplicates };
 }

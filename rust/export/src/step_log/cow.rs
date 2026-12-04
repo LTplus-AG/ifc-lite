@@ -74,6 +74,8 @@ impl SharedSetDetachments {
             }
             pass.skip.insert(rel);
         }
+        // A set a narrowed relation keeps needs no scan; usually that is all of them.
+        candidates.retain(|set| !still_named.contains(set));
         if candidates.is_empty() {
             return;
         }
@@ -90,6 +92,10 @@ impl SharedSetDetachments {
                     still_named.insert(set);
                 }
             }
+        }
+        candidates.retain(|set| !still_named.contains(set));
+        if candidates.is_empty() {
+            return;
         }
         let live: Vec<u32> = pass
             .src

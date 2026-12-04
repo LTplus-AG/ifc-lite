@@ -2063,7 +2063,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "FireRating",
       "oldValue": "2HR",
-      "newValue": 1e-7,
+      "newValue": 1e-07,
       "valueType": 1
      },
      {
@@ -5237,7 +5237,7 @@
        null,
        "Detail",
        3,
-       0.00001,
+       1e-05,
        "#11",
        null
       ]
@@ -5449,7 +5449,7 @@
        null,
        "Plan",
        3,
-       0.00001,
+       1e-05,
        "#11",
        null
       ]

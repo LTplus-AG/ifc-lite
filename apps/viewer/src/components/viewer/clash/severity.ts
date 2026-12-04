@@ -5,6 +5,9 @@
 import type { ClashSeverity } from '@ifc-lite/clash';
 import type { TranslationKey } from '@/i18n';
 
+/** Most severe first. */
+export const SEVERITY_ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
+
 /** Each clash severity's label and dot colour in the clash panel. */
 export const SEVERITY: Record<ClashSeverity, { labelKey: TranslationKey; color: string }> = {
   critical: { labelKey: 'clashPanel.severity.critical', color: '#f7768e' }, major: { labelKey: 'clashPanel.severity.major', color: '#ff9e64' },

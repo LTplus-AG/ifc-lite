@@ -23,7 +23,7 @@ import { federationIsCurrent } from '@/lib/federation/federation-identity';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '@/lib/model-tags/evaluator-models';
 import { captureModelTagInputs, rememberModelTagInputs, type ClashModelTagInputs } from '@/lib/clash/model-tag-inputs';
 import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib/clash/run-request';
-import { hostClashRulesToEngine, hostRuleMemberships, unloadedHostSlots } from '@/lib/clash/host-rules';
+import { HostClashRuleRefusal, hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
 import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
@@ -35,8 +35,6 @@ const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
 const CLASH_RULE_GONE = 'That rule no longer exists — pick a rule to run, or restore it in Clash settings (⚙).';
 const CLASH_NO_HOST_RULES = 'No project rule is selected — select at least one to run.';
-const clashHostSlotsUnloaded = (slots: string[]) =>
-  `Selected project rules name models that are not loaded: ${slots.join(', ')}. Load them, or deselect the rules that name them.`;
 const CLASH_SHAPE_ONLY = 'A model\'s retained geometry is still loading, incomplete or shape-only. Wait for it, or reload it with the exact kernel.';
 interface RunRefs {
   runEpochRef: { current: number };
@@ -91,8 +89,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     return published;
   };
   const run = async (
-    /** The rules, or how to build them from the gathered elements (explicit members), or why it cannot. */
-    rulesOrBuild: ClashRule[] | ((elements: ClashElement[]) => ClashRule[] | string),
+    /** The rules, or how to build them from the gathered elements (explicit members); a build may throw HostClashRuleRefusal. */
+    rulesOrBuild: ClashRule[] | ((elements: ClashElement[]) => ClashRule[]),
     tagInputs: ClashModelTagInputs | null = null,
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
@@ -122,10 +120,6 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
       elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
       const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
-      if (typeof rules === 'string') {
-        state.setClashError(rules, 'unavailable');
-        return;
-      }
       const engine = createClashEngine({ backend: 'ts' });
       const res = await engine.run(elements, rules, {
         exclusions,
@@ -146,6 +140,10 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
+      if (err instanceof HostClashRuleRefusal) {
+        state.setClashError(err.message, 'refused');
+        return;
+      }
       console.error('[clash] detection run failed', err);
       state.setClashError(err instanceof Error ? err.message : String(err), 'internal');
       posthog.captureException(err, { context: 'clash_detection', ...errorCaptureProps(err) });
@@ -204,11 +202,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       return Promise.resolve();
     }
     // The store replaces rules rather than mutating them, so `selected` stays as the run started.
-    return run((elements) => {
-      const gathered = new Set(elements.map((e) => e.model));
-      const unloaded = unloadedHostSlots(selected, (slot) => gathered.has(slot));
-      return unloaded.length > 0 ? clashHostSlotsUnloaded(unloaded) : hostClashRulesToEngine(selected, elements);
-    }, null, { kind: 'host' }, undefined, hostRuleMemberships(selected));
+    return run((elements) => hostClashRulesToEngine(selected, elements), null, { kind: 'host' }, undefined, hostRuleMemberships(selected));
   };
   const runAll = (): Promise<void> => {
     const state = useViewerStore.getState();

@@ -43,11 +43,18 @@ export interface HostClashRules {
   rules: HostClashRule[];
 }
 
+/** A run of host rules that cannot report a result: its message says why, for the clash panel. */
+export class HostClashRuleRefusal extends Error {}
+
 /**
  * The engine rules for `rules` over the gathered `elements`. Each side becomes an
  * explicit member list (its slots and its selector), so a rule never reaches a
  * model it does not name. Elements are grouped by model once, and sides that
  * name the same slots and selector share one list.
+ *
+ * Throws HostClashRuleRefusal, naming them, when a rule names slots that contributed no
+ * elements (a typo, a model that failed to load or has no geometry): their side would be
+ * empty and the rule would read as a clean pass. A side without slots stays empty on purpose.
  */
 export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements: readonly ClashElement[]): ClashRule[] {
   const byModel = new Map<string, ClashElement[]>();
@@ -57,6 +64,7 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
     else byModel.set(element.model, [element]);
   }
   const sides = new Map<string, string[]>();
+  const unloaded = new Set<string>();
   const membersOf = (side: HostClashSide): string[] => {
     const key = JSON.stringify([side.slots, side.selector]);
     let members = sides.get(key);
@@ -64,6 +72,7 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
       const matches = new Map<string, boolean>();
       members = [];
       for (const slot of side.slots) {
+        if (!byModel.has(slot)) unloaded.add(slot);
         for (const e of byModel.get(slot) ?? []) {
           let match = matches.get(e.tag);
           if (match === undefined) matches.set(e.tag, (match = matchesSelector(e.tag, side.selector)));
@@ -74,7 +83,7 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
     }
     return members;
   };
-  return rules.map((rule) => ({
+  const engineRules = rules.map((rule): ClashRule => ({
     id: rule.id,
     name: rule.name,
     a: rule.a.selector,
@@ -86,16 +95,12 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
     severity: rule.severity,
     ...(rule.reportTouch ? { reportTouch: true } : {}),
   }));
-}
-
-/**
- * The slots `rules` name that `isLoaded` says contributed no elements, sorted and unique. A side over such a
- * slot would build an empty member list and the rule would read as a clean pass (a typo, a model that failed
- * to load or has no geometry), so the run is refused instead.
- */
-export function unloadedHostSlots(rules: readonly HostClashRule[], isLoaded: (slot: string) => boolean): string[] {
-  const slots = new Set(rules.flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]));
-  return [...slots].filter((slot) => !isLoaded(slot)).sort();
+  if (unloaded.size > 0) {
+    throw new HostClashRuleRefusal(
+      `Selected project rules name models that are not loaded: ${[...unloaded].sort().join(', ')}. Load them, or deselect the rules that name them.`,
+    );
+  }
+  return engineRules;
 }
 
 /**

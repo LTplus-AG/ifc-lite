@@ -48,7 +48,7 @@ import { ClashQualityGates } from './ClashQualityGates';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
 import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
-import { SEVERITY } from '@/components/viewer/clash/severity';
+import { SEVERITY, SEVERITY_ORDER } from '@/components/viewer/clash/severity';
 import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
@@ -80,7 +80,6 @@ interface ClashPanelProps {
   onClose?: () => void;
 }
 type ClashSection = ClashDisplaySection;
-const SEVERITY_ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
 
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',

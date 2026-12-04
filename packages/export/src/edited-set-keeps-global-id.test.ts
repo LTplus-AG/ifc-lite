@@ -153,7 +153,7 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own').some((l) => new RegExp(`[(,]#${value}[,)]`).test(l))).toBe(true);
   });
 
-  // The model the issue was reported on. Fixtures are not committed (AGENTS.md): skipped when absent, fetched with `pnpm fixtures`.
+  // The model the issue was reported on; fixtures are not committed (AGENTS.md).
   const FZK_HAUS = resolve(new URL('.', import.meta.url).pathname, '../../../tests/models/ara3d/AC20-FZK-Haus.ifc');
   it.skipIf(!existsSync(FZK_HAUS))('AC20-FZK-Haus (skipped without `pnpm fixtures`): wall #15042 keeps Pset_WallCommon\'s GlobalId when ThermalTransmittance is edited', async () => {
     const text = await exportEdited(readFileSync(FZK_HAUS, 'latin1'), (v) =>

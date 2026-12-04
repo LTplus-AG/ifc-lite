@@ -6,9 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MergedExporter, type MergeModelInput } from '@ifc-lite/export';
-import { MutablePropertyView } from '@ifc-lite/mutations';
-import { extractPropertiesOnDemand } from '@ifc-lite/parser';
-import { parseStep } from '@/test/agent-tools-fixture';
+import { configuredView, parseStep } from '@/test/agent-tools-fixture';
 import { sectionMergeInputs } from './section-export';
 
 const none = { hidden: new Map<string, Set<number>>(), isolated: new Map<string, Set<number> | null>() };
@@ -27,12 +25,12 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
+const parseModel = () => parseStep(new TextEncoder().encode(MODEL));
 
 test('a cropped merge of a file and its edited copy keeps the edit (#12616)', async () => {
-  const original: MergeModelInput = { id: 'a', name: 'A', dataStore: await parseStep(new TextEncoder().encode(MODEL)) };
-  const editedStore = await parseStep(new TextEncoder().encode(MODEL));
-  const view = new MutablePropertyView(null, 'b');
-  view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(editedStore, id));
+  const original: MergeModelInput = { id: 'a', name: 'A', dataStore: await parseModel() };
+  const editedStore = await parseModel();
+  const view = configuredView(editedStore, 'b');
   view.setProperty(8, 'Pset_Own', 'A', 'changed', PropertyValueType.Label);
   const edited: MergeModelInput = { id: 'b', name: 'B', dataStore: editedStore, mutationView: view };
   const prepared = await sectionMergeInputs([original, edited], none, 'IFC4', () => ({ planes: [] }));

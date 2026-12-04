@@ -123,7 +123,7 @@ fn pset_lines(
         }
         let set_id = pass.allocate()?;
         let source = reuse.sources.get(&pset.name).and_then(Option::as_ref);
-        // A relation of this element still written names the set, which `settle` can withhold anyway (#12647).
+        // Replaced only when every relation of this element naming the set is withheld; `settle` can withhold a set still named (#12647).
         let replaced = source.filter(|(_, rels)| rels.iter().all(|r| pass.skip.contains(r)));
         let guid = kept_global_id(pass, claimed, replaced.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
             .unwrap_or_else(|| global_id(pass, host, set_id));

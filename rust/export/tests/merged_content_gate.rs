@@ -259,18 +259,35 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
     )]);
 }
 
+fn typed_with_new_set_guid(tag: &str, set_guid: &str, extra: &[String]) -> Vec<String> {
+    let mut lines = building(tag, &Building::default());
+    lines.push("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);".into());
+    lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid(set_guid)));
+    lines.push(format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")));
+    lines.extend_from_slice(extra);
+    lines
+}
+
 #[test]
-fn a_type_whose_property_set_only_got_a_new_globalid_unifies() {
-    let typed = |tag: &str, set_guid: &str| {
-        let mut lines = building(tag, &Building::default());
-        lines.push("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);".into());
-        lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid(set_guid)));
-        lines.push(format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")));
-        lines
-    };
-    let (out, warnings) = merge(&pair(typed("a", "p1"), typed("b", "p2")), &ifc4());
+fn a_type_whose_property_set_only_got_a_new_globalid_unifies_and_writes_that_set_once() {
+    let (out, warnings) = merge(&pair(typed_with_new_set_guid("a", "p1", &[]), typed_with_new_set_guid("b", "p2", &[])), &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    // The later set and its member are named only by the unified type, so they are not written orphaned.
+    let sets = lines_of(&out, "IFCPROPERTYSET");
+    assert!(sets.len() == 1 && sets[0].contains(&format!("'{}'", guid("p1"))), "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 1, "{out}");
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn the_later_set_of_a_unified_type_is_still_written_when_another_kept_record_names_it() {
+    let related = [format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdpb"))];
+    let (out, _) = merge(&pair(typed_with_new_set_guid("a", "p1", &[]), typed_with_new_set_guid("b", "p2", &related)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    let later = lines_of(&out, "IFCPROPERTYSET").into_iter().find(|l| l.contains(&format!("'{}'", guid("p2")))).expect("later set written");
+    let later_id = later.split('=').next().unwrap();
+    assert!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES")[0].ends_with(&format!(",{later_id});")), "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{out}");
 }
 
 #[test]

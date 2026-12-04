@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! The property sets a later model's type leaves behind when it unifies by
+//! GlobalId (#12648). A type's key leaves its sets' own GlobalIds out
+//! ([`super::guid`]'s content key), so a type whose sets only got new
+//! GlobalIds on re-export unifies. The later type is not written, but its sets
+//! repeat no GlobalId and were, with nothing naming them. They equal the
+//! earlier type's sets when the content was compared; across a schema or unit
+//! they unify by GlobalId alone and are left unreachable all the same.
+//!
+//! [`withheld_type_sets`] finds them for the plan to skip:
+//! - the roots are the property set definitions a skipped type object names in
+//!   `HasPropertySets`;
+//! - the candidates are the roots and what they name, through records that are
+//!   neither skipped nor rooted: an object a property names is kept as is;
+//! - a candidate is withheld when every record naming it is skipped or
+//!   withheld, so a set another kept record names is still written. A cycle
+//!   among candidates keeps them.
+//!
+//! The drop planner (`PlannerGuids`) cannot see what is skipped, so it records
+//! the GlobalId of every set a repeating type names as unknown
+//! ([`type_set_ids`]). The TypeScript twin is `merged-type-sets.ts`.
+
+use std::collections::{HashMap, HashSet};
+
+use ifc_lite_core::{parser::StepRecord, IfcType};
+
+use super::line_edit::arg_refs;
+use super::plan::ModelIndex;
+use crate::step_text::ref_spans;
+
+/// `HasPropertySets`, IfcTypeObject's sixth attribute in every schema.
+pub(super) const HAS_PROPERTY_SETS: usize = 5;
+
+/// What a type object's source record names in `HasPropertySets`.
+pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {
+    StepRecord::parse(record)
+        .and_then(|r| r.attrs().nth(HAS_PROPERTY_SETS))
+        .map(|slot| ref_spans(slot).filter_map(|span| span.id).collect())
+        .unwrap_or_default()
+}
+
+/// The local ids of one later model that no written record would name: see
+/// the module doc.
+pub(super) fn withheld_type_sets(index: &ModelIndex, skipped: &HashSet<u32>, rooted: &HashMap<u32, String>) -> Vec<u32> {
+    let line = |id: u32| index.line_bytes(id).unwrap_or_default();
+    let is = |id: u32, ty: IfcType| index.type_of.get(&id).is_some_and(|t| IfcType::from_str(t).is_subtype_of(ty));
+    let (mut candidates, mut seen) = (Vec::new(), HashSet::new());
+    for &id in index.order.iter().filter(|id| rooted.contains_key(id) && skipped.contains(id)) {
+        if !is(id, IfcType::IfcTypeObject) { continue; }
+        for set in type_set_ids(line(id)) {
+            if !skipped.contains(&set) && is(set, IfcType::IfcPropertySetDefinition) && seen.insert(set) {
+                candidates.push(set);
+            }
+        }
+    }
+    if candidates.is_empty() { return Vec::new(); }
+    let mut refs = Vec::new();
+    let mut walked = 0; // a breadth-first walk
+    while let Some(&id) = candidates.get(walked) {
+        refs.clear();
+        arg_refs(line(id), &mut refs);
+        for &next in &refs {
+            if index.line_bytes(next).is_some() && !skipped.contains(&next) && !rooted.contains_key(&next) && seen.insert(next) {
+                candidates.push(next);
+            }
+        }
+        walked += 1;
+    }
+    let mut named_by: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &id in &index.order {
+        refs.clear();
+        arg_refs(line(id), &mut refs);
+        for &named in refs.iter().filter(|&&named| named != id && seen.contains(&named)) {
+            named_by.entry(named).or_default().push(id);
+        }
+    }
+    let mut withheld = HashSet::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for &id in &candidates {
+            if !withheld.contains(&id) && named_by.get(&id).into_iter().flatten().all(|by| skipped.contains(by) || withheld.contains(by)) {
+                withheld.insert(id);
+                grew = true;
+            }
+        }
+    }
+    candidates.retain(|id| withheld.contains(id));
+    candidates
+}

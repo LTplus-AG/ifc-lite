@@ -41,10 +41,10 @@ import { remapEntityText } from './merged-remap.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
+import { withheldTypeSets } from './merged-type-sets.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, recordOrigin, MergedGuids,
-  isRootedType, isRelationshipType, type ModelOrigin,
-  mintUniqueGuid,
+  isRootedType, isRelationshipType, type ModelOrigin, mintUniqueGuid,
   readLeadingGuid, replaceGlobalId, readLocalGuids,
 } from './merged-guid.js';
 import {
@@ -1108,6 +1108,7 @@ export class MergedExporter {
         sharedRemap.set(id, prior.finalId);
         skipEntityIds.add(id);
       }
+      for (const id of withheldTypeSets(completeIndex, source, skipEntityIds, localGuids)) skipEntityIds.add(id); // sets only a unified type named (#12648)
     }
 
     return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart };

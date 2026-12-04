@@ -47,7 +47,7 @@ const pointsInto = (type: string): boolean =>
   || type === 'IFCINDEXEDCOLOURMAP' || type === 'IFCINDEXEDTEXTUREMAP' || type === 'IFCINDEXEDPOLYGONALTEXTUREMAP' || type === 'IFCINDEXEDTRIANGLETEXTUREMAP' || type === 'IFCTEXTUREMAP';
 
 /** The ids a line names, string literals left out. */
-function referencesOf(line: string): number[] {
+export function referencesOf(line: string): number[] {
   const text = bare(line);
   const body = text.indexOf("'") === -1 ? text : stripLiterals(text);
   const out: number[] = [];

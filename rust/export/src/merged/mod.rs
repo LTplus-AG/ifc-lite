@@ -34,6 +34,7 @@ pub(crate) use line_edit::arg_refs;
 mod plan;
 mod single_parents;
 mod spatial;
+mod type_sets;
 mod units;
 mod warnings;
 

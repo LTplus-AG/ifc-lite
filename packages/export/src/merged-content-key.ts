@@ -61,7 +61,7 @@ const isWordCode = (code: number) => isDigit(code) || (code >= 0x41 && code <= 0
 type Keyed = 'none' | 'members' | 'typeSets';
 const keyedKinds = new Map<string, Keyed>();
 /** `HasPropertySets`, IfcTypeObject's sixth attribute in every schema. */
-const HAS_PROPERTY_SETS = 5;
+export const HAS_PROPERTY_SETS = 5;
 
 /** Rust: `keyed_kind`. */
 function keyedKind(typeUpper: string): Keyed {
@@ -76,6 +76,8 @@ function keyedKind(typeUpper: string): Keyed {
 
 /** IfcPropertySetDefinition and its subtypes. Rust: `IfcType::is_subtype_of(IfcPropertySetDefinition)`. */
 export const isPropertySetDefinition = (typeUpper: string): boolean => keyedKind(typeUpper) === 'members';
+/** IfcTypeObject and its subtypes. Rust: `IfcType::is_subtype_of(IfcTypeObject)`. */
+export const isTypeObject = (typeUpper: string): boolean => keyedKind(typeUpper) === 'typeSets';
 
 /**
  * The end of the number at `i`, or -1. The shared literal reader, followed by

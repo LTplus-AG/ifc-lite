@@ -205,16 +205,30 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
-  it('unifies a type whose property set only got a new GlobalId on re-export', async () => {
-    const typed = (tag: string, setGuid: string) => [
-      ...building(tag),
-      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
-      `#30=IFCPROPERTYSET('${guid(setGuid)}',$,'Pset_WallCommon',$,(#20));`,
-      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
-    ];
-    const { content, warnings } = await merge([await model('a', typed('a', 'p1')), await model('b', typed('b', 'p2'))]);
+  const typedWithNewSetGuid = (tag: string, setGuid: string, extra: string[] = []) => [
+    ...building(tag),
+    "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+    `#30=IFCPROPERTYSET('${guid(setGuid)}',$,'Pset_WallCommon',$,(#20));`,
+    `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ...extra,
+  ];
+
+  it('unifies a type whose property set only got a new GlobalId on re-export, and writes that set once', async () => {
+    const { content, warnings } = await merge([await model('a', typedWithNewSetGuid('a', 'p1')), await model('b', typedWithNewSetGuid('b', 'p2'))]);
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    // The later set and its member are named only by the unified type, so they are not written orphaned.
+    expect(linesOf(content, 'IFCPROPERTYSET')).toEqual([expect.stringContaining(`'${guid('p1')}'`)]);
+    expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('still writes the later set of a unified type when another kept record names it', async () => {
+    const related = [`#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpb')}',$,$,$,(#6),#30);`];
+    const { content } = await merge([await model('a', typedWithNewSetGuid('a', 'p1')), await model('b', typedWithNewSetGuid('b', 'p2', related))]);
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    const later = linesOf(content, 'IFCPROPERTYSET').find(line => line.includes(`'${guid('p2')}'`))!;
+    expect(linesOf(content, 'IFCRELDEFINESBYPROPERTIES')[0]).toMatch(new RegExp(`,${later.split('=')[0]}\\);$`));
+    expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(2);
   });
 
   it('finishes a merge whose type names itself among its property sets', async () => {

@@ -45,6 +45,8 @@ use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber, Step
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 use ifc_lite_core::IfcType;
 
+use super::super::type_sets::HAS_PROPERTY_SETS;
+
 /// What a reference and an unset value both become.
 const PLACEHOLDER: &str = "#";
 /// What a member reference with no record becomes.
@@ -61,9 +63,6 @@ enum Keyed {
     Members,
     TypeSets,
 }
-
-/// `HasPropertySets`, IfcTypeObject's sixth attribute in every schema.
-const HAS_PROPERTY_SETS: usize = 5;
 
 /// TypeScript: `keyedKind`. Not cached, unlike the twin: `IfcType::from_str`
 /// is a perfect-hash lookup and `is_subtype_of` an allocation-free walk of

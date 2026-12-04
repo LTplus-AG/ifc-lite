@@ -30,7 +30,8 @@
  * whose content matches none is kept apart and re-stamped by the emit pass,
  * which then remembers that copy too. Both decide through the same
  * `matchCopy` (#12648). The planner records such a copy only when it knows the
- * emit pass made it.
+ * emit pass made it. A set a repeating type names may be withheld with it
+ * (`merged-type-sets.ts`), so its GlobalId is UNKNOWN too.
  *
  * Containers are the one thing written or not by the plan being made. A
  * container unifies here only onto a container (and anything else only onto
@@ -40,7 +41,9 @@
  * along: the edges to them are withheld by the drop either way.
  */
 
+import { isTypeObject } from './merged-content-key.js';
 import { canUnifyByGlobalId, matchCopy, recordOrigin, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
+import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
 type GuidRecord = ({ finalId: number; scale: number; container: boolean } & RecordOrigin) | null;
@@ -68,6 +71,11 @@ export interface PlannerGuidModel {
   isIncluded: (localId: number) => boolean;
 }
 
+const sourceText = ({ bytes, index }: ModelOrigin, id: number): string => {
+  const span = index.get(id)!;
+  return bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
+};
+
 /** The emit pass's GlobalId records, replayed conservatively across one merge. */
 export class PlannerGuids {
   private readonly records = new Map<string, GuidRecord>();
@@ -88,11 +96,13 @@ export class PlannerGuids {
     const unified = new Map<number, number>();
     const settled = new Set<number>();
     const copies: [string, KnownRecord][] = [];
+    const typeSets = new Set<number>();
     for (const [id, guid] of model.guids) {
       if (model.unifiedEarlier(id) || !this.records.has(guid)) continue;
       const type = model.typeOf(id);
       // An earlier record exists: the emit pass unifies or re-stamps, and never records this GlobalId again.
       settled.add(id);
+      if (isTypeObject(type)) for (const set of typeSetIds(sourceText(model.origin, id))) typeSets.add(set);
       const prior = this.records.get(guid)!;
       if (model.isFirst || !model.compatible || prior === null || !model.canUnify(type)) continue;
       const later = recordOrigin(model.origin, id);
@@ -108,7 +118,7 @@ export class PlannerGuids {
     for (const [id, guid] of model.guids) {
       if (written.has(guid) || settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
       const type = model.typeOf(id);
-      const known = model.keepsGuids && canUnifyByGlobalId(type);
+      const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
       written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...recordOrigin(model.origin, id) } : null);
     }
     for (const [guid, record] of written) this.records.set(guid, record);

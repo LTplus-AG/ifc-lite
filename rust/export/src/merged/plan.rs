@@ -355,6 +355,8 @@ pub(super) fn build_plan(
     // Reconcile GlobalIds for every model — including the first, whose two rooted
     // entities can share a GlobalId (a defective source) and must not both survive.
     super::guid::reconcile_global_ids(index, compatible, &mut plan, &ctx);
+    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.local_guids); // sets only a unified type named (#12648)
+    plan.skip.extend(withheld);
 
     plan
 }

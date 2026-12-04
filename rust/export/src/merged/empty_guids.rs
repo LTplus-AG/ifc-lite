@@ -4,8 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ifc_lite_core::IfcType;
+
 use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, Match, Origin, SourceRecord};
 use super::super::plan::ModelIndex;
+use super::super::type_sets::type_set_ids;
 use super::super::units::units_compatible;
 use super::is_container_type;
 
@@ -39,14 +42,17 @@ pub(super) struct GuidModel<'a, 'c> {
 /// pass would withhold an edge the emit loop writes and could drop the parent
 /// of a full storey (WR41). So a GlobalId whose emit verdict the plan cannot
 /// see is recorded as unknown and resolves nothing afterwards: one a model
-/// exports across schemas, a relationship's, and one a model repeats (the emit
+/// exports across schemas, a relationship's, one a model repeats (the emit
 /// loop re-stamps all but the first, and registers the source id through a
-/// re-stamped copy when the first is hidden). A container unifies only onto a
-/// container, and anything else only onto a non-container: the drop plan's own
-/// container canonicalisation already puts both copies on one node, so a
-/// container this pass treats as written but the plan drops takes the copies
-/// unified with it along. Missing a unification only keeps a container. A
-/// repeat unifies onto the first recorded copy whose content matches; one whose
+/// re-stamped copy when the first is hidden), and a set a repeating type
+/// names, which `type_sets` may withhold with it. A container unifies only
+/// onto a container, and anything else only onto a non-container: the drop
+/// plan's own container canonicalisation already puts both copies on one
+/// node, so a container this pass treats as written but the plan drops takes
+/// the copies unified with it along. Missing a unification only keeps a
+/// container.
+///
+/// A repeat unifies onto the first recorded copy whose content matches; one whose
 /// content matches none is kept apart and re-stamped by the emit loop, which then
 /// remembers that copy too. Both decide through the same `match_copy` (#12648).
 /// This pass records such a copy only when it knows the emit loop made it. A
@@ -76,6 +82,11 @@ impl<'c> PlannerGuids<'c> {
         for (_, _, g) in &guids {
             *seen.entry(g.as_str()).or_default() += 1;
         }
+        // A set a repeating type names may be withheld with it (`type_sets`), so its GlobalId is unknown.
+        let type_sets: HashSet<u32> = guids.iter()
+            .filter(|(_, ty, g)| self.records.contains_key(g) && IfcType::from_str(ty).is_subtype_of(IfcType::IfcTypeObject))
+            .flat_map(|(id, ..)| type_set_ids(m.index.line_bytes(*id).unwrap_or_default()))
+            .collect();
         let mut unified = HashMap::new();
         let mut written: Vec<(String, Record<'c>)> = Vec::new();
         let mut copies_made: Vec<(String, Known<'c>)> = Vec::new();
@@ -103,7 +114,7 @@ impl<'c> PlannerGuids<'c> {
                 Some(_) => {}
                 None if repeated => written.push((g.clone(), None)),
                 None if m.included.contains(id) => {
-                    let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None);
+                    let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) && !type_sets.contains(id);
                     written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id)))));
                 }
                 None => {}

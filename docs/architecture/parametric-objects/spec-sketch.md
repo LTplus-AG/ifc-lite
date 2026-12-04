@@ -638,12 +638,11 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or
-  contains one at any depth is a load error. Containment is static. It follows the ops an op
-  holds, the ops it names in `of`, and the ops of every representation of the definition each
-  `use` with `ref` inserts, shared or not. It counts every `switch` case, every op and every
-  representation entry regardless of `when`. It runs after [step 2](#steps) resolves the `ref`
-  children; an unresolved child makes the instance not evaluable, as for any unresolved
-  definition. It stops at a `use` with `slot`: a mesh reached through one, and a v1.1 host cut of
+  contains one at any depth is a load error. Containment is static. It follows the ops an op holds
+  or names in `of`, and every representation of each definition a `use` with `ref` inserts, shared
+  or not. It counts every `switch` case and every op or entry regardless of `when`. It runs after
+  [step 2](#steps) resolves the `ref` children; an unresolved child makes the instance not
+  evaluable. It stops at a `use` with `slot`: a mesh reached through one, and a v1.1 host cut of
   a body that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In a
   `union` a supplied mesh skips the kernel's boolean: its triangles are appended to the result of
   the other operands.

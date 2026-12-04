@@ -156,9 +156,8 @@ export interface DxfWriterOptions {
 /**
  * Accumulates DXF entities and layer definitions, then assembles the full
  * ASCII DXF R12 (AC1009) document text. One writer instance == one DXF
- * file; layers are registered on first use (`addPolyline`/`addLine`/
- * `addText`) via a CSS colour, resolved to the nearest ACI with
- * {@link cssToAci}.
+ * file; register each layer with {@link layer} (CSS colour, resolved to the
+ * nearest ACI) before adding entities to it, so their colour can be BYLAYER.
  */
 export class DxfWriter {
   private readonly layers = new Map<string, DxfLayerRecord>(); // uppercase sanitized names

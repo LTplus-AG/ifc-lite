@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import { cssToAci } from './dxf/aci-colors.js';
 import {
   DEFAULT_SECTION_CONFIG,
   type Drawing2D,
@@ -105,9 +106,9 @@ describe('DXF entity colour is BYLAYER unless it differs from its layer (#12667)
       makePolygon({ ifcType: 'IfcSlab', polygon: { outer: ring.map(p => ({ x: p.x + 5, y: p.y })), holes: [] } }),
     ];
     const doc = parseDxf(exportToDXF(drawing));
-    const colours = doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber);
-    expect(colours.filter(c => c === 256)).toHaveLength(1);
-    expect(colours.find(c => c !== 256)).not.toBe(doc.layers.get('IFC-FILL')?.colorNumber);
+    // IfcWall strokes #000000 (ACI 7), unlike the #666666 fill layer; IfcSlab strokes #666666.
+    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(cssToAci('#666666'));
+    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([7, 256]);
   });
 });
 

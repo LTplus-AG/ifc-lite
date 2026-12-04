@@ -264,6 +264,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)),
             origin: &origins[i],
             kept_apart: &kept_apart,
+            included: &included,
         });
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).

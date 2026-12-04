@@ -299,6 +299,8 @@ pub(super) struct PlanCtx<'a> {
     pub(super) origin: &'a Origin<'a>,
     /// The copies re-stamped so far, which a repeat may unify onto (#12648).
     pub(super) kept_apart: &'a KeptApart,
+    /// The model's included closure ([`resolve_included`]).
+    pub(super) included: &'a HashSet<u32>,
 }
 
 /// Build the [`ModelPlan`] for one model: project / infrastructure / spatial
@@ -355,7 +357,8 @@ pub(super) fn build_plan(
     // Reconcile GlobalIds for every model — including the first, whose two rooted
     // entities can share a GlobalId (a defective source) and must not both survive.
     super::guid::reconcile_global_ids(index, compatible, &mut plan, &ctx);
-    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.local_guids); // sets only a unified type named (#12648)
+    // The sets only a unified type named (#12648).
+    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.local_guids, ctx.included);
     plan.skip.extend(withheld);
 
     plan

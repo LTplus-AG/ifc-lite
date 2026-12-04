@@ -327,6 +327,25 @@ fn the_later_set_is_still_written_when_the_record_naming_it_has_an_apostrophe_in
 }
 
 #[test]
+fn the_later_set_of_a_unified_type_is_withheld_when_its_only_other_namer_is_not_included() {
+    // The type reaches the wall; the relation names only the door, and is outside B's included closure, so it is
+    // not written.
+    let typing = |tag: &str| format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid(&format!("rdt{tag}")));
+    let related = [typing("b"), format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#30);", guid("rdpb"))];
+    let (a, b) = (typed_with_new_set_guid("a", "p1", &[typing("a")]), typed_with_new_set_guid("b", "p2", &related));
+    let (a, b) = (file("IFC4", &a), file("IFC4", &b));
+    let models = [
+        MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 2, 3, 4, 5, 6, 8, 20, 30, 40, 41]) },
+    ];
+    let (out, _) = export_merged_models(&models, &ifc4());
+    assert!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES").is_empty(), "{out}");
+    let sets = lines_of(&out, "IFCPROPERTYSET");
+    assert!(sets.len() == 1 && sets[0].contains(&format!("'{}'", guid("p1"))), "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
 fn a_third_models_set_is_written_apart_when_the_only_matching_copy_was_a_withheld_type_set() {
     // B's type unifies; its set repeats A's p2 with other content, so it is kept apart, then withheld with the type.
     // C's p2 set matches B's withheld one, which was never written, so it is kept apart too.

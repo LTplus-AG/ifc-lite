@@ -13,9 +13,9 @@
 //!   `HasPropertySets`;
 //! - the candidates are the roots and what they name, through records that are
 //!   neither skipped nor rooted: an object a property names is kept as is;
-//! - a candidate is withheld when every record naming it is skipped or
-//!   withheld, so a set another kept record names is still written. A cycle
-//!   among candidates keeps them.
+//! - a candidate is withheld when every record naming it is skipped, outside
+//!   the included closure or withheld, so a set another written record names
+//!   is still written. A cycle among candidates keeps them.
 //!
 //! The drop planner (`PlannerGuids`) cannot see what is skipped, so it records
 //! the GlobalId of every set a repeating type names as unknown
@@ -44,6 +44,7 @@ pub(super) fn withheld_type_sets(
     index: &ModelIndex,
     skipped: &HashSet<u32>,
     rooted: &HashMap<u32, String>,
+    included: &HashSet<u32>,
 ) -> Vec<u32> {
     if skipped.is_empty() { return Vec::new(); } // no type unified, as in the first model
     let line = |id: u32| index.line_bytes(id).unwrap_or_default();
@@ -72,7 +73,8 @@ pub(super) fn withheld_type_sets(
         walked += 1;
     }
     let mut named_by: HashMap<u32, Vec<u32>> = HashMap::new();
-    for &id in index.order.iter().filter(|id| !skipped.contains(id)) { // a skipped record names nothing in the output
+    // A skipped record, or one outside the included closure, names nothing in the output.
+    for &id in index.order.iter().filter(|id| !skipped.contains(id) && included.contains(id)) {
         refs.clear();
         arg_refs(line(id), &mut refs);
         // A record naming itself does not keep itself.

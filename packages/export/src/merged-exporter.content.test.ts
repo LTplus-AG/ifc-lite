@@ -245,6 +245,21 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
   });
 
+  it('withholds the later set of a unified type when its only other namer is not visible', async () => {
+    // The type reaches the visible wall; the relation names only the hidden door, so visibleOnly does not write it.
+    const typing = (tag: string) => `#41=IFCRELDEFINESBYTYPE('${guid(`rdt${tag}`)}',$,$,$,(#6),#40);`;
+    const related = [typing('b'), `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpb')}',$,$,$,(#7),#30);`];
+    const models = [
+      await model('a', typedWithNewSetGuid('a', 'p1', [typing('a')])),
+      await model('b', typedWithNewSetGuid('b', 'p2', related)),
+    ];
+    const hiddenEntityIdsByModel = new Map([['b', new Set([7])]]);
+    const { content } = await merge(models, { visibleOnly: true, hiddenEntityIdsByModel });
+    expect(linesOf(content, 'IFCRELDEFINESBYPROPERTIES')).toEqual([]);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toEqual([expect.stringContaining(`'${guid('p1')}'`)]);
+    expect(dangling(content)).toEqual([]);
+  });
+
   it('writes a third model\'s set apart when the only matching copy was a withheld type set', async () => {
     // B's type unifies; its set repeats A's p2 with other content, so it is kept apart, then withheld with the type.
     // C's p2 set matches B's withheld one, which was never written, so it is kept apart too.

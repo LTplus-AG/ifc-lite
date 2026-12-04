@@ -16,9 +16,10 @@
  *   `HasPropertySets`;
  * - the candidates are the roots and what they name, through records that are
  *   neither skipped nor rooted: an object a property names is kept as is;
- * - a candidate is withheld when every record naming it is skipped or
- *   withheld, so a set another kept record names is still written. A cycle
- *   among candidates keeps them.
+ * - a candidate is withheld when no record naming it is written: each is
+ *   skipped, withheld, or left out by `visibleOnly` (outside the closure, or
+ *   a relationship whose subjects are all hidden). A set another written
+ *   record names is still written. A cycle among candidates keeps them.
  *
  * The drop planner (`PlannerGuids`) cannot see what is skipped, so it records
  * the GlobalId of every set a repeating type names as unknown
@@ -28,10 +29,13 @@
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
-import { textOf } from './merged-guid.js';
-import { collectRefsInByteRange } from './reference-collector.js';
+import { isRelationshipType, textOf } from './merged-guid.js';
+import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
+
+/** A `visibleOnly` export's closure, and the hidden products a relationship written from it is narrowed by. */
+export interface TypeSetVisibility { included: ReadonlySet<number>; hiddenProductIds: ReadonlySet<number> }
 
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
@@ -45,6 +49,7 @@ export function withheldTypeSets(
   bytes: IfcSourceBytes,
   skipped: ReadonlySet<number>,
   rooted: ReadonlyMap<number, string>,
+  visibility?: TypeSetVisibility | null,
 ): number[] {
   // Comment-aware, as the writer's remap is: an apostrophe in a comment must not hide a reference. Own id included.
   const refsOf = (id: number) => {
@@ -64,11 +69,23 @@ export function withheldTypeSets(
   for (const id of candidates) { // grows while iterated: a breadth-first walk
     for (const next of refsOf(id)) if (index.has(next) && !skipped.has(next) && !rooted.has(next)) candidates.add(next);
   }
+  // Whether `renderEntity` writes a record it does not skip: in the closure, and a relationship not all of whose
+  // subjects are hidden.
+  const written = (id: number): boolean => {
+    if (!visibility) return true;
+    const ref = index.get(id)!;
+    if (!visibility.included.has(id)) return false;
+    if (!isRelationshipType(ref.type.toUpperCase())) return true;
+    const hidden = (named: number) => visibility.hiddenProductIds.has(named) || !index.has(named);
+    return filterHiddenRefsFromRelationshipLine(textOf(bytes, ref), hidden) !== null;
+  };
   const namedBy = new Map<number, number[]>();
   for (const [id] of index) {
-    if (skipped.has(id)) continue; // a skipped record names nothing in the output
-    for (const named of refsOf(id)) {
-      if (named === id || !candidates.has(named)) continue; // its own id, or naming itself, does not keep it
+    if (skipped.has(id)) continue; // never written, so not scanned
+    // Its own id, or naming itself, does not keep a candidate.
+    const hits = refsOf(id).filter(named => named !== id && candidates.has(named));
+    if (hits.length === 0 || !written(id)) continue;
+    for (const named of hits) {
       const by = namedBy.get(named);
       if (by === undefined) namedBy.set(named, [id]);
       else by.push(id);

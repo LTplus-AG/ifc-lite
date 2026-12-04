@@ -25,7 +25,7 @@ only streaming STEP loads.
 ## Considered Options
 
 * Author parametric instances directly into IFCX layers; STEP becomes an export adapter
-* Compile through the existing STEP overlay for v1, IFCX later
+* Compile through the existing STEP overlay for v1.0, IFCX later
 
 ## Decision Outcome
 

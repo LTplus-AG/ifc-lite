@@ -273,7 +273,7 @@ Yes, two ways:
   tracking**: each write node owns a tracked set, plans create/update/keep/remove per lane, and derives
   GlobalIds as `trackingGuid(trackingKey, laneKey)` (`flow/src/tracking.ts:5-20`, `digest.ts:70`). That is
   the Rhino.Inside.Revit "remember what each output made" model. Node library today is read/query/table/
-  setProperty/setAttribute/AI/BCF/APS/xlsx/Speckle/Script (`flow-nodes/src/write-nodes.ts:28,56`,
+  setProperty/setAttribute/BCF/APS/xlsx/Speckle/Script (`flow-nodes/src/write-nodes.ts:28,56`,
   `model-nodes.ts`). There are **no geometry nodes**. The viewer hosts a canvas, palette, inspector and a
   Dynamo-style Player (`apps/viewer/src/components/viewer/flow/FlowCanvas.tsx`, `FlowPlayer.tsx`). So it
   could become the visual authoring layer for Param-O/Grasshopper-style definitions, but it is a
@@ -281,10 +281,9 @@ Yes, two ways:
 - **`packages/ids`**: IDS facets over the data store. Anything a parametric module lands in the store as
   properties/classes is checkable; parameter *constraints* (ranges, enums) could be expressed as IDS but
   IDS cannot check geometry-derived constraints.
-- **`packages/mcp`**: agent tools over the same builders, e.g. `design-place.ts` ("Creation-only commands
+- **`packages/mcp`**: MCP tools over the same builders, e.g. `design-place.ts` ("Creation-only commands
   over the same builders as the Model workspace", JSON-schema'd params for curtain wall, grid, grid
-  column). `packages/ai` is provider-independent request plumbing. Layer-PR spec 06 has agents author into
-  draft layers. A parametric definition with a typed parameter schema is directly exposable as an MCP
+  column). Layer-PR spec 06 has automated MCP clients author into draft layers. A parametric definition with a typed parameter schema is directly exposable as an MCP
   tool schema.
 
 ---
@@ -310,7 +309,7 @@ Yes, two ways:
 
 ## 5. Architecture docs relevant to parametrics
 
-- **layer-prs/** (01 concepts, 02 format, 04 identity, 05 merge, 06 agents, 10 registry, 12 authority).
+- **layer-prs/** (01 concepts, 02 format, 04 identity, 05 merge, 06 automated clients, 10 registry, 12 authority).
   Published layers are IFCX documents of state-based ops at `(entity, componentKey)` granularity
   (`attr:`, `pset:`, `qset:`, `type-assignment`, `placement`, `geometry:<tier>`; 02 §2.2). Identity attaches
   to the P-tier only; tessellation/BVH are keyed by `(entityId, componentKey, inputsDigest)` and

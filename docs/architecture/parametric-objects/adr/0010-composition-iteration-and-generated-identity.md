@@ -48,14 +48,14 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   (v1.1) it is one child per key.
   Mirroring a `use` passes `handedness: mirrored`.
 * **`element`** has a required `id` and declares a child with `class`, an `ifc` block,
-  `properties`, `material`, its own `representations` and optionally its own `interface`.
+  `properties`, `material` and its own `representations`.
   Elements may nest.
 * **`repeat`** takes a `count` expression, a literal `max`, an `index` binding and a `key`
   expression. `key` is required when the body contains a `use` or an `element`, shared or
   not, so every expansion has its own use-site address; a keyless repeat holds plain
   geometry only. `count` outside `0..max` or not an integer, and two iterations with the same
-  key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` are the
-  expression-level counterparts. Every expansion counts against the
+  key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` (v1.2, since
+  `map` needs a lambda) are the expression-level counterparts. Every expansion counts against the
   [resource limits](0017-resource-limits.md).
 * **Identity.** A generated child's path is UUIDv5(identity namespace,
   `<parent path>/<op id>` plus `/<key>` per enclosing `repeat`); its child name is

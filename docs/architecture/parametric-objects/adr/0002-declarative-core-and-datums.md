@@ -31,7 +31,7 @@ not programmers and should not have to compute every coordinate by formula.
 ## Considered Options
 
 * Declarative core (expressions, op graph, tables) with named datums
-* Declarative core plus Wasm in v1
+* Declarative core plus Wasm in v1.0
 * Sketch constraints solved at authoring time and baked to formulas
 * Scripts (JS or Python) as the core
 
@@ -47,7 +47,7 @@ contains no constraints to solve.
 **Datums** (v1.1, [spec sketch](../spec-sketch.md#datums)):
 
 * A datum is a plane normal to `x`, `y` or `z`, or an axis where two non-parallel planes
-  meet, in a named frame: the object frame by default, or a frame datum named by `in`.
+  meet, in a named frame: the object frame by default, or (v1.3) a frame datum named by `in`.
 * Definitions: `plane` + `at`, `offset` of another datum `by` an expression, `midpoint` of
   two parallel datums (the EQ case), `mirror` of a datum about another.
 * An `offset` whose `by` is a single input reference is a labelled dimension. The viewer

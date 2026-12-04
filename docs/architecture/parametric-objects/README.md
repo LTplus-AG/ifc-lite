@@ -1,7 +1,8 @@
 # ifcx-param: parametric building products for IFCX
 
-Status: proposal draft, December 2026. Not yet licensed for reuse; the licence must be
-settled before circulation. Author and owner: Louis Trümpler, who maintains ifc-lite. Design
+Status: proposal draft, December 2026. The example tools are MPL-2.0, like the rest of the
+repository; the specification text is not yet licensed for reuse, and its licence must be
+settled before circulation ([ADR 0018](adr/0018-licence-and-output-grant.md)). Author and owner: Louis Trümpler, who maintains ifc-lite. Design
 only. Every decision record is a draft awaiting the owner ([ADRs](adr/README.md)); open
 questions are [below](#questions-for-the-owner).
 
@@ -27,8 +28,7 @@ model for building-services catalogues. ifcx-param differs in evaluation without
 code, an open conformance suite with public examples, and carriage in IFCX with stored
 geometry ([comparison](proposal.md#iso-16757-and-vdi-3805)).
 
-There is no reference or conforming evaluator. The example scripts and review prototypes
-exercise limited subsets.
+There is no reference or conforming evaluator. The example tools evaluate a limited subset.
 
 ## The questions for the IFCX group
 
@@ -45,7 +45,7 @@ whether solid records belong upstream in IFC5 PR #93
 | [adr/](adr/README.md) | reviewers | 18 decisions for the standard and 3 for ifc-lite, MADR 4 |
 | [examples/](examples/README.md) | implementers | Definitions, data packages, two IFCX files, the scripts that generate and check them |
 | [implementation.md](implementation.md) | ifc-lite contributors | Modules, seams, code paths, milestones M0 to M6, first pull requests, risks |
-| [review-log.md](review-log.md) | everyone | Automated review rounds, no external human review yet: what was looked at, what ran, what changed |
+| [review-log.md](review-log.md) | everyone | Change log per round: what was examined, what ran, what changed |
 | research/ | background | Eight source reports: [Revit](research/01-revit-families.md), [GDL](research/02-gdl-pythonparts.md), [BricsCAD](research/03-bricscad-autocad.md), [CATIA](research/04-catia-mcad-codecad.md), [IFC5](research/05-ifcx-ifc-parametrics.md), [ifc-lite](research/06-ifclite-seams.md), [content ecosystems](research/07-ecosystem-runtime.md), [ISO 16757 and VDI 3805](research/08-iso-16757-vdi-3805.md) |
 
 ## Releases
@@ -56,7 +56,7 @@ One specification, released in stages. Each release has its own conformance suit
 |---|---|---|
 | **v1.0** catalog products | Definitions, typed and optional values, tables and data packages, `lookup`, classification, ports, envelopes, materials, nested `use`, `element`, `repeat` that produces no child elements, geometric types, `handedness` context, hashes, stored geometry, resolution, resource profile, IFC4 and IFC4.3 export | M0, M0.5, M1a to M1d |
 | v1.1 hosted openings | Host context, outputs, voids, `BodyBase`/`Body` cutting, keyed `repeat` producing shared-use children, view cut, authored 2D, datums, anchor bindings between objects | M2 |
-| v1.2 layered and linear systems | Paths, layer sets, profile sets, joins and clips (design direction only) | M3 |
+| v1.2 layered and linear systems | Paths, lambdas with `range` and `map`, layer sets, profile sets, joins and clips (design direction only) | M3 |
 | v1.3 generative assemblies | `repeat` over `element`, frame datums from expressions (design direction only) | M4 |
 
 Distribution work (static index, yanks, upgrade tool, signing, IFC2x3 export) is M5, after

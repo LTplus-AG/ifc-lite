@@ -43,7 +43,8 @@ Chosen option: "one pinned reference math library, bit-identical scalars, tolera
   pending.
 * **Meshes are kernel-specific.** They are compared by volume, area, bounding box and
   Hausdorff distance within a tolerance the verifier chooses. The stored `tolerance` is
-  informational. Curves tessellate with segment-count rules published with the spec.
+  informational. Curves tessellate with fixed segment-count rules, M0 deliverable 8 in the
+  [implementation plan](../implementation.md#m0-specification-deliverables).
 * **Three claims, kept apart** ([hashes](../spec-sketch.md#hashes)): byte consistency
   (digests match payloads), input match (stamps match current inputs) and local output
   comparison (this reader re-evaluated and matched within its own tolerance). The third is

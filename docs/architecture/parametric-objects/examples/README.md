@@ -48,7 +48,7 @@ step 4 fetches them again.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/README.md#what-selftestmjs-mutates)): every case
-   is caught or correctly ignored as stated, `63 cases, 0 disagreements`, exit 0.
+   is caught or correctly ignored as stated, `70 cases, 0 disagreements`, exit 0.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`
    is identical to this branch:
@@ -78,9 +78,10 @@ step 4 fetches them again.
    passes, since it fetches `usd@v1`, which defines that schema.
 5. `python3 -m json.tool` on all 13 files: all parse.
 
-Mesh checks against the hand numbers: basin `B600` 0.043435 m³ (analytic 0.043441, the
-tail is a 16-gon); elbow 6.453e-6 m³ (Pappus 6.666e-6, 8 × 16 segments); window frame
-0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut, 3.96 m³ cut.
+Mesh checks against the hand numbers, from the `mesh … volume` lines that step 1 writes to
+`$EXT/build.log` (signed volume of the baked triangles): basin `B600` 0.043435 m³ (analytic
+0.043441, the tail is a 16-gon); elbow 6.453e-6 m³ (Pappus 6.666e-6, 8 × 16 segments);
+window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut, 3.96 m³ cut.
 
 ## Open points
 
@@ -116,3 +117,6 @@ tail is a 16-gon); elbow 6.453e-6 m³ (Pappus 6.666e-6, 8 × 16 segments); windo
    wait until those releases are planned: the wall needs the join seam to supply `joins`
    and an op that outlines a layer band in plan; the stair's tread class and stringer are
    placeholders; the railing assumes `frameAt` clamps `s` within 1e-9 m of the path ends.
+10. **Hash cases no example covers.** The `sourceHash` rules for non-empty slot `values`, a
+    mirrored child (`handedness: mirrored`), a context read by a bare name and a context read
+    only by `isBound` have no example and no hash vector.

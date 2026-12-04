@@ -6,7 +6,7 @@ decision-makers: Louis Trümpler
 
 # Geometry ops emit procedural records; the mesh is derived
 
-**Release:** v1.0 for the ops marked v1.0 below. `repeat` with keyed children sharing a `use`: v1.1. Authored 2D ops, datums and `Void`: v1.1. `sweep`, `sweepLayers` and `clips`: v1.2. `repeat` over `element`: v1.3. 3D curve ops are not in v1.0.
+**Release:** v1.0 for the ops marked v1.0 below. `repeat` with keyed children sharing a `use`: v1.1. Authored 2D ops, datums and `Void`: v1.1. `sweep`, `sweepLayers` and `clips`: v1.2. `repeat` over `element`: v1.3. 3D curve ops are not in v1.0; `polyline3`, the one the drafts use for `Axis`, is v1.2.
 
 
 ## Context and Problem Statement

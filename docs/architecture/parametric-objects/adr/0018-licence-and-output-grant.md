@@ -44,7 +44,7 @@ listing".
   future reference index could adopt a listing policy that lists a definition only if it
   and everything it reaches through `use`, slots and `lookup` carry the grant.
 * Declaring the grant is the publisher's statement that it holds the rights to give it.
-  v1 cannot check that. An index records the dependency pins and the publisher's rights
+  No v1.x release can check that. An index records the dependency pins and the publisher's rights
   evidence; a project team keeps the output and dependency pins of a deliverable.
 * A definition may carry `disclaimer`, a localised text such as "Planning geometry. Check
   the product data sheet before ordering." Readers show it with the catalog fields.
@@ -53,9 +53,10 @@ listing".
   third party from stripping them.
 * `licence`, `outputGrant` and `disclaimer` are metadata and stay out of the evaluation
   digest.
-* Proposed: a licence for specification prose, chosen by the owner; MPL-2.0 for reference
-  code subject to dependency review. The repository's current MPL-2.0 `LICENSE` does not
-  decide future releases, third-party fixtures or dependencies. Rights to circulate this
+* The example tools are MPL-2.0, like the rest of the repository. The specification text
+  is not yet licensed for reuse. Proposed: a licence for specification prose, chosen by the
+  owner; MPL-2.0 for reference code subject to dependency review. The repository's
+  MPL-2.0 `LICENSE` does not decide future releases, third-party fixtures or dependencies. Rights to circulate this
   packet, including examples and borrowed schema snapshots, and the contribution route
   still need confirming. A formal submission would require the relevant buildingSMART IPR
   participation arrangements.
@@ -76,6 +77,6 @@ is unavailable remains required.
 
 ### More Information
 
-Field shapes are in the [spec sketch](../spec-sketch.md#tables-and-data-packages).
+Field shapes are in the [spec sketch](../spec-sketch.md#definition-documents).
 v1.0 is unsigned: a publisher name is a claim, and only locally provisioned digest pins
 authorise evaluation ([0011](0011-versioning-distribution-and-resolution.md)).

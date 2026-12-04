@@ -32,11 +32,11 @@ Chosen option: "authored 2D with a lint".
   ([0009](0009-object-interface-anchors-ports-voids.md)). 2D uses `FootPrint` and
   `Annotation` with an IFC `targetView` (`PLAN_VIEW`, `ELEVATION_VIEW`, `SECTION_VIEW`).
   The baked child is named `FootPrint@PLAN_VIEW`. Window and door swings go in
-  `FootPrint`. `Body` and `Clearance` stay 3D. `Axis` with the 3D curve ops `polyline3`
-  and `arc3` is not in the v1.0 bake profile.
+  `FootPrint`. `Body` and `Clearance` stay 3D. `Axis` and 3D curve ops are not in the
+  v1.0 bake profile.
 * `targetView` maps to the IFC geometric representation subcontext; schema-specific
   export rules are in [0012](0012-ifc4-export.md).
-* The cut height is the `viewCut` context, fed by the bake profile and expressed in the
+* The cut height is a context of kind `viewCut`, fed by the bake profile and expressed in the
   object frame. 2D ops use `when` against it, for example to draw a high window dashed.
 * `section` is optional and derived from `Body`. Authors use it where a cut is enough.
 * A lint compares authored 2D extents with the `Body` footprint and warns past tolerance.
@@ -53,4 +53,4 @@ Chosen option: "authored 2D with a lint".
 
 ### More Information
 
-The `viewCut` context is in the [spec sketch](../spec-sketch.md#hosts-and-cutting).
+The `viewCut` context is in the [spec sketch](../spec-sketch.md#view-cut-and-authored-2d).

@@ -91,7 +91,7 @@ file. This exception sits against the Rust-first rule in AGENTS.md:6.
 | `difference` | `ClippingProcessor::subtract_operand` (plain weld, boolean-operand path) | `csg/mod.rs` | some `GroupCut::Rejected` variants (`GroupReject` in `csg/group_cut.rs`), see below |
 | clip planes | `ClippingProcessor::clip_mesh(&Mesh, &Plane) -> Result<Mesh>`; keeps front triangles and splits straddlers, does not cap the cut | `csg/mod.rs` | `Err` |
 | `union` | `kernel::mesh_bridge::union` | `kernel/mesh_bridge.rs` | budget trip, see below |
-| `revolve` | none; `rust/param` tessellates it under the segment-count rules | proposed | |
+| `revolve` | none; `rust/param` tessellates it under the segment-count rules ([M0 deliverable 8](#m0-specification-deliverables)) | proposed | |
 
 `subtract_mesh` (`csg/mod.rs`) applies the opening weld the void router needs; it serves
 host openings from M2 and is not used for `difference`. `GroupCut::Cut` and `Retessellated`
@@ -116,10 +116,8 @@ positions are `f32` (`Mesh::positions` in `mesh.rs`). None of these calls is exp
 There is no STEP fallback: the STEP re-mesh path refuses IFCX stores
 (`remeshHeld` in `apps/viewer/src/lib/remesh/remesh-service.ts`).
 
-An unpublished probe crate outside the workspace called `extrude_profile`, `subtract_mesh`,
-kernel `subtract` and `clip_mesh` during review. Ran natively: `cargo test` passed. Compiled
-only for wasm32: `cargo check --target wasm32-unknown-unknown` was clean. Not run:
-`subtract_operand`, `union`, revolve, and anything on wasm32.
+None of these calls has been run for this plan, natively or on wasm32; the M0 wasm32 check
+is the first run.
 
 ### Evaluator interface and worker client
 
@@ -295,7 +293,7 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
 3. **Text grammar and lowering.** Lexing, escapes, precedence, member paths, lists,
    records, lambdas, and the [lowering rules](spec-sketch.md#lowering) already decided:
    literals to `lit` with SI double and dimension, minus folded into literals, enum members
-   to typed `lit`, names to `ref`, unit names reserved.
+   to typed `lit`, names to `ref`, and a unit name is a unit only directly after a numeric literal.
 4. **Type and numeric annex.** Operator signatures, branch unification, integer overflow,
    floor division, signed zero, the `deg` constant, `pow` multiplication order, and the
    full unit table with catalog units and a compound-unit grammar (`kg/m3`, `W/(m2.K)`);
@@ -310,8 +308,8 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
 7. **Evaluation order and diagnostics.** One typed DAG across derived values, ops and
    bindings; stable error codes and field paths; no partial writes.
 8. **Op catalogue.** Every v1.0 op with fields, defaults, id rules, `when`, `switch`, the
-   success and failure variants of each geometry call, and revolve orientation and segment
-   counts.
+   success and failure variants of each geometry call, and revolve orientation. It owns the
+   fixed segment-count rules for every curved op, circles and arcs included.
 9. **Transform equations, identity fixtures and use-site addresses.** Matrix convention,
    reflection and winding per record kind; canonical name bytes for child paths and
    GlobalIds, repeat keys included.
@@ -351,9 +349,9 @@ criterion plus one ifc-lite check: two exports of the same model give identical 
 | M1b | v1.0 | Catalog: tables and data packages, `lookup`, package identity checks, ports with codes, baked-only port validation contract, `Clearance` envelopes, catalog roles, `frameConvention` lint, package splitting. Three ETIM MC reference definitions (owner question 3). ETIM MC importer (exchange format unverified). Batch CLI that writes rows and bakes types. Draft host exchange contract schema. Legal review of the output grant before the first published definitions. | `catalog-products.ifcx` evaluates and its stamps match. A package change (article, GTIN, status) repins type nodes and changes no definition pin and no `sourceHash`. The basin and its package render in the viewer. Three ETIM MC definitions pass their flex cases; the importer and the batch CLI produce them from MC data. Contract draft published. | L | Table semantics, ETIM mapping, importer |
 | M1c | v1.0 | Runtime and collab: binding graph, cache, CRDT merge and scope rules, seed without mesh payloads, deletion of collab `parametric.ts` and `determinism.ts`, IFCX instancing in ingest, incremental recompose if commit cost misses. | A parameter edit merges across two peers. Equal baked nodes upload once. Commit cost meets the M0.5 target. | L | Recompose and instancing |
 | M1d | v1.0 | Baked-only export rules written first; IFC4 and IFC4.3 export in sibling modules beside `IfcCreator`, checked against the EN 17549-2 subset; viewer flex panel; npm package and wheel. **v1.0 is announced at this exit.** | The [export acceptance bar](#export-acceptance-bar) holds for the v1.0 reference definitions (basin, elbow, three ETIM MC classes). Outcomes 3 and 4 measured for the first time. | L | `IfcCreator` gaps |
-| M2 | v1.1 | Hosted openings: parent hosting, `BodyBase`/`Body` cutting, cut pending, datums, voids, keyed `repeat` producing children, authored 2D, grips. Ports a named set of door, window and casework families to test datums. | A door in a plain IFCX wall cuts it, re-cuts on move and thickness change, and exports uncut with openings. Plan symbol from authored 2D. Datum report. | XL | Mesh-operand booleans, re-cut writer |
-| M3 | v1.2 | Paths, `sweepLayers`, profile sets, join records, IFCX-native join seam. | Wall and railing along a polyline; L joins resolve in evaluation; `sourceHash` changes when a neighbour does. | L | Sweeps, clips, joins |
-| M4 | v1.3 | `repeat` over `element`, `range`/`map` at scale; curtain wall, stair, stud frame. Wasm v2 decision. | Data on a generated panel survives a count change. `param-ts` at record-level parity over the whole suite. Wasm v2 threat model written. | L | Identity rules; second evaluator |
+| M2 | v1.1 | Hosted openings: parent hosting, `BodyBase`/`Body` cutting, cut pending, datums, voids, keyed `repeat` producing shared-use children, authored 2D, grips. Ports a named set of door, window and casework families to test datums. | A door in a plain IFCX wall cuts it, re-cuts on move and thickness change, and exports uncut with openings. Plan symbol from authored 2D. Datum report. | XL | Mesh-operand booleans, re-cut writer |
+| M3 | v1.2 | Paths, lambdas with `range` and `map`, `sweepLayers`, profile sets, join records, IFCX-native join seam. | Wall and railing along a polyline; L joins resolve in evaluation; `sourceHash` changes when a neighbour does. | L | Sweeps, clips, joins |
+| M4 | v1.3 | `repeat` over `element`; curtain wall, stair, stud frame. Report the cases the core cannot express. | Data on a generated panel survives a count change. `param-ts` at record-level parity over the whole suite. | L | Identity rules; second evaluator |
 | M5 | after v1.0, each item with the release that needs it | Static index, yanks, upgrade tool with migrations, signing and authenticated revocation, IFC2x3 export, node graph round trip, MCP tools with publish confirmation, table editor, final host exchange contract, IFC type recovery. | A definition published, pinned, upgraded and migrated across two versions. A host exchange document loads as a definition with baked types. IFC2x3 export opens in a third-party viewer with stated losses. | XL | Index, migrations, importers |
 | M6 | after the gate | Proposal to buildingSMART: spec, suite, implementations, key rename migration. | The [evidence gate](proposal.md#evidence-gate) is met. | M | Process and review |
 

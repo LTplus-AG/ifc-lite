@@ -109,12 +109,38 @@ const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '!', ..
   'approx', 'concat', 'format', 'len', 'at', 'range', 'map', 'sum', 'flatten', 'isBound', 'isSet', 'lookup',
   'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
 const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
-// A name, field or lambda variable is an identifier and not a unit name.
+// Arity [min, max] of every operator and of the builtins whose signature the sketch gives; the
+// rest (signature pending) are not checked.
+const ARITY = { neg: [1, 1], '!': [1, 1], if: [3, 3], min: [2, Infinity], max: [2, Infinity], abs: [1, 1], floor: [1, 1],
+  ceil: [1, 1], round: [1, 1], roundTo: [2, 2], approx: [3, 3], sqrt: [1, 1], pow: [2, 2], div: [2, 2], mod: [2, 2],
+  sin: [1, 1], cos: [1, 1], tan: [1, 1], atan2: [2, 2], isSet: [1, 1], isBound: [1, 1], lookup: [4, 4], concat: [2, Infinity],
+  format: [2, 2], get: [2, 2], lambda: [2, 2] };
+for (const o of Object.keys(PRIO)) if (o !== '=>') ARITY[o] = [2, 2];
+const ORDERING = new Set(['<', '<=', '>', '>=']);
+const isLitOf = (n, test) => n && n.op === 'lit' && n.args.length === 1 && test(n.args[0]);
+const isName = (n) => n && n.op === 'ref' && n.args.length === 1;
+// Load-time call rules: arity, literal-only arguments, no ordering of enum members. Checked on
+// every node, so untaken branches too.
+function checkCall(n) {
+  const [lo, hi] = ARITY[n.op] || [0, Infinity];
+  if (n.args.length < lo || n.args.length > hi) throw new Error(`${n.op} takes ${lo === hi ? lo : `${lo} or more`} arguments, got ${n.args.length}`);
+  const a = n.args;
+  if (n.op === 'pow' && !isLitOf(a[1], (v) => Number.isSafeInteger(v) && v >= 0)) throw new Error('pow takes a non-negative integer literal exponent');
+  if (n.op === 'lookup' && !(isName(a[0]) && a[1].op === 'list' && isLitOf(a[2], (v) => typeof v === 'string')
+    && isLitOf(a[3], (v) => ['exact', 'nearest', 'range'].includes(v)))) throw new Error('lookup takes a table name, a list, a column literal and a mode literal');
+  if (n.op === 'format' && !isLitOf(a[1], (v) => typeof v === 'string' && /^0+(\.0+)?$/.test(v))) throw new Error('format takes a pattern literal');
+  if ((n.op === 'isSet' || n.op === 'isBound') && !isName(a[0])) throw new Error(`${n.op} takes a name`);
+  if (n.op === 'get' && typeof a[1] !== 'string') throw new Error('get takes a value and a field name');
+  if (ORDERING.has(n.op) && a.some((x) => isLitOf(x, (v) => v !== null && typeof v === 'object' && 'enum' in v))) throw new Error('enum members are unordered');
+  return n;
+}
+// A name, field or lambda variable is an identifier. Unit names are not reserved; true and false are.
 const identifier = (t, what) => {
-  if (!/^[A-Za-z_]\w*$/.test(t || '')) throw new Error(`expected ${what}, got ${t}`);
-  if (UNITS.has(t)) throw new Error(`unit name "${t}" used as ${what}`);
+  if (!/^[A-Za-z_]\w*$/.test(t || '') || t === 'true' || t === 'false') throw new Error(`expected ${what}, got ${t}`);
   return t;
 };
+// Writers normalise strings to NFC; a lone surrogate is an error.
+const nfc = (s) => { if (!s.isWellFormed()) throw new Error('lone surrogate in a string'); return s.normalize('NFC'); };
 class Parser {
   constructor(text, enums) {
     this.t = text.slice(1).match(/"(?:[^"\\]|\\.)*"|[0-9]+(?:\.[0-9]+)?|[A-Za-z_]\w*|=>|&&|\|\||[!=<>]=|[^\s]/g) || [];
@@ -127,7 +153,9 @@ class Parser {
   number(t, sign) {
     // A numeric literal, with an optional unit; unary minus folds into it. Without a unit, the
     // lexeme decides: a decimal point gives a dimensionless quantity, none an integer.
+    if (/^0[0-9]/.test(t)) throw new Error('leading zero in numeral ' + t);
     const q = (sign < 0 ? '-' : '') + t;
+    // A unit name directly after a numeral is a unit; anywhere else it is a name.
     if (UNITS.has(this.peek())) return litQuantity({ q, u: this.pop() });
     if (t.includes('.')) return ast('lit', norm(decimalToDouble(q)), {});
     const v = Number(q);
@@ -135,31 +163,36 @@ class Parser {
     return ast('lit', norm(v));
   }
   expr(min = 1) {
-    let n; const t = this.pop();
+    let n; const t = this.pop(); let paren = false;
+    // Unary minus whose next token is a numeral folds into it, whitespace or not.
     if (t === '-' && /^[0-9]/.test(this.peek() || '')) n = this.number(this.pop(), -1);
-    else if (t === '-' || t === '!') n = ast(t === '-' ? 'neg' : '!', this.expr(8));
-    else if (t === '(') { n = this.expr(); this.expect(')'); }
+    else if (t === '-' || t === '!') n = checkCall(ast(t === '-' ? 'neg' : '!', this.expr(8)));
+    else if (t === '(') { n = this.expr(); this.expect(')'); paren = true; }
     else if (t === '[') n = ast('list', ...this.items(']'));
-    else if (t.startsWith('"')) n = ast('lit', JSON.parse(t));
+    else if (t.startsWith('"')) n = ast('lit', nfc(JSON.parse(t)));
     else if (t === 'true' || t === 'false') n = ast('lit', t === 'true');
     else if (/^[0-9]/.test(t)) n = this.number(t, 1);
-    else if (this.peek() === '(') { this.pop(); n = ast(known(t), ...this.items(')')); }
+    else if (this.peek() === '(') { this.pop(); n = checkCall(ast(known(t), ...this.items(')'))); }
     else n = ast('ref', identifier(t, 'a name'));
+    // A field after a name extends the ref path; after any other expression, a parenthesised one
+    // included, it is get(value, "field").
     while (this.peek() === '.') {
       this.pop(); const f = identifier(this.pop(), 'a field');
-      if (n.op === 'ref' && n.args.length === 1 && this.enums[n.args[0]]) {
+      if (!paren && isName(n) && this.enums[n.args[0]]) {
         if (!memberIds(this.enums[n.args[0]]).includes(f)) throw new Error('enum member ' + f);
         n = ast('lit', { enum: n.args[0], member: f });
-      } else if (n.op === 'ref') n = ast('ref', ...n.args, f);
-      else n = ast('get', n, f);
+      } else if (!paren && n.op === 'ref') n = ast('ref', ...n.args, f);
+      else n = checkCall(ast('get', n, f));
+      paren = false;
     }
+    if (isName(n) && this.enums[n.args[0]]) throw new Error('a bare enum name is not a value: ' + n.args[0]);
     for (;;) {
       const p = PRIO[this.peek()] || 0; if (p < min) break;
       // `=>` is right-associative and its left side is one variable.
       const op = this.pop();
-      if (op === '=>' && !(n.op === 'ref' && n.args.length === 1)) throw new Error('a lambda variable must be a name');
+      if (op === '=>' && !isName(n)) throw new Error('a lambda variable must be a name');
       const rhs = this.expr(op === '=>' ? p : p + 1);
-      n = op === '=>' ? ast('lambda', n.args[0], rhs) : ast(op, n, rhs);
+      n = op === '=>' ? ast('lambda', n.args[0], rhs) : checkCall(ast(op, n, rhs));
     }
     return n;
   }
@@ -215,6 +248,7 @@ function checkAst(n) {
   known(n.op);
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
+  checkCall(n);
 }
 // A literal-only value holds no AST node at any depth. A string there is a string, even one
 // beginning with `=`: that marks expression text only in fields that accept expressions.
@@ -236,8 +270,9 @@ export function lower(doc) {
   const scalar = (v) => {
     if (isExpressionText(v)) { count++; return new Parser(v, enums).parse(); }
     if (isTypedLiteral(v)) return 'q' in v ? litQuantity(v) : ast('lit', v);
+    if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('a JSON number that is not a finite binary64');
     if (typeof v === 'number') return Number.isSafeInteger(v) ? ast('lit', norm(v)) : ast('lit', norm(v), {});
-    return ast('lit', v);
+    return ast('lit', typeof v === 'string' ? nfc(v) : v);
   };
   // An expression position. Canonical input keeps its AST nodes, except a quantity literal still
   // in {q, u} form, which is lowered. A bare string argument of an AST node is a name, never a literal.
@@ -294,6 +329,7 @@ export function lower(doc) {
       out[k] = v;
     } else out[k] = v;
   }
+  for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);
   out.form = 'canonical';
   return { doc: out, count };
 }
@@ -431,21 +467,32 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     if (context[name] == null) throw new Error('unbound context ' + name);
     return path.reduce((v, f) => { if (v === null || typeof v !== 'object' || !has(v, f)) throw new Error(`no field ${f} in ${name}`); return v[f]; }, context[name]);
   };
+  // Statically an integer: an integer literal, an integer-typed input or derived value, div, mod,
+  // and + - * or unary minus of integers. Their results are range-checked.
+  const isInt = (n) => {
+    if (n.op === 'lit') return n.args.length === 1 && typeof n.args[0] === 'number';
+    if (n.op === 'ref') return n.args.length === 1 && [doc.inputs?.[n.args[0]], doc.derived?.[n.args[0]]].some((d) => d?.type === 'integer');
+    if (n.op === 'div' || n.op === 'mod') return true;
+    return ['+', '-', '*', 'neg'].includes(n.op) && n.args.every(isInt);
+  };
+  const int = (n, v) => { if (isInt(n) && !Number.isSafeInteger(v)) throw new Error('integer overflow'); return finite(v); };
+  // Ordering takes numbers only: enum members, strings and booleans are unordered.
+  const order = (f, x, y) => { if (typeof x !== 'number' || typeof y !== 'number') throw new Error('ordering takes numbers'); return f(x, y); };
   const ev = (n) => {
     checkAst(n);
     const a = n.args;
     switch (n.op) {
       case 'lit': return typeof a[0] === 'object' && a[0] !== null && 'enum' in a[0] ? a[0].member : a[0];
       case 'ref': return a.length === 1 ? get(a[0]) : field(a);
-      case '+': return finite(ev(a[0]) + ev(a[1]));
-      case '-': return finite(ev(a[0]) - ev(a[1]));
-      case '*': return finite(ev(a[0]) * ev(a[1]));
+      case '+': return int(n, ev(a[0]) + ev(a[1]));
+      case '-': return int(n, ev(a[0]) - ev(a[1]));
+      case '*': return int(n, ev(a[0]) * ev(a[1]));
       case '/': { const d = ev(a[1]); if (d === 0) throw new Error('division by zero'); return finite(ev(a[0]) / d); }
-      case 'neg': return finite(-ev(a[0]));
-      case '<': return ev(a[0]) < ev(a[1]);
-      case '<=': return ev(a[0]) <= ev(a[1]);
-      case '>': return ev(a[0]) > ev(a[1]);
-      case '>=': return ev(a[0]) >= ev(a[1]);
+      case 'neg': return int(n, -ev(a[0]));
+      case '<': return order((x, y) => x < y, ev(a[0]), ev(a[1]));
+      case '<=': return order((x, y) => x <= y, ev(a[0]), ev(a[1]));
+      case '>': return order((x, y) => x > y, ev(a[0]), ev(a[1]));
+      case '>=': return order((x, y) => x >= y, ev(a[0]), ev(a[1]));
       case '==': return ev(a[0]) === ev(a[1]);
       case '!=': return ev(a[0]) !== ev(a[1]);
       case '&&': return ev(a[0]) && ev(a[1]);
@@ -486,15 +533,17 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     for (const row of Object.values(t.rows)) if (t.keys.every((k, i) => si(row[k]) === keys[i])) return si(row[col]);
     throw new Error('exact lookup miss');
   };
-  const checks = {};
-  // Derived values are evaluated on demand: one that nothing reads cannot fail the run.
+  const checks = {}; const errors = {};
+  // Derived values are evaluated on demand: one that nothing reads cannot fail the run. An error in
+  // a check's expression fails that check with severity error; the other checks are still evaluated.
   const run = () => {
     let geometry = true;
     for (const [id, c] of Object.entries(doc.checks || {})) {
-      checks[id] = ev(c.expr) ? 'pass' : 'fail';
-      if (checks[id] === 'fail' && c.severity === 'error') geometry = false;
+      let severity = c.severity;
+      try { checks[id] = ev(c.expr) ? 'pass' : 'fail'; } catch (e) { checks[id] = 'fail'; errors[id] = e.message; severity = 'error'; }
+      if (checks[id] === 'fail' && severity === 'error') geometry = false;
     }
-    return { values, derived, checks, geometry, read: get };
+    return { values, derived, checks, errors, geometry, read: get };
   };
   return { ev, run };
 }

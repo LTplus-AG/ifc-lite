@@ -14,7 +14,7 @@ them.
 | `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering by position, evaluation projections, hashes, the scalar evaluator (with context and datums), flex cases, ports, mesh helpers. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 33 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 40 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
@@ -78,9 +78,11 @@ gives failed checks and exit 1, not a crash.
 - That inline generated schemas match the definitions.
 - Typing: dimensions, enum types and boolean conditions. The evaluator carries no
   dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass.
-- Load rules: the id grammar, the shared namespace and its duplicates, op-id uniqueness,
-  cycles, duplicate lookup key tuples, and expression text left in an unevaluated member of a
-  canonical document (only RFC 8785 bytes and `form` are checked).
+- Load rules: the id grammar (including NFC and `true`/`false`), the shared namespace and its
+  duplicates, op-id uniqueness, cycles, duplicate lookup key tuples, the AST depth cap, the
+  arity of builtins whose signature is pending, and expression
+  text left in an unevaluated member of a canonical document (only RFC 8785 bytes and `form`
+  are checked).
 - The document's literal-only `flex` and `migrations` and its structural identity members:
   lowering keeps an AST node or expression text there.
 - Value rules: ranges, steps, enum membership of value keys, that only optional inputs lack a
@@ -108,7 +110,9 @@ port, expression text in a structural member at any depth and in input and table
 expression position (rejected except frames, `rotate` and a mirror plane), cases and voids as
 op lists and an envelope and a profile as one op, identifiers for names, fields and lambda
 variables, right-associative `=>`, a JSON array and `[a, b]` as one `list` node, unknown function names
-(rejected), derived values evaluated on demand, variadic `max` and `min`, null and scalar context,
+(rejected), the numeral grammar and minus folding, unit and builtin names as names, arity and
+literal-only arguments at load, unordered enums, integer overflow, an erroring check, NFC
+strings and `get` after parentheses, derived values evaluated on demand, variadic `max` and `min`, null and scalar context,
 a generated child edge that is not a path, importing `verify.mjs` from stdin, the quantity
 literal grammar and unit names, JSON numbers, context field paths, `geometry: none` in both
 directions, and the window and door flex cases.

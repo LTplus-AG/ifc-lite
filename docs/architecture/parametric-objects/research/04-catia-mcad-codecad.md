@@ -274,8 +274,7 @@ is "not intended to fix every failure" and that more assisted repair will come l
 ([FreeCAD wiki: Topological naming problem](https://wiki.freecad.org/Topological_naming_problem);
 [realthunder's write-up](https://github.com/realthunder/FreeCAD_assembly3/wiki/Topological-Naming);
 [Hackaday on 1.0](https://hackaday.com/2024/11/20/freecad-version-1-0-released)).
-Hackaday's reviewer still called mid-tree fillets "fragile". (The wiki page was behind a bot
-wall when I fetched it; these quotes come via search snippets.)
+Hackaday's reviewer still called mid-tree fillets "fragile". (The wiki page could not be loaded; these quotes come via search snippets.)
 
 Lessons: history-encoded names are the best known mitigation and they took FreeCAD about a
 decade to land; they are kernel- and implementation-specific (they encode OCCT's operation

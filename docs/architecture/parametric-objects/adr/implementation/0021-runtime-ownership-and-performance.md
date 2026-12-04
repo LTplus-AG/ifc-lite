@@ -53,7 +53,7 @@ Diagnostics go to the load diagnostics and the property panel.
 
 Performance rules:
 
-* `rust/param` joins the perf-sensitive paths in `AGENTS.md`. That line lands with PR m0,
+* `rust/param` joins the perf-sensitive paths in `AGENTS.md`. That line lands with PR m0a,
   which creates the crate.
 * Baked nodes with identical payloads are one node, since its path comes from `outputDigest`
   ([0006](../0006-always-baked-geometry.md)). Uploading it once as GPU instances needs

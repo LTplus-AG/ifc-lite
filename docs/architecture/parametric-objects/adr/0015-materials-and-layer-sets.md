@@ -41,7 +41,7 @@ Chosen option: "material inputs and set types".
   slicer is not used.
 * (v1.2) Joins arrive as context records `{end, plane: {point, normal}, mode: butt | miter}`.
   Solid ops take `clips: list<plane>`. Layer-priority cleanup (core joins core, finishes
-  wrap) is not part of v1.
+  wrap) is not part of any v1.x release.
 * (v1.2) `profileSet` is a value type: named profiles with materials, swept along a path, for
   mullions and members. Its encoding is an M3 deliverable.
 * IFC4 export uses `IfcRelAssociatesMaterial` with `IfcMaterial`,

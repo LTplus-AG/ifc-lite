@@ -25,12 +25,12 @@ skeleton geometry, not faces ([04](../research/04-catia-mcad-codecad.md)).
 
 ## Decision Outcome
 
-Chosen option: "declared context inputs". A definition lists its context inputs (`host`,
-`path`, `level`, `grid`, `anchor`, `viewCut`, `joins`) with the fields it reads from each.
+Chosen option: "declared context inputs". A definition lists its context inputs by name, each of
+one kind (`host`, `path`, `level`, `viewCut`, `joins`), with the fields it reads from each.
 The evaluator receives resolved values only; nothing else in the model is readable.
 Binding cycles are a validation error.
 
-* **Host from the parent.** A hosted occurrence is a child of its host, as in hello-wall.
+* **Host from the parent.** A hosted occurrence is a child of its host, as in hello-wall (the public IFCX sample).
 * **Other context** binds through
   `ifclite::param::bind::<definitionKey>::<contextName>` to a node and an optional anchor
   (`{node: {ref: <path>}, anchor?}`). Several bindings of one kind are allowed by name
@@ -39,7 +39,7 @@ Binding cycles are a validation error.
   provides its `interface.outputs` (a wall's `thickness`), recorded in its derived record; a
   plain host provides a declared attribute (for example `bsi::ifc::prop::Width`). Measured
   geometry is never read.
-* **View cut** (v1.1) is fed by the project's bake profile; its `height` is a local plane in the
+* **View cut** (v1.1), a context of kind `viewCut`, is fed by the project's bake profile; its `height` is a local plane in the
   object frame. Hosted placements are upright in v1.1.
 * **Joins** (v1.2) are a list of `{end, plane: {point, normal}, mode: butt | miter}`,
   applied as `clips` on solids ([0015](0015-materials-and-layer-sets.md)).
@@ -54,7 +54,7 @@ preimage is in the [spec sketch](../spec-sketch.md#hashes).
 ### Consequences
 
 * The evaluator receives only the host values the definition declares, and a
-  change to a referenced host value changes the evaluation fingerprint.
+  change to a referenced host value changes `sourceHash`.
 * A host change requires re-evaluating dependents. The proposed ifc-lite
   runtime would track bindings to find them
   ([0021](implementation/0021-runtime-ownership-and-performance.md)).

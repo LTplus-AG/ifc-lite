@@ -45,7 +45,7 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
   `maintenance` or `functional` (to be aligned with the ISO 16757 space types in M0);
   otherwise no envelope is baked. `Axis` is not in the
-  v1.0 profile. A failed first placement stores no body and a diagnostic.
+  v1.0 profile. A failed first evaluation stores no body and a diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
   package it read and of each nested definition by use-site address. A reader without an
   evaluator can check that the raw inputs match and that each listed document's bytes match

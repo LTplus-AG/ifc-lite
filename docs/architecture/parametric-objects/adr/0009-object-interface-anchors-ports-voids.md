@@ -26,8 +26,8 @@ envelopes. IFC has `IfcRelVoidsElement` for openings
 
 Chosen option: "a declared interface". A definition's `interface` declares:
 
-* **anchors**: named points, axes, planes and frames in the object frame (right-handed,
-  Z up). From v1.1 other objects bind to anchors, never to faces.
+* **anchors**: named points in the object frame (right-handed, Z up). From v1.1 other
+  objects bind to anchors, never to faces. Axes, planes and frames as anchors are open.
 * **ports**: typed connection frames mapped to `IfcDistributionPort`, with the ETIM port
   code, connection types and nominal size. Their fields and which are optional are stated
   once, in the [spec sketch](../spec-sketch.md#ports). The derived record repeats the

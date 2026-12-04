@@ -391,8 +391,8 @@ and ignored.
 - Sacks, Eastman, Lee, "Parametric 3D modeling in building construction with examples from
   precast concrete", *Automation in Construction* 13(3), 2004 (from memory, **unverified**
   citation details).
-- A TUM paper (https://mediatum.ub.tum.de/doc/1749096/1749096.pdf, blocked to automated fetch;
-  per search summary) says "parametric data is lost in the exchange process, making the exchanged
+- A TUM paper (https://mediatum.ub.tum.de/doc/1749096/1749096.pdf, could not be fetched;
+  per a search summary) says "parametric data is lost in the exchange process, making the exchanged
   model static" and that export modules make little use of advanced IFC features; it proposes
   post-hoc enrichment of design logic.
 - STEP did this before IFC: ISO 10303-108 (parameterization and constraints for explicit

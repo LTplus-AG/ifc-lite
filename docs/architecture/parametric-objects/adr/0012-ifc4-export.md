@@ -18,7 +18,8 @@ vendor exports retain evaluated geometry and properties but not portable formula
 Typed occurrences must use their type's representation maps when the type has any. With
 `IfcRelVoidsElement`, the exporter writes the known uncut host body; whether target
 applications apply the relationship must be tested. The planned export is checked against
-the EN 17549-2 subset that ISO 16757-5 uses (from public summaries).
+the EN 17549-2 subset that ISO 16757-5 uses
+([research 08](../research/08-iso-16757-vdi-3805.md)).
 
 ## Considered Options
 
@@ -43,10 +44,9 @@ Chosen option: "types, maps, parameters and reference". Per-schema rules:
 | Generated children | `IfcRelAggregates`; GlobalId = compressed child path ([0010](0010-composition-iteration-and-generated-identity.md)) | same |
 | Representations | Subcontexts per `targetView` ([0016](0016-2d-symbols-and-representations.md)); `Clearance` envelopes kept | the proposed profile drops `Clearance` and reports the loss |
 
-**Library reference** on the type through `IfcRelAssociatesLibrary`. Attribute names were
-checked against the EXPRESS definitions of `IfcLibraryReference` and its supertype
-`IfcExternalReference` in each schema; that does not establish exchange semantics or import
-behaviour. `Location` holds the definition URI,
+**Library reference** on the type through `IfcRelAssociatesLibrary`. Attribute names
+are those of `IfcLibraryReference` and its supertype `IfcExternalReference` in the
+published EXPRESS schemas IFC2X3 TC1, IFC4 ADD2 TC1 and IFC4X3 ADD2; that does not establish exchange semantics or import behaviour. `Location` holds the definition URI,
 `Identification` (IFC2x3 `ItemReference`) holds `id@version`, `Name` the label, and
 `Description` the document digest (IFC2x3 has none: `DefinitionDigest` goes in
 `IfcxParam_Values`).

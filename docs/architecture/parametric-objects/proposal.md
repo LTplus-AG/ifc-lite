@@ -1,24 +1,23 @@
 # ifcx-param proposal
 
 Status: draft for buildingSMART technical readers, December 2026. Author: Louis Trümpler, who
-maintains ifc-lite ("the owner" in these documents). The text is not yet licensed for reuse;
-its licence and contributor rights must be settled before it is circulated. Terms are
+maintains ifc-lite ("the owner" in these documents). The example tools are MPL-2.0, like
+the rest of the repository; the specification text is not yet licensed for reuse, and its
+licence and contributor rights must be settled before it is circulated
+([ADR 0018](adr/0018-licence-and-output-grant.md)). Terms are
 defined in the [glossary](spec-sketch.md#glossary); decisions are in the [ADRs](adr/README.md).
 
 ## Problem
 
-Parametric building content is locked into one authoring tool per format, so a manufacturer
-maintains one product as `.rfa`, `.gsm`, `.dwg` and SketchUp files. Typical vendor IFC exports
-retain evaluated geometry and properties but do not preserve portable family formulas
-([01](research/01-revit-families.md), [02](research/02-gdl-pythonparts.md),
-[03](research/03-bricscad-autocad.md)). STEP parametric exchange (Parts 55, 108, 111) is
-rarely used in production exchange; it moves construction history and constraints between
-kernels and solvers that solve differently ([04](research/04-catia-mcad-codecad.md)). In IFC,
-`IfcPropertyDependencyRelationship` has an optional `Expression` of type `IfcText`; the
-entity does not specify a portable expression language. ISO 16757-5 fills it with JavaScript
-functions; ifcx-param proposes a non-executable alternative ([below](#iso-16757-and-vdi-3805)).
-bSDD dynamic properties name dependencies but hold no equation
-([05](research/05-ifcx-ifc-parametrics.md)).
+A manufacturer that supports Revit, Archicad, AutoCAD and SketchUp maintains one product
+four times, because each parametric format works only in its own tool. IFC exports keep the
+shape and properties but drop the formulas ([01](research/01-revit-families.md),
+[02](research/02-gdl-pythonparts.md), [03](research/03-bricscad-autocad.md)). STEP's
+parametric parts are rarely used, because kernels solve constraints differently
+([04](research/04-catia-mcad-codecad.md)). IFC has a slot for a formula but no language for
+it, and ISO 16757-5 fills that slot with JavaScript ([below](#iso-16757-and-vdi-3805)).
+ifcx-param proposes a formula language that is not executable code and that two tools
+evaluate to the same numbers.
 
 ## Scope and non-goals
 
@@ -78,22 +77,20 @@ Revit or Archicad objects.
 
 ## Relation to existing work
 
-**IFC5 and IFCX.** IFCX is alpha. On IFC5-development
-[issue #5](https://github.com/buildingSMART/IFC5-development/issues/5) (2024-12-16), aothms,
-the author of #93, describes IFCX as "reliability/explicit first", with room for "embedding
-secondary schemas in the exchange where much richer parametric intent can be encoded". It is
-an individual comment, not a group decision. The open pull requests are experiments:
-[#93](https://github.com/buildingSMART/IFC5-development/pull/93) "[WIP] Procedural window
-frame" is a draft that defines 2D profiles only (rectangle, polyline, arc, composite curve,
-voids); its author notes that extrusion is not implemented.
-[#130](https://github.com/buildingSMART/IFC5-development/pull/130), the author's own, adds a
-minimal mesh tier and leaves procedural and B-rep tiers to separate proposals.
-[#105](https://github.com/buildingSMART/IFC5-development/pull/105) "Post alpha", a draft,
-moves component types to JSON Schema.
+**IFC5 and IFCX.** IFCX, the JSON encoding of IFC5, is alpha and has no procedural
+geometry. Three draft pull requests touch this area:
+[#93](https://github.com/buildingSMART/IFC5-development/pull/93) defines 2D profiles for a
+window frame, [#130](https://github.com/buildingSMART/IFC5-development/pull/130) adds a mesh
+tier, [#105](https://github.com/buildingSMART/IFC5-development/pull/105) moves component
+types to JSON Schema. A comment on
+[issue #5](https://github.com/buildingSMART/IFC5-development/issues/5) (2024-12-16, personal,
+not a group decision) describes IFCX as explicit geometry first, with room for secondary
+schemas that carry parametric intent. ifcx-param is a candidate for such a schema.
 
 **bSDD** supplies property definitions; a definition specifies how an input such as
 width changes the product. The basin's width cites `https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF004567` ("Width/diameter",
-dimension length, unit mm, status Active in the bSDD API on 2026-12-04). bSDD dynamic
+dimension length, unit mm, status Active on 2026-12-04 from
+`https://api.bsdd.buildingsmart.org/api/Property/v5?uri=` plus that URI). bSDD dynamic
 properties (`IsDynamic`, `DynamicParameterPropertyCodes`) name what a value depends on, and
 bSDD's documentation says "There is no field in bSDD to define the exact equation of the
 formula in a machine-interpretable form." A definition supplies that equation for one product.
@@ -105,14 +102,12 @@ It cannot show that a formula was evaluated correctly.
 **ISO 23387:2025** describes machine-interpretable data templates linked to ISO 12006-3
 dictionaries; an input URI can point at a property defined through one.
 
-**ETIM MC.** The ETIM MC Guidelines 2.0 define class reference drawings, parameter
-conventions, and applicable connection and clearance data
-([guidelines](https://www.etim-international.com/wp-content/uploads/2026/01/ETIM-Modelling-Class-Guidelines-2.0.pdf);
-unverified, the document did not load on 2026-12-04). ifcx-param supplies a rule that creates a product shape from those values. The examples' port
-codes, connection types and sizes are plausible readings, not checked against a manufacturer
-feed. No ETIM body or member has committed to this work. CADENAS is
-reported to generate ETIM MC conformant BIM models from manufacturers' ETIM data and to plan
-a neutral library with ETIM Deutschland (unverified: the cited CADENAS pages now redirect).
+**ETIM MC.** ETIM Modelling Classes fix, per product class, a reference drawing, a frame
+and the connection and clearance data a model needs
+([guidelines](https://www.etim-international.com/wp-content/uploads/2026/01/ETIM-Modelling-Class-Guidelines-2.0.pdf),
+not reachable on 2026-12-04). They hold values, not a rule that builds the shape; a
+definition supplies the rule. The examples' port codes and sizes are our reading, not
+checked against a manufacturer feed. No ETIM body has committed to this work.
 
 ## ISO 16757 and VDI 3805
 
@@ -120,7 +115,10 @@ ISO 16757 already standardises most of the domain model for building-services ca
 inputs, article tables, ports and space types. It is used mainly as its German predecessor
 VDI 3805, whose site lists 22 software vendors with an interface ([vdi3805.eu](https://www.vdi3805.eu/vdi-3805/software-anbieter),
 [research 08](research/08-iso-16757-vdi-3805.md)). ISO 16757-5:2025 carries the catalogue in
-IFC and its clause 8 defines "JavaScript (ECMA script) functions". A revision of part 1,
+IFC and its clause 8 defines "JavaScript (ECMA script) functions" (table of contents in the
+[public sample](https://cdn.standards.iteh.ai/samples/iso/iso-16757-5-2025/b433235064b944158f4dfcdb816e438b/iso-16757-5-2025.pdf)).
+CADENAS is reported to generate ETIM MC conformant models from manufacturers' data
+(unverified: the cited pages now redirect). A revision of part 1,
 ISO/AWI 16757-1, started on 2026-04-23 in ISO/TC 59/SC 13/WG 11
 ([DIN project page](https://www.din.de/en/getting-involved/standards-committees/nabau/projects/wdc-proj:din21:402225415)).
 ifcx-param differs in three things: evaluation without executable code, an open conformance
@@ -140,7 +138,8 @@ previews and papers only:
 | IFC4 types and property sets | Partly: proxy types in a project library |
 | Public conformance suite, open implementation | None found |
 
-ISO 16757-2 names five space types: overall, minimum operation, access, placement and
+ISO 16757-2 names five space types
+([public sample](https://cdn.standards.iteh.ai/samples/62080/b0a642c4da6d44a6b634ee6ccc422d4c/ISO-16757-2-2016.pdf)): overall, minimum operation, access, placement and
 transportation, installation. Proposed mapping: envelope `installation` to installation,
 `functional` to minimum operation, `operation` and `maintenance` to access; placement and
 transportation has no kind yet; overall is the union of the others.

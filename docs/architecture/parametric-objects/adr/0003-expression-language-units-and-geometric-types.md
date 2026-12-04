@@ -38,7 +38,7 @@ railing posts need rotation, frames and mirroring as well as translation.
 Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric types in the
 type system". Types: boolean, integer, quantity, string, enum, list, record, `point`,
 `vector`, `frame` and `path`; an input's type names its quantity kind (`length`, `angle`).
-No user-defined functions, no recursion, no unbounded loops;
+No user-defined functions (lambdas, v1.2, appear only as `map` arguments), no recursion, no unbounded loops;
 list operations take a declared maximum length. `derived` expressions form a DAG; cycles
 are a load error.
 
@@ -49,8 +49,8 @@ are a load error.
   only in literal-only members. Tools lower source to canonical by fixed rules
   ([lowering](../spec-sketch.md#lowering)): a literal becomes `lit` with its SI double and
   dimension, unary minus on a literal folds into it, enum members become typed `lit`, input
-  and context names become `ref`, a JSON array or `[a, b]` becomes one `list` node, and unit
-  names are reserved tokens.
+  and context names become `ref`, a JSON array or `[a, b]` becomes one `list` node, and a unit
+  name is a unit only directly after a numeric literal.
 * **Units** ([unit table](../spec-sketch.md#units)). A quantity has integer exponents over
   the SI base units plus a separate angle base, the radian. `sqrt` needs even exponents.
   Affine units are banned; temperature differences only. A literal's value is the binary64
@@ -64,7 +64,7 @@ are a load error.
   exponents: a quantity divided by a dimensionless value keeps its dimension (`depth / 4` is
   a length, `angle / 2` an angle), and a quotient whose exponents cancel is dimensionless.
   `div` floors. Every result normalises `-0` to `+0`. `==` is exact;
-  `approx(a, b, tol)` is the tolerant form.
+  `approx(a, b, tol)` is the tolerant form. Enum members are unordered.
 * **Functions.** A fixed builtin set, listed with arity, types and release in the
   [spec sketch](../spec-sketch.md#builtins); a call to any other name is a load error.
   `pow` takes a non-negative integer literal exponent with a fixed multiplication order;

@@ -110,5 +110,7 @@ describe('draw stream HLOD pins under a large selection', () => {
       assert.equal(items.some((it) => it.proxy === b), !hover.includes(far[1]!), 'the hovered region refines while hovered');
     }
     assert.equal(visits, 1, 'the selection part was marked once');
+    // Sun shadows pass noProxies, and DrawStream.encode then selects with hlodPx 0: every region refines.
+    assert.equal(collectStreamItems(frame([]), nodes, h, links, 0, far).some((it) => it.proxy), false, 'hlodPx 0 draws no proxy');
   });
 });

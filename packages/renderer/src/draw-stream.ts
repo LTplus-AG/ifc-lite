@@ -228,7 +228,7 @@ export class DrawStream {
     if (keyChanged) { this.bundleKey = bundleKey; this.invalidationCount++; for (const n of this.nodes) n.bundles.fill(null); }
     if (hlodChanged) { this.hlodGeneration = h.generation; this.hlodBindGroup = null; }
     if (keyChanged || hlodChanged) { if (h) for (const n of h.nodes()) n.bundle.fill(null); this.warmModes.fill(false); }
-    let items = collectStreamItems(f, this.nodes, h, this.links, this.config.hlodPx, this.members);
+    let items = collectStreamItems(f, this.nodes, h, this.links, f.noProxies ? 0 : this.config.hlodPx, this.members);
     if (this.skipLeaves.size) items = items.filter((it) => !it.leaf || !this.skipLeaves.has(it.leaf));
     this.budget.apply(items, this.config.budgetMs, f.interacting, stats);
     items.sort((a, b) => a.d - b.d);

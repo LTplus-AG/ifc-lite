@@ -9,7 +9,7 @@ import { propExpr } from './lower.mjs';
 
 // The ifcx-param key table: the core keys, the value, slot and bind prefixes (each followed by
 // <definition key>::<id>), and the members of ifcxparam::catalog.
-const PARAM = 'ifcxparam::';
+export const PARAM = 'ifcxparam::';
 export const CORE_KEYS = ['ref', 'row', 'catalog', 'classification', 'ifc', 'derived', 'baked', 'bakeProfile', 'definition', 'stale'].map((k) => PARAM + k);
 export const INPUT_KEY_PREFIXES = ['value', 'slot', 'bind'].map((k) => `${PARAM}${k}::`);
 // Catalog column role to its field in ifcxparam::catalog.

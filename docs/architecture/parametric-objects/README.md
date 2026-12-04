@@ -39,10 +39,11 @@ difference) planned for the IFC5 core schema? If yes, I would map ifcx-param's r
 If no, ifcx-param keeps its own optional record schema.
 
 Two former questions are settled; I confirmed both with the IFCX group, and there is no public
-source for either. When two files in a federation inline different schemas for one key, the last layer wins; and a property
-that the stock schemas (those buildingSMART publishes, such as `prop@v5a`, with `bsi::` keys) lack
-takes a publisher key, such as `org.example::prop::NominalDiameter`. Every key uses the neutral
-prefix `ifcxparam::`; who controls that namespace is still to be decided with buildingSMART.
+source for either. When two files in a federation inline different schemas for one key, the last
+layer wins; and a property that the stock schemas (those buildingSMART publishes, such as
+`prop@v5a`, with `bsi::` keys) lack takes a publisher key, such as
+`org.example::prop::NominalDiameter`. Every key uses the neutral prefix `ifcxparam::`; who
+controls that namespace is still to be decided with buildingSMART.
 
 Nothing else is asked yet. Open, with no one asked: which buildingSMART group, if any, would
 host this work, and who would pick the first product classes (ETIM International or another

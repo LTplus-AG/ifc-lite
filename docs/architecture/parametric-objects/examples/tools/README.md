@@ -120,6 +120,9 @@ returns beside the document. A document with no `language` gets no release check
 keeps the releases of derived record members in its own short table, `RECORD_SINCE`, and applies
 the same comparison.
 
+The tools do not implement the `mesh` op, `cutOut` envelopes, `allowed` and `steps`, catalog
+`accessories` or the cable port fields; lowering rejects each of them.
+
 Lowering does not check: a missing `form`, `kind`, `id` or `version`, since the self-test lowers
 document fragments; a package without `columns` or `rows`; the shape of a non-null `default` of a
 material, slot or later-release input; the member list and `role` of a table or package column, or that

@@ -20,7 +20,8 @@ that parametrics fits best as an optional domain extension ([research
 validator rejects keys without a schema, keeps the last schema per key when it federates, and does
 not check integers, array bounds or references; the alpha reference viewer fetches import URLs
 without integrity checks. A successful load does not test conflicting schemas. I confirmed with the
-IFCX group that "the last layer wins" is the intended rule for two schemas of one key.
+IFCX group that "the last layer wins" is the intended rule for two schemas of one key, and that a
+property the stock schemas lack takes a publisher key.
 
 ## Decision Drivers
 
@@ -69,7 +70,7 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
   a non-empty `imports` is a validation error, and an offline or pinned loader never follows an
   import URL ([IFCX carrier](../spec-sketch.md#ifcx-carrier)). When two layers inline different
   schemas for one key, the last layer wins. A property the stock schemas lack takes a publisher
-  key, never `bsi::`; I confirmed both rules with the IFCX group. A validator that knows ifcx-param regenerates the core
+  key, never `bsi::`. A validator that knows ifcx-param regenerates the core
   and generated schemas from the pinned definitions and rejects a file whose inline copy differs.
 * **Extension validation** does its own shape checks (integers, array bounds, enum
   membership, reference resolution) and rejects duplicate JSON member names in definitions,

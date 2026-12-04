@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
   globalId, effectiveProfile, evaluator, checkValues, runFlex, evalPorts, evalIfc, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
-  lower, propExpr, releaseAllows, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
+  lower, propExpr, releaseAllows, PARAM, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
 } from './lib.mjs';
 
 // Duplicate member names in a JSON text: the first duplicate's member name, or null. Different
@@ -42,7 +42,7 @@ const isInputKey = (k) => INPUT_KEY_PREFIXES.some((p) => k.startsWith(p));
 // A value, slot or bind key split into its kind and id; `named` says whether it names a declared
 // input of `doc`, or with `allowBind` a declared context for a bind key.
 function inputKey(k, doc, allowBind) {
-  const [, kind, ...rest] = k.split('::'); const id = rest.pop();
+  const [kind, ...rest] = k.slice(PARAM.length).split('::'); const id = rest.pop();
   const declared = kind === 'bind' ? allowBind && Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id);
   return { kind, id, named: rest.join('::') === definitionKey(doc.id) && declared };
 }

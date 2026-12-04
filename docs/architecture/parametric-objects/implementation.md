@@ -236,7 +236,9 @@ changeset and an update of `scripts/api-surface.json` (repository guidelines).
 ifc-lite resolves only architectural classes as types (`packages/data/src/types.ts`), so the
 basin and elbow type nodes in `catalog-products.ifcx` parse as occurrences. Type-node
 geometry is suppressed only for STEP-derived types. The property extractor skips every
-`ifclite::` key except `ifclite::classifications` (`packages/ifcx/src/property-extractor.ts:165`). All three are M1a work items.
+`ifclite::` key except `ifclite::classifications` (`packages/ifcx/src/property-extractor.ts:165`),
+but not `ifcxparam::` keys: parsing `catalog-products.ifcx` turns the pin, catalog fields,
+derived record, bake profile and value keys into property sets. All three are M1a work items.
 
 ### Hosts, joins and diagnostics (v1.1, v1.2)
 

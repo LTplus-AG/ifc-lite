@@ -1,37 +1,36 @@
 # ifcx-param delivery plan to v1.3
 
-Status: draft, December 2026. This plan says who builds what, in which order, and how each
+Status: draft, December 2026. This plan says what is built, in which order, and how each
 piece is checked. The scope of each milestone is in the [implementation plan](implementation.md#milestones);
-this file does not repeat it. Nothing here has started.
+this file does not repeat it. W0.1 is done; nothing else has started.
 
 ## How work is done
 
 Every work package (WP) below is one pull request against `main`, unless it says otherwise.
 
-1. **Brief.** The orchestrator (the main Claude session) writes a brief: the WP, the spec
-   sections it implements, the gates from the implementation plan, the files it may touch.
-2. **Build.** One delegate builds it in its own worktree. Opus for language, evaluator, hashing
-   and normative text; Sonnet for plumbing, probes, tests against a fixed spec, and docs.
-3. **Independent review.** A fresh delegate that has not seen the build reviews the diff against
-   the brief and the spec. The orchestrator fixes small findings itself.
-4. **Pre-flight.** `/simplify`, then `/code-review`, on the exact commit; then the stamp.
+1. **Brief.** The maintainer writes a brief: the WP, the spec sections it implements, the gates
+   from the implementation plan, the files it may touch.
+2. **Build.** One builder builds it on its own branch. WPs marked *core* (language, evaluator,
+   hashing, normative text) need the most care; *routine* WPs are plumbing, probes, tests
+   against a fixed spec, and docs.
+3. **Independent review.** A reviewer who has not seen the build reviews the diff against the
+   brief and the spec. The maintainer fixes small findings.
+4. **Pre-flight.** A simplification pass, then a correctness review, on the exact commit.
 5. **Publish.** The PR opens as a draft with the gates' output in its description.
-6. **Merge.** The orchestrator squash-merges with `--admin` once every check is genuinely green
-   (a skipped or rate-limited bot review is not a pass), on Louis's standing authorisation of
-   2026-12-04 for the PRs in this plan.
+6. **Merge.** The maintainer squash-merges once every check is genuinely green (a skipped or
+   rate-limited bot review is not a pass).
 
 A WP is done when its PR is merged and its milestone's exit criterion, if it is the last WP of the
 milestone, has been run and recorded. "Built" without the gate output does not count.
 
-At most four delegates run at once. Each milestone has one tracking issue with the `ready`
+At most four WPs are built at once. Each milestone has one tracking issue with the `ready`
 label; its PRs close or reference it.
 
 ## Where the normative text goes
 
-M0 writes the normative text in parallel. Many delegates editing `spec-sketch.md` at once would
+M0 writes the normative text in parallel. Many builders editing `spec-sketch.md` at once would
 collide, so each M0 deliverable gets its own file under `spec/` (proposed), and
-`spec-sketch.md` links to it and shrinks as sections move. The seam is one file per deliverable;
-a caller (an implementer) learns one file per topic.
+`spec-sketch.md` links to it and shrinks as sections move.
 
 ## Waves
 
@@ -39,31 +38,31 @@ A wave starts when the WPs it depends on are merged. WPs in one wave run in para
 
 ### Wave 0: settle the spec (now)
 
-| WP | What | Who | Depends on |
+| WP | What | Kind or owner | Depends on |
 |---|---|---|---|
-| W0.1 | Round 18: write the 2026-12-04 decisions into the docs (one IFCX question left, mesh op, round `cutOut`, accessory GTIN, length lists and steps, structured electrical ports, CC BY 4.0, publisher keys in the v1.2 and v1.3 examples) | Opus | none |
-| W0.2 | Docs PR 12625 out of draft and merged | orchestrator | W0.1 |
-| W0.3 | Ask the IFCX group the procedural-geometry question | Louis | W0.1 |
+| W0.1 | Write the 2026-12-04 decisions into the docs (done) | core | none |
+| W0.2 | Docs PR 12625 out of draft and merged | maintainer | W0.1 |
+| W0.3 | Ask the IFCX group the procedural-geometry question | author | W0.1 |
 
 ### Wave 1: M0, specification and foundations
 
-| WP | What (M0 deliverable number) | Who | Depends on |
+| WP | What (M0 deliverable number) | Kind or owner | Depends on |
 |---|---|---|---|
-| W1.1 | ISO 16757 comparison (0), from public previews only and marked partial | Opus | W0.2 |
-| W1.2 | Maths library experiment and ADR 0004 record (1) | Opus | W0.2 |
-| W1.3 | Wire schemas and core schema (2) | Opus | W0.2 |
-| W1.4 | Grammar and lowering (3) | Opus | W0.2 |
-| W1.5 | Type and numeric annex, builtin catalogue (4, 5) | Opus | W1.4 |
-| W1.6 | Value resolution, evaluation order and diagnostics (6, 7) | Opus | W1.3 |
-| W1.7 | Op catalogue with the mesh op, transforms, identity fixtures (8, 9) | Opus | W1.3 |
-| W1.8 | Hash preimages, worked vectors, limits (10, 11, 12) | Opus | W1.6, W1.7 |
-| W1.9 | RFC 8785 canonicaliser in Rust and TypeScript (13) | Sonnet | none |
-| W1.10 | Kernel `union` budget trip test (14) | Sonnet | none |
-| W1.11 | Settable-attribute allowlist (15) | Sonnet | W0.2 |
-| W1.12 | PR m0a: `rust/param` skeleton and publish plumbing | Sonnet | none |
-| W1.13 | PR f: IFCX load probe | Sonnet | none |
-| W1.14 | PR a: shared async finalize in `packages/ifcx` | Sonnet | W1.13 (for before numbers) |
-| W1.15 | PRs m0b to m0e: parser, units and types, maths library, conformance runner | Opus | W1.4, W1.5, W1.2, W1.12 |
+| W1.1 | ISO 16757 comparison (0), from public previews only and marked partial | core | W0.2 |
+| W1.2 | Maths library experiment and ADR 0004 record (1) | core | W0.2 |
+| W1.3 | Wire schemas and core schema (2) | core | W0.2 |
+| W1.4 | Grammar and lowering (3) | core | W0.2 |
+| W1.5 | Type and numeric annex, builtin catalogue (4, 5) | core | W1.4 |
+| W1.6 | Value resolution, evaluation order and diagnostics (6, 7) | core | W1.3 |
+| W1.7 | Op catalogue with the mesh op, transforms, identity fixtures (8, 9) | core | W1.3 |
+| W1.8 | Hash preimages, worked vectors, limits (10, 11, 12) | core | W1.6, W1.7 |
+| W1.9 | RFC 8785 canonicaliser in Rust and TypeScript (13) | routine | none |
+| W1.10 | Kernel `union` budget trip test (14) | routine | none |
+| W1.11 | Settable-attribute allowlist (15) | routine | W0.2 |
+| W1.12 | PR m0a: `rust/param` skeleton and publish plumbing | routine | none |
+| W1.13 | PR f: IFCX load probe | routine | none |
+| W1.14 | PR a: shared async finalize in `packages/ifcx` | routine | W1.13 (for before numbers) |
+| W1.15 | PRs m0b to m0e: parser, units and types, maths library, conformance runner | core | W1.4, W1.5, W1.2, W1.12 |
 
 M0 exit: the [M0 criteria](implementation.md#milestones), run and recorded.
 
@@ -95,7 +94,7 @@ its own normative-text WPs for the constructs that release adds, as in wave 1. M
 
 M5 (index, signing, IFC2x3, node graph) is outside this plan.
 
-## Work only Louis can do
+## Work only the author can do
 
 | Item | Needed by |
 |---|---|

@@ -638,8 +638,8 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or
-  contains one is a load error. Containment covers the ops an operand holds or names in `of`, at
-  any depth, counting every `switch` case, every `repeat` body and every op regardless of `when`.
+  contains one is a load error. Containment looks at the ops an operand holds or names in `of`, at
+  any depth, and ignores `when`, so every `switch` case and `repeat` body counts.
   Whether the check also follows a `use` into another definition, and a v1.1 host cut of a body
   that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In a `union` a
   supplied mesh skips the kernel's boolean: its triangles are appended to the result of the other

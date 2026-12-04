@@ -1,85 +1,74 @@
 # ifcx-param: parametric building products for IFCX
 
-Status: proposal draft, December 2026. The specification text is not yet licensed for reuse
-([ADR 0018](adr/0018-licence-and-output-grant.md)). Author and owner: Louis Trümpler, who
-maintains ifc-lite. Design only. Every decision record is a draft awaiting the owner
-([ADRs](adr/README.md)); open questions are [below](#questions-for-the-owner).
+Author: Louis Trümpler, maintainer of ifc-lite (an open-source IFC toolkit). The decisions here
+are my current position and open to comment. Status: draft, December 2026. Licence for the
+specification text: to be set before wider circulation.
 
-A manufacturer publishes one wall-hung basin as a single definition: typed widths, depths and
-waste outlet, a catalog of article rows, and the rules that turn a row into a shape, ports and
-clearance boxes. Any tool that implements those rules can flex the basin from an IFCX file,
-and a tool that does not still shows the mesh stored beside the definition.
+## What is proposed
 
-ifcx-param proposes a way for two tools to exchange the dimensions and shape rules of the
-same catalog product. A definition is one JSON document: typed inputs with units, variant
-tables, an expression language with load-time cost checks, and a list of geometry
-operations. The draft excludes embedded scripts and constraint solving from exchange; it
-proposes exact agreement on scalar results, checked by public test cases.
+A JSON format for parametric catalog products, such as a wall-hung basin or a pipe elbow. One
+definition holds typed inputs with units, article tables, a formula language that is not
+executable code, and a list of geometry operations. It travels inside IFCX, the JSON encoding of
+IFC5, next to precomputed meshes, so a tool without an evaluator still shows the product and a
+tool with one can change its size. The aim is that two evaluators give bit-identical numbers;
+the maths library and the test suite that would show this are not yet specified.
 
-Definitions travel inside IFCX as an optional extension under a provisional publisher prefix,
-`ifclite::param::`. Both illustrative IFCX files passed the pinned IFCX alpha validator's
-single-file schema check. ifc-lite extracted their meshes but did not resolve the basin and
-elbow type links ([what was run](examples/README.md#what-was-run)). An unrelated reader has
-not yet tested display and composition.
+ISO 16757 (in practice VDI 3805) already standardises most of this domain model for
+building-services catalogues. ifcx-param differs in evaluation without executable code,
+carriage in IFCX with stored geometry, and a planned open conformance suite; public examples
+exist today ([comparison](proposal.md#iso-16757-and-vdi-3805)).
 
-ISO 16757, used in practice mainly as VDI 3805, already standardises most of this domain
-model for building-services catalogues. ifcx-param differs in evaluation without executable
-code, an open conformance suite with public examples, and carriage in IFCX with stored
-geometry ([comparison](proposal.md#iso-16757-and-vdi-3805)).
+## What exists today
 
-There is no reference or conforming evaluator. The example tools evaluate a limited subset.
+- [Examples](examples/README.md): definitions, data packages and two IFCX files, with the
+  scripts that generate them and recompute every hash and path from the file alone. Both files
+  load in the public IFC5 reference validator with no errors. Check counts are in the
+  examples README.
+- No evaluator, no conformance suite, no adopter and no outside review. The example scripts
+  evaluate only a subset.
 
-## The questions for the IFCX group
+## What I ask
 
-Three questions on the carrier: schema merge precedence, publisher keys for properties the
-stock schemas lack, and
-whether solid records belong upstream in IFC5 PR #93
-([the ask and the evidence gate](proposal.md#what-we-ask-of-buildingsmart-now)).
+Of the IFCX group, three carrier questions, each with detail in the
+[proposal](proposal.md#questions-for-the-ifcx-group):
+
+1. When two schemas in a federated file define one key, the reference validator keeps the last one.
+   Is that merge precedence intended?
+2. A property the stock schemas lack, such as a pipe elbow's nominal diameter, takes a
+   publisher key rather than a `bsi::` key. Is that the intended route, and how would such a
+   property enter the stock schemas?
+3. Would the group consider procedural solid and boolean records for the core schema? If not,
+   ifcx-param keeps its own record schema.
+
+More broadly: a room and a sponsor in buildingSMART for this work, and an ETIM or other third
+party to pick the product classes the first reference definitions should cover.
+
+## How to comment
+
+Comments are welcome through issues on this repository, on any part of any document.
 
 ## Documents
 
-| Document | For | Contents |
-|---|---|---|
-| [proposal.md](proposal.md) | standards readers | Problem, scope, design on one page, relation to IFC5, bSDD, IDS, ISO 23387, ETIM MC and ISO 16757; conformance, licence, outcomes, risks, the ask |
-| [spec-sketch.md](spec-sketch.md) | implementers | Glossary, data shapes, lowering, hashes, limits, worked examples |
-| [adr/](adr/README.md) | reviewers | 18 decisions for the standard and 3 for ifc-lite, MADR 4 |
-| [examples/](examples/README.md) | implementers | Definitions, data packages, two IFCX files, the scripts that generate and check them |
-| [export-ifc4.md](export-ifc4.md) | implementers | IFC4 and IFC4.3 export mapping for a baked-only exporter, one rule per row |
-| [implementation.md](implementation.md) | ifc-lite contributors | Modules, seams, code paths, milestones M0 to M6, first pull requests, risks |
-| [review-log.md](review-log.md) | everyone | Change log per round: what was examined, what ran, what changed |
-| research/ | background | Eight source reports: [Revit](research/01-revit-families.md), [GDL](research/02-gdl-pythonparts.md), [BricsCAD](research/03-bricscad-autocad.md), [CATIA](research/04-catia-mcad-codecad.md), [IFC5](research/05-ifcx-ifc-parametrics.md), [ifc-lite](research/06-ifclite-seams.md), [content ecosystems](research/07-ecosystem-runtime.md), [ISO 16757 and VDI 3805](research/08-iso-16757-vdi-3805.md) |
+Read first: the [proposal](proposal.md), the [spec sketch](spec-sketch.md) (which governs
+where documents differ), the [examples](examples/README.md) and the
+[export mapping](export-ifc4.md).
+
+Background: the [decision records](adr/README.md), [what was run](review-log.md), the
+[implementation plan for ifc-lite](implementation.md) and research reports on
+[Revit](research/01-revit-families.md), [GDL](research/02-gdl-pythonparts.md),
+[BricsCAD](research/03-bricscad-autocad.md), [CATIA](research/04-catia-mcad-codecad.md),
+[IFC5](research/05-ifcx-ifc-parametrics.md), [ifc-lite](research/06-ifclite-seams.md),
+[content ecosystems](research/07-ecosystem-runtime.md) and
+[ISO 16757](research/08-iso-16757-vdi-3805.md).
 
 ## Releases
 
-One specification, released in stages. Each release has its own conformance suite subset.
+One specification, released in stages. Only v1.0 is worked out in detail; later rows are direction.
+The construct-by-construct release table is in the [spec sketch](spec-sketch.md).
 
-| Release | Scope | Milestones |
-|---|---|---|
-| **v1.0** catalog products | Definitions, typed and optional values, tables and data packages, `lookup`, classification, ports, envelopes, materials, nested `use`, `element`, `repeat` that produces no child elements, geometric types, `handedness` context, hashes, stored geometry, resolution, resource profile, IFC4 and IFC4.3 export | M0, M0.5, M1a to M1d |
-| v1.1 hosted openings | Host context, outputs, voids, `BodyBase`/`Body` cutting, keyed `repeat` producing shared-use children, view cut, authored 2D, datums, anchor bindings between objects | M2 |
-| v1.2 layered and linear systems | Paths, lambdas with `range` and `map`, layer sets, profile sets, joins and clips (design direction only) | M3 |
-| v1.3 generative assemblies | `repeat` over `element`, frame datums from expressions (design direction only) | M4 |
-
-Distribution work (static index, yanks, upgrade tool, signing, IFC2x3 export) is M5, after
-v1.0. The release cut is a draft for the owner.
-
-## Questions for the owner
-
-1. Room and sponsor in buildingSMART.
-2. Specification licence and IPR route.
-3. The three first ETIM MC classes for M1b.
-4. Who writes the second TypeScript evaluator.
-5. Who reviews the output grant and disclaimer legally, and by when.
-6. Staffing and calendar for M0 to M1d.
-7. Accept, change or cut each draft ADR and the release cut before any external circulation.
-8. Whether pilot files use a neutral prefix such as `ifcxparam::` instead of `ifclite::param::`.
-9. A round `cutOut` envelope in v1.0 as a bridge to the v1.1 void, or recessed products wait:
-   earlier coverage against a construct v1.1 replaces.
-10. Whether evaluation may read catalog property columns and use real-exponent `pow`: richer
-    products against a smaller hashed input and a simpler numeric core.
-11. Whether an optional accessory can carry its own article and GTIN: complete orders against
-    a more complex catalog model.
-12. Allowed-value lists and segmented steps on length inputs: real catalogue ranges against
-    more input forms to specify and test.
-13. Electrical port fields beyond a free-text nominal size: connectable cable data against a
-    larger port schema to agree with ETIM.
+| Release | Covers |
+|---|---|
+| v1.0 catalog products | Sizes, article tables, ports, clearance boxes, nested parts, stored geometry, IFC4 export |
+| v1.1 hosted openings | Doors and windows that cut the wall they sit in, plan symbols, reference planes |
+| v1.2 layered and linear systems | Walls and runs along a path, layer and profile sets, joins |
+| v1.3 generative assemblies | Railings, stairs and other products that generate child elements |

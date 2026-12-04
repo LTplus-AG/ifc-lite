@@ -1,10 +1,10 @@
 # IFC4 and IFC4.3 export mapping
 
-This page gives the mapping a baked-only exporter, one that does not evaluate definitions, MUST
-apply when it writes an ifcx-param file as IFC4 ADD2 TC1 or IFC4.3 ADD2. The decision and its
-reasons are in [ADR 0012](adr/0012-ifc4-export.md); the carrier keys are in the
-[spec sketch](spec-sketch.md#ifcx-carrier). The main tables cover v1.0. Rows needed only for
-hosted openings are in [Hosted openings](#hosted-openings-v11-direction).
+This page proposes the mapping a baked-only exporter, one that does not evaluate definitions,
+would apply when it writes an ifcx-param file as IFC4 ADD2 TC1 or IFC4.3 ADD2; MUST appears only
+inside row rules. The decision and its reasons are in [ADR 0012](adr/0012-ifc4-export.md); the
+carrier keys are in the [spec sketch](spec-sketch.md#ifcx-carrier). The main tables cover v1.0.
+Rows needed only for hosted openings are in [Hosted openings](#hosted-openings-v11-direction).
 
 **What was run.** A script that follows the rows on this page exported the
 [catalog example](examples/catalog-products.ifcx) as IFC4 and as IFC4X3_ADD2: three type nodes,
@@ -16,11 +16,11 @@ numbers in the form the Reals row asks for. The run does not cover mirrored occu
 occurrences without a map, constituent sets, generated children, a file without a storey,
 `IfcSite` or `IfcBuilding` nodes, strings over 255 characters or `{uri}` material defaults. The
 [casement example](examples/casement-in-wall.ifcx) was not exported. The buildingSMART validation
-service was not run. Neither the script nor its output is published in this folder.
+service was not run. Neither the script nor its output is published, and the run is not an
+outside review ([what was run](review-log.md)).
 
-Status `settled` means another document in this folder already states the rule; `draft` means
-this page adopts it and it awaits the owner. "Type node", "occurrence" and "instance" are as in
-the [glossary](spec-sketch.md#glossary).
+Status: settled: another document in this folder states the rule; draft: proposed here. "Type
+node", "occurrence" and "instance" are as in the [glossary](spec-sketch.md#glossary).
 
 ## Identity
 
@@ -56,7 +56,7 @@ row here.
 | Item | Rule | Status |
 |---|---|---|
 | Header | `FILE_SCHEMA(('IFC4'))` or `(('IFC4X3_ADD2'))`; `FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1')` for IFC4 and `FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1')` for IFC4.3, for files without openings; the view names are not yet checked against the published view definitions; `FILE_NAME` name `<header id>.ifc` and time stamp the IFCX header `timestamp`; the other `FILE_NAME` fields are the exporter's | draft |
-| Owner history | `$` on every rooted entity (optional in both schemas) | draft |
+| `IfcOwnerHistory` | `$` on every rooted entity (optional in both schemas) | draft |
 | Units | SI `IfcUnitAssignment`: metre, radian, square metre, cubic metre, plus kilogram `(MASSUNIT, .KILO., .GRAM.)`, watt or kelvin when a property of that measure is written | settled for SI ([ADR 0012](adr/0012-ifc4-export.md)); unit set draft |
 | Contexts | one `IfcGeometricRepresentationContext` (`Model`, dimension 3, precision 1e-5, world origin); one subcontext per identifier and view, `ContextIdentifier` the identifier, `TargetView` the baked name's `@<view>` or `MODEL_VIEW` | draft |
 | Project | `IfcProject` from the node with class `IfcProject`; `Name` the IFCX header `id` | draft |
@@ -179,7 +179,7 @@ A node whose class is not a product, spatial element or project is skipped and r
 An evaluating exporter may write swept solids, such as `IfcExtrudedAreaSolid`, where a
 baked-only exporter writes `IfcTriangulatedFaceSet`; both conform. Between the two exports of
 one file, GlobalIds, entity classes, names and attributes, property sets and values,
-relationships, placements, ports, representation identifiers and maps MUST be identical; only
+relationships, placements, ports, representation identifiers and maps are identical; only
 representation items and representation types may differ.
 
 ## Hosted openings (v1.1, direction)

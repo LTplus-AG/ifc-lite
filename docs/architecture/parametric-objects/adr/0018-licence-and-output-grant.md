@@ -8,7 +8,7 @@ decision-makers: Louis Trümpler
 
 **Release:** v1.0.
 
-Every default below is a recommendation for the owner and legal review. We have not
+Every default below is a recommendation, not yet decided and without legal review. We have not
 established contributor rights, the grant's effect or compatibility with buildingSMART
 contribution terms.
 
@@ -35,7 +35,7 @@ listing".
 * Every definition and data package declares `licence`, an SPDX expression for the
   document itself.
 * `outputGrant` names a grant text. The string `"ifcx-param-output-1.0"` in the examples is
-  illustrative until its terms are owned and cleared. The proposed clause would let
+  illustrative until its terms are written and cleared. The proposed clause would let
   evaluated geometry and parameter values be embedded, modified and redistributed in
   project deliverables without attribution, provided as is. It would not cover commercial
   catalog columns such as article numbers, GTINs or texts.
@@ -52,9 +52,10 @@ listing".
   third party from stripping them.
 * `licence`, `outputGrant` and `disclaimer` are metadata and stay out of the evaluation
   digest.
-* The example tools are MPL-2.0, like the rest of the repository. The specification text is not yet
-  licensed for reuse. Proposed: a licence for specification prose, chosen by the owner; MPL-2.0 for
-  reference code subject to dependency review. The repository's MPL-2.0 `LICENSE` does not decide
+* The example tools are MPL-2.0, like the rest of the repository. Licence for the specification
+  text: to be set before wider circulation; comments are welcome through repository issues.
+  Recommended: a licence for specification prose; MPL-2.0 for reference code subject to
+  dependency review. The repository's MPL-2.0 `LICENSE` does not decide
   future releases, third-party fixtures or dependencies. Rights to circulate this packet, including
   examples and borrowed schema snapshots, and the contribution route still need confirming. A formal
   submission would require the relevant buildingSMART IPR participation arrangements.

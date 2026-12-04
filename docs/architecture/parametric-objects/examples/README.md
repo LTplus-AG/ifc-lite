@@ -18,16 +18,16 @@ files embed the canonical form of every definition and package they use.
 | [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-20f49241063f22fe7df7c60986be75a37c46c7fb8dcf4821ddabbbea8260919d`. |
 | [casement-in-wall.ifcx](casement-in-wall.ifcx) | v1.1 preview | | Window in a plain wall: `BodyBase`, cut `Body`, `Void`, generated handles, embedded window and handle definitions. No imports. |
 | [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-e7c3ad94227ca84e5a92c19cf7b116256574d4aeb355d72feb88a04f9d81b4f6`. |
-| [interior-door-catalog.json](interior-door-catalog.json) | v1.1 preview | canonical | Catalog package with `input` and `article` columns. Document digest `sha256-aed5b44622bb89ab75cf72c94e0745565ad8c647639a61f9219882b8e9871c20`. |
+| [interior-door-catalog.json](interior-door-catalog.json) | v1.0 (used by the v1.1 preview) | canonical | Catalog package with `input` and `article` columns. Document digest `sha256-aed5b44622bb89ab75cf72c94e0745565ad8c647639a61f9219882b8e9871c20`. |
 | [wall.json](wall.json) | v1.2 draft | source | Path input, layer set, levels, join clips, interface output. |
 | [railing.json](railing.json) | v1.3 draft | source | Path functions, nested `repeat` over `element`. |
 | [stair.json](stair.json) | v1.3 draft | source | Derived pitch frame, nested elements. |
 
 Each document's `language` names the lowest release whose constructs it uses
-([Release](../spec-sketch.md#definition-documents)): the basin, elbow, handle and the three
-packages declare `ifcx-param/1.0`, the window and door `ifcx-param/1.1`, the wall
-`ifcx-param/1.2`, and the railing and stair `ifcx-param/1.3`. A derived record's `language` is its
-definition's.
+([Release](../spec-sketch.md#definition-documents)); a later one would load with a lint warning.
+The basin, elbow, handle and the three packages declare `ifcx-param/1.0`, the window and door
+`ifcx-param/1.1`, the wall `ifcx-param/1.2`, and the railing and stair `ifcx-param/1.3`. A derived
+record's `language` is its definition's.
 
 The scripts that generate and check these files are in [tools/](tools/README.md).
 
@@ -54,13 +54,13 @@ inline and the files carry no imports.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `138 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `141 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering.
-3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
-   `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`
-   is identical to this branch. This step ran before the window and door moved to
-   `ifcx-param/1.1` and the window's `Height` moved to its type node, and has not been re-run on
-   the current casement file:
+3. **ifc-lite parser.** ifc-lite is an open-source IFC toolkit.
+   `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with `parseIfcx` from a
+   `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src` is identical to this
+   branch. This step ran before the window and door moved to `ifcx-param/1.1` and the window's
+   `Height` moved to its type node, and has not been re-run on the current casement file:
 
    ```
    catalog-products.ifcx
@@ -90,8 +90,8 @@ inline and the files carry no imports.
 5. `python3 -m json.tool` on all 13 files: all parse.
 
 Mesh checks against the hand numbers, from the `mesh … volume` lines that step 1 writes to
-`$EXT/build.log` (signed volume of the baked triangles): basin `B600` 0.043435 m³ (analytic
-0.043441, the tail is a 16-gon); elbow 6.453e-6 m³ (Pappus 6.666e-6, 8 × 16 segments);
+`$EXT/build.log` (signed volume of the baked triangles): basin `B600` 0.043435 m³
+(analytic 0.043441, the tail is a 16-gon); elbow 6.453e-6 m³ (Pappus 6.666e-6, 8 × 16 segments);
 window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut, 3.96 m³ cut.
 
 ## Open points

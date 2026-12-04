@@ -6,15 +6,16 @@ decision-makers: Louis Trümpler
 
 # Geometry ops emit procedural records; the mesh is derived
 
-**Release:** v1.0 for the ops marked v1.0 below. `repeat` with keyed children sharing a `use`: v1.1. Authored 2D ops, datums and `Void`: v1.1. `sweep`, `sweepLayers` and `clips`: v1.2. `repeat` over `element`: v1.3. 3D curve ops are not in v1.0; `polyline3`, the one the drafts use for `Axis`, is v1.2.
+**Release:** v1.0. The release of each op and op member is in the spec sketch's
+[Ops](../spec-sketch.md#ops) table.
 
 
 ## Context and Problem Statement
 
 What does a definition's geometry graph produce? IFC5's draft PR #93 covers 2D
 profiles and the open PR #130 proposes a mesh tier; neither is part of IFCX today
-([proposal](../proposal.md#relation-to-existing-work)). ifc-lite's
-Rust kernel already implements the IFC procedural vocabulary.
+([proposal](../proposal.md#relation-to-existing-work)). The Rust kernel of ifc-lite, an
+open-source IFC toolkit, already implements the IFC procedural vocabulary.
 
 ## Considered Options
 
@@ -30,13 +31,14 @@ ifcx-param's own until IFC5 defines them. Records are internal to the evaluator:
 store meshes ([0006](0006-always-baked-geometry.md)). Ops address named anchors and op
 outputs (from v1.1 also datums), never faces or edges.
 
-The v1.0 ops (profiles, solids and structure), their common members and the members of each
-op are in the [spec sketch](../spec-sketch.md#ops). Later groups: 2D ops `line`, `arc`,
-`polyline`, `fill`, `textAnchor` and an optional derived `section` in v1.1
-([0016](0016-2d-symbols-and-representations.md)); `sweep`, `sweepLayers` and
-`clips: list<plane>` on solids in v1.2 ([0015](0015-materials-and-layer-sets.md)). The v1.0
+The ops (profiles, solids and structure), their common members and the members of each op
+are in the [spec sketch](../spec-sketch.md#ops). Later groups: 2D ops `line`, `arc` and
+`polyline` in v1.1 ([0016](0016-2d-symbols-and-representations.md)); `sweep`, `sweepLayers`,
+`polyline3` and `clips: list<plane>` on solids in v1.2
+([0015](0015-materials-and-layer-sets.md)). `fill`, `textAnchor` and an optional derived
+`section` are named but pending: they have no members yet, so no release allows them. The v1.0
 worked examples are a wall-hung basin and a pipe elbow ([examples](../examples/README.md)).
-The member lists there are closed for v1.0; defaults and the remaining signatures are
+The member lists there are closed in every release; defaults and the remaining signatures are
 [open items](../spec-sketch.md#annex-c-open-items) for M0.
 
 **Kernel.** A kernel meshes records under the segment-count rules

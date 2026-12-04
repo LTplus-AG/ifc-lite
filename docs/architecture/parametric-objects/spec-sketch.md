@@ -7,23 +7,26 @@ conformance vectors are M0 deliverables. An ADR records a decision and its reaso
 ADR and this sketch state a rule differently, this sketch governs. Full example files are in
 [examples/](examples/README.md).
 
-**Conventions.** Part 1 is normative for v1.0, except its examples; the core schema in
-[catalog-products.ifcx](examples/catalog-products.ifcx) is normative too for the keys that
-file uses ([Core schema](#ifcx-carrier)). Parts 2 and 3 are design direction and the annexes are
-informative. Every rule in Part 1 names its consequence: a
-*load error* rejects the document before evaluation, a *validation error* fails the file or
-node that breaks the rule, an *evaluation error* fails the instance ([Error model](#error-model)),
-and a *lint warning* is reported but rejects nothing. Duties on writers, readers, validators
-and exporters use MUST and MUST NOT as in BCP 14 (RFC 2119, RFC 8174) when, and only when,
-they appear in capitals. A sentence with no stated consequence describes; it adds no
-requirement. Placeholders and undecided rules are listed in [Annex C](#annex-c-open-items).
+**Conventions.** Part 1 is normative for v1.0, except its examples and its rows for later releases
+([Release](#definition-documents)); the core schema in
+[catalog-products.ifcx](examples/catalog-products.ifcx) is normative too for the keys that file
+uses ([Core schema](#ifcx-carrier)). Parts 2 and 3 are design direction and the annexes are
+informative. Every rule in Part 1 names its consequence: a *load error* rejects the document before
+evaluation, a *validation error* fails the file or node that breaks the rule, an *evaluation error*
+fails the instance ([Error model](#error-model)), and a *lint warning* is reported but rejects
+nothing. Duties on writers, readers, validators and exporters use MUST and MUST NOT as in BCP 14
+(RFC 2119, RFC 8174) when, and only when, they appear in capitals. A sentence with no stated
+consequence describes; it adds no requirement. Placeholders and undecided rules are listed in
+[Annex C](#annex-c-open-items).
 
 ## Releases
 
-The scope of each release is in the [README](README.md#releases). Part 1 covers v1.0; Part 2
-covers v1.1; Part 3 gives direction for v1.2 and v1.3. A document declares its release in
-`language` ([Definition documents](#definition-documents)). Annex A holds worked examples, Annex B
-observations about other implementations and Annex C the open items.
+The Release columns of this sketch's tables give the release of each construct
+([Release](#definition-documents)); the [README](README.md#releases) summarises the releases in
+plain words. Part 1 covers v1.0; Part 2 covers v1.1; Part 3 gives direction for v1.2 and v1.3. A
+document declares its release in `language` ([Definition documents](#definition-documents)). Annex
+A holds worked examples, Annex B observations about other implementations and Annex C the open
+items.
 
 ## Glossary
 
@@ -61,13 +64,14 @@ observations about other implementations and Annex C the open items.
 Every document declares `form` (`"source"` or `"canonical"`), `kind` (`"definition"` or
 `"package"`), and is identified by `id` and `version`. A definition's members fall into layers:
 
-| Layer | Members | In the evaluation digest |
-|---|---|---|
-| Identity | `form`, `kind`, `id`, `version`, `language`, `class`, `manufacturer`, `uri`, `classification`, `frameConvention`, `licence`, `outputGrant`, `disclaimer` | `form`, `kind`, `id`, `language`, `class` |
-| Parameters | `enums`, `inputs`, `tables` | yes, without the metadata listed under [Hashes](#hashes) |
-| Logic | `derived`, `checks` | yes, without check `message` |
-| Output | `representations`, `interface`, `properties`, `ifc` | yes |
-| Metadata | `migrations`, `flex` | no |
+| Layer | Members | In the evaluation digest | Release |
+|---|---|---|---|
+| Identity | `form`, `kind`, `id`, `version`, `language`, `class`, `manufacturer`, `uri`, `classification`, `frameConvention`, `licence`, `outputGrant`, `disclaimer` | `form`, `kind`, `id`, `language`, `class` | 1.0 |
+| Parameters | `enums`, `inputs`, `tables` | yes, without the metadata listed under [Hashes](#hashes) | 1.0 |
+| Context | `context` ([Context](#context)) | yes | 1.1 |
+| Logic | `derived`, `checks`, `datums` (1.1) | yes, without check `message` | 1.0 |
+| Output | `representations`, `interface`, `properties`, `ifc` | yes | 1.0 |
+| Metadata | `migrations`, `flex`, `label`, `description` | no | 1.0 |
 
 The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
 `[a-z0-9][a-z0-9-]*`), and `version` follows Semantic Versioning 2.0.0; any other id or version is a
@@ -83,17 +87,27 @@ text is an object keyed by BCP 47 language tags. Input, enum member and op ids m
 one namespace; a duplicate is a load error. Op ids live in their own namespace; a duplicate op id is
 a load error.
 
-**Release.** `language` names the lowest release whose constructs the document uses:
-`ifcx-param/1.0`, `ifcx-param/1.1`, `ifcx-param/1.2` or `ifcx-param/1.3`; any other value is a load
-error. A data package declares it the same way. A loader that implements release N MUST reject a
-document that declares a later release (a load error) and loads one that declares release N or an
-earlier one under release N's rules. The rules this Part states for v1.0 bind every document that
-declares `ifcx-param/1.0`, whichever loader reads it: such a document that uses a construct of a
-later release, or a member outside the [v1.0 lists](#member-kinds), is a load error.
+**Release.** `language` names a release: `ifcx-param/1.0`, `ifcx-param/1.1`, `ifcx-param/1.2` or
+`ifcx-param/1.3`; any other value is a load error. A data package declares it the same way. Each
+construct has the release in the Release column of the table that lists it: the layer table above
+for members, [Member kinds](#member-kinds) for the parts of a document,
+[Values, types and units](#values-types-and-units) for input types, [Builtins](#builtins) for
+functions and expression forms, [Ops](#ops) for ops and op members, and
+[IFCX carrier](#ifcx-carrier) for keys and record roles. A member written with a release in
+parentheses, such as `datums` (1.1), has that release; any other member has its row's. Members
+Part 1 lists outside these tables (of inputs, ports, checks, flex cases, data packages and
+table columns) are 1.0. A document that uses a construct of a later release than it declares, or
+one that no list in this sketch allows, is a load error, whichever loader reads it: every member
+list is closed in every release. A document that declares a later release than its constructs
+need gets a lint warning. A loader that implements release N MUST reject a document that declares a
+later release (a load error) and loads one that declares N or an earlier one under N's rules. Rows
+and members of releases after 1.0 are design direction
+([Part 2](#part-2-v11-hosted-openings-design-direction),
+[Part 3](#part-3-v12-and-v13-design-direction)); for a v1.0 document they say only that the
+construct is not in v1.0.
 
-**Context in v1.0.** The only context in v1.0 is the reserved `handedness`, a string `normal` or
-`mirrored` ([Mirroring](#use-and-slots)). A `context` member on a definition or on a `use` op in a
-document that declares `ifcx-param/1.0` is a load error. Part 2 adds declared contexts.
+Before 1.1 the only context is the reserved `handedness`, a string `normal` or `mirrored`
+([Mirroring](#use-and-slots)).
 
 ## Member kinds
 
@@ -104,40 +118,49 @@ check, port, case and property ids) are names, never expressions. An object is a
 expression position only where a row below gives its members (a frame, a mirror plane); any other
 object there is a load error. Where this sketch lists a part's members (inputs, ports, envelopes,
 checks, flex cases, the rows of the table below, the [Ops](#ops) table), any other member is a load
-error. In v1.0 a definition's members are those of the layer table in [Definition
-documents](#definition-documents), with top-level `label` and `description`; `interface` holds
-`anchors`, `ports` and `envelopes`.
+error. A definition's members are those of the layer table in [Definition
+documents](#definition-documents); `interface` holds `anchors`, `ports`, `envelopes`, `outputs`
+(1.1), `voids` (1.1), `label` and `description`.
 
-| Part | Expressions | Structural | Literal-only |
-|---|---|---|---|
-| Input | `ui.enabled`, `ui.visible` | `type`, `optional`, `scope`, `schedulable`, `uri`, `portCode`, `displayUnit` | `default`, `range`, `step`, `label`, `description`, other `ui` members |
-| Derived value | `expr` | `type` | |
-| Check | `expr` | `severity` | `message` |
-| Table, package | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells |
-| Representation entry | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label` |
-| Op ([Ops](#ops)) | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `identifier`, `targetView`; op-valued `body` (one op or a list), `profile` (one op), `cases`, `ops` | `max`, `label`, `description` |
-| `use` op `values` (an id map) | each value | the keys | |
-| `element` op `representations` | a list of representation entries, each as its row | | |
-| Frame (`at`, port `frame`), or an expression | `origin`, `axis`, `refDirection`, each a `list` | | |
-| `mirror` op `plane`, or an expression | one of `x`, `y`, `z` | | |
-| Port | `frame`, `size`, `nominalSize`, `code`, `connectionTypes`, `when` | `domain`, `flow`, `system` | |
-| Envelope | as its op (`block`: `x`, `y`, `z`) | `kind`, `op` | |
-| Anchor | `point` | | `label` |
-| `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` |
-| Document | | identity members | `flex`, `migrations` |
+| Part | Release | Expressions | Structural | Literal-only |
+|---|---|---|---|---|
+| Input | 1.0 | `ui.enabled`, `ui.visible` | `type`, `optional`, `scope`, `schedulable`, `uri`, `portCode`, `displayUnit` | `default`, `range`, `step`, `label`, `description`, other `ui` members |
+| Derived value | 1.0 | `expr` | `type` | |
+| Check | 1.0 | `expr` | `severity` | `message` |
+| Table, package | 1.0 | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells |
+| Representation entry | 1.0 | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label`, `description` |
+| Op ([Ops](#ops)) | 1.0 | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `identifier`, `targetView`; op-valued `body` (one op or a list), `profile` (one op), `cases`, `ops` | `max`, `label`, `description` |
+| `use` op `values` (an id map) | 1.0 | each value | the keys | |
+| `element` op `representations` | 1.0 | a list of representation entries, each as its row | | |
+| Frame (`at`, port `frame`, datum `frame`), or an expression | 1.0 | `origin`, `axis`, `refDirection`, each a `list`; `rotate` (1.3), an object of expressions `axis`, `angle` | | |
+| `mirror` op `plane`, or an expression | 1.0 | one of `x`, `y`, `z` | | |
+| Port | 1.0 | `frame`, `size`, `nominalSize`, `code`, `connectionTypes`, `when` | `domain`, `flow`, `system` | |
+| Envelope ([Envelopes](#envelopes)) | 1.0 | `x`, `y`, `z`, `when`, `at` | `kind`, `op`, `id` | `label`, `description` |
+| Anchor | 1.0 | `point` | | `label` |
+| `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | 1.0 | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` |
+| Document | 1.0 | | identity members | `flex`, `migrations` |
+| Context declaration ([Context](#context)) | 1.1 | | every member: `from` (`parent`), `kind` (`viewCut`; `level` (1.2), `joins` (1.2)), `class`, `required`, `provides`, `max` (1.2) | |
+| Datum ([Datums](#datums)) | 1.1 | `at`, `by`; `frame` (1.3) | `plane`, `offset`, `midpoint`, `mirror`, `about`; `in` (1.3) | |
+| Interface output | 1.1 | `expr` | `type` | |
+| Void, an op in `interface.voids` | 1.1 | as its op | | |
+| 2D op (`line`, `arc`, `polyline`) | 1.1 | as the Op row | `class`, `style`, `closed` | |
 
 ## Values, types and units
 
-| Value type | Dimension | IFCX `dataType`, `quantityKind` |
-|---|---|---|
-| `length`, `angle` | `{"m": 1}`, `{"rad": 1}` | `Real`, `Length`; `Real`, `Plane angle` |
-| `area`, `volume`, `mass` | `{"m": 2}`, `{"m": 3}`, `{"kg": 1}` | `Real` with `Area`, `Volume`, `Mass` |
-| `power`, `temperatureDifference` | `{"kg": 1, "m": 2, "s": -3}`, `{"K": 1}` | `Real` with `Power`, `Thermodynamic temperature` |
-| `integer`, `boolean`, `string` | none | `Integer`, `Boolean`, `String` |
-| `{"enum": "<name>"}` | none | `String` holding the member id |
-| `material` | none | `Object` `{ref: String}` holding a material node path ([Inputs](#inputs)) |
+| Value type | Dimension | IFCX `dataType`, `quantityKind` | Release |
+|---|---|---|---|
+| `length`, `angle` | `{"m": 1}`, `{"rad": 1}` | `Real`, `Length`; `Real`, `Plane angle` | 1.0 |
+| `area`, `volume`, `mass` | `{"m": 2}`, `{"m": 3}`, `{"kg": 1}` | `Real` with `Area`, `Volume`, `Mass` | 1.0 |
+| `power`, `temperatureDifference` | `{"kg": 1, "m": 2, "s": -3}`, `{"K": 1}` | `Real` with `Power`, `Thermodynamic temperature` | 1.0 |
+| `integer`, `boolean`, `string` | none | `Integer`, `Boolean`, `String` | 1.0 |
+| `{"enum": "<name>"}` | none | `String` holding the member id | 1.0 |
+| `material` | none | `Object` `{ref: String}` holding a material node path ([Inputs](#inputs)) | 1.0 |
+| `{"slot": {class, requires}}` | none | `Object` `{definition, digest, values?}` ([`use` and slots](#use-and-slots)) | 1.0 |
+| `path`, `layerSet`, `profileSet` | none | pending ([Annex C](#annex-c-open-items)) | 1.2 |
 
-Inputs take these types; derived values and table columns take all but `material`.
+Inputs take these types; derived values and table columns take all but `material`, slots, `path`,
+`layerSet` and `profileSet`. `point`, `vector`, `frame`, `list` and `record` are types of
+expressions only: no input, derived value or column declares one.
 
 ### Units
 
@@ -199,6 +222,7 @@ every binary operator (`!a == b` is `(!a) == b`); a field `.` and a call bind ti
 
 | Precedence | Operators |
 |---|---|
+| 1 | `=>` (1.2, [Builtins](#builtins)) |
 | 2 | `\|\|` |
 | 3 | `&&` |
 | 4 | `==`, `!=` |
@@ -261,8 +285,11 @@ and so is an id or key that is not NFC.
    `-0.5 m` and `- 0.5 m` are `{"op": "lit", "args": [-0.5, {"m": 1}]}`, and `- -2` is `neg` of
    `lit -2`. Anywhere else it is `neg`.
 5. Input, derived and table names and `handedness` lower to `ref`
-   (`{"op": "ref", "args": ["depth"]}`); a name that is not declared is a load error. In v1.0 no
-   name has fields, so a field path is a load error; Part 2 adds context fields. `DN.dn25` is
+   (`{"op": "ref", "args": ["depth"]}`); a name that is not declared is a load error. A field path
+   on a name lowers to one `ref` whose args are the name and then each field,
+   `{"op": "ref", "args": ["host", "thickness"]}`; it is the field-path row of
+   [Builtins](#builtins), and on an input or derived value of a value type, a table or an enum it
+   is a load error. `DN.dn25` is
    `{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`; an unknown member or a bare enum
    name is a load error. A builtin name followed by `(` is a call and otherwise a name, so `floor`
    and `len` are valid ids; `true` and `false` are literals and not valid ids.
@@ -284,24 +311,32 @@ and so is an id or key that is not NFC.
 
 ### Builtins
 
-| Function | Arguments | Result |
-|---|---|---|
-| `if(c, a, b)` | `c` boolean; `a`, `b` unify | the unified type; only the taken branch is evaluated |
-| `min`, `max` | two or more of equal dimension | that dimension |
-| `abs(x)` | quantity or integer | same |
-| `floor`, `ceil`, `round` | one quantity, taken as its SI double | same dimension; integer when dimensionless; `round` rounds half to even |
-| `roundTo(x, step)` | equal dimensions, `step` > 0 | `round(x / step) * step` in binary64 |
-| `approx(a, b, tol)` | equal dimensions | `abs(a - b) <= tol` |
-| `sqrt(x)` | quantity with even exponents | halved exponents |
-| `pow(x, n)` | quantity; `n` a non-negative integer literal ([rule 7](#lowering)) | exponents times `n` |
-| `div(a, b)`, `mod(a, b)` | two integers | integer; `div` floors; `mod` is `a - b * div(a, b)`, with the sign of `b` |
-| `sin`, `cos`, `tan` | one angle | dimensionless |
-| `atan2(y, x)` | two of equal dimension | angle |
-| `isSet(name)` | an input name | boolean ([Unset](#unset)) |
-| `lookup(table, keys, column, mode)` | a table name, a `list`, two string literals; `mode` is `exact`, `nearest` or `range` ([Tables](#tables-and-data-packages)) | the column's type |
-| `concat` | two or more strings | string |
-| `format(x, pattern)` | an integer or dimensionless number and a pattern literal ([rule 8](#lowering)) | string |
-| `switch`, `len`, `at`, `sum`, `flatten` | signature pending ([Annex C](#annex-c-open-items)) | |
+Operators, `lit`, `ref`, `list` and `neg` are 1.0.
+
+| Function | Release | Arguments | Result |
+|---|---|---|---|
+| `if(c, a, b)` | 1.0 | `c` boolean; `a`, `b` unify | the unified type; only the taken branch is evaluated |
+| `min`, `max` | 1.0 | two or more of equal dimension | that dimension |
+| `abs(x)` | 1.0 | quantity or integer | same |
+| `floor`, `ceil`, `round` | 1.0 | one quantity, taken as its SI double | same dimension; integer when dimensionless; `round` rounds half to even |
+| `roundTo(x, step)` | 1.0 | equal dimensions, `step` > 0 | `round(x / step) * step` in binary64 |
+| `approx(a, b, tol)` | 1.0 | equal dimensions | `abs(a - b) <= tol` |
+| `sqrt(x)` | 1.0 | quantity with even exponents | halved exponents |
+| `pow(x, n)` | 1.0 | quantity; `n` a non-negative integer literal ([rule 7](#lowering)) | exponents times `n` |
+| `div(a, b)`, `mod(a, b)` | 1.0 | two integers | integer; `div` floors; `mod` is `a - b * div(a, b)`, with the sign of `b` |
+| `sin`, `cos`, `tan` | 1.0 | one angle | dimensionless |
+| `atan2(y, x)` | 1.0 | two of equal dimension | angle |
+| `isSet(name)` | 1.0 | an input name | boolean ([Unset](#unset)) |
+| `lookup(table, keys, column, mode)` | 1.0 | a table name, a `list`, two string literals; `mode` is `exact`, `nearest` or `range` ([Tables](#tables-and-data-packages)) | the column's type |
+| `concat` | 1.0 | two or more strings | string |
+| `format(x, pattern)` | 1.0 | an integer or dimensionless number and a pattern literal ([rule 8](#lowering)) | string |
+| `switch`, `len`, `at`, `sum`, `flatten` | 1.0 | signature pending ([Annex C](#annex-c-open-items)) | |
+| field path `a.b` ([rule 5](#lowering)) | 1.1 | a context name and one of its fields ([Context](#context)); other names pending ([Annex C](#annex-c-open-items)) | the field's type |
+| `isBound(name)` | 1.1 | a context name | boolean |
+| `get(value, "field")` | 1.2 | a value that is not a name, a field name | the field's type |
+| `x => body` (`lambda`) | 1.2 | one name, an expression | a function, only as a `map` argument |
+| `range`, `map` | 1.2 | signature pending ([Annex C](#annex-c-open-items)) | a list |
+| `length`, `pointAt`, `tangentAt`, `frameAt`, `offsetPath` | 1.2 | a path; signature pending ([Annex C](#annex-c-open-items)) | |
 
 ### Error model
 
@@ -335,8 +370,8 @@ or a `default` outside its range or off its step (the test in [step 4](#evaluati
 a load error. An input without a default that is not `"optional": true` is a load error. A
 schedulable input without `uri` is a load error; its identity on schedules is `(uri, portCode?)`:
 `portCode` tells apart two inputs with the same `uri`, such as the drain diameter of port 1 and
-port 2. v1.0 input types are the [value types](#values-types-and-units), `material`, `{"enum": "<name>"}`
-and slot inputs ([`use` and slots](#use-and-slots)); any other type is a load error.
+port 2. Input types are the rows of the [value-type table](#values-types-and-units); any other type
+is a load error.
 
 **Materials.** A material `default` is a `{uri}` literal naming the material by dictionary URI. A
 writer MUST resolve it to a material node and write the value key `{ref: "<material node path>"}`
@@ -378,9 +413,10 @@ returns the row with the greatest key `<= k`, an evaluation error if none. A row
 `null` is skipped by every mode.
 
 **Data packages.** A data package is a canonical document with `kind: "package"`, `id`, `version`,
-`for` (the definition id), `language`, `licence`, `outputGrant`, `columns`, `rows` and, for a lookup
-package, `keys`. A column type `{"enum": "<name>"}` in a package names an enum of the `for`
-definition. Who pins it depends on what reads it:
+`for` (the definition id), `language`, `licence`, `outputGrant`, `columns`, `rows`, for a lookup
+package `keys`, and optionally `migrations`, `label` and `description`. A column type
+`{"enum": "<name>"}` in a package names an enum of the `for` definition. Who pins it depends on
+what reads it:
 
 * **Lookup package.** The definition declares `{"package": "<id>@<version>", "digest"}`. Only
   packages whose `lookup` columns evaluation reads are pinned here.
@@ -431,34 +467,40 @@ and `body` hold one op or a list of ops.
 ### Ops
 
 Every op takes `id` (required on `element` and `use`; unique in the definition), `when` (false gives
-an empty result and its arguments are not evaluated), `emit` (default `true`) and `at` (a rigid
-frame, [Representations](#representations)). Solids also take `material`
-([ADR 0015](adr/0015-materials-and-layer-sets.md)) and `part` ([Baked children](#ifcx-carrier)). A
-length interval is a `list` of two lengths; sizes are lengths.
+an empty result and its arguments are not evaluated), `emit` (default `true`), `at` (a rigid
+frame, [Representations](#representations)), `label` and `description`. Solids (`block`, `extrude`,
+`revolve`, `difference`, `union`, `sweep`, `sweepLayers`) also take `material`
+([ADR 0015](adr/0015-materials-and-layer-sets.md)), `part` ([Baked children](#ifcx-carrier)) and
+`clips` (1.2). A length interval is a `list` of two lengths; sizes are lengths. The members of the
+rows for 1.1 and 1.2 are named only; what they mean is pending ([Annex C](#annex-c-open-items)).
 
-| Op | Members |
-|---|---|
-| `rectangle`, `rectangleHollow` | `x`, `y` (sizes), `wall` (hollow only), `origin`? |
-| `circle`, `circleHollow` | `radius`, `wall` (hollow only), `origin`? |
-| `polygon` | `points`, a `list` of 2D points |
-| `block` | `x`, `y`, `z`, each an interval |
-| `extrude` | `profile` (one profile op), `depth` along local z |
-| `revolve` | `profile`, `angle`, about local y; a positive `angle` follows the right-hand rule about local y; the profile lies at x ≥ 0 and may touch the axis, 360 deg closes the solid, and profile winding is ignored |
-| `difference`, `union` | `of`, op ids; `difference` subtracts the rest from the first |
-| `group` | `ops` |
-| `place`, `mirror` | `of`, a list of op ids; `mirror` also `plane` |
-| `switch` | `on`, `cases` (a member id to one op or a list) |
-| `repeat` | `count`, `max` (literal), `index` (an integer name, 0 to `count` − 1, bound in `key` and `body` only), `key`, `keyKind`, `body` |
-| `use` | `ref` or `slot`, `values`, `shared` ([`use` and slots](#use-and-slots)) |
-| `element` | `class`, `material`, `ifc`, `representations`, `properties` |
+| Op | Release | Members |
+|---|---|---|
+| `rectangle`, `rectangleHollow` | 1.0 | `x`, `y` (sizes), `wall` (hollow only), `origin`? |
+| `circle`, `circleHollow` | 1.0 | `radius`, `wall` (hollow only), `origin`? |
+| `polygon` | 1.0 | `points`, a `list` of 2D points |
+| `block` | 1.0 | `x`, `y`, `z`, each an interval |
+| `extrude` | 1.0 | `profile` (one profile op), `depth` along local z |
+| `revolve` | 1.0 | `profile`, `angle`, about local y; a positive `angle` follows the right-hand rule about local y; the profile lies at x ≥ 0 and may touch the axis, 360 deg closes the solid, and profile winding is ignored |
+| `difference`, `union` | 1.0 | `of`, op ids; `difference` subtracts the rest from the first |
+| `group` | 1.0 | `ops` |
+| `place`, `mirror` | 1.0 | `of`, a list of op ids; `mirror` also `plane` |
+| `switch` | 1.0 | `on`, `cases` (a member id to one op or a list) |
+| `repeat` | 1.0 | `count`, `max` (literal), `index` (an integer name, 0 to `count` − 1, bound in `key` and `body` only), `key`, `keyKind`, `body`; a shared `use` in `body`, at any depth, is 1.1, and an `element` there, at any depth, 1.3 |
+| `use` | 1.0 | `ref` or `slot`, `values`, `shared` ([`use` and slots](#use-and-slots)), `context` (1.1) |
+| `element` | 1.0 | `class`, `material`, `ifc`, `representations`, `properties` |
+| `line` | 1.1 | `from`, `to`, `class`, `style` |
+| `arc` | 1.1 | `center`, `radius`, `start`, `end`, `class`, `style` |
+| `polyline` | 1.1 | `points`, `closed`, `class`, `style` |
+| `sweep` | 1.2 | `profile`, `path` |
+| `sweepLayers` | 1.2 | `layers`, `path`, `height`, `offset` |
+| `polyline3` | 1.2 | `path`, `style` |
 
 A canonical document keeps the `block` op; evaluation turns it into an extrusion record.
 
 ### `repeat`
 
-In a document that declares `ifcx-param/1.0`, a repeat body that contains a shared `use` or an
-`element`, at any depth, is a load error: a v1.0 repeat produces no child elements. Parts 2 and 3
-lift this. A repeat whose body contains `use` or `element` and has no `key` is a load error; a
+A repeat whose body contains `use` or `element` and has no `key` is a load error; a
 keyless repeat is for plain geometry only. Two equal keys within one repeat are an evaluation error,
 so every expanded use site and generated child has its own address. A verifier MUST identify
 generated children from the definition's `use` and `element` op ids, not from the form of the name.
@@ -470,10 +512,9 @@ report it.
 
 `use` inserts another definition. It has a required `id`, and either `ref`
 (`{definition: "<id>@<version>", digest}`) or `slot` (the name of a slot input). `values` binds the
-nested inputs with expressions in the parent scope; `at` places it. In v1.0 a `use` takes no
-`context` ([Context in v1.0](#definition-documents)). `shared: true` makes the result a child
-element with its own class, pin, values and baked `Body`; otherwise its geometry merges into the
-parent's representations. A slot input's `type` is
+nested inputs with expressions in the parent scope; `at` places it. `shared: true` makes the result
+a child element with its own class, pin, values and baked `Body`; otherwise its geometry merges into
+the parent's representations. A slot input's `type` is
 `{"slot": {"class": "<IFC class>", "requires": {"inputs"?: {<input id>: <value type>}, "ports"?: [<port id>, …]}}}`:
 the class and the inputs and ports a candidate must have. A slot value whose definition has another
 class, or lacks one of those inputs with that type or one of those ports, is a validation error. Its
@@ -518,9 +559,10 @@ absent from the evaluated port.
 
 An envelope is a box of space an object needs. `interface.envelopes` maps an id to one solid op
 (`block`) with a structural `kind`: `installation`, `operation`, `maintenance` or `functional`; any
-other op or kind is a load error. Each is baked as `Clearance.<id>`
-([What is stored](#ifcx-carrier)). The kinds map to the ISO 16757-2 space types in the
-[proposal](proposal.md#iso-16757-and-vdi-3805).
+other op or kind is a load error. Besides `kind` and the block's `x`, `y` and `z`, an envelope
+takes the common op members `id`, `when`, `at`, `label` and `description`, and no other. Each is
+baked as `Clearance.<id>` ([What is stored](#ifcx-carrier)). The kinds map to the ISO 16757-2 space
+types in the [proposal](proposal.md#iso-16757-and-vdi-3805).
 
 ### Properties and IFC attributes
 
@@ -571,20 +613,21 @@ Keys use the provisional publisher prefix `ifclite::param::`
 definition id: reversed DNS labels joined by `.`, then `::`, then the path segments joined by `.`.
 `example.org/sanitary/wall-basin` gives `org.example::sanitary.wall-basin`.
 
-| Key | Schema | Meaning |
-|---|---|---|
-| `ifclite::param::value::<definitionKey>::<inputId>` | generated | one input value |
-| `ifclite::param::slot::<definitionKey>::<inputId>` | generated | one slot value |
-| `ifclite::param::ref` | core | the pin: `{definition: "<id>@<version>", digest}` |
-| `ifclite::param::row` | core | the row a writer expanded |
-| `ifclite::param::catalog` | core | on a type node: `{manufacturer, uri, disclaimer?, articleNumber?, gtin?, gln?, status?, successor?, validFrom?, validTo?, text?, package?, digest?}` |
-| `ifclite::param::classification` | core | on a type node: the definition's `classification` list |
-| `ifclite::param::ifc` | core | evaluated IFC attributes: `{type}` on a type node, `{occurrence}` on an instance ([IFC attributes](#properties-and-ifc-attributes)) |
-| `ifclite::param::derived` | core | the derived record |
-| `ifclite::param::baked` | core | marks a baked node: `{outputDigest}` |
-| `ifclite::param::bakeProfile` | core | on the project node: `{representations}` |
-| `ifclite::param::definition` | core | an embedded canonical document as one string |
-| `ifclite::param::stale` | core | `{status: stale \| failed, reason}` set by the owning writer |
+| Key | Schema | Release | Meaning |
+|---|---|---|---|
+| `ifclite::param::value::<definitionKey>::<inputId>` | generated | 1.0 | one input value |
+| `ifclite::param::slot::<definitionKey>::<inputId>` | generated | 1.0 | one slot value |
+| `ifclite::param::bind::<definitionKey>::<contextName>` | generated | 1.1 | a non-parent context binding `{node: {ref: "<path>"}, anchor?}` ([Context](#context)) |
+| `ifclite::param::ref` | core | 1.0 | the pin: `{definition: "<id>@<version>", digest}` |
+| `ifclite::param::row` | core | 1.0 | the row a writer expanded |
+| `ifclite::param::catalog` | core | 1.0 | on a type node: `{manufacturer, uri, disclaimer?, articleNumber?, gtin?, gln?, status?, successor?, validFrom?, validTo?, text?, package?, digest?}` |
+| `ifclite::param::classification` | core | 1.0 | on a type node: the definition's `classification` list |
+| `ifclite::param::ifc` | core | 1.0 | evaluated IFC attributes: `{type}` on a type node, `{occurrence}` on an instance ([IFC attributes](#properties-and-ifc-attributes)) |
+| `ifclite::param::derived` | core | 1.0 | the derived record |
+| `ifclite::param::baked` | core | 1.0 | marks a baked node: `{outputDigest}` |
+| `ifclite::param::bakeProfile` | core | 1.0 | on the project node: `{representations, cutHeight? (1.1)}` |
+| `ifclite::param::definition` | core | 1.0 | an embedded canonical document as one string |
+| `ifclite::param::stale` | core | 1.0 | `{status: stale \| failed, reason}` set by the writer of the instance's layer |
 
 **Types and occurrences.** A type node carries the class, `ref`, `catalog`, `classification`, `ifc`,
 `row`, the value keys a writer set and the type-scoped `properties`. An occurrence inherits its type
@@ -618,17 +661,22 @@ show the children of a removed node. A writer MUST NOT write `null` into a typed
 
 **Core schema.** Published once by ifcx-param, version 1; the exact JSON in
 [catalog-products.ifcx](examples/catalog-products.ifcx) is normative for the keys that file uses
-(the descriptor of `ifclite::param::stale` is not yet published, [Annex C](#annex-c-open-items)). Every file carries the same
-descriptors, so files federate in either order. `derived` is one Object schema that requires only
-`sourceHash`, `outputDigest` (child name to digest) and `evaluator`. A record that lacks a member
-its role requires, or holds one its role does not list, is a validation error:
+(the descriptor of `ifclite::param::stale` is not yet published, [Annex C](#annex-c-open-items)).
+Every file carries the same descriptors, so files federate in either order. `derived` is one Object
+schema that requires only `sourceHash`, `outputDigest` (child name to digest) and `evaluator`. A
+record that lacks a member its role requires, or holds one its role does not list, is a validation
+error:
 
-| Role | Required | Optional |
-|---|---|---|
-| Occurrence, generated child | `inputsHash`, `sourceHash`, `dependencies`, `outputDigest`, `evaluator`, `language`, `tolerance`; `ports` exactly when the definition declares `interface.ports` | `context` |
+| Role | Release | Required | Optional |
+|---|---|---|---|
+| Occurrence, generated child | 1.0 | `inputsHash`, `sourceHash`, `dependencies`, `outputDigest`, `evaluator`, `language`, `tolerance`; `ports` exactly when the definition declares `interface.ports` | `context`, `outputs` (1.1) |
+| Cut host ([Hosts and cutting](#hosts-and-cutting)) | 1.1 | as an occurrence, plus `cuts`, `baseKnown` | as an occurrence |
+| Plain host | 1.1 | `sourceHash`, `outputDigest`, `cuts`, `baseKnown`, `evaluator` | none |
 
-The record's `language` is the pinned definition's. Part 2 adds `outputs`. An `ifclite::param::` key
-the key table above does not list is a validation error.
+The record's `language` is the pinned definition's. A record member, or a key on an instance, whose
+release is later than that `language` is a validation error; the rule reads values on nodes, never
+the schema descriptors every file carries. An `ifclite::param::` key the key table above does not
+list is a validation error.
 
 **Generated schema.** Produced from the pinned definition: one entry per input, typed after the
 [value-type table](#values-types-and-units); a material Object `{ref: String}`; a slot Object
@@ -666,7 +714,8 @@ UUIDv5(identity namespace, `"definition/" + document digest`), the digest with i
 digest is over the UTF-8 bytes of that string. Any other path or name is a validation error.
 
 **Bake profile.** `{"representations": [<identifier>, …]}` on the project node, for example
-`{"representations": ["Body", "Clearance"]}`. The effective profile of a definition has the same
+`{"representations": ["Body", "Clearance"]}`. In v1.0 a bake profile lists only `Body` and
+`Clearance`. The effective profile of a definition has the same
 shape, the object `{"representations": [...]}`: `Body` plus the listed identifiers it declares,
 sorted. A definition with at least one envelope declares `Clearance`. When the effective profile
 includes `Clearance`, each envelope is stored as `Clearance.<envelope id>`, a closed mesh with
@@ -810,8 +859,8 @@ name in a definition, a package or an extension attribute is a load error.
 8. **Cut** hosts: no step in v1.0 ([Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifclite::param::ifc`, generated
    children, diagnostics. After an evaluation error a writer MUST write none of these; a stored body
-   stays, shown with a diagnostic, and the owning writer may set `ifclite::param::stale` to
-   `failed`.
+   stays, shown with a diagnostic, and the writer of the instance's layer may set
+   `ifclite::param::stale` to `failed`.
 
 ### Instance status
 
@@ -825,12 +874,13 @@ name in a definition, a package or an extension attribute is a load error.
 ### Flex cases
 
 Flex cases are
-`{values, context?, expect: {derived?, checks?, ports?, properties?, error?, geometry?: "none"}}`
-and compare bit-exact: an expected quantity is a decimal that converts to exactly the evaluated
-double, and `ports` are compared as the derived record stores them. `"none"` holds exactly when an
-`error` check fails. `error` names the error the case must raise: `range` or `step` for a rejected
-value, or an error code ([Annex C](#annex-c-open-items)). A flex case whose expectation fails is a
-validation error of the definition.
+`{values, context?, expect: {derived?, checks?, ports?, properties?, error?, geometry?: "none"}}`.
+A case's `context` binds `handedness`, or a context the definition declares (1.1); any other name
+is a load error. Cases compare bit-exact: an expected quantity is a decimal that converts to
+exactly the evaluated double, and `ports` are compared as the derived record stores them. `"none"`
+holds exactly when an `error` check fails. `error` names the error the case must raise: `range` or
+`step` for a rejected value, or an error code ([Annex C](#annex-c-open-items)). A flex case whose
+expectation fails is a validation error of the definition.
 
 ### Tessellation
 
@@ -848,38 +898,43 @@ bytes; it covers only the ops the examples bake.
 
 A baked mesh is `usd::usdgeom::mesh` with `points`, a list of `[x, y, z]` in metres in the object
 frame, and `faceVertexIndices`, three point indices per triangle. Each coordinate is computed in
-binary64 and stored as `round(v × 10^6) / 10^6`, each operation in binary64, with `round` taking
+binary64, transformed to object coordinates, and rounded once, after that transform, as
+`round(v × 10^6) / 10^6`, each operation in binary64, with `round` taking
 halves towards +∞ and `-0` written as `0`. Record values are not rounded: the basin's waste port
 sits at z `-0.45999999999999996`, its tail mesh ends at `-0.46`. A ring angle is `(2 × π × k) / n`
 and a sweep angle `(a × j) / 8`, left to right, with π the binary64 nearest it; `sin` and `cos` are
 the host's until M0 pins a library ([Annex C](#annex-c-open-items) item 13).
 
-* **`block`** (the basin bowl, the envelopes): eight points, the corners at the lower z in the order
-  (x0, y0), (x1, y0), (x1, y1), (x0, y1), then the same four at the upper z. Twelve triangles,
+* **`block`** (the basin bowl, the envelopes, none with an `at`): eight points, with x0 < x1,
+  y0 < y1 and z0 < z1 the interval bounds in the object frame: the corners at z0 in the order
+  (x0, y0), (x1, y0), (x1, y1), (x0, y1), then the same four at z1. Twelve triangles,
   counter-clockwise seen from outside: `0 2 1`, `0 3 2`, `4 5 6`, `4 6 7`, `0 1 5`, `0 5 4`,
   `1 2 6`, `1 6 5`, `2 3 7`, `2 7 6`, `3 0 4`, `3 4 7`.
-* **`extrude` of a `circle`** (the basin tail, n = 16): a ring of n points at the lower end of the
-  extrusion, starting on the object's +x and running towards +y, then the same ring at the upper
-  end, then the centre of the lower cap (c0) and of the upper cap (c1). For each k, with
-  k1 = (k + 1) mod n, the triangles `k k1 n+k1`, `k n+k1 n+k`, `c0 k1 k` and `c1 n+k n+k1`.
+* **`extrude` of a `circle`** (the basin tail, n = 16, extruded along object −z): "lower", "upper"
+  and the ring direction are read in the object frame, whatever the op's `at`. A ring of n points
+  at the end of the extrusion with the lower object z, starting on object +x from the centre and
+  running towards object +y, then the same ring at the upper end, then the centre of the lower cap
+  (c0) and of the upper cap (c1). For each k, with k1 = (k + 1) mod n, the triangles `k k1 n+k1`,
+  `k n+k1 n+k`, `c0 k1 k` and `c1 n+k n+k1`.
 * **`revolve` of a `circleHollow`** (the elbow, 16 segments round the tube and 8 along its sweep of
   angle a): an outer surface, tube radius r = `radius`, then an inner one, r = `radius − wall`. Each
   has 9 rings, j = 0 to 8 at sweep angle t = (a × j) / 8, of 16 points, k = 0 to 15 at tube angle
   p = (2 × π × k) / 16. With R the profile origin's x and ρ = R + r cos p, a point in the op's local
   frame is (ρ cos t, r sin p, −ρ sin t): the profile point (ρ, r sin p) turned by t about local y
-  by the right-hand rule. With X(j, k) the point 16 j + (k mod 16) of a surface, for j = 0 to 7
-  and, within it, k = 0 to 15, come the outer triangles `O(j,k) O(j+1,k) O(j+1,k+1)` and
+  by the right-hand rule; the op's `at` then takes it to object coordinates. With X(j, k) the
+  point 16 j + (k mod 16) of a surface, the triangles interleave per sweep cell: for j = 0 to 7
+  and, within it, k = 0 to 15, come four triangles, the outer `O(j,k) O(j+1,k) O(j+1,k+1)` and
   `O(j,k) O(j+1,k+1) O(j,k+1)`, then the inner `I(j,k) I(j+1,k+1) I(j+1,k)` and
-  `I(j,k) I(j,k+1) I(j+1,k+1)`. Then, for each k, come the start cap `O(0,k) O(0,k+1) I(0,k+1)`
-  and `O(0,k) I(0,k+1) I(0,k)` and the end cap `O(8,k) I(8,k+1) O(8,k+1)` and
-  `O(8,k) I(8,k) I(8,k+1)`.
+  `I(j,k) I(j,k+1) I(j+1,k+1)`. After every cell, for each k, come the start cap
+  `O(0,k) O(0,k+1) I(0,k+1)` and `O(0,k) I(0,k+1) I(0,k)`, then the end cap
+  `O(8,k) I(8,k+1) O(8,k+1)` and `O(8,k) I(8,k) I(8,k+1)`.
 
-The solids of one representation, or of one part, are concatenated in op order: each op's points are
-appended and its indices offset by the points before them, with no union and no shared points. The
-basin `Body` is the block's 8 points then the tail's 34, 42 points and 76 triangles. No example has
-a mirrored bake ([`use` and slots](#use-and-slots)). The handle mesh follows these rules; the window and wall
-meshes in [casement-in-wall.ifcx](examples/casement-in-wall.ifcx) are assembled from boxes, a hollow
-rectangle as four, and do not.
+The solids of one representation, or of one part, are concatenated in op order: each op's points
+are appended and its indices offset by the points before them, with no union and no shared points.
+The basin `Body` is the block's 8 points then the tail's 34, 42 points and 76 triangles. No example
+has a mirrored bake ([`use` and slots](#use-and-slots)). The handle mesh follows these rules; the
+window and wall meshes in [casement-in-wall.ifcx](examples/casement-in-wall.ifcx) are assembled
+from boxes, a hollow rectangle as four, and do not.
 
 ## Resource limits
 
@@ -920,7 +975,7 @@ A party MUST write derived records and baked nodes only in its own layers
 ([ADR 0006](adr/0006-always-baked-geometry.md)), composed by the [layering](#ifcx-carrier) rules.
 Instances that another party's type edit makes stale stay stale in storage; evaluating readers
 re-evaluate them in memory under budget and show current, pending or failed, other readers show them
-unverified; the owner rebakes at its next save.
+unverified; the party that wrote the record rebakes at its next save.
 
 Derived records never conflict in a merge. A merge that changes a node's inputs MUST keep that
 node's derived record and set `ifclite::param::stale`. Any layer may write a baked node, since equal
@@ -933,50 +988,46 @@ file may hold baked nodes that no record lists; ifcx-param readers MUST ignore t
 
 # Part 2. v1.1 hosted openings (design direction)
 
-Part 2 is not normative. Each item names the Part 1 section it extends. A document that uses a
-Part 2 construct declares `ifcx-param/1.1` ([Release](#definition-documents)).
+Part 2 is not normative. Each item names the Part 1 section it extends; the Release column of each
+Part 1 table gives the release of each construct this Part describes.
 
 ## Context
 
-`context` maps a context name to a declaration: `from` (`"parent"`) or `kind` (`viewCut`; `level`
-and `joins` from v1.2), optionally `class` (the IFC classes a parent may have), `required`,
+`context` maps a context name to a declaration: `from` (`"parent"`) or `kind` (`viewCut`, `level`,
+`joins`), optionally `class` (the IFC classes a parent may have), `required`,
 `provides` and, for a list context, `max`. `provides` maps each field the definition reads to
 `{type, from?}`, where `from` is `{output?, attribute?}`: the host's interface output of that name,
 else the host attribute, which is how a plain host supplies a field.
 
-Additions to Part 1: `context` is its own layer, in the evaluation digest
-([Definition documents](#definition-documents)); context names join the shared namespace. In step 4
+Additions to Part 1: context names join the shared namespace. In step 4
 of [Evaluation](#evaluation-and-errors), after `handedness`, come the parent host, `bind` keys and
 the view cut (`kind: "viewCut"`). A context bound to `null` is unbound, a bare name reads the whole
 binding, and a missing field is an error; reading an unbound optional context is an error
-([Error model](#error-model)). `isBound(name)` takes a context name and gives a boolean
-([Builtins](#builtins)). In `sourceHash` a bare name reads every field, and a context read only by
+([Error model](#error-model)). In `sourceHash` a bare name reads every field, and a context read only by
 `isBound` is `{}` when bound ([Hashes](#hashes)). The record's `context` and `sourceHash`'s
 `context` also map each bound context the definition reads to an object of the fields it reads, in
-SI, omitting unbound contexts and absent fields. A `use` op takes `context`, and a field path reads
-a context field (rule 5). The carrier adds `ifclite::param::bind::<definitionKey>::<contextName>`
-(generated schema), a non-parent context binding stored as `{node: {ref: "<path>"}, anchor?}`; bind
+SI, omitting unbound contexts and absent fields. A field path reads a context field (rule 5). A
+non-parent context binding is stored under its `bind::` key ([IFCX carrier](#ifcx-carrier)); bind
 keys of a declared context enter `inputsHash` like value keys. A cycle through `bind::` keys across
-nodes is a validation error. The member kinds of a context declaration are all structural.
+nodes is a validation error.
 
 ## Datums
 
-A datum is a plane normal to x, y or z, or an axis where two such planes meet, in a named
-frame: the object frame by default, or (v1.3) a frame datum given by `in`. Planes are defined by
-`plane` + `at`, `offset` + `by`, `midpoint` of two parallel planes, or `mirror` + `about`
-(the plane `mirror` reflected about the plane `about`). An `offset` whose `by` is a single input reference is a labelled dimension
-the viewer draws with a grip. In an expression a datum is its signed offset, a length
-([ADR 0002](adr/0002-declarative-core-and-datums.md)). From the window:
+A datum is a plane normal to x, y or z, or an axis where two such planes meet, in a named frame:
+the object frame by default, or (v1.3) a frame datum given by `in`. Planes are defined by `plane` +
+`at`, `offset` + `by`, `midpoint` of two parallel planes, or `mirror` + `about` (the plane `mirror`
+reflected about the plane `about`). An `offset` whose `by` is a single input reference is a
+labelled dimension the viewer draws with a grip. In an expression a datum is its signed offset, a
+length ([ADR 0002](adr/0002-declarative-core-and-datums.md)). From the window:
 
 ```json
 "left": { "plane": "x", "at": {"q": "0", "u": "m"} },  "right": { "offset": "left", "by": "= width" },
 "mid": { "midpoint": ["inL", "inR"] }
 ```
 
-Additions to Part 1: `datums` joins the Logic layer and the shared namespace; datum names
-lower to `ref` (rule 5); load rejects cycles in `datums` (step 3); checks read datums
-(step 5); a `block` may span between datums. Member kinds of a datum: expressions `at`, `by`;
-structural `plane`, `offset`, `midpoint`, `mirror`, `about`.
+Additions to Part 1: datum names join the shared namespace and lower to `ref` (rule 5); load
+rejects cycles in `datums` (step 3); checks read datums (step 5); a `block` may span between
+datums.
 
 ## Hosts and cutting
 
@@ -994,19 +1045,14 @@ Three stages, in this order, so no cycle arises:
 A cut host's `sourceHash` adds `base` (the `BodyBase` digest) and lists `cuts`, sorted by
 `child` then `void`: `{child, void, digest, transform}`. A plain (non-parametric) host's
 `sourceHash` is over `{"v": "ifcx-param-source/1", "base", "cuts"}`; its record has the
-plain-host members below.
-
-| Role | Required | Optional |
-|---|---|---|
-| Cut host | as an occurrence, plus `cuts`, `baseKnown` | as an occurrence |
-| Plain host | `sourceHash`, `outputDigest`, `cuts`, `baseKnown`, `evaluator` | none |
+plain-host members of the [role table](#ifcx-carrier).
 
 **Who writes.** A writer with write authority over the host's layer cuts and writes the
 host's `Body` and record in the same write as the opening change. A writer without that
 authority writes only the opening. The host is then *cut pending*: its composed opening
 children have a `Void`, digest or transform that its `cuts` stamp does not list, which any
-reader can check without evaluating. Readers keep showing the stored `Body` until the host's
-owner recuts.
+reader can check without evaluating. Readers keep showing the stored `Body` until the party that
+wrote the host recuts.
 
 **Uses.** `Body` is authoritative for display, clash and net quantities. `BodyBase` serves
 re-cutting, gross quantities and export; it and `Void` are invisible and not clash inputs.
@@ -1027,48 +1073,43 @@ Additions to Part 1: cutting is step 8 of [Evaluation](#evaluation-and-errors).
 The bake profile's `cutHeight` is measured from the occurrence's storey. A `viewCut`
 context's `height` is `cutHeight` minus the elevation of the occurrence origin above that
 storey, so it is a local plane in the object frame. Authored 2D ops (`line`, `arc`,
-`polyline`, `fill`, `textAnchor`) carry `class: cut | projection` and a `style` role
-([ADR 0016](adr/0016-2d-symbols-and-representations.md)).
+`polyline`) carry `class: cut | projection` and a `style` role
+([ADR 0016](adr/0016-2d-symbols-and-representations.md)); `fill` and `textAnchor` are named but
+pending ([Annex C](#annex-c-open-items)).
 
-Additions to Part 1: `ifclite::param::bakeProfile` becomes `{representations, cutHeight?}`, and the
-effective profile adds `cutHeight` when the definition declares a view cut. Authored 2D ops are
-v1.1; their `class`, `style` and `closed` members are structural, and the `at` of a 2D op, or of a
-group of them, has an `origin` of two lengths.
+Additions to Part 1: the effective profile adds `cutHeight` when the definition declares a view
+cut. The `at` of a 2D op, or of a group of them, has an `origin` of two lengths.
 
 ## Other additions to Part 1
 
 - [Derived values and checks](#derived-values-and-checks): a derived value and an interface
   output are each `{type, expr}`; interface outputs take the [value types](#values-types-and-units).
-  Member kinds of an interface output: expression `expr`, structural `type`.
 - [Representations](#representations): `interface.voids` is an id map; each value is one op or
-  a list, as the Op row, and a void holds one op or a list of ops.
-- [`repeat`](#repeat): keyed repeats may produce shared-use children
-  ([Generated identity](#generated-identity)).
+  a list of ops.
 
 # Part 3. v1.2 and v1.3 (design direction)
 
-These sections record direction only. A document that uses a v1.2 construct declares
-`ifcx-param/1.2`, and one that uses a v1.3 construct `ifcx-param/1.3`. Findings against their draft
-examples are open points in [examples/README.md](examples/README.md).
+These sections record direction only; the Release column of each Part 1 table gives the release of
+each construct they describe. Findings against their draft examples are open points in
+[examples/README.md](examples/README.md).
 
 v1.2 adds path inputs (a start point and line or arc segments, `pointAt`, `tangentAt`,
-`frameAt`, `offsetPath`), `layerSet` and `profileSet` values, `sweepLayers`, and join records
+`frameAt`, `offsetPath`), `layerSet` and `profileSet` inputs, `sweepLayers`, and join records
 `{end, plane: {point, normal}, mode: butt | miter}` applied as `clips` on solids
-([ADR 0015](adr/0015-materials-and-layer-sets.md)). v1.3 adds nested `repeat`
-over `element` and frame datums derived from expressions (a stair's pitch frame). Drafts: [wall.json](examples/wall.json),
-[railing.json](examples/railing.json), [stair.json](examples/stair.json).
+([ADR 0015](adr/0015-materials-and-layer-sets.md)). v1.3 adds `repeat` over `element`, nested or
+not, and frame datums derived from expressions (a stair's pitch frame). Drafts:
+[wall.json](examples/wall.json), [railing.json](examples/railing.json),
+[stair.json](examples/stair.json).
 
 Additions to Part 1 in v1.2: `get` reads a field of a value that is not a name, with args
 `[value, "<field>"]`; a field after any other expression, a parenthesised name included, is
-`get`. `lambda` is `[variable, body]`, written `=>` at precedence 1, right-associative
-(`x => y => x` is `x => (y => x)`), its left side one name. `range` and `map` (`map` takes a
-lambda) give a list, and count against the list length limit; `length`, `pointAt`,
-`tangentAt`, `frameAt` and `offsetPath` take a path ([ADR 0015](adr/0015-materials-and-layer-sets.md)). Sweeps are v1.2.
-v1.0 bakes no curves: `Axis` and the 3D curve ops are not in v1.0.
+`get`. `lambda` is `[variable, body]`, right-associative (`x => y => x` is `x => (y => x)`), its
+left side one name. `range` and `map` (`map` takes a lambda) give a list, and count against the
+list length limit; the path functions take a path
+([ADR 0015](adr/0015-materials-and-layer-sets.md)).
 
-Additions in v1.3: a frame may be `{origin, rotate: {axis, angle}}` (member kinds: expressions
-`axis`, `angle`); a datum may carry `frame` (expression) and `in` (structural);
-`repeat` may run over `element`.
+Additions in v1.3: a frame may be `{origin, rotate: {axis, angle}}`, and a datum may carry `frame`
+and `in`.
 
 # Annex A. Worked examples (informative)
 
@@ -1173,12 +1214,12 @@ basin has three flex cases. Width 500 mm and depth 400 mm expect `wasteY`
 Depth 300 mm with a 90 mm waste expects `wasteFits` to fail and no geometry. Depth 400 mm
 with `tapHoleOffset` 420 mm expects `tapHoleOnRim` to fail.
 
-**By hand, row `B600`.** The bowl is a 0.6 × 0.45 × 0.16 m block, y −0.45 to 0, z −0.16 to 0.
-The tail is a 32 mm cylinder at y −0.225 from z −0.16 down to −0.46. The waste port sits at
-(0, −0.225, −0.46) pointing down. Volume 0.0432 + 0.000241 = 0.043441 m³. `wasteFits`:
-0.032 ≤ 0.1125, pass. `tapHoleOnRim`: 0.09 < 0.45, pass. The baked mesh in [catalog-products.ifcx](examples/catalog-products.ifcx) has these extents
-and a volume of 0.043435 m³, since the tail is a 16-gon
-([examples/README.md](examples/README.md#what-was-run)).
+**By hand, row `B600`.** The bowl is a 0.6 × 0.45 × 0.16 m block, y −0.45 to 0, z −0.16 to 0. The
+tail is a 32 mm cylinder at y −0.225 from z −0.16 down to −0.46. The waste port sits at (0, −0.225,
+−0.46) pointing down. Volume 0.0432 + 0.000241 = 0.043441 m³. `wasteFits`: 0.032 ≤ 0.1125, pass.
+`tapHoleOnRim`: 0.09 < 0.45, pass. The baked mesh in
+[catalog-products.ifcx](examples/catalog-products.ifcx) has these extents and a volume of 0.043435
+m³, since the tail is a 16-gon ([examples/README.md](examples/README.md#what-was-run)).
 
 ## A canonical expression
 
@@ -1249,8 +1290,8 @@ are embedded, so the file evaluates offline. The bake profile there is `["Body"]
 ## Testing a step exactly
 
 To test a step exactly, compare integers: `mod(round(length / 1 mm), 200) == 0` holds at
-1400 mm, while `round(length / 200 mm) * 200 mm == length` does not (1.4 / 0.2 is
-6.999999999999999).
+1400 mm, while `round(length / 200 mm) * 200 mm == length` does not, since in binary64
+1.4 / 0.2 is 6.999999999999999.
 
 # Annex B. Observations about other implementations (informative)
 
@@ -1283,7 +1324,7 @@ Each item names the section it belongs to.
 8. Error codes (M0), for flex `error`, limits and the error model ([Flex cases](#flex-cases), [Resource limits](#resource-limits)).
 9. Catalog split limits are placeholders ([Tables and data packages](#tables-and-data-packages)).
 10. A validation contract for ports on objects read as baked only, an M1b item ([Ports](#ports)).
-11. Schema authority, version collisions and migration ownership of the key prefix ([IFCX carrier](#ifcx-carrier), [ADR 0001](adr/0001-ifcx-extension-namespace.md)).
+11. Schema authority, version collisions, and who controls the namespace and its migrations, for the key prefix ([IFCX carrier](#ifcx-carrier), [ADR 0001](adr/0001-ifcx-extension-namespace.md)).
 12. The carrier targets the IFCX alpha encoding and will be redone for the post-alpha encoding ([IFCX carrier](#ifcx-carrier)).
 13. The pinned reference math library for `sin`, `cos`, `tan` and `atan2`, chosen in M0 ([Error model](#error-model)).
 14. The segment-count rule ([Tessellation](#tessellation)).
@@ -1302,7 +1343,7 @@ Each item names the section it belongs to.
 27. `licence` and `outputGrant` values, defined only in [ADR 0018](adr/0018-licence-and-output-grant.md) ([Definition documents](#definition-documents)).
 28. The 2D carrier for several styled curves per child ([View cut and authored 2D](#view-cut-and-authored-2d)).
 29. Enumeration membership tables for `ifc` values per target schema ([Properties and IFC attributes](#properties-and-ifc-attributes)).
-30. The mesh rules are placeholders taken from the example tools: point rounding, point and triangle order per op, concatenation without union, the revolve direction and mirrored winding, pending M0 ([Meshes](#meshes)).
+30. The mesh rules are placeholders taken from the example tools: point rounding, point and triangle order per op, concatenation without union, the revolve direction and mirrored winding, pending M0. Cases the text does not cover: a circle in a plane that does not contain object +x (a tilted extrusion), the seam of a full-turn revolve, the order of arithmetic in the transform, and which two indices a mirrored triangle swaps ([Meshes](#meshes)).
 31. The join seam, the material partition of a layered body and branch-to-interior joins ([Part 3](#part-3-v12-and-v13-design-direction)).
 32. The rows marked draft in the [export mapping](export-ifc4.md), including GlobalIds for entities with no IFCX node and the model view a file with openings declares ([Generated identity](#generated-identity)).
 33. Where a shared `use` child, which has no type node, stores its definition's `ifc.type` ([Properties and IFC attributes](#properties-and-ifc-attributes)).
@@ -1310,3 +1351,5 @@ Each item names the section it belongs to.
 35. Whether frame normalisation and the orthogonality test are exact or within a tolerance ([Representations](#representations)).
 36. The core schema descriptor of `ifclite::param::stale`, and one published file holding every core
     descriptor ([IFCX carrier](#ifcx-carrier)).
+37. Named, not yet specified. These constructs of releases after 1.0 are named in this sketch or the ADRs but have no row, or a row whose members are only named, so no release allows them or fixes their meaning: `fill` and `textAnchor` and their members; an optional derived `section` and whether it is an op; what the members of `sweep`, `sweepLayers` and `polyline3` mean, and the members of path, layer set, profile set and join records; the member kind of a `use` op's `context`; the signatures of `range`, `map` and the path functions; field paths on names other than contexts (a `layerSet` input, a lambda variable, a list element, all read by the wall draft); `layerSet` and `profileSet` as types of derived values and columns; `point`, `vector`, `frame`, `list` and `record` as declared types; representation identifiers other than `Body` and `Clearance` (`FootPrint`, `Annotation`, `Axis`) and their releases; the release that lifts the upright-only hosted placement ([Hosts and cutting](#hosts-and-cutting)); and how the carrier's release rule applies to a plain host, which has no `language` ([Release](#definition-documents), [IFCX carrier](#ifcx-carrier)).
+38. Which integer k the step test takes when (v − base) / step lies exactly midway between two integers ([Evaluation and errors](#evaluation-and-errors), step 4).

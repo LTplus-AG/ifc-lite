@@ -10,12 +10,18 @@ const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach(
 const ast = (op, ...args) => ({ op, args });
 const litQuantity = (lit) => { const { value, dim } = quantity(lit); return ast('lit', value, dim); };
 const memberIds = (members) => members.map((m) => (typeof m === 'string' ? m : m.id));
-// AST ops of releases after v1.0: a load error in a document that declares ifcx-param/1.0.
-const LATER_OPS = new Set(['get', 'lambda', 'isBound', 'range', 'map', 'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
-// Every AST op name the sketch defines (operators, leaves, builtins); any other name is a load error.
-const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
-  'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
-  'approx', 'concat', 'format', 'len', 'at', 'sum', 'flatten', 'isSet', 'lookup', ...LATER_OPS]);
+// Name -> release for a list of names: one block of rows of a Release column.
+const rows = (release, names) => Object.fromEntries(names.map((n) => [n, release]));
+// Every AST op name the sketch defines (operators, leaves, builtins), with the release that first
+// allows it (the Builtins table); any other name is a load error.
+const BUILTIN_SINCE = {
+  ...rows('1.0', ['lit', 'ref', 'list', 'neg', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
+    'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
+    'approx', 'concat', 'format', 'len', 'at', 'sum', 'flatten', 'isSet', 'lookup']),
+  isBound: '1.1',
+  ...rows('1.2', ['get', 'lambda', 'range', 'map', 'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']),
+};
+const KNOWN_OPS = new Set(Object.keys(BUILTIN_SINCE));
 const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
 // Names callable in expression text: the builtins. Operators and the AST-only nodes are not.
 const BUILTINS = new Set([...KNOWN_OPS].filter((o) => /^[a-z]/i.test(o) && !['lit', 'ref', 'list', 'neg', 'get', 'lambda'].includes(o)));
@@ -147,8 +153,8 @@ class Parser {
 // is an expression (E), structural (S: kept as written; expression text or an AST node at any
 // depth is an error) or literal only (L: kept as written, an AST node is an error). In every
 // shape `label` and `description` are literal only and other unlisted members are expressions;
-// the sketch closes op member lists for v1.0, but this tool does not reject an unlisted op member,
-// since the later-release drafts use some. A plain object is accepted only where
+// the release check below closes the member lists of a document that declares a release. A plain
+// object is accepted only where
 // a shape says so: a frame, a mirror plane, an id map, or an op. Anywhere else in an expression
 // position it is an error. User-chosen ids (derived values, checks, datums, ports, switch cases,
 // `use` value bindings) are map keys, so they never decide how their value lowers: in an id map
@@ -240,8 +246,6 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA
 const HTTPS = /^https:\/\/[^\s/?#@]+([/?#][^\s]*)?$/;
 const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
 const INPUT_MEMBERS = [...INPUT_STRUCTURAL, ...INPUT_LITERAL, 'ui'];
-// Input types of later releases that the drafts use.
-const LATER_INPUT_TYPES = new Set(['path', 'layerSet', 'profileSet']);
 const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when'];
 const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];
 // IFC attributes a definition may set through `ifc.type`, `ifc.occurrence` and an element op's
@@ -271,66 +275,130 @@ function checkIfc(map, kind, cls, where) {
     if (allowed[k] !== 'text' && isLitOf(v, (x) => typeof x === 'string') && !ENUMERATION_NAME.test(v.args[0])) throw new Error(`${where}.${k} is not an enumeration value`);
   }
 }
-// Releases. A document declares the lowest release whose constructs it uses. This tool reads every
-// release up to v1.3, so any other language is a load error; the v1.0 rules below bind a document
-// that declares ifcx-param/1.0.
-export const V10 = 'ifcx-param/1.0';
-const V13 = 'ifcx-param/1.3';
-const LANGUAGES = [V10, 'ifcx-param/1.1', 'ifcx-param/1.2', V13];
-const V10_MEMBERS = {
-  definition: ['form', 'kind', 'id', 'version', 'language', 'class', 'manufacturer', 'uri', 'classification', 'frameConvention',
+// Releases. SINCE holds the Release columns of the sketch's tables: kind -> name -> the release that
+// first allows the construct. A construct with no row is in no release, so every member list is
+// closed in every release. A document that declares a release has every construct it uses checked
+// against it; a document with no `language` gets no release check.
+const RELEASES = ['1.0', '1.1', '1.2', '1.3'];
+const releaseIndex = (language) => (typeof language === 'string' && language.startsWith('ifcx-param/') ? RELEASES.indexOf(language.slice(11)) : -1);
+const COMMON = rows('1.0', ['id', 'op', 'when', 'emit', 'at', 'label', 'description']);
+const SOLID = { ...rows('1.0', ['material', 'part']), clips: '1.2' };
+const PLANAR = rows('1.1', ['class', 'style']);
+// An Ops row: the op's release and its members, the common ones included.
+const opRow = (release, members) => ({ release, members: { ...COMMON, ...members } });
+const OPS = {
+  rectangle: opRow('1.0', rows('1.0', ['x', 'y', 'origin'])), rectangleHollow: opRow('1.0', rows('1.0', ['x', 'y', 'wall', 'origin'])),
+  circle: opRow('1.0', rows('1.0', ['radius', 'origin'])), circleHollow: opRow('1.0', rows('1.0', ['radius', 'wall', 'origin'])),
+  polygon: opRow('1.0', rows('1.0', ['points'])), block: opRow('1.0', { ...rows('1.0', ['x', 'y', 'z']), ...SOLID }),
+  extrude: opRow('1.0', { ...rows('1.0', ['profile', 'depth']), ...SOLID }), revolve: opRow('1.0', { ...rows('1.0', ['profile', 'angle']), ...SOLID }),
+  difference: opRow('1.0', { of: '1.0', ...SOLID }), union: opRow('1.0', { of: '1.0', ...SOLID }),
+  group: opRow('1.0', rows('1.0', ['ops'])), place: opRow('1.0', rows('1.0', ['of'])), mirror: opRow('1.0', rows('1.0', ['of', 'plane'])),
+  switch: opRow('1.0', rows('1.0', ['on', 'cases'])), repeat: opRow('1.0', rows('1.0', ['count', 'max', 'index', 'key', 'keyKind', 'body'])),
+  use: opRow('1.0', { ...rows('1.0', ['ref', 'slot', 'values', 'shared']), context: '1.1' }),
+  element: opRow('1.0', rows('1.0', ['class', 'material', 'ifc', 'representations', 'properties'])),
+  line: opRow('1.1', { ...PLANAR, ...rows('1.1', ['from', 'to']) }), arc: opRow('1.1', { ...PLANAR, ...rows('1.1', ['center', 'radius', 'start', 'end']) }),
+  polyline: opRow('1.1', { ...PLANAR, ...rows('1.1', ['points', 'closed']) }),
+  sweep: opRow('1.2', { ...rows('1.2', ['profile', 'path']), ...SOLID }),
+  sweepLayers: opRow('1.2', { ...rows('1.2', ['layers', 'path', 'height', 'offset']), ...SOLID }),
+  polyline3: opRow('1.2', rows('1.2', ['path', 'style'])),
+};
+const SINCE = {
+  member: { ...rows('1.0', ['form', 'kind', 'id', 'version', 'language', 'class', 'manufacturer', 'uri', 'classification', 'frameConvention',
     'licence', 'outputGrant', 'disclaimer', 'enums', 'inputs', 'tables', 'derived', 'checks', 'representations', 'interface',
-    'properties', 'ifc', 'migrations', 'flex', 'label', 'description'],
-  package: ['form', 'kind', 'id', 'version', 'for', 'language', 'licence', 'outputGrant', 'columns', 'rows', 'keys', 'migrations',
-    'label', 'description'],
-  interface: ['anchors', 'ports', 'envelopes', 'label', 'description'],
-  representation: ['identifier', 'targetView', 'when', 'ops', 'label', 'description'],
+    'properties', 'ifc', 'migrations', 'flex', 'label', 'description']), context: '1.1', datums: '1.1' },
+  package: rows('1.0', ['form', 'kind', 'id', 'version', 'for', 'language', 'licence', 'outputGrant', 'columns', 'rows', 'keys', 'migrations',
+    'label', 'description']),
+  interface: { ...rows('1.0', ['anchors', 'ports', 'envelopes', 'label', 'description']), ...rows('1.1', ['outputs', 'voids']) },
+  representation: rows('1.0', ['identifier', 'targetView', 'when', 'ops', 'label', 'description']),
+  // Input types by name; `{enum}` and `{slot}` stand for the object forms.
+  inputType: { ...rows('1.0', [...Object.keys(VALUE_TYPES), 'material', '{enum}', '{slot}']), ...rows('1.2', ['path', 'layerSet', 'profileSet']) },
+  op: Object.fromEntries(Object.entries(OPS).map(([name, row]) => [name, row.release])),
+  builtin: BUILTIN_SINCE,
+  form: { fieldPath: '1.1', sharedUseInRepeat: '1.1', elementInRepeat: '1.3' },
+  frame: { ...rows('1.0', ['origin', 'axis', 'refDirection']), rotate: '1.3' },
+  datum: { ...rows('1.1', ['plane', 'at', 'offset', 'by', 'midpoint', 'mirror', 'about']), ...rows('1.3', ['frame', 'in']) },
+  context: { ...rows('1.1', ['from', 'kind', 'class', 'required', 'provides']), max: '1.2' },
+  contextSource: { ...rows('1.1', ['parent', 'viewCut']), ...rows('1.2', ['level', 'joins']) },
+  // A flex case's context binds `handedness` or a declared context.
+  flexContext: { handedness: '1.0', 'a declared context': '1.1' },
+  // Derived record members (the role table of the sketch's IFCX carrier).
+  record: { ...rows('1.0', ['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance', 'ports', 'context']),
+    ...rows('1.1', ['outputs', 'cuts', 'baseKnown']) },
 };
-// The v1.0 ops and their members beyond the common ones (the Ops table of the sketch).
-const V10_COMMON = ['id', 'op', 'when', 'emit', 'at', 'label', 'description'];
-const SOLID = ['material', 'part'];
-const V10_OPS = {
-  rectangle: ['x', 'y', 'origin'], rectangleHollow: ['x', 'y', 'wall', 'origin'], circle: ['radius', 'origin'],
-  circleHollow: ['radius', 'wall', 'origin'], polygon: ['points'], block: ['x', 'y', 'z', ...SOLID],
-  extrude: ['profile', 'depth', ...SOLID], revolve: ['profile', 'angle', ...SOLID], difference: ['of', ...SOLID], union: ['of', ...SOLID],
-  group: ['ops'], place: ['of'], mirror: ['of', 'plane'], switch: ['on', 'cases'],
-  repeat: ['count', 'max', 'index', 'key', 'keyKind', 'body'], use: ['ref', 'slot', 'values', 'shared'],
-  element: ['class', 'material', 'ifc', 'representations', 'properties'],
-};
-// The v1.0 rules: closed member lists, no context but the reserved handedness (so no `context`
-// member and no field path), no later builtin or input type, and no shared `use` or `element` in a
-// repeat body.
-function v10Checks(d) {
-  closed(d, V10_MEMBERS[d.kind === 'package' ? 'package' : 'definition'], 'a v1.0 document');
-  if (d.interface) closed(d.interface, V10_MEMBERS.interface, 'interface in v1.0');
-  for (const [id, inp] of Object.entries(d.inputs || {})) if (LATER_INPUT_TYPES.has(inp.type)) throw new Error(`inputs.${id}: ${inp.type} is not a v1.0 input type`);
+const inputTypeName = (t) => (typeof t === 'string' ? t : isPlainObject(t) && ['enum', 'slot'].includes(Object.keys(t).join()) ? `{${Object.keys(t).join()}}` : JSON.stringify(t));
+// Every construct a lowered document uses, as [its release, or undefined when no table lists it, where].
+function uses(d) {
+  const out = [];
+  const use = (kind, name, where) => out.push([own(SINCE[kind], name), `${where}: ${kind} ${name}`]);
+  for (const k of Object.keys(d)) use(d.kind === 'package' ? 'package' : 'member', k, 'document');
+  if (isPlainObject(d.interface)) for (const k of Object.keys(d.interface)) use('interface', k, 'interface');
+  for (const [id, inp] of Object.entries(d.inputs || {})) use('inputType', inputTypeName(inp?.type), `inputs.${id}`);
+  for (const [n, c] of Object.entries(d.context || {})) {
+    if (!isPlainObject(c)) { use('context', JSON.stringify(c), `context.${n}`); continue; }
+    for (const k of Object.keys(c)) use('context', k, `context.${n}`);
+    use('contextSource', c.from ?? c.kind, `context.${n}`);
+  }
+  const frame = (f, where) => { if (isMap(f)) for (const k of Object.keys(f)) use('frame', k, where); };
+  for (const [n, x] of Object.entries(d.datums || {})) { for (const k of Object.keys(x)) use('datum', k, `datums.${n}`); frame(x.frame, `datums.${n}.frame`); }
+  for (const [n, p] of Object.entries(d.interface?.ports || {})) frame(p.frame, `interface.ports.${n}.frame`);
+  for (const [n, e] of Object.entries(d.interface?.envelopes || {})) frame(e.at, `interface.envelopes.${n}.at`);
+  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) for (const n of Object.keys(c?.context || {})) {
+    use('flexContext', n !== 'handedness' && Object.hasOwn(d.context || {}, n) ? 'a declared context' : n, `flex[${i}].context`);
+  }
   const ops = (x, inRepeat, where) => {
     if (Array.isArray(x)) return x.forEach((o, i) => ops(o, inRepeat, `${where}[${i}]`));
     if (!isPlainObject(x)) return;
-    if (!Object.hasOwn(V10_OPS, x.op)) throw new Error(`${where}: ${x.op} is not a v1.0 op`);
-    closed(x, [...V10_COMMON, ...V10_OPS[x.op]], `${where} (${x.op} in v1.0)`);
-    if (inRepeat && ((x.op === 'use' && x.shared) || x.op === 'element')) throw new Error(`${where}: a v1.0 repeat body holds no shared use or element`);
+    use('op', x.op, where);
+    for (const k of Object.keys(x)) out.push([own(own(OPS, x.op)?.members, k), `${where}: ${x.op} member ${k}`]);
+    frame(x.at, `${where}.at`);
+    if (inRepeat && x.op === 'use' && x.shared) use('form', 'sharedUseInRepeat', where);
+    if (inRepeat && x.op === 'element') use('form', 'elementInRepeat', where);
     const inner = inRepeat || x.op === 'repeat';
     for (const k of ['profile', 'body', 'ops']) if (x[k] !== undefined) ops(x[k], inner, `${where}.${k}`);
     for (const [c, v] of Object.entries(x.cases || {})) ops(v, inner, `${where}.cases.${c}`);
     if (x.op === 'element') reps(x.representations || [], inner, `${where}.representations`);
   };
   const reps = (list, inRepeat, where) => list.forEach((r, i) => {
-    closed(r, V10_MEMBERS.representation, `${where}[${i}]`); ops(r.ops || [], inRepeat, `${where}[${i}].ops`);
+    for (const k of Object.keys(r)) use('representation', k, `${where}[${i}]`);
+    ops(r.ops || [], inRepeat, `${where}[${i}].ops`);
   });
   reps(d.representations || [], false, 'representations');
-  const visit = (n) => {
-    if (LATER_OPS.has(n.op)) throw new Error(`${n.op} is not a v1.0 builtin`);
-    if (n.op === 'ref' && n.args.length > 1) throw new Error(`${n.args.join('.')}: no v1.0 name has fields`);
-    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visit(a);
+  for (const [n, v] of Object.entries(d.interface?.voids || {})) ops(v, false, `interface.voids.${n}`);
+  const visit = (n, where) => {
+    use('builtin', n.op, where);
+    if (n.op === 'ref' && n.args.length > 1) use('form', 'fieldPath', where);
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visit(a, where);
   };
-  const walk = (x) => { if (isAstNode(x)) return visit(x); if (x && typeof x === 'object') Object.values(x).forEach(walk); };
-  walk(d);
+  const walk = (x, where) => {
+    if (isAstNode(x)) return visit(x, where);
+    if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, `${where}.${k}`);
+  };
+  walk(d, 'document');
+  return out;
+}
+// The release check: a construct no table lists, or one of a later release than the document
+// declares, is a load error. Returns the lint warning for a document that declares a later release
+// than its constructs need.
+function releaseCheck(d) {
+  if (!Object.hasOwn(d, 'language')) return [];
+  const declared = releaseIndex(d.language);
+  if (declared < 0) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
+  let needed = 0;
+  for (const [since, what] of uses(d)) {
+    if (since === undefined) throw new Error(`${what} is in no release`);
+    if (RELEASES.indexOf(since) > declared) throw new Error(`${what} needs ifcx-param/${since}`);
+    needed = Math.max(needed, RELEASES.indexOf(since));
+  }
+  return needed < declared ? [`declares ${d.language}; its constructs need only ifcx-param/${RELEASES[needed]}`] : [];
+}
+// Whether a document that declares this language may use the construct. A language this loader
+// does not implement allows everything: that error belongs to the document's own load.
+export function releaseAllows(language, kind, name) {
+  const declared = releaseIndex(language); const since = own(SINCE[kind], name);
+  return declared < 0 || (since !== undefined && RELEASES.indexOf(since) <= declared);
 }
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
-  if (Object.hasOwn(d, 'language') && !LANGUAGES.includes(d.language)) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
-  if (d.language === V10) v10Checks(d);
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
@@ -352,7 +420,7 @@ function loadChecks(d) {
   for (const [id, inp] of Object.entries(d.inputs || {})) {
     closed(inp, INPUT_MEMBERS, `inputs.${id}`);
     const t = inp.type;
-    const known = typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) || t === 'material' || LATER_INPUT_TYPES.has(t)
+    const known = typeof t === 'string' ? !t.startsWith('{') && Object.hasOwn(SINCE.inputType, t)
       : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
     if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
     // Default, range and step literals have the input's type. Only quantity and integer inputs
@@ -435,6 +503,7 @@ function loadChecks(d) {
     Object.values(x).forEach(walk);
   };
   for (const [k, v] of Object.entries(d)) if (!['flex', 'migrations', 'rows', 'tables', 'columns'].includes(k)) walk(v);
+  return releaseCheck(d);
 }
 export function lower(doc) {
   if (jsonDepth(doc) > DOCUMENT_DEPTH) throw new Error(`document nesting deeper than ${DOCUMENT_DEPTH}`);
@@ -476,9 +545,8 @@ export function lower(doc) {
     if (kind.object) {
       if (!isMap(x)) return expr(x, where);
       // A frame, its `rotate` or a mirror plane written as an object, in every release: its listed
-      // members only, `rotate` from v1.3 (an unknown or missing language is left to loadChecks), a plane
-      // exactly one of x, y, z.
-      if (kind === FRAME && Object.hasOwn(x, 'rotate') && LANGUAGES.includes(doc.language) && LANGUAGES.indexOf(doc.language) < LANGUAGES.indexOf(V13)) throw new Error(`${where}.rotate needs ${V13}`);
+      // members only (the release of `rotate` is left to the release check), a plane exactly one of
+      // x, y, z.
       closed(x, Object.keys(kind.object), where);
       if (kind === MIRROR_PLANE && Object.keys(x).length !== 1) throw new Error(`${where}: a mirror plane has one of x, y, z`);
       return shaped(x, kind.object, where);
@@ -522,7 +590,7 @@ export function lower(doc) {
     else out[k] = nfcDeep(v);
   }
   for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);
-  loadChecks(out);
+  const warnings = loadChecks(out);
   out.form = 'canonical';
-  return { doc: out, count };
+  return { doc: out, count, warnings };
 }

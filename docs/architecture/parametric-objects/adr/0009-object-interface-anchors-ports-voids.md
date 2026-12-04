@@ -47,7 +47,7 @@ baked-only instance against its definition is an M1b specification item.
 
 `representations` is a list of `{identifier, targetView?, when?, ops}`; entries with the
 same identifier and view merge. Identifiers follow IFC: `Body`, `FootPrint`, `Annotation`,
-`Clearance`, with `Axis` reserved and not baked in v1.0. Child names are
+`Clearance`. `Axis` is not in v1.0, and its release is pending. Child names are
 `<identifier>[@<targetView>][.<part>]`, for example `Body.frameMaterial`. The derived record
 and baked children sit on each occurrence, never on the type node; equal bakes share a node
 by content path ([0006](0006-always-baked-geometry.md)).

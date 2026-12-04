@@ -6,7 +6,7 @@ decision-makers: Louis Trümpler
 
 # Authored 2D symbols per view, `section` optional
 
-**Release:** v1.1.
+**Release:** v1.1. `section`, `fill` and `textAnchor` members are pending.
 
 ## Context and Problem Statement
 
@@ -25,20 +25,23 @@ TypeScript and GPU code and emits no procedural records.
 
 Chosen option: "authored 2D with a lint".
 
-* 2D ops are `line`, `arc`, `polyline`, `fill` and `textAnchor`. Each has
-  `class: cut` or `class: projection` and a `style` role (`frame`, `glazing`,
-  `door-swing`, `hidden`, ...) that the host maps to its own line styles.
+* 2D ops are `line`, `arc`, `polyline`, `fill` and `textAnchor`; the members of `fill` and
+  `textAnchor` are pending (named, not yet specified). Each has `class: cut` or
+  `class: projection` and a `style` role (`frame`, `glazing`, `door-swing`, `hidden`, ...) that
+  the host maps to its own line styles.
 * `representations` entries are `{identifier, targetView?, when?, ops}`
   ([0009](0009-object-interface-anchors-ports-voids.md)). 2D uses `FootPrint` and
   `Annotation` with an IFC `targetView` (`PLAN_VIEW`, `ELEVATION_VIEW`, `SECTION_VIEW`).
   The baked child is named `FootPrint@PLAN_VIEW`. Window and door swings go in
-  `FootPrint`. `Body` and `Clearance` stay 3D. `Axis` and 3D curve ops are not in the
-  v1.0 bake profile.
+  `FootPrint`. `Body` and `Clearance` stay 3D. The v1.0 bake profile holds only `Body` and
+  `Clearance`; the release of `Axis` is pending.
 * `targetView` maps to the IFC geometric representation subcontext; schema-specific
   export rules are in [0012](0012-ifc4-export.md).
 * The cut height is a context of kind `viewCut`, fed by the bake profile and expressed in the
   object frame. 2D ops use `when` against it, for example to draw a high window dashed.
-* `section` is optional and derived from `Body`. Authors use it where a cut is enough.
+* `section` would be optional and derived from `Body`, for authors who need only a cut. It is
+  pending: named, not yet specified, and not yet in any release
+  ([spec sketch Annex C](../spec-sketch.md#annex-c-open-items)).
 * A lint compares authored 2D extents with the `Body` footprint and warns past tolerance.
 * Baked 2D will use `usd::usdgeom::basiscurves` for lines and meshes for fills. How one
   child carries several styled curve sets is open until v1.1. The v1.1 preview includes 3D

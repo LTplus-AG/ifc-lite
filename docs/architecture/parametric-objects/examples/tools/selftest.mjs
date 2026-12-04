@@ -590,12 +590,53 @@ const direct = [
     const field = { derived: { t: { type: 'length', expr: '= host.thickness' } } };
     return [ctx, use, field].every((d) => throws(() => lowered({ ...v10, ...d })) && !throws(() => lowered({ ...v11, ...d })))
       && lowered({ ...v10, derived: { m: { type: 'boolean', expr: '= handedness == "mirrored"' } } }).derived.m.expr.op === '=='; }],
-  ['in a v1.0 document a repeat body holding a shared use or an element, at any depth, is a load error; in v1.1 it loads', () => {
+  ['a shared use in a repeat body, at any depth, needs v1.1; an element there, nested or not, needs v1.3', () => {
     const rep = (body) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: 2, index: 'i', key: '= "k"', body }] }] });
-    const bodies = [{ op: 'use', id: 'u', slot: 's', shared: true }, { op: 'element', id: 'e', class: 'IfcMember' },
-      { op: 'group', id: 'g', ops: [{ op: 'element', id: 'e', class: 'IfcMember' }] }];
-    return bodies.every((b) => throws(() => lowered({ language: 'ifcx-param/1.0', ...rep(b) })) && !throws(() => lowered({ language: 'ifcx-param/1.1', ...rep(b) })))
-      && !throws(() => lowered({ language: 'ifcx-param/1.0', ...rep({ op: 'use', id: 'u', slot: 's' }) })); }],
+    const shared = [{ op: 'use', id: 'u', slot: 's', shared: true }, { op: 'group', id: 'g', ops: [{ op: 'use', id: 'u', slot: 's', shared: true }] }];
+    const element = [{ op: 'element', id: 'e', class: 'IfcMember' }, { op: 'group', id: 'g', ops: [{ op: 'element', id: 'e', class: 'IfcMember' }] },
+      { op: 'repeat', id: 'q', count: 2, max: 2, index: 'j', key: '= "k"', body: { op: 'element', id: 'e', class: 'IfcMember' } }];
+    const loads = (r, d) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d }));
+    return shared.every((b) => !loads('1.0', rep(b)) && loads('1.1', rep(b)))
+      && element.every((b) => !loads('1.0', rep(b)) && !loads('1.1', rep(b)) && !loads('1.2', rep(b)) && loads('1.3', rep(b)))
+      && loads('1.0', rep({ op: 'use', id: 'u', slot: 's' })); }],
+  ['each construct loads from its release and is a load error one release earlier', () => {
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    const b = { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' };
+    const o = '= [0 m, 0 m, 0 m]';
+    const cases = [
+      ['1.1', { context: { cut: { kind: 'viewCut', provides: { height: { type: 'length' } } } } }],
+      ['1.1', { datums: { a: { plane: 'x', at: '= 0 m' } } }],
+      ['1.1', { interface: { outputs: { t: { type: 'length', expr: '= 1 m' } } } }],
+      ['1.1', { interface: { voids: { v: b } } }],
+      ['1.1', body({ op: 'line', id: 'l', from: '= [0 m, 0 m]', to: '= [1 m, 0 m]', class: 'cut' })],
+      ['1.1', body({ op: 'use', id: 'u', slot: 's', context: '= [1]' })],
+      ['1.1', { derived: { n: { type: 'boolean', expr: { op: 'isBound', args: [ref('cut')] } } } }],
+      ['1.2', { inputs: { p: { type: 'path', optional: true } } }],
+      ['1.2', { derived: { n: { type: 'length', expr: '= length(1)' } } }],
+      ['1.2', body({ ...b, clips: '= []' })],
+      ['1.2', body({ op: 'polyline3', id: 'a', path: '= 1' })],
+      ['1.2', { context: { base: { kind: 'level', provides: { elevation: { type: 'length' } } } } }],
+      ['1.2', { context: { cut: { kind: 'viewCut', max: 8 } } }],
+      ['1.3', body({ ...b, at: { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } } })],
+      ['1.3', { datums: { f: { frame: { origin: o, axis: '= [0, 0, 1]', refDirection: '= [1, 0, 0]' } }, a: { plane: 'x', at: '= 0 m', in: 'f' } } }],
+    ];
+    const before = { '1.1': '1.0', '1.2': '1.1', '1.3': '1.2' };
+    return cases.every(([r, d]) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d })) && throws(() => lowered({ language: `ifcx-param/${before[r]}`, ...d })));
+  }],
+  ['member lists are closed in every release; a document with no language gets no release check', () => {
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    const docs = [{ bogus: 1 }, body({ op: 'block', id: 'b', bogus: '= 1' }), body({ op: 'fill', id: 'f' }), { interface: { bogus: {} } },
+      { datums: { a: { plane: 'x', at: '= 0 m', bogus: 'x' } } }, { context: { c: { kind: 'viewCut', bogus: true } } },
+      { context: { c: { kind: 'storey' } } }, { flex: [{ values: {}, context: { host: {} }, expect: {} }] }];
+    return docs.every((d) => ['1.0', '1.1', '1.2', '1.3'].every((r) => throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))))
+      && docs.slice(1, 3).every((d) => !throws(() => lowered(d)))
+      && !throws(() => lowered({ language: 'ifcx-param/1.0', flex: [{ values: {}, context: { handedness: 'mirrored' }, expect: {} }] })); }],
+  ['a document that declares a later release than its constructs need gets a lint warning and loads', () => {
+    const w = (d) => lower({ inputs: {}, ...d }).warnings;
+    return w({ language: 'ifcx-param/1.2', datums: { a: { plane: 'x', at: '= 0 m' } } }).length === 1
+      && w({ language: 'ifcx-param/1.1', datums: { a: { plane: 'x', at: '= 0 m' } } }).length === 0 && w({}).length === 0
+      && ['wall-basin.json', 'pipe-elbow.json', 'casement-window.json', 'interior-door.json', 'wall.json', 'railing.json', 'stair.json']
+        .every((f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).warnings.length === 0); }],
   ['a frame or mirror plane of the wrong shape is a load error in every release, `rotate` before v1.3, and an enum member needs an id', () => {
     const b = { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' };
     const o = '= [0 m, 0 m, 0 m]'; const rot = { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } };

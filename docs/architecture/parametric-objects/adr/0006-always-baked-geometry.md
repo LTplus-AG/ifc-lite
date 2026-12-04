@@ -41,13 +41,12 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   canonical node payloads, including inheritance references, share one path. Distinct projections
   get distinct paths only as far as SHA-256 and UUIDv5 resist collisions; a reader compares the full
   digest, never the path alone.
-* **What is baked.** A v1.0 bake profile may list `Body` and `Clearance`. `Body` is required
+* **What is baked.** The v1.0 bake profile holds `Body` and `Clearance` only. `Body` is required
   only when the definition's Body representation yields geometry; output made only of
   child elements is allowed. When the effective profile includes `Clearance`, each declared
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
   `maintenance` or `functional` (to be aligned with the ISO 16757 space types in M0);
-  otherwise no envelope is baked. `Axis` is not in the
-  v1.0 profile. A failed first evaluation stores no body and a diagnostic.
+  otherwise no envelope is baked. A failed first evaluation stores no body and a diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
   package it read and of each nested definition by use-site address. A reader without an
   evaluator can check that the raw inputs match and that each listed document's bytes match
@@ -66,11 +65,11 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   node; removal is a compaction over the composed stack.
 * **Federation and merge.** A party writes derived records and baked nodes only in its own
   layers. A merge that changes a node's inputs keeps its record and marks it stale.
-  Evaluating readers re-evaluate stale instances in memory under budget; the owner rebakes
-  at its next save. Detecting stale and cut pending instances is the extension reader's job:
-  it compares composed inputs, voids, placements and stamps, and keeps the old host body
-  until the host owner recuts. Layer order is explicit, and a removed node's children are
-  not shown ([federation](../spec-sketch.md#federation-and-merge)).
+  Evaluating readers re-evaluate stale instances in memory under budget; the party that wrote
+  the record rebakes at its next save. Detecting stale and cut pending instances is the
+  extension reader's job: it compares composed inputs, voids, placements and stamps, and keeps
+  the old host body until the party that wrote the host recuts. Layer order is explicit, and a
+  removed node's children are not shown ([federation](../spec-sketch.md#federation-and-merge)).
 * **Layer hashing.** Records, markers and meshes are ordinary layer data, so a layer id
   covers geometry. Canonical layer hashing is unchanged.
 

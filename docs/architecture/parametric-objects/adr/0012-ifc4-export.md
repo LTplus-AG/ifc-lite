@@ -63,7 +63,8 @@ per host ([spec sketch](../spec-sketch.md#hosts-and-cutting)).
 An exporter conforms when its IFC4 and IFC4.3 exports of every suite case, with an evaluator
 and from baked data alone, pass the buildingSMART validation service with no errors, an IDS
 published with the suite, and the scripted checks below. Opening in named authoring tools is a
-demo in the [evidence gate](../proposal.md#evidence-gate), not a conformance criterion.
+demo [before a formal submission](../proposal.md#before-a-formal-submission), not a conformance
+criterion.
 
 Not evaluable today: there is no suite, no IDS, no pinned version of the validation rules (an
 `ifc-gherkin-rules` commit, with a statement of whether warnings count) and no written

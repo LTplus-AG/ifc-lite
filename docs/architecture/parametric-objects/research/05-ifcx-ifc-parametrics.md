@@ -207,7 +207,7 @@ My own list of the IFCX use cases a parametric standard touches:
 Public:
 
 - **IFC5-development PR #130** "Minimal Tier-M geometry: a JSON triangle mesh + tier-selective
-  loading" (open and unmerged, opened 2026-07-02; the owner's own proposal). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
+  loading" (open and unmerged, opened 2026-07-02; the author's own proposal). `DisplayMesh` = `points` + `faceVertexIndices` (triangles only),
   optional `normals`/`uvs`, plus provenance `derivedFrom`, `sourceHash`, `faceGroups`. A
   `TierResolver` that "by construction a resolver asked only for Tier M never reads another
   tier's table". Explicitly maps to both USD and glTF to avoid "a normative dependency on

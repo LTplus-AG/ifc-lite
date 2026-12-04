@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
   globalId, effectiveProfile, evaluator, checkValues, runFlex, evalPorts, evalIfc, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
-  lower, propExpr, V10, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
+  lower, propExpr, releaseAllows, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
 } from './lib.mjs';
 
 // Duplicate member names in a JSON text: the first duplicate's member name, or null. Different
@@ -220,9 +220,9 @@ export function verify(file) {
     const A = composed(n);
     const role = ROLES[!A['ifclite::param::ref'] ? 'plainHost'
       : Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown') ? 'parametricHost' : 'instance'];
-    // `outputs` (a host's interface outputs) is a v1.1 member: a record of a v1.0 definition has none.
+    // An optional member of a later release than the pinned definition's (`outputs` is v1.1) is absent.
     const required = role.members[0];
-    const optional = role.members[1].filter((k) => k !== 'outputs' || pinned(A)?.language !== V10);
+    const optional = role.members[1].filter((k) => releaseAllows(pinned(A)?.language, 'record', k));
     ok(required.every((k) => Object.hasOwn(rec, k)) && Object.keys(rec).every((k) => required.includes(k) || optional.includes(k)), `${role.label} record members ${n.path}`);
     // Every baked child edge has an outputDigest entry and every entry names a baked child edge.
     const bakedEdges = Object.entries(n.children || {}).filter(([, p]) => baked.has(p)).map(([k]) => k).sort();

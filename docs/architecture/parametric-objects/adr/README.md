@@ -13,12 +13,14 @@ other implementation.
 Numbering is frozen from first publication. After that a decision is never renumbered: a
 replaced ADR keeps its file and gets `status: superseded by NNNN`.
 
-Status values: `draft` means the author proposes it and it awaits the author's review;
-`accepted` would mean the author approved it after that review. Neither means any standards
+Status values: `draft` means the record is the author's current position and open to comment;
+`accepted` would mean the author has settled it after comment. Neither means any standards
 group has agreed to it. Every ADR is currently a draft; the last column says what changed
 from the author's first design.
 
-Each ADR has a `**Release:**` line naming the first [release](../README.md#releases) it applies to.
+Each ADR has a `**Release:**` line that summarises the [releases](../README.md#releases) it
+covers. The release of each construct is in the Release columns of the
+[spec sketch](../spec-sketch.md)'s tables, which govern where a summary differs.
 
 | ADR | Title | Release | Status | Changed from the first design |
 |---|---|---|---|---|
@@ -37,7 +39,7 @@ Each ADR has a `**Release:**` line naming the first [release](../README.md#relea
 | [0013](0013-conformance-and-second-implementation.md) | Conformance suite; Rust reference plus a second TypeScript evaluator | v1.0 | draft | per-role pass criteria; `param-ts` parity at M4; shared math library |
 | [0014](0014-importers.md) | Host exchange contract and ETIM MC reference definitions | v1.0; final contract M5 | draft | ETIM MC importer in M1b; bounded formula parsing; CLI plans moved to the implementation plan |
 | [0015](0015-materials-and-layer-sets.md) | Materials, layer sets and profile sets | v1.0; layer and profile sets v1.2 | draft | new in this draft |
-| [0016](0016-2d-symbols-and-representations.md) | Authored 2D symbols per view, `section` optional | v1.1 | draft | new in this draft |
+| [0016](0016-2d-symbols-and-representations.md) | Authored 2D symbols per view, `section` optional | v1.1; `section` pending | draft | new in this draft |
 | [0017](0017-resource-limits.md) | Resource profile | v1.0 | draft | new in this draft |
 | [0018](0018-licence-and-output-grant.md) | Licences, output grant and disclaimer | v1.0 | draft | new in this draft |
 

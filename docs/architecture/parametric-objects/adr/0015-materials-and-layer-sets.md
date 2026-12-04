@@ -18,7 +18,7 @@ slicers can refuse layers with offsets or taper
 
 ## Considered Options
 
-* Material inputs, `material` on ops, `layerSet` and `profileSet` value types
+* Material inputs, `material` on ops, `layerSet` and `profileSet` input types
 * Materials as plain string properties
 * Materials left to the host tool
 
@@ -37,15 +37,15 @@ Chosen option: "material inputs and set types".
   after that input (`Body.frameMaterial`); any other expression needs an explicit `part`.
   A representation that resolves to one part is stored unsplit under its own identifier.
   Each part inherits its material node.
-* (v1.2) `layerSet` is a value type: layers listed exterior first, each with name, material,
-  thickness and function (`core`, `finish`, `insulation`, `membrane`). `sweepLayers`
-  sweeps one rectangle per layer along a path from a reference offset. The STEP layer
-  slicer is not used.
+* (v1.2) `layerSet` is an input type, not a value type for derived values or table columns:
+  layers listed exterior first, each with name, material, thickness and function (`core`,
+  `finish`, `insulation`, `membrane`). `sweepLayers` sweeps one rectangle per layer along a
+  path from a reference offset. The STEP layer slicer is not used.
 * (v1.2) Joins arrive as context records `{end, plane: {point, normal}, mode: butt | miter}`.
   Solid ops take `clips: list<plane>`. Layer-priority cleanup (core joins core, finishes
   wrap) is not part of any v1.x release.
-* (v1.2) `profileSet` is a value type: named profiles with materials, swept along a path, for
-  mullions and members. Its encoding is an M3 deliverable.
+* (v1.2) `profileSet` is an input type, like `layerSet`: named profiles with materials, swept
+  along a path, for mullions and members. Its encoding is an M3 deliverable.
 * IFC4 export uses `IfcRelAssociatesMaterial`. A body with one material gives `IfcMaterial`,
   one with several an `IfcMaterialConstituentSet`, whatever the class
   ([export mapping](../export-ifc4.md#materials-classification-library-reference)). (v1.2)

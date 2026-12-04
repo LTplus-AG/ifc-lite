@@ -304,8 +304,8 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
    bindings; stable error codes and field paths; no partial writes.
 8. **Op catalogue.** Every v1.0 op with fields, defaults, id rules, `when`, `switch`, the
    success and failure variants of each geometry call, and revolve orientation. It fixes the
-   [segment-count rule](spec-sketch.md#tessellation) and the [mesh rules](spec-sketch.md#meshes) Part 1 of the sketch
-   marks as a placeholder.
+   [segment-count rule](spec-sketch.md#tessellation) and the [mesh rules](spec-sketch.md#meshes)
+   Part 1 of the sketch marks as a placeholder.
 9. **Transform equations, identity fixtures and use-site addresses.** Matrix convention,
    reflection and winding per record kind; canonical name bytes for child paths and
    GlobalIds, repeat keys included.
@@ -333,7 +333,7 @@ generative identity.
 
 ## Milestones
 
-Sizes S, M, L, XL. Calendar and staffing are [owner question 6](README.md#questions-for-the-owner).
+Sizes S, M, L, XL. No calendar is set.
 Every milestone ends with conformance cases, an example file and an ifc-lite demo.
 
 ### Export acceptance bar
@@ -343,17 +343,17 @@ criterion plus one ifc-lite check: two exports of the same model give identical 
 
 | M | Release | Scope | Exit criteria | Size | Main cost |
 |---|---|---|---|---|---|
-| M0 | v1.0 | The [M0 deliverables](#m0-specification-deliverables), starting with the ISO 16757 comparison; PRs m0a to m0e creating `rust/param` for expressions, units and errors with the reference math library; conformance runner. Risk reducers: commit cost through `addIfcxOverlays` on an existing IFCX stack; a wasm32 check of `extrude_profile`, `subtract_operand`, `clip_mesh`, `union` and a prototype revolve against native; a TS test that two payloads at one body key get different baked paths. An IfcOpenShell reviewer invited after owner clearance. | ISO 16757 comparison reported. Math library chosen and recorded, licence checked. Crate on crates.io with an API snapshot. Rust passes the expression, unit, error and expression-limit suite. Grammar round-trips every v1.0 example. The wasm32 report says which ops the API serves; uncovered ops move to the release that needs them. Degraded-boolean policy decided. Commit cost recorded. | L | Language breadth; math library |
+| M0 | v1.0 | The [M0 deliverables](#m0-specification-deliverables), starting with the ISO 16757 comparison; PRs m0a to m0e creating `rust/param` for expressions, units and errors with the reference math library; conformance runner. Risk reducers: commit cost through `addIfcxOverlays` on an existing IFCX stack; a wasm32 check of `extrude_profile`, `subtract_operand`, `clip_mesh`, `union` and a prototype revolve against native; a TS test that two payloads at one body key get different baked paths. | ISO 16757 comparison reported. Math library chosen and recorded, licence checked. Crate on crates.io with an API snapshot. Rust passes the expression, unit, error and expression-limit suite. Grammar round-trips every v1.0 example. The wasm32 report says which ops the API serves; uncovered ops move to the release that needs them. Degraded-boolean policy decided. Commit cost recorded. | L | Language breadth; math library |
 | M0.5 | v1.0 | Vertical slice: one extrude definition, two length inputs, no tables, delivered as the [PR list](#m05-pull-requests). Informal engagement with the IFC5 group. | Every PR passes its gates. Determinism pins on x86_64, arm64 and wasm32 from b0. IFCX load probe numbers, base against branch. Targets set from them. | M | wasm surface, worker, finalize refactor |
 | M1a | v1.0 | Core: definitions, typed and optional values, core and generated schemas, `use`, `element`, materials, `when`/`switch`, geometric types, parameter ids, `ui`, classification, hashes and stamp dependencies, baked bodies, stale handling, `checkBakedNodes`, resolution and trust, resource profile with kernel weights. Revolve tessellation. Extension shape checks and duplicate-key rejection; stale detection from composed inputs, placement and stamps; root filtering of removed nodes. ifc-lite: MEP type classes as types, type-node geometry suppressed, parameter values as properties, `unverified` reader status in the viewer. | A definition without tables renders as instances via `loadFile` at `models.size` 1 and N. Stale detection by `inputsHash` without an evaluator. Rust passes the record suite for M1a scope. Every M1a semantic limit has a case. `catalog-products.ifcx` read baked-only: `DefinesByType` for its MEP types, verifier passes, zero reference validator errors. Nothing here needs M1b. | XL + L | Breadth of the core and the record suite |
-| M1b | v1.0 | Catalog: tables and data packages, `lookup`, package identity checks, ports with codes, baked-only port validation contract, `Clearance` envelopes, catalog roles, `frameConvention` lint, package splitting. Three ETIM MC reference definitions (owner question 3). ETIM MC importer (exchange format unverified). Batch CLI that writes rows and bakes types. Draft host exchange contract schema. Legal review of the output grant before the first published definitions. | `catalog-products.ifcx` evaluates and its stamps match. A package change (article, GTIN, status) repins type nodes and changes no definition pin and no `sourceHash`. The basin and its package render in the viewer. Three ETIM MC definitions pass their flex cases; the importer and the batch CLI produce them from MC data. Contract draft published. | L | Table semantics, ETIM mapping, importer |
+| M1b | v1.0 | Catalog: tables and data packages, `lookup`, package identity checks, ports with codes, baked-only port validation contract, `Clearance` envelopes, catalog roles, `frameConvention` lint, package splitting. Three ETIM MC reference definitions, for classes picked by ETIM or another third party. ETIM MC importer (exchange format unverified). Batch CLI that writes rows and bakes types. Draft host exchange contract schema. Legal review of the output grant before the first published definitions. | `catalog-products.ifcx` evaluates and its stamps match. A package change (article, GTIN, status) repins type nodes and changes no definition pin and no `sourceHash`. The basin and its package render in the viewer. Three ETIM MC definitions pass their flex cases; the importer and the batch CLI produce them from MC data. Contract draft published. | L | Table semantics, ETIM mapping, importer |
 | M1c | v1.0 | Runtime and collab: binding graph, cache, CRDT merge and scope rules, seed without mesh payloads, deletion of collab `parametric.ts` and `determinism.ts`, IFCX instancing in ingest, incremental recompose if commit cost misses. | A parameter edit merges across two peers. Equal baked nodes upload once. Commit cost meets the M0.5 target. | L | Recompose and instancing |
 | M1d | v1.0 | The draft [export mapping](export-ifc4.md) confirmed first; an expected IFC4 export of the catalog example published with its IDS; the validation rules version pinned; export applying the M0 settable-attribute allowlist, and ISO 10303-21 string encoding; IFC4 and IFC4.3 export in sibling modules beside `IfcCreator`, checked against the EN 17549-2 subset; viewer flex panel; npm package and wheel. **v1.0 is announced at this exit.** | The [export acceptance bar](#export-acceptance-bar) holds for the v1.0 reference definitions (basin, elbow, three ETIM MC classes). Outcomes 3 and 4 measured for the first time. | L | `IfcCreator` gaps |
-| M2 | v1.1 | Hosted openings: parent hosting, `BodyBase`/`Body` cutting, cut pending detection from composed voids, placements and cut stamps, keeping the old host body until the host owner recuts, datums, voids, keyed `repeat` producing shared-use children, authored 2D, grips. Ports a named set of door, window and casework families to test datums. | A door in a plain IFCX wall cuts it, re-cuts on move and thickness change, and exports uncut with openings. Plan symbol from authored 2D. Datum report. | XL | Mesh-operand booleans, re-cut writer |
+| M2 | v1.1 | Hosted openings: parent hosting, `BodyBase`/`Body` cutting, cut pending detection from composed voids, placements and cut stamps, keeping the old host body until the party that wrote the host recuts, datums, voids, keyed `repeat` producing shared-use children, authored 2D, grips. Ports a named set of door, window and casework families to test datums. | A door in a plain IFCX wall cuts it, re-cuts on move and thickness change, and exports uncut with openings. Plan symbol from authored 2D. Datum report. | XL | Mesh-operand booleans, re-cut writer |
 | M3 | v1.2 | Paths, lambdas with `range` and `map`, `sweepLayers`, profile sets, join records, IFCX-native join seam. | Wall and railing along a polyline; L joins resolve in evaluation; `sourceHash` changes when a neighbour does. | L | Sweeps, clips, joins |
 | M4 | v1.3 | `repeat` over `element`; curtain wall, stair, stud frame. Report the cases the core cannot express. | Data on a generated panel survives a count change. `param-ts` at record-level parity over the whole suite. | L | Identity rules; second evaluator |
 | M5 | after v1.0, each item with the release that needs it | Static index, yanks, upgrade tool with migrations, signing and authenticated revocation, IFC2x3 export, node graph round trip, MCP tools with publish confirmation, table editor, final host exchange contract, IFC type recovery. | A definition published, pinned, upgraded and migrated across two versions. A host exchange document loads as a definition with baked types. IFC2x3 export opens in a third-party viewer with stated losses. | XL | Index, migrations, importers |
-| M6 | after the gate | Proposal to buildingSMART: spec, suite, implementations, key rename migration. | The [evidence gate](proposal.md#evidence-gate) is met. | M | Process and review |
+| M6 | after the gate | Proposal to buildingSMART: spec, suite, implementations, key rename migration. | The conditions [before a formal submission](proposal.md#before-a-formal-submission) are met. | M | Process and review |
 
 ## Publishing the crate
 
@@ -369,8 +369,8 @@ guidelines. Appending matters: a new crate's first publish cannot use trusted pu
 `ifc-lite-export` comment in `CRATES`), and the release stops at the first failed publish
 (`publishAllCrates` in `scripts/release-crates.mjs`), so a crate placed ahead of `ifc-lite-wasm`
 before its bootstrap would strand every crate after it; the house precedent is to put it last
-(`ifc-lite-geometry-runtime`, last in `CRATES`). The owner first-publishes it by hand between m0a's
-merge and the next release. PR b moves it ahead of `ifc-lite-wasm` when it makes
+(`ifc-lite-geometry-runtime`, last in `CRATES`). A maintainer first-publishes it by hand between
+m0a's merge and the next release. PR b moves it ahead of `ifc-lite-wasm` when it makes
 `rust/wasm-bindings` depend on it.
 
 ## M0.5 pull requests
@@ -409,8 +409,8 @@ cache the IFCX branch may not write (unproven). It measures `loadFile` end to en
 main-thread parse and composition plus evaluator worker time, since IFCX bypasses the worker pool
 that `scripts/perf/probe.sh` drives.
 
-Owner actions before M0.5 starts: open the tracking issue with the `ready` label that these PRs
-close (repository guidelines, Work selection), and decide the stacking plan for about 9,000 to
+Before M0.5 starts, a maintainer opens the tracking issue with the `ready` label that these PRs
+close (repository guidelines, Work selection) and decides the stacking plan for about 9,000 to
 11,000 lines over thirteen PRs.
 
 The example tools under `examples/tools/` exceed the repository's file length guidance (`build.mjs`,

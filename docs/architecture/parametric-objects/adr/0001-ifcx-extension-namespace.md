@@ -13,7 +13,7 @@ decision-makers: Louis Trümpler
 
 Where does the standard live, who governs it, and what do its IFCX keys look like? IFCX is alpha and
 its public repository holds preliminary examples; its procedural geometry, units and override
-semantics are not settled; what IFC5 contributors have said and drafted is in the
+semantics are not settled; the related IFC5 drafts are listed in the
 [proposal](../proposal.md#relation-to-existing-work). Our own position, not a buildingSMART one, is
 that parametrics fits best as an optional domain extension ([research
 05](../research/05-ifcx-ifc-parametrics.md)). By code reading at commit 1a63082, the reference
@@ -31,7 +31,7 @@ without integrity checks. A successful load does not test conflicting schemas.
 ## Considered Options
 
 * Extension published from ifc-lite under its own prefix, proposed to buildingSMART once the
-  evidence gate is met
+  conditions [before a formal submission](../proposal.md#before-a-formal-submission) are met
 * The `ifcx::param` prefix from day one
 * Inside the buildingSMART IFC5 process from day one
 * Independent foundation and spec, IFCX as one carrier
@@ -40,7 +40,7 @@ without integrity checks. A successful load does not test conflicting schemas.
 
 Chosen option: "extension from ifc-lite under its own prefix". The standard is called
 "ifcx-param". Its alpha examples use the provisional publisher prefix `ifclite::param::`.
-If buildingSMART takes up the work, it would decide namespace ownership, registration,
+If buildingSMART takes up the work, it would decide who controls the namespace, registration,
 compatibility and migration. The extension is optional: a reader that ignores it can display
 the stored meshes.
 
@@ -80,9 +80,9 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 
 ### Confirmation
 
-Both illustrative files passed the pinned IFCX alpha validator's single-file schema check.
-ifc-lite extracted their meshes but did not resolve the basin and elbow type links. An
-unrelated reader has not tested display and composition
+Both example files load in the IFC5 reference validator at commit 1a63082 with no errors and
+federate in either order. ifc-lite's parser extracted their meshes but did not resolve the basin
+and elbow type links. No other IFCX viewer has displayed them
 ([what was run](../examples/README.md#what-was-run)).
 
 ### Consequences

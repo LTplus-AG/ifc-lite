@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Typed expression language with units, load-time cost checks and geometric types
 
-**Release:** v1.0. `path` and the path functions are v1.2.
+**Release:** v1.0. The release of each type and builtin is in the Release columns of the spec
+sketch's [value-type](../spec-sketch.md#values-types-and-units) and
+[Builtins](../spec-sketch.md#builtins) tables; `path` and the path functions are v1.2.
 
 
 ## Context and Problem Statement
@@ -28,21 +30,23 @@ railing posts need rotation, frames and mirroring as well as translation.
 
 ## Considered Options
 
-* New language with CEL-like semantics, a canonical JSON AST, formula-style text, dimensioned quantities and geometric value types
+* New language with CEL-like semantics, a canonical JSON AST, formula-style text, dimensioned
+  quantities and geometric value types
 * CEL as-is
 * JSONLogic or JSONata
 * Revit formula grammar with lengths stored in metres and units as display metadata
 
 ## Decision Outcome
 
-Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric types in the
-type system". Types: boolean, integer, quantity, string, enum, list, record, `point`,
-`vector`, `frame` and `path`; a quantity input or value is typed by its kind (`length`,
-`angle`, `area`, `power` and the others in the
-[value-type table](../spec-sketch.md#values-types-and-units)).
-No user-defined functions (lambdas, v1.2, appear only as `map` arguments), no recursion, no unbounded loops;
-list operations take a declared maximum length. `derived` expressions form a DAG; cycles
-are a load error.
+Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric types in the type
+system". Types: boolean, integer, quantity, string, enum, list, record, `point`, `vector`, `frame`
+and `path`; a quantity input or value is typed by its kind (`length`, `angle`, `area`, `power` and
+the others in the [value-type table](../spec-sketch.md#values-types-and-units)). `point`, `vector`,
+`frame`, `list` and `record` are types of expressions only: no input, derived value or column
+declares one, and whether a later release allows that is
+[pending](../spec-sketch.md#annex-c-open-items). No user-defined functions (lambdas, v1.2, appear
+only as `map` arguments), no recursion, no unbounded loops; list operations take a declared maximum
+length. `derived` expressions form a DAG; cycles are a load error.
 
 * **Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In `form: "source"`
   a string beginning with `=` in an expression position is text in the normative grammar.
@@ -70,16 +74,16 @@ are a load error.
   `approx(a, b, tol)` is the tolerant form. Enum members are unordered
   ([typing](../spec-sketch.md#typing)).
 * **Functions.** A fixed builtin set, listed with arity and types in the
-  [spec sketch](../spec-sketch.md#builtins), the later-release builtins in its Parts 2 and 3; a
-  call to any other name is a load error.
+  [spec sketch](../spec-sketch.md#builtins), each with its release; a call to any other name is
+  a load error.
   `pow` takes an integer literal exponent within a load limit, with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
-* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths), `axis` (local z) and `refDirection` (local x), each three dimensionless numbers,
-  or (v1.3, the stair draft's pitch frame) `origin` plus `rotate`. A zero-length `axis` or
-  `refDirection`, or the two not orthogonal, is an evaluation error
-  ([representations](../spec-sketch.md#representations)).
-  `mirror` is an op; its output keeps outward normals and placements keep determinant +1.
-  Mirroring a `use` passes the reserved context `handedness: mirrored`.
+* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths), `axis`
+  (local z) and `refDirection` (local x), each three dimensionless numbers, or (v1.3, the stair
+  draft's pitch frame) `origin` plus `rotate`. A zero-length `axis` or `refDirection`, or the two
+  not orthogonal, is an evaluation error ([representations](../spec-sketch.md#representations)).
+  `mirror` is an op; its output keeps outward normals and placements keep determinant +1. Mirroring
+  a `use` passes the reserved context `handedness: mirrored`.
 * **Cost.** The static cost bound and runtime counters are in
   [0017](0017-resource-limits.md).
 

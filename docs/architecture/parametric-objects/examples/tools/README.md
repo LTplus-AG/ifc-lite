@@ -23,7 +23,7 @@ them.
 | `selftest.mjs` | Mutation cases on both IFCX files and direct lowering, evaluator and verifier cases, each named in the file; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-federate.mts` | Reference `Federate` of two files in both orders, each loaded with schema validation on. Exits 1 if either order fails. |
-| `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
+| `check-ifclite.mjs` | `parseIfcx` of ifc-lite (an open-source IFC toolkit): entities, `DefinesByType` links, meshes. |
 
 ## Usage
 
@@ -55,30 +55,35 @@ node tools/selftest.mjs .
 
 ### Load rules in `lower.mjs`
 
-Lowering rejects, besides the expression rules: a `language` other than `ifcx-param/1.0` to
-`ifcx-param/1.3`, an id outside the id grammar, a `version` that is not Semantic Versioning 2.0.0,
-a URI member that is not an absolute `https` URI, an unknown member of an input, port, envelope,
-check, derived value, enum member, flex case or classification entry, an unknown input type, a
-derived value, interface output, or `lookup` or `property` column whose `type` is not a value
-type, a `step` of zero or below, a `default`, `range` bound or `step` that is not a literal of the
-input's type, a `range` that is not two bounds or whose first bound is greater than its second, a
-`default` outside its range or off its step, a `range` or `step` on an input that is neither a
-quantity nor an integer, an angle whose `range` and `step` mix `deg` with another unit, a
-schedulable input without `uri`, an enum member id outside the id grammar, a port without `size`
-outside `CABLE`, an envelope other than a `block`, a field read from an input, derived value,
-table or enum, a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a document
-nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a literal
-enumeration value that is not an enumeration name. The allowlist covers the example classes only.
-Lowering writes every enum member as an object and rejects one without an `id`. In every release it
-rejects a frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a `rotate`
-with a member other than `axis` and `angle`, a `rotate` in a document that declares a release before v1.3, and a mirror plane that is not exactly one of
-`x`, `y`, `z`. A document with no `language` is read with no release check.
+Lowering rejects, besides the expression rules: an id outside the id grammar, a `version` that is
+not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown member
+of an input, port, envelope, check, derived value, enum member, flex case or classification entry,
+an unknown input type, a derived value, interface output, or `lookup` or `property` column whose
+`type` is not a value type, a `step` of zero or below, a `default`, `range` bound or `step` that is
+not a literal of the input's type, a `range` that is not two bounds or whose first bound is greater
+than its second, a `default` outside its range or off its step, a `range` or `step` on an input
+that is neither a quantity nor an integer, an angle whose `range` and `step` mix `deg` with another
+unit, a schedulable input without `uri`, an enum member id outside the id grammar, a port without
+`size` outside `CABLE`, an envelope other than a `block`, a field read from an input, derived
+value, table or enum, a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a
+document nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a
+literal enumeration value that is not an enumeration name. The allowlist covers the example classes
+only. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
+frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a `rotate` with a
+member other than `axis` and `angle`, and a mirror plane that is not exactly one of `x`, `y`, `z`.
 
-In a document that declares `ifcx-param/1.0` it also rejects: a top-level, `interface` or
-representation entry member outside the v1.0 lists, an op that is not a v1.0 op or a member that op
-does not list, a `context` member on the definition or on a `use` op, a field path, a builtin or
-input type of a later release, and a repeat body holding a shared `use` or an `element` at any
-depth. Documents that declare a later release get none of these checks.
+**Release check.** One table in `lower.mjs`, `SINCE`, holds the Release columns of the sketch's
+tables ([Release](../../spec-sketch.md#definition-documents)): for each construct, the release that
+first allows it. Its kinds are document and package members, `interface` and representation entry
+members, input types, ops and their members, builtins, frame, datum and context declaration
+members, context sources, the names a flex case's `context` binds, and derived record members, plus
+three forms: a field path (v1.1), a shared `use` in a repeat body (v1.1) and an `element` in a
+repeat body at any depth (v1.3). In a document that declares a `language`, a `language` other than
+`ifcx-param/1.0` to `ifcx-param/1.3` is a load error, and so is a construct with no row or one of a
+later release than the declared one, so every member list is closed in every release. A document
+that declares a later release than its constructs need gets a lint warning, which `lower()`
+returns beside the document. A document with no `language` gets no release check. `verify.mjs`
+reads the same table for the optional members of a derived record.
 
 Lowering does not check: the `default` of a material, slot or later-release input; that an input
 without a default is optional; that `ifc.type` reads no instance-scoped input or context; a missing
@@ -87,34 +92,32 @@ or property), stand-ins for the M0 error codes.
 
 ### What `verify.mjs` checks
 
-It first rejects a file that is not JSON, then one with a duplicate member name anywhere. It then recomputes, with the
-preimages in the [sketch](../../spec-sketch.md#hashes): embedded document paths and project
-child names, canonical form and identity fields, and that each embedded document passes the
-load rules above unchanged (lowering is a fixed point on it); lookup packages
-resolved and their digests in `dependencies.packages` and `sourceHash`; flex cases of every
-embedded definition, with the context each case states; every baked node's `outputDigest`,
-content path and non-empty mesh; baked child edges against each record's `outputDigest` map,
-in both directions; a derived record on every pinned node except type nodes (a `*Type` edge
-target, or marked by a `*Type` class, a row or catalog fields) and failed first evaluations (no
-record, no baked children); a baked node no record lists is reported as a note, not a
-failure, since it may await compaction;
-`inputsHash` and `sourceHash`; derived record members by role (occurrence or generated child,
-parametric host with both `cuts` and `baseKnown`, plain host), with `outputs` only in records of a
-definition after v1.0; a record `language` equal to its definition's and `ports` present exactly
-when the definition declares ports; ranges and steps of the
-values an instance is evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
-properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the
-record's `context`; classification and catalog fields present exactly when the source
-supplies them, and no other catalog field; `TypeName` equal to the row id;
-`ifclite::param::ifc` equal to the evaluated `ifc.type` on type nodes and `ifc.occurrence` on
-instances, and absent where the definition declares none; no
-`ifclite::param::` key outside the core keys and the value, slot and bind prefixes; value,
-slot and bind keys naming declared inputs of the pinned definition; `property` targets; row
-input values only under `mustMatchRow`; baked meshes with finite 3D points and triangle
-indices within the points; no `usd::` attribute on a node a baked node inherits; generated
+It first rejects a file that is not JSON, then one with a duplicate member name anywhere. It then
+recomputes, with the preimages in the [sketch](../../spec-sketch.md#hashes): embedded document
+paths and project child names, canonical form and identity fields, and that each embedded document
+passes the load rules above unchanged (lowering is a fixed point on it); lookup packages resolved
+and their digests in `dependencies.packages` and `sourceHash`; flex cases of every embedded
+definition, with the context each case states; every baked node's `outputDigest`, content path and
+non-empty mesh; baked child edges against each record's `outputDigest` map, in both directions; a
+derived record on every pinned node except type nodes (a `*Type` edge target, or marked by a
+`*Type` class, a row or catalog fields) and failed first evaluations (no record, no baked
+children); a baked node no record lists is reported as a note, not a failure, since it may await
+compaction; `inputsHash` and `sourceHash`; derived record members by role (occurrence or generated
+child, parametric host with both `cuts` and `baseKnown`, plain host), with `outputs` only in
+records of a definition after v1.0; a record `language` equal to its definition's and `ports`
+present exactly when the definition declares ports; ranges and steps of the values an instance is
+evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
+properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the record's
+`context`; classification and catalog fields present exactly when the source supplies them, and no
+other catalog field; `TypeName` equal to the row id; `ifclite::param::ifc` equal to the evaluated
+`ifc.type` on type nodes and `ifc.occurrence` on instances, and absent where the definition
+declares none; no `ifclite::param::` key outside the core keys and the value, slot and bind
+prefixes; value, slot and bind keys naming declared inputs of the pinned definition; `property`
+targets; row input values only under `mustMatchRow`; baked meshes with finite 3D points and
+triangle indices within the points; no `usd::` attribute on a node a baked node inherits; generated
 children: exactly the names the definition's `use` and `element` ops produce (a repeat's keys
-evaluated), keys in the key grammar, each pinning its `use`'s `ref` or slot value, and their
-paths. A malformed file gives failed checks and exit 1, not a crash.
+evaluated), keys in the key grammar, each pinning its `use`'s `ref` or slot value, and their paths.
+A malformed file gives failed checks and exit 1, not a crash.
 
 ### What `verify.mjs` does not check
 
@@ -136,11 +139,10 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
   range-checked only where literals and declared input and derived types show it is one.
 - Load rules beyond those listed above: the input and op id grammar (including NFC and
   `true`/`false`), the shared namespace and its duplicates, op-id uniqueness, cycles, duplicate
-  lookup key tuples, the AST depth cap, the arity of builtins whose signature is pending,
-  closed member lists of ops in documents after v1.0, closed members of anchors and inline
-  tables, a keyless `repeat` that holds a `use` or `element`, a `use` or `element` without
-  `id`, a `lookup` of a column that is not a `lookup` column, `nearest` or `range` on a
-  non-numeric key, undeclared names, the geometry validity rules of the sketch's
+  lookup key tuples, the AST depth cap, the arity of builtins whose signature is pending, closed
+  members of anchors and inline tables, a keyless `repeat` that holds a `use` or `element`, a `use`
+  or `element` without `id`, a `lookup` of a column that is not a `lookup` column, `nearest` or
+  `range` on a non-numeric key, undeclared names, the geometry validity rules of the sketch's
   Representations section, and expression text left in an unevaluated member of a canonical
   document.
 - Enumeration membership of `ifc` values against the IFC schema.

@@ -226,12 +226,14 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
       scene.appendToBatches([triangle(1, [0, 0, 0]), triangle(2, bad), triangle(3, [5, 0, 0], RED)], device, fakePipeline);
       assert.strictEqual(scene.getMeshDataPieces(2), undefined, `origin ${bad[0]}: the unframeable mesh is never published`);
       assert.ok(scene.getMeshDataPieces(1) && scene.getMeshDataPieces(3), `origin ${bad[0]}: its neighbours are`);
+      assert.deepStrictEqual(scene.getBatchedMeshes().flatMap((batch) => batch.expressIds).sort(), [1, 3], `origin ${bad[0]}: and draw`);
 
       const streamed = new Scene();
       streamed.queueMeshes([triangle(4, [0, 0, 0]), triangle(5, bad), triangle(6, [5, 0, 0], RED)]);
       assert.doesNotThrow(() => streamed.flushPending(device, fakePipeline, Infinity));
       assert.strictEqual(streamed.getMeshDataPieces(5), undefined);
       assert.ok(streamed.getMeshDataPieces(4) && streamed.getMeshDataPieces(6), `origin ${bad[0]}: the chunk's other meshes reach the scene`);
+      assert.deepStrictEqual(streamed.getBatchedMeshes().flatMap((batch) => batch.expressIds).sort(), [4, 6], `origin ${bad[0]}: as drawn fragments`);
       assert.strictEqual(streamed.hasQueuedMeshes(), false);
     }
   });

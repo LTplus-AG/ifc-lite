@@ -631,6 +631,29 @@ describe('compact meshes in the scene', () => {
     assert.equal(buckets(scene).reduce((n, batch) => n + batch.indexCount, 0), 36);
   });
 
+  it('keep a skipped mesh paged and the accepted one in its bucket when the GPU build then fails (#12668)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    upload(scene, gpu, compactBatch([
+      { expressId: 116, at: [0, 0, 0], size: 1, color: GREY },
+      { expressId: 117, at: [2, 0, 0], size: 1, color: GREY },
+    ]));
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    const host = scene as unknown as { refusesBucketPath: (mesh: MeshData, topology?: unknown) => boolean };
+    const refuses = host.refusesBucketPath.bind(scene);
+    host.refusesBucketPath = (mesh, topology) => (mesh.expressId === 116 && topology !== undefined) || refuses(mesh, topology);
+    const device = gpu.device as unknown as { createBuffer: (descriptor: GPUBufferDescriptor) => unknown };
+    const createBuffer = device.createBuffer;
+    device.createBuffer = () => { throw new Error('out of GPU memory'); };
+    assert.throws(() => scene.demoteCompact(), /out of GPU memory/);
+    device.createBuffer = createBuffer;
+
+    assert.deepEqual(entitiesOf(pages(scene)), [116], 'the skipped mesh keeps its page; the accepted one left its page');
+    assert.equal(scene.getMeshDataPieces(116)?.length, 1);
+    assert.equal(scene.getMeshDataPieces(117)?.length, 1, 'registered once, by its bucket');
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.deepEqual(entitiesOf(buckets(scene)), [117]);
+  });
+
   it('send a queued mesh that stopped being compact to the bucket path', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     const meshes = compactBatch([

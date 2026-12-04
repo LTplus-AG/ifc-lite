@@ -339,13 +339,10 @@ export class SceneCompact {
     // The append validates before it changes anything and builds GPU batches last. A mesh it threw
     // for or skipped (no f32 frame) is in no bucket: its page still draws it, so page and registration stay.
     const skipped = moving.filter(([, kept]) => !scene.meshDataMap.get(kept.expressId)?.includes(kept)).map(([source]) => source);
-    if (failed && skipped.length > 0) {
-      for (const source of sources) scene.addMeshData(source);
-      throw failure;
-    }
-    for (const source of skipped) { scene.addMeshData(source); this.refused.add(source); }
+    for (const source of skipped) { scene.addMeshData(source); if (!failed) this.refused.add(source); }
     // Buckets hold the rest now (their batches built, or pending like any bucket whose build failed): their page ranges go.
-    this.unpage(skipped.length === 0 ? sources : sources.filter((source) => !skipped.includes(source)));
+    const accepted = skipped.length === 0 ? sources : sources.filter((source) => !skipped.includes(source));
+    if (accepted.length > 0) this.unpage(accepted);
     if (failed) throw failure;
   }
 

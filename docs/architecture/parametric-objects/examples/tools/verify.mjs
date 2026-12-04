@@ -317,7 +317,7 @@ export function verify(file) {
           const b = { [repeat.index]: i };
           if (op.when !== undefined && !evWith(b, op.when)) continue;
           const name = `${id}:${evWith(b, repeat.key)}`;
-          ok(!want.has(name), `repeat ${repeat.id} emits the generated child name ${name} twice in ${doc.id}`);
+          ok(!want.has(name), `${id} emits the generated child name ${name} twice in ${doc.id}`);
           want.set(name, pin);
         }
       }

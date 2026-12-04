@@ -209,6 +209,7 @@ export function editedSourceEnumerations(
     if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
       || view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_VALUES_SLOT)
       || view.getAttributeMutationsForEntity(enumRef).some((edit) => edit.name === 'EnumerationValues')) continue;
+    // @raw-entity-enumeration-ok point lookup of the source enumeration; a deleted, retyped or edited one was skipped on the lines above
     const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);
     if (!enumEntry || !ctx.isReadableSourceRef(enumEntry)) continue;
     const members = extractor.extractEntity(enumEntry)?.attributes[1];

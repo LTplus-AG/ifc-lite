@@ -13,7 +13,8 @@ import { CMP, checkAst, isName, propExpr } from './lower.mjs';
 // {package, digest}; inline tables are read from the definition. context maps a declared context
 // name to its bound fields in SI ({host: {thickness: 0.3}}); an unbound name is absent or null.
 // An error the sketch's error model names. run() turns it into a failed check; anything else (a
-// load error, a builtin or mode this evaluator lacks, a bug in it) propagates.
+// load error, a builtin or mode this evaluator lacks, a bug in it) propagates, or goes to run's
+// optional handler with the check id.
 export class EvaluationError extends Error {}
 const fail = (message) => { throw new EvaluationError(message); };
 const finite = (v) => { if (typeof v === 'number') { if (!Number.isFinite(v)) fail('non-finite result'); return norm(v); } return v; };
@@ -214,12 +215,12 @@ export function evaluator(doc, given, packages = {}, context = {}) {
   const checks = {}; const errors = {};
   // Derived values are evaluated on demand: one that nothing reads cannot fail the run. An error in
   // a check's expression fails that check with severity error; the other checks are still evaluated.
-  const run = () => {
+  const run = (onToolError) => {
     let geometry = true;
     for (const [id, c] of Object.entries(doc.checks || {})) {
       let severity = c.severity;
       try { checks[id] = ev(c.expr) ? 'pass' : 'fail'; } catch (e) {
-        if (!(e instanceof EvaluationError)) throw e;
+        if (!(e instanceof EvaluationError)) { if (!onToolError) throw e; onToolError(id, e); continue; }
         checks[id] = 'fail'; errors[id] = e.message; severity = 'error';
       }
       if (checks[id] === 'fail' && severity === 'error') geometry = false;
@@ -259,7 +260,7 @@ export function runFlex(doc, packages = {}) {
     const problems = [];
     const geometryProblem = (geometry) => { if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected'); };
     // After an evaluation error no port or property is written, so none can be expected.
-    const writtenProblem = () => { if (c.expect.ports || c.expect.properties) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some'); };
+    const writtenProblem = () => { if (Object.keys(c.expect.ports || {}).length || Object.keys(c.expect.properties || {}).length) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some'); };
     const rejected = checkValues(doc, given);
     if (rejected || c.expect.error === 'range' || c.expect.error === 'step') {
       if (rejected !== c.expect.error) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${rejected ?? 'none'}`);
@@ -269,13 +270,8 @@ export function runFlex(doc, packages = {}) {
       return;
     }
     const e = evaluator(doc, given, packages, flexContext(c.context));
-    let r;
-    // A check the example evaluator cannot evaluate fails the case.
-    try { r = e.run(); } catch (err) {
-      problems.push(`checks: ${err.message}`);
-      results.push({ index: i + 1, problems, derived: {}, checks: {} });
-      return;
-    }
+    // A check the example evaluator cannot evaluate fails the case; the rest is still compared.
+    const r = e.run((id, err) => problems.push(`check ${id}: ${err.message}`));
     for (const [id, want] of Object.entries(c.expect.derived || {})) {
       const w = si(want); let got;
       try { got = r.read(id); } catch (e) { problems.push(`${id}: ${e.message}`); continue; }
@@ -290,25 +286,27 @@ export function runFlex(doc, packages = {}) {
     // check evaluation has ended and none is evaluated.
     let raised = null;
     const attempt = (what, fn) => {
-      try { fn(); } catch (err) {
+      try { return fn(); } catch (err) {
         if (err instanceof EvaluationError) raised = 'evaluation'; else problems.push(`${what}: ${err.message}`);
       }
     };
-    const ports = {}; const properties = {};
-    if (r.geometry) {
-      for (const [id, p] of Object.entries(doc.interface?.ports || {})) attempt(`port ${id}`, () => {
-        if (p.when === undefined || e.ev(p.when)) ports[id] = evalPort(p, e.ev);
-      });
-      for (const [k, p] of Object.entries(doc.properties || {})) attempt(`property ${k}`, () => { properties[k] = e.ev(propExpr(p)); });
-    }
+    // A port the example evaluator cannot evaluate is reported once: the port map is not compared.
+    let portsKnown = true;
+    const ports = r.geometry ? evalPorts(doc, e.ev, (id, fn) => {
+      const n = problems.length; const got = attempt(`port ${id}`, fn);
+      if (problems.length > n) portsKnown = false;
+      return got;
+    }) : {};
+    const properties = r.geometry ? Object.fromEntries(Object.entries(doc.properties || {})
+      .map(([k, p]) => [k, attempt(`property ${k}`, () => e.ev(propExpr(p)))]).filter(([, v]) => v !== undefined)) : {};
     for (const k of Object.keys(c.expect.properties || {})) if (!Object.hasOwn(doc.properties || {}, k)) problems.push(`property ${k}: not declared`);
     const geometry = r.geometry && !raised;
     if (!geometry) writtenProblem();
     else {
-      if (c.expect.ports && jcs(ports) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(ports)}`);
-      for (const [k, want] of Object.entries(c.expect.properties || {})) {
-        if (Object.hasOwn(properties, k) && !Object.is(si(want), properties[k])) problems.push(`property ${k}: expected ${si(want)}, computed ${properties[k]}`);
-      }
+      if (c.expect.ports && portsKnown && jcs(ports) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(ports)}`);
+      for (const [k, want] of Object.entries(c.expect.properties || {})) attempt(`property ${k}`, () => {
+        if (Object.hasOwn(properties, k) && !Object.is(si(want), own(properties, k))) problems.push(`property ${k}: expected ${si(want)}, computed ${own(properties, k)}`);
+      });
     }
     if ((c.expect.error ?? null) !== raised) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${raised ?? 'none'}`);
     geometryProblem(geometry);
@@ -325,9 +323,10 @@ export function evalPort(p, ev) {
   for (const k of ['code', 'connectionTypes', 'nominalSize', 'size']) if (p[k] !== undefined) r[k] = ev(p[k]);
   return r;
 }
-// A port whose `when` is false is absent.
-export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {})
-  .filter(([, p]) => p.when === undefined || ev(p.when)).map(([id, p]) => [id, evalPort(p, ev)]));
+// A port whose `when` is false is absent. `each` runs each port's evaluation; a port it returns
+// nothing for is left out.
+export const evalPorts = (doc, ev, each = (id, fn) => fn()) => Object.fromEntries(Object.entries(doc.interface?.ports || {})
+  .map(([id, p]) => [id, each(id, () => (p.when === undefined || ev(p.when) ? evalPort(p, ev) : undefined))]).filter(([, r]) => r !== undefined));
 // The value of ifclite::param::ifc for `member` (`type` on a type node, `occurrence` on an
 // instance): the evaluated attributes without the `label` and `description` metadata. Undefined
 // when the definition declares no such member.

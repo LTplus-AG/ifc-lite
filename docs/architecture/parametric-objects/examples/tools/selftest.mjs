@@ -576,7 +576,19 @@ const direct = [
       && problems({ inputs: w, properties: { 'x::A': '= 1 m / (w - 1 m)', 'x::B': '= w' },
         flex: [{ values: { w: len('1') }, expect: { error: 'evaluation', geometry: 'none', properties: { 'x::B': len('7') } } }] }) === written
       && ports(['u', 'v']) === 'port u: evaluator does not implement len' && ports(['v', 'u']) === ports(['u', 'v'])
-      && problems({ inputs: { ...w, ...n }, checks: { c: { expr: '= len(n) > 0', severity: 'error' } }, flex: [{ values: {}, expect: {} }] }) === 'checks: evaluator does not implement len'; }],
+      && problems({ inputs: { ...w, ...n }, derived: { d: { type: 'length', expr: '= w' } }, checks: { c: { expr: '= len(n) > 0', severity: 'error' }, k: { expr: '= w > 0 m', severity: 'warning' } },
+        flex: [{ values: {}, expect: { derived: { d: len('2') }, checks: { k: 'fail' } } }] }) === 'check c: evaluator does not implement len; check k: expected fail, computed pass; d: expected 2, computed 1'; }],
+  ['a malformed expected literal, a __proto__ key, an unevaluable port and empty expectations are each reported once or not at all', () => {
+    const w = { w: { type: 'length', default: len('1') } };
+    const port = (size) => ({ frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'PIPE', flow: 'SINK', size });
+    const proto = (v) => JSON.parse(`{"__proto__": ${JSON.stringify(v)}}`);
+    const flex = (d, ...cases) => runFlex(lowered({ inputs: w, ...d, flex: cases })).map((r) => r.problems.join('; '));
+    const [furlong, next] = flex({ properties: { 'x::W': '= w' } }, { values: {}, expect: { properties: { 'x::W': { q: '1', u: 'furlong' } } } }, { values: {}, expect: { properties: { 'x::W': len('2') } } });
+    return furlong === 'property x::W: unknown unit furlong' && next === 'property x::W: expected 2, computed 1'
+      && flex({ properties: proto('= w') }, { values: {}, expect: { properties: proto(len('2')) } })[0] === 'property __proto__: expected 2, computed 1'
+      && flex({ interface: { ports: proto(port('= w')) } }, { values: {}, expect: { ports: proto({ ...port(1), size: 1 }) } })[0] === ''
+      && flex({ inputs: { ...w, n: { type: 'string', default: 'ab' } }, interface: { ports: { u: port('= len(n)') } } }, { values: {}, expect: { ports: { u: {} } } })[0] === 'port u: evaluator does not implement len'
+      && flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', ports: {}, properties: {} } })[0] === ''; }],
   ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [
     { inputs: {}, id: 'Example.org/x' }, { inputs: {}, classification: [{ system: 'ETIM', code: 'EC1', uri: 'file:///etc/passwd' }] },
     { inputs: {}, classification: [{ system: 'ETIM' }] }, { inputs: {}, uri: 'https://user@example.org/x' },
@@ -793,9 +805,9 @@ const direct = [
       && throws(() => lower(at({ key: '= i.x' })))
       // These two load only because the tools do not check undeclared names; revisit when they do.
       && !throws(() => lower(at({ count: '= i.x' }))) && !throws(() => lower(at({}, '= i.x'))); }],
-  ['a lambda whose body is not a node is a load error', () => {
+  ['a lambda whose body is a name string or null is a load error; a raw literal body lowers', () => {
     const malformed = (body) => { try { lowered({ language: 'ifcx-param/1.2', derived: { r: { type: 'length', expr: { op: 'lambda', args: ['x', body] } } } }); return false; } catch (e) { return e.message.startsWith('malformed lambda'); } };
-    return malformed('y') && malformed(null); }],
+    return malformed('y') && malformed(null) && !throws(() => lowered({ language: 'ifcx-param/1.2', derived: { r: { type: 'length', expr: { op: 'lambda', args: ['x', 5] } } } })); }],
   ['a field path on a lambda variable is pending and loads, whatever input it shadows; outside the lambda it is checked', () => {
     const d = (expr) => ({ language: 'ifcx-param/1.2', inputs: { w: { type: 'length', default: len('1') } }, derived: { r: { type: 'length', expr } } });
     return !throws(() => lower(d('= sum(map(range(3), w => w.x))'))) && !throws(() => lower(d('= sum(map(range(3), v => v.x))')))

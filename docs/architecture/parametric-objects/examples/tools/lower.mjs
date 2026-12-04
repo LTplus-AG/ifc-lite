@@ -16,9 +16,9 @@ const rows = (release, names) => Object.fromEntries(names.map((n) => [n, release
 // allows it (the Builtins table); any other name is a load error.
 const BUILTIN_SINCE = {
   ...rows('1.0', ['lit', 'ref', 'list', 'neg', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
-    'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
-    'approx', 'concat', 'format', 'len', 'at', 'sum', 'flatten', 'isSet', 'lookup']),
-  isBound: '1.1',
+    'if', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
+    'approx', 'concat', 'format', 'isSet', 'lookup']),
+  ...rows('1.1', ['isBound', 'switch', 'len', 'at', 'sum', 'flatten']),
   ...rows('1.2', ['get', 'lambda', 'range', 'map', 'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']),
 };
 const KNOWN_OPS = new Set(Object.keys(BUILTIN_SINCE));
@@ -27,7 +27,7 @@ const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown fun
 const BUILTINS = new Set([...KNOWN_OPS].filter((o) => /^[a-z]/i.test(o) && !['lit', 'ref', 'list', 'neg', 'get', 'lambda'].includes(o)));
 const builtin = (name) => { if (!BUILTINS.has(name)) throw new Error('not a builtin: ' + name); return name; };
 // Arity [min, max] of every operator and of the builtins whose signature the sketch gives; the
-// rest (signature pending) are not checked.
+// rest (signature pending, all of a later release than 1.0) are not checked.
 const ARITY = {};
 for (const [range, names] of [
   [[1, 1], ['neg', '!', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'sin', 'cos', 'tan', 'isSet', 'isBound']],
@@ -354,10 +354,10 @@ const OPS = {
   polygon: opRow('1.0', ['points']), block: opRow('1.0', ['x', 'y', 'z'], SOLID),
   extrude: opRow('1.0', ['profile', 'depth'], SOLID), revolve: opRow('1.0', ['profile', 'angle'], SOLID),
   difference: opRow('1.0', ['of'], SOLID), union: opRow('1.0', ['of'], SOLID),
-  group: opRow('1.0', ['ops']), place: opRow('1.0', ['of']), mirror: opRow('1.0', ['of', 'plane']),
+  group: opRow('1.0', ['ops']), place: opRow('1.1', ['of']), mirror: opRow('1.1', ['of', 'plane']),
   switch: opRow('1.0', ['on', 'cases']), repeat: opRow('1.0', ['count', 'max', 'index', 'key', 'keyKind', 'body']),
   use: opRow('1.0', ['ref', 'slot', 'values', 'shared'], { context: '1.1' }),
-  element: opRow('1.0', ['class', 'material', 'ifc', 'representations', 'properties']),
+  element: opRow('1.1', ['class', 'material', 'ifc', 'representations', 'properties']),
   line: opRow('1.1', ['from', 'to'], PLANAR), arc: opRow('1.1', ['center', 'radius', 'start', 'end'], PLANAR),
   polyline: opRow('1.1', ['points', 'closed'], PLANAR),
   sweep: opRow('1.2', ['profile', 'path'], SOLID),
@@ -444,8 +444,6 @@ function uses(d, see) {
   };
   for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, k);
 }
-// The 1.0 rows whose rule is pending (Annex C items 4 and 6): a load error in a v1.0 document.
-const PENDING_1_0 = { op: ['place', 'mirror', 'element'], builtin: ['switch', 'len', 'at', 'sum', 'flatten'] };
 // The release check: a construct no table lists, or one of a later release than the document
 // declares, is a load error. Returns the lint warning for a document that declares a later release
 // than its constructs need.
@@ -455,7 +453,6 @@ function releaseCheck(d) {
   let needed = 0;
   uses(d, (since, kind, name, where) => {
     if (since === undefined) throw new Error(`${where}: ${kind} ${typeof name === 'string' ? name : JSON.stringify(name)} is in no release`);
-    if (declared === 0 && own(PENDING_1_0, kind)?.includes(name)) throw new Error(`${where}: ${kind} ${name} is pending in ifcx-param/1.0`);
     const i = releaseIndex(since);
     if (i > declared) throw new Error(`${where}: ${kind} ${name} needs ifcx-param/${since}`);
     if (i > needed) needed = i;
@@ -628,7 +625,10 @@ function loadChecks(d) {
       if (x.op === 'use' && Object.hasOwn(x, 'ref') === Object.hasOwn(x, 'slot')) throw new Error(`use ${x.id} takes exactly one of ref and slot`);
       if (keyless && (x.op === 'use' || x.op === 'element')) throw new Error('a repeat whose body holds a use or element needs a key');
       if (x.op === 'repeat' && (x.index === 'handedness' || shared.has(x.index))) throw new Error(`repeat index ${x.index} is a name of the shared namespace`);
-      if (x.op === 'repeat' && Object.hasOwn(x, 'index')) identifier(x.index, 'a repeat index name');
+      if (x.op === 'repeat' && Object.hasOwn(x, 'index')) {
+        if (typeof x.index !== 'string') throw new Error(`expected a repeat index name, got ${JSON.stringify(x.index)}`);
+        identifier(x.index, 'a repeat index name');
+      }
       if (Object.hasOwn(x, 'id')) {
         if (!ID_GRAMMAR.test(x.id) || opIds.has(x.id)) throw new Error(`op id ${JSON.stringify(x.id)} is outside the id grammar or not unique`);
         opIds.add(x.id); if (Array.isArray(x.of)) opOf[x.id] = x.of;

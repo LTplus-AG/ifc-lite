@@ -18,11 +18,8 @@ None of these programs or outputs is published, and none is an outside review.
 
 - **A second program written from the spec sketch.** Its author did not read the example tools.
   It reproduced every embedded document, pin, hash, baked path and flex case, and every stored
-  mesh the sketch gives rules for, point for point. It could not decide some error kinds from
-  the text alone, for example a flex case with a rejected input and a charge that crosses both an
-  instance limit and a per-file limit. The sketch states both now
-  ([Flex cases](spec-sketch.md#flex-cases), [Resource limits](spec-sketch.md#resource-limits)).
-  This is the cross-check of the example tools against the text. It shows agreement with
+  mesh the sketch gives rules for, point for point. What the sketch leaves undecided is in
+  [Annex C](spec-sketch.md#annex-c-open-items). This is the cross-check of the example tools against the text. It shows agreement with
   their illustrative values, not conformance: no specification or suite exists to conform to.
 - **IFC export.** A script following the [export mapping](export-ifc4.md) exported the catalog
   example as IFC4 and IFC4X3_ADD2; IfcOpenShell 0.8.2 validation reported 0 issues for both. The

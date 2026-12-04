@@ -35,14 +35,10 @@ error codes; the limit values and test vectors remain open.
 * **Semantic counters** cover intake, resolution, load, evaluation and expansion. They are
   meant to be deterministic: every conforming evaluator would count them the same way.
   The table's On exceed column gives each limit's kind of error; an evaluation error leaves
-  the instance **failed**, and each error gets a specified error code. A limit of N is
-  exceeded at N + 1. A load error never depends on a node's values, so the static cost bound
-  charges a slot `use` at zero; the slot candidate is charged per instance in
-  [step 4](../spec-sketch.md#steps), where exceeding a limit is an evaluation error. When a
-  *per-file limit* is exceeded, the remaining instances, the one being evaluated included,
-  are **pending**; when one charge exceeds both an instance limit and a per-file limit, the
-  per-file limit applies. The draft
-  proposes a conformance case for each semantic counter. Which instances are pending after a
+  the instance **failed**, and each error gets a specified error code. A load error never
+  depends on a node's values, so a slot candidate is charged per instance
+  ([step 4](../spec-sketch.md#steps)). A *per-file limit* that is exceeded leaves the remaining
+  instances, the one being evaluated included, **pending**. The draft proposes a conformance case for each semantic counter. Which instances are pending after a
   per-file limit depends on evaluation order, which is not fixed, so those limits are tested
   at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation

@@ -15,7 +15,7 @@ them.
 | `units.mjs` | Unit table, value-type table (dimension, IFCX dataType and quantity kind), exact decimal and quantity conversion. |
 | `lower.mjs` | Tokenizer and parser, lowering by position, the load rules below. |
 | `records.mjs` | Evaluation projections, hash preimages, baked nodes, the ifcx-param key table. |
-| `evaluate.mjs` | The example evaluator: scalars, context, datums and the v1.0 builtins with a signature (not `switch`, `len`, `at`, `sum`, `flatten`), flex cases, ports. It evaluates derived values by recursion, so a chain of several thousand derived values loads but overflows the stack when evaluated. |
+| `evaluate.mjs` | The example evaluator: scalars, context, datums and the v1.0 builtins, flex cases, ports. It does not expand a `use`, so it runs the root definition's checks only and does not test the values a `use` binds against the nested input's range and step. It evaluates derived values by recursion, so a chain of several thousand derived values loads but overflows the stack when evaluated. |
 | `mesh.mjs` | Illustrative mesh helpers and envelope boxes, as the sketch's [Meshes](../../spec-sketch.md#meshes) section describes them. |
 | `lib.mjs` | Re-exports the six files above; the scripts import from it. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
@@ -101,9 +101,7 @@ and `nearest` or `range` without one numeric key column, or a key column that is
 column. It also rejects a `form` other than `source` and `canonical`, a `kind` other than
 `definition` and `package`, a package in source form or without `for`, a `null` `licence` or
 `outputGrant`, a `repeat` index that is not a name (`true` and `false` included), a `lit` holding
-`null` or a dimension with a zero exponent, a `lit` holding `{q, u}` in a canonical document, and,
-in a document that declares `ifcx-param/1.0`, a pending 1.0 row: the ops `place`, `mirror` and
-`element` and the builtins `switch`, `len`, `at`, `sum` and `flatten`. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
+`null` or a dimension with a zero exponent, and a `lit` holding `{q, u}` in a canonical document. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
 frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a `rotate` with a
 member other than `axis` and `angle`, and a mirror plane that is not exactly one of `x`, `y`, `z`.
 
@@ -213,7 +211,7 @@ A malformed file gives failed checks and exit 1, not a crash.
 - Value rules on stored values: enum membership of value keys and instance overrides of type-scoped inputs (composition lets the occurrence
   win). Ranges and steps are checked on instances and in flex cases; a value an occurrence inherits
   is reported on the occurrence, not on its type node.
-- That a pinned node without a derived record carries the `failed` marker.
+- That an instance whose first evaluation failed carries the `failed` marker.
 - Strings: encoding for export or display, lone surrogates outside embedded documents, bidi
   controls. Two project nodes, two documents with one `id@version`, and the content of
   `ifclite::param::stale` and of slot `values`.

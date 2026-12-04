@@ -6,10 +6,9 @@ decision-makers: Louis Trümpler
 
 # Composition: nested definitions, child elements, bounded iteration and generated identity
 
-**Release:** v1.0 for `use`, slots, `element` outside a repeat, and `repeat` that produces no
-child elements. The `element` and `mirror` rows are pending, so a v1.0 document that uses them
-is a load error until M0 fixes them ([Release](../spec-sketch.md#definition-documents)). Keyed `repeat` producing shared-use children is v1.1; `repeat` over `element`
-is v1.3.
+**Release:** v1.0 for `use`, slots, and `repeat` that produces no child elements. `element`
+outside a repeat, `mirror` and keyed `repeat` producing shared-use children are v1.1; `repeat`
+over `element` is v1.3 ([Release](../spec-sketch.md#definition-documents)).
 
 
 ## Context and Problem Statement
@@ -73,9 +72,11 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
 * Nested **evaluation digests** enter the parent's `sourceHash` by use site, not
   deduplicated. A repin that changes only metadata the evaluation digest leaves out (licence
   fields, flex cases, top-level and input labels; [Hashes](../spec-sketch.md#hashes)) leaves the
-  evaluation digest and so `sourceHash` unchanged. Cycles between definitions are a load
-  error. A trust policy pins slot candidates and their dependencies by digest
-  ([0011](0011-versioning-distribution-and-resolution.md)).
+  evaluation digest and so `sourceHash` unchanged. A cycle between definitions through `ref`
+  is a load error. A slot candidate loads or fails as a document by itself; the limits that sum
+  over the expanded tree, and a cycle that closes through a slot value, are charged per
+  instance ([step 4](../spec-sketch.md#steps)). A trust policy pins slot candidates and their
+  dependencies by digest ([0011](0011-versioning-distribution-and-resolution.md)).
 * **Errors in children.** A generated child is evaluated with the top-level instance that
   generates it. An error while evaluating the child is an evaluation error of that top-level
   instance, and the outputs of the whole tree are written or none are

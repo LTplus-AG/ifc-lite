@@ -649,8 +649,8 @@ const direct = [
     { interface: { outputs: { o: { type: 'colour', expr: 1 } } } },
     { tables: { t: { keys: ['k'], columns: { k: { role: 'lookup', type: 'colour' } }, rows: {} } } },
     { tables: { t: { columns: { p: { role: 'property', property: 'x::P' } }, rows: {} } } },
-    { kind: 'package', columns: { k: { role: 'lookup', type: 'colour' } }, rows: {} },
-  ].every((d) => throws(() => lowered(d)))
+    { kind: 'package', for: 'example.org/a', columns: { k: { role: 'lookup', type: 'colour' } }, rows: {} },
+  ].every((d) => rejects({ inputs: {}, ...d }, /is not a value type/))
     && lowered({ kind: 'package', for: 'example.org/a', columns: { k: { role: 'lookup', type: { enum: 'DN' } } }, rows: {} }).columns.k.type.enum === 'DN'],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
@@ -670,7 +670,7 @@ const direct = [
     const element = [{ op: 'element', id: 'e', class: 'IfcMember' }, { op: 'group', id: 'g', ops: [{ op: 'element', id: 'e', class: 'IfcMember' }] },
       { op: 'repeat', id: 'q', count: 2, max: 2, index: 'j', key: '= "k"', body: { op: 'element', id: 'e', class: 'IfcMember' } }];
     return shared.every((b) => !loads('1.0', rep(b)) && loads('1.1', rep(b)))
-      && element.every((b) => !loads('1.0', rep(b)) && !loads('1.1', rep(b)) && !loads('1.2', rep(b)) && loads('1.3', rep(b)))
+      && element.every((b) => ['1.1', '1.2'].every((r) => rejects({ language: `ifcx-param/${r}`, inputs: {}, ...rep(b) }, /form elementInRepeat needs ifcx-param\/1\.3/)) && loads('1.3', rep(b)))
       && loads('1.0', rep({ op: 'use', id: 'u', slot: 's' })); }],
   ['each construct loads from its release and is a load error one release earlier', () => {
     const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
@@ -776,7 +776,8 @@ const direct = [
       && ['FootPrint', 'Annotation'].every((i) => !loads('1.0', rep(i)) && loads('1.1', rep(i)))
       && !loads('1.1', rep('Axis')) && loads('1.2', rep('Axis'))
       && ['Plan', 'body', 5].every((i) => RELEASES.every((r) => !loads(r, rep(i))))
-      && !loads('1.0', { representations: [{ identifier: 'Body', ops: [{ op: 'element', id: 'e', class: 'IfcMember', representations: [{ identifier: 'Axis', ops: [] }] }] }] }); }],
+      && rejects({ language: 'ifcx-param/1.1', inputs: {}, representations: [{ identifier: 'Body', ops: [{ op: 'element', id: 'e', class: 'IfcMember', representations: [{ identifier: 'Axis', ops: [] }] }] }] },
+        /identifier Axis needs ifcx-param\/1\.2/); }],
   ['the members of an anchor and of an interface output are closed lists', () =>
     [{ interface: { anchors: { a: { point: '= [0 m, 0 m, 0 m]', foo: 1 } } } }, { interface: { anchors: { a: { point: '= [0 m, 0 m, 0 m]', expr: '= 1' } } } },
       { interface: { outputs: { t: { type: 'length', expr: '= 1 m', foo: 1 } } } }, { interface: { outputs: { t: { type: 'length', expr: '= 1 m', point: '= 1' } } } }]
@@ -937,13 +938,17 @@ const direct = [
     const d = (expr) => ({ form: 'canonical', derived: { n: { type: 'length', expr } } });
     return rejects(d({ op: 'lit', args: [null] }), /malformed lit/) && rejects(d({ op: 'lit', args: [1, { m: 1, s: 0 }] }), /malformed lit/)
       && rejects(d({ op: 'lit', args: [{ q: '5', u: 'm' }] }), /holds \{q, u\}/) && !throws(() => lowered(d({ op: 'lit', args: [5, { m: 1 }] }))); }],
-  ['a repeat index is a name, never true or false', () => {
+  ['a repeat index is a name, never true or false, and never a list', () => {
     const body = (index) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 1, max: 1, index, body: { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' } }] }] });
-    return rejects(body('true'), /repeat index/) && rejects(body('1i'), /repeat index/) && !throws(() => lowered(body('i'))); }],
-  ['in a v1.0 document a pending 1.0 row (place, mirror, element, switch, len, at, sum, flatten) is a load error; in v1.1 it loads', () => {
-    const place = { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]', emit: false }, { op: 'place', id: 'p', of: ['b'] }] }] };
-    const len = { inputs: { w: { type: 'integer', default: 1 } }, derived: { n: { type: 'integer', expr: '= len([w])' } } };
-    return [place, len].every((d) => !loads('1.0', d) && loads('1.1', d)); }],
+    return rejects(body('true'), /repeat index/) && rejects(body('1i'), /repeat index/) && rejects(body(['i']), /expected a repeat index name, got \["i"\]/)
+      && !throws(() => lowered(body('i'))); }],
+  ['the ops place, mirror and element and the builtins switch, len, at, sum and flatten are 1.1: in a v1.0 document each is a load error', () => {
+    const b = { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]', emit: false };
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    const w = { w: { type: 'integer', default: 1 } };
+    const docs = [body(b, { op: 'place', id: 'p', of: ['b'] }), body(b, { op: 'mirror', id: 'm', of: ['b'], plane: { x: '= 0 m' } }), body({ op: 'element', id: 'e', class: 'IfcMember' }),
+      ...['switch(w)', 'len([w])', 'at([w], 0)', 'sum([w])', 'flatten([[w]])'].map((x) => ({ inputs: w, derived: { n: { type: 'integer', expr: '= ' + x } } }))];
+    return docs.every((d) => rejects({ language: 'ifcx-param/1.0', inputs: {}, ...d }, /(op|builtin) \w+ needs ifcx-param\/1\.1/) && loads('1.1', d)); }],
   ['a lambda variable shadows an enum name in its body; outside it a bare enum name is still a load error', () => {
     const d = (expr) => ({ enums: { DN: ['a'] }, derived: { r: { type: 'integer', expr } } });
     return loads('1.2', d('= sum(map([1], DN => DN))')) && !loads('1.2', d('= sum(map([1], x => DN))')); }],

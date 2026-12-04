@@ -6,7 +6,7 @@ December 2026. "ifcx-param" is a working title, not a buildingSMART name. No lic
 specification text has been chosen. Comments go to the [issues](README.md#how-to-comment).
 Terms are in the [glossary](spec-sketch.md#glossary).
 
-**What is asked:** answers to the four [questions for the IFCX group](#questions-for-the-ifcx-group).
+**What I ask:** answers to the four [questions for the IFCX group](#questions-for-the-ifcx-group).
 The rest of this document is background to them.
 
 ## Problem

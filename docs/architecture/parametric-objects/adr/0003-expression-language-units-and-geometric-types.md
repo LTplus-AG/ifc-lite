@@ -44,9 +44,9 @@ and `path`; a quantity input or value is typed by its kind (`length`, `angle`, `
 the others in the [value-type table](../spec-sketch.md#values-types-and-units)). `point`, `vector`,
 `frame`, `list` and `record` are types of expressions only: no input, derived value or column
 declares one, and whether a later release allows that is
-[pending](../spec-sketch.md#annex-c-open-items). No user-defined functions (a lambda, v1.2, is
-allowed only as a direct argument of `map`, a lambda as a lambda's body is pending, and `=>` is the
-one right-associative operator), no recursion, no unbounded loops; list operations take a declared maximum
+[pending](../spec-sketch.md#annex-c-open-items). No user-defined functions (lambdas, v1.2, appear
+only as [`map` arguments](../spec-sketch.md#builtins); `=>` is the one right-associative operator),
+no recursion, no unbounded loops; list operations take a declared maximum
 length. `derived` expressions form a DAG; cycles are a load error.
 
 * **Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In `form: "source"`
@@ -81,7 +81,7 @@ length. `derived` expressions form a DAG; cycles are a load error.
   a load error.
   `pow` takes an integer literal exponent within a load limit, with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
-* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths; two for a 2D op, v1.1), `axis`
+* **Frames** (v1.0 for `at`; `mirror` v1.1). `at` is a rigid frame: `origin` (three lengths; two for a 2D op, v1.1), `axis`
   (local z) and `refDirection` (local x), each three dimensionless numbers, or (v1.3, the stair
   draft's pitch frame) `origin` plus `rotate`. A zero-length `axis` or `refDirection`, or the two
   not orthogonal, is an evaluation error ([ops](../spec-sketch.md#ops)).

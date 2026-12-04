@@ -24,9 +24,9 @@ uses public previews of ISO 16757 only.
   that build them and recompute every hash and path from the file alone. Build and check share
   code, so a passing check shows self-consistency only. Every digest is illustrative.
 - A second program, written from the sketch without reading those scripts, reproduced the
-  examples' documents, hashes, flex cases and meshes. Some error kinds it could not decide
-  from the text; those are [open items](spec-sketch.md#annex-c-open-items)
-  ([what was run](review-log.md)). It is not published.
+  examples' documents, pins, hashes, baked paths and flex cases, and the meshes the sketch gives
+  rules for ([what was run](review-log.md)). What the sketch leaves undecided is in
+  [Annex C](spec-sketch.md#annex-c-open-items). The program is not published.
 - Both IFCX files load in the IFC5 reference validator with 0 errors. It checks attribute
   values against schemas only, nothing about parametric meaning.
 - No conforming evaluator, no conformance suite, no adopter, no outside review. The scripts'
@@ -79,6 +79,6 @@ One specification, released in stages. Each construct's release is in a Release 
 | Release | Status | Covers |
 |---|---|---|
 | v1.0 catalog products | draft, most detail | Sizes, catalog tables, ports, clearance envelopes, nested definitions, stored geometry; IFC4 and IFC4.3 export planned |
-| v1.1 hosted openings | direction; example files exist | Doors and windows that cut the wall they sit in, plan symbols, datums (named reference planes) |
+| v1.1 hosted openings | direction; example files exist | Doors and windows that cut the wall they sit in, plan symbols, datums (named reference planes), child elements and mirrored copies |
 | v1.2 layered and linear systems | direction | Walls and runs along a path, layer and profile sets, joins |
 | v1.3 generative assemblies | direction | Railings, stairs and other products that repeat child elements |

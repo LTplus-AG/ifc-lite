@@ -19,7 +19,7 @@
  * Output identity is unverifiable for IFCX rows: its meshes carry no element geometry hash, and the report says so.
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,13 +53,18 @@ function parseArgs(argv) {
 
 function main(opt) {
   if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
-  if (opt.resume && opt.rounds) throw new Error('--rounds cannot change on --resume: the run reuses its order.json');
-  const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
-  const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
   const out = resolve(opt.out);
-  mkdirSync(out, { recursive: true });
   const planPath = join(out, 'ifcx-plan.json');
-  writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  if (opt.resume && existsSync(planPath)) {
+    // The run reuses its order.json and sides: resume exactly the plan it started with.
+    const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist'].filter((key) => opt[key] !== undefined);
+    if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
+  } else {
+    const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
+    const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
+    mkdirSync(out, { recursive: true });
+    writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  }
   const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
   if (opt.resume) args.push('--resume');
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);

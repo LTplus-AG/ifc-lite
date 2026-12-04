@@ -20,7 +20,7 @@ function page({ spans, settled = true, hook, settleAt = 400 }) {
   globalThis.__benchT0 = t0;
   globalThis.__benchSettle = { at: at(settleAt), settlePaint: at(settleAt + 10), publish: at(300), publishPaint: at(310), change: t0 };
   // An IFCX load never finishes its trace: end stays null.
-  globalThis.__IFC_LITE_LOAD_TRACE__ = { loads: () => [{ start: t0 + 1, end: null, attrs: {}, spans: spans.map((s) => ({ ...s, start: at(s.start), end: at(s.end) })) }] };
+  globalThis.__IFC_LITE_LOAD_TRACE__ = { loads: () => [{ loadId: 'm', start: t0 + 1, end: null, attrs: {}, spans: spans.map((s) => ({ ...s, start: at(s.start), end: at(s.end) })) }] };
   globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ loading: !settled, models: new Map([['m', { loadState: settled ? 'complete' : 'loading' }]]) }) };
   if (hook === undefined) delete globalThis.__ifc_lite_scene_settled__; else globalThis.__ifc_lite_scene_settled__ = hook;
   globalThis.__ifc_lite_scene_settled_supported__ = true;
@@ -56,12 +56,17 @@ test('a published, settled load without a camera.fit span is held, then fails wi
   assert.equal(failed.interactiveMs, undefined);
 });
 
-test('a model the IFCX branch marked as failed fails the sample at once with its reason', () => {
+// #12753: a failed IFCX parse used to hold the sample until the scoreboard timeout.
+test('a model the IFCX branch marked as failed fails the sample at once; an earlier open\'s failed model does not', () => {
   page({ spans: [], hook: () => true });
-  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ loading: false, models: new Map([['m', { loadState: 'error', loadError: 'IFCX parsing failed: bad json' }]]) }) };
+  const store = (id) => ({ getState: () => ({ loading: false, models: new Map([[id, { loadState: 'error', loadError: 'IFCX parsing failed: bad json' }]]) }) });
+  globalThis.__ifc_lite_viewer_store__ = store('m');
   assert.match(interactiveProbeIfcx(1).error, /IFCX load failed: IFCX parsing failed: bad json/);
+  globalThis.__ifc_lite_viewer_store__ = store('older-open');
+  assert.equal(interactiveProbeIfcx(1), null);
 });
 
+// #12753: several .ifcx files open as one composed load (useFileCommands.tsx routeOpenedFiles), not one per file.
 test('several IFCX files open as one composed stack: the clock and the rule wait for one load', async () => {
   const counts = [];
   const fake = {

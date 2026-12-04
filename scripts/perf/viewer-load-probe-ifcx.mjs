@@ -53,14 +53,16 @@ export function interactiveProbeIfcx(count) {
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
   const published = loads.map((l) => end(l, 'finalize.publish'));
   const models = [...(s.models?.values?.() ?? [])];
-  // A failed parse or composition marks the model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
-  const failed = models.find((m) => m.loadState === 'error');
+  // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at
+  // the timeout. Only this load's model (trace loadId = model id): an earlier open's failed model may still be there.
+  const failed = loads.map((l) => s.models?.get?.(l.loadId)).find((m) => m?.loadState === 'error');
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
   const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
-  if (published.some((v) => v === null) || !settled) { st.ifcxReadyAt = null; return null; }
+  if (published.some((v) => v === null) || !settled) return null;
   const now = performance.now();
   const fitted = loads.map((l) => end(l, 'camera.fit'));
-  // Start of the current published-and-settled interval: the clock of the missing camera.fit wait.
+  // First time the load was otherwise ready: the clock of the missing camera.fit wait. Never restarted, so the cap
+  // stays a hard bound even when after-load work flips the store's loading state.
   st.ifcxReadyAt ??= now;
   if (fitted.some((v) => v === null)) {
     if (now - st.ifcxReadyAt < MISSING_UPLOAD_CAP_MS) return null;

@@ -19,7 +19,7 @@
  * Output identity is unverifiable for IFCX rows: its meshes carry no element geometry hash, and the report says so.
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +52,16 @@ export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds, a
     sides: { base: { label: base, dist: resolve(baseDist) }, branch: { label: branch, dist: resolve(branchDist) } } };
 }
 
+/** The floor must be an A/A report with a floor for every fixture and lane of the plan, or the verdicts would fall back to own floors. */
+function checkAaReference(plan) {
+  let ref;
+  try { ref = JSON.parse(readFileSync(plan.aaReference, 'utf8')); } catch (err) { throw new Error(`--aa-reference is not a readable JSON report: ${plan.aaReference} (${err.message})`); }
+  if (ref.kind !== 'aa' || !ref.floors) throw new Error(`--aa-reference is not an A/A report with floors: ${plan.aaReference}`);
+  for (const f of plan.fixtures) for (const lane of plan.lanes) {
+    if (!ref.floors[f.name]?.[lane]) throw new Error(`--aa-reference has no floor for ${f.name} / ${lane}`);
+  }
+}
+
 const FLAGS = new Set(['resume', 'aa']);
 const OPTIONS = new Set(['out', 'base-dist', 'branch-dist', 'rounds', 'plan', 'fixtures', 'aa-reference']);
 
@@ -77,12 +87,12 @@ function main(opt) {
     const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist', 'aa-reference'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
   } else {
-    if (existsSync(planPath)) throw new Error(`${planPath} exists; pass --resume or use a new --out`);
+    for (const f of ['ifcx-plan.json', 'samples.jsonl', 'order.json']) if (existsSync(join(out, f))) throw new Error(`${join(out, f)} exists; pass --resume or use a new --out`);
     const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
     const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true,
       rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
     for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
-    if (plan.aaReference && !existsSync(plan.aaReference)) throw new Error(`--aa-reference not found: ${plan.aaReference}`);
+    if (plan.aaReference) checkAaReference(plan);
     // Written only once every check has passed, so a refused run never leaves a plan behind.
     mkdirSync(out, { recursive: true });
     writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
@@ -92,6 +102,8 @@ function main(opt) {
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);
   // Fixture paths in the plan are relative to the repository root; the floor travels in the plan.
   const child = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: resolve(HERE, '../..') });
+  // A run the child refused before its first sample leaves nothing to resume: drop the plan so a corrected rerun can start.
+  if (child.status !== 0 && !opt.resume && !existsSync(join(out, 'samples.jsonl'))) rmSync(planPath, { force: true });
   if (child.error) throw child.error;
   if (child.signal) throw new Error(`load-scoreboard.mjs was killed by ${child.signal}`);
   return child.status ?? 1;

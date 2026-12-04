@@ -146,11 +146,19 @@ test('the IFCX wrapper refuses a resume that would change or lack its saved plan
     assert.equal(r.status, 2);
     assert.match(r.stderr, /drop --rounds/);
     r = run('--out', saved, '--aa', '--base-dist', dir, '--branch-dist', dir);
+    assert.equal(r.status, 2);
     assert.match(r.stderr, /exists; pass --resume/);
     assert.equal(read(planPath, 'utf8'), '{"kind":"aa","rounds":5}\n', 'a refused run leaves the saved plan untouched');
 
     r = run('--out', join(dir, 'aa'), '--aa', '--base-dist', join(dir, 'x'), '--branch-dist', join(dir, 'y'));
     assert.match(r.stderr, /same dist twice/);
+    const dist = join(dir, 'dist');
+    mkdirSync(dist);
+    writeFileSync(join(dist, 'index.html'), '');
+    const notAReport = fileURLToPath(new URL('./ifcx-load-plan.json', import.meta.url));
+    r = run('--out', join(dir, 'cmp'), '--base-dist', dist, '--branch-dist', dist, '--aa-reference', notAReport);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /not an A\/A report with floors/);
     r = run('--out', join(dir, 'aa'), '--out-of-place');
     assert.match(r.stderr, /unknown or incomplete argument/);
   } finally {

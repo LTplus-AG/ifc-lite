@@ -5,10 +5,11 @@
 //! `UR2: ApplicationFullName, Version`, so a merged file may not write two
 //! applications sharing them. Two files exported by the same tool carry the
 //! same one. A later model's application equal in identifier, full name and
-//! version (raw attribute text) to one already written is remapped onto it and
-//! withheld; the first one's developer stands for both, and the repeat's
-//! developer organization is still written. Applications sharing only some of
-//! the three are left alone, and so is a repeat inside one model.
+//! version (raw attribute text, read as UTF-8 like the TypeScript twin) to one
+//! already written is remapped onto it and withheld; the first one's developer
+//! stands for both, and the repeat's developer organization is still written.
+//! Applications sharing only some of the three are left alone, and so is a
+//! repeat inside one model.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,23 +18,22 @@ use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::slot::IfcApplication;
 
 /// Final ids of the applications written so far, by version + full name + identifier.
-pub(super) type WrittenApplications = HashMap<Vec<u8>, u32>;
+pub(super) type WrittenApplications = HashMap<String, u32>;
 
-fn application_key(line: &[u8]) -> Option<Vec<u8>> {
+fn application_key(line: &[u8]) -> Option<String> {
     // An unreadable attribute is no basis for calling two records one application.
     let record = StepRecord::parse(line)?;
-    let attributes = [
-        record.attr(IfcApplication::VERSION.index())?,
-        record.attr(IfcApplication::APPLICATION_FULL_NAME.index())?,
-        record.attr(IfcApplication::APPLICATION_IDENTIFIER.index())?,
-    ];
-    let capacity = attributes.iter().map(|attr| attr.len()).sum::<usize>()
-        + 3 * std::mem::size_of::<usize>();
-    let mut key = Vec::with_capacity(capacity);
-    for attr in attributes {
-        // Preserve raw text and attribute boundaries, including non-UTF-8 bytes.
-        key.extend_from_slice(&attr.len().to_le_bytes());
-        key.extend_from_slice(attr);
+    let mut key = String::new();
+    for slot in [
+        IfcApplication::VERSION,
+        IfcApplication::APPLICATION_FULL_NAME,
+        IfcApplication::APPLICATION_IDENTIFIER,
+    ] {
+        // Raw text read as UTF-8, as the TypeScript twin reads it; the length keeps the boundaries.
+        let attr = String::from_utf8_lossy(record.attr(slot.index())?);
+        key.push_str(&attr.len().to_string());
+        key.push(':');
+        key.push_str(&attr);
     }
     Some(key)
 }
@@ -48,7 +48,9 @@ pub(super) fn unify_applications(
     plan: &mut ModelPlan,
     written: &mut WrittenApplications,
 ) {
-    let mut own = WrittenApplications::new();
+    // This model's first occurrences join `written` only after it, so a repeat inside it is
+    // left alone.
+    let mut own: Vec<(String, u32)> = Vec::new();
     for &id in &index.order {
         if index.type_of.get(&id).is_none_or(|t| t != "IFCAPPLICATION")
             || !included.contains(&id)
@@ -57,17 +59,16 @@ pub(super) fn unify_applications(
             continue;
         }
         let Some(key) = index.line_bytes(id).and_then(application_key) else { continue };
-        match written.get(&key) {
-            Some(&first) => {
-                plan.shared_remap.insert(id, first);
-                plan.skip.insert(id);
-            }
-            None => {
-                own.entry(key).or_insert(id.saturating_add(offset));
-            }
+        if let Some(&first) = written.get(&key) {
+            plan.shared_remap.insert(id, first);
+            plan.skip.insert(id);
+        } else if !own.iter().any(|(k, _)| *k == key) {
+            own.push((key, id.saturating_add(offset)));
         }
     }
-    written.extend(own);
+    for (key, id) in own {
+        written.insert(key, id);
+    }
 }
 
 #[cfg(test)]

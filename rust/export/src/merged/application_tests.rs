@@ -118,3 +118,17 @@ fn applications_whose_identifying_attributes_cannot_be_read_are_not_unified() {
     assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2);
     assert_no_dangling(&out);
 }
+
+/// `#0` is no valid instance name, but the reader takes it: it is written, and a repeat after it in the
+/// same file is left alone like any other.
+#[test]
+fn an_application_numbered_zero_is_written() {
+    let zero = file("a", SKETCHUP, "BIM-Tools", "").replace("#5", "#0");
+    let out = merge(std::slice::from_ref(&zero), &[]);
+    assert_eq!(lines(&out, "IFCAPPLICATION").len(), 1, "{out}");
+    assert_no_dangling(&out);
+    let twin = zero.replace("ENDSEC;\nEND", &format!("#9=IFCAPPLICATION(#6,{SKETCHUP});\nENDSEC;\nEND"));
+    let out = merge(&[twin], &[]);
+    assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2, "{out}");
+    assert_no_dangling(&out);
+}

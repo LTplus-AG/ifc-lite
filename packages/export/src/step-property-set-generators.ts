@@ -83,8 +83,9 @@ export function generatePropertySetEntities(
       // A unit the edit did not name stays the source member's own `Unit`
       // reference: `findUnitId` resolves length units only, so a mass, angle or
       // derived unit would be re-emitted as `$` (the property would then read in
-      // the project unit).
-      const sourceUnitId = prop.unit ? sourceUnits?.get(pset.name)?.get(prop.name) : undefined;
+      // the project unit). `sourceUnits` only holds members whose edit named no
+      // unit, so reuse does not depend on the overlay carrying a unit symbol.
+      const sourceUnitId = sourceUnits?.get(pset.name)?.get(prop.name);
       const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
         ? sourceUnitId
         : prop.unit ? findUnitId(ctx, prop.unit, effective) : null;

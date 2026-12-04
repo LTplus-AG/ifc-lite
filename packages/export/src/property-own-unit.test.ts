@@ -154,6 +154,19 @@ describe('property own Unit survives an edited set', () => {
     expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Mass',\$,IFCMASSMEASURE\(20\.?0*\),#\d+\);/);
   });
 
+  it('keeps the source Unit of an edited property although the overlay carries no unit symbol', async () => {
+    const { store } = await setup();
+    // An extractor whose answer lacks the unit symbol: reuse must follow the edit (it named no unit), not that symbol.
+    const view = new MutablePropertyView(null, 'test-model');
+    view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id).map(set => ({
+      ...set,
+      properties: set.properties.map(({ unit: _unit, unitSiScale: _scale, ...rest }) => rest),
+    })));
+    view.setProperty(74, 'Pset_Warranty', 'Mass', 20, PropertyValueType.Real);
+    const out = decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Mass',\$,IFCMASSMEASURE\(20\.?0*\),#120\);/);
+  });
+
   it('keeps a plane-angle conversion-based unit on the edited property', async () => {
     const { store, view } = await setup();
     view.setProperty(74, 'Pset_Warranty', 'Angle', 45, PropertyValueType.Real);

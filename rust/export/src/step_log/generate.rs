@@ -95,12 +95,12 @@ fn pset_lines(
             let id = pass.allocate()?;
             let value = serialize_nominal_value(&prop.value, prop.ty, prop.data_type.as_deref());
             // A unit the edit did not name stays the source member's own
-            // `Unit` reference; `unit_token` resolves length units only.
-            let source_unit = prop
-                .unit
-                .as_deref()
-                .filter(|u| !u.is_empty())
-                .and_then(|_| source_units.get(&pset.name).and_then(|m| m.get(&prop.name)).copied())
+            // `Unit` reference; `unit_token` resolves length units only. The
+            // collector only records such members, whatever symbol the overlay carries.
+            let source_unit = source_units
+                .get(&pset.name)
+                .and_then(|m| m.get(&prop.name))
+                .copied()
                 .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
             let unit = match source_unit {
                 Some(u) => format!("#{u}"),

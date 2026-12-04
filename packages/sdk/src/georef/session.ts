@@ -212,6 +212,9 @@ export class GeoreferencingSession {
         .filter(([f, value]) => value !== undefined && (f !== 'Name' || String(value).trim() !== ''))) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
+    // With no usable Name of its own, the reader names the CRS by the operation's TargetCRS (#12665).
+    const target = text(facts.ePSetMapConversion?.values['TargetCRS']);
+    if (crs && mc && crs.Name === undefined && target?.trim()) crs.Name = target;
     // A named ePSet_ProjectedCRS with no operation set still declares its CRS, as the reader says (#12665).
     if (!mc && crs?.Name === undefined) return none();
     // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.

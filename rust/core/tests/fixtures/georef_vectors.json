@@ -67,6 +67,7 @@
     "epset_map_conversion_ifc2x3",
     "epset_projected_crs_only_ifc2x3",
     "epset_projected_crs_only_blank_name_falls_back_to_site",
+    "epset_projected_crs_only_blank_name_declares_nothing",
     "epset_map_conversion_millimetre_unit",
     "epset_map_unit_label_DECAMETRE",
     "epset_map_unit_label_HECTOMETRE",
@@ -498,6 +499,14 @@
         "geodeticDatum": "CH1903+",
         "mapUnit": "METRE",
         "mapUnitScale": 1.0
+      }
+    },
+    {
+      "name": "epset_projected_crs_only_blank_name_declares_nothing",
+      "_note": "#12665: alone, a CRS-only ePSet_ProjectedCRS with a blank Name declares nothing (a blank Name is no name, as in Rust).",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0ppppppppppppppppppppp',$,'P',$,$,$,$,$,$);\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('  '),$);\n#21=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);\n#23=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#21));\n#24=IFCRELDEFINESBYPROPERTIES('0ccccccccccccccccccccc',$,$,$,(#1),#23);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": false
       }
     },
     {

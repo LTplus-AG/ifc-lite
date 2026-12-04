@@ -48,10 +48,10 @@ describe('RFC 8785 shared vectors (tests/vectors/jcs/rfc8785.json)', () => {
 });
 
 describe('jcs unsupported values', () => {
-  const rejects = (value: unknown, code: string) =>
+  const rejects = (value: unknown, code: string, message?: RegExp) =>
     assert.throws(
       () => jcsCanonicalString(value),
-      (e: unknown) => e instanceof JcsError && e.code === code,
+      (e: unknown) => e instanceof JcsError && e.code === code && (!message || message.test(e.message)),
     );
 
   it('rejects NaN and both infinities', () => {
@@ -79,35 +79,25 @@ describe('jcs unsupported values', () => {
   });
 
   it('rejects accessor properties, so no getter runs while serialising (PR #12778)', () => {
-    const accessor = (value: unknown) =>
-      assert.throws(
-        () => jcsCanonicalString(value),
-        (e: unknown) => e instanceof JcsError && e.code === 'unsupported-type' && /is an accessor/.test(e.message),
-      );
-    accessor(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }));
-    // Each getter below would mutate the array mid-walk (remove an index, fill a hole that
-    // hides an extra key from the count, shrink the length) if it were allowed to run.
-    const removes = [0, 1, 2];
-    // The hole is part of the input under test.
-    // eslint-disable-next-line no-sparse-arrays
-    const fills = Object.assign([0, , 2], { x: 9 });
-    const shrinks = [0, 1, 2];
-    const mutations: [unknown[], () => void][] = [
-      [removes, () => delete removes[1]],
-      [fills, () => (fills[1] = 1)],
-      [shrinks, () => (shrinks.length = 1)],
-    ];
-    for (const [arr, mutate] of mutations) {
+    rejects(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }), 'unsupported-type', /is an accessor/);
+    // Each getter would mutate the array mid-walk if it were allowed to run.
+    const withGetter = (arr: unknown[], mutate: (arr: unknown[]) => void) =>
       Object.defineProperty(arr, 0, {
         get() {
-          mutate();
+          mutate(arr);
           return 0;
         },
         enumerable: true,
         configurable: true,
       });
-      accessor(arr);
-    }
+    // Removes an index.
+    rejects(withGetter([0, 1, 2], (a) => delete a[1]), 'unsupported-type', /is an accessor/);
+    // Fills a hole that hides an extra key from the count. The hole is part of the input.
+    // eslint-disable-next-line no-sparse-arrays
+    const fills = Object.assign([0, , 2], { x: 9 });
+    rejects(withGetter(fills, (a) => (a[1] = 1)), 'unsupported-type', /is an accessor/);
+    // Shrinks the length.
+    rejects(withGetter([0, 1, 2], (a) => (a.length = 1)), 'unsupported-type', /is an accessor/);
   });
 
   it('rejects symbol keys and extra array properties instead of dropping them', () => {

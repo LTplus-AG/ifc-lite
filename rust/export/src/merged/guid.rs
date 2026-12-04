@@ -274,8 +274,7 @@ impl KeptApart {
             self.count, named.join(", "),
         );
         std::iter::once(kept)
-            .chain(duplicate_sets::duplicate_set_warning(out, &self.ids, &self.models))
-            .chain(duplicate_sets::untyped_type_warning(out, &self.ids, untyped, &self.models))
+            .chain(duplicate_sets::kept_apart_warnings(out, &self.ids, untyped, &self.models))
             .collect()
     }
 }

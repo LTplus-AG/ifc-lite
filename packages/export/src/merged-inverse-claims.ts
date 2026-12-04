@@ -272,7 +272,7 @@ export function claimInverses(
           const members = live(rule.claimed);
           const claimedIds = claims.membersOf(rule.inverse);
           const redundant = dedupe ? members.filter(ref => claimedIds.has(finalId(ref))) : [];
-          const typeRef = relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
+          const typeRef = redundant.length > 0 && relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
           for (const ref of redundant) { strip.add(ref); if (typeRef !== undefined) claims.untyped.push([finalId(ref), finalId(typeRef)]); }
           if (redundant.length > 0 && redundant.length === members.length) skip = true;
         } else {

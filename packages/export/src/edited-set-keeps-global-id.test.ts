@@ -153,6 +153,14 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own').some((l) => new RegExp(`[(,]#${value}[,)]`).test(l))).toBe(true);
   });
 
+  it('a merge of the edited model alone keeps the GlobalId, as nothing can unify with it', async () => {
+    const store = await parse(SOURCE);
+    const view = editedView(store, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    const { content } = await new MergedExporter([{ id: 'b', name: 'B', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' });
+    const [set] = recordsOf(new TextDecoder().decode(content), 'IFCPROPERTYSET', 'Pset_Own');
+    expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+  });
+
   // The model the issue was reported on; fixtures are not committed (AGENTS.md).
   const FZK_HAUS = resolve(new URL('.', import.meta.url).pathname, '../../../tests/models/ara3d/AC20-FZK-Haus.ifc');
   it.skipIf(!existsSync(FZK_HAUS))('AC20-FZK-Haus (skipped without `pnpm fixtures`): wall #15042 keeps Pset_WallCommon\'s GlobalId when ThermalTransmittance is edited', async () => {

@@ -14,6 +14,10 @@ const SOURCE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nD
 #30=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);\n\
 #32=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30));\n\
 #33=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#32);\n\
+#50=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('t'),$);\n\
+#51=IFCPROPERTYSET('3twoRelSetGlobalId0001',$,'Pset_TwoRels',$,(#50));\n\
+#52=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',$,$,$,(#8),#51);\n\
+#53=IFCRELDEFINESBYPROPERTIES('3twoRelRelBGlobalId001',$,$,$,(#9),#51);\n\
 #60=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);\n\
 #61=IFCPROPERTYSET('4dupSetGlobalId0000001',$,'Pset_Dup',$,(#60));\n\
 #62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',$,$,$,(#8,#9),#61);\n\
@@ -53,4 +57,14 @@ fn of_two_relations_the_withheld_one_gives_its_global_id() {
     assert!(!copy.contains("'4dupSetGlobalId0000001'"), "the copy took the set #9 still has:\n{output}");
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('4dupRelOwnGlobalId0001'"), "{output}");
+}
+
+#[test]
+fn a_set_another_relation_still_names_keeps_its_global_id_off_the_copy() {
+    let output = export_edit("Pset_TwoRels", "T");
+    // TS also still writes #51 for #9; Rust withholds it (#12647).
+    let copy = output.lines().find(|l| l.contains("'Pset_TwoRels'") && !l.starts_with("#51=")).expect("copy");
+    assert!(!copy.contains("'3twoRelSetGlobalId0001'"), "the copy took the set #9 still has:\n{output}");
+    let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
+    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('3twoRelRelAGlobalId001'"), "{output}");
 }

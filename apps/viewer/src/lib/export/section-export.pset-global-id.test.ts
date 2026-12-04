@@ -35,7 +35,13 @@ test('a cropped merge of a file and its edited copy keeps the edit (#12616)', as
   const edited: MergeModelInput = { id: 'b', name: 'B', dataStore: editedStore, mutationView: view };
   const prepared = await sectionMergeInputs([original, edited], none, 'IFC4', () => ({ planes: [] }));
   const merged = new TextDecoder().decode((await new MergedExporter(prepared.inputs).exportAsync({ schema: 'IFC4' })).content);
+  const lines = merged.split('\n');
   const value = /^#(\d+)=IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('changed'\)/m.exec(merged)?.[1];
   assert.ok(value, merged);
-  assert.ok(merged.split('\n').some(line => line.includes("'Pset_Own'") && new RegExp(`[(,]#${value}[,)]`).test(line)), merged);
+  const holds = new RegExp(`[(,]#${value}[,)]`);
+  const set = lines.find(line => line.includes("'Pset_Own'") && holds.test(line))?.match(/^#(\d+)=/)?.[1];
+  assert.ok(set, merged);
+  // The edited set is related to a wall, and A's unedited set still holds 'a'.
+  assert.ok(lines.some(line => line.includes('=IFCRELDEFINESBYPROPERTIES(') && line.endsWith(`,#${set});`)), merged);
+  assert.match(merged, /IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('a'\)/);
 });

@@ -123,9 +123,7 @@ fn pset_lines(
         }
         let set_id = pass.allocate()?;
         let source = reuse.sources.get(&pset.name).and_then(Option::as_ref);
-        // Replaced only when every relation of this element naming the set is withheld; `settle` can withhold a set still named (#12647).
-        let replaced = source.filter(|(_, rels)| rels.iter().all(|r| pass.skip.contains(r)));
-        let guid = kept_global_id(pass, claimed, replaced.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
+        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
             .unwrap_or_else(|| global_id(pass, host, set_id));
         lines.push((
             set_id,
@@ -209,10 +207,11 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
     resolved
 }
 
-pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
+pub(crate) fn generate(pass: &mut Pass<'_, '_>, mut collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    // Source sets and relations whose GlobalId a copy has already kept (#12616).
-    let mut claimed: HashSet<u32> = HashSet::new();
+    // Source sets and relations whose GlobalId a copy has already kept, or
+    // that a written relation still names (#12616).
+    let mut claimed: HashSet<u32> = std::mem::take(&mut collected.still_named);
     for (host, psets, reuse) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;

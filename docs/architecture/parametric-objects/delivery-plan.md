@@ -98,7 +98,7 @@ M5 (index, signing, IFC2x3, node graph) is outside this plan.
 
 | Item | Needed by |
 |---|---|
-| IFCX group question on procedural geometry | before W1.7 freezes the record schema |
+| IFCX group question on procedural geometry | before the record schema is frozen; W1.7 starts without it and records its assumption |
 | Three ETIM MC classes picked by a third party; until then M1b uses three provisional classes, marked as such | before v1.0 is announced |
 | Legal review of the output grant | first published definitions, M1b |
 | Contact with ISO/TC 59/SC 13/WG 11 | before any submission |

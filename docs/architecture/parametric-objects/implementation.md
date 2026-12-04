@@ -82,39 +82,39 @@ file. This exception sits against the Rust-first rule in AGENTS.md:6.
 ### Geometry through the public API
 
 `rust/param` calls what `rust/geometry` already exports. The API is unit-agnostic
-(`construction/mod.rs:7`); passing metres is a `rust/param` choice. It uses the re-exported
-`nalgebra` types (`lib.rs:223`), not its own `nalgebra` dependency:
+(module docs of `construction/mod.rs`); passing metres is a `rust/param` choice. It uses the
+`nalgebra` types `lib.rs` re-exports, not its own `nalgebra` dependency:
 
 | Op | Call | Where | Failure |
 |---|---|---|---|
-| `extrude`, `block` | `extrude_profile(&Profile2D, depth, Option<Matrix4<f64>>) -> Result<Mesh>` | `rust/geometry/src/extrusion.rs:19`, re-exported at `lib.rs:243` | `Err` |
-| `difference` | `ClippingProcessor::subtract_operand` (plain weld, boolean-operand path) | `csg/mod.rs:303` | some `GroupCut::Rejected` variants (`csg/group_cut.rs:68-90`), see below |
-| clip planes | `ClippingProcessor::clip_mesh(&Mesh, &Plane) -> Result<Mesh>`; keeps front triangles and splits straddlers, does not cap the cut (`csg/mod.rs:438-480`) | `csg/mod.rs:438` | `Err` |
-| `union` | `kernel::mesh_bridge::union` | `kernel/mesh_bridge.rs:279` | budget trip, see below |
+| `extrude`, `block` | `extrude_profile(&Profile2D, depth, Option<Matrix4<f64>>) -> Result<Mesh>` | `rust/geometry/src/extrusion.rs`, re-exported from `lib.rs` | `Err` |
+| `difference` | `ClippingProcessor::subtract_operand` (plain weld, boolean-operand path) | `csg/mod.rs` | some `GroupCut::Rejected` variants (`GroupReject` in `csg/group_cut.rs`), see below |
+| clip planes | `ClippingProcessor::clip_mesh(&Mesh, &Plane) -> Result<Mesh>`; keeps front triangles and splits straddlers, does not cap the cut | `csg/mod.rs` | `Err` |
+| `union` | `kernel::mesh_bridge::union` | `kernel/mesh_bridge.rs` | budget trip, see below |
 | `revolve` | none; `rust/param` tessellates it under the segment-count rules | proposed | |
 
-`subtract_mesh` (`csg/mod.rs:295`) applies the opening weld the void router needs; it serves
+`subtract_mesh` (`csg/mod.rs`) applies the opening weld the void router needs; it serves
 host openings from M2 and is not used for `difference`. `GroupCut::Cut` and `Retessellated`
-count as success. `GroupCut` is `#[must_use]` (`group_cut.rs:19`). `Rejected(NoOverlap)` (an
+count as success. `GroupCut` is `#[must_use]` (`csg/group_cut.rs`). `Rejected(NoOverlap)` (an
 empty operand or one that misses the base's bounds) means result = base, and
-`Rejected(EmptyHost)` means result = empty (`csg/mod.rs:311-321`): a hole that moves outside
-the body is a valid result. `Rejected(BudgetTripped)` (`csg/mod.rs:352`) leaves the instance
+`Rejected(EmptyHost)` means result = empty (`subtract_single` in `csg/mod.rs`): a hole that moves outside
+the body is a valid result. `Rejected(BudgetTripped)` (same function) leaves the instance
 pending ([ADR 0017](adr/0017-resource-limits.md)). Only `Nonconforming`, `InvalidOutput` and
 `GateRejected` are evaluation failures. A clip plane on a solid yields an open mesh, so
 capping is `rust/param` work or a later geometry API addition (M3 uses clips). The
 kernel-level `subtract` and `union` return an empty `Mesh` when the kernel budget trips
-(`kernel/mesh_bridge.rs:162-169`, `:303-305`). `union` calls `budget::begin()` first, and
+(`kernel/mesh_bridge.rs`). `union` calls `budget::begin()` first, and
 `kernel::budget::tripped()` is public and stays set until the next `begin()`
-(`kernel/budget.rs:193-203`, `:353-356`), so a caller can read it right after `union`.
-`ClippingProcessor::union_mesh` (`csg/union.rs:47`) instead degrades to a plain merge and
-records a `BoolFailure` readable through `take_failures()` (`csg/mod.rs:181`). M0 picks one
-union entry for both `difference` and `union`. `Profile2D` is public (`lib.rs:276`), but the
-`profile` module is `pub(crate)` (`lib.rs:164`), so `create_rectangle` and `create_circle`
-(`profile.rs:243`, `:252`) are not reachable; `rust/param` builds profiles itself. Mesh
-positions are `f32` (`mesh.rs:73`). None of these calls is exported through
-`rust/wasm-bindings`. The program constructors stay crate-private (`program/mod.rs:6-12`).
+(`kernel/budget.rs`), so a caller can read it right after `union`.
+`ClippingProcessor::union_mesh` (`csg/union.rs`) instead degrades to a plain merge and
+records a `BoolFailure` readable through `take_failures()` (`csg/mod.rs`). M0 picks one
+union entry for both `difference` and `union`. `Profile2D` is public (re-exported from `lib.rs`), but the
+`profile` module is `pub(crate)` (`lib.rs`), so `create_rectangle` and `create_circle`
+(`profile.rs`) are not reachable; `rust/param` builds profiles itself. Mesh
+positions are `f32` (`Mesh::positions` in `mesh.rs`). None of these calls is exported through
+`rust/wasm-bindings`. The program constructors stay crate-private (`program/mod.rs`).
 There is no STEP fallback: the STEP re-mesh path refuses IFCX stores
-(`apps/viewer/src/lib/remesh/remesh-service.ts:296`).
+(`remeshHeld` in `apps/viewer/src/lib/remesh/remesh-service.ts`).
 
 An unpublished probe crate outside the workspace called `extrude_profile`, `subtract_mesh`,
 kernel `subtract` and `clip_mesh` during review. Ran natively: `cargo test` passed. Compiled
@@ -125,21 +125,24 @@ only for wasm32: `cargo check --target wasm32-unknown-unknown` was clean. Not ru
 
 `@ifc-lite/ifcx` depends only on `@ifc-lite/data`, `@ifc-lite/mutations`,
 `@ifc-lite/pointcloud` and `@noble/hashes` (`packages/ifcx/package.json`), and meshes through
-a small generated kernel (`packages/ifcx/src/imported-kernel.ts:5`). It must not pull in the
+a small generated kernel (`createImportedGeometryKernel` in `packages/ifcx/src/imported-kernel.ts`). It must not pull in the
 full `@ifc-lite/wasm`. So `packages/ifcx` declares an async `Evaluator` interface in its
 parse options. The implementing module is `packages/param-runtime/src/ifcx-evaluator.ts`
 (proposed), which depends on `@ifc-lite/ifcx` types and wraps the worker client. Loaders
 (viewer ingest, CLI) inject it. The `evaluator` option goes on `IfcxParseOptions`
-(`packages/ifcx/src/parse-result.ts:50-53`) so it reaches all three entries. With none injected, a reader shows baked geometry and
+(`packages/ifcx/src/parse-result.ts`) so it reaches all three entries. With none injected, a
+reader shows baked geometry and
 compares `inputsHash`, computed by `packages/ifcx/src/param/inputs-hash.ts` (proposed).
-These loaders inject none: `packages/mcp/src/loader.ts:98`,
-`packages/clash/src/adapters/ifcx.ts:88`, `apps/viewer/src/lib/collab/room-reconstruct.ts:141`, and the collab rebuild path's two calls
-to `parseIfcxViewerModel` (`apps/viewer/src/store/slices/collabSlice.ts:660`, `:691`).
+These loaders inject none: `loadIfcModelFromBytes` in `packages/mcp/src/loader.ts`,
+`elementsFromIfcx` in `packages/clash/src/adapters/ifcx.ts`, `reconstructSlot` in
+`apps/viewer/src/lib/collab/room-reconstruct.ts`, and the collab rebuild path's two calls to
+`parseIfcxViewerModel` (`startCollab` in `apps/viewer/src/store/slices/collabSlice.ts`).
 
 The geometry worker pool does not fit: it serves one streaming STEP load
-(`packages/geometry/src/geometry-parallel.ts:6-25`). IFCX parses on the main thread through a
-dynamic import of `@ifc-lite/ifcx` (`apps/viewer/src/hooks/ingest/viewerModelIngest.ts:121-130`).
-The client follows `RemeshClient` (`packages/geometry/src/remesh/remesh-client.ts:6-12`): one
+(module docs of `packages/geometry/src/geometry-parallel.ts`). IFCX parses on the main thread through a
+dynamic import of `@ifc-lite/ifcx` (`parseIfcxViewerModel` in
+`apps/viewer/src/hooks/ingest/viewerModelIngest.ts`).
+The client follows `RemeshClient` (`packages/geometry/src/remesh/remesh-client.ts`): one
 long-lived worker, answers in request order, a deadline that kills the worker because a wasm
 call cannot be interrupted. Files `evaluator-client.ts`, `evaluator-protocol.ts`,
 `evaluator.worker.ts` and `evaluator-core.ts` under `packages/param-runtime/src/evaluator/`
@@ -149,23 +152,22 @@ meshes as typed arrays, the derived record and diagnostics.
 
 ### One evaluation seam in a shared finalize step
 
-`parseIfcx` (`packages/ifcx/src/index.ts:137`) composes with `composeIfcx` (`:164`) and
-repeats the extraction phases inline (`:168-195`, scene at `:181`). `parseFederatedIfcx`
-(`:460`) and `addIfcxOverlay` (`:629`) compose with `composeFederated` (`:511`, `:667`) and
-end in the synchronous `finalizeFederatedResult` (`:537`, scene at `:564`). M0.5 extracts
+In `packages/ifcx/src/index.ts`, `parseIfcx` composes with `composeIfcx` and repeats the
+extraction phases inline, `extractImportedScene` included. `parseFederatedIfcx` and
+`addIfcxOverlay` compose with `composeFederated` and end in the synchronous
+`finalizeFederatedResult`. M0.5 extracts
 one async finalize that all three call and puts the seam there: after composition, before
 `extractImportedScene`. Evaluated meshes are appended as `MeshData`, not re-encoded as
 `usd::usdgeom::mesh` nodes. For a re-evaluated occurrence the finalize step masks the
 occurrence's reference to its stale baked node in the extraction view, so
-`rust/imported-geometry/src/graph.rs:263` does not extract it a second time; it never
+`node_reply` in `rust/imported-geometry/src/graph.rs` does not extract it a second time; it never
 removes the baked node, which other occurrences may share. An evaluator failure degrades to
-the stored body plus a diagnostic. `addIfcxOverlay` keeps its rollback (`:689-690`) for
-composition errors; its finalize call becomes `return await` (`:682`) so an async rejection
+the stored body plus a diagnostic. `addIfcxOverlay` keeps its rollback for
+composition errors; its finalize call becomes `return await` so an async rejection
 reaches that `catch`. The shared core returns the `IfcxParseResult` fields; the federated
-wrapper adds `pathToLayers`, opinions and `layerStack` (`index.ts:578-616`). `parseIfcx` runs
-`extractGeoreference` before compose reports 100% (`:165-166`) and the federated path after
-it (`:549`), so `parseIfcx`'s progress order may shift by one event. Moving the phases out
-shrinks `index.ts`, so PR a lowers its row in `scripts/module-size-allowlist.txt:207` with
+wrapper adds `pathToLayers`, opinions and `layerStack` in `finalizeFederatedResult`. `parseIfcx` runs
+`extractGeoreference` before compose reports 100% and the federated path after it, so `parseIfcx`'s progress order may shift by one event. Moving the phases out
+shrinks `index.ts`, so PR a lowers its entry in `scripts/module-size-allowlist.txt` with
 `pnpm lint:module-size-baseline`.
 
 ### How the viewer loads layers
@@ -239,17 +241,17 @@ geometry is suppressed only for STEP-derived types. The property extractor skips
 ### Hosts, joins and diagnostics (v1.1, v1.2)
 
 hello-wall (`apps/viewer/public/samples/hello-wall.ifcx`) stores the wall already cut, and
-invisible frames are not eligible for meshing (`rust/imported-geometry/src/graph.rs:251-263`),
+invisible frames are not eligible for meshing (`node_reply` in `rust/imported-geometry/src/graph.rs`),
 so ifc-lite subtracts nothing at load. M2 adds `BodyBase`/`Body` cutting as in
 [ADR 0009](adr/0009-object-interface-anchors-ports-voids.md). The wall-join module writes
-STEP and refuses IFC5 (`apps/viewer/src/store/slices/mutation-wall-joins.ts:42`), so M3 adds
+STEP and refuses IFC5 (`wallJoinRefusal` in `apps/viewer/src/store/slices/mutation-wall-joins.ts`), so M3 adds
 an IFCX-native join seam. The Rust layer slicer (`material_layer_index.rs` in
 `rust/geometry`) refuses layers with offsets or taper, which M3 layer sets need.
 `rust/param` diagnostics go to the load diagnostics and the
-property panel. `IfcxParseResult` has no diagnostics field (`packages/ifcx/src/parse-result.ts:14-48`)
-and the IFCX branch never sets `loadDiagnostics` (`apps/viewer/src/hooks/useIfcLoader.ts:342`, set only at `:1796`
-on the STEP stream), so PR c adds a `diagnostics` field. `useIfcLoader.ts` has 2 lines of
-budget (2166 of 2168, `scripts/module-size-allowlist.txt:107`), so IFCX milestones, evaluator
+property panel. `IfcxParseResult` has no diagnostics field (`packages/ifcx/src/parse-result.ts`)
+and the IFCX branch never sets `loadDiagnostics` (`apps/viewer/src/hooks/useIfcLoader.ts` sets
+it only from the STEP stream), so PR c adds a `diagnostics` field. `useIfcLoader.ts` is near
+its budget (its entry in `scripts/module-size-allowlist.txt`), so IFCX milestones, evaluator
 injection and diagnostic plumbing go in `hooks/ingest/viewerModelIngest.ts` or
 `federatedIfcxComposition.ts`.
 
@@ -285,7 +287,7 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
    Rust source and as a small wasm module that `param-ts` loads. Record the choice in
    [ADR 0004](adr/0004-numeric-determinism.md). The only `libm` in the lock is 0.2.16; the
    repository's wasm32 and native mesh manifests already differ by libm trig in normals
-   (`docs/architecture/mesh-determinism.md:119-133`).
+   (`docs/architecture/mesh-determinism.md`, "Known gap: libm trig ULP").
 2. **Wire schemas.** Versioned schemas for definition and data package documents, both
    identified by `id` and `version`, with `form: source | canonical`, required and optional
    keys, unknown fields, and which fields take expressions. A standalone core schema for
@@ -338,11 +340,8 @@ Every milestone ends with conformance cases, an example file and an ifc-lite dem
 
 ### Export acceptance bar
 
-The M1d exit uses the exporter criterion in [ADR 0012](adr/0012-ifc4-export.md#export-acceptance)
-(validation service plus a published IDS, with an evaluator and from baked data alone), at
-every catalog row and flex case, plus one ifc-lite check: two exports of the same model give
-identical GlobalIds. Opening in Revit and Archicad is the evidence-gate demo, not part of the
-bar.
+The M1d exit uses the [export acceptance](adr/0012-ifc4-export.md#export-acceptance)
+criterion plus one ifc-lite check: two exports of the same model give identical GlobalIds.
 
 | M | Release | Scope | Exit criteria | Size | Main cost |
 |---|---|---|---|---|---|
@@ -360,59 +359,59 @@ bar.
 
 ## Publishing the crate
 
-`ifc-lite-wasm` is published to crates.io (`scripts/lib/crates-io.mjs:61`), and a published
+`ifc-lite-wasm` is published to crates.io (`CRATES` in `scripts/lib/crates-io.mjs`), and a published
 crate's dependencies must already exist there; the landxml release failed on exactly this
-(`crates-io.mjs:49-51`). The crate is named `ifc-lite-param`: every `CRATES` entry must match
-`^ifc-lite-` (`scripts/check-rust-semver.test.mjs:600-602`). PR m0a adds it to the workspace
+(the `ifc-lite-landxml` comment in `CRATES`). The crate is named `ifc-lite-param`: every `CRATES` entry must match
+`^ifc-lite-` (the crate list test in `scripts/check-rust-semver.test.mjs`). PR m0a adds it to the workspace
 `members`, appends it to `CRATES` after `ifc-lite-geometry-runtime`, raises `CRATE_FLOOR` to
-10 in `scripts/check-rust-api-surface.mjs:67` and `scripts/check-rust-semver.mjs:105` (their
-tests assert that `CRATES.slice(0, -1)` trips the floor, `check-rust-api-surface.test.mjs:70-73`,
-`check-rust-semver.test.mjs:619-625`), adds an API surface snapshot
+10 in `scripts/check-rust-api-surface.mjs` and `scripts/check-rust-semver.mjs` (their
+`CRATE_FLOOR` tests assert that `CRATES.slice(0, -1)` trips the floor), adds an API surface snapshot
 (`pnpm check:rust-api-surface`) and the `rust/param` perf-sensitive line in AGENTS.md.
 Appending matters: a new crate's first publish cannot use trusted publishing
-(`crates-io.mjs:55-58`), and the release stops at the first failed publish
-(`scripts/release-crates.mjs:233`), so a crate placed ahead of `ifc-lite-wasm` before its
+(the `ifc-lite-export` comment in `CRATES`), and the release stops at the first failed publish
+(`publishAllCrates` in `scripts/release-crates.mjs`), so a crate placed ahead of `ifc-lite-wasm` before its
 bootstrap would strand every crate after it; the house precedent is to put it last
-(`crates-io.mjs:62-69`). The owner first-publishes it by hand between m0a's merge and the next
+(`ifc-lite-geometry-runtime`, last in `CRATES`). The owner first-publishes it by hand between m0a's merge and the next
 release. PR b moves it ahead of `ifc-lite-wasm` when it makes `rust/wasm-bindings` depend on it.
 
 ## M0.5 pull requests
 
 In this order. Gate names are the repository's own checks (`package.json`, AGENTS.md). PRs
 m0a to m0e land in M0; b0 extends them. CI runs the revert oracle on every frontend or Rust PR
-unless the maintainer-only `revert-oracle-exempt` label is set (`.github/workflows/test.yml:1219-1226`).
-A whole-crate revert is INCONCLUSIVE for Rust (`scripts/lib/revert-oracle.mjs:103-109`) and a
+unless the maintainer-only `revert-oracle-exempt` label is set (`revert-oracle` job in
+`.github/workflows/test.yml`).
+A whole-crate revert is INCONCLUSIVE for Rust (`classifyDiff` in `scripts/lib/revert-oracle.mjs`) and a
 behaviour-preserving refactor is UNOBSERVED, so every PR below that needs it commits an oracle
 manifest, `tests/evidence/<slug>/oracle.json` with a patch (issue 7955: `key` an added
-production file, `mutation`, `test`; `scripts/revert-oracle-discover.mjs:16-40`).
+production file, `mutation`, `test`; `discoverOracles` in `scripts/revert-oracle-discover.mjs`).
 
 | # | PR | Size | Gates |
 |---|---|---|---|
-| m0a | `ifc-lite-param` skeleton and publish plumbing above | ~250 lines | workspace `members`; `CRATES` appended last; both `CRATE_FLOOR` constants at 10; `pnpm check:rust-api-surface`; `cargo clippy --workspace --all-targets -- -D warnings` (`.github/workflows/test.yml:3362`); `cargo machete` (`test.yml:3372`), so each dependency is declared in the PR that first uses it; `scripts/check-agents-md-size.mjs` (AGENTS.md is 43,439 of 43,497 bytes; the 14-byte line fits) |
+| m0a | `ifc-lite-param` skeleton and publish plumbing above | ~250 lines | workspace `members`; `CRATES` appended last; both `CRATE_FLOOR` constants at 10; `pnpm check:rust-api-surface`; `cargo clippy --workspace --all-targets -- -D warnings` (`rust-tests` job in `.github/workflows/test.yml`); `cargo machete` (same job), so each dependency is declared in the PR that first uses it; `scripts/check-agents-md-size.mjs` (AGENTS.md is near its byte budget; the 14-byte line fits) |
 | m0b | Lexer, parser, lowering, printer; starts from `examples/tools/lib.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a; oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
 | m0c | Units, type rules, error model | | as m0b |
 | m0d | Math library; waits for the deliverable 1 decision and its ADR 0004 record | | as m0b |
 | m0e | Conformance runner | | as m0b |
-| f | IFCX load probe: an IFCX readiness rule in new sibling modules `scripts/perf/viewer-load-probe-ifcx.mjs` and `load-scoreboard-ifcx.mjs` (both named files are at 396 and 393 of 400 lines, not allowlisted); a plan JSON naming fixtures (the largest `ifc5/*.ifcx` in `tests/models/manifest.json`, such as `IFC_Hero_Model_IFC_Hero_Model.ifcx`) and restricting lanes to `browser-cold` and its settled variant; ledger entry | 300 to 450 lines | `pnpm check:module-size`; an A/A run on main proving the IFCX lane's noise floor; verdict in `scripts/perf/README.md` (AGENTS.md:88) |
-| a | One async finalize in a new `packages/ifcx/src/finalize.ts`, shared by `parseIfcx`, `parseFederatedIfcx` and `addIfcxOverlay`; `return await` in the overlay path. The only behavioural change is the `return await` contract, pinned by `georeference.test.ts:59` | 250 to 350 lines | `pnpm check:module-size` and `pnpm lint:module-size-baseline` to lower `index.ts`'s row; oracle manifest keyed on `packages/ifcx/src/finalize.ts`, mutation removing the `await`, test `packages/ifcx/src/georeference.test.ts`; probe base against branch; changeset decision recorded (no `models.size` gate: this is a `packages/ifcx` refactor) |
-| b0 | `rust/param` slice: definition subset, `extrude` lowering, `inputsHash`, `sourceHash`, `outputDigest`, derived record; a bake writer (test harness) that produces `param-slice.ifcx` from `rust/param` output; x86_64, arm64 and wasm32 determinism pins for its geometry | ~1,400 lines | `module_size_ratchet` and `function_length_ratchet` (`rust/processing/tests/`); bound tests for the `use` and `inherits` walks ([ADR 0017](adr/0017-resource-limits.md)), since `pnpm check:refwalk-guards` matches only `decode_by_id` and `resolve_ref`; committed pins compared as AGENTS.md:79 requires; perf verdict (AGENTS.md:83) |
-| b | `rust/param` exported through `@ifc-lite/wasm` | ~600 lines | `pnpm test:wasm-contract`; committed `packages/wasm/pkg/ifc-lite.d.ts` ("Verify committed wasm types are in sync", `test.yml:1050`); wasm bundle-size delta; `.github/workflows/determinism.yml` dispatched on this PR (it runs weekly, `determinism.yml:29-34`); `node scripts/retained-notices.mjs --refresh` if a registry crate joins the wasm closure (`test.yml:2262`); `CRATES` entry moved ahead of `ifc-lite-wasm`; perf verdict; changeset |
+| f | IFCX load probe: an IFCX readiness rule in new sibling modules `scripts/perf/viewer-load-probe-ifcx.mjs` and `load-scoreboard-ifcx.mjs` (both named files are near the 400-line limit, not allowlisted); a plan JSON naming fixtures (the largest `ifc5/*.ifcx` in `tests/models/manifest.json`, such as `IFC_Hero_Model_IFC_Hero_Model.ifcx`) and restricting lanes to `browser-cold` and its settled variant; ledger entry | 300 to 450 lines | `pnpm check:module-size`; an A/A run on main proving the IFCX lane's noise floor; verdict in `scripts/perf/README.md` (AGENTS.md, Performance) |
+| a | One async finalize in a new `packages/ifcx/src/finalize.ts`, shared by `parseIfcx`, `parseFederatedIfcx` and `addIfcxOverlay`; `return await` in the overlay path. The only behavioural change is the `return await` contract, pinned by the overlay rollback test in `georeference.test.ts` | 250 to 350 lines | `pnpm check:module-size` and `pnpm lint:module-size-baseline` to lower `index.ts`'s row; oracle manifest keyed on `packages/ifcx/src/finalize.ts`, mutation removing the `await`, test `packages/ifcx/src/georeference.test.ts`; probe base against branch; changeset decision recorded (no `models.size` gate: this is a `packages/ifcx` refactor) |
+| b0 | `rust/param` slice: definition subset, `extrude` lowering, `inputsHash`, `sourceHash`, `outputDigest`, derived record; a bake writer (test harness) that produces `param-slice.ifcx` from `rust/param` output; x86_64, arm64 and wasm32 determinism pins for its geometry | ~1,400 lines | `module_size_ratchet` and `function_length_ratchet` (`rust/processing/tests/`); bound tests for the `use` and `inherits` walks ([ADR 0017](adr/0017-resource-limits.md)), since `pnpm check:refwalk-guards` matches only `decode_by_id` and `resolve_ref`; committed pins compared as AGENTS.md (Geometry & WASM) requires; perf verdict (AGENTS.md, Performance) |
+| b | `rust/param` exported through `@ifc-lite/wasm` | ~600 lines | `pnpm test:wasm-contract`; committed `packages/wasm/pkg/ifc-lite.d.ts` ("Verify committed wasm types are in sync" in the `build` job); wasm bundle-size delta; `.github/workflows/determinism.yml` dispatched on this PR (it runs weekly); `node scripts/retained-notices.mjs --refresh` if a registry crate joins the wasm closure (`--check` runs in the `node-guards` job); `CRATES` entry moved ahead of `ifc-lite-wasm`; perf verdict; changeset |
 | c | `Evaluator` interface in `packages/ifcx`, `src/param/inputs-hash.ts` on the TypeScript canonicaliser, stale check, masking of re-evaluated occurrences' baked references before `extractImportedScene` | ~800 lines | test script widened from `tsx --test src/*.test.ts` to cover `src/param/`; shared hash vectors; `pnpm check:test-wiring`; `pnpm check:api-surface`; oracle manifest under `tests/evidence/` for `src/param/`; changeset |
 | d | `packages/param-runtime`: worker client and `src/ifcx-evaluator.ts` | ~1,200 lines | `pnpm docs:check-readmes`; `pnpm check:test-wiring`; `pnpm check:api-surface` with `scripts/api-surface.json`; `pnpm docs:check-generated`; oracle manifest under `tests/evidence/`; changeset |
-| e | Viewer injects the evaluator in ingest; commits `apps/viewer/public/samples/param-slice.ifcx` from b0's bake writer and a layer that changes one value | ~300 lines | tests at `models.size` 1 and N (AGENTS.md:67); `pnpm check:asset-usage`; reviewed counts in `check-single-load-path`; probe base against branch and perf verdict; a screenshot |
+| e | Viewer injects the evaluator in ingest; commits `apps/viewer/public/samples/param-slice.ifcx` from b0's bake writer and a layer that changes one value | ~300 lines | tests at `models.size` 1 and N (AGENTS.md, Models & federation); `pnpm check:asset-usage`; reviewed counts in `check-single-load-path`; probe base against branch and perf verdict; a screenshot |
 | h | Recorded decision on exposing `rust/param` through `rust/python` | small | |
 
 The probe lands first so a and e each get a base-against-branch number. The IFCX branch emits
 neither `geometry.streamComplete` nor `parser.complete`, which `interactiveProbe` waits for
-(`scripts/perf/viewer-load-probe.mjs:198-210`), hence f's own readiness rule. Of the default
-lanes (`scripts/perf/load-scoreboard-report.mjs:15`), `native-cold` runs Rust `perf_probe`
-and cannot load IFCX (`load-scoreboard-native.mjs:6`); the warm lanes read a geometry cache
+(`scripts/perf/viewer-load-probe.mjs`), hence f's own readiness rule. Of the default
+lanes (`DEFAULT_LANES` in `scripts/perf/load-scoreboard-report.mjs`), `native-cold` runs Rust `perf_probe`
+and cannot load IFCX (`scripts/perf/load-scoreboard-native.mjs`); the warm lanes read a geometry cache
 the IFCX branch may not write (unproven). It measures
 `loadFile` end to end in the viewer: main-thread parse and composition plus evaluator worker
 time, since IFCX bypasses the worker pool that `scripts/perf/probe.sh` drives.
 
 Owner actions before M0.5 starts: open the tracking issue with the `ready` label that these
-PRs close (AGENTS.md:18-22), and decide the stacking plan for about 9,000 to 11,000 lines over thirteen PRs.
+PRs close (AGENTS.md, Work selection), and decide the stacking plan for about 9,000 to 11,000 lines over thirteen PRs.
 
 The example tools under `examples/tools/` exceed the repository's file length guidance
 (`build.mjs` and `lib.mjs` are over 400 lines). No gate scans `docs/`, so nothing trips.
@@ -433,16 +432,15 @@ fixture from b0.
 
 Equal baked geometry is one node. Uploading it once as GPU instances needs IFCX instancing
 in ingest (M1c); `ifcxViewerPayload` converts meshes per occurrence today
-(`apps/viewer/src/hooks/ingest/viewerModelIngest.ts:139-160`).
+(`apps/viewer/src/hooks/ingest/viewerModelIngest.ts`).
 
 ## Engineering risks
 
 | Risk | Mitigation |
 |---|---|
 | No pinned trig library is both pure Rust and permissively licensed with a JS counterpart. `libm` 0.2.16 rounds only `cbrt` correctly; pxfm has separate FMA and non-FMA paths and only empirical error bounds; the `core-math` crate needs a C compiler. | First M0 task decides by experiment; `param-ts` loads the Rust library as wasm, so one algorithm runs everywhere. |
-| Crate dependency weight: the crate would depend on `ifc-lite-geometry` and `ifc-lite-core`, which pull in `jpeg-decoder` (`rust/geometry/Cargo.toml:118`) and `futures-util` (`rust/core/Cargo.toml:25`). | Measure in M0.5; slim before the M1d npm and wheel releases. |
+| Crate dependency weight: the crate would depend on `ifc-lite-geometry` and `ifc-lite-core`, which pull in `jpeg-decoder` (`rust/geometry/Cargo.toml`) and `futures-util` (`rust/core/Cargo.toml`). | Measure in M0.5; slim before the M1d npm and wheel releases. |
 | The public geometry API does not cover an op, or differs between wasm32 and native. | M0 wasm32 check, `union` included; uncovered ops move to the release that needs them; revolve tessellated in `rust/param`. |
-| A kernel `union` budget trip looks like an empty result. | M0 item 14 tests `budget::tripped()` after `union`; a trip leaves the instance pending. |
 | Every layer commit reloads the whole model. | Measured in M0; incremental recompose in M1c if needed. |
 | Baked-only export lacks rules for types, placements, identifiers and maps. | Written first in M1d; the export bar covers baked-only export. |
 | The declarative core cannot express real stairs or curtain walls. | M4 is the test; Wasm profile designed, shipped only if needed. |

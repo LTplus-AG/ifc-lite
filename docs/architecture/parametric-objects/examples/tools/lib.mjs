@@ -104,7 +104,7 @@ const ast = (op, ...args) => ({ op, args });
 const litQuantity = (lit) => { const { value, dim } = quantity(lit); return ast('lit', value, dim); };
 const memberIds = (members) => members.map((m) => (typeof m === 'string' ? m : m.id));
 // Every AST op name the sketch defines (operators, leaves, builtins); any other name is a load error.
-const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '+', '-', '*', '/', '<', '<=', '>', '>=', '==', '!=', '&&', '||', '!',
+const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
   'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
   'approx', 'concat', 'format', 'len', 'at', 'range', 'map', 'sum', 'flatten', 'isBound', 'isSet', 'lookup',
   'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);

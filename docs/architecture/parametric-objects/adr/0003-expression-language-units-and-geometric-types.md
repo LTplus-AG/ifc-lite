@@ -58,9 +58,8 @@ are a load error.
   literal is `double(decimal) × 0.017453292519943295`, one multiplication. IFCX stores SI
   numbers, angles in radians.
 * **Errors.** An error propagates strictly; `if`, `switch`, `&&` and `||` evaluate lazily,
-  left to right ([errors](../spec-sketch.md#evaluation-and-errors)). Derived values are
-  evaluated on demand; an error stops evaluation only when it reaches geometry, an output, a
-  check or a property.
+  left to right. When an error in a derived value takes effect is in the
+  [error model](../spec-sketch.md#evaluation-and-errors).
 * **Numbers.** Integers are 53-bit; overflow is an error. `/` subtracts dimension
   exponents: a quantity divided by a dimensionless value keeps its dimension (`depth / 4` is
   a length, `angle / 2` an angle), and a quotient whose exponents cancel is dimensionless.

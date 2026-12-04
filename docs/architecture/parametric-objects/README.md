@@ -25,9 +25,7 @@ not yet tested display and composition.
 ISO 16757, used in practice mainly as VDI 3805, already standardises most of this domain
 model for building-services catalogues. ifcx-param differs in evaluation without executable
 code, an open conformance suite with public examples, and carriage in IFCX with stored
-geometry ([comparison](proposal.md#iso-16757-and-vdi-3805)). ISO 16757 sits in ISO/TC 59/SC 13,
-which also owns IFC, so the comparison and contact with its WG 11 come before any buildingSMART
-contact.
+geometry ([comparison](proposal.md#iso-16757-and-vdi-3805)).
 
 There is no reference or conforming evaluator. The example scripts and review prototypes
 exercise limited subsets.
@@ -36,9 +34,7 @@ exercise limited subsets.
 
 Three questions on the carrier: schema merge precedence, inline `bsi::` properties, and
 whether solid records belong upstream in IFC5 PR #93
-([the ask and the evidence gate](proposal.md#what-we-ask-of-buildingsmart-now)). No review of
-the expression language is requested yet: there is no grammar, op schema, record schema or
-evaluator to review.
+([the ask and the evidence gate](proposal.md#what-we-ask-of-buildingsmart-now)).
 
 ## Documents
 

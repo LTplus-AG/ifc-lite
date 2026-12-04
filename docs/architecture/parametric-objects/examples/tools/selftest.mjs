@@ -144,10 +144,11 @@ for (const [name, want, edit, note] of cases) {
   try { r = verify(f); } catch (e) { bad++; console.log(`FAIL ${name}: verify crashed: ${e.message}`); continue; }
   const got = r.fails ? 'caught' : 'ignored';
   // A pinned node reported as a failed first evaluation must be one: never a type node.
-  const misread = (name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation')))
-    || (note && !r.lines.some((l) => note.test(l)));
-  if (got !== want || misread) bad++;
-  console.log(`${got === want && !misread ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
+  const typeReadAsFailed = name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation'));
+  const noteMissing = note && !r.lines.some((l) => note.test(l));
+  const pass = got === want && !typeReadAsFailed && !noteMissing;
+  if (!pass) bad++;
+  console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
 }
 
 // Evaluator rules, checked directly.

@@ -11,11 +11,9 @@ decision-makers: Louis Trümpler
 
 ## Context and Problem Statement
 
-What does a definition's geometry graph produce? IFC5-development PR #93, an open
-draft, defines 2D profiles only; its author notes that extrusion is not implemented
-([research 05](../research/05-ifcx-ifc-parametrics.md)). PR #130, the owner's own and also
-open, adds a minimal mesh tier and leaves procedural and B-rep tiers to separate proposals.
-Neither is part of IFCX today. ifc-lite's
+What does a definition's geometry graph produce? IFC5's open drafts cover 2D profiles
+(PR #93) and a mesh tier (PR #130), and neither is part of IFCX today
+([proposal](../proposal.md#relation-to-existing-work)). ifc-lite's
 Rust kernel already implements the IFC procedural vocabulary.
 
 ## Considered Options

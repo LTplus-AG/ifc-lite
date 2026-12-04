@@ -46,9 +46,7 @@ Revit or Archicad objects.
   ([ADR 0003](adr/0003-expression-language-units-and-geometric-types.md),
   [lowering](spec-sketch.md#lowering)). Values are stored in SI.
 - **Numbers.** IEEE 754 binary64 in AST order. Conformance would require bit-identical
-  canonical records. `sin`, `cos`, `tan` and `atan2` are to be specified as one algorithm in
-  prose with test vectors; every evaluator runs that algorithm, and the shared code is a
-  reference implementation of the text. The algorithm and record vectors are pending
+  canonical records; trigonometry is pending as one specified algorithm
   ([ADR 0004](adr/0004-numeric-determinism.md)).
 - **Geometry.** v1.0 operations (`extrude`, `revolve`, `block`, `difference`, `union`,
   `mirror`, `repeat`, nested `use`, child `element`) emit procedural records in ifcx-param's
@@ -91,8 +89,7 @@ voids); its author notes that extrusion is not implemented.
 [#130](https://github.com/buildingSMART/IFC5-development/pull/130), the author's own, adds a
 minimal mesh tier and leaves procedural and B-rep tiers to separate proposals.
 [#105](https://github.com/buildingSMART/IFC5-development/pull/105) "Post alpha", a draft,
-moves component types to JSON Schema. ifcx-param's profile records reuse #93's 2D profile
-shapes; solid, boolean and structure records are its own until IFC5 defines them.
+moves component types to JSON Schema.
 
 **bSDD** supplies property definitions; a definition specifies how an input such as
 width changes the product. The basin's width cites `https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF004567` ("Width/diameter",
@@ -172,7 +169,7 @@ buildingSMART certification.
 | Reader | It loads every suite file, recomputes stamps and document digests, displays stored meshes and applies the baked-only port contract (how ports are read from the derived record without an evaluator, an M1b item). |
 | Writer | Its files pass the reader checks, with digests, paths, stamps, row expansion (a catalog row written as one value key per input column) and catalog fields as the sketch specifies. |
 | Evaluator | It produces bit-identical canonical records and the specified error codes for every case. |
-| Exporter | Its IFC4 and IFC4.3 exports of every suite case pass the buildingSMART validation service with no errors and an IDS published with the suite ([ADR 0012](adr/0012-ifc4-export.md#export-acceptance)). |
+| Exporter | Its exports meet the [export acceptance](adr/0012-ifc4-export.md#export-acceptance) criterion. |
 
 Mesh comparison within a tolerance is a separate diagnostic. The planned second evaluator
 (author open) shares the normative math and is not an external adopter.
@@ -220,7 +217,7 @@ the [README](README.md#questions-for-the-owner).
 | # | Risk | Mitigation |
 |---|---|---|
 | 1 | Scope exceeds capacity: eleven milestones, no calendar or staffing. | v1.0 announced alone; question 6. |
-| 2 | ifcx-param becomes a competing standard to ISO 16757 in the same SC 13 that owns IFC; VDI 3805, CADENAS and ETIM MC tooling already serve building services. | M0 comparison and contact with WG 11 before any buildingSMART contact; first classes weighed for less-covered domains. |
+| 2 | ifcx-param becomes a competing standard to ISO 16757 in the same SC 13 that owns IFC; VDI 3805, CADENAS and ETIM MC tooling already serve building services. | [Evidence gate](#evidence-gate); first classes weighed for less-covered domains. |
 | 3 | No adopter beyond ifc-lite. | Standalone packages; invite an IfcOpenShell reviewer after owner clearance; outcomes 1 and 2. |
 | 4 | No Revit or Archicad path; manufacturers keep `.rfa`. | Host exchange contract draft at M1b. |
 | 5 | Licence and IPR undecided, so no group can review the text. | Questions 2 and 5 before circulation. |

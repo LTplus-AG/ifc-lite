@@ -16,7 +16,6 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 | canonical form | A document with expressions as AST nodes, serialised as RFC 8785 bytes. Published and pinned. |
 | lowering | The fixed translation from source form to canonical form ([Lowering](#lowering)). |
 | document digest | SHA-256 of a canonical document's bytes. A pin names a document by `id@version` plus this digest. |
-| pin | `id@version` plus the document digest. |
 | procedural record | A geometry record an op emits, which a kernel meshes. |
 | evaluation digest | SHA-256 of a definition without its metadata. Metadata edits leave it unchanged. |
 | type node | The IFCX node for one product type: class, pin, values, catalog fields. |
@@ -27,7 +26,7 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 | bake profile | The representation identifiers a project stores, such as `Body` and `Clearance`. |
 | use site | The name path of a nested definition inside its parent, repeat keys included (`handle:sash1`). |
 | port | A typed connection frame on an object, such as a drain outlet. |
-| envelope | A box of space an object needs (installation, operation, maintenance, functional), baked as `Clearance`. Mapped to the ISO 16757-2 space types in the [proposal](proposal.md#iso-16757-and-vdi-3805). |
+| envelope | A box of space an object needs. Mapped to the ISO 16757-2 space types in the [proposal](proposal.md#iso-16757-and-vdi-3805). |
 | flex case | A stored test: input values plus the derived values and check results they must produce. |
 | frame convention | The declared origin and axes of the object frame, for example `etim-mc`. |
 
@@ -126,28 +125,29 @@ JSON literal; expression text or an AST node there is a load error) or literal-o
 literals; an AST node there is a load error, and a string beginning with `=` is a string).
 Map keys (input, derived, check, port, case and property ids) are names, never expressions.
 
-| Part | Expressions | Structural | Literal-only |
-|---|---|---|---|
-| Input | `ui.enabled`, `ui.visible` | `type`, `optional`, `scope`, `schedulable`, `uri`, `portCode`, `displayUnit` | `default`, `range`, `step`, `label`, `description`, other `ui` members |
-| Derived value, interface output | `expr` | `type` | |
-| Check | `expr` | `severity` | `message` |
-| Table, package | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells |
-| Representation entry | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label` |
-| Op ([Ops](#ops)) | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `style`, `closed`, `identifier`, `targetView`; op-valued `body`, `profile`, `cases`, `ops` | `max`, `label`, `description` |
-| Frame (`at`, port `frame`) | `origin`, `axis`, `refDirection`, each a `list` | | |
-| Port | `frame`, `size`, `nominalSize` | `domain`, `flow`, `system`, `code`, `connectionTypes` | |
-| Envelope | as its op (`block`: `x`, `y`, `z`) | `kind`, `op` | |
-| Anchor | `point` | | `label` |
-| `properties`, `ifc.type`, `ifc.occurrence` | each value | the keys | |
-| Datum (v1.1) | `at`, `by` | `plane`, `offset`, `midpoint`, `in` | |
-| Document | | identity members | `flex`, `migrations` |
+| Part | Expressions | Structural | Literal-only | Release |
+|---|---|---|---|---|
+| Input | `ui.enabled`, `ui.visible` | `type`, `optional`, `scope`, `schedulable`, `uri`, `portCode`, `displayUnit` | `default`, `range`, `step`, `label`, `description`, other `ui` members | v1.0 |
+| Derived value, interface output | `expr` | `type` | | v1.0 |
+| Check | `expr` | `severity` | `message` | v1.0 |
+| Table, package | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells | v1.0 |
+| Representation entry | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label` | v1.0 |
+| Op ([Ops](#ops)) | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `style`, `closed`, `identifier`, `targetView`; op-valued `body`, `profile`, `cases`, `ops` | `max`, `label`, `description` | v1.0 |
+| `use` op `values` (an id map) | each value | the keys | | v1.0 |
+| Frame (`at`, port `frame`) | `origin`, `axis`, `refDirection`, each a `list` | | | v1.0 |
+| Port | `frame`, `size`, `nominalSize` | `domain`, `flow`, `system`, `code`, `connectionTypes` | | v1.0 |
+| Envelope | as its op (`block`: `x`, `y`, `z`) | `kind`, `op` | | v1.0 |
+| Anchor | `point` | | `label` | v1.0 |
+| `properties`, `ifc.type`, `ifc.occurrence` | each value | the keys | | v1.0 |
+| Datum | `at`, `by` | `plane`, `offset`, `midpoint`, `in` | | v1.1 |
+| Document | | identity members | `flex`, `migrations` | v1.0 |
 
-The closed member list per op is an M0 deliverable.
+The closed member list per op is open.
 
 Every AST node has one shape, `{"op": <name>, "args": [...]}`. Leaves are `lit` and `ref`.
 Operators use their symbol as `op` (`+ - * / < <= > >= == != && || !`, `neg` for unary
-minus); functions use their name ([Builtins](#builtins)); a list is `list`. From v1.2, `get`
-reads a field of a value that is not a name and `lambda` is `[variable, body]`. A string in
+minus); functions use their name ([Builtins](#builtins)); a list is `list`. `get` (v1.2)
+reads a field of a value that is not a name and `lambda` (v1.2) is `[variable, body]`. A string in
 expression text uses JSON string syntax and escapes. `"= wasteDiameter <= depth / 4"` is
 stored as:
 
@@ -189,7 +189,7 @@ digests.
 5. Input, derived, datum (v1.1), table and context names lower to `ref`; a field path adds
    arguments (`host.thickness` is `{"op": "ref", "args": ["host", "thickness"]}`). `DN.dn25`
    is `{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`.
-6. Unit names are a reserved token class: no input, derived value or lambda variable may use
+6. Unit names are a reserved token class: no input, derived value or lambda variable (v1.2) may use
    one, and a unit name may appear only directly after a numeric literal.
 7. `pow(x, n)` takes a non-negative integer literal `n` and evaluates as `1 * x * x ...`,
    left to right, `n` multiplications.
@@ -237,7 +237,7 @@ tightest.
 
 ### Builtins
 
-Dimensions follow [Typing](#expression-forms). A name not listed here is a load error.
+Dimensions follow [Typing](#expression-forms).
 
 | Function | Arguments | Result | Release |
 |---|---|---|---|
@@ -360,8 +360,7 @@ xy plane of its op's `at`, lower-left corner (rectangles) or centre (circles) at
 profile `origin`, default 0. In `at`, local x is `refDirection`, local z is `axis`, local y
 is `axis × refDirection`; an `at` with only `origin` keeps the parent's axes. `emit: false`
 ops are drawn only where a `place` or `mirror` names them. A switch member with no case
-yields nothing. A `switch` case, `body` and void hold one op or a list of ops; an envelope
-is one op. `ifc.type` sets attributes of the exported IFC type entity and `ifc.occurrence`
+yields nothing. A `switch` case, `body` and void hold one op or a list of ops. `ifc.type` sets attributes of the exported IFC type entity and `ifc.occurrence`
 those of the occurrence, each value an expression; an attribute the target schema lacks is
 skipped.
 
@@ -449,8 +448,8 @@ connectionTypes?, nominalSize?, size}`. The frame's `axis` points out of the obj
 to `FlowDirection`, `system` to `SystemType`. `code` is the manufacturer's port code (ETIM
 PortCode). `connectionTypes` lists connection type URIs (ETIM CT classes in bSDD).
 `nominalSize` is the trade size as a string (`"1 1/4 inch"`, `"DN 50"`, or the elbow's
-`"= sizeLabel"`); `size` is the evaluated diameter. `frame`, `size` and `nominalSize` are
-expressions; `domain`, `flow`, `system`, `code` and `connectionTypes` are literals. The
+`"= sizeLabel"`); `size` is the evaluated diameter. Member kinds are in
+[Expression forms](#expression-forms). The
 derived record repeats the evaluated ports in the object frame (SI values), so a reader can
 connect objects without an evaluator. A validation contract for
 ports on objects read as baked only is an M1b item.
@@ -499,8 +498,8 @@ as `Clearance.<id>` ([What is stored](#ifcx-carrier)).
 
 *Release: v1.0.*
 
-This carrier targets the IFCX alpha encoding and will be redone for the post-alpha form
-(IFC5-development PR #105).
+This carrier targets the IFCX alpha encoding and will be redone for the post-alpha IFCX
+encoding.
 
 Keys use the provisional publisher prefix `ifclite::param::`; schema authority, version
 collisions and migration ownership are open ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
@@ -762,7 +761,7 @@ produces a key, the writer deletes that child in its own layer and reports it.
    binding, and a missing field is an error. An
    instance override of a type-scoped input is a validation error. Ranges and steps are
    checked; steps on lengths on the shortest round-trip decimal of the stored double.
-5. **Checks**, reading derived values and datums (v1.1) on demand. Every check is evaluated.
+5. **Checks**, reading derived values and datums (v1.1). Every check is evaluated.
    A failed `error` check means no geometry and no outputs; a failed `warning` check is a
    diagnostic.
 6. **Geometry** per representation in the effective bake profile. An op whose `when` is
@@ -787,7 +786,7 @@ a geometry argument, an output, a check, or an `ifc` or property value. An error
 derived value nothing reads has no effect.
 
 **Numbers.** Scalars must be bit-exact across implementations: `sin`, `cos`, `tan` and `atan2`
-come from one pinned reference math library, chosen in M0 (the examples use V8's `Math`), and
+come from one pinned reference math library, chosen in M0, and
 `sqrt` and arithmetic are IEEE 754 binary64 ([ADR 0004](adr/0004-numeric-determinism.md)). Geometry is compared within a
 tolerance.
 

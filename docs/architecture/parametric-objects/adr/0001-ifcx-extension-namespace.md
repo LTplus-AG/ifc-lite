@@ -12,10 +12,9 @@ decision-makers: Louis Trümpler
 ## Context and Problem Statement
 
 Where does the standard live, who governs it, and what do its IFCX keys look like? IFCX is
-alpha; its procedural geometry, units and override semantics are not settled. In an
-individual comment on public issue #5 (2024-12-16), aothms describes IFCX as
-"reliability/explicit first", with room for "embedding secondary schemas in the exchange
-where much richer parametric intent can be encoded". Our own position, not a buildingSMART
+alpha; its procedural geometry, units and override semantics are not settled; what IFC5
+contributors have said and drafted is in the [proposal](../proposal.md#relation-to-existing-work).
+Our own position, not a buildingSMART
 one, is that parametrics fits best as an optional domain extension ([research 05](../research/05-ifcx-ifc-parametrics.md)). By code
 reading at commit 1a63082, the reference validator rejects keys without a schema, keeps the
 last schema per key when it federates, and loads `imports` over the network; a successful
@@ -95,7 +94,8 @@ unrelated reader has not tested display and composition
 
 ## More Information
 
-The post-alpha IFCX form (IFC5-development PR #105, an open draft) moves component types to
-JSON Schema, splits files into a zip and records provenance. The keys, inline-schema rules
-and validator behaviour above are pinned to the alpha code; the carrier will be redone once
-post-alpha settles, so the ask to the IFCX group is limited to the boundary questions.
+The keys, inline-schema rules and validator behaviour above are pinned to the alpha code and
+will be redone for the post-alpha form
+([PR #105](https://github.com/buildingSMART/IFC5-development/pull/105),
+[proposal](../proposal.md#relation-to-existing-work)), so the ask to the IFCX group is
+limited to the boundary questions.

@@ -61,6 +61,13 @@ function readableStrings(root: ParentNode): Set<string> {
   return out;
 }
 
+function assertFieldText(panel: HTMLElement, label: string, expected: string): void {
+  const row = [...(panel.firstElementChild?.children ?? [])]
+    .find((element) => element.firstElementChild?.textContent === label);
+  assert.ok(row, `expected the ${label} field`);
+  assert.strictEqual(row.firstElementChild?.nextElementSibling?.textContent?.trim(), expected, `${label} field value`);
+}
+
 interface Occurrence {
   key: string;
   params?: TranslationParameters;
@@ -169,27 +176,49 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
     assertAllTranslate(occurrences, englishDom, afterDom);
   });
 
-  it('translates the malformed-manifest message and the merge/identity/signature counts', () => {
-    const malformedFile = fileWith({ ...baseManifest(), v: 1 });
-    // Corrupt AFTER setProvenance (which validates on write) so the read path exercises the malformed branch.
-    (malformedFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
+  it('shows fallbacks in the missing author and created fields (#12404)', () => {
+    const authorlessFile = fileWith({ ...baseManifest(), v: 1 });
+    // Corrupt AFTER setProvenance (which validates on write): a stored manifest with no author or created.
+    (authorlessFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
       ...baseManifest(),
       author: undefined,
+      created: undefined,
     };
-    const malformedContainer = render(<LayerProvenanceDetail file={malformedFile} />);
-    let englishDom = readableStrings(malformedContainer);
-    let afterDom = (() => {
-      act(() => setLocale(PSEUDO_LOCALE));
-      const set = readableStrings(malformedContainer);
-      act(() => setLocale(BASELINE_LOCALE));
-      return set;
-    })();
-    assertAllTranslate(
-      [{ key: 'layersPanel.provenance.malformedManifest', params: { count: 1, countDisplay: '1' } }],
-      englishDom,
-      afterDom,
-    );
+    const authorlessContainer = render(<LayerProvenanceDetail file={authorlessFile} />);
+    const assertUnknownAuthor = () => {
+      const unknown = resolve('layersPanel.provenance.authorUnknown');
+      assertFieldText(
+        authorlessContainer,
+        resolve('layersPanel.provenance.authorField'),
+        resolve('layersPanel.provenance.authorLine', { kind: unknown, principal: unknown }),
+      );
+    };
+    assertUnknownAuthor();
+    assertFieldText(authorlessContainer, resolve('layersPanel.provenance.createdField'), '-');
+    act(() => setLocale(PSEUDO_LOCALE));
+    assertUnknownAuthor();
+  });
 
+  it('shows a fallback in each blank stored field (#12404)', () => {
+    const blankFile = fileWith({ ...baseManifest(), v: 1 });
+    (blankFile.header as unknown as Record<string, unknown>)[PROVENANCE_KEY] = {
+      ...baseManifest(),
+      author: { kind: 'human', principal: '  ' },
+      intent: '',
+      created: ' ',
+    };
+    const panel = render(<LayerProvenanceDetail file={blankFile} />);
+    const unknown = resolve('layersPanel.provenance.authorUnknown');
+    assertFieldText(
+      panel,
+      resolve('layersPanel.provenance.authorField'),
+      resolve('layersPanel.provenance.authorLine', { kind: 'human', principal: unknown }),
+    );
+    assertFieldText(panel, resolve('layersPanel.provenance.intentField'), '-');
+    assertFieldText(panel, resolve('layersPanel.provenance.createdField'), '-');
+  });
+
+  it('translates the merge, identity, and signature counts', () => {
     const mergedFile = fileWith(
       baseManifest({
         merge: {
@@ -204,8 +233,8 @@ describe('LayerProvenanceDetail localization (#4918)', () => {
       }),
     );
     const mergedContainer = render(<LayerProvenanceDetail file={mergedFile} />);
-    englishDom = readableStrings(mergedContainer);
-    afterDom = (() => {
+    const englishDom = readableStrings(mergedContainer);
+    const afterDom = (() => {
       act(() => setLocale(PSEUDO_LOCALE));
       const set = readableStrings(mergedContainer);
       act(() => setLocale(BASELINE_LOCALE));

@@ -462,6 +462,9 @@ importers:
       '@ifc-lite/wasm':
         specifier: workspace:^
         version: link:../../packages/wasm
+      '@meimu/mutracer':
+        specifier: 0.4.0
+        version: 0.4.0(@types/three@0.187.0)(three@0.187.0)
       '@playcanvas/splat-transform':
         specifier: 3.12.0
         version: 3.12.0(playcanvas@2.24.3)
@@ -4135,6 +4138,17 @@ packages:
   '@math.gl/types@4.1.0':
     resolution: {integrity: sha512-clYZdHcmRvMzVK5fjeDkQlHUzXQSNdZ7s4xOqC3nJPgz4C/TZkUecTo9YS4PruZqtDda/ag4erndP0MIn40dGA==}
 
+  '@meimu/mutracer@0.4.0':
+    resolution: {integrity: sha512-V8x7vfjfpHljQ3BuD1AL4uCAnIaSADZDH2YJ7tKGKO7/bwWRggobkvsVRapcTiZXWVhkQgY8U1+RuuLE/H8BgQ==}
+    peerDependencies:
+      '@types/three': '>=0.150.0'
+      three: '>=0.150.0'
+    peerDependenciesMeta:
+      '@types/three':
+        optional: true
+      three:
+        optional: true
+
   '@mergifyio/ci-core@2026.11.26':
     resolution: {integrity: sha512-2Zt/y5yF/T0Q6QhFkkuzi44nGUrXQbWAtoh11qyJggzs48hRTbaLjD7CF4/WqLPU5RreI5oU+HV3Nx2RhsBYPQ==}
     engines: {node: '>=22.0.0'}
@@ -7571,6 +7585,9 @@ packages:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
 
+  oidn-webgpu@0.6.1:
+    resolution: {integrity: sha512-lb9ro4PUbJrzWc0CB0WUGfz4tR8StM+FIo6+/1xS+tHgRshucegU3YHlsmOLDbRmNXVMlahYz6ZUyuguQs4m0Q==}
+
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
 
@@ -9941,6 +9958,14 @@ snapshots:
       '@math.gl/types': 4.1.0
 
   '@math.gl/types@4.1.0': {}
+
+  '@meimu/mutracer@0.4.0(@types/three@0.187.0)(three@0.187.0)':
+    dependencies:
+      '@webgpu/types': 0.1.74
+      oidn-webgpu: 0.6.1
+    optionalDependencies:
+      '@types/three': 0.187.0
+      three: 0.187.0
 
   '@mergifyio/ci-core@2026.11.26':
     dependencies:
@@ -13201,6 +13226,10 @@ snapshots:
   obug@2.2.1: {}
 
   obug@3.0.0: {}
+
+  oidn-webgpu@0.6.1:
+    dependencies:
+      '@petamoriken/float16': 3.9.3
 
   once@1.4.0:
     dependencies:

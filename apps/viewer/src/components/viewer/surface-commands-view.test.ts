@@ -20,7 +20,7 @@ const VIEW_IDS = [
   'view:orientation:back-left', 'view:orientation:back-right-bottom', 'view:orientation:back-bottom',
   'view:orientation:back-left-bottom', 'view:orientation:right-top', 'view:orientation:right-bottom',
   'view:orientation:left-top', 'view:orientation:left-bottom',
-  'view:basepoints', 'view:centreline', 'view:zoom-in', 'view:zoom-out', 'view:rotate-left',
+  'view:basepoints', 'view:render', 'view:centreline', 'view:zoom-in', 'view:zoom-out', 'view:rotate-left',
   'view:rotate-right', 'view:move-georef', 'view:follow-work',
 ] as const;
 
@@ -35,10 +35,12 @@ describe('shared View palette commands (#5870)', () => {
 
     const unavailable = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {});
     const available = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: true }, () => {});
+    // Render (#12386) needs a registered viewer renderer; none exists in this test.
+    const withoutRenderer = VIEW_IDS.filter((id) => id !== 'view:render');
     assert.deepEqual(unavailable.filter((command) => command.category === 'View').map((command) => command.id),
-      VIEW_IDS.filter((id) => id !== 'view:world'));
+      withoutRenderer.filter((id) => id !== 'view:world'));
     assert.deepEqual(available.filter((command) => command.category === 'View').map((command) => command.id),
-      [...VIEW_IDS]);
+      withoutRenderer);
     for (const row of available.filter((command) => command.category === 'View')) {
       const definition = tableRows.find((command) => command.id === row.id);
       assert.ok(definition);

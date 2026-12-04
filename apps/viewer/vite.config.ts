@@ -15,7 +15,7 @@ import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
 import { optimize } from 'svgo';
 import wasm from 'vite-plugin-wasm';
-import topLevelAwait from 'vite-plugin-top-level-await';
+import { workerTopLevelAwait } from './vite-plugins/worker-top-level-await';
 import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
@@ -235,7 +235,7 @@ export default defineConfig(({ mode }) => {
     // await is emitted natively. The plugin wrapped every chunk with a dynamic
     // import() in one async function, which the browser parses on the main
     // thread when it runs, inside the app-start task. The worker build below
-    // keeps it; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
+    // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
     cesiumStaticAssets(),
     brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
@@ -368,7 +368,7 @@ export default defineConfig(({ mode }) => {
   optimizeDeps: {
     exclude: [
       '@duckdb/duckdb-wasm',
-      '@ifc-lite/wasm',
+      '@ifc-lite/wasm', '@meimu/mutracer', // MuTracer: TinyBVH wasm, BVH worker, OIDN weights (#12386)
       'parquet-wasm',
       'quickjs-emscripten',
       '@jitl/quickjs-wasmfile-release-asyncify',
@@ -394,7 +394,7 @@ export default defineConfig(({ mode }) => {
   },
   worker: {
     format: 'es',
-    plugins: () => [retainedEngine(retained), wasm(), topLevelAwait()],
+    plugins: () => [retainedEngine(retained), wasm(), workerTopLevelAwait()],
   },
   };
 });

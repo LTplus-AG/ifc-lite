@@ -49,7 +49,9 @@ pub(super) struct GuidModel<'a, 'c> {
 /// repeat unifies onto the first recorded copy whose content matches; one whose
 /// content matches none is kept apart and re-stamped by the emit loop, which then
 /// remembers that copy too. Both decide through the same `match_copy` (#12648).
-/// This pass records such a copy only when it knows the emit loop made it.
+/// This pass records such a copy only when it knows the emit loop made it. A
+/// GlobalId a model repeats is replayed too: the emit loop compares every local
+/// copy, keeps each that matches no copy apart, and unifies only the first.
 pub(super) struct PlannerGuids<'c> {
     primary_scale: f64,
     records: HashMap<String, Record<'c>>,
@@ -78,16 +80,18 @@ impl<'c> PlannerGuids<'c> {
         let mut written: Vec<(String, Record<'c>)> = Vec::new();
         let mut copies_made: Vec<(String, Known<'c>)> = Vec::new();
         let source = |id: u32| m.origin.record(m.index.line_bytes(id));
+        let mut local = HashSet::new();
         for (id, ty, g) in &guids {
             let repeated = seen[g.as_str()] > 1;
+            let first_local = local.insert(g.as_str());
             match self.records.get(g) {
-                Some(Some(prior)) if !repeated && m.compatible && can_unify_converted_type(ty, m.schemas) => {
+                Some(Some(prior)) if m.compatible && can_unify_converted_type(ty, m.schemas) => {
                     let later = source(*id);
                     let copies = std::iter::once(prior).chain(self.copies.get(g).into_iter().flatten())
                         .filter(|(_, scale, ..)| units_compatible(*scale, self.primary_scale))
                         .map(|copy| (copy, &copy.3));
                     match match_copy(copies, ty, &later) {
-                        Match::Onto(&(final_id, _, container, _)) if container == is_container_type(ty) => {
+                        Match::Onto(&(final_id, _, container, _)) if first_local && container == is_container_type(ty) => {
                             unified.insert(*id, final_id);
                         }
                         Match::Apart if m.included.contains(id) && m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) => {

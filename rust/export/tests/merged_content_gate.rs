@@ -315,6 +315,24 @@ fn the_drop_planner_unifies_onto_a_restamped_copy_as_the_emit_loop_does() {
 }
 
 #[test]
+fn the_drop_planner_sees_the_copies_a_model_repeating_a_globalid_makes() {
+    // B holds the wall twice: edited (kept apart, a copy, in B's site) and unedited. C and D repeat
+    // the edit, so both unify onto B's copy, which B's site already holds: their sites hold nothing.
+    let mut b = site_with_wall("b");
+    b.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    let files: Vec<(String, String)> = [("a", building("a", &Building::default())), ("b", b), ("c", site_with_wall("c")), ("d", site_with_wall("d"))]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+        .collect();
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&files, &opts);
+    assert!(out.contains(&guid("siteb")), "{out}");
+    assert!(!out.contains(&guid("sitec")), "{out}");
+    assert!(!out.contains(&guid("sited")), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{out}");
+}
+
+#[test]
 fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
     // B's own site holds only an edited copy of A's wall. The emit loop keeps
     // that wall apart and writes B's containment of it, so the planner must

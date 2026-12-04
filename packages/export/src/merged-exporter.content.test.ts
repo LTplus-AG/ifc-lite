@@ -266,6 +266,18 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
   });
 
+  it('the dropEmptyContainers planner sees the copies a model repeating a GlobalId makes', async () => {
+    // B holds the wall twice: edited (kept apart, a copy, in B's site) and unedited. C and D repeat
+    // the edit, so both unify onto B's copy, which B's site already holds: their sites hold nothing.
+    const b = [...siteWithWall('b'), `#9=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`];
+    const models = [await model('a', building('a')), await model('b', b), await model('c', siteWithWall('c')), await model('d', siteWithWall('d'))];
+    const { content } = await merge(models, { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(content).toContain(guid('siteb'));
+    expect(content).not.toContain(guid('sitec'));
+    expect(content).not.toContain(guid('sited'));
+    expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
+  });
+
   it('the dropEmptyContainers planner reaches the same verdict as the emit pass', async () => {
     // B's own site holds only an edited copy of A's wall. The emit pass keeps
     // that wall apart and writes B's containment of it, so the planner must

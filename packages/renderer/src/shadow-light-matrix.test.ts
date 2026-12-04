@@ -286,6 +286,24 @@ describe('stable shadow fit (camera moves must not change the shadows)', () => {
     for (const p of focusCorners) assert.ok(covered(fit, p), `focus corner ${JSON.stringify(p)} fell outside the map`);
   });
 
+  it('keeps zoomed, snapped windows over every focus near a level boundary', () => {
+    // Widths just under, at and over the level-1 size, at many sub-texel
+    // offsets: zoomed fits must appear, and every focus edge stays mapped.
+    const box = { boundsMin: [-64, -1, -64] as [number, number, number], boundsMax: [64, 1, 64] as [number, number, number] };
+    let zoomed = 0;
+    for (const width of [63, 63.9, 63.93, 63.95, 63.99, 64]) {
+      for (let k = 0; k < 64; k++) {
+        const c = (k / 64) * (1 / 16) - 0.4;
+        const xs = [c - width / 2, c + width / 2];
+        const focusCorners = xs.flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z) => ({ x, y, z }))));
+        const fit = fitSunLightMatrix({ sunDirection: [0, 1, 0], ...box, resolution: 2048, lateralPadding: 0, focusCorners });
+        if (fit.orthoHalfWidth < 64) zoomed++;
+        for (const p of focusCorners) assert.ok(covered(fit, p), `width ${width} centre ${c}: ${JSON.stringify(p)} outside the map`);
+      }
+    }
+    assert.ok(zoomed >= 64 * 3, `the sweep must exercise zoomed windows, got ${zoomed}`);
+  });
+
   it('gives a fixed receiver the same model-anchored texel while the window slides', () => {
     const target = { x: 10, y: 5, z: -5 };
     const p = { x: 12, y: 0, z: -3 };
@@ -301,7 +319,10 @@ describe('stable shadow fit (camera moves must not change the shadows)', () => {
 
   it('sizes texels from the larger side and depth bias from the texel', () => {
     assert.equal(shadowTexelWorld({ orthoHalfWidth: 5, orthoHalfHeight: 10 }, 2048), 20 / 2048);
-    assert.equal(shadowReceiverDepthBias(0.01, 20), 0.0005);
+    assert.equal(shadowReceiverDepthBias(0.01, 20), 0.005 / 20, 'half a texel over the depth span');
+    // A whole 1 km site: 0.51 m texels. Flat receivers (slope 1) times the
+    // default kernel (1 + 1.59) must stay well under a metre-high caster.
+    assert.ok(shadowReceiverDepthBias(0.51, 25) * 25 * 2.59 < 0.1, 'coarse site map lifts flat receivers by centimetres, not a metre');
     assert.equal(shadowReceiverDepthBias(0, 20), 0);
     assert.equal(shadowReceiverDepthBias(0.01, 0), 0);
   });

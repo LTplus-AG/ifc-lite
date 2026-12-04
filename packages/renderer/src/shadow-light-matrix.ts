@@ -86,6 +86,8 @@ const MAX_FOCUS_LEVEL = 6;
 
 /** A coarse site-wide map must not lift receivers beyond local BIM geometry. */
 export const MAX_SHADOW_NORMAL_BIAS_METRES = 0.25;
+/** Receiver depth bias cap in metres, before the shader's slope and kernel factors. */
+export const MAX_SHADOW_DEPTH_BIAS_METRES = 0.03;
 
 /**
  * Scales normal bias with the shadow-map texel at ordinary resolutions while
@@ -107,14 +109,15 @@ export function shadowTexelWorld(fit: Pick<SunLightFit, 'orthoHalfWidth' | 'orth
 
 /**
  * Receiver depth bias per unit of slope × kernel width, in reverse-Z clip
- * units: one texel of world depth over the map's depth span. Tracking the
- * texel (not a fixed clip constant) keeps the bias in metres proportional to
- * what the kernel actually spans, so zooming the fit neither detaches contact
- * shadows nor brings back acne.
+ * units: half a texel of world depth over the map's depth span, capped at
+ * MAX_SHADOW_DEPTH_BIAS_METRES. Tracking the texel keeps a zoomed fit free of
+ * acne without detaching contact shadows; the cap keeps a coarse site-wide map
+ * (half-metre texels) from lifting flat receivers above metre-high casters,
+ * since the shader multiplies it by slope (at least 1) and the kernel.
  */
 export function shadowReceiverDepthBias(texelWorld: number, depthRange: number): number {
   if (!(texelWorld > 0) || !(depthRange > 0) || !Number.isFinite(texelWorld / depthRange)) return 0;
-  return texelWorld / depthRange;
+  return Math.min(texelWorld * 0.5, MAX_SHADOW_DEPTH_BIAS_METRES) / depthRange;
 }
 
 /** Unit sun direction, falling back to straight down-up for unusable input. */

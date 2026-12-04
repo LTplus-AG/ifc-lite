@@ -69,7 +69,9 @@ outside `CABLE`, an envelope other than a `block`, a field read from an input, d
 table or enum, a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a document
 nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a literal
 enumeration value that is not an enumeration name. The allowlist covers the example classes only.
-Lowering writes every enum member as an object.
+Lowering writes every enum member as an object and rejects one without an `id`. In every release it
+rejects a frame with a member other than `origin`, `axis`, `refDirection` (and `rotate` from
+v1.3) and a mirror plane that is not exactly one of `x`, `y`, `z`.
 
 In a document that declares `ifcx-param/1.0` it also rejects: a top-level, `interface` or
 representation entry member outside the v1.0 lists, an op that is not a v1.0 op or a member that op
@@ -117,9 +119,8 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
 
 - That classification, catalog fields or port codes are true of the product. It checks only
   that they match the definition and the pinned package row.
-- Type nodes beyond their `ifc` key, catalog fields and rows: it does not run the range and
-  step check on a type node's values, and it does not check that a property sits on the type
-  node or the occurrence as its scope requires.
+- On a type node: the range and step of its values, and that a property sits on the type node
+  or the occurrence as its scope requires.
 - Layer composition. It reads one layer and composes over one `*Type` edge; it does not apply
   attribute layers, masks or deletions, so it cannot show that an inherited change leaves a
   baked digest fixed.

@@ -593,12 +593,20 @@ const direct = [
       { op: 'group', id: 'g', ops: [{ op: 'element', id: 'e', class: 'IfcMember' }] }];
     return bodies.every((b) => throws(() => lowered({ language: 'ifcx-param/1.0', ...rep(b) })) && !throws(() => lowered({ language: 'ifcx-param/1.1', ...rep(b) })))
       && !throws(() => lowered({ language: 'ifcx-param/1.0', ...rep({ op: 'use', id: 'u', slot: 's' }) })); }],
+  ['a frame or mirror plane of the wrong shape is a load error in every release, `rotate` before v1.3, and an enum member needs an id', () => {
+    const b = { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' };
+    const o = '= [0 m, 0 m, 0 m]'; const rot = { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } };
+    const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
+    const port = (frame) => ({ interface: { ports: { p: { frame, domain: 'PIPE', flow: 'SINK', size: '= 1 m' } } } });
+    return [body({ ...b, at: { origin: o, bogus: '= 1' } }), body(b, { op: 'mirror', id: 'm', of: ['b'], plane: { x: '= 0 m', q: '= 0 m' } }),
+      body(b, { op: 'mirror', id: 'm', of: ['b'], plane: {} }), port({ origin: o, bogus: '= 1' })]
+      .every((d) => ['ifcx-param/1.0', 'ifcx-param/1.3'].every((language) => throws(() => lower({ language, ...d }))))
+      && ['ifcx-param/1.0', 'ifcx-param/1.1', 'ifcx-param/1.2'].every((language) => throws(() => lower({ language, ...body({ ...b, at: rot }) })) && throws(() => lower({ language, ...port(rot) })))
+      && !throws(() => lower({ language: 'ifcx-param/1.3', ...body({ ...b, at: rot }) }))
+      && [[{ label: { en: 'x' } }], [1], [{ id: 5 }], { a: 1 }].every((E) => throws(() => lower({ enums: { E } }))) && throws(() => lower({ enums: null }));
+  }],
   ['in a v1.0 document a member, op, op member, input type or builtin outside the v1.0 lists is a load error', () => [
     { datums: { a: { plane: 'x', at: '= 0 m' } } }, { interface: { voids: { v: { op: 'block', id: 'b' } } } },
-    { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]',
-      at: { origin: '= [0 m, 0 m, 0 m]', rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } } }] }] },
-    { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' },
-      { op: 'mirror', id: 'm', of: ['b'], plane: { x: '= 0 m', q: '= 0 m' } }] }] },
     { interface: { outputs: { t: { type: 'length', expr: '= 1 m' } } } },
     { representations: [{ identifier: 'Body', ops: [{ op: 'line', id: 'l', from: '= [0 m, 0 m]', to: '= [1 m, 0 m]' }] }] },
     { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', clips: '= []' }] }] },

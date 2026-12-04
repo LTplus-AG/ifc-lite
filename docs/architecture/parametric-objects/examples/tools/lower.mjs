@@ -303,17 +303,11 @@ function v10Checks(d) {
   closed(d, V10_MEMBERS[d.kind === 'package' ? 'package' : 'definition'], 'a v1.0 document');
   if (d.interface) closed(d.interface, V10_MEMBERS.interface, 'interface in v1.0');
   for (const [id, inp] of Object.entries(d.inputs || {})) if (LATER_INPUT_TYPES.has(inp.type)) throw new Error(`inputs.${id}: ${inp.type} is not a v1.0 input type`);
-  // A frame written as an object has origin, axis and refDirection only (`rotate` is later).
-  const frame = (f, where) => { if (isMap(f)) closed(f, ['origin', 'axis', 'refDirection'], `${where} in v1.0`); };
-  for (const [id, p] of Object.entries(d.interface?.ports || {})) frame(p?.frame, `interface.ports.${id}.frame`);
-  for (const [id, e] of Object.entries(d.interface?.envelopes || {})) frame(e?.at, `interface.envelopes.${id}.at`);
   const ops = (x, inRepeat, where) => {
     if (Array.isArray(x)) return x.forEach((o, i) => ops(o, inRepeat, `${where}[${i}]`));
     if (!isPlainObject(x)) return;
     if (!Object.hasOwn(V10_OPS, x.op)) throw new Error(`${where}: ${x.op} is not a v1.0 op`);
     closed(x, [...V10_COMMON, ...V10_OPS[x.op]], `${where} (${x.op} in v1.0)`);
-    frame(x.at, `${where}.at`);
-    if (isMap(x.plane) && !(Object.keys(x.plane).length === 1 && ['x', 'y', 'z'].includes(Object.keys(x.plane)[0]))) throw new Error(`${where}.plane: a mirror plane has one of x, y, z`);
     if (inRepeat && ((x.op === 'use' && x.shared) || x.op === 'element')) throw new Error(`${where}: a v1.0 repeat body holds no shared use or element`);
     const inner = inRepeat || x.op === 'repeat';
     for (const k of ['profile', 'body', 'ops']) if (x[k] !== undefined) ops(x[k], inner, `${where}.${k}`);
@@ -332,6 +326,29 @@ function v10Checks(d) {
   const walk = (x) => { if (isAstNode(x)) return visit(x); if (x && typeof x === 'object') Object.values(x).forEach(walk); };
   walk(d);
 }
+// Frames and mirror planes written as objects, in every release: a frame (an op's or envelope's `at`,
+// a port's or datum's `frame`) has origin, axis and refDirection, plus `rotate` from v1.3; a mirror
+// plane has exactly one of x, y, z.
+function shapeChecks(d) {
+  const members = Object.keys(FRAME.object).filter((k) => k !== 'rotate' || !Object.hasOwn(d, 'language') || d.language === LANGUAGES[3]);
+  const frame = (f, where) => { if (isMap(f)) closed(f, members, where); };
+  for (const [id, p] of Object.entries(d.interface?.ports || {})) frame(p?.frame, `interface.ports.${id}.frame`);
+  for (const [id, e] of Object.entries(d.interface?.envelopes || {})) frame(e?.at, `interface.envelopes.${id}.at`);
+  for (const [id, e] of Object.entries(d.datums || {})) frame(e?.frame, `datums.${id}.frame`);
+  const ops = (x, where) => {
+    if (Array.isArray(x)) return x.forEach((o, i) => ops(o, `${where}[${i}]`));
+    if (!isPlainObject(x) || isAstNode(x)) return;
+    frame(x.at, `${where}.at`);
+    if (isMap(x.plane)) {
+      const keys = Object.keys(x.plane);
+      if (keys.length !== 1 || !Object.hasOwn(MIRROR_PLANE.object, keys[0])) throw new Error(`${where}.plane: a mirror plane has one of x, y, z`);
+    }
+    for (const k of ['profile', 'body', 'ops']) ops(x[k], `${where}.${k}`);
+    for (const [c, v] of Object.entries(isPlainObject(x.cases) ? x.cases : {})) ops(v, `${where}.cases.${c}`);
+    for (const [i, r] of (Array.isArray(x.representations) ? x.representations : []).entries()) ops(r?.ops, `${where}.representations[${i}].ops`);
+  };
+  for (const [i, r] of (Array.isArray(d.representations) ? d.representations : []).entries()) ops(r?.ops, `representations[${i}].ops`);
+}
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
   if (Object.hasOwn(d, 'language') && !LANGUAGES.includes(d.language)) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
@@ -344,8 +361,14 @@ function loadChecks(d) {
     if (typeof c.system !== 'string' || typeof c.code !== 'string') throw new Error(`classification[${i}] needs system and code`);
     if (Object.hasOwn(c, 'uri')) https(c.uri, `classification[${i}].uri`);
   }
+  shapeChecks(d);
+  if (Object.hasOwn(d, 'enums') && !isPlainObject(d.enums)) throw new Error('enums is a map of enum name to a member list');
   const enums = d.enums || {};
-  for (const [name, members] of Object.entries(enums)) for (const m of members) {
+  for (const [name, members] of Object.entries(enums)) {
+    if (!Array.isArray(members)) throw new Error(`enums.${name} is a list of members`);
+    for (const m of members) enumMember(m, name);
+  }
+  function enumMember(m, name) {
     if (!isPlainObject(m) || typeof m.id !== 'string') throw new Error(`a member of enums.${name} has no id`);
     closed(m, ['id', 'code', 'label'], `enums.${name}`);
     if (!ID_GRAMMAR.test(m.id)) throw new Error(`enum member id ${JSON.stringify(m.id)} of ${name} does not match the id grammar`);

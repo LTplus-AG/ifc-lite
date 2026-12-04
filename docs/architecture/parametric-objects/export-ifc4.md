@@ -78,7 +78,7 @@ row here.
 | Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema: for example `PredefinedType` on most types, `PartitioningType` on `IfcWindowType`, `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
 | Type attribute defaults | on `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` FALSE when the key lacks it | draft |
 | Type property sets | through `HasPropertySets` on the type | draft |
-| Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it; an occurrence with no storey ancestor in a file that has storeys is written uncontained, placed relative to its nearest spatial ancestor, and reported | draft |
+| Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it; an occurrence with no storey ancestor in a file that has storeys is written uncontained and reported | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |
 | Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
 | Generated child | a child of an instance whose name, with `~` read as `/`, is a key of the parent's `derived.dependencies.uses`, or is the id of an `element` op of the parent's pinned definition with any `:<key>` suffix | draft |
@@ -135,7 +135,7 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Item | Rule | Status |
 |---|---|---|
 | Matrix | `usd::xformop` `transform` is row-vector: rows 0 to 2 are the images of x, y, z, row 3 the translation | draft |
-| Placement | `IfcLocalPlacement` relative to the placement of the parent node's entity (storey or parent element), since `usd::xformop` is parent-relative; an element whose parent is the project is placed relative to the storey that contains it; `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
+| Placement | `IfcLocalPlacement` relative to the placement of the parent node's entity (storey or parent element), since `usd::xformop` is parent-relative; an element whose parent is the project is placed relative to the synthesized storey when one is written and otherwise with `PlacementRelTo` `$`; a hosted occurrence as in [Hosted openings](#hosted-openings-v11-direction); `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
 | Non-rigid | rows 0 to 2 not orthonormal within 1e-9: export error for that occurrence | draft |
 | Mirrored | determinant −1: placement as above, no map (see Maps), points written with z negated and each triangle's index order reversed | draft |
 | Digest check | each baked node checked before export; a failure withholds that geometry and is reported | settled ([ADR 0012](adr/0012-ifc4-export.md)) |
@@ -189,7 +189,7 @@ draft, and none was exported.
 
 | Item | Rule |
 |---|---|
-| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; the opening is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (to be confirmed against the schema text) |
+| Hosted occurrence | a typed child of an element that is not a generated child; contained in its host's storey; when an opening is written it is placed relative to the host at the occurrence transform and the occurrence relative to the opening with an identity placement (to be confirmed against the schema text); without an opening the occurrence is placed relative to the host; a mirrored hosted occurrence is not covered |
 | Roles | on the hosted occurrence: `#opening` (`IfcOpeningElement`), `#voids` (`IfcRelVoidsElement`), `#fills` (`IfcRelFillsElement`); never the `Void` node path, which equal windows share |
 | Host with `baseKnown: true` | its `BodyBase` written under identifier `Body`; each filling's `Void` written as the `Body` of its `IfcOpeningElement`; neither `BodyBase` nor `Void` written under its own identifier |
 | Host with `baseKnown: false` | its stored `Body`, no `IfcOpeningElement`, fillings without `IfcRelFillsElement`, the loss reported per host ([ADR 0012](adr/0012-ifc4-export.md)) |

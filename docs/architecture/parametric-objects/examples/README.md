@@ -54,7 +54,7 @@ inline and the files carry no imports.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `136 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `137 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`

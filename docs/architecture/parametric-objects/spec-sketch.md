@@ -8,8 +8,8 @@ ADR and this sketch state a rule differently, this sketch governs. Full example 
 [examples/](examples/README.md).
 
 **Conventions.** Part 1 is normative for v1.0, except its examples; the core schema in
-[catalog-products.ifcx](examples/catalog-products.ifcx) is normative too
-([Core schema](#ifcx-carrier)). Parts 2 and 3 are design direction and the annexes are
+[catalog-products.ifcx](examples/catalog-products.ifcx) is normative too for the keys that
+file uses ([Core schema](#ifcx-carrier)). Parts 2 and 3 are design direction and the annexes are
 informative. Every rule in Part 1 names its consequence: a
 *load error* rejects the document before evaluation, a *validation error* fails the file or
 node that breaks the rule, an *evaluation error* fails the instance ([Error model](#error-model)),

@@ -54,7 +54,7 @@ fn distribution_elements_only_leave_connections_alone_12560() {
         .source
         .lines()
         .filter(|l| {
-            !["#10=", "#11=", "#12=", "#15=", "#17="]
+            !["#10=", "#11=", "#12=", "#15=", "#17=", "#18=", "#21="]
                 .iter()
                 .any(|p| l.starts_with(p))
         })
@@ -63,7 +63,18 @@ fn distribution_elements_only_leave_connections_alone_12560() {
     assert!(records(&out, "IFCRELNESTS").is_empty(), "{out}");
     assert_eq!(
         records(&out, "IFCRELCONNECTSPORTTOELEMENT").len(),
-        1,
+        2,
         "{out}"
     );
+}
+
+#[test]
+fn a_port_keeps_its_first_connection_only_12560() {
+    let v: Vectors =
+        serde_json::from_str(include_str!("fixtures/schema_port_nesting_vectors.json")).unwrap();
+    let out = convert(&v.source, "IFC4");
+    // #18 repeats #15's port on the same proxy; #21 attaches #20's port to a
+    // proxy after a distribution element claimed it.
+    assert!(!out.contains("\n#18=") && !out.contains("\n#21="), "{out}");
+    assert_eq!(records(&out, "IFCRELNESTS").len(), 1, "{out}");
 }

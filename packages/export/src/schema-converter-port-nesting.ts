@@ -14,7 +14,8 @@
  * takes a GlobalId derived from the connection's. A connection to an
  * `IfcDistributionElement` stays as it is.
  *
- * A port connected more than once keeps its first connection (lowest id).
+ * A port connected more than once keeps its first connection (lowest id),
+ * whatever that connection's element is: its later connections are left out.
  * Reads the source store, so only an unedited full export arms it. Twin of
  * `schema_port_nesting.rs`.
  */
@@ -42,12 +43,15 @@ export class PortNesting {
       if (args?.length !== 6) continue;
       const port = slotRef(args[4]);
       const element = slotRef(args[5]);
-      if (port === null || element === null || taken.has(port)) continue;
+      if (port === null || element === null) continue;
       const type = source.type(element);
-      // An element of unknown type is left alone, as is a distribution element.
-      if (!type || !isSubtype('IFC2X3', type, 'IfcElement') || isSubtype('IFC2X3', type, 'IfcDistributionElement')) continue;
-      if (!isSubtype('IFC2X3', source.type(port), 'IfcPort')) continue;
+      // An element of unknown type or a non-port is left alone and claims nothing.
+      if (!type || !isSubtype('IFC2X3', type, 'IfcElement') || !isSubtype('IFC2X3', source.type(port), 'IfcPort')) continue;
+      // A port has one host: a later connection of a claimed port is dropped, whatever its element is.
+      if (taken.has(port)) { this.consumed.add(id); continue; }
       taken.add(port);
+      // A distribution element's connection stays as it is, but it still claims its port.
+      if (isSubtype('IFC2X3', type, 'IfcDistributionElement')) continue;
       const group = groups.get(element);
       if (group) { group.ports.push(port); group.ids.push(id); }
       else groups.set(element, { lead: args, leadId: id, ports: [port], ids: [id] });

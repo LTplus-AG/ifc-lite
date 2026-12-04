@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
@@ -11,7 +12,11 @@ const convert = async (text: string, schema: 'IFC4' | 'IFC4X3') =>
   new TextDecoder().decode(new StepExporter(await parse(text)).export({ schema }).content);
 
 /** Shared with the Rust twin (`rust/export/tests/fixtures/schema_port_nesting_vectors.json`). */
-import vectors from '../../../rust/export/tests/fixtures/schema_port_nesting_vectors.json';
+const vectors = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/schema_port_nesting_vectors.json', import.meta.url), 'utf8')) as {
+  source: string;
+  expectedNests: string[];
+  expectedConnections: string[];
+};
 
 describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
   for (const schema of ['IFC4', 'IFC4X3'] as const) {
@@ -25,9 +30,17 @@ describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
   }
 
   it('leaves a source with only distribution elements untouched', async () => {
-    const only = vectors.source.split('\n').filter((l) => !/^#(1[0-9])=/.test(l) || l.startsWith('#14=') || l.startsWith('#16=')).join('\n');
+    const dropped = ['#10=', '#11=', '#12=', '#15=', '#17=', '#18=', '#21='];
+    const only = vectors.source.split('\n').filter((l) => !dropped.some((p) => l.startsWith(p))).join('\n');
     const step = await convert(model(only), 'IFC4');
     expect(records(step, 'IFCRELNESTS')).toHaveLength(0);
-    expect(records(step, 'IFCRELCONNECTSPORTTOELEMENT')).toHaveLength(1);
+    expect(records(step, 'IFCRELCONNECTSPORTTOELEMENT')).toHaveLength(2);
+  });
+
+  it('keeps one connection per port: later ones are dropped, whatever their element', async () => {
+    const step = await convert(model(vectors.source), 'IFC4');
+    // #18 repeats #15's port on the same proxy; #21 attaches #20's port to a proxy after a distribution element claimed it.
+    expect(step).not.toMatch(/^#(18|21)=/m);
+    expect(records(step, 'IFCRELNESTS')).toHaveLength(1);
   });
 });

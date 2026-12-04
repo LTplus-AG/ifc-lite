@@ -14,7 +14,8 @@
 //! a GlobalId derived from the connection's. A connection to an
 //! `IfcDistributionElement` stays as it is.
 //!
-//! A port connected more than once keeps its first connection (lowest id).
+//! A port connected more than once keeps its first connection (lowest id),
+//! whatever that connection's element is: its later connections are left out.
 //! Reads the source, so only an unedited full export arms it.
 use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
@@ -85,14 +86,19 @@ impl PortNesting {
         // Element id -> lead connection (id, args), ports in order, connection ids; ordered by element for a stable write.
         let mut groups: BTreeMap<u32, ConnectionGroup> = BTreeMap::new();
         for (id, args, port, element) in connections {
-            if taken.contains(&port)
-                || !is(element, "IfcElement")
-                || is(element, "IfcDistributionElement")
-                || !is(port, "IfcPort")
-            {
+            // An element of unknown type or a non-port is left alone and claims nothing.
+            if !is(element, "IfcElement") || !is(port, "IfcPort") {
                 continue;
             }
-            taken.insert(port);
+            // A port has one host: a later connection of a claimed port is dropped, whatever its element is.
+            if !taken.insert(port) {
+                result.consumed.insert(id);
+                continue;
+            }
+            // A distribution element's connection stays as it is, but it still claims its port.
+            if is(element, "IfcDistributionElement") {
+                continue;
+            }
             match groups.get_mut(&element) {
                 Some((_, _, ports, ids)) => {
                     ports.push(port);

@@ -20,15 +20,14 @@ export interface SourceSetText {
 /**
  * The text of the source set record `setId`, or null when it cannot be read.
  * The record is read as the exporter would write it, so a `Description` or
- * `MethodOfMeasurement` the session edited (or cleared) on the set is the one
- * kept, not the source's.
+ * `MethodOfMeasurement` the session edited (or cleared) on the set, by name or
+ * by position, is the one kept, not the source's.
  */
 export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: boolean): SourceSetText | null {
   const line = entityLineText(ctx, setId);
   let record = line === null ? null : readStepSlots(line);
-  const edited = record === null ? undefined : ctx.mutationView?.getAttributeMutationsForEntity(setId);
-  if (line !== null && record !== null && edited && edited.length > 0) {
-    const named = new Map(edited.map(({ name, value }) => [name, value]));
+  if (line !== null && record !== null && ctx.mutationView) {
+    const named = new Map(ctx.mutationView.getAttributeMutationsForEntity(setId).map(({ name, value }) => [name, value]));
     const schema = (ctx.dataStore.schemaVersion as IfcSchemaVersion | undefined) || 'IFC4';
     record = readStepSlots(ctx.applySourceLineMutations(setId, line, record.type, named, schema, true).text);
   }

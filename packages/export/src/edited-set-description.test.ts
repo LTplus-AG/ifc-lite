@@ -154,4 +154,15 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     });
     expect(record(method, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','Measured',(");
   });
+
+  it('a Description or MethodOfMeasurement edited by position is the one kept too', async () => {
+    const text = await exportEdited((v) => {
+      v.setPositionalAttribute(31, 3, 'By index');
+      v.setProperty(WALL, 'Pset_Described', 'A', 'changed', PropertyValueType.Label);
+      v.setPositionalAttribute(41, 4, 'Indexed');
+      v.setQuantity(WALL, 'Qto_WallBaseQuantities', 'Length', 4.5, QuantityType.Length);
+    });
+    expect(record(text, 'IFCPROPERTYSET', 'Pset_Described')).toContain("'Pset_Described','By index',(");
+    expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','Indexed',(");
+  });
 });

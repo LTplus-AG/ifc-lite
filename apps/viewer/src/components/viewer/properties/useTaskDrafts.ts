@@ -53,7 +53,7 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   // React discards this render after that setState, so the old drafts are never shown.
   const values = { ...sources, ...state.drafts };
 
-  const pending = useRef<{ timer: number; commit: () => void } | null>(null);
+  const pending = useRef<{ field: TaskDraftField; timer: number; commit: () => void } | null>(null);
   const flush = useCallback(() => {
     const p = pending.current;
     if (!p) return;
@@ -67,9 +67,16 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   const edit = (field: TaskDraftField, value: string) => {
     setState((s) => ({ ...s, drafts: { ...s.drafts, [field]: value } }));
     const patch = timePatch(field, value);
-    if (!patch) return;
+    if (!patch) {
+      // A cleared date segment supersedes the pending value for that input.
+      if ((field === 'start' || field === 'finish') && pending.current?.field === field) {
+        window.clearTimeout(pending.current.timer);
+        pending.current = null;
+      }
+      return;
+    }
     if (pending.current) window.clearTimeout(pending.current.timer);
-    pending.current = { commit: () => updateTaskTime(taskGlobalId, patch), timer: window.setTimeout(flush, TIME_COMMIT_DELAY_MS) };
+    pending.current = { field, commit: () => updateTaskTime(taskGlobalId, patch), timer: window.setTimeout(flush, TIME_COMMIT_DELAY_MS) };
   };
 
   const endEdit = (field: TaskDraftField) => {
@@ -89,10 +96,10 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   return { values, edit, endEdit };
 }
 
-/** The store patch a time draft commits; null for a text field or a duration that is not a number yet. */
+/** The store patch a time draft commits; null for a text field or an incomplete time value. */
 function timePatch(field: TaskDraftField, value: string): TimePatch | null {
-  if (field === 'start') return { scheduleStart: value ? `${value}:00` : undefined };
-  if (field === 'finish') return { scheduleFinish: value ? `${value}:00` : undefined };
+  if (field === 'start') return value ? { scheduleStart: `${value}:00` } : null;
+  if (field === 'finish') return value ? { scheduleFinish: `${value}:00` } : null;
   if (field !== 'duration') return null;
   const days = parseFloat(value);
   return Number.isFinite(days) && days >= 0 ? { scheduleDuration: daysToIso(days) } : null;

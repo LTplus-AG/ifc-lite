@@ -233,6 +233,19 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     for (const [k, v] of Object.entries(bindings)) locals.set(k, v);
     try { return ev(n); } finally { locals.clear(); for (const [k, v] of saved) locals.set(k, v); }
   };
+  // Warm the derived memo in dependency order, so a long chain does not recurse through get(). A
+  // failure is not cached and is swallowed here: it surfaces when something reads the value.
+  const deps = (n, out = []) => { if (n && typeof n === 'object') { if (n.op === 'ref' && n.args?.length === 1 && has(doc.derived, n.args[0])) out.push(n.args[0]); else for (const a of Array.isArray(n) ? n : n.args || []) deps(a, out); } return out; };
+  const seen = new Set();
+  for (const root of Object.keys(doc.derived || {})) {
+    const stack = [[root, false]];
+    while (stack.length) {
+      const [name, ready] = stack.pop();
+      if (ready) { try { get(name); } catch { /* raised again on read */ } continue; }
+      if (seen.has(name)) continue;
+      seen.add(name); stack.push([name, true]); for (const d of deps(doc.derived[name]?.expr)) stack.push([d, false]);
+    }
+  }
   return { ev, evWith, run };
 }
 // A flex case's context in SI: each binding's fields through si().
@@ -267,16 +280,19 @@ export function runFlex(doc, packages = {}) {
     attempt('case', () => {
       const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
       let raised = checkValues(doc, given); let geometry = !raised; let ports = {}; let properties = {}; let evaluated = false;
+      // An expected `derived`, `checks` or `properties` that is not a map is reported once and its keys are not read.
+      const map = (k) => { const m = c.expect[k]; if (m === undefined || isPlainObject(m)) return m || {}; problems.push(`${k}: expected a map`); return {}; };
+      const wantDerived = map('derived'); const wantChecks = map('checks');
       if (!raised && c.expect.error !== 'range' && c.expect.error !== 'step') {
         const e = evaluator(doc, given, packages, flexContext(c.context)); evaluated = true;
         r = e.run((id, err) => tool.push(`check ${id}: ${err.message}`));
-        for (const [id, want] of Object.entries(c.expect.derived || {})) {
+        for (const [id, want] of Object.entries(wantDerived)) {
           if (!Object.hasOwn(doc.derived || {}, id)) continue;
           const w = attempt(`derived ${id}`, () => si(want));
           const got = attempt(`derived ${id}`, () => r.read(id), (err) => problems.push(`${id}: ${err.message}`));
           if (w && got && !Object.is(w[0], got[0])) problems.push(`${id}: expected ${w[0]}, computed ${got[0]}`);
         }
-        for (const [id, want] of Object.entries(c.expect.checks || {})) if (own(r.checks, id) !== want) problems.push(`check ${id}: expected ${want}, computed ${own(r.checks, id)}`);
+        for (const [id, want] of Object.entries(wantChecks)) if (own(r.checks, id) !== want) problems.push(`check ${id}: expected ${want}, computed ${own(r.checks, id)}`);
         // A check that failed through an error fails the case: the expected result was not computed.
         for (const [id, message] of Object.entries(r.errors)) problems.push(`check ${id}: ${message}`);
         // After a failed `error` check evaluation has ended. Otherwise each port and property is
@@ -293,12 +309,9 @@ export function runFlex(doc, packages = {}) {
       }
       // A rejected value ends evaluation before checks and derived values: only an absent or empty map may be expected.
       const empty = (m) => m === undefined || (isPlainObject(m) && !Object.keys(m).length);
-      if (!evaluated && raised && (!empty(c.expect.derived) || !empty(c.expect.checks))) problems.push(`value rejected (${raised}), so no derived values or checks are computed, but the case expects some`);
-      for (const id of Object.keys(c.expect.derived || {})) if (!Object.hasOwn(doc.derived || {}, id)) problems.push(`derived ${id}: not declared`);
-      // An expected `properties` that is not a map is reported once and its keys are not read.
-      const isMap = c.expect.properties === undefined || isPlainObject(c.expect.properties);
-      if (!isMap) problems.push('properties: expected a map');
-      const expected = isMap ? c.expect.properties || {} : {};
+      if (!evaluated && raised && (!empty(wantDerived) || !empty(wantChecks))) problems.push(`value rejected (${raised}), so no derived values or checks are computed, but the case expects some`);
+      for (const id of Object.keys(wantDerived)) if (!Object.hasOwn(doc.derived || {}, id)) problems.push(`derived ${id}: not declared`);
+      const expected = map('properties');
       for (const k of Object.keys(expected)) if (!Object.hasOwn(doc.properties || {}, k)) problems.push(`property ${k}: not declared`);
       geometry &&= !raised;
       // After an evaluation error no port or property is written: only an absent or empty map may be expected.

@@ -905,6 +905,10 @@ const direct = [
     const derived = {};
     for (let i = 5999; i >= 0; i--) derived[`d${i}`] = { type: 'integer', expr: i ? `= d${i - 1} + 1` : '= 1' };
     return !throws(() => lowered({ derived })); }],
+  ['a chain of 6000 derived values declared last-first evaluates without overflowing the stack', () => {
+    const derived = {};
+    for (let i = 5999; i >= 0; i--) derived[`d${i}`] = { type: 'integer', expr: i ? `= d${i - 1} + 1` : '= 1' };
+    return evaluator(lowered({ derived }), {}).ev(ref('d5999')) === 6000; }],
   ['a null default is not a literal of the input\'s type', () =>
     rejects({ inputs: { w: { type: 'length', default: null } } }, /default is not a literal/)
     && rejects({ inputs: { w: { type: 'length', optional: true, default: null } } }, /default is not a literal/)],
@@ -917,6 +921,12 @@ const direct = [
       && problems({ error: 'range', geometry: 'none', checks: { c: 'pass' } }) === rejected
       && problems({ error: 'range', geometry: 'none', derived: {}, checks: {} }) === ''
       && problems({ geometry: 'some' }, '1') === 'geometry: expected "none" or absent, got "some"'; }],
+  ['a flex expect.derived or expect.checks that is not a map is reported once, whether or not the value is rejected', () => {
+    const d = { inputs: { w: { type: 'length', default: len('1'), range: [len('0'), len('3')] } } };
+    const problems = (expect, w = '1') => runFlex(lowered({ ...d, flex: [{ values: { w: len(w) }, expect }] }))[0].problems.join('; ');
+    return problems({ derived: [] }) === 'derived: expected a map' && problems({ checks: null }) === 'checks: expected a map'
+      && problems({ error: 'range', geometry: 'none', derived: [] }, '5') === 'derived: expected a map'
+      && problems({ derived: 'ab', checks: [] }) === 'derived: expected a map; checks: expected a map'; }],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

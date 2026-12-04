@@ -33,8 +33,9 @@ Chosen option: "SPDX licence per document, a recommended output grant tied to in
 listing".
 
 * `licence` is an SPDX expression for the document itself. A data package must declare it
-  ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)); on a definition it
-  is an identity member ([Definition documents](../spec-sketch.md#definition-documents)).
+  ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)); a definition may omit
+  it, and when present it is an identity member
+  ([Definition documents](../spec-sketch.md#definition-documents)).
 * `outputGrant` names a grant text. The string `"ifcx-param-output-1.0"` in the examples is
   illustrative until its terms are written and cleared. The proposed clause would let
   evaluated geometry and parameter values be embedded, modified and redistributed in
@@ -52,8 +53,7 @@ listing".
 * Catalog fields follow the requiredness rule in
   [0007](0007-types-instances-variant-tables-and-parameter-identity.md). Nothing prevents a
   third party from stripping them.
-* `licence`, `outputGrant` and `disclaimer` are metadata and stay out of the evaluation
-  digest.
+* `licence`, `outputGrant` and `disclaimer` stay out of the evaluation digest.
 * The example tools are MPL-2.0, like the rest of the repository. Licence for the specification
   text: to be set before wider circulation; comments are welcome through repository issues.
   Recommended: a licence for specification prose; MPL-2.0 for reference code subject to

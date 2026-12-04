@@ -35,13 +35,14 @@ error codes; limits, their precedence and test vectors remain open.
 * **Semantic counters** cover intake, resolution, load, evaluation and expansion. They are
   meant to be deterministic: every conforming evaluator would count them the same way.
   Exceeding an intake limit is a validation error of the file, a resolution or load limit a
-  load error, and any other but a per-file limit an evaluation error, which leaves the
+  load error, and any other but a limit of the Per file phase an evaluation error, which leaves the
   instance **failed**; each gets a specified error code
-  ([Resource limits](../spec-sketch.md#resource-limits)). A per-file limit is not an
-  evaluation error of any instance: when it is reached the evaluator stops, instances already
-  evaluated keep their results, the rest are not evaluated, keep their stored geometry and are
-  **pending**, and the evaluator reports a diagnostic. The draft proposes a conformance case
-  for each.
+  ([Resource limits](../spec-sketch.md#resource-limits)). When a limit of the Per file phase is
+  reached the evaluator stops: instances already evaluated keep their results, the rest are not
+  evaluated, keep their stored geometry and are **pending**, and the evaluator reports a
+  diagnostic. The draft proposes a conformance case for each. Which instances are pending after
+  a limit of the Per file phase depends on evaluation order, which is not fixed, so those limits
+  are tested at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
   limits: a watchdog that fires leaves the instance **pending**, never failed, and is not
   conformance-tested.
@@ -56,10 +57,9 @@ its declared sizes before work starts (a semantic counter, with the error kind o
 **watchdog cancellation** stops work already running (pending). Implementations would need
 cancellable meshing and tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
-charge for every `use` occurrence. When a per-file limit is reached during federated
-re-evaluation ([0006](0006-always-baked-geometry.md)), the evaluator stops as above: the
-remaining instances keep their stored geometry and are pending, never failed and never
-silently current. Per-op weights are published with the
+charge for every `use` occurrence. When a limit of the Per file phase is reached during federated
+re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are pending as
+above, never silently current. Per-op weights are published with the
 profile.
 
 The other limits are in the sketch's [resource limits table](../spec-sketch.md#resource-limits);

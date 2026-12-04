@@ -136,7 +136,9 @@ error codes. Its `geometry: "none"` holds after any of them and after a failed `
 any other `geometry` value fails the case. After a rejected value no derived value or check is
 computed, so a case that expects a non-empty `derived` or `checks` map then fails.
 After any such error no port or property is written, so a case that expects anything but an
-absent or empty map for `ports` or `properties` then fails, and none is compared. Anything else
+absent or empty map for `ports` or `properties` then fails, and none is compared. An expected
+`derived`, `checks` or `properties` that is not a map fails the case once, and its keys are not
+read. Anything else
 thrown while running a case (a builtin the example evaluator lacks, a malformed expected value or
 document) is a tool error: the case then reports only its tool errors, each with the check, port,
 property or derived value where it happened, or `case` when it is none of these, and compares

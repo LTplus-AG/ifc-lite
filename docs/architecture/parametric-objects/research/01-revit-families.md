@@ -97,7 +97,7 @@ Point-driven families placed by clicking N points, used for panels, trusses, rai
 
 `.rfa` is an OLE2 Compound File container ([PRONOM fmt/111](https://www.nationalarchives.gov.uk/PRONOM/fmt/111); [filext](https://filext.com/file-extension/RFA)) whose streams are proprietary. Git treats it as an opaque blob; a 2024 student project notes textual diffs of Revit files are "impractical" ([CollabHub report](https://moinkhan30000.github.io/CS491_Project_WebPage/assets/reports/Detailed%20Design%20Report.pdf)). Autodesk's Compare Versions works on cloud-versioned project files, not on family libraries ([Autodesk](https://help.autodesk.com/cloudhelp/ENU/BIM-360Team/files/GUID-EF7ABDC0-1BE9-47AD-AC1C-998247093778.htm)). Reviewing a change to a family means opening two copies side by side.
 
-Note for ifc-lite: an open standard must not depend on parsing `.rfa` streams. Import from Revit should go through the Revit API or IFC export, never through reverse-engineered file formats.
+Note for ifc-lite: an open standard must not depend on parsing `.rfa` streams or any other reverse-engineered file format.
 
 ### 3.2 Version lock-in
 

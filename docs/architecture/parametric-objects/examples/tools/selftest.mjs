@@ -524,7 +524,7 @@ const direct = [
     const ports = evalPorts(d, evaluator(d, {}).ev);
     return jcs(Object.keys(ports)) === '["b"]' && ports.b.code === '1' && jcs(ports.b.connectionTypes) === '["https://example.org/ct"]' && !('size' in ports.b)
       && throws(() => lowered({ interface: { ports: { c: { frame: '= f', domain: 'PIPE', flow: 'SINK' } } } }))
-      && throws(() => lowered({ interface: { ports: { c: { frame: '= f', domain: 'PIPE', flow: 'SINK', size: '= 1 m', label: 'x' } } } })); }],
+      && throws(() => lowered({ interface: { ports: { c: { frame: '= f', domain: 'PIPE', flow: 'SINK', size: '= 1 m', bogus: 'x' } } } })); }],
   ['handedness reads as a bare name, normal by default', () => {
     const d = lowered({ derived: { m: { type: 'boolean', expr: '= handedness == "mirrored"' } } });
     return evaluator(d, {}).ev(ref('m')) === false && evaluator(d, {}, {}, { handedness: 'mirrored' }).ev(ref('m')) === true; }],
@@ -703,6 +703,54 @@ const direct = [
   ['lowering writes every enum member as an object; a string member and {id} give one canonical document', () => {
     const a = lowered({ enums: { E: ['x', { id: 'y', label: { en: 'Y' } }] } }); const b = lowered({ enums: { E: [{ id: 'x' }, { id: 'y', label: { en: 'Y' } }] } });
     return jcs(a) === jcs(b) && jcs(a.enums.E[0]) === '{"id":"x"}' && jcs(lowered(a)) === jcs(a); }],
+  ['a representation identifier loads from its release; any other identifier is in no release', () => {
+    const rep = (identifier) => ({ representations: [{ identifier, ops: [] }] });
+    return ['Body', 'Clearance'].every((i) => loads('1.0', rep(i)))
+      && ['FootPrint', 'Annotation'].every((i) => !loads('1.0', rep(i)) && loads('1.1', rep(i)))
+      && !loads('1.1', rep('Axis')) && loads('1.2', rep('Axis'))
+      && ['Plan', 'body', 5].every((i) => RELEASES.every((r) => !loads(r, rep(i))))
+      && !loads('1.0', { representations: [{ identifier: 'Body', ops: [{ op: 'element', id: 'e', class: 'IfcMember', representations: [{ identifier: 'Axis', ops: [] }] }] }] }); }],
+  ['the members of an anchor and of an interface output are closed lists', () =>
+    [{ interface: { anchors: { a: { point: '= [0 m, 0 m, 0 m]', foo: 1 } } } }, { interface: { anchors: { a: { point: '= [0 m, 0 m, 0 m]', expr: '= 1' } } } },
+      { interface: { outputs: { t: { type: 'length', expr: '= 1 m', foo: 1 } } } }, { interface: { outputs: { t: { type: 'length', expr: '= 1 m', point: '= 1' } } } }]
+      .every((d) => throws(() => lowered({ language: 'ifcx-param/1.1', ...d })) && throws(() => lowered(d)))],
+  ['label and description are literal-only members of every part that lists members, a datum, a context, a port, an enum member, an anchor and an output included', () => {
+    const t = { label: { en: '= x' }, description: '= y' };
+    const f = '= [0 m, 0 m, 0 m]';
+    const d = lowered({ language: 'ifcx-param/1.1', enums: { E: [{ id: 'a', ...t }] },
+      context: { host: { from: 'parent', ...t } }, datums: { a: { plane: 'x', at: '= 0 m', ...t } },
+      interface: { anchors: { p: { point: f, ...t } }, outputs: { o: { type: 'length', expr: '= 1 m', ...t } },
+        ports: { w: { frame: { origin: f }, domain: 'PIPE', flow: 'SINK', size: '= 1 m', ...t } } } });
+    const parts = [d.enums.E[0], d.context.host, d.datums.a, d.interface.anchors.p, d.interface.outputs.o, d.interface.ports.w];
+    return parts.every((x) => jcs({ label: x.label, description: x.description }) === jcs(t))
+      && throws(() => lowered({ language: 'ifcx-param/1.1', context: { host: { from: 'parent', label: { op: 'ref', args: ['x'] } } } })); }],
+  ['a use op\'s values and properties are id maps; one expression for the whole map is a load error', () => {
+    const use = (values) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'use', id: 'u', slot: 's', values }] }] });
+    const el = (properties) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'element', id: 'e', class: 'IfcMember', properties }] }] });
+    return [use('= w'), use(['= w']), { properties: '= w' }, { properties: ['= w'] }, el('= w'), { properties: { op: 'ref', args: ['w'] } }]
+      .every((d) => throws(() => lowered(d)))
+      && !throws(() => lowered({ ...use({ a: '= 1' }), properties: { 'x::P': '= 1' } })); }],
+  ['inputs, each input and an input\'s ui that are not objects are load errors, not rewritten into maps', () =>
+    [{ inputs: [{ type: 'length', default: len('1') }] }, { inputs: null }, { inputs: 'ab' }, { inputs: { w: 5 } }, { inputs: { w: null } },
+      { inputs: { w: { type: 'length', default: len('1'), ui: '= ab' } } }, { inputs: { w: { type: 'length', default: len('1'), ui: ['= x'] } } },
+      { inputs: { w: { type: 'length', default: len('1'), ui: 5 } } }]
+      .every((d) => { try { lower(d); return false; } catch (e) { return e.message.startsWith('inputs'); } })],
+  ['a field path on an input of any type, a derived value, a table, an enum or a datum is a load error; on a context it loads', () => {
+    const v = (expr, extra) => ({ language: 'ifcx-param/1.2', ...extra, derived: { ...extra?.derived, r: { type: 'length', expr } } });
+    const ctx = { context: { host: { from: 'parent', provides: { thickness: { type: 'length' } } } } };
+    return [
+      v('= m.ref', { inputs: { m: { type: 'material', default: { uri: 'https://example.org/m' } } } }),
+      v('= s.definition', { inputs: { s: { type: { slot: { class: 'IfcMember' } }, optional: true } } }),
+      v('= p.start', { inputs: { p: { type: 'path', optional: true } } }),
+      v('= w.x', { inputs: { w: { type: 'length', default: len('1') } } }),
+      v('= a.x', { datums: { a: { plane: 'x', at: '= 0 m' } } }),
+      v('= q.x', { derived: { q: { type: 'length', expr: '= 1 m' } } }),
+    ].every((d) => throws(() => lower(d))) && !throws(() => lower(v('= host.thickness', ctx))); }],
+  ['in a document that declares a release, an unknown top-level member is reported by name first; expression text in outputGrant or form is a load error', () => {
+    const named = (d, k) => { try { lower(d); return false; } catch (e) { return e.message === `document: member ${k} is in no release`; } };
+    return named({ language: 'ifcx-param/1.0', inputs: {}, foo: '= x' }, 'foo') && named({ language: 'ifcx-param/1.3', kind: 'package', bogus: { op: 'ref', args: ['x'] } }, 'bogus')
+      && named({ language: 'ifcx-param/1.0', kind: 'package', inputs: {} }, 'inputs')
+      && [{ outputGrant: '= x' }, { form: '= source' }].every((d) => throws(() => lowered(d)) && throws(() => lowered({ language: 'ifcx-param/1.0', ...d }))); }],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

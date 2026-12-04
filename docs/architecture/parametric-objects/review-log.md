@@ -9,23 +9,33 @@ Each step, with its current counts and outputs, is in
 [What was run](examples/README.md#what-was-run) in the examples README. One of them needs a
 checkout of the public IFC5 reference validator (buildingSMART/IFC5-development).
 
+What these checks show:
+
+- The build and the check script share code, so a passing check shows that the files are
+  self-consistent, not that they follow the sketch. Every digest is illustrative and will change.
+- The reference validator checks attribute values against schemas only. It says nothing about
+  parametric meaning.
+
 ## Checks that ran but whose code is not in this folder
 
 None of these programs or outputs is published, and none is an outside review.
 
-- **A second program written from the spec sketch alone.** Its author did not read the example
-  tools. It reproduced every embedded document, pin, hash, baked path and all flex cases. In its
-  latest run it regenerated the elbow, handle and clearance meshes element by element. The basin
-  body matched only after choosing a ring order the text did not state; the sketch now states it.
+- **A second program written from the spec sketch.** Its author did not read the example tools.
+  It reproduced every embedded document, pin, hash, baked path and all flex cases, and in its
+  latest run every stored mesh point for point. Earlier runs needed two choices the text did not
+  state: a ring order and the stored form of the visibility attribute. The sketch states them
+  now. This is the cross-check of the example tools against the text. It shows agreement with
+  their illustrative values, not conformance: no specification or suite exists to conform to.
 - **IFC export.** A script following the [export mapping](export-ifc4.md) exported the catalog
-  example as IFC4 and IFC4X3_ADD2; IfcOpenShell 0.8.2 validation reported 0 issues for both.
+  example as IFC4 and IFC4X3_ADD2; IfcOpenShell 0.8.2 validation reported 0 issues for both. The
+  run covers one file, excludes the cases the export mapping lists, and follows rows most of
+  which are still draft.
 
 ## Not run
 
-- No ifcx-param evaluator exists, so nothing has been checked against one.
+- No conforming evaluator exists, so nothing has been checked against one.
 - No conformance suite exists.
-- wasm32 determinism: no example value has been computed on wasm32 and compared with a native
-  run.
+- wasm32: nothing has been run on wasm32.
 - The casement example has not been exported to IFC.
 - The buildingSMART validation service has not been run on any export.
-- The ifc-lite parser check has not been rerun since the examples last changed.
+- The ifc-lite parser check has not been rerun on the current casement file.

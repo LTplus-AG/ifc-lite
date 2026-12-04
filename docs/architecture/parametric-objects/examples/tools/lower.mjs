@@ -152,8 +152,8 @@ class Parser {
 // Lowering by position, after the Member kinds table in the sketch. Each member of a known shape
 // is an expression (E), structural (S: kept as written; expression text or an AST node at any
 // depth is an error) or literal only (L: kept as written, an AST node is an error). In every
-// shape `label` and `description` are literal only and other unlisted members are expressions;
-// the release check below closes the member lists of a document that declares a release. A plain
+// shape that is not an id map `label` and `description` are literal only, and other unlisted members
+// are expressions; the release check and loadChecks below close the member lists. A plain
 // object is accepted only where a shape says so: a frame, a mirror plane, an id map, or an op.
 // Anywhere else in an expression position it is an error. User-chosen ids (derived values, checks,
 // datums, ports, switch cases, `use` value bindings) are map keys, so they never decide how their
@@ -255,7 +255,7 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA
 const HTTPS = /^https:\/\/[^\s/?#@]+([/?#][^\s]*)?$/;
 const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
 const INPUT_MEMBERS = [...INPUT_STRUCTURAL, ...INPUT_LITERAL, 'ui'];
-const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when'];
+const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when', 'label', 'description'];
 const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];
 // IFC attributes a definition may set through `ifc.type`, `ifc.occurrence` and an element op's
 // `ifc`, per class ('*' for every class), each with its kind: an illustrative subset of the
@@ -326,14 +326,16 @@ const SINCE = {
     'label', 'description']),
   interface: { ...rows('1.0', ['anchors', 'ports', 'envelopes', 'label', 'description']), ...rows('1.1', ['outputs', 'voids']) },
   representation: rows('1.0', ['identifier', 'targetView', 'when', 'ops', 'label', 'description']),
+  // Representation identifiers, the row of the sketch's Representations section.
+  identifier: { ...rows('1.0', ['Body', 'Clearance']), ...rows('1.1', ['FootPrint', 'Annotation']), Axis: '1.2' },
   // Input types by name; `{enum}` and `{slot}` stand for the object forms.
   inputType: { ...rows('1.0', [...Object.keys(VALUE_TYPES), 'material', '{enum}', '{slot}']), ...rows('1.2', ['path', 'layerSet', 'profileSet']) },
   op: Object.fromEntries(Object.entries(OPS).map(([name, row]) => [name, row.release])),
   builtin: BUILTIN_SINCE,
   form: { fieldPath: '1.1', sharedUseInRepeat: '1.1', elementInRepeat: '1.3' },
   frame: { ...rows('1.0', ['origin', 'axis', 'refDirection']), rotate: '1.3' },
-  datum: { ...rows('1.1', ['plane', 'at', 'offset', 'by', 'midpoint', 'mirror', 'about']), ...rows('1.3', ['frame', 'in']) },
-  context: { ...rows('1.1', ['from', 'kind', 'class', 'required', 'provides']), max: '1.2' },
+  datum: { ...rows('1.1', ['plane', 'at', 'offset', 'by', 'midpoint', 'mirror', 'about', 'label', 'description']), ...rows('1.3', ['frame', 'in']) },
+  context: { ...rows('1.1', ['from', 'kind', 'class', 'required', 'provides', 'label', 'description']), max: '1.2' },
   contextFrom: { parent: '1.1' },
   contextKind: { viewCut: '1.1', ...rows('1.2', ['level', 'joins']) },
   // A flex case's context binds `handedness` or a context the definition declares.
@@ -378,6 +380,7 @@ function uses(d, see) {
   };
   const reps = (list, inRepeat, where) => list.forEach((r, i) => {
     for (const k of Object.keys(r)) use('representation', k, `${where}[${i}]`);
+    use('identifier', r.identifier, `${where}[${i}].identifier`);
     ops(r.ops || [], inRepeat, `${where}[${i}].ops`);
   });
   reps(d.representations || [], false, 'representations');
@@ -442,7 +445,7 @@ function loadChecks(d) {
     if (!Array.isArray(members)) throw new Error(`enums.${name} is a list of members`);
     for (const m of members) {
       if (!isPlainObject(m) || typeof m.id !== 'string') throw new Error(`a member of enums.${name} has no id`);
-      closed(m, ['id', 'code', 'label'], `enums.${name}`);
+      closed(m, ['id', 'code', 'label', 'description'], `enums.${name}`);
       if (!ID_GRAMMAR.test(m.id)) throw new Error(`enum member id ${JSON.stringify(m.id)} of ${name} does not match the id grammar`);
     }
   }
@@ -487,7 +490,8 @@ function loadChecks(d) {
     if (!ok) throw new Error(`${where}: ${JSON.stringify(t)} is not a value type`);
   };
   for (const [id, e] of Object.entries(d.derived || {})) { closed(e, ['type', 'expr', 'label', 'description'], `derived.${id}`); valueType(e.type, `derived.${id}`); }
-  for (const [id, e] of Object.entries(d.interface?.outputs || {})) valueType(e.type, `interface.outputs.${id}`);
+  for (const [id, e] of Object.entries(d.interface?.outputs || {})) { closed(e, ['type', 'expr', 'label', 'description'], `interface.outputs.${id}`); valueType(e.type, `interface.outputs.${id}`); }
+  for (const [id, a] of Object.entries(d.interface?.anchors || {})) closed(a, ['point', 'label', 'description'], `interface.anchors.${id}`);
   // A lookup or property column has a value type; an input column takes its input's type, and any
   // other column states one only optionally.
   const columns = [['columns', d.columns], ...Object.entries(d.tables || {}).map(([t, x]) => [`tables.${t}.columns`, x.columns])];
@@ -514,11 +518,11 @@ function loadChecks(d) {
     closed(c.expect, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
   }
   if (d.ifc) { closed(d.ifc, ['type', 'occurrence'], 'ifc'); checkIfc(d.ifc.type, 'type', d.class, 'ifc.type'); checkIfc(d.ifc.occurrence, 'occurrence', d.class, 'ifc.occurrence'); }
-  // Every AST: no field path on a scalar name, a table or an enum; lookup only on a lookup table;
-  // element ifc attributes.
-  const scalar = (t) => (typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) : isPlainObject(t) && Object.hasOwn(t, 'enum'));
-  const names = new Set([...Object.entries({ ...d.inputs, ...d.derived }).filter(([, x]) => scalar(x?.type)).map(([k]) => k),
-    ...Object.keys(d.tables || {}), ...Object.keys(enums)]);
+  // Every AST: no field path on an input, a derived value, a table, an enum or a datum (field paths
+  // on a layerSet or profileSet input are pending); lookup only on a lookup table; element ifc attributes.
+  const pending = (t) => t === 'layerSet' || t === 'profileSet';
+  const names = new Set([...Object.entries(d.inputs || {}).filter(([, x]) => !pending(x?.type)).map(([k]) => k),
+    ...Object.keys(d.derived || {}), ...Object.keys(d.tables || {}), ...Object.keys(enums), ...Object.keys(d.datums || {})]);
   const visitAst = (n) => {
     if (n.op === 'ref' && n.args.length > 1 && names.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
     if (n.op === 'lookup') {
@@ -570,10 +574,12 @@ export function lower(doc) {
     if (kind === 'L') return checkLiteral(x, where);
     if (kind === 'S') return checkStructural(x, where);
     if (kind === 'E') return expr(x, where);
-    if (kind === 'ids') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v, `${where}.${k}`)])) : expr(x, where);
+    // A use op's `values` and `properties` are id maps, never one expression for the whole map.
+    if ((kind === 'ids' || kind === 'props') && !isMap(x)) throw new Error(`${where} is a map`);
+    if (kind === 'ids') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v, `${where}.${k}`)]));
     // A property is an expression, or {expr, displayUnit} when it states a display unit.
-    if (kind === 'props') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k,
-      isMap(v) ? closed(shaped(v, { expr: 'E', displayUnit: 'S' }, `${where}.${k}`), ['expr', 'displayUnit'], `${where}.${k}`) : expr(v, `${where}.${k}`)])) : expr(x, where);
+    if (kind === 'props') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k,
+      isMap(v) ? closed(shaped(v, { expr: 'E', displayUnit: 'S' }, `${where}.${k}`), ['expr', 'displayUnit'], `${where}.${k}`) : expr(v, `${where}.${k}`)]));
     if (kind.object) {
       if (!isMap(x)) return expr(x, where);
       // A frame, its `rotate` or a mirror plane written as an object, in every release: its listed
@@ -595,11 +601,20 @@ export function lower(doc) {
     }
     return shaped(x, kind, where);
   };
+  // In a document that declares a release, an unknown member is reported by name before any
+  // member-kind error.
+  if (Object.hasOwn(doc, 'language')) {
+    const listed = doc.kind === 'package' ? SINCE.package : SINCE.member;
+    for (const k of Object.keys(doc)) if (!Object.hasOwn(listed, k)) throw new Error(`document: member ${k} is in no release`);
+  }
   const out = {};
   for (const [k, v] of Object.entries(doc)) {
     if (Object.hasOwn(ROOT, k)) out[k] = at(v, ROOT[k], k);
     else if (k === 'inputs') {
+      if (!isPlainObject(v)) throw new Error('inputs is a map of input id to an input');
       out[k] = Object.fromEntries(Object.entries(v).map(([id, inp]) => {
+        if (!isPlainObject(inp)) throw new Error(`inputs.${id} is not an object`);
+        if (Object.hasOwn(inp, 'ui') && !isPlainObject(inp.ui)) throw new Error(`inputs.${id}.ui is an object`);
         const copy = nfcDeep(inp);
         for (const f of INPUT_STRUCTURAL) if (Object.hasOwn(inp, f)) copy[f] = checkStructural(inp[f], `inputs.${id}.${f}`);
         for (const f of INPUT_LITERAL) if (Object.hasOwn(inp, f)) copy[f] = checkLiteral(inp[f], `inputs.${id}.${f}`);
@@ -618,6 +633,12 @@ export function lower(doc) {
       }
       out[k] = nfcDeep(v);
     } else if (ROOT_LITERAL.includes(k)) out[k] = checkLiteral(v, k);
+    // A context declaration is structural, except its literal-only `label` and `description`.
+    else if (k === 'context' && isPlainObject(v)) {
+      out[k] = Object.fromEntries(Object.entries(v).map(([n, c]) => [n, isPlainObject(c)
+        ? Object.fromEntries(Object.entries(c).map(([ck, cv]) => [ck, Object.hasOwn(TEXT, ck) ? checkLiteral(cv, `context.${n}.${ck}`) : checkStructural(cv, `context.${n}.${ck}`)]))
+        : checkStructural(c, `context.${n}`)]));
+    }
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
       const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));

@@ -59,8 +59,8 @@ contains no constraints to solve.
 * Scope: catalog products, openings and framed assemblies. Path-driven systems (v1.2) use
   path functions ([0003](0003-expression-language-units-and-geometric-types.md)).
 
-That datums cover most door, window and casework families without a solver is a hypothesis.
-M2 will test it by porting a named set of such families and reporting which needed a
+That datums cover most door, window and casework products without a solver is a hypothesis.
+M2 is planned to test it on a set of such products, not yet chosen, and report which needed a
 workaround.
 
 A sandboxed Wasm profile is not part of this decision. If M4 shows cases the core cannot

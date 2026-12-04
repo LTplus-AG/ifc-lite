@@ -20,7 +20,10 @@ from the author's first design.
 
 Each ADR has a `**Release:**` line that summarises the [releases](../README.md#releases) it
 covers. The release of each construct is in the Release columns of the
-[spec sketch](../spec-sketch.md)'s tables, which govern where a summary differs.
+[spec sketch](../spec-sketch.md)'s tables, which govern where a summary differs. M0 to M5
+are milestones of the ifc-lite [implementation plan](../implementation.md#milestones), which
+binds no other implementation: M0 to M1d lead to v1.0, M2 to v1.1, M3 to v1.2 and M4 to v1.3;
+M5 items come after v1.0.
 
 | ADR | Title | Release | Status | Changed from the first design |
 |---|---|---|---|---|

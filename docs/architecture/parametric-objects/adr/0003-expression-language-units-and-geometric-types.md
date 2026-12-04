@@ -45,17 +45,19 @@ the others in the [value-type table](../spec-sketch.md#values-types-and-units)).
 `frame`, `list` and `record` are types of expressions only: no input, derived value or column
 declares one, and whether a later release allows that is
 [pending](../spec-sketch.md#annex-c-open-items). No user-defined functions (lambdas, v1.2, appear
-only as `map` arguments), no recursion, no unbounded loops; list operations take a declared maximum
+only as `map` arguments, and `=>` is the one right-associative operator), no recursion, no unbounded loops; list operations take a declared maximum
 length. `derived` expressions form a DAG; cycles are a load error.
 
 * **Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In `form: "source"`
   a string beginning with `=` in an expression position is text in the normative grammar.
   In `form: "canonical"`, used for publishing, pins and every digest, an expression position
-  holds an AST node (`{op, args}`), never text or a typed literal; typed literals appear
-  only in literal-only members. Tools lower source to canonical by fixed rules
+  holds an AST node (`{op, args}`) or an object of a shape the sketch's
+  [member kinds](../spec-sketch.md#member-kinds) allow there (a frame, a mirror plane), never
+  text or a typed literal; typed literals appear only in literal-only members. Tools lower source to canonical by fixed rules
   ([lowering](../spec-sketch.md#lowering)): a literal becomes `lit` with its SI double and
-  dimension, unary minus on a literal folds into it, enum members become typed `lit`, input,
-  derived and table names and `handedness` become `ref` (context names too from v1.1), a JSON
+  dimension, unary minus on a literal folds into it, enum members (`DN.dn25`) become typed `lit`,
+  input, derived and table names, a `repeat` index and `handedness` become `ref` (context and
+  datum names too from v1.1), a field path is allowed only on a context name, a JSON
   array or `[a, b]` becomes one `list` node, and unit
   names follow [lowering rule 6](../spec-sketch.md#lowering).
 * **Units** ([unit table](../spec-sketch.md#units)). A quantity has integer exponents over

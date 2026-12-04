@@ -142,7 +142,7 @@ Scores: H/M/L, my judgement from the sources above.
 
 1. **Core (normative, required): a typed, total expression language plus a declarative geometry-operation graph, stored as a JSON AST in IFCX.**
    - Semantics modelled on CEL: no unbounded loops or recursion, only bounded comprehensions, static types including **units of measure**, a cost model checked at load time, and errors as values.
-   - Revit/Excel-like surface syntax (`if()`, `and()`, `round()`, with real `<=`) so Revit and Archicad authors can transfer skills, plus a mechanical importer for Revit formulas.
+   - Revit/Excel-like surface syntax (`if()`, `and()`, `round()`, with real `<=`) so authors used to spreadsheet-style formulas can transfer skills.
    - A small fixed function library with a reference implementation and ULP bounds.
    - The geometry graph references a versioned catalogue of operations (profile, extrude, sweep, revolve, boolean, array, mapped item, port), each specified in terms that already exist in IFC (IfcExtrudedAreaSolid and so on), with KHR_interactivity-style declarations so unknown ops degrade to the baked fallback.
    - A variant catalogue (ETIM MC style) is a first-class table, so most manufacturer content is data only.
@@ -210,4 +210,4 @@ Starlark would be a credible alternative to the Wasm escape hatch if the communi
 7. How are ETIM MC classes, bSDD properties and NBS-style property precedence bound to parameters: by URI reference, or by copied definitions?
 8. Migration: is a declarative parameter mapping enough, or do some upgrades need geometry-aware migration (e.g. port renames that affect connected systems)?
 9. Should download/specification telemetry be in scope (manufacturers value it), and how does that square with privacy in a client-side toolkit?
-10. Is a Revit-formula importer part of the reference tooling, and how far do its rounding and unit semantics follow Revit?
+10. How far should formula rounding and unit semantics follow the spreadsheet-style formulas authors already know?

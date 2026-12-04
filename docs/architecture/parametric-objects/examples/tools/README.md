@@ -2,8 +2,8 @@
 
 Scripts that generate and check the [examples](../README.md). They implement the
 [spec sketch](../../spec-sketch.md) only as far as the examples need: a provisional lowering,
-a small scalar evaluator using JavaScript's `Math`, and an illustrative mesh bake. They are not
-the reference evaluator. Licence: MPL-2.0, as the rest of the repository.
+the example evaluator (a small scalar one using JavaScript's `Math`), and an illustrative mesh
+bake. They are not a conforming evaluator, and none exists yet. Licence: MPL-2.0, as the rest of the repository.
 
 They live under `docs/` so the examples folder can be copied and run on its own. For that
 reason they sit outside the repository's module-size and test-wiring gates, and CI does not run
@@ -15,12 +15,12 @@ them.
 | `units.mjs` | Unit table, value-type table (dimension, IFCX dataType and quantity kind), exact decimal and quantity conversion. |
 | `lower.mjs` | Tokenizer and parser, lowering by position, the load rules below. |
 | `records.mjs` | Evaluation projections, hash preimages, baked nodes, the ifcx-param key table. |
-| `evaluate.mjs` | The scalar evaluator (with context, datums and the v1.0 builtins), flex cases, ports. |
+| `evaluate.mjs` | The example evaluator: scalars, context, datums and the v1.0 builtins with a signature (not `switch`, `len`, `at`, `sum`, `flatten`), flex cases, ports. |
 | `mesh.mjs` | Illustrative mesh helpers and envelope boxes, as the sketch's [Meshes](../../spec-sketch.md#meshes) section describes them. |
 | `lib.mjs` | Re-exports the six files above; the scripts import from it. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Mutation cases on both IFCX files and direct lowering, evaluator and verifier cases, each named in the file; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Mutation cases on both IFCX files and direct lowering, example evaluator and verifier cases, each named in the file; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-federate.mts` | Reference `Federate` of two files in both orders, each loaded with schema validation on. Exits 1 if either order fails. |
 | `check-ifclite.mjs` | `parseIfcx` of ifc-lite (an open-source IFC toolkit): entities, `DefinesByType` links, meshes. |
@@ -57,14 +57,21 @@ node tools/selftest.mjs .
 
 Lowering rejects, besides the expression rules: an id outside the id grammar, a `version` that is
 not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown member
-of an input, port, envelope, check, derived value, enum member, inline table, flex case or
-classification entry, an AST node in `flex`, `migrations`, package `rows`, an enum member, a
-table's `label` or `description` or a free-text document member (`label`, `description`,
-`disclaimer`, `manufacturer`, `classification`), an AST node or expression text in any other
-document member that holds no expression (the other identity members, `context`, a package's
-`columns`, `keys` and `for`), a `classification` that is not a list of objects, a `flex` that is not a
-list, a flex case that is not an object, lacks `values` or `expect`, or has a `context` that is not
-an object, a `context` or `tables` that is not a map, a table that is not an object, a
+of an input, port, envelope, check, derived value, anchor, interface output, enum member, inline
+table, flex case or classification entry (`label` and `description` are allowed on each but a
+classification entry), in a document that declares a `language` an unknown document member,
+reported by name before any other error, an AST node in `flex`, `migrations`, package `rows` and
+inline table row cells, an enum member, a table's `label` or `description` or a free-text document
+member (`label`, `description`, `disclaimer`, `manufacturer`, `classification`), an AST node or
+expression text in `form`, `kind`, `id`, `version`, `language`, `class`, `uri`,
+`frameConvention`, `licence`, `outputGrant`, `context` (but for a declaration's `label` and
+`description`) or a package's `for`, `columns` and `keys`, expression text or an AST node in a
+structural member of any part and an AST node in a literal-only one, after the sketch's
+[Member kinds](../../spec-sketch.md#member-kinds) table, a `classification` that is not a list of
+objects, a `flex` that is not a list, a flex case that is not an object, lacks `values` or `expect`,
+or has a `context` that is not an object, a `context`, `inputs` or `tables` that is not a map, an
+input or an input's `ui` that is not an object, a `use` op's `values` or a `properties` that is not
+a map, a table that is not an object, a
 context declaration that is not an object with exactly one of `from` and `kind`, a declared
 context named `handedness`, an unknown input type, a derived value, interface output, or `lookup` or `property` column whose
 `type` is not a value type, a `step` of zero or below, a `default`, `range` bound or `step` that is
@@ -72,8 +79,8 @@ not a literal of the input's type, a `range` that is not two bounds or whose fir
 than its second, a `default` outside its range or off its step, a `range` or `step` on an input
 that is neither a quantity nor an integer, an angle whose `range` and `step` mix `deg` with another
 unit, a schedulable input without `uri`, an enum member id outside the id grammar, a port without
-`size` outside `CABLE`, an envelope other than a `block`, a field read from an input, derived
-value, table or enum, a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a
+`size` outside `CABLE`, an envelope other than a `block`, a field read from a datum, a table, an
+enum, a derived value or an input of any type but `layerSet` and `profileSet` (pending), a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a
 document nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a
 literal enumeration value that is not an enumeration name. The allowlist covers the example classes
 only. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
@@ -83,7 +90,7 @@ member other than `axis` and `angle`, and a mirror plane that is not exactly one
 **Release check.** One table in `lower.mjs`, `SINCE`, holds the Release columns of the sketch's
 tables ([Release](../../spec-sketch.md#definition-documents)): for each construct, the release that
 first allows it. Its kinds are document and package members, `interface` and representation entry
-members, input types, ops and their members, builtins, frame, datum and context declaration
+members, representation identifiers, input types, ops and their members, builtins, frame, datum and context declaration
 members, context sources, and the names a flex case's `context` binds, plus
 three forms: a field path, a shared `use` in a repeat body and an `element` in a repeat body at any
 depth, whose releases are in the field-path row of [Builtins](../../spec-sketch.md#builtins) and
@@ -97,8 +104,9 @@ the same comparison.
 
 Lowering does not check: the `default` of a material, slot or later-release input; that an input
 without a default is optional; the member list and `role` of a table or package column, or that
-`rows` and `columns` are maps; that `ifc.type` reads no instance-scoped input or context; a missing
-`language`. A flex case's `error` takes `range`, `step` or `evaluation` (an error reaching a port
+`rows` and `columns` are maps; that `ifc.type` reads no instance-scoped input or context; that a
+derived value, check or interface output has `expr`, an anchor `point`, or a datum one of its
+defining pairs; a missing `language`. A flex case's `error` takes `range`, `step` or `evaluation` (an error reaching a port
 or property), stand-ins for the M0 error codes.
 
 ### What `verify.mjs` checks
@@ -109,7 +117,8 @@ paths and project child names, canonical form and identity fields, and that each
 passes the load rules above unchanged (lowering is a fixed point on it); lookup packages resolved
 and their digests in `dependencies.packages` and `sourceHash`; flex cases of every embedded
 definition, with the context each case states; every baked node's `outputDigest`, content path and
-non-empty mesh; baked child edges against each record's `outputDigest` map, in both directions; a
+non-empty mesh; baked child edges against each record's `outputDigest` map, in both directions;
+baked child names within the effective bake profile (`Void` allowed); a
 derived record on every pinned node except type nodes (a `*Type` edge target, or marked by a
 `*Type` class, a row or catalog fields) and failed first evaluations (no record, no baked
 children); a baked node no record lists is reported as a note, not a failure, since it may await
@@ -123,11 +132,13 @@ properties, the whole port map and, under `Clearance`, envelope meshes, evaluate
 other catalog field; `TypeName` equal to the row id; `ifclite::param::ifc` equal to the evaluated
 `ifc.type` on type nodes and `ifc.occurrence` on instances, and absent where the definition
 declares none; no `ifclite::param::` key outside the core keys and the value, slot and bind
-prefixes; value, slot and bind keys naming declared inputs of the pinned definition; `property`
+prefixes; value and slot keys naming declared inputs, and bind keys naming declared contexts, of the
+pinned definition, and no bind key on a type node; `property`
 targets; row input values only under `mustMatchRow`; baked meshes with finite 3D points and
 triangle indices within the points; no `usd::` attribute on a node a baked node inherits; generated
 children: exactly the names the definition's `use` and `element` ops produce (a repeat's keys
-evaluated), keys in the key grammar, each pinning its `use`'s `ref` or slot value, and their paths.
+evaluated), keys in the key grammar, each pinning its `use`'s `ref` or slot value, their paths, and
+each generated child path used once.
 A malformed file gives failed checks and exit 1, not a crash.
 
 ### What `verify.mjs` does not check
@@ -142,16 +153,17 @@ A malformed file gives failed checks and exit 1, not a crash.
 - Body meshes against the definition. It checks their digests, paths and that they are not
   empty; only `Clearance` boxes are re-evaluated.
 - That a record's `context` matches its host. Re-evaluation uses the context the record states.
+- The values in a record's `outputs` against the definition's `interface.outputs`.
+- The identifiers a project's bake profile lists.
 - Flex cases of the v1.2 and v1.3 drafts, which are not embedded in either file and use
-  functions the small evaluator lacks (`sum`, `map`, `length`).
+  functions the example evaluator lacks (`sum`, `map`, `length`).
 - That inline generated schemas match the definitions.
-- Typing: dimensions, enum types and boolean conditions. The evaluator carries no
+- Typing: dimensions, enum types and boolean conditions. The example evaluator carries no
   dimensions, so `length < angle`, `A.x == B.x` and `if(1, …)` pass. An integer result is
   range-checked only where literals and declared input and derived types show it is one.
 - Load rules beyond those listed above: the input and op id grammar (including NFC and
   `true`/`false`), the shared namespace and its duplicates, op-id uniqueness, cycles, duplicate
-  lookup key tuples, the AST depth cap, the arity of builtins whose signature is pending, closed
-  members of anchors, a keyless `repeat` that holds a `use` or `element`, a `use`
+  lookup key tuples, the AST depth cap, the arity of builtins whose signature is pending, a keyless `repeat` that holds a `use` or `element`, a `use`
   or `element` without `id`, a `lookup` of a column that is not a `lookup` column, `nearest` or
   `range` on a non-numeric key, undeclared names, the geometry validity rules of the sketch's
   Representations section.

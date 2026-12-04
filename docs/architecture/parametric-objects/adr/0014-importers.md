@@ -6,9 +6,11 @@ decision-makers: Louis Trümpler
 
 # Host exchange contract and ETIM MC reference definitions
 
-**Release:** v1.0 for ETIM MC reference definitions and the draft contract schema (M1b). The final
-host exchange contract ships in M5, after v1.0. Importer and command-line tools are implementation
-plans, listed in the [implementation plan](../implementation.md#importers-and-cli-m1b).
+**Release:** v1.0 for ETIM MC reference definitions and the draft contract schema (milestone M1b
+of the [implementation plan](../implementation.md#milestones), before v1.0). The final host
+exchange contract is planned for M5, after v1.0. No contract exists yet. Importer and
+command-line tools are implementation plans, listed in the
+[implementation plan](../implementation.md#importers-and-cli-m1b).
 
 
 ## Context and Problem Statement
@@ -32,7 +34,7 @@ must never be parsed or written.
 Chosen option: "open host exchange contract".
 
 * **Host exchange contract**: a JSON document with a published schema and conformance cases.
-  A draft schema is published at M1b; the final contract ships in M5. Host integrations
+  A draft schema is planned for M1b and the final contract for M5. Host integrations
   are out of scope; the standard defines only the open contract an integration would emit
   or consume.
   * Host to standard: inputs, formulas as text, type rows and baked geometry per type.
@@ -57,7 +59,7 @@ out of scope for every v1.x release.
 
 * An MC class gains product geometry only once its reference definition exists; row data
   alone does not produce a shape.
-* Until a host integration instantiates definitions natively, a manufacturer still
-  maintains native host content.
+* Host integrations are out of scope of this work, so a manufacturer keeps maintaining
+  native host content.
 * Host formulas need translation with documented rounding and unit differences. Geometry
   locked to reference planes has no formula to extract, so it arrives as baked types.

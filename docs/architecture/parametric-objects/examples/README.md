@@ -33,15 +33,16 @@ The scripts that generate and check these files are in [tools/](tools/README.md)
 
 ## What was run
 
-Every step ran natively on 2026-12-04 in a standalone copy of this folder, following
-[tools/README.md](tools/README.md). Every step ran offline after the stock schemas
+Steps 1, 2, 4 and 5 ran natively on 2026-12-04 on the current files, in a standalone copy of this
+folder, following [tools/README.md](tools/README.md). Step 3 ran on an earlier casement file, as it
+says. Every step ran offline after the stock schemas
 (`ifc@v5a`, `prop@v5a`, `usd@v1`) were fetched once from ifcx.dev; the build copies them
 inline and the files carry no imports.
 
 1. **Generation.** `node tools/build.mjs . "$EXT/schemas" "$EXT/build.log"`. All 7 source
    definitions lower without error (wall 22, railing 31, stair 47, window 156, door 86, basin
    29, elbow 25 expressions). The 13 flex cases of the basin, elbow, window and door pass
-   bit-exact with the example tool's scalar evaluator, the window's and door's with the host
+   bit-exact with the example evaluator, the window's and door's with the host
    context each case states. The tools do not run the flex cases of the v1.2 and v1.3 drafts.
    A second run matched the committed files byte for byte.
 2. **Recomputation from the file alone.** `node tools/verify.mjs <file.ifcx>`
@@ -54,8 +55,10 @@ inline and the files carry no imports.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `142 cases, 0 disagreements`, exit 0. This
-   selftest is the only check of the example tool's lowering.
+   is caught or correctly ignored as stated, `149 cases, 0 disagreements`, exit 0. This
+   selftest is the only check of the example tool's lowering. `build.mjs` and `verify.mjs` share
+   code, so a pass shows that the files are consistent with that code, not that the code follows
+   the sketch. A separate program written from the sketch alone is the cross-check.
 3. **ifc-lite parser.** ifc-lite is an open-source IFC toolkit.
    `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with `parseIfcx` from a
    `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src` is identical to this
@@ -84,7 +87,8 @@ inline and the files carry no imports.
    example-casement-in-wall then example-catalog-products: loaded, roots 2
    ```
 
-   The two files carry identical descriptors for the 15 schema keys they share. With the
+   The validator checks attribute values against their schemas (types and array items); it
+   checks nothing about parametric meaning. The two files carry identical descriptors for the 15 schema keys they share. With the
    inline `ifclite::param::derived` or `usd::usdgeom::mesh` schema removed, each file's check
    exits 1.
 5. `python3 -m json.tool` on all 13 files: all parse.
@@ -96,6 +100,9 @@ window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut,
 
 ## Open points
 
+M0 and M1a are [milestones](../implementation.md#milestones) of the implementation plan; neither
+has a date.
+
 1. **Type link for MEP classes fails in ifc-lite.** ifc-lite recognises a node as a type
    only for architectural classes (`packages/data/src/types.ts`), so the basin and elbow
    type nodes parse as occurrences (5 `IfcSanitaryTerminal`, 2 `IfcPipeFitting`, no
@@ -105,7 +112,8 @@ window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut,
    baked children on occurrences, as the sketch requires; ifc-lite should still suppress
    it (M1a).
 3. **Illustrative values.** Every value was computed with V8's `Math.sin`, `Math.cos` and
-   `Math.tan`, not the pinned reference math library, and with a lowering that M0 will fix.
+   `Math.tan`, not a pinned reference math library (none is chosen yet), and with a lowering
+   that M0 will fix.
    Digests, the elbow's 45° setback and the meshes will change. Meshes are rounded to 1 µm
    with 16 and 8 × 16 segment counts, not the normative segment-count rules; the sketch's
    [Meshes](../spec-sketch.md#meshes) section describes what the tools write.

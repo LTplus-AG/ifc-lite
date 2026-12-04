@@ -44,7 +44,7 @@ The member lists there are closed in every release; defaults and the remaining s
 **Kernel.** A kernel meshes records under the segment-count rules
 ([0004](0004-numeric-determinism.md)) and the [mesh rules](../spec-sketch.md#meshes), both
 placeholders until M0. A boolean the kernel rejects is an evaluation
-failure; a boolean cancelled by a work budget leaves the instance pending
+error; a boolean cancelled by a work budget leaves the instance pending
 ([0017](0017-resource-limits.md)). For ifc-lite, M0 will determine what the existing public
 geometry API can support, including budget-failure reporting; the per-op mapping is in the
 [implementation plan](../implementation.md#geometry-through-the-public-api). None of this

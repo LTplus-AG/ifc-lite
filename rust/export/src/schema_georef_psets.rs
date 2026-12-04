@@ -139,22 +139,30 @@ fn has_written_set(rec: &Records, host: u32) -> bool {
         };
         let defines_host = list_items(&slots[4])
             .is_some_and(|members| members.iter().any(|m| slot_ref(m) == Some(host)));
+        // RelatingPropertyDefinition is one set, or in IFC4 a list of them.
+        let defined: Vec<u32> = match slot_ref(&slots[5]) {
+            Some(one) => vec![one],
+            None => list_items(&slots[5])
+                .map(|items| items.iter().filter_map(|i| slot_ref(i)).collect())
+                .unwrap_or_default(),
+        };
         defines_host
-            && slot_ref(&slots[5])
-                .and_then(|set| rec.slots(set))
-                .and_then(|set| {
-                    set.get(2)
-                        .and_then(|n| step_string(n).and_then(unquoted).map(str::to_string))
-                })
-                .is_some_and(|name| {
-                    [
-                        "ePSet_ProjectedCRS",
-                        "ePSet_MapConversion",
-                        "ePSet_MapConversionScaled",
-                    ]
-                    .iter()
-                    .any(|written| written.eq_ignore_ascii_case(&name))
-                })
+            && defined.into_iter().any(|set| {
+                rec.slots(set)
+                    .and_then(|set| {
+                        set.get(2)
+                            .and_then(|n| step_string(n).and_then(unquoted).map(str::to_string))
+                    })
+                    .is_some_and(|name| {
+                        [
+                            "ePSet_ProjectedCRS",
+                            "ePSet_MapConversion",
+                            "ePSet_MapConversionScaled",
+                        ]
+                        .iter()
+                        .any(|written| written.eq_ignore_ascii_case(&name))
+                    })
+            })
     })
 }
 

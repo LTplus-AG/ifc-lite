@@ -169,6 +169,11 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     expect(text(down(await parse(model('IFC4', existing('Pset_Other')))))).toContain("'ePSet_ProjectedCRS'");
   });
 
+  it('refuses an IfcProject whose property set of that name is one of a list a relationship defines', async () => {
+    const listed = `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'ePSet_ProjectedCRS',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#23=IFCPROPERTYSET('0cccccccccccccccccccc0',#2,'Pset_Other',$,(#21));\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),(#23,#20));`;
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', listed))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+  });
+
   it('reports a carried georeference as carried, not blocked', async () => {
     const report = analyzeConversionLoss(await parse(model('IFC4', IFC4)), 'IFC4', 'IFC2X3');
     expect(report.hasBlocking).toBe(false);

@@ -172,8 +172,12 @@ export class GeorefPsets {
     return source.ids('IFCRELDEFINESBYPROPERTIES').some((rel) => {
       const slots = source.slots(rel);
       if (!slots || slots.length < 6 || !listItems(slots[4])?.some((member) => slotRef(member) === host)) return false;
-      const name = stepString(source.slots(slotRef(slots[5]) ?? -1)?.[2]);
-      return name !== null && WRITTEN_SETS.has(name.toUpperCase());
+      // RelatingPropertyDefinition is one set, or in IFC4 a list of them.
+      const defined = slotRef(slots[5]) ?? listItems(slots[5])?.map(slotRef) ?? [];
+      return [defined].flat().some((set) => {
+        const name = stepString(source.slots(set ?? -1)?.[2]);
+        return name !== null && WRITTEN_SETS.has(name.toUpperCase());
+      });
     });
   }
 

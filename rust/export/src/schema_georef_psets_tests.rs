@@ -261,6 +261,13 @@ fn an_ifc_project_that_already_carries_a_set_it_would_write_refuses_12564() {
 }
 
 #[test]
+fn a_set_it_would_write_inside_a_list_a_relationship_defines_refuses_12564() {
+    let listed = format!("{}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'ePSet_ProjectedCRS',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#23=IFCPROPERTYSET('0cccccccccccccccccccc0',#2,'Pset_Other',$,(#21));\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),(#23,#20));", ifc4());
+    let error = down(&model("IFC4", &listed)).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+}
+
+#[test]
 fn a_property_mutation_leaves_no_dangling_reference_to_an_omitted_record_12564() {
     let options = StepOptions {
         schema: Some("IFC2X3".into()),

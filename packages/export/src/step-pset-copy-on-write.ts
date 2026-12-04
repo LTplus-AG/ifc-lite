@@ -198,13 +198,15 @@ export function keptSourceGlobalIds(
     const source = sourceSets?.get(setName);
     const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
     const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
-    const id = candidates.find((c) => withheld.has(c) && !claimed.has(c));
-    if (id === undefined) return undefined;
-    const text = entityLineText(ctx, id);
-    const guid = text === null ? null : readLeadingGuid(text);
-    if (guid === null) return undefined;
-    claimed.add(id);
-    return guid;
+    for (const id of candidates) {
+      if (!withheld.has(id) || claimed.has(id)) continue;
+      const text = entityLineText(ctx, id);
+      const guid = text === null ? null : readLeadingGuid(text);
+      if (guid === null) continue; // a malformed one gives way to the next
+      claimed.add(id);
+      return guid;
+    }
+    return undefined;
   };
 }
 

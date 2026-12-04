@@ -25,6 +25,10 @@ const SOURCE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nD
 #61=IFCPROPERTYSET('4dupSetGlobalId0000001',$,'Pset_Dup',$,(#60));\n\
 #62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',$,$,$,(#8,#9),#61);\n\
 #63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',$,$,$,(#8),#61);\n\
+#70=IFCPROPERTYSINGLEVALUE('M',$,IFCLABEL('m'),$);\n\
+#71=IFCPROPERTYSET('6badRelSetGlobalId0001',$,'Pset_BadRel',$,(#70));\n\
+#72=IFCRELDEFINESBYPROPERTIES('not-a-global-id',$,$,$,(#8),#71);\n\
+#73=IFCRELDEFINESBYPROPERTIES('6badRelRelGoodGlobalId',$,$,$,(#8),#71);\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
 
 fn export_edit(set: &str, prop: &str) -> String {
@@ -96,4 +100,12 @@ fn a_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
     // The copy is related to #8; `export_edit` rules out it repeating either GlobalId.
     let copy = copy_of(&output, "Pset_Shared", 41);
     assert!(rel_of(&output, copy).contains(",(#8),"), "{output}");
+}
+
+#[test]
+fn a_withheld_relation_with_a_malformed_global_id_gives_way_to_the_next_one() {
+    let output = export_edit("Pset_BadRel", "M");
+    let set = line_of(&output, "IFCPROPERTYSET", "'Pset_BadRel'");
+    assert!(set.contains("('6badRelSetGlobalId0001'"), "{output}");
+    assert!(rel_of(&output, set).contains("('6badRelRelGoodGlobalId'"), "{output}");
 }

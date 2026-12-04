@@ -55,7 +55,7 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
 }
 
-/// `keptSourceGlobalIds`: the GlobalId of the first source record of `ids`
+/// `keptSourceGlobalIds`: the well-formed GlobalId of the first source record of `ids`
 /// this export withholds and no earlier copy kept, so a set that wholly
 /// replaces one from the file keeps its identity and none is written twice;
 /// the element edited first keeps it (#12616).
@@ -63,8 +63,12 @@ fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) 
     if pass.fresh_set_global_ids {
         return None;
     }
-    let id = ids.iter().copied().find(|id| pass.skip.contains(id) && !claimed.contains(id))?;
-    let guid = source_global_id(pass, id).filter(|g| ifc_lite_core::guid::is_global_id_shaped(g))?;
+    // A malformed GlobalId gives way to the next candidate.
+    let (id, guid) = ids
+        .iter()
+        .copied()
+        .filter(|id| pass.skip.contains(id) && !claimed.contains(id))
+        .find_map(|id| source_global_id(pass, id).filter(|g| ifc_lite_core::guid::is_global_id_shaped(g)).map(|g| (id, g)))?;
     claimed.insert(id);
     Some(guid)
 }

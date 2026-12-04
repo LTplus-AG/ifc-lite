@@ -48,6 +48,10 @@ DATA;
 #61=IFCPROPERTYSET('4dupSetGlobalId0000001',$,'Pset_Dup',$,(#60));
 #62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',$,$,$,(#8,#9),#61);
 #63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',$,$,$,(#8),#61);
+#70=IFCPROPERTYSINGLEVALUE('M',$,IFCLABEL('m'),$);
+#71=IFCPROPERTYSET('6badRelSetGlobalId0001',$,'Pset_BadRel',$,(#70));
+#72=IFCRELDEFINESBYPROPERTIES('not-a-global-id',$,$,$,(#8),#71);
+#73=IFCRELDEFINESBYPROPERTIES('6badRelRelGoodGlobalId',$,$,$,(#8),#71);
 ENDSEC;
 END-ISO-10303-21;`;
 
@@ -106,7 +110,9 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(text).toContain("#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#9),#41);");
     const copy = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Shared').find((l) => !l.startsWith('#41='))!;
     expect(globalIdOf(copy)).not.toBe('2sharedSetGlobalId0001');
-    expect(globalIdOf(relationOf(text, copy, WALL))).not.toBe('2sharedRelGlobalId0001');
+    const copyRel = relationOf(text, copy, WALL);
+    expect(copyRel).toBeDefined();
+    expect(globalIdOf(copyRel)).not.toBe('2sharedRelGlobalId0001');
     expectNoGlobalIdTwice(text);
   });
 
@@ -137,6 +143,13 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     const copy = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Dup').find((l) => !l.startsWith('#61='))!;
     expect(globalIdOf(relationOf(text, copy, WALL))).toBe('4dupRelOwnGlobalId0001');
     expectNoGlobalIdTwice(text);
+  });
+
+  it('a withheld relation with a malformed GlobalId gives way to the next one', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_BadRel', 'M', 'x', PropertyValueType.Label));
+    const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_BadRel');
+    expect(globalIdOf(set)).toBe('6badRelSetGlobalId0001');
+    expect(globalIdOf(relationOf(text, set, WALL))).toBe('6badRelRelGoodGlobalId');
   });
 
   it('merging the file with an edited copy of it keeps the edit', async () => {

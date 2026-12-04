@@ -81,7 +81,7 @@ construct's release.
 
 ## Licence
 
-The specification text in this folder is licensed under
+The specification text is licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The example tools and reference code are
-MPL-2.0, like the rest of the repository, subject to the dependency review and open
-redistribution questions in [ADR 0018](adr/0018-licence-and-output-grant.md).
+MPL-2.0, like the rest of the repository, subject to dependency review. Redistribution of the example
+data and its inlined stock schemas is still open ([ADR 0018](adr/0018-licence-and-output-grant.md)).

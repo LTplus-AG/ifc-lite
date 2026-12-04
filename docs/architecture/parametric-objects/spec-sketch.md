@@ -1022,7 +1022,7 @@ any name, and only locally provisioned digest pins authorise evaluation
 
 **Strings are data.** A reader, exporter or viewer MUST NOT interpret a string from a definition,
 package or layer as markup, a path, a formula or STEP syntax unless this document gives that
-member the meaning (an expression, the node path in a material `ref`), and MUST encode every string
+member the meaning, such as an expression or the node path in a `ref`, and MUST encode every string
 for its target. A URI member that is not an absolute `https` URI without user information is a load error. A
 loader MUST take fetch locations only from local policy, never from model data. A duplicate member
 name in a definition or a package is a load error, and in an extension attribute a validation
@@ -1340,7 +1340,7 @@ plain-host members of the [role table](#ifcx-carrier).
 **Who writes.** A writer with write authority over the host's layer cuts and writes the
 host's `Body` and record in the same write as the opening change. A writer without that
 authority writes only the opening. The host is then *cut pending*: its `cuts` stamp differs from
-the `Void`s, digests and transforms of its composed opening children (an opening added, changed or
+the child paths, `Void`s, digests and transforms of its composed opening children (an opening added, changed or
 removed), which any reader can check without evaluating. Readers keep showing the stored `Body` until the party that
 wrote the host recuts.
 

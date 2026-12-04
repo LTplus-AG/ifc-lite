@@ -197,8 +197,7 @@ Five trade-offs listed in earlier drafts are decided for v1.0:
    ([Tables](spec-sketch.md#tables-and-data-packages), [lowering rule 7](spec-sketch.md#lowering)).
 3. An optional accessory carries its own article number and GTIN
    ([Accessories](spec-sketch.md#tables-and-data-packages)).
-4. Length inputs, and the other inputs that take a `range`, take allowed-value lists and segmented
-   steps ([Inputs](spec-sketch.md#inputs)).
+4. Length inputs take allowed-value lists and segmented steps ([Inputs](spec-sketch.md#inputs)).
 5. Cable ports carry voltage, number of phases and cable cross-section ([Ports](spec-sketch.md#ports)).
 
 ## Strategic risks

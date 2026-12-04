@@ -65,7 +65,7 @@ by content path ([0006](0006-always-baked-geometry.md)).
 
 A writer with write authority on the host's layer cuts in the same write as the opening
 change. A writer without it writes only the opening; the host is then cut pending, which a
-reader sees because `cuts` differs from the composed openings' `Void`s, digests and transforms
+reader sees because `cuts` differs from the composed openings' child paths, `Void`s, digests and transforms
 (an opening added, changed or removed). `Body` is
 authoritative for display, clash and net quantities; `BodyBase` serves re-cutting, gross
 quantities and export. `BodyBase` is written only when the geometry is known to be uncut; otherwise the

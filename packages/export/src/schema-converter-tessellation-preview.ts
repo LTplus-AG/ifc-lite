@@ -13,7 +13,7 @@
 import type { ConversionLossEntry } from './schema-conversion-loss-report.js';
 import { slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
-import { FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, TRIANGULATED, TessellationConversion } from './schema-converter-tessellation.js';
+import { BOTH_TARGETS, FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, TRIANGULATED, TessellationConversion, tessellationApplies } from './schema-converter-tessellation.js';
 import { MAP_TYPES, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS } from './schema-converter-tessellation-omit.js';
 
 /** Records of one source type that share one outcome. */
@@ -25,15 +25,20 @@ interface TessellationGroup {
   expressIds: number[];
 }
 
-/** One entry per source type and kind, with record groups where its records end differently. */
+/**
+ * One entry per source type and kind, with record groups where its records end differently.
+ * Sets written as different types each name their own target in a group, and the entry names
+ * both, as the type-only classification does.
+ */
 function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] {
   const byKind = new Map<string, TessellationGroup[]>();
   for (const group of groups) byKind.set(`${group.sourceType}|${group.kind}`, [...byKind.get(`${group.sourceType}|${group.kind}`) ?? [], group]);
   return [...byKind.values()].map((same) => {
     const expressIds = same.flatMap((g) => g.expressIds);
     const recordGroups = same.map(({ expressIds: ids, droppedAttributes, targetType }) => ({ expressIds: ids, count: ids.length, droppedAttributes, targetType }));
+    const targetType = new Set(same.map((g) => g.targetType)).size > 1 ? BOTH_TARGETS : same[0].targetType;
     return {
-      sourceType: same[0].sourceType, targetType: same[0].targetType, kind: same[0].kind, droppedAttributes: [...new Set(same.flatMap((g) => g.droppedAttributes))],
+      sourceType: same[0].sourceType, targetType, kind: same[0].kind, droppedAttributes: [...new Set(same.flatMap((g) => g.droppedAttributes))],
       count: expressIds.length, expressIds, ...(same.length > 1 ? { recordGroups } : {}),
     };
   });
@@ -41,7 +46,7 @@ function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] 
 
 /** The entries the preview reports, and every record they speak for (a record with no loss is handled, and not reported). */
 export function previewTessellation(source: SourceRecords, from: IfcSchemaVersion, to: IfcSchemaVersion): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
-  if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return undefined;
+  if (!tessellationApplies(from, to)) return undefined;
   const conversion = new TessellationConversion();
   conversion.fromSource(source, from, to);
   const omitted = conversion.omittedIds();

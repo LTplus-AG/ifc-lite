@@ -52,7 +52,7 @@ export const FACE = 'IFCINDEXEDPOLYGONALFACE';
 export const FACE_WITH_VOIDS = 'IFCINDEXEDPOLYGONALFACEWITHVOIDS';
 const SHAPE = 'IFCSHAPEREPRESENTATION';
 const REPRESENTATION_TYPE = 2;
-const BOTH_TARGETS = 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL';
+export const BOTH_TARGETS = 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL';
 
 type Kind = 'brep' | 'surface';
 interface FaceSet {
@@ -109,7 +109,7 @@ export class TessellationConversion {
 
   /** Reads the source; arms nothing unless it is an IFC4 or IFC4X3 source going to IFC2X3. */
   fromSource(source: SourceRecords, from: string, to: string): void {
-    if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return;
+    if (!tessellationApplies(from, to)) return;
     this.source = source;
     const lists = new Map<number, number>();
     for (const type of [TRIANGULATED, POLYGONAL] as const) {
@@ -320,13 +320,16 @@ export function tessellationRecord(tessellation: TessellationConversion, line: s
   return { line: out, done: out === null || !tessellation.isRetype(id) };
 }
 
+/** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */
+export const tessellationApplies = (from: string, to: string): boolean => to === 'IFC2X3' && (from === 'IFC4' || from === 'IFC4X3');
+
 /** Whether `type` is written only into a converted set's records: with no source records to say a set consumes it, it stands alone and blocks the export (#12565). */
 export const consumedBySet = (type: string, from: string, to: string): boolean =>
-  to === 'IFC2X3' && (from === 'IFC4' || from === 'IFC4X3') && [POINTS, FACE, FACE_WITH_VOIDS].includes(type);
+  tessellationApplies(from, to) && [POINTS, FACE, FACE_WITH_VOIDS].includes(type);
 
 /** The loss-preview classification of a tessellation type going to IFC2X3 when no source records say more (#12565), or undefined for any other type. */
 export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
-  if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return undefined;
+  if (!tessellationApplies(from, to)) return undefined;
   // Closed, and so the target, is a value of the record: without the record both are possible.
   if (type === TRIANGULATED) return { targetType: BOTH_TARGETS, kind: 'lossy', droppedAttributes: ['Normals'] };
   if (type === POLYGONAL) return { targetType: BOTH_TARGETS, kind: 'renamed', droppedAttributes: [] };

@@ -35,6 +35,7 @@ import { EnumReconciliation } from './schema-converter-enums.js';
 import { documentLinksApply } from './schema-converter-document-links.js';
 import { editedTimeScale } from './schema-project-time-unit.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
+import { tessellationApplies } from './schema-converter-tessellation.js';
 import { downgradesMaterial } from './schema-converter-material-referent.js';
 import { effectiveCreatedRecord } from './effective-source-record.js';
 import { readStepSlots } from './step-argument-parser.js';
@@ -355,7 +356,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };
   }
   // #12565: face sets written as faceted breps or surface models; reads the source, so an unedited full export only.
-  if ((!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
+  // The schema check comes first: a same-schema export must not read the options again (relationship-filter-gate.test.ts).
+  if (tessellationApplies(sourceSchema, schema) && (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
   // #10763: what a downgraded IfcMaterialProperties.Material names, from the records this export
   // writes: the effective types (retypes, deletions, overlay-created records), each record's slots as
   // written (a source one with its edits, a created one as authored), read at conversion, after the

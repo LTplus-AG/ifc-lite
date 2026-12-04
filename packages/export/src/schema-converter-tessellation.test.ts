@@ -314,6 +314,20 @@ ${shape(12, '#11')}`;
       expect(open.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACEBASEDSURFACEMODEL', kind: 'lossy' });
       expect((await preview(cube('.T.'))).entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toBeUndefined();
     });
+
+    it('names both targets for sets written as different types, and each group its own', async () => {
+      const data = `${cube('.T.', '(((0.,0.,1.)))')}
+#13=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
+#14=IFCTRIANGULATEDFACESET(#13,(((0.,0.,1.))),.F.,${CUBE_TRIANGLES},$);
+${shape(15, '#14')}`;
+      const report = await preview(data);
+      const entry = report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+      expect(entry).toMatchObject({ targetType: 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL', kind: 'lossy', expressIds: [11, 14] });
+      expect(entry?.recordGroups?.map((g) => [g.targetType, g.expressIds])).toEqual([['IFCFACETEDBREP', [11]], ['IFCFACEBASEDSURFACEMODEL', [14]]]);
+      expect(report.describe().filter((d) => d.includes('IFCTRIANGULATEDFACESET →'))).toEqual([
+        expect.stringContaining('→ IFCFACETEDBREP (#11)'), expect.stringContaining('→ IFCFACEBASEDSURFACEMODEL (#14)'),
+      ]);
+    });
   });
 
   it('leaves the same file untouched when the schema does not change', async () => {

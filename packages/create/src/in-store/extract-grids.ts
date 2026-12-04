@@ -8,7 +8,9 @@
  * land on grid lines and grid intersections (#6232).
  *
  * An IfcGrid is contained in a storey, or (very often) in the building or site
- * above it, so grids contained in any spatial ancestor of the storey count.
+ * above it, so grids contained in any spatial ancestor of the storey count, and
+ * so do grids contained in a sibling storey of the same building: a grid shows
+ * on every storey plan (#12775).
  * Both file grids and grids authored this session (`addGridToStore`) are read
  * through the same overlay-aware entity reader the wall extractor uses, so an
  * axis edited or deleted this session reads as it now is.

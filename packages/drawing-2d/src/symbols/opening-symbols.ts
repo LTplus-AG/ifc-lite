@@ -49,7 +49,10 @@ export interface PlanOpeningInfo {
 export interface PlanSymbolOptions {
   /** Replace door and window linework with plan symbols. Default false. */
   openingSymbols?: boolean;
-  /** Draw a walking-line UP arrow on every `IfcStairFlight` and `IfcStair` that has treads below the cut (#12694). Default false. */
+  /**
+   * Draw a walking-line UP arrow on each drawn `IfcStairFlight` or `IfcStair` that rises along one straight run
+   * below the cut; an `IfcStair` covering a drawn flight adds none of its own (#12694). Default false.
+   */
   stairArrows?: boolean;
   /** Operation type, width and host thickness per door/window, keyed by `makeEntityKey(modelIndex, expressId)`. */
   openings?: ReadonlyMap<EntityKey, PlanOpeningInfo>;

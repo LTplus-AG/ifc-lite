@@ -244,8 +244,9 @@ export function createSectionConfig(
  * the cut, or a {@link StoreyCut} height above a storey floor, which is moved
  * into that frame with {@link storeyCutElevation}. With `openingSymbols`, a
  * door swing uses the element's total height and a window frame requires a
- * mesh piece that spans the cut. With `stairArrows`, each stair flight whose
- * body has visible linework gets a walking-line UP arrow (#12694).
+ * mesh piece that spans the cut. With `stairArrows`, each drawn stair flight
+ * that rises along one straight run gets a walking-line UP arrow over its drawn
+ * treads; see {@link PlanSymbolOptions.stairArrows} (#12694).
  */
 export async function generateFloorPlan(
   meshes: MeshData[],

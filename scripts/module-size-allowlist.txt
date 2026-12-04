@@ -65,7 +65,7 @@
   1428 apps/viewer/src/components/viewer/ChatPanel.tsx
   1168 apps/viewer/src/components/viewer/ClashPanel.tsx
    939 apps/viewer/src/components/viewer/DataConnector.tsx
-  1578 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
+  1580 apps/viewer/src/components/viewer/Drawing2DCanvas.tsx
    535 apps/viewer/src/components/viewer/DrawingSettingsPanel.tsx
    618 apps/viewer/src/components/viewer/ExportDialog.tsx
   1114 apps/viewer/src/components/viewer/hierarchy/treeDataBuilder.ts
@@ -102,7 +102,7 @@
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts
    461 apps/viewer/src/hooks/useAnnotation2D.ts
   1067 apps/viewer/src/hooks/useDrawingExport.ts
-   998 apps/viewer/src/hooks/useDrawingGeneration.ts
+  1003 apps/viewer/src/hooks/useDrawingGeneration.ts
    525 apps/viewer/src/hooks/useIfcFederation.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
    456 apps/viewer/src/hooks/useSymbolicAnnotations.ts

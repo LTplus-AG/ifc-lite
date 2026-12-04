@@ -70,8 +70,9 @@ table or enum, a `lookup` on a catalog or undeclared table, a `pow` exponent abo
 nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a literal
 enumeration value that is not an enumeration name. The allowlist covers the example classes only.
 Lowering writes every enum member as an object and rejects one without an `id`. In every release it
-rejects a frame with a member other than `origin`, `axis`, `refDirection` (and `rotate` from
-v1.3) and a mirror plane that is not exactly one of `x`, `y`, `z`.
+rejects a frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a `rotate`
+in a document that declares a release before v1.3, and a mirror plane that is not exactly one of
+`x`, `y`, `z`. A document with no `language` is read with no release check.
 
 In a document that declares `ifcx-param/1.0` it also rejects: a top-level, `interface` or
 representation entry member outside the v1.0 lists, an op that is not a v1.0 op or a member that op

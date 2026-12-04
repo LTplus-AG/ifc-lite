@@ -120,6 +120,9 @@ const cases = [
     p.children['definition:' + '0'.repeat(64)] = p.children[k]; delete p.children[k]; }],
   ['classification invented on the unclassified elbow type', 'caught', (f) => {
     elbowType(f).attributes[P + 'classification'] = typeRow(f, 'B600').attributes[P + 'classification']; }],
+  ['manufacturer removed from the basin definition and from its type nodes, repinned', 'caught', (f) => {
+    editBasin(f, (d) => { delete d.manufacturer; });
+    for (const n of f.data) if (n.attributes?.[P + 'catalog']?.manufacturer === 'Example Sanitary Ltd') delete n.attributes[P + 'catalog'].manufacturer; }],
   ['classification removed from the B600 type', 'caught', (f) => { delete typeRow(f, 'B600').attributes[P + 'classification']; }],
   ['property column value changed on the B600 type', 'caught', (f) => { typeRow(f, 'B600').attributes['bsi::ifc::prop::Description'] = 'other'; }],
   ['package width cell differs from the type value, mustMatchRow true', 'caught', (f) => {
@@ -602,7 +605,11 @@ const direct = [
       body(b, { op: 'mirror', id: 'm', of: ['b'], plane: {} }), port({ origin: o, bogus: '= 1' })]
       .every((d) => ['ifcx-param/1.0', 'ifcx-param/1.3'].every((language) => throws(() => lower({ language, ...d }))))
       && ['ifcx-param/1.0', 'ifcx-param/1.1', 'ifcx-param/1.2'].every((language) => throws(() => lower({ language, ...body({ ...b, at: rot }) })) && throws(() => lower({ language, ...port(rot) })))
-      && !throws(() => lower({ language: 'ifcx-param/1.3', ...body({ ...b, at: rot }) }))
+      && !throws(() => lower({ language: 'ifcx-param/1.3', ...body({ ...b, at: rot }) })) && !throws(() => lower({ language: 'ifcx-param/1.3', ...port(rot) }))
+      && throws(() => lower({ language: 'ifcx-param/1.3', ...body({ ...b, at: { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg', bogus: '= 1' } } }) }))
+      && ['ifcx-param/1.1', 'ifcx-param/1.3'].every((language) => throws(() => lower({ language, interface: { voids: { v: { ...b, at: { origin: o, bogus: '= 1' } } } } }))
+        && throws(() => lower({ language, datums: { f: { frame: { origin: o, bogus: '= 1' } } } })))
+      && throws(() => lower({ language: 'ifcx-param/1.0', interface: { envelopes: { e: { ...b, kind: 'installation', at: rot } } } }))
       && [[{ label: { en: 'x' } }], [1], [{ id: 5 }], { a: 1 }].every((E) => throws(() => lower({ enums: { E } }))) && throws(() => lower({ enums: null }));
   }],
   ['in a v1.0 document a member, op, op member, input type or builtin outside the v1.0 lists is a load error', () => [

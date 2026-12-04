@@ -333,7 +333,7 @@ export function verify(file) {
       ok(same(A['ifclite::param::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
     });
     const cat = A['ifclite::param::catalog'] || {};
-    ok(doc.manufacturer !== undefined && doc.uri !== undefined && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
+    ok(typeof doc.manufacturer === 'string' && typeof doc.uri === 'string' && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
     ok(same(cat.disclaimer, doc.disclaimer), `catalog disclaimer present exactly when the definition has one ${p}`);
     ok(same(A['ifclite::param::classification'], doc.classification), `classification present exactly when the definition has one ${p}`);
     // The row table: a catalog package, or an inline table with input columns.

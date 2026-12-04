@@ -61,7 +61,7 @@ row here.
 | Contexts | one `IfcGeometricRepresentationContext` (`Model`, dimension 3, precision 1e-5, world origin); one subcontext per identifier and view, `ContextIdentifier` the identifier, `TargetView` the baked name's `@<view>` or `MODEL_VIEW` | draft |
 | Project | `IfcProject` from the node with class `IfcProject`; `Name` the IFCX header `id` | draft |
 | Spatial nodes | a node of class `IfcSite`, `IfcBuilding` or `IfcBuildingStorey` that is a child of the project or of a written spatial node is written, `Name` its child name; each project or spatial node aggregates its spatial children | draft |
-| Missing levels | of project, site, building and storey, only the levels missing above a written spatial node are synthesized, with role GlobalIds, `Name` `$`, identity placements, `CompositionType` `ELEMENT`; a file with no storey gets one under `#storey`, which contains every element that is a child of the project | draft |
+| Missing levels | of project, site, building and storey, only the levels missing above a written spatial node are synthesized, with role GlobalIds, `Name` `$`, identity placements, `CompositionType` `ELEMENT`; a file with no storey gets one under `#storey`, which contains every element with no element parent (a child of the project, a site or a building) | draft |
 | Spatial placement | a written spatial node is placed from its `usd::xformop` like an element; a storey's `Elevation` is the z of that translation, `$` without one | draft |
 | Types | `IfcRelDeclares` from the project to every exported type | draft |
 | Strings | NFC, then ISO 10303-21 encoding (`''`, `\\`, `\X2\`, `\X4\`); never read as STEP syntax | settled ([sketch](spec-sketch.md#trust-and-strings)) |
@@ -135,7 +135,7 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Item | Rule | Status |
 |---|---|---|
 | Matrix | `usd::xformop` `transform` is row-vector: rows 0 to 2 are the images of x, y, z, row 3 the translation | draft |
-| Placement | `IfcLocalPlacement` relative to the placement of the parent node's entity (storey or parent element), since `usd::xformop` is parent-relative; an element whose parent is the project is placed relative to the synthesized storey when one is written and otherwise with `PlacementRelTo` `$`; a hosted occurrence as in [Hosted openings](#hosted-openings-v11-direction); `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
+| Placement | `IfcLocalPlacement` relative to the placement of the parent node's entity (spatial node or parent element), since `usd::xformop` is parent-relative; an element contained in a synthesized storey is placed relative to it; an element whose parent is the project in a file that has storeys has `PlacementRelTo` `$`; a hosted occurrence as in [Hosted openings](#hosted-openings-v11-direction); `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
 | Non-rigid | rows 0 to 2 not orthonormal within 1e-9: export error for that occurrence | draft |
 | Mirrored | determinant −1: placement as above, no map (see Maps), points written with z negated and each triangle's index order reversed | draft |
 | Digest check | each baked node checked before export; a failure withholds that geometry and is reported | settled ([ADR 0012](adr/0012-ifc4-export.md)) |

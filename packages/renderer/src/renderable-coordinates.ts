@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { MeshData } from '@ifc-lite/geometry';
+
 /** Smallest magnitude `Math.fround` rounds to Infinity: the midpoint above the largest f32. */
 const F32_OVERFLOW = 2 ** 128 - 2 ** 103;
 
@@ -26,4 +28,16 @@ export function drawableOrigin(x: number, y: number, z: number): boolean {
  * a bad origin with a warning) (#10094). */
 export function isRenderablePointCloud(asset: { origin?: readonly number[] | null; chunk: { pointCount: number } }): boolean {
   return asset.chunk.pointCount > 0 && (asset.origin == null || renderableCoordinates(asset.origin));
+}
+
+/** Drop only refused meshes and report each affected append once. */
+export function filterRefusedMeshes(meshes: MeshData[], refuses: (mesh: MeshData) => boolean): MeshData[] {
+  let refused: Set<MeshData> | undefined;
+  for (const mesh of meshes) if (refuses(mesh)) (refused ??= new Set()).add(mesh);
+  if (!refused) return meshes;
+
+  const ids = new Set(Array.from(refused, (mesh) => mesh.expressId));
+  const [first] = ids;
+  console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have a placed origin past f32 range; skipped`);
+  return meshes.filter((mesh) => !refused.has(mesh));
 }

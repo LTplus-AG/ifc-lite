@@ -49,7 +49,7 @@ import {
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
-import { drawableOrigin } from './renderable-coordinates.js';
+import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -1111,17 +1111,9 @@ export class Scene {
     // One verdict per (mesh, frame) for the whole append: bucket routing and
     // the batch build ask the same question about the same placed mesh.
     const topology = isStreaming && !this.ephemeralStreamingMode ? this.streamWork.streamTopology() : new TopologyMemo(); // ephemeral keeps no geometry alive
-    // Judge every input before cancelling appearance work, publishing a
-    // bucket, or touching GPU state (#5010). A mesh whose placed origin is
-    // NaN, infinite or past f32 range cannot be drawn at all. Skip it:
-    // throwing lost every other mesh of the append, and a streamed chunk
-    // whose queue had already advanced past it (#12668).
-    let refused: Set<MeshData> | undefined;
-    for (const meshData of meshDataArray) if (this.refusesBucketPath(meshData)) (refused ??= new Set()).add(meshData);
-    if (refused) {
-      const ids = new Set(Array.from(refused, (mesh) => mesh.expressId)), [first] = ids;
-      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have a placed origin past f32 range; skipped`);
-      meshDataArray = meshDataArray.filter((meshData) => !refused.has(meshData));
+    // Skip undrawable origins before changing scene state (#12668).
+    if (meshDataArray.length > 0) {
+      meshDataArray = filterRefusedMeshes(meshDataArray, (mesh) => this.refusesBucketPath(mesh));
       if (meshDataArray.length === 0) return;
     }
     if (this.appearanceController) for (const part of meshDataArray) this.appearanceController.cancelFor(part.expressId);

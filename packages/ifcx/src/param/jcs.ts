@@ -107,14 +107,12 @@ function serialise(value: unknown, path: Set<object>): string {
   path.add(obj);
   try {
     if (isArray) {
-      // Own keys must be exactly the indices then `length`; anything else (a hole, a
-      // symbol, named or hidden key) would be dropped. Own keys list indices in
-      // ascending order first, so `length` sits at position n only without holes.
-      const own = Reflect.ownKeys(obj);
-      if (own.length !== obj.length + 1 || own[obj.length] !== 'length') {
+      // A symbol, named or hidden own key would be dropped. With every index present
+      // (checked in the walk below), the only own keys left are the indices and `length`.
+      if (Reflect.ownKeys(obj).length !== obj.length + 1) {
         throw new JcsError('unsupported-type', 'array has holes or non-index properties');
       }
-      // Re-check each index as it is read: a getter or Proxy can remove one mid-walk.
+      // Check each index as it is read: a getter or Proxy can remove one mid-walk.
       const items: string[] = [];
       for (let i = 0; i < obj.length; i++) {
         if (!Object.hasOwn(obj, i)) {

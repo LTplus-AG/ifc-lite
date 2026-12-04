@@ -63,6 +63,11 @@ const SYMBOLIZED_DOOR_OPERATIONS: ReadonlySet<DoorOperationType> = new Set<DoorO
   'FOLDING_TO_LEFT', 'FOLDING_TO_RIGHT', 'REVOLVING',
 ]);
 
+/** Whether an authored operation value (`.NOTDEFINED.` or bare) is the explicit NOTDEFINED. */
+function statesNotDefined(value: string | undefined): boolean {
+  return typeof value === 'string' && value.replace(/\./g, '').trim().toUpperCase() === 'NOTDEFINED';
+}
+
 const DOOR_TYPES = new Set(['ifcdoor', 'ifcdoorstandardcase']);
 const WINDOW_TYPES = new Set(['ifcwindow', 'ifcwindowstandardcase']);
 
@@ -119,6 +124,9 @@ export function buildOpeningSymbols(
     // The doorway uses its full span. A window needs a real section segment,
     // even when disconnected components share one mesh and one bounding box.
     if (!isDoor && (!footprint.hasCutPiece || !group.some(mesh => cutter.cutSingleMesh(mesh).segments.length > 0))) continue;
+    // A stated NOTDEFINED is a lining with no panels (IfcDoorTypeOperationEnum), so it keeps its body.
+    // A door that states nothing still takes the builder's SINGLE_SWING_LEFT default.
+    if (isDoor && statesNotDefined(info?.operationType)) continue;
     const operation = isDoor ? parseDoorOperation(info?.operationType) ?? 'SINGLE_SWING_LEFT' : undefined;
     if (operation && !SYMBOLIZED_DOOR_OPERATIONS.has(operation)) continue;
     const width = positiveOr(info?.width, footprint.width);

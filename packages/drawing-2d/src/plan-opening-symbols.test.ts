@@ -218,6 +218,18 @@ describe('headless plans draw door and window symbols (#10932)', () => {
     expect([...new Set(drawing.cutPolygons.filter((p) => p.ifcType === 'IfcDoor').map((p) => p.entityId))].sort()).toEqual([20, 21, 22, 23, 24, 25, 26]);
   });
 
+  it('keeps the body of a door that states NOTDEFINED (a lining, no panels), and still defaults a door that states nothing (#12633)', async () => {
+    const meshes = [host, ...door(20, [0.2, 0, 0]), ...door(21, [1.4, 0, 0]), ...door(22, [2.6, 0, 0]), ...door(23, [3.8, 0, 0])];
+    const openings = new Map([
+      [makeEntityKey(0, 20), { operationType: '.NOTDEFINED.' }],
+      [makeEntityKey(0, 21), { operationType: ' notdefined ' }],
+      [makeEntityKey(0, 22), { width: 0.9 }],
+    ]);
+    const drawing = await generateFloorPlan(meshes, 1.2, { ...options, openings });
+    expect(symbolsOf(drawing, 'door').map((s) => s.entityId).sort()).toEqual([22, 23]);
+    expect([...new Set(drawing.cutPolygons.filter((p) => p.ifcType === 'IfcDoor').map((p) => p.entityId))].sort()).toEqual([20, 21]);
+  });
+
   it('hinges a door rotated 90 degrees about Y in its own frame', async () => {
     const localToWorld = [0, 0, 1, 2, 0, 1, 0, 0, -1, 0, 0, 3, 0, 0, 0, 1];
     const drawing = await generateFloorPlan([box(20, [1.9, 0, 2.1], [2, 2.1, 3], { ifcType: 'IfcDoor', localToWorld })], 1.2, options);

@@ -165,6 +165,12 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
     assert.ok(classOff.has(WALL) && !classOff.has(IN_SLAB), `annotations toggled off; got ${JSON.stringify([...classOff])}`);
   });
 
+  it('keeps a visible in-slab annotation when the only mesh is hidden', async () => {
+    const ids = entityIds(await drawingFor({ hidden: new Set([WALL]) }));
+    assert.ok(ids.has(IN_SLAB), `the annotation survives an empty mesh cut; got ${JSON.stringify([...ids])}`);
+    assert.ok(!ids.has(WALL), 'the hidden wall is not drawn');
+  });
+
   it('keeps annotations out of a vertical section, where their plan-frame points would land in the wrong place', async () => {
     for (const axis of ['front', 'side'] as const) {
       const ids = entityIds(await drawingFor({ plane: { axis, position: 1, flipped: false } }));

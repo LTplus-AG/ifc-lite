@@ -516,8 +516,39 @@ export function useDrawingGeneration({
       const keep = drawingSource.drawingMeshFilter({ meshes: geometryResult.meshes, typeVisibility, structuralViewMode, retypedClasses,
         hiddenIds: combinedHiddenIds, isolatedIds: combinedIsolatedIds, computedIsolatedIds });
 
-      // If visibility filtered everything out, clear the drawing
-      if (geometry.isEmpty(keep, { instanced: true })) {
+      // The view-depth slab for IfcAnnotation / IfcGridAxis symbolic lines (see the cull below).
+      const cullNormal: [number, number, number] = sectionPlane.custom
+        ? sectionPlane.custom.normal
+        : axis === 'x' ? [1, 0, 0]
+        : axis === 'y' ? [0, 1, 0]
+        : [0, 0, 1];
+      const cullDistance = sectionPlane.custom ? sectionPlane.custom.distance : position;
+      const inAnnotationSlab = (line: SymbolicDrawingLine): boolean => {
+        const isAnnotationLike = line.ifcType === 'IfcAnnotation' || line.ifcType === 'IfcGridAxis';
+        if (!isAnnotationLike) return true;
+        const wx = line.worldX;
+        const wy = line.worldY;
+        const wz = line.worldZ;
+        if (wx === undefined || wy === undefined || wz === undefined) return true;
+        const signedDist =
+          wx * cullNormal[0] +
+          wy * cullNormal[1] +
+          wz * cullNormal[2] -
+          cullDistance;
+        if (sectionPlane.flipped) {
+          return signedDist >= 0 && signedDist <= ANNOTATION_VIEW_DEPTH;
+        }
+        return signedDist <= 0 && signedDist >= -ANNOTATION_VIEW_DEPTH;
+      };
+      // A plan's curve-only IfcAnnotation is never cut: the slab plus the meshes' hiding, isolation
+      // and class visibility scope it (#12725). Other sections keep dropping it, its symbolic points
+      // being in the plan's frame only.
+      const annotationInPlan = (line: SymbolicDrawingLine) => line.ifcType === 'IfcAnnotation' && axis === 'y' && !sectionPlane.custom
+        && line.entityId !== undefined && keep({ expressId: line.entityId, ifcType: line.ifcType, geometryClass: 0 });
+
+      // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
+      // annotation remains to be drawn (it has no mesh to cut).
+      if (geometry.isEmpty(keep, { instanced: true }) && !symbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
         setDrawingError(null);
@@ -650,37 +681,13 @@ export function useDrawingGeneration({
         // or a degenerate polyline) are kept — over-rendering is preferable
         // to silently dropping authored dimensions when the runtime can't
         // classify them.
-        const cullNormal: [number, number, number] = sectionPlane.custom
-          ? sectionPlane.custom.normal
-          : axis === 'x' ? [1, 0, 0]
-          : axis === 'y' ? [0, 1, 0]
-          : [0, 0, 1];
-        const cullDistance = sectionPlane.custom ? sectionPlane.custom.distance : position;
-        const annotationCulled = orientedSymbolicLines.filter((line) => {
-          const isAnnotationLike = line.ifcType === 'IfcAnnotation' || line.ifcType === 'IfcGridAxis';
-          if (!isAnnotationLike) return true;
-          const wx = line.worldX;
-          const wy = line.worldY;
-          const wz = line.worldZ;
-          if (wx === undefined || wy === undefined || wz === undefined) return true;
-          const signedDist =
-            wx * cullNormal[0] +
-            wy * cullNormal[1] +
-            wz * cullNormal[2] -
-            cullDistance;
-          if (sectionPlane.flipped) {
-            return signedDist >= 0 && signedDist <= ANNOTATION_VIEW_DEPTH;
-          }
-          return signedDist <= 0 && signedDist >= -ANNOTATION_VIEW_DEPTH;
-        });
+        const annotationCulled = orientedSymbolicLines.filter(inAnnotationSlab);
 
         // Only include symbolic lines for entities that are ACTUALLY being cut
         // This filters out symbols from other floors/levels not intersected by the section plane.
         // A plan's curve-only IfcAnnotation is never cut: the view-depth slab plus the meshes'
         // hiding, isolation and class visibility scope it (#12725). Other sections keep
         // dropping it, its symbolic points being in the plan's frame only.
-        const annotationInPlan = (line: SymbolicDrawingLine) => line.ifcType === 'IfcAnnotation' && axis === 'y' && !sectionPlane.custom
-          && keep({ expressId: line.entityId!, ifcType: line.ifcType, geometryClass: 0 });
         const relevantSymbolicLines = annotationCulled.filter(line => line.entityId !== undefined && (annotationInPlan(line) || cutEntityIds.has(line.entityId)));
 
         // Get the set of entities that have both symbols AND are being cut

@@ -63,6 +63,34 @@ fn ifc4() -> MergedOptions {
     MergedOptions { schema: Some("IFC4".into()), ..Default::default() }
 }
 
+/// References no line defines; string literals and comments left out.
+fn dangling(out: &str) -> Vec<String> {
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with('#') && l.contains('=')).collect();
+    let defined: std::collections::HashSet<&str> = lines.iter().map(|l| &l[1..l.find('=').unwrap()]).collect();
+    let mut named = Vec::new();
+    for line in &lines {
+        let (body, mut quoted, mut comment) = (&line[line.find('=').unwrap()..], false, false);
+        let bytes = body.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\'' if !comment => quoted = !quoted,
+                b'/' if !quoted && bytes.get(i + 1) == Some(&b'*') => comment = true,
+                b'*' if comment && bytes.get(i + 1) == Some(&b'/') => comment = false,
+                b'#' if !quoted && !comment => {
+                    let digits: String = body[i + 1..].chars().take_while(char::is_ascii_digit).collect();
+                    if !digits.is_empty() && !defined.contains(digits.as_str()) {
+                        named.push(digits);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    named
+}
+
 fn lines_of<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
     let needle = format!("={ty}(");
     out.lines().filter(|l| l.contains(&needle)).collect()
@@ -288,6 +316,14 @@ fn the_later_set_of_a_unified_type_is_still_written_when_another_kept_record_nam
     let later_id = later.split('=').next().unwrap();
     assert!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES")[0].ends_with(&format!(",{later_id});")), "{out}");
     assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{out}");
+}
+
+#[test]
+fn the_later_set_is_still_written_when_the_record_naming_it_has_an_apostrophe_in_a_comment() {
+    let related = [format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,/* it's */$,(#6),#30);", guid("rdpb"))];
+    let (out, _) = merge(&pair(typed_with_new_set_guid("a", "p1", &[]), typed_with_new_set_guid("b", "p2", &related)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2, "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
 
 #[test]

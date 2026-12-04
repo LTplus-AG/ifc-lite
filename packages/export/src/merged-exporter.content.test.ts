@@ -34,6 +34,13 @@ async function merge(models: MergeModelInput[], options: Partial<MergeExportOpti
 
 const linesOf = (content: string, type: string) => content.split('\n').filter(line => line.includes(`=${type}(`));
 const keptApart = (warnings: string[]) => warnings.filter(warning => warning.includes('(#12648)'));
+/** References no line defines; string literals and comments left out. */
+const dangling = (content: string) => {
+  const lines = content.split('\n').filter(line => /^#\d+=/.test(line));
+  const defined = new Set(lines.map(line => line.slice(1, line.indexOf('='))));
+  const named = lines.flatMap(line => [...line.slice(line.indexOf('=')).replace(/'(?:[^']|'')*'|\/\*[\s\S]*?\*\//g, '').matchAll(/#(\d+)/g)]);
+  return named.map(match => match[1]).filter(id => !defined.has(id));
+};
 
 /** A project in `unit` (`$` metre, `.MILLI.`) with a storey, a wall and a door. */
 const building = (tag: string, unit = '$', { wallName = 'Wall', storeyName = 'Level 1', door = `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);` } = {}) => [
@@ -229,6 +236,13 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const later = linesOf(content, 'IFCPROPERTYSET').find(line => line.includes(`'${guid('p2')}'`))!;
     expect(linesOf(content, 'IFCRELDEFINESBYPROPERTIES')[0]).toMatch(new RegExp(`,${later.split('=')[0]}\\);$`));
     expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE')).toHaveLength(2);
+  });
+
+  it('still writes the later set when the record naming it has an apostrophe in a comment', async () => {
+    const related = [`#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpb')}',$,$,/* it's */$,(#6),#30);`];
+    const { content } = await merge([await model('a', typedWithNewSetGuid('a', 'p1')), await model('b', typedWithNewSetGuid('b', 'p2', related))]);
+    expect(dangling(content)).toEqual([]);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
   });
 
   it('finishes a merge whose type names itself among its property sets', async () => {

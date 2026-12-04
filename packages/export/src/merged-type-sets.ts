@@ -28,8 +28,8 @@
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
-import { argRefs } from './merged-empty-containers-refs.js';
 import { textOf } from './merged-guid.js';
+import { collectRefsInByteRange } from './reference-collector.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
 
@@ -46,9 +46,10 @@ export function withheldTypeSets(
   skipped: ReadonlySet<number>,
   rooted: ReadonlyMap<number, string>,
 ): number[] {
+  // Comment-aware, as the writer's remap is: an apostrophe in a comment must not hide a reference. Own id included.
   const refsOf = (id: number) => {
     const ref = index.get(id)!;
-    return argRefs(bytes.slice(ref.byteOffset, ref.byteOffset + ref.byteLength));
+    return collectRefsInByteRange(bytes, ref.byteOffset, ref.byteLength);
   };
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
@@ -67,7 +68,7 @@ export function withheldTypeSets(
   for (const [id] of index) {
     if (skipped.has(id)) continue; // a skipped record names nothing in the output
     for (const named of refsOf(id)) {
-      if (named === id || !candidates.has(named)) continue; // a record naming itself does not keep itself
+      if (named === id || !candidates.has(named)) continue; // its own id, or naming itself, does not keep it
       const by = namedBy.get(named);
       if (by === undefined) namedBy.set(named, [id]);
       else by.push(id);

@@ -171,9 +171,9 @@ present exactly when the definition declares ports; ranges and steps of the valu
 evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
 properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the record's
 `context`; classification and catalog fields present exactly when the source supplies them, and no
-other catalog field; `TypeName` equal to the row id; `ifclite::param::ifc` equal to the evaluated
+other catalog field; `TypeName` equal to the row id; `ifcxparam::ifc` equal to the evaluated
 `ifc.type` on type nodes and `ifc.occurrence` on instances, and absent where the definition
-declares none; no `ifclite::param::` key outside the core keys and the value, slot and bind
+declares none; no `ifcxparam::` key outside the core keys and the value, slot and bind
 prefixes; value and slot keys naming declared inputs, and bind keys naming declared contexts, of the
 pinned definition, and no bind key on a type node; `property`
 targets; row input values only under `mustMatchRow`; baked meshes with finite 3D points and
@@ -213,7 +213,7 @@ A malformed file gives failed checks and exit 1, not a crash.
 - That an instance whose first evaluation failed carries the `failed` marker.
 - Strings: encoding for export or display, lone surrogates outside embedded documents, bidi
   controls. Two project nodes, two documents with one `id@version`, and the content of
-  `ifclite::param::stale` and of slot `values`.
+  `ifcxparam::stale` and of slot `values`.
 - Nested use sites: it does not expand a non-shared `use`. A child named through one (`~` in
   the name) fails with "cannot resolve nested child name", and a non-shared `use` whose
   definition is not embedded or generates children fails with "cannot check generated

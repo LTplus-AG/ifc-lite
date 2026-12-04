@@ -46,7 +46,7 @@ module.
 | `rust/param` | resolve, evaluate, migrate | language, units, reference math library, op graph, `use`, tables, limits, migrations, every ifcx-param hash | proposed |
 | `rust/geometry` | existing public decoder-free API | meshing of records | exists |
 | `packages/param-runtime` | evaluate requests, preview, commit | binding graph, order, result cache, worker client, `src/ifcx-evaluator.ts` | proposed |
-| `packages/ifcx` (adapter) | `Evaluator` interface in parse options; key mapping | `ifclite::param::*` keys, `inputs-hash.ts`, baked-node verifier | extends existing |
+| `packages/ifcx` (adapter) | `Evaluator` interface in parse options; key mapping | `ifcxparam::*` keys, `inputs-hash.ts`, baked-node verifier | extends existing |
 | `packages/create` (export adapter) | IFC4 and IFC4.3 emit modules | types, maps, library references, keyed GlobalIds | extends existing |
 | `packages/param-ts` | same data shapes as `rust/param` | second evaluator | proposed (M4 parity) |
 
@@ -185,7 +185,7 @@ measures that cost; if it misses the target set at M0.5, M1c adds incremental re
 
 Derived records, `baked` markers and mesh payloads are ordinary layer data, so canonical
 layer hashing (`packages/ifcx/src/canonical.ts`) is unchanged. `BAKE_STRIPPED_PREFIXES`
-(`packages/ifcx/src/bake.ts:28`) strips `ifclite::derived`, which `ifclite::param::derived`
+(`packages/ifcx/src/bake.ts:28`) strips `ifclite::derived`, which `ifcxparam::derived`
 does not match; a test will pin that. `materializeNode` (`bake.ts:86`) resolves `inherits`
 into plain attributes; a param-aware path will keep the type node, the occurrence's
 `inherits` and own attributes. One verifier, `checkBakedNodes` (proposed, `packages/ifcx`),

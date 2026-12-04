@@ -8,11 +8,11 @@ import { si } from './units.mjs';
 import { propExpr } from './lower.mjs';
 
 // The ifcx-param key table: the core keys, the value, slot and bind prefixes (each followed by
-// <definition key>::<id>), and the members of ifclite::param::catalog.
-const PARAM = 'ifclite::param::';
+// <definition key>::<id>), and the members of ifcxparam::catalog.
+const PARAM = 'ifcxparam::';
 export const CORE_KEYS = ['ref', 'row', 'catalog', 'classification', 'ifc', 'derived', 'baked', 'bakeProfile', 'definition', 'stale'].map((k) => PARAM + k);
 export const INPUT_KEY_PREFIXES = ['value', 'slot', 'bind'].map((k) => `${PARAM}${k}::`);
-// Catalog column role to its field in ifclite::param::catalog.
+// Catalog column role to its field in ifcxparam::catalog.
 export const ROLE_FIELD = { article: 'articleNumber', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', text: 'text' };
 export const CATALOG_MEMBERS = ['manufacturer', 'uri', 'disclaimer', ...Object.values(ROLE_FIELD), 'package', 'digest'];
 
@@ -82,7 +82,7 @@ export const outputPreimage = (ownAttributes, inherits) => ({ attributes: ownAtt
 export function bakedNode(attributes, inherits) {
   const outputDigest = digestOf(outputPreimage(attributes, inherits));
   const path = uuidv5(ID_NS, 'baked/' + outputDigest);
-  const node = { path, attributes: { ...attributes, 'ifclite::param::baked': { outputDigest } } };
+  const node = { path, attributes: { ...attributes, 'ifcxparam::baked': { outputDigest } } };
   if (inherits && Object.keys(inherits).length) node.inherits = inherits;
   return { node, outputDigest, path };
 }

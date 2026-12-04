@@ -26,7 +26,7 @@ gives each one's release and binds no other implementation.
 
 | ADR | Title | Release | Status | Main choices |
 |---|---|---|---|---|
-| [0001](0001-ifcx-extension-namespace.md) | Optional IFCX extension "ifcx-param" under a provisional publisher prefix | v1.0 | draft | provisional prefix `ifclite::param::`; inlined schemas and empty imports; enums typed `String`; publisher keys for properties the stock schemas lack |
+| [0001](0001-ifcx-extension-namespace.md) | Optional IFCX extension "ifcx-param" under a provisional publisher prefix | v1.0 | draft | provisional prefix `ifcxparam::`; inlined schemas and empty imports; enums typed `String`; publisher keys for properties the stock schemas lack |
 | [0002](0002-declarative-core-and-datums.md) | Declarative core, no constraint solver, datums for authoring | v1.0; datums v1.1; frame datums v1.3 | draft | no solver; datums as the authoring answer (v1.1); Wasm only a future investigation |
 | [0003](0003-expression-language-units-and-geometric-types.md) | Typed expression language with units, load-time cost checks and geometric types | v1.0; paths v1.2 | draft | source and canonical forms, lowering, radian base, geometric types, division keeps dimensions |
 | [0004](0004-numeric-determinism.md) | Bit-identical scalars from one pinned math library, tolerant geometry | v1.0 | draft | one pinned math library for bit-identical scalars |

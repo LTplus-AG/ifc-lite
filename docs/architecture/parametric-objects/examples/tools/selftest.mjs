@@ -18,7 +18,7 @@ const EX = process.argv[2] || '.';
 const V10_SOURCES = ['wall-basin.json', 'pipe-elbow.json', 'lever-handle.json'];
 const LATER_SOURCES = ['casement-window.json', 'interior-door.json', 'wall.json', 'railing.json', 'stair.json'];
 const original = JSON.parse(readFileSync(`${EX}/catalog-products.ifcx`, 'utf8'));
-const P = 'ifclite::param::';
+const P = 'ifcxparam::';
 const docNode = (f, id) => f.data.find((n) => n.attributes?.[P + 'definition'] && JSON.parse(n.attributes[P + 'definition']).id === id);
 const getDoc = (n) => JSON.parse(n.attributes[P + 'definition']);
 const typeRow = (f, row) => f.data.find((n) => n.attributes?.[P + 'row'] === row);
@@ -159,7 +159,7 @@ const cases = [
     dropRowOccurrences(f, 'B500'); delete typeRow(f, 'B500').attributes[P + 'classification']; }],
   ['TypeName B700 on the B600 type node', 'caught', (f) => { typeRow(f, 'B600').attributes['bsi::ifc::prop::TypeName'] = 'B700'; }],
   ['a catalog field outside the list (certifiedBy)', 'caught', (f) => { typeRow(f, 'B600').attributes[P + 'catalog'].certifiedBy = 'x'; }],
-  ['an unknown ifcx-param key (ifclite::param::verified)', 'caught', (f) => { typeRow(f, 'B600').attributes[P + 'verified'] = true; }],
+  ['an unknown ifcx-param key (ifcxparam::verified)', 'caught', (f) => { typeRow(f, 'B600').attributes[P + 'verified'] = true; }],
   ['an unknown member in a derived record (signedBy)', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'derived'].signedBy = 'x'; }],
   ['an unpinned node whose record has inputsHash and no cuts passes as no plain host', 'caught', (f) => {
     const occ = node(f, occurrence(f, 'Basin_1')); const p = '11111111-2222-4333-8444-555555555555';

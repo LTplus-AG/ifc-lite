@@ -53,8 +53,8 @@ another organisation's prefix.
    If yes, I would map ifcx-param's records onto it. If no, ifcx-param keeps its own optional
    record schema.
 4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
-   the provisional `ifclite::param::`?
-   If no, pilot files keep `ifclite::param::` until buildingSMART decides the namespace. Every
+   the provisional `ifcxparam::`?
+   If no, pilot files keep `ifcxparam::` until buildingSMART decides the namespace. Every
    value key carries the prefix, so a later rename touches every pilot file. I do not know whether
    IFCX plans a prefix registry.
 

@@ -27,7 +27,7 @@ The code and outputs of these runs are not published, and none is an outside rev
   and follows rows most of which are still draft.
 - **ifc-lite parser.** Beyond the `check-ifclite.mjs` run in
   [examples/README.md](examples/README.md), a further run of ifc-lite's IFCX parser read both
-  files with no warnings, kept the `ifclite::param::*` attributes on the nodes without turning
+  files with no warnings, kept the `ifcxparam::*` attributes on the nodes without turning
   them into properties, and gave the same result with the two files loaded in either order.
 
 ## Not run

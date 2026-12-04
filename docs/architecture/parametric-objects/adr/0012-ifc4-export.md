@@ -34,7 +34,7 @@ per row, is in [export-ifc4.md](../export-ifc4.md). In summary:
 
 | Concept | IFC4 / IFC4.3 | IFC2x3 |
 |---|---|---|
-| Type | Specific `*Type`, one per IFCX type node, attributes only from `ifclite::param::ifc` ([types](../export-ifc4.md#types-and-occurrences)) | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
+| Type | Specific `*Type`, one per IFCX type node, attributes only from `ifcxparam::ifc` ([types](../export-ifc4.md#types-and-occurrences)) | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
 | Geometry | Type `RepresentationMaps` only when all occurrences share one body, used through `IfcMappedItem`; otherwise per occurrence. An evaluating exporter may write `IfcExtrudedAreaSolid` where a baked-only one writes `IfcTriangulatedFaceSet` ([geometry](../export-ifc4.md#placement-and-geometry)) | meshes as `IfcFacetedBrep` |
 | Values and catalog fields | `IfcxParam_Values` (provisional name), IFC measure types, SI units; catalog fields except the package pin in `IfcxParam_Catalog` (provisional name) ([values](../export-ifc4.md#values-and-properties), [catalog](../export-ifc4.md#catalog-fields)) | same; `DefinitionDigest` in `IfcxParam_Values` |
 | Classification, materials, library reference | `IfcRelAssociatesClassification`, `IfcRelAssociatesMaterial`, `IfcRelAssociatesLibrary` on the type ([rules](../export-ifc4.md#materials-classification-library-reference)); layer and profile sets in [0015](0015-materials-and-layer-sets.md) | `IfcMaterialList`; profile sets lost; `ItemReference` for `Identification` |

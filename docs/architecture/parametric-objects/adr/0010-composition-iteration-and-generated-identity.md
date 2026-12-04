@@ -37,7 +37,7 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   or `slot` (a slot input's name). It binds nested inputs with expressions in the parent's
   scope (`values`), places the result with `at`, and passes context only when listed.
 * A **slot input** declares an IFC class and the inputs and ports a candidate must have. Its value
-  is `{definition, digest, values?}`, stored as `ifclite::param::slot::<definitionKey>::<inputId>`. A
+  is `{definition, digest, values?}`, stored as `ifcxparam::slot::<definitionKey>::<inputId>`. A
   slot value whose definition has another class, or lacks one of those inputs with that type or
   one of those ports, is a validation error of the node that holds it. Precedence, highest first: the `use` op's `values`, the slot value's `values`, the nested
   defaults; a slot value setting an input the `use` binds is a validation error.

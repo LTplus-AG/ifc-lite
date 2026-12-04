@@ -338,7 +338,7 @@ export function evalPort(p, ev) {
 // nothing for is left out.
 export const evalPorts = (doc, ev, each = (id, fn) => fn()) => Object.fromEntries(Object.entries(doc.interface?.ports || {})
   .map(([id, p]) => [id, each(id, () => (p.when === undefined || ev(p.when) ? evalPort(p, ev) : undefined))]).filter(([, r]) => r !== undefined));
-// The value of ifclite::param::ifc for `member` (`type` on a type node, `occurrence` on an
+// The value of ifcxparam::ifc for `member` (`type` on a type node, `occurrence` on an
 // instance): the evaluated attributes without the `label` and `description` metadata. Undefined
 // when the definition declares no such member.
 export const evalIfc = (doc, member, ev) => (doc.ifc?.[member] === undefined ? undefined

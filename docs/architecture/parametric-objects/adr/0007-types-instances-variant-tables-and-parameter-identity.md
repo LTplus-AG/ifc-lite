@@ -29,8 +29,8 @@ cross-definition identity: `Width` from two manufacturers schedules as two colum
 ## Decision Outcome
 
 Chosen option: "`inherits`, one key per stable input id". A type node carries its class,
-`ifclite::param::ref`, `catalog`, `classification`, `ifc` and `row`, the
-`ifclite::param::value::<definitionKey>::<inputId>` keys a writer set, and the type-scoped
+`ifcxparam::ref`, `catalog`, `classification`, `ifc` and `row`, the
+`ifcxparam::value::<definitionKey>::<inputId>` keys a writer set, and the type-scoped
 `properties` ([0001](0001-ifcx-extension-namespace.md)). Occurrences inherit it through the edge
 named after their class (`windowType`, `sanitaryTerminalType`) and override single keys. Inputs
 declare `scope: type | instance` (default `type`). Detail is in the [spec
@@ -76,15 +76,15 @@ sketch](../spec-sketch.md#tables-and-data-packages).
   written `<package id>#<row id>`.
 * **Data packages** have `kind: "package"`, `id`, `version` and `for`. A catalog table is
   `{catalog: "<package id>", mustMatchRow?}`; the type node pins the exact version in
-  `ifclite::param::catalog`. A change to commercial cells only (article, GTIN, GLN, status,
+  `ifcxparam::catalog`. A change to commercial cells only (article, GTIN, GLN, status,
   successor, dates, text) in that package leaves the definition pin, `inputsHash` and
   `sourceHash` unchanged; the package gets a new document digest. With `mustMatchRow`, a
   validator checks the type node's input values against the named row; without it, the
   type node's values stand. A package-splitting rule bounds package size; its limits are
   placeholders until M0.
 * **Rows are authoring sugar.** Writing a row expands `input` columns to value keys and the
-  commercial roles to fields of `ifclite::param::catalog`, and records
-  `ifclite::param::row`.
+  commercial roles to fields of `ifcxparam::catalog`, and records
+  `ifcxparam::row`.
 * **Catalog fields.** Every type node carries `manufacturer` and `uri` from the definition.
   `disclaimer` and each role field are present exactly when the definition or the row
   supplies a value. Conformant exporters keep every field through the mapping in

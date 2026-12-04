@@ -26,8 +26,8 @@ NISTIR 7433; USD procedurals without baked fallbacks show nothing
 ## Decision Outcome
 
 Chosen option: "always baked": every successfully evaluated instance stores its geometry. Each baked
-representation is a child node of the occurrence, marked `ifclite::param::baked: {outputDigest}`.
-The occurrence carries an `ifclite::param::derived` record with `inputsHash`, `sourceHash`, a
+representation is a child node of the occurrence, marked `ifcxparam::baked: {outputDigest}`.
+The occurrence carries an `ifcxparam::derived` record with `inputsHash`, `sourceHash`, a
 per-representation `outputDigest` map, `dependencies`, evaluator id, language version and a
 `tolerance` whose meaning is open ([Annex C](../spec-sketch.md#annex-c-open-items)); resolved
 context and ports only when the [role table](../spec-sketch.md#ifcx-carrier) requires them. Preimages are in the [spec
@@ -63,7 +63,7 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   reports `unverified`. An instance that is never evaluated, for example because its definition
   cannot be loaded, resolved or pinned, is `not evaluable`; a reader computes that status and
   never stores it ([instance status](../spec-sketch.md#instance-status)).
-* **Stale state** is the marker `ifclite::param::stale: {status: stale | failed, reason}`; who
+* **Stale state** is the marker `ifcxparam::stale: {status: stale | failed, reason}`; who
   sets it, and when a writer must, is the [marker rule](../spec-sketch.md#instance-status). A
   failure keeps the stored body and is reported as a diagnostic. Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked

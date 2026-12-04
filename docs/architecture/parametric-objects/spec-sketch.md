@@ -40,7 +40,7 @@ examples, Annex B observations about other implementations and Annex C the open 
 | type node | The IFCX node for one product type: class, pin, values, catalog fields. |
 | occurrence | A placed instance that inherits a type node and carries the baked geometry. |
 | instance | An occurrence or a generated child: the unit that is stamped. Errors in a generated child belong to its top-level instance ([Error kinds](#error-kinds)). |
-| derived record | `ifclite::param::derived` on an occurrence: hashes, dependencies, ports, evaluator. |
+| derived record | `ifcxparam::derived` on an occurrence: hashes, dependencies, ports, evaluator. |
 | stamp | The hashes `inputsHash` and `sourceHash` and the dependency list in a derived record ([Hashes](#hashes)). |
 | stale, failed, pending, not evaluable, current, unverified | Instance statuses ([Instance status](#instance-status)); `stale` and `failed` are also stored markers. |
 | cut pending | See [Hosts and cutting](#hosts-and-cutting). |
@@ -53,7 +53,7 @@ examples, Annex B observations about other implementations and Annex C the open 
 | frame convention | The declared origin and axes of the object frame, for example `etim-mc`. |
 | `handedness` | The reserved context, `normal` or `mirrored` ([Mirroring](#use-and-slots)). |
 | value key | The attribute on a node that holds one input's value ([Stored values](#stored-values)). |
-| pinned node | A node whose composed attributes hold `ifclite::param::ref`: a type node, an occurrence that inherits one, or a generated child. |
+| pinned node | A node whose composed attributes hold `ifcxparam::ref`: a type node, an occurrence that inherits one, or a generated child. |
 | candidate | The definition a slot value names, tested against the slot input's `requires`. |
 | static cost bound | The weighted cost of a definition, computed at load ([Resource limits](#resource-limits)). |
 | per-file limit | A limit in a Per file row of [Resource limits](#resource-limits). |
@@ -376,8 +376,8 @@ expressions only: no input, derived value or column declares one.
 Every quantity literal converts to its SI double by [lowering rules 1 and 2](#lowering), wherever
 it appears: in expressions, defaults, `range` bounds, steps, row cells and flex `values`. Values on
 nodes are stored in SI, angles in radians. A *value key* is the attribute
-`ifclite::param::value::<definitionKey>::<inputId>` that holds one input's value on a node; a slot
-value sits under `ifclite::param::slot::<definitionKey>::<inputId>` ([key table](#ifcx-carrier)).
+`ifcxparam::value::<definitionKey>::<inputId>` that holds one input's value on a node; a slot
+value sits under `ifcxparam::slot::<definitionKey>::<inputId>` ([key table](#ifcx-carrier)).
 The `definitionKey` is derived from the definition id: reversed DNS labels joined by `.`, then
 `::`, then the path segments joined by `.`; `example.org/sanitary/wall-basin` gives
 `org.example::sanitary.wall-basin`. A stored value is a number for a quantity; an integer, boolean
@@ -464,7 +464,7 @@ lookup key column ids. A column's `role` is one of:
 | `input` | type from the input; writing a row sets that input's value key | through the value only |
 | `lookup` | with `type` (a value type); read by `lookup` | yes |
 | `property` | with `type`, target `property` key, `uri` and optionally `displayUnit`; writing a row sets that property on the type node | no |
-| `article` | the article number; copied to `articleNumber` in `ifclite::param::catalog` | no |
+| `article` | the article number; copied to `articleNumber` in `ifcxparam::catalog` | no |
 | `gtin`, `gln` | GS1 trade item and location numbers, copied to `catalog` | no |
 | `status` | `active` or `discontinued`, copied to `catalog` | no |
 | `successor` | the row that replaces a discontinued row: its id, or `<package id>#<row id>` in another package | no |
@@ -497,7 +497,7 @@ what reads it:
 * **Lookup package.** The definition declares `{"package": "<id>@<version>", "digest"}`. Only
   packages whose `lookup` columns evaluation reads are pinned here.
 * **Catalog package.** The definition declares `{"catalog": "<package id>", "mustMatchRow"?}`. The
-  type node pins the exact version in `ifclite::param::catalog` (`package`, `digest`). Evaluation
+  type node pins the exact version in `ifcxparam::catalog` (`package`, `digest`). Evaluation
   never reads a catalog package. With `mustMatchRow`, a type node whose input values differ from the
   named row of the pinned package is a validation error. Occurrences are not compared, since they
   may override instance-scoped inputs. Without `mustMatchRow` the type node's values stand.
@@ -684,7 +684,7 @@ rule is not testable. An enumeration value that is not a member
 of the schema enumeration is a load error when it is a literal and an evaluation error when it is
 computed. An exporter skips an allowlisted attribute the target schema lacks, with a diagnostic.
 
-A writer MUST store the evaluated attributes in `ifclite::param::ifc` with the value `{"type":
+A writer MUST store the evaluated attributes in `ifcxparam::ifc` with the value `{"type":
 {<attribute>: <value>}}` on a type node (`ifc.type`, evaluated with the type node's values) and
 `{"occurrence": {<attribute>: <value>}}` on an instance (`ifc.occurrence`, or for a child an
 `element` op (1.1) produces, that op's `ifc`), leaving out `label` and `description`. The key is present
@@ -712,40 +712,40 @@ evaluation error (a duplicate key). The IFC GlobalId is the path's 128 bits in I
 
 Files use the header of the TypeSpec model (`ifcxVersion`, `dataVersion`) and UUID paths.
 
-Keys use the provisional publisher prefix `ifclite::param::`
+Keys use the provisional publisher prefix `ifcxparam::`
 ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). Value keys, the `definitionKey` and the forms of stored values are defined
 in [Stored values](#stored-values).
 
 | Key | Schema | Release | Meaning |
 |---|---|---|---|
-| `ifclite::param::value::<definitionKey>::<inputId>` | generated | 1.0 | one input value |
-| `ifclite::param::slot::<definitionKey>::<inputId>` | generated | 1.0 | one slot value |
-| `ifclite::param::bind::<definitionKey>::<contextName>` | generated | 1.1 | a non-parent context binding `{node: {ref: "<path>"}, anchor?}` ([Context](#context)) |
-| `ifclite::param::ref` | core | 1.0 | the pin: `{definition: "<id>@<version>", digest}` |
-| `ifclite::param::row` | core | 1.0 | the row a writer expanded |
-| `ifclite::param::catalog` | core | 1.0 | on a type node: `{manufacturer, uri, disclaimer?, articleNumber?, gtin?, gln?, status?, successor?, validFrom?, validTo?, text?, package?, digest?}` |
-| `ifclite::param::classification` | core | 1.0 | on a type node: the definition's `classification` list |
-| `ifclite::param::ifc` | core | 1.0 | evaluated IFC attributes: `{type}` on a type node, `{occurrence}` on an instance ([IFC attributes](#properties-and-ifc-attributes)) |
-| `ifclite::param::derived` | core | 1.0 | the derived record |
-| `ifclite::param::baked` | core | 1.0 | marks a baked node: `{outputDigest}` |
-| `ifclite::param::bakeProfile` | core | 1.0 | on the project node: `{representations, cutHeight? (1.1)}` |
-| `ifclite::param::definition` | core | 1.0 | an embedded canonical document as one string |
-| `ifclite::param::stale` | core | 1.0 | `{status: stale \| failed, reason}`, the marker ([Instance status](#instance-status)) |
+| `ifcxparam::value::<definitionKey>::<inputId>` | generated | 1.0 | one input value |
+| `ifcxparam::slot::<definitionKey>::<inputId>` | generated | 1.0 | one slot value |
+| `ifcxparam::bind::<definitionKey>::<contextName>` | generated | 1.1 | a non-parent context binding `{node: {ref: "<path>"}, anchor?}` ([Context](#context)) |
+| `ifcxparam::ref` | core | 1.0 | the pin: `{definition: "<id>@<version>", digest}` |
+| `ifcxparam::row` | core | 1.0 | the row a writer expanded |
+| `ifcxparam::catalog` | core | 1.0 | on a type node: `{manufacturer, uri, disclaimer?, articleNumber?, gtin?, gln?, status?, successor?, validFrom?, validTo?, text?, package?, digest?}` |
+| `ifcxparam::classification` | core | 1.0 | on a type node: the definition's `classification` list |
+| `ifcxparam::ifc` | core | 1.0 | evaluated IFC attributes: `{type}` on a type node, `{occurrence}` on an instance ([IFC attributes](#properties-and-ifc-attributes)) |
+| `ifcxparam::derived` | core | 1.0 | the derived record |
+| `ifcxparam::baked` | core | 1.0 | marks a baked node: `{outputDigest}` |
+| `ifcxparam::bakeProfile` | core | 1.0 | on the project node: `{representations, cutHeight? (1.1)}` |
+| `ifcxparam::definition` | core | 1.0 | an embedded canonical document as one string |
+| `ifcxparam::stale` | core | 1.0 | `{status: stale \| failed, reason}`, the marker ([Instance status](#instance-status)) |
 
 **Types and occurrences.** An occurrence inherits its type
 through the edge named after its class: drop `Ifc`, lower-case the first letter, append `Type`
 (`IfcSanitaryTerminal` gives `sanitaryTerminalType`). Baked part nodes, not occurrences, inherit
 their material node ([Baked children](#ifcx-carrier)). The derived record and the baked children sit on each occurrence; equal bakes share one baked node
 by content path. A type node is a node an occurrence inherits through a `*Type` edge, or a node with
-no `*Type` edge of its own that has a `*Type` class, `ifclite::param::row` or
-`ifclite::param::catalog`. A type node that carries a derived record or baked children is a
+no `*Type` edge of its own that has a `*Type` class, `ifcxparam::row` or
+`ifcxparam::catalog`. A type node that carries a derived record or baked children is a
 validation error. The composed node
 reads the type node's attributes first and the occurrence's over them. How a writer fills a type
 node is in [Expanding a type node](#expanding-a-type-node).
 
-**Catalog fields.** A writer MUST write `ifclite::param::catalog` with `manufacturer` and `uri` from
+**Catalog fields.** A writer MUST write `ifcxparam::catalog` with `manufacturer` and `uri` from
 the definition on every type node written from a definition. `disclaimer`,
-`ifclite::param::classification` and each role field are present exactly when the definition or the
+`ifcxparam::classification` and each role field are present exactly when the definition or the
 row supplies a value, and a `null` cell supplies none; a missing, extra or different field is a
 validation error. `property` cells are written to their target property on the type node. An
 exporter MUST keep every field through the [export mapping](export-ifc4.md#catalog-fields).
@@ -778,7 +778,7 @@ error:
 
 The record's `language` is the pinned definition's; [Release](#definition-documents) gives the rule
 for later members and keys. The record's `context` is the `sourceHash` `context` object
-([Hashes](#hashes)); it is present exactly when that object is not empty. An `ifclite::param::` key the key table above does not
+([Hashes](#hashes)); it is present exactly when that object is not empty. An `ifcxparam::` key the key table above does not
 list is a validation error.
 
 **Generated schema.** Produced from the pinned definition: one entry per input, typed after the
@@ -810,7 +810,7 @@ node that has baked children and no derived record is a validation error; a pinn
 has no baked children: its first evaluation failed or has not happened.
 
 **Embedded documents.** A canonical definition or data package travels in a file as a node carrying
-`ifclite::param::definition`, a string holding the canonical JSON. The node is a child of the
+`ifcxparam::definition`, a string holding the canonical JSON. The node is a child of the
 project named `definition:<hex digest>`, the hex digits without the `sha256-` prefix; its path is
 UUIDv5(identity namespace, `"definition/" + document digest`), the digest with its prefix. The
 digest is over the UTF-8 bytes of that string. Any other path or name is a validation error.
@@ -835,8 +835,8 @@ A writer expands a definition, and optionally a row, into a type node in these s
 the result.
 
 1. **Class and pin.** `bsi::ifc::class` is the definition's `class` (`IfcSanitaryTerminal`, not a
-   `*Type` class); `ifclite::param::ref` pins the definition.
-2. **Row.** A type written from a row has `ifclite::param::row` set to the bare row id (`"B600"`)
+   `*Type` class); `ifcxparam::ref` pins the definition.
+2. **Row.** A type written from a row has `ifcxparam::row` set to the bare row id (`"B600"`)
    and `bsi::ifc::prop::TypeName` set to the same id; a different value is a validation error. A type written without a row has no `row`
    key, and its `TypeName` is the writer's choice (the elbow's is `DN25-90`).
 3. **Value keys.** Each `input` cell that is not `null` gives its input's value key, in SI, an enum
@@ -851,7 +851,7 @@ the result.
 6. **Evaluation.** The properties that belong on the type node
    ([Properties](#properties-and-ifc-attributes)) and `ifc.type` are evaluated with the type node's
    values: its value keys, the defaults of the other inputs, `handedness` `normal` and no other
-   context. Their results are written as the property keys and as `ifclite::param::ifc` `{type}`.
+   context. Their results are written as the property keys and as `ifcxparam::ifc` `{type}`.
    Checks are not evaluated on a type node; they run on each instance.
 7. **Errors.** A type node is not an instance. A value outside its range or off its step, or an
    evaluation error in step 6, is a validation error of the type node ([Error kinds](#error-kinds)),
@@ -885,7 +885,7 @@ digests enter `sourceHash` through `uses` and `packages`, so a metadata-only rep
 definition leaves `sourceHash` unchanged. `label` and `description` anywhere else stay in the
 evaluation digest ([Annex C](#annex-c-open-items) item 45).
 
-**`inputsHash`.** `A` holds, from the composed node, `ifclite::param::ref`, `ifclite::param::row`,
+**`inputsHash`.** `A` holds, from the composed node, `ifcxparam::ref`, `ifcxparam::row`,
 and the value and slot keys of the pinned definition's `definitionKey` that name a declared input;
 any other key with those prefixes is a validation error. Absent keys are omitted. A mismatch is a
 recheck trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged,
@@ -909,7 +909,7 @@ form of that prefix is open, [Annex C](#annex-c-open-items) item 48).
 | `cuts` | `[]` except on a [cut host](#hosts-and-cutting) |
 
 **`outputDigest` and baked node paths.** The preimage is the baked node's own attributes in
-layer-composed form, without its `ifclite::param::baked` marker, and its own `inherits`, `{}` when
+layer-composed form, without its `ifcxparam::baked` marker, and its own `inherits`, `{}` when
 it has none. Writers and validators use this one rule. The derived record's `outputDigest` maps each
 stored child name to its digest; there is no aggregate. The baked node's path is UUIDv5(identity
 namespace, `"baked/" + outputDigest`), the digest with its `sha256-` prefix, so equal content gives
@@ -1008,7 +1008,7 @@ arguments, and an error that reaches only an envelope the effective profile leav
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error; with no boolean mesh
    rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
-9. **Emit** atomically: baked nodes, derived record, properties, `ifclite::param::ifc` and
+9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and
    generated children, for the top-level instance and all its generated children or for none.
    After an evaluation error a writer MUST write none of these outputs; it reports the error as a
    diagnostic, and a stored body stays and is shown. The `failed` marker follows the
@@ -1024,7 +1024,7 @@ arguments, and an error that reaches only an envelope the effective profile leav
 | not evaluable | none | Never evaluated: its definition or a slot candidate fails to load, is unresolved or is not pinned, its type node is invalid ([Expanding a type node](#expanding-a-type-node) step 7), its node overrides a type-scoped input, or its file exceeds an intake limit ([steps](#steps) 1 to 4). Its stored body is shown with a diagnostic unless the file is over an intake limit. |
 | current, unverified | none | `current` only after the reader evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
 
-A reader computes every status; a marker is the value of `ifclite::param::stale`. Any party may set
+A reader computes every status; a marker is the value of `ifcxparam::stale`. Any party may set
 it in its own layer, such as a merge that changes the node's inputs
 ([Federation and merge](#federation-and-merge)). After a failed first evaluation (no derived record)
 a writer that saves the file MUST set it to `failed`, so a reader can tell the instance from one
@@ -1165,7 +1165,7 @@ re-evaluate them in memory under budget and show current, pending, failed or not
 unverified; the party that wrote the record rebakes at its next save.
 
 Derived records never conflict in a merge. A merge that changes a node's inputs MUST keep that
-node's derived record and set `ifclite::param::stale`. Any layer may write a baked node, since equal
+node's derived record and set `ifcxparam::stale`. Any layer may write a baked node, since equal
 content means an equal path and equal bytes. Re-evaluation that changes an occurrence's output
 points that occurrence at a new baked node, masking its reference to the old one in the writer's
 layer; it MUST NOT remove the old node, which other occurrences may share. A per-layer operation
@@ -1428,13 +1428,13 @@ Abbreviated from [catalog-products.ifcx](examples/catalog-products.ifcx).
   "attributes": {
     "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
     "bsi::ifc::prop::TypeName": "B600",
-    "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-6693…" },
-    "ifclite::param::row": "B600",
-    "ifclite::param::catalog": { "manufacturer": "Example Sanitary Ltd", "articleNumber": "WB-600-450",
+    "ifcxparam::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-6693…" },
+    "ifcxparam::row": "B600",
+    "ifcxparam::catalog": { "manufacturer": "Example Sanitary Ltd", "articleNumber": "WB-600-450",
       "gtin": "9520000006006", "status": "active", …, "digest": "sha256-f34c…" },
-    "ifclite::param::classification": [ { "system": "ETIM MC", "code": "MC000287", "version": "3", "uri": "…" } ],
-    "ifclite::param::value::org.example::sanitary.wall-basin::width": 0.6,
-    "ifclite::param::value::org.example::sanitary.wall-basin::tapHoleOffset": 0.09,
+    "ifcxparam::classification": [ { "system": "ETIM MC", "code": "MC000287", "version": "3", "uri": "…" } ],
+    "ifcxparam::value::org.example::sanitary.wall-basin::width": 0.6,
+    "ifcxparam::value::org.example::sanitary.wall-basin::tapHoleOffset": 0.09,
     …, "bsi::ifc::prop::Width": 0.6, "bsi::ifc::prop::Depth": 0.45 } },
 
 { "path": "039e09fd-5c07-5fb4-887b-a3f57836d52d",               // occurrence
@@ -1442,7 +1442,7 @@ Abbreviated from [catalog-products.ifcx](examples/catalog-products.ifcx).
   "children": { "Body": "734254ad-…", "Clearance.installation": "c171ed23-…", "Clearance.functional": "a0b824ec-…" },
   "attributes": { "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
     "usd::xformop": { "transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,0,0.85,1]] },
-    "ifclite::param::derived": { "inputsHash": "sha256-32a3…", "sourceHash": "sha256-09f5…",
+    "ifcxparam::derived": { "inputsHash": "sha256-32a3…", "sourceHash": "sha256-09f5…",
       "dependencies": { "definition": "sha256-6693…", "uses": {}, "packages": {} },
       "outputDigest": { "Body": "sha256-b4af…", "Clearance.installation": "sha256-7849…", "Clearance.functional": "sha256-f2d9…" },
       "ports": { "waste": { "frame": { "origin": [0, -0.225, -0.45999999999999996], "axis": [0,0,-1], "refDirection": [1,0,0] },
@@ -1452,7 +1452,7 @@ Abbreviated from [catalog-products.ifcx](examples/catalog-products.ifcx).
 ```
 
 The baked `Body` node `734254ad-…`, shared by both `B600` occurrences, holds
-`usd::usdgeom::mesh`, inherits `material`, and carries `ifclite::param::baked` with
+`usd::usdgeom::mesh`, inherits `material`, and carries `ifcxparam::baked` with
 `outputDigest` `sha256-b4af…`.
 
 ## Worked example: a casement window
@@ -1539,7 +1539,7 @@ Each item names the section it belongs to.
 33. Where a shared `use` child, which has no type node, stores its definition's `ifc.type` ([Properties and IFC attributes](#properties-and-ifc-attributes)).
 34. The choices in steps 2, 6 and 7 of [Expanding a type node](#expanding-a-type-node) are provisional.
 35. Whether frame normalisation and the orthogonality test are exact or within a tolerance ([Representations](#representations)).
-36. The exact JSON of every core schema descriptor, `ifclite::param::stale`'s included, and one
+36. The exact JSON of every core schema descriptor, `ifcxparam::stale`'s included, and one
     published file holding them; the exact JSON of a generated schema descriptor, and whether an
     inline schema "differs" from the regenerated one byte for byte or structurally; the example
     files carry illustrative copies ([IFCX carrier](#ifcx-carrier)).
@@ -1547,7 +1547,7 @@ Each item names the section it belongs to.
 38. Whether the [step test](#inputs) keeps its tie rule, taken from the example tools, for (v − base) / step exactly midway between two integers ([Inputs](#inputs), [Evaluation and errors](#evaluation-and-errors) step 4).
 39. What the members of the 1.1 2D ops mean: `from`, `to`, `center`, `radius`, `start`, `end`, `points`, `closed` ([Ops](#ops), [View cut and authored 2D](#view-cut-and-authored-2d)).
 40. The window's hinge convention against IFC handing and EN 12519 ([Annex B](#annex-b-observations-about-other-implementations-informative)).
-41. When a writer clears `ifclite::param::stale` after a successful rebake, and the format of its `reason` ([IFCX carrier](#ifcx-carrier)).
+41. When a writer clears `ifcxparam::stale` after a successful rebake, and the format of its `reason` ([IFCX carrier](#ifcx-carrier)).
 42. Closed value sets for port `domain`, `flow` and `system` and for `keyKind`, and the consequence of another value ([Ports](#ports), [`repeat`](#repeat)).
 43. The shape of a table's `columns` and how an `input` column names its input ([Tables and data packages](#tables-and-data-packages)).
 44. Values of `frameConvention` other than `etim-mc`, and their consequence ([Frame convention](#frame-convention)).
@@ -1555,7 +1555,7 @@ Each item names the section it belongs to.
 46. Id patterns for derived values, tables, enums, checks, ports, envelopes, anchors, datums, contexts and table rows, which must keep the elbow's `DN` enum and the basin's `B600` row valid, and whether a `repeat` index may equal an enclosing repeat's ([Definition documents](#definition-documents), [Lowering](#lowering)).
 47. A solid whose `material` is not a bare input reference and whose op has no `part`, a solid without `material`, and a representation that mixes split and unsplit solids ([IFCX carrier](#ifcx-carrier)).
 48. The key of a nested lookup package in `dependencies.packages` and in `sourceHash` `packages`: how the use site prefixes the table name ([Hashes](#hashes)).
-49. What a file without `ifclite::param::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).
+49. What a file without `ifcxparam::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).
 50. Who runs flex cases and when, including those of definitions a file pins but does not embed ([Flex cases](#flex-cases)).
 51. The v1.2 and v1.3 drafts write `Elevation`, `NumberOfRiser`, `NumberOfTreads`, `RiserHeight` and `TreadLength` under `bsi::` keys, which the stock schemas lack, so they are not aligned with the publisher-key route yet ([Part 3](#part-3-v12-and-v13-design-direction)).
 52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).

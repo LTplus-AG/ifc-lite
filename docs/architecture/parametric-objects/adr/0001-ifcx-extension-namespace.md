@@ -39,7 +39,7 @@ without integrity checks. A successful load does not test conflicting schemas.
 ## Decision Outcome
 
 Chosen option: "extension from ifc-lite under its own prefix". The standard is called
-"ifcx-param". Its alpha examples use the provisional publisher prefix `ifclite::param::`.
+"ifcx-param". Its alpha examples use the provisional publisher prefix `ifcxparam::`.
 If buildingSMART takes up the work, it would decide who controls the namespace, registration,
 compatibility and migration. The extension is optional: a reader that ignores it can display
 the stored meshes.
@@ -54,10 +54,10 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 * A definition id is `<dns-name>/<path>`. Its `definitionKey` is derived, never chosen:
   reversed DNS labels joined by `.`, then `::`, then the path segments joined by `.`
   (`example.org/windows/casement` gives `org.example::windows.casement`).
-* Per-definition key families: `ifclite::param::value::<definitionKey>::<inputId>`,
-  `ifclite::param::slot::<definitionKey>::<inputId>` and, from v1.1,
-  `ifclite::param::bind::<definitionKey>::<contextName>`.
-* Fixed keys: `ifclite::param::ref`, `row`, `catalog`, `classification`, `ifc`, `derived`, `baked`,
+* Per-definition key families: `ifcxparam::value::<definitionKey>::<inputId>`,
+  `ifcxparam::slot::<definitionKey>::<inputId>` and, from v1.1,
+  `ifcxparam::bind::<definitionKey>::<contextName>`.
+* Fixed keys: `ifcxparam::ref`, `row`, `catalog`, `classification`, `ifc`, `derived`, `baked`,
   `bakeProfile`, `definition`, `stale`. The **core schema**, published once by ifcx-param, covers
   them; every file carries the same `derived` schema, with role-specific members optional and
   per-role requirements checked by the extension. The **generated schema** covers one definition's

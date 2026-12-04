@@ -42,7 +42,7 @@ const isInputKey = (k) => INPUT_KEY_PREFIXES.some((p) => k.startsWith(p));
 // A value, slot or bind key split into its kind and id; `named` says whether it names a declared
 // input of `doc`, or with `allowBind` a declared context for a bind key.
 function inputKey(k, doc, allowBind) {
-  const [, , kind, ...rest] = k.split('::'); const id = rest.pop();
+  const [, kind, ...rest] = k.split('::'); const id = rest.pop();
   const declared = kind === 'bind' ? allowBind && Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id);
   return { kind, id, named: rest.join('::') === definitionKey(doc.id) && declared };
 }
@@ -51,7 +51,7 @@ function inputKey(k, doc, allowBind) {
 const nodeValues = (doc, A) => {
   const key = definitionKey(doc.id); const values = {}; const given = {};
   for (const [id, inp] of Object.entries(doc.inputs)) {
-    const v = A[`ifclite::param::value::${key}::${id}`] ?? A[`ifclite::param::slot::${key}::${id}`];
+    const v = A[`ifcxparam::value::${key}::${id}`] ?? A[`ifcxparam::slot::${key}::${id}`];
     if (v === undefined) continue;
     values[id] = v;
     if (inp.type !== 'material' && !inp.type.slot) given[id] = v;
@@ -74,7 +74,7 @@ export function verify(file) {
   const data = Array.isArray(file?.data) ? file.data.filter((n) => n && typeof n === 'object') : [];
   const nodes = new Map(data.map((n) => [n.path, n]));
   const project = data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcProject');
-  const profile = project?.attributes?.['ifclite::param::bakeProfile'];
+  const profile = project?.attributes?.['ifcxparam::bakeProfile'];
   ok(project && Array.isArray(profile?.representations), 'project node with a bake profile');
 
   // Embedded documents: path from digest, digest over the string's UTF-8 bytes, canonical form, identity
@@ -82,7 +82,7 @@ export function verify(file) {
   const docs = new Map();
   const listed = Object.entries(project?.children || {}).filter(([k]) => k.startsWith('definition:'));
   for (const n of data) {
-    const s = n.attributes?.['ifclite::param::definition'];
+    const s = n.attributes?.['ifcxparam::definition'];
     if (s === undefined) continue;
     if (!ok(typeof s === 'string', `embedded document ${n.path} is a string`)) continue;
     let doc;
@@ -97,7 +97,7 @@ export function verify(file) {
     docs.set(d, doc);
     ok(project?.children?.[`definition:${d.slice(7)}`] === n.path, `embedded document ${doc.id} listed under the project by its digest`);
   }
-  for (const [name, p] of listed) ok(docs.get('sha256-' + name.slice(11)) && nodes.get(p)?.attributes?.['ifclite::param::definition'], `project child ${name} names an embedded document with that digest`);
+  for (const [name, p] of listed) ok(docs.get('sha256-' + name.slice(11)) && nodes.get(p)?.attributes?.['ifcxparam::definition'], `project child ${name} names an embedded document with that digest`);
 
   // Lookup packages a definition pins, resolved from the embedded documents.
   const packageSource = new Map(); // package document -> evaluation digest, hashed once
@@ -120,17 +120,17 @@ export function verify(file) {
 
   // ifcx-param keys: only the core keys and the input prefixes; catalog fields a closed list.
   for (const n of data) {
-    for (const k of Object.keys(n.attributes || {})) if (k.startsWith('ifclite::param::')) ok(CORE_KEYS.includes(k) || isInputKey(k), `known ifcx-param key ${k} on ${n.path}`);
-    const cat = n.attributes?.['ifclite::param::catalog'];
+    for (const k of Object.keys(n.attributes || {})) if (k.startsWith('ifcxparam::')) ok(CORE_KEYS.includes(k) || isInputKey(k), `known ifcx-param key ${k} on ${n.path}`);
+    const cat = n.attributes?.['ifcxparam::catalog'];
     if (cat) ok(Object.keys(cat).every((k) => CATALOG_MEMBERS.includes(k)), `catalog fields are the listed ones ${n.path}`);
   }
 
   // Baked nodes: outputDigest over own attributes without the marker and own inherits ({} when absent).
   const baked = new Map();
   for (const n of data) {
-    const m = n.attributes?.['ifclite::param::baked'];
+    const m = n.attributes?.['ifcxparam::baked'];
     if (!m) continue;
-    const { 'ifclite::param::baked': _, ...attributes } = n.attributes;
+    const { 'ifcxparam::baked': _, ...attributes } = n.attributes;
     const d = digestOf(outputPreimage(attributes, n.inherits));
     ok(m.outputDigest === d, `baked marker digest ${n.path}`);
     ok(n.path === uuidv5(ID_NS, 'baked/' + d), `baked path ${n.path}`);
@@ -151,11 +151,11 @@ export function verify(file) {
   // Composition used here: own attributes over those inherited through one "...Type" edge.
   const typeEdge = (n) => Object.entries(n.inherits || {}).find(([k]) => k.endsWith('Type'));
   const composed = (n) => { const e = typeEdge(n); return { ...(e ? nodes.get(e[1])?.attributes : {}), ...n.attributes }; };
-  const pinned = (attrs) => docs.get(attrs?.['ifclite::param::ref']?.digest);
+  const pinned = (attrs) => docs.get(attrs?.['ifcxparam::ref']?.digest);
   // Type nodes: targets of a `*Type` edge, and nodes marked as one by a `*Type` class, a row or
   // catalog fields and having no type edge of its own, so a type no occurrence inherits from is
   // still checked as a type and an occurrence carrying a row is not exempt from the record rule.
-  const ownTypeMark = (a) => /Type$/.test(a?.['bsi::ifc::class']?.code || '') || Object.hasOwn(a || {}, 'ifclite::param::row') || Object.hasOwn(a || {}, 'ifclite::param::catalog');
+  const ownTypeMark = (a) => /Type$/.test(a?.['bsi::ifc::class']?.code || '') || Object.hasOwn(a || {}, 'ifcxparam::row') || Object.hasOwn(a || {}, 'ifcxparam::catalog');
   const typeNodes = new Set([...data.map(typeEdge).filter(Boolean).map(([, p]) => p), ...data.filter((n) => !typeEdge(n) && ownTypeMark(n.attributes)).map((n) => n.path)]);
   // Generated children are named after a shared `use` or an `element` op of the parent's pinned
   // definition: each such op with the repeat that encloses it, if any. Children of a non-shared
@@ -191,17 +191,17 @@ export function verify(file) {
     plainHost: { label: 'plain host', members: [['sourceHash', 'outputDigest', 'cuts', 'baseKnown', 'evaluator'], []], check: checkPlainHost },
   };
 
-  // ifclite::param::ifc belongs on a type node or on a pinned instance with a record; anywhere
+  // ifcxparam::ifc belongs on a type node or on a pinned instance with a record; anywhere
   // else it is an extra key.
   for (const n of data) {
-    if (n.attributes?.['ifclite::param::ifc'] === undefined || typeNodes.has(n.path)) continue;
-    ok(composed(n)['ifclite::param::ref'] && n.attributes['ifclite::param::derived'], `ifc attributes on ${n.path}, which is neither a type node nor an evaluated instance`);
+    if (n.attributes?.['ifcxparam::ifc'] === undefined || typeNodes.has(n.path)) continue;
+    ok(composed(n)['ifcxparam::ref'] && n.attributes['ifcxparam::derived'], `ifc attributes on ${n.path}, which is neither a type node nor an evaluated instance`);
   }
 
   // Derived records on occurrences, generated children and cut hosts.
   const listedBaked = new Set();
   for (const n of data) {
-    const rec = n.attributes?.['ifclite::param::derived'];
+    const rec = n.attributes?.['ifcxparam::derived'];
     if (rec) {
       for (const c of Object.keys(rec.outputDigest || {})) listedBaked.add(n.children?.[c]);
       attempt(`derived record ${n.path}`, () => checkRecord(n, rec));
@@ -209,7 +209,7 @@ export function verify(file) {
     }
     // A pinned node other than a type node has a record. A failed first evaluation writes none
     // and stores no body, so a pinned node without a record has no baked children.
-    if (typeNodes.has(n.path) || !composed(n)['ifclite::param::ref']) continue;
+    if (typeNodes.has(n.path) || !composed(n)['ifcxparam::ref']) continue;
     const bakedChildren = Object.values(n.children || {}).filter((p) => baked.has(p));
     if (ok(!bakedChildren.length, `pinned node ${n.path} has baked children but no derived record`)) {
       lines.push(`  ${n.path}: pinned, no record and no baked children (a failed first evaluation)`);
@@ -220,7 +220,7 @@ export function verify(file) {
 
   function checkRecord(n, rec) {
     const A = composed(n);
-    const role = ROLES[!A['ifclite::param::ref'] ? 'plainHost'
+    const role = ROLES[!A['ifcxparam::ref'] ? 'plainHost'
       : Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown') ? 'parametricHost' : 'instance'];
     // A member of a later release than the pinned definition's (RECORD_SINCE) is not allowed.
     const [required, optional] = role.members;
@@ -246,7 +246,7 @@ export function verify(file) {
   }
   function checkInstance(n, rec, A) {
     ok(rec.inputsHash === inputsHash(A), `inputsHash ${n.path}`);
-    const pin = A['ifclite::param::ref'];
+    const pin = A['ifcxparam::ref'];
     const doc = docs.get(pin.digest);
     if (!ok(doc?.kind === 'definition', `pinned definition embedded for ${n.path}`)) return;
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
@@ -265,7 +265,7 @@ export function verify(file) {
     const uses = {}; const usePins = {};
     for (const [parent, name, p] of generated) {
       if (parent !== n) continue;
-      const cref = nodes.get(p)?.attributes?.['ifclite::param::ref'];
+      const cref = nodes.get(p)?.attributes?.['ifcxparam::ref'];
       const cdoc = docs.get(cref?.digest);
       if (ok(cdoc, `use site ${name} of ${n.path} pins an embedded definition`)) { uses[name] = evaluationDigest(cdoc); usePins[name] = cref.digest; }
     }
@@ -286,10 +286,10 @@ export function verify(file) {
       const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
-      ok(same(n.attributes['ifclite::param::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
+      ok(same(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
-      const usePin = (op) => { const sv = op.slot && (A[`ifclite::param::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
+      const usePin = (op) => { const sv = op.slot && (A[`ifcxparam::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
         return op.ref ?? (sv && { definition: sv.definition, digest: sv.digest }); };
       const { ops, nested } = generatedOps(doc);
       // A non-shared use whose definition generates children, or is not embedded, is not expanded here.
@@ -310,7 +310,7 @@ export function verify(file) {
       const have = generated.filter(([parent]) => parent === n);
       ok(same(have.map(([, name]) => name).sort(), [...want.keys()].sort()), `generated children of ${n.path} are the ones the definition produces`);
       for (const [, name, p] of have) {
-        const cref = nodes.get(p)?.attributes?.['ifclite::param::ref']; const pin = want.get(name);
+        const cref = nodes.get(p)?.attributes?.['ifcxparam::ref']; const pin = want.get(name);
         ok(pin && cref?.digest === pin.digest && cref?.definition === pin.definition, `generated child ${name} pins its use's definition`);
       }
       ok(same(rec.ports || {}, evalPorts(doc, ev)), `ports ${n.path}`);
@@ -330,29 +330,29 @@ export function verify(file) {
     const doc = pinned(A);
     if (!ok(doc?.kind === 'definition', `type node ${p} pins an embedded definition`)) return;
     const key = definitionKey(doc.id);
-    if (A['ifclite::param::row'] !== undefined) ok(A['bsi::ifc::prop::TypeName'] === A['ifclite::param::row'], `TypeName is the row id ${p}`);
+    if (A['ifcxparam::row'] !== undefined) ok(A['bsi::ifc::prop::TypeName'] === A['ifcxparam::row'], `TypeName is the row id ${p}`);
     for (const k of Object.keys(A).filter(isInputKey)) ok(inputKey(k, doc, false).named, `${k} names a declared input of ${doc.id} on ${p}`);
     attempt(`ifc attributes of type node ${p}`, () => {
       const { ev } = evaluator(doc, nodeValues(doc, A).given, resolvePackages(doc, ` for ${p}`).packages);
-      ok(same(A['ifclite::param::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+      ok(same(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
     });
-    const cat = A['ifclite::param::catalog'] || {};
+    const cat = A['ifcxparam::catalog'] || {};
     ok(typeof doc.manufacturer === 'string' && typeof doc.uri === 'string' && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
     ok(same(cat.disclaimer, doc.disclaimer), `catalog disclaimer present exactly when the definition has one ${p}`);
-    ok(same(A['ifclite::param::classification'], doc.classification), `classification present exactly when the definition has one ${p}`);
+    ok(same(A['ifcxparam::classification'], doc.classification), `classification present exactly when the definition has one ${p}`);
     // The row table: a catalog package, or an inline table with input columns.
     const [, table] = Object.entries(doc.tables || {}).find(([, t]) => t.catalog || Object.values(t.columns || {}).some((c) => c.role === 'input')) || [];
     let columns = {}; let row;
     if (table?.catalog) {
       const pkg = docs.get(cat.digest);
       if (!ok(pkg?.kind === 'package' && `${pkg.id}@${pkg.version}` === cat.package && pkg.id === table.catalog && pkg.for === doc.id, `catalog package identity ${p}`)) return;
-      columns = pkg.columns; row = own(pkg.rows, A['ifclite::param::row']);
+      columns = pkg.columns; row = own(pkg.rows, A['ifcxparam::row']);
     } else {
       ok(cat.package === undefined && cat.digest === undefined, `no catalog package pin without a catalog table ${p}`);
-      if (table) { columns = table.columns; row = own(table.rows, A['ifclite::param::row']); }
+      if (table) { columns = table.columns; row = own(table.rows, A['ifcxparam::row']); }
     }
-    if (A['ifclite::param::row'] === undefined) row = {};
-    if (!ok(row, `row ${A['ifclite::param::row']} exists ${p}`)) return;
+    if (A['ifcxparam::row'] === undefined) row = {};
+    if (!ok(row, `row ${A['ifcxparam::row']} exists ${p}`)) return;
     const present = (v) => (v === null || v === undefined ? undefined : v);
     for (const f of Object.values(ROLE_FIELD)) {
       const col = Object.entries(columns).find(([, s]) => ROLE_FIELD[s.role] === f)?.[0];
@@ -361,7 +361,7 @@ export function verify(file) {
     for (const [col, spec] of Object.entries(columns)) {
       if (spec.role === 'property') ok(same(present(si(row[col])), own(A, spec.property)), `row property ${spec.property} ${p}`);
       // Input cells bind the type node's values only when the table asks for it.
-      if (spec.role === 'input' && table.mustMatchRow) ok(same(present(si(row[col])), A[`ifclite::param::value::${key}::${col}`]), `row value ${col} ${p}`);
+      if (spec.role === 'input' && table.mustMatchRow) ok(same(present(si(row[col])), A[`ifcxparam::value::${key}::${col}`]), `row value ${col} ${p}`);
     }
   }
 

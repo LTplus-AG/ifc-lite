@@ -59,7 +59,7 @@ row here.
 | type node | `#port/<port id>/definesByObject` | `IfcRelDefinesByObject` from a type port |
 | type node or instance | `#material` | `IfcRelAssociatesMaterial` |
 | type node | `#classification/<n>` (`n` the entry's index, from 0) | `IfcRelAssociatesClassification` |
-| type node, or instance with its own `ifclite::param::ref` | `#library` | `IfcRelAssociatesLibrary` |
+| type node, or instance with its own `ifcxparam::ref` | `#library` | `IfcRelAssociatesLibrary` |
 
 A relationship is written only when its related set is not empty, since `RelatedObjects`,
 `RelatedDefinitions` and `RelatedElements` (containment) are `[1:?]` in both schemas. A type with
@@ -88,16 +88,16 @@ no occurrence has no `IfcRelDefinesByType`, no `RepresentationMaps`, no ports, a
 | Item | Rule | Status |
 |---|---|---|
 | Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`), with a `StandardCase` suffix dropped (`IfcWallStandardCase` gives `IfcWallType`); a class absent from the target schema (`IfcBuiltElement` in IFC4), or with no `*Type`, is an export error; IFC2x3 rules in ADR 0012 | settled for the specific type ([ADR 0012](adr/0012-ifc4-export.md)); the rest draft |
-| Type `Name` | `bsi::ifc::prop::TypeName`, else `ifclite::param::row`, else the definition id | draft |
+| Type `Name` | `bsi::ifc::prop::TypeName`, else `ifcxparam::row`, else the definition id | draft |
 | Type `Tag` | catalog `articleNumber`, else `$` | draft |
-| Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema, such as `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
+| Type attributes | only from `ifcxparam::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema, such as `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
 | Type attribute defaults | on `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` FALSE when the key lacks it | draft |
 | Type property sets | through `HasPropertySets` on the type | draft |
 | Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it; one with no storey ancestor as in Missing levels | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |
-| Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
+| Occurrence attributes | only from `ifcxparam::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
 | Enumeration values | a value not in the target schema's enumeration (`LIFTING_*` door operations and `WIRELESS` ports are IFC4.3 only) is an export error, and so is `USERDEFINED` without `ElementType` on a type or without `ObjectType` on an occurrence (rule `CorrectPredefinedType`) | draft |
-| Instance status | an instance whose `ifclite::param::stale` is `stale` or `failed`, or that has no derived record, is an export error, since its stored geometry and its current values can disagree | draft |
+| Instance status | an instance whose `ifcxparam::stale` is `stale` or `failed`, or that has no derived record, is an export error, since its stored geometry and its current values can disagree | draft |
 | Generated child | a child of an instance whose name, with `~` read as `/`, is a key of the parent's `derived.dependencies.uses`, or is the id of an `element` op of the parent's pinned definition with any `:<key>` suffix | draft |
 | Generated children | `IfcRelAggregates` from the parent element; never contained | draft |
 
@@ -147,11 +147,11 @@ there.
 | `validFrom`, `validTo` | `ValidFrom`, `ValidTo` | `IfcDate` | `IfcDate` |
 | `text`, `disclaimer` | `CatalogText`, `Disclaimer` | localised text, below | same |
 | `package`, `digest` | not exported: together they are the package pin | n/a | n/a |
-| `ifclite::param::row` | not exported, except as type `Name` and `ModelLabel` | n/a | n/a |
+| `ifcxparam::row` | not exported, except as type `Name` and `ModelLabel` | n/a | n/a |
 
 The type also gets `Pset_ManufacturerTypeInformation` (set and property names unconfirmed:
 the `.exp` files hold no property sets): `Manufacturer`, `ArticleNumber`,
-`GlobalTradeItemNumber` from `gtin`, `ModelLabel` from `ifclite::param::row`. An absent field
+`GlobalTradeItemNumber` from `gtin`, `ModelLabel` from `ifcxparam::row`. An absent field
 writes no property, and the set is not written when it would be empty (draft).
 
 Localised text is one `IfcPropertyTableValue`: `DefiningValues` the BCP 47 tags as `IfcLabel`,
@@ -193,15 +193,15 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Material source | the material nodes the `Body` baked children inherit, else the node's own `material` edge: one gives `IfcMaterial`, several an `IfcMaterialConstituentSet` with constituent `Name` the part name; on `IfcWindow`, `IfcDoor` and their types a part not named `Lining`, `Framing` or `Glazing` is reported (names unconfirmed) | draft |
 | Material target | `IfcRelAssociatesMaterial` on the type when every occurrence has the same materials, otherwise on each occurrence; a generated child gets its own | settled for the relationship ([ADR 0012](adr/0012-ifc4-export.md)); target draft |
 | Classification | per entry: `IfcClassification` (`Name` `system`, `Edition` `version`) shared per system and version; `IfcClassificationReference` (`Identification` `code`, `Location` `uri`, `ReferencedSource` the system's `IfcClassification`) shared per entry; one `IfcRelAssociatesClassification` per type node and entry | settled for the relationship ([ADR 0012](adr/0012-ifc4-export.md)); attributes draft |
-| Library reference | `IfcLibraryReference` shared per pin: `Location` the catalog `uri` (for an instance without a type node, the pinned definition's `uri` when resolved, else `$`), `Identification` `id@version`, `Name` `$`, `Description` `ref.digest`; one `IfcRelAssociatesLibrary` per type node, and per instance that has its own `ifclite::param::ref` and no type node | draft |
+| Library reference | `IfcLibraryReference` shared per pin: `Location` the catalog `uri` (for an instance without a type node, the pinned definition's `uri` when resolved, else `$`), `Identification` `id@version`, `Name` `$`, `Description` `ref.digest`; one `IfcRelAssociatesLibrary` per type node, and per instance that has its own `ifcxparam::ref` and no type node | draft |
 
 ## Skipped nodes
 
-Nodes with `ifclite::param::definition`, material nodes, baked nodes (written as geometry of
+Nodes with `ifcxparam::definition`, material nodes, baked nodes (written as geometry of
 the occurrence that uses them) and nodes without `bsi::ifc::class` are not written as entities.
 A node whose class is not a product, spatial element or project is skipped and reported (draft).
-Not exported (draft): `ifclite::param::bakeProfile` (the exported identifiers are those baked),
-`ifclite::param::bind`, the derived record except its ports, and `usd::usdgeom::visibility`.
+Not exported (draft): `ifcxparam::bakeProfile` (the exported identifiers are those baked),
+`ifcxparam::bind`, the derived record except its ports, and `usd::usdgeom::visibility`.
 
 ## Evaluating exporters
 

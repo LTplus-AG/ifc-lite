@@ -36,7 +36,7 @@ context, and a `context` member on a definition or a `use` op is a load error.
 * **Host from the parent.** A hosted occurrence is a child of its host, as in hello-wall (the public
   IFCX sample).
 * **Other context** binds through
-  `ifclite::param::bind::<definitionKey>::<contextName>` to a node and an optional anchor
+  `ifcxparam::bind::<definitionKey>::<contextName>` to a node and an optional anchor
   (`{node: {ref: <path>}, anchor?}`). Several bindings of one kind are allowed by name
   (`base: level`, `top: level`).
 * **Values come from interface outputs, anchors and parameters only.** A parametric host

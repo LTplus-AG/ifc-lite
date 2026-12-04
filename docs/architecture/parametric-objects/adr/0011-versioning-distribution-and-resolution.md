@@ -48,7 +48,7 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   without re-meshing ([0006](0006-always-baked-geometry.md)).
 * **Data packages.** A definition pins only packages its evaluation reads (lookup packages).
   A catalog package (article numbers, GTIN, status, texts) is pinned by the type node in
-  `ifclite::param::catalog`. A change to its commercial cells only leaves the definition pin
+  `ifcxparam::catalog`. A change to its commercial cells only leaves the definition pin
   and `sourceHash` unchanged; the package gets a new document digest
   ([spec sketch](../spec-sketch.md#tables-and-data-packages)).
 * **Resolution.** The file bundle first, then a content-addressed cache. A loader fetches a missing

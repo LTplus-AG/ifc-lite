@@ -93,7 +93,7 @@ inline and the files carry no imports.
 
    The validator checks attribute values against their schemas (types and array items); it
    checks nothing about parametric meaning. The two files carry identical descriptors for the 15 schema keys they share. With the
-   inline `ifclite::param::derived` or `usd::usdgeom::mesh` schema removed, each file's check
+   inline `ifcxparam::derived` or `usd::usdgeom::mesh` schema removed, each file's check
    exits 1.
 5. `python3 -m json.tool` on all 13 files: all parse.
 

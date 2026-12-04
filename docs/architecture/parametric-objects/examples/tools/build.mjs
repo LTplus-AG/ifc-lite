@@ -89,38 +89,38 @@ const arr = (value, extra = {}) => ({ dataType: 'Array', arrayRestrictions: { va
 const enumOf = (options) => ({ dataType: 'Enum', enumRestrictions: { options } });
 const cutsSchema = opt(arr(obj({ child: str, void: str, digest: str, transform: arr(arr(real, { min: 4, max: 4 }), { min: 4, max: 4 }) })));
 const coreSchemas = {
-  'ifclite::param::ref': { value: obj({ definition: str, digest: str }) },
-  'ifclite::param::row': S('String'),
-  'ifclite::param::catalog': { value: obj({
+  'ifcxparam::ref': { value: obj({ definition: str, digest: str }) },
+  'ifcxparam::row': S('String'),
+  'ifcxparam::catalog': { value: obj({
     manufacturer: str, uri: str, articleNumber: opt(str), gtin: opt(str), gln: opt(str),
     status: opt(enumOf(['active', 'discontinued'])), successor: opt(str), validFrom: opt(str), validTo: opt(str),
     text: opt({ dataType: 'Object' }), disclaimer: opt({ dataType: 'Object' }), package: opt(str), digest: opt(str),
   }) },
-  'ifclite::param::classification': { value: arr(obj({ system: str, code: str, version: opt(str), uri: opt(str) })) },
+  'ifcxparam::classification': { value: arr(obj({ system: str, code: str, version: opt(str), uri: opt(str) })) },
   // Evaluated IFC attributes: `type` on a type node, `occurrence` on an occurrence. The allowlist is an ifcx-param check.
-  'ifclite::param::ifc': { value: obj({ type: opt({ dataType: 'Object' }), occurrence: opt({ dataType: 'Object' }) }) },
+  'ifcxparam::ifc': { value: obj({ type: opt({ dataType: 'Object' }), occurrence: opt({ dataType: 'Object' }) }) },
   // One record schema for every role; which members a role requires is an ifcx-param check.
-  'ifclite::param::derived': { value: obj({
+  'ifcxparam::derived': { value: obj({
     inputsHash: opt(str), sourceHash: str, dependencies: opt({ dataType: 'Object' }), outputDigest: { dataType: 'Object' },
     context: opt({ dataType: 'Object' }), outputs: opt({ dataType: 'Object' }), ports: opt({ dataType: 'Object' }),
     cuts: cutsSchema, baseKnown: opt({ dataType: 'Boolean' }), evaluator: str, language: opt(str), tolerance: opt(real),
   }) },
-  'ifclite::param::baked': { value: obj({ outputDigest: str }) },
-  'ifclite::param::bakeProfile': { value: obj({ representations: arr(str), cutHeight: opt({ dataType: 'Real', quantityKind: 'Length' }) }) },
-  'ifclite::param::definition': S('String'),
-  'ifclite::param::stale': { value: obj({ status: enumOf(['stale', 'failed']), reason: str }) },
+  'ifcxparam::baked': { value: obj({ outputDigest: str }) },
+  'ifcxparam::bakeProfile': { value: obj({ representations: arr(str), cutHeight: opt({ dataType: 'Real', quantityKind: 'Length' }) }) },
+  'ifcxparam::definition': S('String'),
+  'ifcxparam::stale': { value: obj({ status: enumOf(['stale', 'failed']), reason: str }) },
 };
 // Generated schema: one entry per input, from the canonical definition, after the value-type table.
 function generatedSchemas(c) {
   const key = definitionKey(c.doc.id); const out = {};
   for (const [id, inp] of Object.entries(c.doc.inputs)) {
     const t = inp.type;
-    if (Object.hasOwn(VALUE_TYPES, t)) { const { dataType, quantityKind } = VALUE_TYPES[t]; out[`ifclite::param::value::${key}::${id}`] = S(dataType, quantityKind ? { quantityKind } : {}); }
-    else if (t === 'material') out[`ifclite::param::value::${key}::${id}`] = { value: obj({ ref: str }) };
+    if (Object.hasOwn(VALUE_TYPES, t)) { const { dataType, quantityKind } = VALUE_TYPES[t]; out[`ifcxparam::value::${key}::${id}`] = S(dataType, quantityKind ? { quantityKind } : {}); }
+    else if (t === 'material') out[`ifcxparam::value::${key}::${id}`] = { value: obj({ ref: str }) };
     // Enum values are member ids typed String; membership is checked against the pinned definition,
     // so appending a member leaves this schema unchanged.
-    else if (t.enum) out[`ifclite::param::value::${key}::${id}`] = S('String');
-    else if (t.slot) out[`ifclite::param::slot::${key}::${id}`] = { value: obj({ definition: str, digest: str, values: opt({ dataType: 'Object' }) }) };
+    else if (t.enum) out[`ifcxparam::value::${key}::${id}`] = S('String');
+    else if (t.slot) out[`ifcxparam::slot::${key}::${id}`] = { value: obj({ definition: str, digest: str, values: opt({ dataType: 'Object' }) }) };
     else throw new Error('no encoding for ' + JSON.stringify(t));
   }
   return out;
@@ -132,7 +132,7 @@ function sourceHash(c, opts, tag) {
   say(`  sourceHash ${tag}: ${h}`); say(`    preimage ${jcs(pre)}`);
   return h;
 }
-const docNode = (c) => ({ name: `definition:${c.digest.slice(7)}`, node: { path: uuidv5(ID_NS, 'definition/' + c.digest), attributes: { 'ifclite::param::definition': c.bytes } } });
+const docNode = (c) => ({ name: `definition:${c.digest.slice(7)}`, node: { path: uuidv5(ID_NS, 'definition/' + c.digest), attributes: { 'ifcxparam::definition': c.bytes } } });
 const authored = (name) => uuidv5(URL_NS, `urn:ifcx-param:example:${name}`);
 const cls = (code) => ({ code, uri: `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/${code}` });
 const mat = (code) => ({ 'bsi::ifc::material': { code, uri: `https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/${code}` } });
@@ -182,9 +182,9 @@ function bakeEnvelopes(c, ev, label, profile) {
   return out;
 }
 const evalProperties = (c, ev) => Object.fromEntries(Object.entries(c.doc.properties || {}).map(([k, n]) => [k, ev(propExpr(n))]));
-// ifclite::param::ifc for a type node (`type`) or an occurrence (`occurrence`): absent when the
+// ifcxparam::ifc for a type node (`type`) or an occurrence (`occurrence`): absent when the
 // definition declares no such member.
-const ifcKey = (c, member, ev) => { const v = evalIfc(c.doc, member, ev); return v ? { 'ifclite::param::ifc': v } : {}; };
+const ifcKey = (c, member, ev) => { const v = evalIfc(c.doc, member, ev); return v ? { 'ifcxparam::ifc': v } : {}; };
 const dependencies = (c, uses = {}, packages = {}) => ({ definition: c.digest, uses, packages });
 // A lookup package's stamp entries: document digest in dependencies, evaluation digest in sourceHash.
 const pkgDeps = (p) => ({ dependencies: { dims: p.digest }, source: { dims: digestOf(packageEvaluationProjection(p.doc)) } });
@@ -206,7 +206,7 @@ say('\n== catalog-products.ifcx (v1.0)');
   const basinDoc = docNode(basin); const elbowDoc = docNode(elbow); const pkgDoc = docNode(basinPkg); const dimsDoc = docNode(elbowDims);
   data.push({ path: P.project, children: { Level_1: P.storey, [basinDoc.name]: basinDoc.node.path, [elbowDoc.name]: elbowDoc.node.path,
     [pkgDoc.name]: pkgDoc.node.path, [dimsDoc.name]: dimsDoc.node.path },
-  attributes: { 'bsi::ifc::class': cls('IfcProject'), 'ifclite::param::bakeProfile': profile } });
+  attributes: { 'bsi::ifc::class': cls('IfcProject'), 'ifcxparam::bakeProfile': profile } });
   data.push(basinDoc.node, elbowDoc.node, pkgDoc.node, dimsDoc.node);
   data.push({ path: P.ceramic, attributes: mat('CERAMIC') }, { path: P.copper, attributes: mat('COPPER') });
 
@@ -223,7 +223,7 @@ say('\n== catalog-products.ifcx (v1.0)');
   }
 
   // Basin types, one per catalog row used. Row cells: inputs become value keys (null cells write nothing),
-  // catalog roles go to ifclite::param::catalog.
+  // catalog roles go to ifcxparam::catalog.
   function basinType(path, rowId) {
     const row = basinPkg.doc.rows[rowId]; const cols = basinPkg.doc.columns;
     const vals = { material: { ref: P.ceramic } };
@@ -236,12 +236,12 @@ say('\n== catalog-products.ifcx (v1.0)');
     Object.assign(catalog, { disclaimer: basin.doc.disclaimer, package: `${basinPkg.doc.id}@${basinPkg.doc.version}`, digest: basinPkg.digest });
     const attrs = {
       'bsi::ifc::class': cls('IfcSanitaryTerminal'), 'bsi::ifc::prop::TypeName': rowId,
-      'ifclite::param::ref': { definition: `${basin.doc.id}@${basin.doc.version}`, digest: basin.digest },
-      'ifclite::param::row': rowId,
-      'ifclite::param::catalog': catalog,
-      'ifclite::param::classification': basin.doc.classification,
+      'ifcxparam::ref': { definition: `${basin.doc.id}@${basin.doc.version}`, digest: basin.digest },
+      'ifcxparam::row': rowId,
+      'ifcxparam::catalog': catalog,
+      'ifcxparam::classification': basin.doc.classification,
       ...ifcKey(basin, 'type', ev),
-      ...Object.fromEntries(Object.entries(vals).map(([k, v]) => [`ifclite::param::value::${bk}::${k}`, v])),
+      ...Object.fromEntries(Object.entries(vals).map(([k, v]) => [`ifcxparam::value::${bk}::${k}`, v])),
       ...evalProperties(basin, ev),
       ...rowProps,
     };
@@ -266,12 +266,12 @@ say('\n== catalog-products.ifcx (v1.0)');
     const ev = evaluator(elbow.doc, vals, elbowPackages).ev;
     const attrs = {
       'bsi::ifc::class': cls('IfcPipeFitting'), 'bsi::ifc::prop::TypeName': 'DN25-90',
-      'ifclite::param::ref': { definition: `${elbow.doc.id}@${elbow.doc.version}`, digest: elbow.digest },
-      'ifclite::param::catalog': { manufacturer: elbow.doc.manufacturer, uri: elbow.doc.uri },
+      'ifcxparam::ref': { definition: `${elbow.doc.id}@${elbow.doc.version}`, digest: elbow.digest },
+      'ifcxparam::catalog': { manufacturer: elbow.doc.manufacturer, uri: elbow.doc.uri },
       ...ifcKey(elbow, 'type', ev),
-      [`ifclite::param::value::${ek}::dn`]: vals.dn,
-      [`ifclite::param::value::${ek}::angle`]: vals.angle,
-      [`ifclite::param::value::${ek}::material`]: vals.material,
+      [`ifcxparam::value::${ek}::dn`]: vals.dn,
+      [`ifcxparam::value::${ek}::angle`]: vals.angle,
+      [`ifcxparam::value::${ek}::material`]: vals.material,
       ...evalProperties(elbow, ev),
     };
     const g = refReader(ev);
@@ -286,10 +286,10 @@ say('\n== catalog-products.ifcx (v1.0)');
   }
 
   // Occurrences: class, placement, the type edge, the record and the baked children.
-  // Neither definition declares ifc.occurrence, so no occurrence carries ifclite::param::ifc
+  // Neither definition declares ifc.occurrence, so no occurrence carries ifcxparam::ifc
   // (the verifier fails an occurrence whose definition declares one and stores none).
   const occ = (path, typeEdge, type, cl, t) => data.push({ path, inherits: { [typeEdge]: type }, children: records[type].children,
-    attributes: { 'bsi::ifc::class': cls(cl), 'usd::xformop': { transform: t }, 'ifclite::param::derived': records[type].derived } });
+    attributes: { 'bsi::ifc::class': cls(cl), 'usd::xformop': { transform: t }, 'ifcxparam::derived': records[type].derived } });
   occ(P.basin1, 'sanitaryTerminalType', P.b600, 'IfcSanitaryTerminal', T(1, 0, 0.85));
   occ(P.basin2, 'sanitaryTerminalType', P.b600, 'IfcSanitaryTerminal', T(2.2, 0, 0.85));
   occ(P.basin3, 'sanitaryTerminalType', P.b500, 'IfcSanitaryTerminal', T(3.4, 0, 0.8));
@@ -315,7 +315,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   const data = [];
   const wDoc = docNode(window_); const hDoc = docNode(handle);
   data.push({ path: P.project, children: { Wall: P.wall, [wDoc.name]: wDoc.node.path, [hDoc.name]: hDoc.node.path },
-    attributes: { 'bsi::ifc::class': cls('IfcProject'), 'ifclite::param::bakeProfile': profile } });
+    attributes: { 'bsi::ifc::class': cls('IfcProject'), 'ifcxparam::bakeProfile': profile } });
   data.push(wDoc.node, hDoc.node);
   data.push({ path: P.wood, attributes: mat('WOOD') }, { path: P.glass, attributes: mat('GLASS') }, { path: P.steel, attributes: mat('STEEL') }, { path: P.concrete, attributes: mat('CONCRETE') });
 
@@ -323,14 +323,14 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   const slot = { definition: `${handle.doc.id}@${handle.doc.version}`, digest: handle.digest, values: {} };
   const typeAttrs = {
     'bsi::ifc::class': cls('IfcWindow'), 'bsi::ifc::prop::TypeName': 'W15H12',
-    'ifclite::param::ref': { definition: `${window_.doc.id}@${window_.doc.version}`, digest: window_.digest },
-    'ifclite::param::row': 'W15H12',
-    'ifclite::param::catalog': { manufacturer: window_.doc.manufacturer, uri: window_.doc.uri, articleNumber: 'CW-1512' },
-    [`ifclite::param::value::${wk}::width`]: 1.5,
-    [`ifclite::param::value::${wk}::height`]: 1.2,
-    [`ifclite::param::value::${wk}::frameMaterial`]: { ref: P.wood },
-    [`ifclite::param::value::${wk}::glazingMaterial`]: { ref: P.glass },
-    [`ifclite::param::slot::${wk}::handleModel`]: slot,
+    'ifcxparam::ref': { definition: `${window_.doc.id}@${window_.doc.version}`, digest: window_.digest },
+    'ifcxparam::row': 'W15H12',
+    'ifcxparam::catalog': { manufacturer: window_.doc.manufacturer, uri: window_.doc.uri, articleNumber: 'CW-1512' },
+    [`ifcxparam::value::${wk}::width`]: 1.5,
+    [`ifcxparam::value::${wk}::height`]: 1.2,
+    [`ifcxparam::value::${wk}::frameMaterial`]: { ref: P.wood },
+    [`ifcxparam::value::${wk}::glazingMaterial`]: { ref: P.glass },
+    [`ifcxparam::slot::${wk}::handleModel`]: slot,
   };
   const wGiven = { width: 1.5, height: 1.2 };
   // Height reads only the type-scoped height, so it goes on the type node.
@@ -374,11 +374,11 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     const [x, y, z] = handleOrigins[i];
     const attrs = {
       'bsi::ifc::class': cls('IfcDiscreteAccessory'),
-      'ifclite::param::ref': { definition: slot.definition, digest: slot.digest },
-      ...Object.fromEntries(Object.entries(hVals).map(([k, v]) => [`ifclite::param::value::${hk}::${k}`, v])),
+      'ifcxparam::ref': { definition: slot.definition, digest: slot.digest },
+      ...Object.fromEntries(Object.entries(hVals).map(([k, v]) => [`ifcxparam::value::${hk}::${k}`, v])),
       'usd::xformop': { transform: [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [x, y, z, 1]] },
     };
-    attrs['ifclite::param::derived'] = {
+    attrs['ifcxparam::derived'] = {
       inputsHash: inputsHash(attrs),
       sourceHash: sourceHash(handle, { values: hVals, context: { handedness: 'normal' }, profile }, `handle:${keyName}`),
       dependencies: dependencies(handle),
@@ -386,7 +386,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
       ...stamp(handle),
     };
     handles[`handle:${keyName}`] = path;
-    say(`  handle:${keyName} path ${path} GlobalId ${globalId(path)} inputsHash ${attrs['ifclite::param::derived'].inputsHash}`);
+    say(`  handle:${keyName} path ${path} GlobalId ${globalId(path)} inputsHash ${attrs['ifcxparam::derived'].inputsHash}`);
     data.push({ path, children: { Body: bHandle.path }, attributes: attrs });
   }
 
@@ -397,7 +397,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   const composedOcc = { ...typeAttrs, ...occAttrs };
   const uses = { 'handle:sash1': handle.evalDigest, 'handle:sash2': handle.evalDigest };
   const wVals = { ...wGiven, frameMaterial: { ref: P.wood }, glazingMaterial: { ref: P.glass }, handleModel: slot };
-  occAttrs['ifclite::param::derived'] = {
+  occAttrs['ifcxparam::derived'] = {
     inputsHash: inputsHash(composedOcc),
     sourceHash: sourceHash(window_, { values: wVals, context: { host: { thickness: th } }, uses, profile }, 'window occurrence'),
     dependencies: dependencies(window_, { 'handle:sash1': handle.digest, 'handle:sash2': handle.digest }),
@@ -405,7 +405,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     context: { host: { thickness: th } }, outputs: {},
     ...stamp(window_),
   };
-  say(`  window occurrence inputsHash ${occAttrs['ifclite::param::derived'].inputsHash}`);
+  say(`  window occurrence inputsHash ${occAttrs['ifcxparam::derived'].inputsHash}`);
   data.push({ path: P.occ, inherits: { windowType: P.type },
     children: { 'Body.frameMaterial': bFrame.path, 'Body.glazingMaterial': bGlass.path, Void: bVoid.path, ...handles },
     attributes: occAttrs });
@@ -425,7 +425,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   data.splice(1, 0, { path: P.wall, inherits: { material: P.concrete },
     children: { BodyBase: bBase.path, Body: bCut.path, Window_17: P.occ },
     attributes: { 'bsi::ifc::class': cls('IfcWall'), 'bsi::ifc::prop::Width': th,
-      'ifclite::param::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: EVALUATOR } } });
+      'ifcxparam::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: EVALUATOR } } });
   data.push(bBase.node, bCut.node);
   const file = finishFile('example-casement-in-wall', data, { ...generatedSchemas(window_), ...generatedSchemas(handle) });
   write('casement-in-wall.ifcx', file);

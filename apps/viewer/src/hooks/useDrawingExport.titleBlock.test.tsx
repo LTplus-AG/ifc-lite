@@ -190,6 +190,11 @@ describe('the sheet title block states the project, the date and the drawing (#1
     assert.ok(!/undefined|NaN|\[object/.test(svg));
   });
 
+  it('a blank project Name falls back to the LongName', async () => {
+    await seed(withStoreys('no-georef').replace("'no-georef',$,$,$,$,(#3),#7", "'   ',$,$,'Building A',$,(#3),#7"));
+    assert.equal(printed(await exportedSvg('down', 30, buildSheet()), 'Project'), 'Building A');
+  });
+
   it('a model without a project name clears an earlier auto name instead of keeping it', async () => {
     await seed(withStoreys('no-georef').replace("'no-georef',$,$,$,$,(#3),#7", '$,$,$,$,$,(#3),#7'));
     const sheet = buildSheet((fields) => { Object.assign(fields.find((f) => f.id === 'project-name')!, { value: 'Earlier Project', manual: false }); });

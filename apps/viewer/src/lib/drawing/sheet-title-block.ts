@@ -63,22 +63,18 @@ export function resolveSheetTitleBlock(titleBlock: TitleBlockConfig, ctx: SheetT
 
 type TitleBlockState = Pick<ReturnType<typeof useViewerStore.getState>, 'models' | 'anchorModelIdOverride' | 'ifcDataStore' | 'geometryResult' | 'modelPlacement'>;
 
-/**
- * Every store field the printed title block depends on. Listing them as a
- * `Record` makes the compiler demand an entry for each field of
- * {@link PrintedTitleBlockState}, so a new dependency cannot be added to the
- * type without also being subscribed to by {@link usePlacedTitleBlockFields}.
- */
+/** Every store field the printed title block depends on. */
 type PrintedTitleBlockState = TitleBlockState & Pick<ReturnType<typeof useViewerStore.getState>, 'drawing2DPlane' | 'sectionPlane'>;
-const PRINTED_TITLE_BLOCK_STATE: Record<keyof PrintedTitleBlockState, true> = {
-  models: true, anchorModelIdOverride: true, ifcDataStore: true, geometryResult: true, modelPlacement: true,
-  drawing2DPlane: true, sectionPlane: true,
-};
-const printedTitleBlockState = (state: PrintedTitleBlockState): PrintedTitleBlockState => {
-  const picked = {} as Record<string, unknown>;
-  for (const key of Object.keys(PRINTED_TITLE_BLOCK_STATE)) picked[key] = state[key as keyof PrintedTitleBlockState];
-  return picked as unknown as PrintedTitleBlockState;
-};
+/**
+ * The subscribed slice of the store. The return type makes the compiler demand
+ * every field of {@link PrintedTitleBlockState}, so a new dependency cannot be
+ * added to the type without also being subscribed to by {@link usePlacedTitleBlockFields}.
+ */
+const printedTitleBlockState = ({
+  models, anchorModelIdOverride, ifcDataStore, geometryResult, modelPlacement, drawing2DPlane, sectionPlane,
+}: PrintedTitleBlockState): PrintedTitleBlockState => ({
+  models, anchorModelIdOverride, ifcDataStore, geometryResult, modelPlacement, drawing2DPlane, sectionPlane,
+});
 
 /** The anchor model's store: the override, else the first model, else the single loaded store. */
 function anchorStore(state: TitleBlockState): IfcDataStore | null {
@@ -90,7 +86,7 @@ function anchorStore(state: TitleBlockState): IfcDataStore | null {
 
 function projectNameOf(store: IfcDataStore | null): string {
   const project = store?.spatialHierarchy?.project;
-  return (project?.name || project?.longName || '').trim();
+  return project?.name?.trim() || project?.longName?.trim() || '';
 }
 
 /** The name of the storey a plan cut at `position` (percent of the placed bounds) passes through. */

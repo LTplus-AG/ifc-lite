@@ -70,9 +70,10 @@ async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
   const [a0, aCut, a4] = [run(at(0)), run(at(cutY / 0.75)), run(at(4))];
   const dashedLines = lines.filter((l) => l.visibility === 'hidden');
   return {
-    // Sides apart from cross-lines: a cross-line at the cut or far end would satisfy a reach check alone.
+    // Sides only: a cross-line at the cut or far end would satisfy a reach check alone.
     solid: ends(lines.filter((l) => l.visibility === 'visible' && along(l))),
     dashed: ends(dashedLines.filter(along)),
+    // The lines across the run, checked on their own.
     solidCross: ends(lines.filter((l) => l.visibility === 'visible' && !along(l))),
     dashedCross: ends(dashedLines.filter((l) => !along(l))),
     dashedSegs: dashedLines.map((l) => [run(l.line.start), run(l.line.end)]),

@@ -12,12 +12,18 @@ import { ListChecks } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleList, formatLocaleNumber } from '@/i18n/intlFormat';
 import type { HostClashSide } from '@/lib/clash/host-rules';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { SEVERITY_COLOR } from '../useManualClashGroups';
+import type { ClashSeverity } from '@ifc-lite/clash';
+
+// In words as well as the dot's colour, so severity does not rest on colour alone.
+const SEVERITY_LABEL: Record<ClashSeverity, TranslationKey> = {
+  critical: 'clashPanel.severity.critical', major: 'clashPanel.severity.major', minor: 'clashPanel.severity.minor', info: 'clashPanel.severity.info',
+};
 
 /**
  * Nothing without host rules. Reads them from the store; `run` is the clash panel's own runner, so the panel's
@@ -60,6 +66,8 @@ export function ClashHostRules({ run }: { run: () => Promise<void> }) {
               }
               description={
                 <>
+                  {t(SEVERITY_LABEL[rule.severity])}
+                  {' · '}
                   {rule.b
                     ? t('clashPanel.hostRules.sides', { a: sideText(rule.a), b: sideText(rule.b) })
                     : t('clashPanel.hostRules.self', { a: sideText(rule.a) })}

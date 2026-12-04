@@ -47,8 +47,9 @@ sketch](../spec-sketch.md#tables-and-data-packages).
   inside `isSet(name)` ([Unset](../spec-sketch.md#unset)).
 * **Scope.** Values a type node supplies are tested once, on the type node: a value outside
   its range or off its step, or an evaluation error in the type node's own evaluation, is a
-  validation error of the type node, and its occurrences are not evaluable. An instance that overrides a type-scoped input is a validation error of the
-  instance's node only, and that instance is not evaluable ([step 4](../spec-sketch.md#steps)).
+  validation error of the type node, and its occurrences are not evaluable. An instance that
+  overrides a type-scoped input is a validation error of the instance's node only, and that
+  instance is not evaluable ([step 4](../spec-sketch.md#steps)).
 * **Labels and UI.** `label` maps BCP 47 language tags to text, for inputs, enum members
   and catalog text. `displayUnit`, on inputs, property columns and properties, keeps a
   curated presentation unit over SI storage. `ui` holds expression-valued `enabled` and

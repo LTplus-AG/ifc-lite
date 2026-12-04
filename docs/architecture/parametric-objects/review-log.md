@@ -4,23 +4,29 @@ No person or organisation outside the project has reviewed this work.
 
 ## Checks anyone can rerun from this folder
 
-The scripts, their setup and every command are in [examples/tools/](examples/tools/README.md).
-Each step, with its current counts and outputs, is in
-[What was run](examples/README.md#what-was-run) in the examples README. One of them needs a
-checkout of the public IFC5 reference validator (buildingSMART/IFC5-development).
+The scripts and commands are in [examples/tools/](examples/tools/README.md), and each step with
+its outputs is in [What was run](examples/README.md#what-was-run). One step needs a checkout of
+the public IFC5 reference validator (buildingSMART/IFC5-development).
 
 The build and the check script share code, so a passing check shows that the files are
 self-consistent, not that they follow the sketch. Every digest is illustrative and will change.
+
+ifc-lite's IFCX parser read both current example files without errors or warnings. The catalog
+gave 11 entities and 4 meshes, and the casement 10 entities and 5 meshes, with the window type
+linked to its occurrence. The basin and elbow types parse as occurrences. `ifclite::param::*`
+attributes are kept on the nodes but not turned into properties. Loading both files together
+gives the same result in either order.
 
 ## Checks that ran but whose code is not in this folder
 
 None of these programs or outputs is published, and none is an outside review.
 
 - **A second program written from the spec sketch.** Its author did not read the example tools.
-  It reproduced every embedded document, pin, hash, baked path and flex case, and every stored
-  mesh the sketch gives rules for, point for point. What the sketch leaves undecided is in
-  [Annex C](spec-sketch.md#annex-c-open-items). This is the cross-check of the example tools against the text. It shows agreement with
-  their illustrative values, not conformance: no specification or suite exists to conform to.
+  It reproduced the embedded documents, pins, hashes, baked paths and the v1.0 flex cases. It
+  reproduced the meshes only where the sketch gives a rule; those rules describe what the example
+  scripts write, so mesh agreement is weak evidence. It used the platform maths library, so
+  trigonometry is not pinned. Agreement with illustrative values is not conformance: no
+  specification or suite exists to conform to.
 - **IFC export.** A script following the [export mapping](export-ifc4.md) exported the catalog
   example as IFC4 and IFC4X3_ADD2; IfcOpenShell 0.8.2 validation reported 0 issues for both. The
   run covers one file, excludes the cases the export mapping lists, and follows rows most of
@@ -28,9 +34,7 @@ None of these programs or outputs is published, and none is an outside review.
 
 ## Not run
 
-- No conforming evaluator exists, so nothing has been checked against one.
-- No conformance suite exists.
+- No conforming evaluator or conformance suite exists, so nothing has been checked against one.
 - wasm32: nothing has been run on wasm32.
 - The casement example has not been exported to IFC.
 - The buildingSMART validation service has not been run on any export.
-- The ifc-lite parser check has not been rerun on the current casement file.

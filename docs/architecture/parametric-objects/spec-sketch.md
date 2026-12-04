@@ -271,7 +271,9 @@ and so is an id or key that is not NFC.
    vector, point or list.
 10. A call to a name that is not a [builtin](#builtins) is a load error. A structural member holding
     expression text or an AST node is a load error ([Member kinds](#member-kinds)). Builtin arity,
-    literal-only arguments and argument types are checked at load, in untaken branches too.
+    literal-only arguments and argument types are checked at load, in untaken branches too; of a
+    builtin whose signature is pending only the name and release are checked
+    ([Annex C](#annex-c-open-items) items 6 and 37).
 
 ### Builtins
 
@@ -660,8 +662,10 @@ An envelope is a box of space an object needs. `interface.envelopes` maps an id 
 (`block`) with a structural `kind`: `installation`, `operation`, `maintenance` or `functional`; any
 other op or kind is a load error. Besides `kind` and the block's `x`, `y` and `z`, an envelope
 takes the common op members `id`, `when`, `at`, `label` and `description`, and no other. Each is
-baked as `Clearance.<id>` ([Bake profile](#ifcx-carrier)). The kinds map to the ISO 16757-2 space
-types in the [proposal](proposal.md#iso-16757-and-vdi-3805).
+baked as `Clearance.<id>` ([Bake profile](#ifcx-carrier)). Proposed mapping to the ISO 16757-2 space
+types: `installation` to installation, `functional` to minimum operation, `operation` and
+`maintenance` to access; placement and transportation has no kind; overall is the union of the
+others.
 
 ### Properties and IFC attributes
 
@@ -985,7 +989,8 @@ arguments, and an error that reaches only an envelope the effective profile leav
      the instance's node; the instance is not evaluable.
    * **Slot candidates.** A candidate is a document: it loads or fails by itself, never depending
      on a node's values. An instance whose slot value resolves to a candidate that fails to load,
-     is unresolved or is not pinned is not evaluable.
+     is unresolved or is not pinned is not evaluable, whether or not step 6 expands a `use` of that
+     slot.
    * **Per-instance charges.** The limits that sum over the expanded tree (the
      [Resource limits](#resource-limits) rows that point here) are charged with the candidates the
      instance's slot values select; exceeding one is an evaluation error of the instance. A cycle
@@ -1051,7 +1056,8 @@ expectation fails the case; after a nested value rejected in step 6 the root's d
 checks were computed and are compared. The form of `expect.properties`,
 which no example uses, and the bake profile a case evaluates under are open
 ([Annex C](#annex-c-open-items) item 55). A failing case is reported against the definition
-document, and in a file it is a validation error of the node that embeds the definition
+document: checked on its own, it is a validation error of that document; in a file, it is a
+validation error of the node that embeds the definition
 ([Embedded documents](#ifcx-carrier)); who runs flex cases, and when, is open
 ([Annex C](#annex-c-open-items) item 50).
 

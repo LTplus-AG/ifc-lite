@@ -11,9 +11,8 @@ The rest of this document is background to them.
 
 ## Problem
 
-A manufacturer that supports Revit, Archicad, AutoCAD and SketchUp maintains one product
-four times, because each parametric format works only in its own tool. IFC exports keep the
-shape and properties but drop the formulas ([01](research/01-revit-families.md),
+When a parametric object is exported to IFC, its formulas, parameters and catalog rows are lost
+and only one frozen shape remains ([01](research/01-revit-families.md),
 [02](research/02-gdl-pythonparts.md), [03](research/03-bricscad-autocad.md)). STEP's
 parametric parts are rarely used, because kernels solve constraints differently
 ([04](research/04-catia-mcad-codecad.md)). IFC's `IfcPropertyDependencyRelationship` has an
@@ -22,13 +21,16 @@ value from it ([IFC 4.3 documentation source](https://github.com/buildingSMART/I
 ifcx-param proposes a formula language that is not executable code, designed so that two tools
 evaluate it to the same numbers. No conforming evaluator exists yet to show this.
 
+A manufacturer that supports several authoring tools also maintains each product once per tool.
+This work does not remove that native content (risk 4).
+
 ## Scope and non-goals
 
 Scope: one open, text-based definition format that tools can read, diff, evaluate and
 validate, carried in IFCX, covering four kinds of object (catalog products, hosted openings,
 layered systems, generative assemblies) in four [releases](README.md#releases). The sketch
-gives the most detail for catalog products. Grammar, operation schemas, and several reader
-and export rules are still open.
+gives the most detail for catalog products. Many rules are still open, the grammar and operation
+schemas among them; [Annex C](spec-sketch.md#annex-c-open-items) lists them.
 
 Non-goals: exchanging construction history or constraints between kernels; a constraint
 solver in evaluation ([ADR 0002](adr/0002-declarative-core-and-datums.md)); executable code;
@@ -66,17 +68,22 @@ Decisions are in the [decision records](adr/README.md), rules in the [spec sketc
   catalog property sets, classification and a library reference ([ADR 0012](adr/0012-ifc4-export.md),
   [mapping](export-ifc4.md)).
 
+## What v1.0 does not do and what it costs
+
+v1.0 geometry is blocks, extrusions, revolves and booleans. No op takes a supplied mesh, so a
+moulded shape such as a real basin cannot be described, and the example basin is a box.
+Definitions are written by hand as JSON today. An editor comes after v1.0, and the time to
+author one product is not measured.
+
 ## Relation to existing work
 
 **IFC5 and IFCX.** IFCX, the JSON encoding of IFC5, is alpha. The public
 [IFC5-development](https://github.com/buildingSMART/IFC5-development) repository calls its
 content preliminary examples, and at commit 1a63082 its alpha vocabulary has no procedural
-geometry. Two draft pull requests and one open proposal touch this area: draft
-[#93](https://github.com/buildingSMART/IFC5-development/pull/93) sketches 2D window-frame
-profiles as supplementary data, without extrusion; draft
-[#105](https://github.com/buildingSMART/IFC5-development/pull/105) moves component types to
-JSON Schema; open [#130](https://github.com/buildingSMART/IFC5-development/pull/130), my own proposal,
-adds a minimal JSON triangle-mesh tier. My position: IFCX carries explicit geometry first, and
+geometry. Draft [#93](https://github.com/buildingSMART/IFC5-development/pull/93) sketches 2D
+window-frame profiles without extrusion, and open
+[#130](https://github.com/buildingSMART/IFC5-development/pull/130), my own proposal, adds a
+minimal JSON triangle-mesh tier. My position: IFCX carries explicit geometry first, and
 ifcx-param is an optional secondary schema that carries parametric intent beside it
 ([ADR 0001](adr/0001-ifcx-extension-namespace.md)).
 
@@ -88,19 +95,14 @@ properties (`IsDynamic`, `DynamicParameterPropertyCodes`) name what a value depe
 says "There is no field in bSDD to define the exact equation of the formula in a
 machine-interpretable form." A definition supplies that equation for one product.
 
-**IDS** 1.0 targets IFC2X3, IFC4 and IFC4X3_ADD2, not IFC5, so it applies to the planned IFC
-export: one IDS file would check the exported entity, classification, `IfcxParam_Values` and
+**IDS** 1.0 targets IFC2X3, IFC4 and IFC4X3_ADD2, not IFC5, so it applies only to the planned
+IFC export, where it could check the entity, classification, `IfcxParam_Values` and
 `IfcxParam_Catalog`. It cannot show that a formula was evaluated correctly.
 
-**ISO 23387:2025** ([SS-EN ISO 23387:2025](https://www.sis.se/en/produkter/information-technology-office-machines/applications-of-information-technology/it-applications-in-building-and-construction-industry/ss-en-iso-233872025/))
-describes data templates for objects used in the life cycle of assets; an input URI can point at
-a property defined through one.
-
 **ETIM MC.** The [ETIM Modelling Classification Guidelines 2.0](https://www.etim-international.com/wp-content/uploads/2026/01/ETIM-Modelling-Class-Guidelines-2.0.pdf)
-describe each Modelling Class as a standardised geometric representation with a reference
-drawing that links dimensions to features, connection types and port codes, coordinate axes
-and origin, and clearance spaces. They hold values, not a rule that builds the shape; a
-definition supplies the rule. The examples' port codes and sizes are my reading, not checked
+describe each Modelling Class by a reference drawing: dimensions, connection types and port
+codes, axes and origin, and clearance spaces. They hold values, not a rule that builds the
+shape; a definition supplies the rule. The examples' port codes and sizes are my reading, not checked
 against a manufacturer feed. No ETIM body has committed to this work.
 
 ## ISO 16757 and VDI 3805
@@ -113,10 +115,9 @@ IFC, and its public table of contents lists a clause 8 on "JavaScript (ECMA scri
 ([public sample](https://cdn.standards.iteh.ai/samples/iso/iso-16757-5-2025/b433235064b944158f4dfcdb816e438b/iso-16757-5-2025.pdf)).
 A revision of part 1, ISO/AWI 16757-1, started on 2026-04-23 in ISO/TC 59/SC 13/WG 11
 ([DIN project page](https://www.din.de/en/getting-involved/standards-committees/nabau/projects/wdc-proj:din21:402225415)).
-ifcx-param aims to evaluate without executable code and to carry its data in IFCX next to
-stored meshes. The table uses public previews and papers only. "Sketched" means described in
-the spec sketch with details open; "in the examples" means the example files show it and no rule
-fixes it yet:
+The table uses public previews, tables of contents and papers only, so "No" and
+"Not evidenced" mean not found there. "Sketched" means described in the spec sketch with details
+open; "in the examples" means the example files show it and no rule fixes it yet:
 
 | Feature | ifcx-param today | ISO 16757 / VDI 3805 |
 |---|---|---|
@@ -131,20 +132,12 @@ fixes it yet:
 | IFC4 types and property sets | Mapping proposed; one scripted export | Partly: proxy types in a project library |
 | Public conformance suite, open implementation | Planned; example scripts only | None found |
 
-ISO 16757-2 names five space types
-([public sample](https://cdn.standards.iteh.ai/samples/62080/b0a642c4da6d44a6b634ee6ccc422d4c/ISO-16757-2-2016.pdf)): overall, minimum operation, access, placement and
-transportation, installation. Proposed mapping: envelope `installation` to installation,
-`functional` to minimum operation, `operation` and `maintenance` to access; placement and
-transportation has no kind yet; overall is the union of the others.
+The [envelope kinds](spec-sketch.md#envelopes) map to the five space types of ISO 16757-2
+([public sample](https://cdn.standards.iteh.ai/samples/62080/b0a642c4da6d44a6b634ee6ccc422d4c/ISO-16757-2-2016.pdf)).
 
-A comparison study should come before any language detail is frozen. It is open: no one is
-assigned and no date is set. It would take the ISO 16757-5 silencer example, with a
-manufacturer's VDI 3805 rectangular silencer as its real twin, and measure:
-
-1. variant coverage, with every article row keeping its article number;
-2. geometry, port and space agreement per variant (bounding box, volume, Hausdorff distance);
-3. how many functions need code rather than the expression language;
-4. authoring time and file size, and agreement between two ifcx-param evaluators.
+A comparison study on the ISO 16757-5 silencer example should come before any language detail is
+frozen. It would measure variant coverage, geometry and port agreement, how many functions need
+code, and authoring time. It has not started and no one is assigned.
 
 The planned IFC4 export will be checked against the EN 17549-2 subset. Options for building
 services are an IFCX binding of ISO 16757, or feeding a non-executable expression layer into
@@ -152,11 +145,10 @@ the part 1 revision.
 
 ## Conformance
 
-The conformance suite is planned and does not exist yet. It would be data: definitions, inputs,
-expected records, outputs and errors, organised by release
-([ADR 0013](adr/0013-conformance-and-second-implementation.md)). A pass would be reported per
-release and role, such as "ifcx-param 1.0 catalog evaluator". It is self-testing, not
-buildingSMART certification.
+The planned conformance suite would be data: definitions, inputs, expected records, outputs
+and errors, organised by release ([ADR 0013](adr/0013-conformance-and-second-implementation.md)).
+A pass would be reported per release and role, such as "ifcx-param 1.0 catalog evaluator". It is
+self-testing, not buildingSMART certification.
 
 | Role | Passes when |
 |---|---|
@@ -186,16 +178,14 @@ No client or external tool has committed to a pilot, and none has been asked.
 
 | Participant type | Could gain | Obstacle |
 |---|---|---|
-| A manufacturer with ETIM MC data in a national feed | Rows as browser-viewable IFCX objects and IFC4 types without CAD authoring | ISO 16757 and VDI 3805 tooling already serve building services; this work produces IFCX and IFC4 data only, with host integrations out of scope |
-| An open-source BIM authoring tool | A portable form for parameters kept next to stored geometry | No conforming evaluator exists, and a planned Rust one may not suit its language |
-| A content platform or national library | One neutral master instead of per-format maintenance | Per-format maintenance is their business |
+| A manufacturer with ETIM MC data in a national feed | Catalog rows as IFCX objects a browser viewer can show, from one hand-written definition per product family; IFC4 types once the planned export exists | ISO 16757 and VDI 3805 tooling already serve building services; this work produces IFCX and IFC4 data only, with host integrations out of scope |
 
 ## Open technical questions
 
-Each is a trade-off on which comment is welcome.
+These are not asked of the IFCX group now. Each is a trade-off to settle later.
 
-1. A round `cutOut` envelope in v1.0 as a bridge to the v1.1 void, or should recessed products
-   wait? For: earlier coverage. Against: a construct that v1.1 replaces.
+1. Should v1.0 have a round `cutOut` envelope until the v1.1 void? For: earlier coverage of
+   recessed products. Against: a construct v1.1 replaces.
 2. Should evaluation read catalog property columns and allow real-exponent `pow`? For: richer
    products. Against: a larger hashed input and a harder numeric core.
 3. Should an optional accessory carry its own article number and GTIN? For: complete orders.
@@ -224,21 +214,20 @@ of the expression language is requested yet.
 
 1. **Merge precedence.** If two files in a federation inline different schemas for one key, is
    "the last layer wins" the intended rule?
-   Reading the reference validator's code at commit 1a63082, not running it, the last layer
-   wins. The example files share 15 keys, all with identical schemas, so they do not test this.
+   This extension's own schemas are identical in every file, so only stock or publisher keys can
+   clash. If not, I would make two schemas for one key in a file bundle a validation error.
 2. **Publisher keys.** Should a property that `prop@v5a` lacks, such as a pipe elbow's nominal
    diameter, take a publisher key (`org.example::prop::NominalDiameter`) rather than a `bsi::` key?
-   The [elbow example](examples/pipe-elbow.json) declares that key inline. The v1.2 and v1.3
-   drafts still use `bsi::` keys for five such properties and are not aligned yet. If yes, how
-   would such a property enter the stock schemas?
+   The sketch assumes yes; the open part is how such a property later enters the stock schemas.
+   If no, I would use the key the group names.
 3. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)
    planned for the IFC5 core schema?
-   At 1a63082 the alpha vocabulary has none; draft #93 sketches 2D profiles without extrusion,
-   and open #130 is a mesh tier. If yes, where is it tracked? If no, ifcx-param keeps its own
-   optional record schema.
+   If yes, I would map ifcx-param's records onto it. If no, ifcx-param keeps its own optional
+   record schema.
 4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
    the provisional `ifclite::param::`?
-   Every value key carries the prefix, so a later rename migrates every pilot file.
+   Every value key carries the prefix; I do not know whether IFCX plans a prefix registry.
+   If no, pilot files keep `ifclite::param::` until buildingSMART decides the namespace.
 
 ## Before a formal submission
 

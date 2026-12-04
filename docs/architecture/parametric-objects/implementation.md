@@ -272,7 +272,8 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
 0. **ISO 16757 comparison (before any language detail is frozen).** Author the silencer
    worked example of ISO 16757-5 and a manufacturer's VDI 3805 rectangular silencer as
    ifcx-param definitions and measure what [the proposal](proposal.md#iso-16757-and-vdi-3805)
-   lists. Confirm the envelope mapping to the five ISO 16757-2 space types given there.
+   lists. Confirm the envelope mapping to the ISO 16757-2 space types in
+   [Envelopes](spec-sketch.md#envelopes).
 1. **Reference math library.** Choose by experiment between a pure-Rust crate
    pinned by exact version and reviewed on its non-FMA path (pxfm 0.1.30 is the candidate; it
    is not in `Cargo.lock`) and a hand port of `sin`, `cos`, `tan` and `atan2`. Ship it as

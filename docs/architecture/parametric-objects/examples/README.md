@@ -1,27 +1,33 @@
 # ifcx-param examples
 
 Definitions, data packages and two IFCX files that follow the
-[spec sketch](../spec-sketch.md). Each document declares `form` and `kind` and is identified
-by `id` and `version`. Source documents write expressions as text with a leading `=`
-([Expression forms](../spec-sketch.md#expression-forms)). Canonical documents are RFC 8785
-bytes and must not be reformatted, since their digests are over exactly those bytes. The IFCX
-files embed the canonical form of every definition and package they use.
+[spec sketch](../spec-sketch.md). Start with the basin: [wall-basin.json](wall-basin.json) is
+its definition and [catalog-products.ifcx](catalog-products.ifcx) the file that carries it. A
+manufacturer would write source documents and export catalog rows from its product data; a tool
+produces the canonical bytes, the digests and exact numbers in test expectations, such as
+`-0.45999999999999996`, the double that `-(0.16 + 0.3)` gives.
 
 | File | Release | Form | Notes |
 |---|---|---|---|
-| [wall-basin.json](wall-basin.json) | v1.0 | source | Worked example: ETIM MC000287 classification and frame, catalog table, optional input, ports with `code`, two envelopes, no host. Document digest `sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4`. |
-| [wall-basin-catalog.json](wall-basin-catalog.json) | v1.0 | canonical | Catalog package: `input` columns, a null cell, `article`, `gtin`, `gln`, `status`, `successor`, `validFrom`, `validTo` and `text` roles, and a `property` column. Document digest `sha256-f34c87fcd8b4c3238dcaa199450043b951096eda87113a2962bdce5e52114fea`. |
-| [pipe-elbow.json](pipe-elbow.json) | v1.0 | source | Pinned lookup package, revolve, origin at the centreline intersection, two ports, nominal diameter under the publisher key `org.example::prop::NominalDiameter`. Document digest `sha256-c768539bac5dfd8d13295abc73cc8d602f64745cd44bfdf564809476513a3130`. |
-| [pipe-elbow-dims.json](pipe-elbow-dims.json) | v1.0 | canonical | Lookup package with `keys` and `lookup` columns, read by the elbow. Document digest `sha256-4410dbcc6a276be625bfe9f7545c63bfef6a5582af5314f103a684a8a7c7b2f0`. |
-| [lever-handle.json](lever-handle.json) | v1.0 | canonical | Nested hardware. Document digest `sha256-304c23bed51decaec839fa4f6ed093d25c0988d8c412128d5155bf3a2bf9321b`, pinned by the window and the door. |
+| [wall-basin.json](wall-basin.json) | v1.0 | source | Worked example: ETIM MC000287 classification and frame, catalog table, optional input, ports with `code`, two envelopes, no host. |
+| [wall-basin-catalog.json](wall-basin-catalog.json) | v1.0 | canonical | Catalog package: `input` columns, a null cell, `article`, `gtin`, `gln`, `status`, `successor`, `validFrom`, `validTo` and `text` roles, and a `property` column. |
+| [pipe-elbow.json](pipe-elbow.json) | v1.0 | source | Pinned lookup package, revolve, origin at the centreline intersection, two ports, nominal diameter under the publisher key `org.example::prop::NominalDiameter`. |
+| [pipe-elbow-dims.json](pipe-elbow-dims.json) | v1.0 | canonical | Lookup package with `keys` and `lookup` columns, read by the elbow. |
+| [lever-handle.json](lever-handle.json) | v1.0 | canonical | Nested hardware. Pinned by the window and the door. |
 | [catalog-products.ifcx](catalog-products.ifcx) | v1.0 | | Three basins (two rows, one shared baked `Body`) and one elbow, with type nodes, classification, catalog fields, ports, `Clearance` envelopes, embedded definitions and both packages. No imports. |
-| [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-20f49241063f22fe7df7c60986be75a37c46c7fb8dcf4821ddabbbea8260919d`. |
+| [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. |
 | [casement-in-wall.ifcx](casement-in-wall.ifcx) | v1.1 preview | | Window in a plain wall: `BodyBase`, cut `Body`, `Void`, generated handles, embedded window and handle definitions. No imports. |
-| [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-e7c3ad94227ca84e5a92c19cf7b116256574d4aeb355d72feb88a04f9d81b4f6`. |
-| [interior-door-catalog.json](interior-door-catalog.json) | v1.0 (used by the v1.1 preview) | canonical | Catalog package with `input` and `article` columns. Document digest `sha256-aed5b44622bb89ab75cf72c94e0745565ad8c647639a61f9219882b8e9871c20`. |
+| [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. |
+| [interior-door-catalog.json](interior-door-catalog.json) | v1.0 (used by the v1.1 preview) | canonical | Catalog package with `input` and `article` columns. |
 | [wall.json](wall.json) | v1.2 draft | source | Path input, layer set, levels, join clips, interface output. |
 | [railing.json](railing.json) | v1.3 draft | source | Path functions, nested `repeat` over `element`. |
 | [stair.json](stair.json) | v1.3 draft | source | Derived pitch frame, nested elements. |
+
+Each document declares `form` and `kind` and is identified by `id` and `version`. Source
+documents write expressions as text with a leading `=`
+([Expression forms](../spec-sketch.md#expression-forms)). Canonical documents are RFC 8785 bytes
+and must not be reformatted, since their digests are over exactly those bytes. The IFCX files
+embed the canonical form of every definition and package they use.
 
 Each document's `language` names the lowest release whose constructs it uses
 ([Release](../spec-sketch.md#definition-documents)); a later one would load with a lint warning.
@@ -33,9 +39,8 @@ The scripts that generate and check these files are in [tools/](tools/README.md)
 
 ## What was run
 
-Steps 1, 2, 4 and 5 ran natively on 2026-12-04 on the current files, in a standalone copy of this
-folder, following [tools/README.md](tools/README.md). Step 3 ran on an earlier casement file, as it
-says. Every step ran offline after the stock schemas
+All five steps ran on 2026-12-04 on the current files, in a standalone copy of this folder,
+following [tools/README.md](tools/README.md). Every step ran offline after the stock schemas
 (`ifc@v5a`, `prop@v5a`, `usd@v1`) were fetched once from ifcx.dev; the build copies them
 inline and the files carry no imports.
 
@@ -61,8 +66,7 @@ inline and the files carry no imports.
    the sketch. A separate program written from the sketch alone is the cross-check.
 3. **ifc-lite parser.** ifc-lite is an open-source IFC toolkit.
    `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with `parseIfcx` from a
-   `packages/ifcx/dist` built from ifc-lite's `packages/ifcx`. This step ran on an earlier version
-   of the casement file and has not been re-run on the current one:
+   `packages/ifcx/dist` built from ifc-lite's `packages/ifcx`, with no errors or warnings:
 
    ```
    catalog-products.ifcx

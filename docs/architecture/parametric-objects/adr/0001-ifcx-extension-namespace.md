@@ -81,8 +81,8 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 ### Confirmation
 
 Both example files load in the IFC5 reference validator at commit 1a63082 with no errors and
-federate in either order. ifc-lite's parser extracted their meshes (the casement file in an earlier
-version) but did not resolve the basin and elbow type links. No other IFCX viewer has displayed them
+federate in either order. ifc-lite's parser extracted their meshes but did not resolve the
+basin and elbow type links. No other IFCX viewer has displayed them
 ([what was run](../examples/README.md#what-was-run)).
 
 ### Consequences

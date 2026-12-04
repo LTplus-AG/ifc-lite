@@ -35,8 +35,7 @@ Chosen option: "a declared interface". A definition's `interface` declares:
 * **envelopes**: boxes of kind `installation`, `operation`, `maintenance` or `functional`,
   baked as invisible `Clearance.<id>` children when the bake profile includes `Clearance`,
   and exported where the target schema has that identifier. The kinds are mapped to the
-  ISO 16757-2 space types in the [proposal](../proposal.md#iso-16757-and-vdi-3805); M0
-  confirms the mapping ([Envelopes](../spec-sketch.md#envelopes)).
+  ISO 16757-2 space types in [Envelopes](../spec-sketch.md#envelopes); M0 confirms the mapping.
 * **outputs** (v1.1): named values published for dependents, such as a wall's `thickness`.
 * **voids** (v1.1): geometry the host loses, baked as the `Void` child.
 

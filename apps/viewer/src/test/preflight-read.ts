@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TestContext } from 'node:test';
+import { useViewerStore } from '@/store';
+import { dataMutationPermission } from '@/store/mutation-permission';
 
 /**
  * Runs `during` once, at loadFile's preflight read: the first `arrayBuffer()` of a
@@ -21,4 +23,17 @@ export function onPreflightRead(t: TestContext, during: () => void): void {
 /** Fails loadFile's next preflight read, as an unreadable source does. */
 export function failPreflightRead(t: TestContext): void {
   onPreflightRead(t, () => { throw new DOMException('gone', 'NotReadableError'); });
+}
+
+/**
+ * #12340: makes a native property edit at loadFile's preflight read, while a publish's recomposition
+ * runs, and records whether the edit was accepted and what the edit gate said at that moment.
+ */
+export function editAtPreflightRead(t: TestContext, modelId: string, entityId: number) {
+  const seen: { late?: unknown; permission?: ReturnType<typeof dataMutationPermission> } = {};
+  onPreflightRead(t, () => {
+    seen.late = useViewerStore.getState().setProperty(modelId, entityId, 'Pset_FireSafety', 'FireRating', 'REI120');
+    seen.permission = dataMutationPermission(useViewerStore.getState(), modelId);
+  });
+  return seen;
 }

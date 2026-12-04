@@ -1,0 +1,36 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+name: Cache from main
+description: Restore on every ref and publish successful jobs' caches only from main
+inputs:
+  path:
+    description: Paths to cache
+    required: true
+  key:
+    description: Primary cache key
+    required: true
+  restore-keys:
+    description: Fallback cache key prefixes
+    required: false
+outputs:
+  cache-hit:
+    description: Whether the primary key was found
+    value: ${{ steps.main.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - if: github.ref == 'refs/heads/main'
+      id: main
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}
+    - if: github.ref != 'refs/heads/main'
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}
+        restore-keys: ${{ inputs.restore-keys }}

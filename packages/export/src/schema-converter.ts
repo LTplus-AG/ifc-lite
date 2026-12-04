@@ -29,6 +29,7 @@ import { referencesAnyExpressId } from './step-ref-scan.js';
 import { productProxy } from './schema-converter-product-proxy.js';
 import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
+import { paddedSlots } from './schema-converter-padded-enums.js';
 import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
 import { attrMapFor, DELETED_SUBTYPES, remapByAttrMap, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
 import { retypeInPlace } from './schema-converter-retyped.js';
@@ -412,7 +413,7 @@ function convertRecord(
     } else if (isStrictAttrPrefix(srcAttrs, tgtAttrs, entityType)) {
       const currentCount = args.length;
       if (currentCount > 0 && currentCount < tgtAttrs.length) {
-        finalAttrs = `${finalAttrs}${',$'.repeat(tgtAttrs.length - currentCount)}`;
+        finalAttrs = `${finalAttrs}${paddedSlots(toSchema, newType, currentCount, tgtAttrs.length)}`;
       }
     } else if (isGridPlacementInSourceLayout(entityType, args.length, tgtAttrs.length) || (entityType !== newType
       && (newType === 'IFCBUILDINGSTOREY' || BY_NAME_ATTR_REMAP_TYPES.has(entityType) || (toSchema === 'IFC2X3' && MEP_IFC2X3_TYPES.has(entityType))))) {

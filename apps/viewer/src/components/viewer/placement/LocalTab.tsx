@@ -14,6 +14,8 @@
  */
 import { PositionedDownload } from '../PositionedDownload';
 import { useMemo, useState } from 'react';
+import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
+import { mutationDenialKey } from '@/store/mutation-permission';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
@@ -75,6 +77,8 @@ export function LocalTab() {
   const { t, revision } = useTranslation();
   const models = useViewerStore((s) => s.models);
   const placement = useViewerStore((s) => s.modelPlacement);
+  const historyDenial = useTransientMutationDenialReason();
+  const historyTitle = historyDenial ? t(mutationDenialKey(historyDenial)) : undefined;
   const snapEnabled = useViewerStore((s) => s.snapEnabled);
   const snapXray = useViewerStore((s) => s.snapXray);
   const hidden = useViewerStore((s) => s.hiddenEntities);
@@ -265,8 +269,14 @@ export function LocalTab() {
 
       <div className="flex flex-wrap gap-1">
         <Button size="sm" disabled={!runtime.canApply} onClick={runtime.apply}>{t('repositionPanel.applyButton')}</Button>
-        <Button size="sm" variant="outline" disabled={!placement.undo.length} onClick={() => useViewerStore.getState().undoModelTranslation()}>{t('repositionPanel.undoButton')}</Button>
-        <Button size="sm" variant="outline" disabled={!placement.redo.length} onClick={() => useViewerStore.getState().redoModelTranslation()}>{t('repositionPanel.redoButton')}</Button>
+        <Button size="sm" variant="outline" disabled={!!historyDenial || !placement.undo.length} title={historyTitle}
+          onClick={() => useViewerStore.getState().undoModelTranslation()}>
+          {t('repositionPanel.undoButton')}
+        </Button>
+        <Button size="sm" variant="outline" disabled={!!historyDenial || !placement.redo.length} title={historyTitle}
+          onClick={() => useViewerStore.getState().redoModelTranslation()}>
+          {t('repositionPanel.redoButton')}
+        </Button>
         <Button size="sm" variant="outline" disabled={!runtime.selected.length || runtime.selected.some((id) => placementFor(placement, id).locked)}
           onClick={() => useViewerStore.getState().resetModelTranslations(runtime.selected)}>{t('repositionPanel.resetButton')}</Button>
       </div>

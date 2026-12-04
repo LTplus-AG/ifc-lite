@@ -40,6 +40,9 @@ const emptyDrawing = (): Drawing2D => ({
   },
 });
 
+/** A real plan cut (`y`): drawing Y is render z, IFC south, so `exportToDXF` writes it negated, north-up. */
+const planDrawing = (): Drawing2D => ({ ...emptyDrawing(), config: { ...DEFAULT_SECTION_CONFIG, plane: { axis: 'y', position: 0, flipped: false }, scale: 100 } });
+
 function makeLine(overrides: Partial<DrawingLine> = {}): DrawingLine {
   return {
     line: { start: { x: 0, y: 0 }, end: { x: 5, y: 0 } },
@@ -228,7 +231,7 @@ describe('DXFExporter', () => {
     fit.layers[0].texts = [
       { position: { x: 1, y: 2 }, text: 'Fit', height: 1, dirX: 0, dirY: 1, align: 'left', valign: 'baseline', widthScale: 3, fitWidth: 4 },
     ];
-    const dxf = exportToDXF(emptyDrawing(), {
+    const dxf = exportToDXF(planDrawing(), {
       underlays: [{ underlay: fit, placement: { offsetX: 0, offsetY: 0, rotationDeg: 0, scale: 2 } }],
     });
     expect(dxf).toContain('72\n5\n');
@@ -288,7 +291,7 @@ describe('DXFExporter', () => {
       multi.layers[0].texts = [
         { position: { x: 10, y: 20 }, text: 'A\nB\nC', height: 1, dirX, dirY, align: 'left', valign },
       ];
-      return parseDxf(exportToDXF(emptyDrawing(), { underlays: [{ underlay: multi }] })).entities
+      return parseDxf(exportToDXF(planDrawing(), { underlays: [{ underlay: multi }] })).entities
         .filter((e): e is DxfTextEntity => e.kind === 'text');
     };
     const bottom = at('bottom', 1, 0);
@@ -314,7 +317,7 @@ describe('DXFExporter', () => {
     const offsetOnly = underlay();
     offsetOnly.layers[0].texts = [];
     offsetOnly.layers[0].paths = [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }], closed: false }];
-    const offsetDxf = exportToDXF(emptyDrawing(), {
+    const offsetDxf = exportToDXF(planDrawing(), {
       underlays: [{
         underlay: offsetOnly,
         placement: { offsetX: 0, offsetY: 10, rotationDeg: 0, scale: 1 },
@@ -334,7 +337,7 @@ describe('DXFExporter', () => {
     rotateOnly.layers[0].texts = [];
     // A single east-pointing (+X) segment.
     rotateOnly.layers[0].paths = [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }], closed: false }];
-    const rotateDxf = exportToDXF(emptyDrawing(), {
+    const rotateDxf = exportToDXF(planDrawing(), {
       underlays: [{
         underlay: rotateOnly,
         placement: { offsetX: 0, offsetY: 0, rotationDeg: 90, scale: 1 },
@@ -350,6 +353,39 @@ describe('DXFExporter', () => {
     expect(rotatedLine.vertices[1].y).toBeCloseTo(1);
   });
 
+  it('keeps a reference underlay on the geometry it was traced from, for every plane (#12563)', () => {
+    // The underlay is in world plan coordinates (+Y north), the frame
+    // `exportToSVG` reads it in, so drawing point (x, -y) is world (x, y).
+    // A wall at drawing y -10 traced in the underlay at y +10 must land on
+    // the same DXF points whatever sheet flips the plane gets.
+    const traced = underlay();
+    traced.layers[0].texts = [];
+    traced.layers[0].paths = [{ points: [{ x: 1, y: 10 }, { x: 4, y: 10 }], closed: false }];
+    const planes: SectionPlaneConfig[] = [
+      { axis: 'y', position: 0, flipped: false },
+      { axis: 'x', position: 0, flipped: false },
+      { axis: 'z', position: 0, flipped: true },
+      { axis: 'x', position: 0, flipped: false, customPlane: { normal: { x: 1, y: 0, z: 0 }, distance: 0, origin: { x: 0, y: 0, z: 0 }, tangent: { x: 0, y: 0, z: -1 }, bitangent: { x: 0, y: 1, z: 0 } } },
+    ];
+    for (const plane of planes) {
+      const drawing = emptyDrawing();
+      drawing.config = { ...drawing.config, plane };
+      drawing.lines = [makeLine({ line: { start: { x: 1, y: -10 }, end: { x: 4, y: -10 } } })];
+      const doc = parseDxf(exportToDXF(drawing, { underlays: [{ underlay: traced }] }));
+      const wall = doc.entities.find((e): e is DxfLineEntity => e.kind === 'line')!;
+      const path = doc.entities.find((e): e is DxfPolylineEntity => e.kind === 'polyline')!;
+      expect(path.vertices.map((v) => [v.x, v.y]), plane.axis).toEqual([
+        [expect.closeTo(wall.x1, 9), expect.closeTo(wall.y1, 9)],
+        [expect.closeTo(wall.x2, 9), expect.closeTo(wall.y2, 9)],
+      ]);
+    }
+    // On a plan both are north-up: the north wall is written at DXF y +10.
+    const plan = parseDxf(exportToDXF(Object.assign(planDrawing(), {
+      lines: [makeLine({ line: { start: { x: 1, y: -10 }, end: { x: 4, y: -10 } } })],
+    }), { underlays: [{ underlay: traced }] }));
+    expect(plan.entities.find((e): e is DxfPolylineEntity => e.kind === 'polyline')!.vertices[0].y).toBeCloseTo(10);
+  });
+
   it('honours underlay per-layer visibility overrides', () => {
     const dxf = exportToDXF(emptyDrawing(), {
       underlays: [{ underlay: underlay(), layerVisibility: { ANNO: false } }],
@@ -358,7 +394,7 @@ describe('DXFExporter', () => {
   });
 
   it('applies coordinateTransform to both drawing and underlay geometry (georeference hook)', () => {
-    const drawing = emptyDrawing();
+    const drawing = planDrawing();
     drawing.lines = [makeLine({ line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } })];
     const shift = { x: 1000, y: -500 };
     const dxf = exportToDXF(drawing, {

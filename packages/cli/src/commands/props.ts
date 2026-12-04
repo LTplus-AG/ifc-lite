@@ -8,7 +8,7 @@
  * Show all properties, quantities, materials, and classifications for an entity.
  */
 
-import { createHeadlessContext } from '../loader.js';
+import { createReadContext } from '../type-inherited-values.js';
 import { printJson, getFlag, fatal, positionals, parseExpressId } from '../output.js';
 
 /** Flags that take a value: the value is never the model path (`--id 5 m.ifc`). */
@@ -22,7 +22,7 @@ export async function propsCommand(args: string[]): Promise<void> {
   const expressId = parseExpressId(idStr);
   if (expressId === undefined) fatal(`--id must be an express ID such as 42 or #42, got "${idStr}" (a GlobalId is not accepted)`);
 
-  const { bim } = await createHeadlessContext(filePath);
+  const { bim } = await createReadContext(filePath);
 
   const ref = { modelId: 'default', expressId };
   const entity = bim.entity(ref);

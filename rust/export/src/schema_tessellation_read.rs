@@ -47,7 +47,8 @@ fn text(content: &[u8], s: &Span) -> String {
 
 /// Whether the slot is the string `Tessellation`, in any case.
 fn is_tessellation(slot: &str) -> bool {
-    let t = slot.trim();
+    let bare = crate::step_slot::without_comments(slot);
+    let t = bare.as_str();
     t.len() >= 2
         && t.starts_with('\'')
         && t.ends_with('\'')

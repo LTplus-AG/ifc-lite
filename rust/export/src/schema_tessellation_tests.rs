@@ -301,3 +301,59 @@ fn a_point_list_that_is_not_3d_leaves_the_set_to_the_refusal() {
     let data = cube(".T.", "$").replace("(0.,0.,0.),(1.,0.,0.)", "(0.,0.),(1.,0.,0.)");
     assert!(convert("IFC4", &data).is_err());
 }
+
+fn voided(inner: &str) -> String {
+    format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),({inner}));\n{}", shape("#11"))
+}
+
+#[test]
+fn an_inner_loop_left_out_is_reported_and_a_valid_one_is_not() {
+    let (out, warnings) = convert("IFC4", &voided("(5,6,7)")).unwrap();
+    assert_eq!(of_type(&out, "IFCFACEBOUND").len(), 1);
+    assert!(!warnings.join("\n").contains("inner loop"), "{warnings:?}");
+    for bad in ["(5,6,5)", "(5,6,7,6)"] {
+        let (out, warnings) = convert("IFC4", &voided(bad)).unwrap();
+        assert!(of_type(&out, "IFCFACEBOUND").is_empty(), "{bad}");
+        let all = warnings.join("\n");
+        assert!(
+            all.contains("1 inner loop(s) without three distinct points"),
+            "{bad}: {all}"
+        );
+        assert!(!all.contains("face(s) without a loop"), "{bad}: {all}");
+    }
+}
+
+#[test]
+fn a_plus_sign_on_an_index_is_read() {
+    let data = cube(".F.", "$").replace("((1,3,2),", "((+1,3,+2),");
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert_eq!(of_type(&out, "IFCFACE").len(), 12);
+}
+
+#[test]
+fn a_comment_in_the_representation_type_slot_is_read() {
+    let data = cube(".T.", "$").replace(",'Tessellation',", ",/* Body */'Tessellation',");
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));"
+    );
+}
+
+#[test]
+fn the_patches_of_an_open_set_that_share_no_point_are_connected_face_sets_of_their_own() {
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.))";
+    let data = |faces: &str| {
+        format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,({faces}),$);\n{}", shape("#11"))
+    };
+    let (out, _) = convert("IFC4", &data("(1,2,3),(2,4,3),(5,6,7)")).unwrap();
+    let mut sizes: Vec<usize> = of_type(&out, "IFCCONNECTEDFACESET")
+        .iter()
+        .map(|l| refs(l).len())
+        .collect();
+    sizes.sort();
+    assert_eq!(sizes, [1, 2]);
+    assert_eq!(refs(&record(&out, 11)).len(), 2);
+    let (joined, _) = convert("IFC4", &data("(1,2,3),(2,4,3)")).unwrap();
+    assert_eq!(of_type(&joined, "IFCCONNECTEDFACESET").len(), 1);
+}

@@ -61,6 +61,8 @@ interface FaceSet {
   unset: boolean;
   /** `Closed` was `.T.` but a mixed representation needs a surface model. */
   demoted: boolean;
+  /** Faces or inner loops the plan leaves out: the written set is not the source's. */
+  lossy: boolean;
 }
 
 /** The IFC4 slots of the sets that matter here. */
@@ -85,6 +87,7 @@ export class TessellationConversion {
   private unset = 0;
   private demoted = 0;
   private degenerate = 0;
+  private holes = 0;
   /** The exporter's express-id allocator, for the records written. */
   ids: () => number = () => { throw new Error('tessellation conversion has no id allocator'); };
 
@@ -100,6 +103,9 @@ export class TessellationConversion {
 
   /** How a set the pre-pass can write goes out; undefined for any other record. */
   setKind(id: number): Kind | undefined { return this.sets.get(id)?.kind; }
+
+  /** Whether the set is written without a face or an inner loop its source has. */
+  setLossy(id: number): boolean { return this.sets.get(id)?.lossy ?? false; }
 
   /** Reads the source; arms nothing unless it is an IFC4 or IFC4X3 source going to IFC2X3. */
   fromSource(source: SourceRecords, from: string, to: string): void {
@@ -119,7 +125,7 @@ export class TessellationConversion {
         // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
-        this.sets.set(id, { kind: closed === '.T.' ? 'brep' : 'surface', unset: closed === '$', demoted: false });
+        this.sets.set(id, { kind: closed === '.T.' ? 'brep' : 'surface', unset: closed === '$', demoted: false, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
@@ -250,12 +256,17 @@ export class TessellationConversion {
       return fid;
     });
     this.degenerate += plan.left;
-    const refs = faceIds.map((f) => `#${f}`).join(',');
-    const shell = this.ids();
-    lines.push(set.kind === 'brep' ? `#${shell}=IFCCLOSEDSHELL((${refs}));` : `#${shell}=IFCCONNECTEDFACESET((${refs}));`);
+    this.holes += plan.innerLeft;
+    const groups = set.kind === 'brep' ? [faceIds.map((_, i) => i)] : patches(plan.faces);
+    const shells = groups.map((group) => {
+      const refs = group.map((i) => `#${faceIds[i]}`).join(',');
+      const shell = this.ids();
+      lines.push(set.kind === 'brep' ? `#${shell}=IFCCLOSEDSHELL((${refs}));` : `#${shell}=IFCCONNECTEDFACESET((${refs}));`);
+      return shell;
+    });
     // One at a time: a spread of a large set's records is an argument list past the engine's limit.
     for (const line of lines) this.pending.push(line);
-    return set.kind === 'brep' ? `#${id}=IFCFACETEDBREP(#${shell});` : `#${id}=IFCFACEBASEDSURFACEMODEL((#${shell}));`;
+    return set.kind === 'brep' ? `#${id}=IFCFACETEDBREP(#${shells[0]});` : `#${id}=IFCFACEBASEDSURFACEMODEL((${shells.map((s) => `#${s}`).join(',')}));`;
   }
 
   /** Records written so far, to append after the source records. */
@@ -271,8 +282,33 @@ export class TessellationConversion {
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
     if (this.degenerate > 0) out.push(`${this.degenerate} face(s) without a loop of three distinct points were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
+    if (this.holes > 0) out.push(`${this.holes} inner loop(s) without three distinct points were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
     return out;
   }
+}
+
+/**
+ * The faces of an open set grouped into patches that share a point, as the face
+ * numbers of each, in order of first face: an IfcConnectedFaceSet's faces are
+ * arcwise connected, so each patch becomes its own set.
+ */
+function patches(faces: readonly Face[]): number[][] {
+  const parent = new Map<number, number>();
+  const find = (p: number): number => {
+    let r = p;
+    for (let next = parent.get(r); next !== undefined && next !== r; next = parent.get(r)) r = next;
+    // Path compression keeps a large mesh's chain of shared points short.
+    for (let q = p; q !== r;) { const next = parent.get(q)!; parent.set(q, r); q = next; }
+    return r;
+  };
+  for (const { outer, inner } of faces) for (const p of [...outer, ...inner.flat()]) parent.set(find(p), find(outer[0]));
+  const groups = new Map<number, number[]>();
+  faces.forEach(({ outer }, i) => {
+    const key = find(outer[0]);
+    const group = groups.get(key);
+    if (group) group.push(i); else groups.set(key, [i]);
+  });
+  return [...groups.values()];
 }
 
 /** `line` through the conversion: `done` when the result is final (a written or omitted record), else the retyped line to convert on. */
@@ -285,13 +321,13 @@ export function tessellationRecord(tessellation: TessellationConversion, line: s
 }
 
 /** The loss-preview classification of a tessellation type going to IFC2X3 when no source records say more (#12565), or undefined for any other type. */
-export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
+export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed' | 'blocked'; droppedAttributes: readonly string[] } | undefined {
   if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return undefined;
   // Closed, and so the target, is a value of the record: without the record both are possible.
   if (type === TRIANGULATED) return { targetType: BOTH_TARGETS, kind: 'lossy', droppedAttributes: ['Normals'] };
   if (type === POLYGONAL) return { targetType: BOTH_TARGETS, kind: 'renamed', droppedAttributes: [] };
-  // Their values are written into the face records; a map has no IFC2X3 home.
-  if ([POINTS, FACE, FACE_WITH_VOIDS].includes(type)) return { targetType: type, kind: 'renamed', droppedAttributes: [] };
+  // Their values are written into the face records, but only a converted set consumes them, and without the records none is known to: a point list or face record that stands alone blocks the export.
+  if ([POINTS, FACE, FACE_WITH_VOIDS].includes(type)) return { targetType: type, kind: 'blocked', droppedAttributes: attributes ?? [] };
   if (MAP_TYPES.includes(type as MapType)) return { targetType: type, kind: 'lossy', droppedAttributes: attributes ?? [] };
   return undefined;
 }

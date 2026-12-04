@@ -64,6 +64,7 @@ pub(crate) struct Tessellation {
     unset: usize,
     demoted: usize,
     degenerate: usize,
+    holes: usize,
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -162,29 +163,40 @@ impl Tessellation {
                 lines.push(format!("#{f}=IFCFACE(({}));", bounds.join(",")));
                 face_ids.push(f);
             }
-            let refs = face_ids
-                .iter()
-                .map(|f| format!("#{f}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            let shell = allocate()?;
-            let (shell_line, record) = if set.closed {
+            let record = if set.closed {
                 self.brep += 1;
-                (
-                    format!("#{shell}=IFCCLOSEDSHELL(({refs}));"),
-                    format!("#{}=IFCFACETEDBREP(#{shell});", set.id),
-                )
+                let refs = face_ids
+                    .iter()
+                    .map(|f| format!("#{f}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let shell = allocate()?;
+                lines.push(format!("#{shell}=IFCCLOSEDSHELL(({refs}));"));
+                format!("#{}=IFCFACETEDBREP(#{shell});", set.id)
             } else {
                 self.surface += 1;
-                (
-                    format!("#{shell}=IFCCONNECTEDFACESET(({refs}));"),
-                    format!("#{}=IFCFACEBASEDSURFACEMODEL((#{shell}));", set.id),
+                // One connected face set per patch of faces that share a point.
+                let mut shells = Vec::new();
+                for patch in patches(&set.plan.faces) {
+                    let refs = patch
+                        .iter()
+                        .map(|&i| format!("#{}", face_ids[i]))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    let shell = allocate()?;
+                    lines.push(format!("#{shell}=IFCCONNECTEDFACESET(({refs}));"));
+                    shells.push(format!("#{shell}"));
+                }
+                format!(
+                    "#{}=IFCFACEBASEDSURFACEMODEL(({}));",
+                    set.id,
+                    shells.join(",")
                 )
             };
-            lines.push(shell_line);
             self.written.insert(set.id, record);
             self.added.extend(lines);
             self.degenerate += set.plan.left;
+            self.holes += set.plan.inner_left;
             self.unset += usize::from(set.unset);
             self.demoted += usize::from(set.demoted);
             self.normals += usize::from(set.normals);
@@ -235,8 +247,56 @@ impl Tessellation {
         if self.degenerate > 0 {
             out.push(format!("{} face(s) without a loop of three distinct points were left out of their face set: IfcPolyLoop needs three, each once (#12565).", self.degenerate));
         }
+        if self.holes > 0 {
+            out.push(format!("{} inner loop(s) without three distinct points were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).", self.holes));
+        }
         out
     }
+}
+
+/// The faces of an open set grouped into patches that share a point, as the face numbers of each, in order of first face: an `IfcConnectedFaceSet`'s faces are arcwise connected, so each patch becomes its own set.
+fn patches(faces: &[crate::schema_tessellation_plan::Face]) -> Vec<Vec<usize>> {
+    let mut parent: HashMap<usize, usize> = HashMap::new();
+    fn find(parent: &mut HashMap<usize, usize>, p: usize) -> usize {
+        let mut r = p;
+        while let Some(&next) = parent.get(&r) {
+            if next == r {
+                break;
+            }
+            r = next;
+        }
+        // Path compression keeps a large mesh's chain of shared points short.
+        let mut q = p;
+        while q != r {
+            let next = parent[&q];
+            parent.insert(q, r);
+            q = next;
+        }
+        r
+    }
+    for (outer, voids) in faces {
+        let head = find(&mut parent, outer[0]);
+        for &p in outer.iter().chain(voids.iter().flatten()) {
+            let root = find(&mut parent, p);
+            parent.insert(root, head);
+        }
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, (outer, _)) in faces.iter().enumerate() {
+        let key = find(&mut parent, outer[0]);
+        groups
+            .entry(key)
+            .or_insert_with(|| {
+                order.push(key);
+                Vec::new()
+            })
+            .push(i);
+    }
+    order
+        .into_iter()
+        .map(|k| groups.remove(&k).unwrap())
+        .collect()
 }
 
 #[cfg(test)]

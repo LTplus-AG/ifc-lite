@@ -64,8 +64,10 @@ export function previewTessellation(source: SourceRecords, from: IfcSchemaVersio
     for (const id of source.ids(type)) {
       const kind = conversion.setKind(id);
       if (kind === undefined) { note(type, id, type, 'blocked', attributes(type)); continue; }
-      const normals = type === TRIANGULATED && populated(id, 1) ? ['Normals'] : [];
-      note(type, id, kind === 'brep' ? 'IFCFACETEDBREP' : 'IFCFACEBASEDSURFACEMODEL', normals.length > 0 ? 'lossy' : 'renamed', normals);
+      // Faces or inner loops the export leaves out are named by the slot that holds them.
+      const lost = conversion.setLossy(id) ? [type === TRIANGULATED ? 'CoordIndex' : 'Faces'] : [];
+      const dropped = [...type === TRIANGULATED && populated(id, 1) ? ['Normals'] : [], ...lost];
+      note(type, id, kind === 'brep' ? 'IFCFACETEDBREP' : 'IFCFACEBASEDSURFACEMODEL', dropped.length > 0 ? 'lossy' : 'renamed', dropped);
     }
   }
   for (const id of source.ids(POINTS)) {

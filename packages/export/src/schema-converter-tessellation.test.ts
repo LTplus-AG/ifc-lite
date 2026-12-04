@@ -171,6 +171,40 @@ ${shape(12, '#11')}`;
     expect(warnings.join('\n')).toContain('2 face(s) without a loop of three distinct points');
   });
 
+  it('reports an inner loop it leaves out, and writes a valid one without a warning', async () => {
+    const face = (inner: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));
+#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
+#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),(${inner}));
+${shape(12, '#11')}`;
+    const valid = await convert(face('(5,6,7)'));
+    expect(ofType(valid.step, 'IFCFACEBOUND')).toHaveLength(1);
+    expect(valid.warnings.join('\n')).not.toContain('inner loop');
+    for (const bad of ['(5,6,5)', '(5,6,7,6)']) {
+      const { step, warnings } = await convert(face(bad));
+      expect(ofType(step, 'IFCFACEBOUND')).toHaveLength(0);
+      expect(warnings.join('\n')).toContain('1 inner loop(s) without three distinct points');
+      expect(warnings.join('\n')).not.toContain('face(s) without a loop');
+      const entry = analyzeConversionLoss(await parse(model('IFC4', face(bad))), 'IFC4', 'IFC2X3').entries.find((e) => e.sourceType === 'IFCPOLYGONALFACESET');
+      expect(entry).toMatchObject({ kind: 'lossy', droppedAttributes: ['Faces'] });
+    }
+  });
+
+  it('accepts a STEP integer with a leading plus as an index', async () => {
+    const { step } = await convert(cube('.F.').replace('((1,3,2),', '((+1,3,+2),'));
+    expect(ofType(step, 'IFCFACE')).toHaveLength(12);
+  });
+
+  it('writes the patches of an open set that share no point as one connected face set each', async () => {
+    const points = '((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(1.,1.,0.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.))';
+    const data = (faces: string) => `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,(${faces}),$);\n${shape(12, '#11')}`;
+    const apart = (await convert(data('(1,2,3),(2,4,3),(5,6,7)'))).step;
+    expect(ofType(apart, 'IFCCONNECTEDFACESET').map((l) => l.split('((')[1].split(',').length).sort()).toEqual([1, 2]);
+    const refs = /^#11=IFCFACEBASEDSURFACEMODEL\(\((.*)\)\);$/.exec(record(apart, 11)!)![1].split(',');
+    expect(refs).toHaveLength(2);
+    expect(ofType((await convert(data('(1,2,3),(2,4,3)'))).step, 'IFCCONNECTEDFACESET')).toHaveLength(1);
+  });
+
   it('refuses an index outside the list even in a face whose loop is too short to keep', async () => {
     const data = `${CONTEXT}
 #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
@@ -258,6 +292,19 @@ ${shape(12, '#11')}`;
       const data = cube('.T.').replace('(0.,0.,0.),(1.,0.,0.)', '(0.,0.),(1.,0.,0.)');
       expect((await preview(data)).hasBlocking).toBe(true);
       await expect(convert(data)).rejects.toThrow(/3D points/);
+    });
+
+    it('reports a set written without a face the source has as lossy', async () => {
+      const data = `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3),(1,2,1)),$);\n${shape(12, '#11')}`;
+      expect((await preview(data)).entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ kind: 'lossy', droppedAttributes: ['CoordIndex'] });
+    });
+
+    it('blocks a standalone point list when no source records say a set consumes it', async () => {
+      // Type-only input: the index names a type and its ids, and holds no record.
+      const entityIndex = { byType: new Map([['IFCCARTESIANPOINTLIST3D', [10]]]), byId: new Map() } as unknown as IfcDataStore['entityIndex'];
+      const report = analyzeConversionLoss({ entityIndex }, 'IFC4', 'IFC2X3');
+      expect(report.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toMatchObject({ kind: 'blocked', expressIds: [10] });
+      expect(report.hasBlocking).toBe(true);
     });
 
     it('names the target each set is written as, and no other', async () => {

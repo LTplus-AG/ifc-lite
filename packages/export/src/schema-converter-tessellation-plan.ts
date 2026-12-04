@@ -24,9 +24,12 @@ export interface Plan {
   faces: Face[];
   /** Faces left out for want of a valid outer loop. */
   left: number;
+  /** Inner loops of the faces kept that were left out for want of three distinct points: the hole is filled. */
+  innerLeft: number;
 }
 
-const isIndex = (s: string): boolean => /^\s*\d+\s*$/.test(s);
+// A STEP integer may carry a sign; a leading `+` is still an index, and `0` or a negative one fails the bounds check later.
+const isIndex = (s: string): boolean => /^\s*\+?\d+\s*$/.test(s);
 export const indexList = (token: string | undefined): number[] | null => {
   const items = listItems(token);
   return items && items.every(isIndex) ? items.map(Number) : null;
@@ -75,9 +78,13 @@ export function planFaces(points: readonly string[], pnIndex: string | undefined
     resolved.push({ outer, inner });
   }
   const kept: Face[] = [];
+  let innerLeft = 0;
   for (const { outer, inner } of resolved) {
     const loop = simple(outer);
-    if (loop) kept.push({ outer: loop, inner: inner.map(simple).filter((i): i is number[] => i !== null) });
+    if (!loop) continue;
+    const holes = inner.map(simple).filter((i): i is number[] => i !== null);
+    innerLeft += inner.length - holes.length;
+    kept.push({ outer: loop, inner: holes });
   }
-  return kept.length === 0 ? 'it has no face with a loop of three distinct points' : { faces: kept, left: resolved.length - kept.length };
+  return kept.length === 0 ? 'it has no face with a loop of three distinct points' : { faces: kept, left: resolved.length - kept.length, innerLeft };
 }

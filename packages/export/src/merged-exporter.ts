@@ -43,7 +43,7 @@ import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, unifiesByContent, MergedGuids,
-  isRootedType, isRelationshipType, type GuidRecord, type ModelOrigin,
+  isRootedType, isRelationshipType, type ModelOrigin,
   mintUniqueGuid,
   readLeadingGuid, replaceGlobalId, readLocalGuids,
 } from './merged-guid.js';

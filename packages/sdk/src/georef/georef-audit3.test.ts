@@ -138,6 +138,12 @@ describe('get() after an ordinary property edit agrees with the reparse where th
     expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('EPSG:2056');
     await agrees(m.bim);
   });
+  it('a blank CRS Name with no TargetCRS beside a placing conversion leaves the CRS unnamed', async () => {
+    const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000).replace("IFCLABEL('EPSG:2056')", "IFCLABEL('  ')")}\n${attach(100, 6)}`);
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect((await reparsed(m.bim)).ProjectedCRS?.GeodeticDatum).toBe('CH1903+');
+    await agrees(m.bim);
+  });
 });
 
 describe('locator: a set renamed from one convention name to the other', () => {

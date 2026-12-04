@@ -53,6 +53,8 @@ const run = (q: { x: number; y: number }) => (useX ? q.x : q.y);
 const ends = (ls: DrawingLine[]) => ls.flatMap((l) => [run(l.line.start), run(l.line.end)]);
 const TOL = 1e-4;
 const near = (r: number, a: number) => Math.abs(r - a) < TOL;
+/** A side of the flight: a line along the run, not across it. */
+const along = (l: DrawingLine) => !near(run(l.line.end), run(l.line.start));
 
 /** Run endpoints `rs` lie within a..b and reach both ends. */
 function expectSpan(rs: number[], a: number, b: number) {
@@ -68,8 +70,9 @@ async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
   const [a0, aCut, a4] = [run(at(0)), run(at(cutY / 0.75)), run(at(4))];
   const dashedLines = lines.filter((l) => l.visibility === 'hidden');
   return {
-    solid: ends(lines.filter((l) => l.visibility === 'visible')),
-    dashed: ends(dashedLines),
+    // Sides only: a line across the run at the cut or far end would satisfy a reach check alone.
+    solid: ends(lines.filter((l) => l.visibility === 'visible' && along(l))),
+    dashed: ends(dashedLines.filter(along)),
     dashedSegs: dashedLines.map((l) => [run(l.line.start), run(l.line.end)]),
     start: a0, cutRun: aCut, far: a4,
   };
@@ -133,7 +136,6 @@ describe('stair flight crossing the plan cut (#12652)', () => {
     // Independent of the trim: dashed sides (lines along the run) lie within 2.6..4 and reach both
     // ends; dashed cross-lines sit only at the far end, none at the cut.
     const dashed = unbounded.filter((l) => l.visibility === 'hidden');
-    const along = (l: DrawingLine) => !near(run(l.line.end), run(l.line.start));
     expectSpan(ends(dashed.filter(along)), run(at(2.6)), run(at(4)));
     expectSpan(ends(dashed.filter((l) => !along(l))), run(at(4)), run(at(4)));
   });

@@ -118,8 +118,9 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
-      elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
+      // Built before the element cache is replaced, so a refused build leaves the shown result's elements focusable.
       const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
+      elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
       const engine = createClashEngine({ backend: 'ts' });
       const res = await engine.run(elements, rules, {
         exclusions,
@@ -140,8 +141,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
-      if (err instanceof HostClashRuleRefusal) {
-        state.setClashError(err.message, 'refused');
+      if (err instanceof HostClashRuleRefusal) { // A model not loaded is 'unavailable' (clash-error-kind.ts), not a bad rule.
+        state.setClashError(err.message, 'unavailable');
         return;
       }
       console.error('[clash] detection run failed', err);

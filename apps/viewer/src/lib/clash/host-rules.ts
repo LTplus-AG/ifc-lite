@@ -97,7 +97,7 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
   }));
   if (unloaded.size > 0) {
     throw new HostClashRuleRefusal(
-      `Selected project rules name models that are not loaded: ${[...unloaded].sort().join(', ')}. Load them, or deselect the rules that name them.`,
+      `Selected project rules name models with no loaded geometry: ${[...unloaded].sort().join(', ')}. Wait for them to load, or deselect the rules that name them.`,
     );
   }
   return engineRules;

@@ -64,6 +64,6 @@ describe('host clash rules', () => {
   it('refuses rules that name slots with no gathered elements, naming each once and sorted', () => {
     const rules = [rule({ b: { slots: ['str-typo'], selector: '*' } }), rule({ id: 'self', a: { slots: ['gone', 'str-typo', 'arc'], selector: '*' }, b: null })];
     assert.throws(() => hostClashRulesToEngine(rules, elements), (err: unknown) =>
-      err instanceof HostClashRuleRefusal && /not loaded: gone, str-typo\./.test(err.message));
+      err instanceof HostClashRuleRefusal && /no loaded geometry: gone, str-typo\./.test(err.message));
   });
 });

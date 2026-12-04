@@ -1,11 +1,11 @@
 --- a/packages/ifcx/src/param/jcs.ts
 +++ b/packages/ifcx/src/param/jcs.ts
-@@ -129,7 +129,7 @@
+@@ -139,7 +139,7 @@
      }
-     const record = obj as Record<string, unknown>;
+     const names = [...values.keys()];
      // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.
--    return `{${keys.sort((x, y) => (x.codePointAt(0)! - y.codePointAt(0)!) || (x < y ? -1 : x > y ? 1 : 0)).map((k) => `${serialiseString(k)}:${serialise(record[k], path)}`).join(',')}}`;
-+    return `{${keys.sort().map((k) => `${serialiseString(k)}:${serialise(record[k], path)}`).join(',')}}`;
+-    return `{${names.sort((x, y) => (x.codePointAt(0)! - y.codePointAt(0)!) || (x < y ? -1 : x > y ? 1 : 0)).map((k) => `${serialiseString(k)}:${serialise(values.get(k), path)}`).join(',')}}`;
++    return `{${names.sort().map((k) => `${serialiseString(k)}:${serialise(values.get(k), path)}`).join(',')}}`;
    } finally {
      path.delete(obj);
    }

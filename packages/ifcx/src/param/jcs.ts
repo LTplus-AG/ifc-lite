@@ -68,6 +68,18 @@ function serialiseString(s: string): string {
 }
 
 /**
+ * The value of an own, enumerable data property. A missing index (a hole), an
+ * accessor or a non-enumerable property has no JSON form here.
+ */
+function dataValue(obj: object, key: string | number): unknown {
+  const d = Object.getOwnPropertyDescriptor(obj, key);
+  if (!d) throw new JcsError('unsupported-type', 'array has holes or non-index properties');
+  if (!('value' in d)) throw new JcsError('unsupported-type', `property ${key} is an accessor`);
+  if (!d.enumerable) throw new JcsError('unsupported-type', `property ${key} is not enumerable`);
+  return d.value;
+}
+
+/**
  * Guard against runaway recursion; not a normative limit. The loader rejects
  * documents nested past the spec's limit (600), and hash preimages wrap that
  * content a few levels deeper, so this sits well above both. Depth counts
@@ -106,30 +118,28 @@ function serialise(value: unknown, path: Set<object>): string {
   }
   path.add(obj);
   try {
+    // Each property is read once, through its descriptor, so no getter runs and
+    // nothing can change mid-walk.
+    const keys = Reflect.ownKeys(obj);
     if (isArray) {
-      // A symbol, named or hidden own key would be dropped. With every index present
-      // (checked in the walk below), the only own keys left are the indices and `length`.
-      if (Reflect.ownKeys(obj).length !== obj.length + 1) {
+      // With every index present (dataValue throws on a hole), a count of n + 1 leaves
+      // room for `length` only: no symbol, named or hidden key that would be dropped.
+      const n = (obj as unknown[]).length;
+      if (keys.length !== n + 1) {
         throw new JcsError('unsupported-type', 'array has holes or non-index properties');
       }
-      // Check each index as it is read: a getter or Proxy can remove one mid-walk.
       const items: string[] = [];
-      for (let i = 0; i < obj.length; i++) {
-        if (!Object.hasOwn(obj, i)) {
-          throw new JcsError('unsupported-type', 'array has holes or non-index properties');
-        }
-        items.push(serialise(obj[i], path));
-      }
+      for (let i = 0; i < n; i++) items.push(serialise(dataValue(obj, i), path));
       return `[${items.join(',')}]`;
     }
-    // Symbol keys and non-enumerable properties would be dropped.
-    const keys = Object.keys(obj);
-    if (Reflect.ownKeys(obj).length !== keys.length) {
-      throw new JcsError('unsupported-type', 'object has symbol or non-enumerable properties');
+    const values = new Map<string, unknown>();
+    for (const k of keys) {
+      if (typeof k === 'symbol') throw new JcsError('unsupported-type', 'object has a symbol key');
+      values.set(k, dataValue(obj, k));
     }
-    const record = obj as Record<string, unknown>;
+    const names = [...values.keys()];
     // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.
-    return `{${keys.sort().map((k) => `${serialiseString(k)}:${serialise(record[k], path)}`).join(',')}}`;
+    return `{${names.sort().map((k) => `${serialiseString(k)}:${serialise(values.get(k), path)}`).join(',')}}`;
   } finally {
     path.delete(obj);
   }

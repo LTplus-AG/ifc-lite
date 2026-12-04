@@ -87,6 +87,34 @@ describe('jcs unsupported values', () => {
       configurable: true,
     });
     rejects(a, 'unsupported-type');
+    // PR #12778: a getter that fills a hole would hide an extra key from a count.
+    // The hole is the input under test.
+    // eslint-disable-next-line no-sparse-arrays
+    const b = [0, , 2];
+    Object.assign(b, { x: 9 });
+    Object.defineProperty(b, 0, {
+      get() {
+        b[1] = 1;
+        return 0;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    rejects(b, 'unsupported-type');
+  });
+
+  it('rejects accessor properties, so no getter runs while serialising (PR #12778)', () => {
+    rejects(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }), 'unsupported-type');
+    const shrinking = [0, 1, 2];
+    Object.defineProperty(shrinking, 0, {
+      get() {
+        shrinking.length = 1;
+        return 0;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    rejects(shrinking, 'unsupported-type');
   });
 
   it('rejects symbol keys and extra array properties instead of dropping them', () => {

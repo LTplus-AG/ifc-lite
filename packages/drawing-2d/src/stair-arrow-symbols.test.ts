@@ -119,6 +119,12 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
     expect(shaft.end.x).toBeCloseTo(2.8, 1);
   });
 
+  it('draws no IfcStair arrow over a drawn flight that has none of its own', async () => {
+    // The flight is flat (a landing typed as a flight), so it gets no arrow; the stair body over it adds none either.
+    const meshes = [box(5, [0, 0, -0.5], [2.8, 0.2, 0.5], { ifcType: 'IfcStairFlight' }), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
+    expect(arrows(await generateFloorPlan(meshes, 2.5, options))).toEqual([]);
+  });
+
   it('keeps an IfcStair arrow over a flight of the storey below', async () => {
     const meshes = [...flight(5, [0, -2.5, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
     expect(arrows(await generateFloorPlan(meshes, 1.2, options)).map((s) => s.entityId)).toEqual([5, 9]);
@@ -140,12 +146,12 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
   it('keeps the IfcStair arrow when its covering flight is not drawn', () => {
     const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
     const plane = { axis: 'y' as const, position: 2.5, flipped: false };
-    const drawn = buildStairArrowSymbols(meshes, plane, 3, (_m, id) => (id === 5 ? undefined : everywhere));
+    const drawn = buildStairArrowSymbols(meshes, plane, (_m, id) => (id === 5 ? undefined : everywhere));
     expect(drawn.map((s) => s.entityId)).toEqual([9]);
   });
 
   it('draws no arrows on a plan looking up', () => {
-    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, 3, () => everywhere)).toEqual([]);
+    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, () => everywhere)).toEqual([]);
   });
 
   it('runs the arrow along the treads, not over a landing in the same mesh', async () => {

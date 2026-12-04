@@ -7,8 +7,8 @@
  *
  * The direction is read from the flight's own vertices: the least-squares
  * gradient of height over plan position, which rises along the run whatever
- * the placement axes are. The arrow runs up the flight's centre line from the
- * lowest tread, or from the projection depth, to the top tread, or to the cut.
+ * the placement axes are. The arrow runs up the flight's centre line over the
+ * treads the plan draws, stopping at the cut.
  * A flight whose treads all lie above the cut gets none, and so does a mesh
  * whose height does not follow one run (landings only, a U or winding stair in
  * one mesh). A landing in the flight's mesh up to about half the run long is
@@ -41,10 +41,13 @@ const ON_RUN = 0.25;
 const EX = projectTo2D(vec3(1, 0, 0), 'y', false);
 const EZ = projectTo2D(vec3(0, 0, 1), 'y', false);
 
-interface StairArrow { symbol: PlanSymbol; isFlight: boolean; box: Bounds2D; minH: number; maxH: number }
+interface Cell { x: number; y: number; h: number }
+
+/** A drawn stair element: its plan box and height range, and its arrow when it has one. */
+interface DrawnStair { isFlight: boolean; box: Bounds2D; minH: number; maxH: number; arrow: PlanSymbol | null }
 
 /** A stair body covers a flight when the flight's plan box centre lies inside it and their heights overlap. */
-function covers(stair: StairArrow, flight: StairArrow): boolean {
+function covers(stair: DrawnStair, flight: DrawnStair): boolean {
   const c = boundsCenter(flight.box);
   return c.x >= stair.box.min.x && c.x <= stair.box.max.x && c.y >= stair.box.min.y && c.y <= stair.box.max.y
     && flight.minH < stair.maxH && stair.minH < flight.maxH;
@@ -60,33 +63,30 @@ export type DrawnBox = (modelIndex: number, entityId: number) => Bounds2D | unde
 
 /**
  * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut looking
- * down. An arrow spans only treads within `belowDepth` of the cut and inside its body's
- * `drawnBox`. An `IfcStair` that covers a drawn flight adds no second arrow.
+ * down, each spanning only the treads inside its body's `drawnBox`. An `IfcStair` that
+ * covers a drawn flight adds no arrow of its own, whether or not the flight has one.
  */
-export function buildStairArrowSymbols(
-  meshes: readonly MeshData[],
-  plane: SectionPlaneConfig,
-  belowDepth: number,
-  drawnBox: DrawnBox,
-): PlanSymbol[] {
+export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig, drawnBox: DrawnBox): PlanSymbol[] {
   if (!isStairArrowPlane(plane)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
-  const arrows: StairArrow[] = [];
+  const stairs: DrawnStair[] = [];
   for (const group of groups.values()) {
-    const arrow = stairArrow(group, plane, belowDepth, drawnBox);
-    if (arrow) arrows.push(arrow);
+    const stair = drawnStair(group, plane, drawnBox);
+    if (stair) stairs.push(stair);
   }
-  const flights = arrows.filter((a) => a.isFlight);
-  return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a, f))).map((a) => a.symbol);
+  const flights = stairs.filter((a) => a.isFlight);
+  const symbols: PlanSymbol[] = [];
+  for (const a of stairs) if (a.arrow && (a.isFlight || !flights.some((f) => covers(a, f)))) symbols.push(a.arrow);
+  return symbols;
 }
 
-function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number, drawnBox: DrawnBox): StairArrow | null {
+function drawnStair(group: readonly MeshData[], plane: SectionPlaneConfig, drawnBox: DrawnBox): DrawnStair | null {
   const first = group[0];
   const drawn = drawnBox(first.modelIndex ?? 0, first.expressId);
   if (!drawn) return null;
   // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
   // stringer undersides do not pull the fit down.
-  const cells = new Map<number, { x: number; y: number; h: number }>();
+  const cells = new Map<number, Cell>();
   for (const mesh of group) {
     const o = mesh.origin ?? [0, 0, 0];
     const p = mesh.positions;
@@ -101,21 +101,44 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     }
   }
   const points = [...cells.values()];
+  if (points.length === 0) return null;
+  let minH = Infinity, maxH = -Infinity;
+  const box = boundsEmpty();
+  for (const q of points) {
+    minH = Math.min(minH, q.h); maxH = Math.max(maxH, q.h);
+    box.min.x = Math.min(box.min.x, q.x); box.min.y = Math.min(box.min.y, q.y);
+    box.max.x = Math.max(box.max.x, q.x); box.max.y = Math.max(box.max.y, q.y);
+  }
+  const ifcType = first.ifcType ?? 'IfcStairFlight';
+  const arrow = minH < plane.position ? walkingArrow(points, plane.position, drawn) : null; // none when every tread is above the cut
+  return {
+    isFlight: ifcType.toLowerCase() === 'ifcstairflight',
+    box,
+    minH,
+    maxH,
+    arrow: arrow && {
+      kind: 'stair-arrow',
+      entityId: first.expressId,
+      ifcType,
+      modelIndex: first.modelIndex ?? 0,
+      lines: arrow.lines,
+      symbol: { ...generateStairArrow(arrow.lines[0].start, 'up', arrow.length, arrow.angle), entityId: first.expressId },
+    },
+  };
+}
+
+/** The arrow up the run of a walking surface, over the drawn treads below the cut, or `null`. */
+function walkingArrow(points: readonly Cell[], cut: number, drawn: Bounds2D): { lines: Line2D[]; length: number; angle: number } | null {
   const n = points.length;
   if (n < 4) return null;
   let cx = 0, cy = 0, hm = 0;
   for (const q of points) { cx += q.x; cy += q.y; hm += q.h; }
   cx /= n; cy /= n; hm /= n;
-  let sxx = 0, sxy = 0, syy = 0, sxh = 0, syh = 0, shh = 0, minH = Infinity, maxH = -Infinity;
-  const box = boundsEmpty();
+  let sxx = 0, sxy = 0, syy = 0, sxh = 0, syh = 0, shh = 0;
   for (const q of points) {
     const x = q.x - cx, y = q.y - cy, h = q.h - hm;
     sxx += x * x; sxy += x * y; syy += y * y; sxh += x * h; syh += y * h; shh += h * h;
-    minH = Math.min(minH, q.h); maxH = Math.max(maxH, q.h);
-    box.min.x = Math.min(box.min.x, q.x); box.min.y = Math.min(box.min.y, q.y);
-    box.max.x = Math.max(box.max.x, q.x); box.max.y = Math.max(box.max.y, q.y);
   }
-  if (minH >= plane.position) return null; // every tread is above the cut
   const det = sxx * syy - sxy * sxy;
   if (!(det > 1e-12) || !(shh > 0)) return null;
   const gx = (sxh * syy - syh * sxy) / det;
@@ -139,15 +162,13 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
   const dc = boundsCenter(drawn);
   const dMid = (dc.x - cx) * dir.x + (dc.y - cy) * dir.y;
   const reach = (Math.abs(dir.x) * (drawn.max.x - drawn.min.x) + Math.abs(dir.y) * (drawn.max.y - drawn.min.y)) / 2;
-  const d0 = dMid - reach, d1 = dMid + reach;
-  // Height along the run is hm + slope * s; the arrow spans the drawn treads in the projected band.
-  const sStart = Math.max(s0, d0, (plane.position - belowDepth - hm) / slope);
-  const sEnd = Math.min(s1, d1, (plane.position - hm) / slope);
+  // Height along the run is hm + slope * s; the arrow spans the drawn treads up to the cut.
+  const sStart = Math.max(s0, dMid - reach);
+  const sEnd = Math.min(s1, dMid + reach, (cut - hm) / slope);
   const length = sEnd - sStart;
   if (!(length >= MIN_LENGTH)) return null;
   const tm = (t0 + t1) / 2;
   const at = (s: number): Point2D => ({ x: cx + s * dir.x + tm * side.x, y: cy + s * dir.y + tm * side.y });
-  const start = at(sStart);
   const tip = at(sEnd);
   const head = Math.min(0.3, Math.max(0.1, length * 0.15));
   const back = at(sEnd - head);
@@ -155,19 +176,5 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     start: tip,
     end: { x: back.x + sign * side.x * head * 0.5, y: back.y + sign * side.y * head * 0.5 },
   });
-  const ifcType = first.ifcType ?? 'IfcStairFlight';
-  return {
-    isFlight: ifcType.toLowerCase() === 'ifcstairflight',
-    box,
-    minH,
-    maxH,
-    symbol: {
-      kind: 'stair-arrow',
-      entityId: first.expressId,
-      ifcType,
-      modelIndex: first.modelIndex ?? 0,
-      lines: [{ start, end: tip }, wing(1), wing(-1)],
-      symbol: { ...generateStairArrow(start, 'up', length, Math.atan2(dir.y, dir.x)), entityId: first.expressId },
-    },
-  };
+  return { lines: [{ start: at(sStart), end: tip }, wing(1), wing(-1)], length, angle: Math.atan2(dir.y, dir.x) };
 }

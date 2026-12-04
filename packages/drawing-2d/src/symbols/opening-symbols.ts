@@ -166,8 +166,7 @@ export async function generateWithPlanSymbols(
   // Door and window symbols replace their element's body; a stair arrow is drawn over it.
   const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
-  const belowDepth = config.projectionBelowDepth ?? config.projectionDepth;
-  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, belowDepth, drawnBoxes(drawing)) : [];
+  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, drawnBoxes(drawing)) : [];
   const planSymbols = [...openingSymbols, ...arrows];
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);

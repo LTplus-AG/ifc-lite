@@ -1,0 +1,312 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Render panel (#12386): the switch and every setting of the path-traced
+ * Render mode, docked in the right pane like Lighting (registry id `render`).
+ *
+ * Edits apply live. Grading (tone, exposure, contrast, saturation, vignette,
+ * bloom) re-composes the finished image at once; quality, light, ground and
+ * lens restart tracing, which the status line shows. Settings persist across
+ * sessions (`photoreal-settings-store.ts`).
+ */
+
+import { useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Crosshair, RotateCcw, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import '@/i18n/catalogues/render-panel.register';
+import { SegmentedControl } from '@/components/ui/segmented-control';
+import { IconButton } from '@/components/ui/icon-button';
+import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { toggleRenderWithNotice } from '@/lib/photoreal/photoreal-controls';
+import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from './render-panel-controls';
+import { RenderPanelIcon } from './render-panel-icon';
+import {
+  photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
+} from '@/lib/photoreal/photoreal-host';
+import {
+  getPhotorealHdriName, getPhotorealSettings, loadPhotorealHdri,
+  resetPhotorealSettings, subscribePhotorealSettings, updatePhotorealSettings,
+} from '@/lib/photoreal/photoreal-settings-store';
+import {
+  PHOTOREAL_LIMITS, PHOTOREAL_QUALITY_ORDER, PHOTOREAL_QUALITY_PRESETS,
+  type PhotorealBackground, type PhotorealSettings, type PhotorealToneMapping,
+} from '@/lib/photoreal/photoreal-settings';
+import { photorealStatusKey } from '@/lib/photoreal/photoreal-status';
+import {
+  armPhotorealFocusPick, photorealFocusPickBlocker, type PhotorealFocusPickStatus,
+} from '@/lib/photoreal/photoreal-focus-picker';
+import { useViewerStore } from '@/store';
+
+const TONE_OPTIONS: Array<{ value: PhotorealToneMapping; labelKey: TranslationKey }> = [
+  { value: 'agx', labelKey: 'renderPanel.look.tone.agx' },
+  { value: 'aces', labelKey: 'renderPanel.look.tone.aces' },
+  { value: 'linear', labelKey: 'renderPanel.look.tone.linear' },
+];
+
+const BACKGROUND_OPTIONS: Array<{ value: PhotorealBackground; labelKey: TranslationKey }> = [
+  { value: 'viewer', labelKey: 'renderPanel.scene.background.viewer' },
+  { value: 'sky', labelKey: 'renderPanel.scene.background.sky' },
+  { value: 'transparent', labelKey: 'renderPanel.scene.background.transparent' },
+];
+
+function useRenderState() {
+  const settings = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings, getPhotorealSettings);
+  const hdriName = useSyncExternalStore(subscribePhotorealSettings, getPhotorealHdriName, getPhotorealHdriName);
+  const active = useSyncExternalStore(subscribePhotoreal, photorealActive, photorealActive);
+  const stats = useSyncExternalStore(subscribePhotoreal, photorealStats, photorealStats);
+  const available = useSyncExternalStore(subscribePhotoreal, photorealAvailable, photorealAvailable);
+  return { settings, hdriName, active, stats, available };
+}
+
+export function RenderPanel({ onClose }: { onClose?: () => void }) {
+  const { t } = useTranslation();
+  const { settings, hdriName, active, stats, available } = useRenderState();
+  const set = (patch: Partial<PhotorealSettings>) => updatePhotorealSettings(patch);
+  const L = PHOTOREAL_LIMITS;
+  const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
+  const hostHasHeader = useContext(PanelHostHeaderContext);
+
+  useEffect(() => {
+    if (settings.environment === 'hdri') void loadPhotorealHdri();
+  }, [settings]);
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-2 border-b p-3">
+        {!hostHasHeader && <>
+          <RenderPanelIcon className="h-4 w-4 text-muted-foreground" />
+          <span className="flex-1 text-sm font-medium">{t('workspacePanels.panel.render')}</span>
+        </>}
+        <Button
+          type="button"
+          variant="toggle"
+          size="segment"
+          aria-pressed={active}
+          disabled={!active && !available}
+          onClick={toggleRenderWithNotice}
+          className="font-semibold uppercase"
+        >
+          {t('renderPanel.toggle')}
+        </Button>
+        {onClose && !hostHasHeader && (
+          <IconButton label={t('renderPanel.close')} className="h-6 w-6" onClick={onClose}>
+            <X className="h-3.5 w-3.5" />
+          </IconButton>
+        )}
+      </div>
+
+      <p role="status" aria-live="polite" className="border-b px-3 py-1.5 text-2xs text-muted-foreground">
+        {active ? t(photorealStatusKey(stats), {
+          samples: stats?.samples ?? 0,
+          total: samples,
+        }) : t(available ? 'renderPanel.status.off' : 'renderPanel.status.unavailable')}
+        {active && stats?.sunClamped && settings.environment === 'sky' && (
+          <span className="block text-warning">{t('renderPanel.light.sunClamped')}</span>
+        )}
+        {active && stats?.hdriFailed && (
+          <span className="block text-destructive">{t('renderPanel.light.hdriFailed')}</span>
+        )}
+      </p>
+
+      <div className="min-h-0 flex-1 overflow-y-auto p-2 flex flex-col gap-3 text-xs">
+        <Section title={t('renderPanel.quality.title')}>
+          <SegmentedControl size="sm"
+            label={t('renderPanel.quality.title')}
+            value={settings.quality}
+            options={PHOTOREAL_QUALITY_ORDER.map((q) => ({
+              value: q,
+              label: t(`renderPanel.quality.${q}`),
+            }))}
+            onValueChange={(quality) => set({ quality })}
+          />
+          <p className="text-muted-foreground">{t('renderPanel.quality.hint', { samples, bounces })}</p>
+        </Section>
+
+        <Section title={t('renderPanel.look.title')}>
+          <SettingSelect
+            label={t('renderPanel.look.tone.label')}
+            value={settings.toneMapping}
+            options={TONE_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+            onChange={(toneMapping) => set({ toneMapping })}
+          />
+          <Slider
+            label={t('renderPanel.look.exposure')} value={settings.exposureEv} neutral={0}
+            range={L.exposureEv} step={0.1} format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} EV`}
+            resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.look.exposure') })} onChange={(exposureEv) => set({ exposureEv })}
+          />
+          <Slider
+            label={t('renderPanel.look.contrast')} value={settings.contrast} neutral={1}
+            range={L.contrast} step={0.05} format={(v) => `${v.toFixed(2)}×`}
+            resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.look.contrast') })} onChange={(contrast) => set({ contrast })}
+          />
+          <Slider
+            label={t('renderPanel.look.saturation')} value={settings.saturation} neutral={1}
+            range={L.saturation} step={0.05} format={(v) => `${v.toFixed(2)}×`}
+            resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.look.saturation') })} onChange={(saturation) => set({ saturation })}
+          />
+          <Slider
+            label={t('renderPanel.look.vignette')} value={settings.vignette} neutral={0}
+            range={L.vignette} step={0.05} format={(v) => `${Math.round(v * 100)} %`}
+            resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.look.vignette') })} onChange={(vignette) => set({ vignette })}
+          />
+          <SettingSwitch label={t('renderPanel.look.bloom')} hint={t('renderPanel.look.bloomHint')} checked={settings.bloom} onChange={(bloom) => set({ bloom })} />
+        </Section>
+
+        <Section title={t('renderPanel.light.title')}>
+          <SegmentedControl size="sm"
+            label={t('renderPanel.light.environment')}
+            value={settings.environment}
+            options={[
+              { value: 'sky', label: t('renderPanel.light.sky') },
+              { value: 'hdri', label: t('renderPanel.light.hdri') },
+            ]}
+            onValueChange={(environment) => set({ environment })}
+          />
+          {settings.environment === 'hdri' && <HdriPicker name={hdriName} />}
+          <Slider
+            label={t('renderPanel.light.intensity')} value={settings.environmentIntensity} neutral={1}
+            range={L.environmentIntensity} step={0.05} format={(v) => `${v.toFixed(2)}×`}
+            resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.light.intensity') })} onChange={(environmentIntensity) => set({ environmentIntensity })}
+          />
+          {settings.environment === 'hdri' ? (
+            <Slider
+              label={t('renderPanel.light.rotation')} value={settings.environmentRotationDeg} neutral={0}
+              range={L.environmentRotationDeg} step={1} format={(v) => `${Math.round(v)}°`}
+              resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.light.rotation') })} onChange={(environmentRotationDeg) => set({ environmentRotationDeg })}
+            />
+          ) : (
+            <>
+              <SegmentedControl size="sm"
+                label={t('renderPanel.light.sun')}
+                value={settings.sunSource}
+                options={[
+                  { value: 'lighting', label: t('renderPanel.light.sunLighting') },
+                  { value: 'manual', label: t('renderPanel.light.sunManual') },
+                ]}
+                onValueChange={(sunSource) => set({ sunSource })}
+              />
+              {settings.sunSource === 'manual' && (
+                <>
+                  <Slider
+                    label={t('renderPanel.light.elevation')} value={settings.sunElevationDeg} neutral={35}
+                    range={L.sunElevationDeg} step={1} format={(v) => `${Math.round(v)}°`}
+                    resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.light.elevation') })} onChange={(sunElevationDeg) => set({ sunElevationDeg })}
+                  />
+                  <Slider
+                    label={t('renderPanel.light.azimuth')} value={settings.sunAzimuthDeg} neutral={225}
+                    range={L.sunAzimuthDeg} step={1} format={(v) => `${Math.round(v)}°`}
+                    resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.light.azimuth') })} onChange={(sunAzimuthDeg) => set({ sunAzimuthDeg })}
+                  />
+                </>
+              )}
+            </>
+          )}
+        </Section>
+
+        <Section title={t('renderPanel.scene.title')}>
+          <SettingSelect
+            label={t('renderPanel.scene.background.label')}
+            value={settings.background}
+            options={BACKGROUND_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))}
+            onChange={(background) => set({ background })}
+          />
+          <SettingSwitch label={t('renderPanel.scene.ground')} hint={t('renderPanel.scene.groundHint')} checked={settings.ground} onChange={(ground) => set({ ground })} />
+        </Section>
+
+        <Section title={t('renderPanel.camera.title')}>
+          <SettingSwitch label={t('renderPanel.camera.dof')} hint={t('renderPanel.camera.dofHint')} checked={settings.depthOfField} onChange={(depthOfField) => set({ depthOfField })} />
+          {settings.depthOfField && (
+            <>
+              <Slider
+                label={t('renderPanel.camera.fStop')} value={settings.fStop} neutral={5.6}
+                range={L.fStop} step={0.1} format={(v) => `f/${v.toFixed(1)}`}
+                resetTitle={t('renderPanel.resetValue', { setting: t('renderPanel.camera.fStop') })} onChange={(fStop) => set({ fStop })}
+              />
+              <SegmentedControl size="sm"
+                label={t('renderPanel.camera.focus')}
+                value={settings.focus}
+                options={[
+                  { value: 'target', label: t('renderPanel.camera.focusTarget') },
+                  { value: 'manual', label: t('renderPanel.camera.focusManual') },
+                ]}
+                onValueChange={(focus) => set({ focus })}
+              />
+              <FocusPicker available={available} focus={settings.focus} distance={settings.focusDistance} />
+              {settings.focus === 'manual' && (
+                <NumberField
+                  label={t('renderPanel.camera.focusDistance')} value={settings.focusDistance}
+                  range={L.focusDistance} unit="m" onChange={(focusDistance) => set({ focusDistance })}
+                />
+              )}
+            </>
+          )}
+        </Section>
+
+        <Button type="button" variant="ghost" size="sm" className="self-start gap-1.5 text-muted-foreground" onClick={resetPhotorealSettings}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          {t('renderPanel.resetAll')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const FOCUS_PICK_HINTS = {
+  perspective: 'renderPanel.camera.focusPickPerspective',
+  select: 'renderPanel.camera.focusPickSelect',
+  loading: 'renderPanel.camera.focusPickLoading',
+} as const;
+
+function FocusPicker({ available, focus, distance }: {
+  available: boolean;
+  focus: PhotorealSettings['focus'];
+  distance: number;
+}) {
+  const { t } = useTranslation();
+  const hintId = useId();
+  const blocker = useViewerStore(photorealFocusPickBlocker);
+  const [status, setStatus] = useState<PhotorealFocusPickStatus>('idle');
+  const release = useRef<(() => void) | undefined>(undefined);
+  const armed = status !== 'idle';
+  useEffect(() => () => release.current?.(), [available, focus, distance]);
+
+  const hint = blocker ? FOCUS_PICK_HINTS[blocker] : status === 'miss'
+    ? 'renderPanel.camera.focusPickMiss' : armed ? 'renderPanel.camera.focusPickHint' : undefined;
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Button type="button" variant="toggle" size="sm" aria-pressed={armed}
+        disabled={!available || blocker !== null} aria-describedby={hint ? hintId : undefined}
+        onClick={() => {
+          if (armed) release.current?.();
+          else release.current = armPhotorealFocusPick(
+            (focusDistance) => {
+              const current = getPhotorealSettings();
+              if (current.depthOfField && current.focus === focus && current.focusDistance === distance) {
+                updatePhotorealSettings({ focus: 'manual', focusDistance });
+              }
+            },
+            setStatus,
+          );
+        }}>
+        <Crosshair aria-hidden="true" />
+        {t('renderPanel.camera.focusPick')}
+      </Button>
+      <div role="status" id={hintId} className="text-2xs text-muted-foreground empty:hidden">
+        {hint && t(hint)}
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2 border-t pt-2 first:border-t-0 first:pt-0">
+      <h3 className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
+      {children}
+    </section>
+  );
+}

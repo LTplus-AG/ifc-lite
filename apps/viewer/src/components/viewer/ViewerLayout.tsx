@@ -34,6 +34,8 @@ import { ExtensionKeyboardBindings } from '@/components/extensions/ExtensionKeyb
 import { useModelUrlAutoload } from '@/hooks/useModelUrlAutoload';
 import { useProcessedModelAutoload } from '@/hooks/useProcessedModelAutoload';
 import { useArtifactDeepLink } from '@/hooks/useArtifactDeepLink';
+import { isFeatureEnabled } from '@/lib/features';
+import { setPhotorealProject } from '@/lib/photoreal/photoreal-settings-store';
 import { useViewerStore } from '@/store';
 import { joinRoomFromPageUrl } from '@/lib/collab/deep-link-join';
 import { toast } from '@/components/ui/toast';
@@ -88,6 +90,14 @@ export function ViewerLayout() {
   // Show the RFC §06 §7 privacy disclosure on first launch.
   usePrivacyDisclosure();
   const shortcutsDialog = useKeyboardShortcutsDialog();
+
+  useEffect(() => {
+    if (!isFeatureEnabled('view.render')) return;
+    setPhotorealProject(useViewerStore.getState().models.values());
+    return useViewerStore.subscribe((state, previous) => {
+      if (state.models !== previous.models) setPhotorealProject(state.models.values());
+    });
+  }, []);
 
   // ?model=<URL> autoload (#5851, load errors shown) and ?panel=/artifact deep links (#6927).
   useModelUrlAutoload();

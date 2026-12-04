@@ -64,9 +64,27 @@ test('fails above the baseline and names only the offending symbols', () => {
   assert.doesNotMatch(r.stderr, /sym_0@GLIBC_2\.34/);
 });
 
-test('fails on a GLIBC_ABI_* tag even when every numbered need is in range', () => {
+test('fails on a GLIBC_ABI_* tag newer than the baseline', () => {
   const r = runGate(['GLIBC_2.34', 'GLIBC_ABI_DT_RELR']);
   assert.equal(r.status, 1);
+  assert.match(r.stderr, /GLIBC_ABI_DT_RELR \(glibc 2\.36\), above the GLIBC_2\.35 baseline/);
+});
+
+test('passes a GLIBC_ABI_* tag the baseline provides', () => {
+  const r = runGate(['GLIBC_2.34', 'GLIBC_ABI_DT_RELR'], '2.36');
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('fails on a GLIBC_ABI_* tag it cannot date', () => {
+  const r = runGate(['GLIBC_2.34', 'GLIBC_ABI_SOMETHING_NEW'], '2.99');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /GLIBC_ABI_SOMETHING_NEW, which this gate cannot date/);
+});
+
+test('reports numbered and ABI offenders together', () => {
+  const r = runGate(['GLIBC_2.38', 'GLIBC_ABI_DT_RELR']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /sym_0@GLIBC_2\.38/);
   assert.match(r.stderr, /GLIBC_ABI_DT_RELR/);
 });
 

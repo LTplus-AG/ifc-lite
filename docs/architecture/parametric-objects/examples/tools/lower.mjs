@@ -186,7 +186,8 @@ const ROOT = {
 const INPUT_STRUCTURAL = ['type', 'optional', 'scope', 'schedulable', 'uri', 'portCode', 'displayUnit'];
 const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
 const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
-const TABLE_MEMBERS = [...TABLE_STRUCTURAL, 'rows', 'label', 'description'];
+const TABLE_LITERAL = ['label', 'description'];
+const TABLE_MEMBERS = [...TABLE_STRUCTURAL, ...TABLE_LITERAL, 'rows'];
 // Document members that hold no expression: literal-only ones and structural ones. The expression
 // walks skip them and inline tables.
 const ROOT_LITERAL = ['flex', 'migrations', 'rows'];
@@ -608,7 +609,7 @@ export function lower(doc) {
       for (const [name, t] of Object.entries(v)) {
         if (!isPlainObject(t)) throw new Error(`tables.${name} is not an object`);
         closed(t, TABLE_MEMBERS, `tables.${name}`);
-        for (const f of ['label', 'description']) if (Object.hasOwn(t, f)) checkLiteral(t[f], `tables.${name}.${f}`);
+        for (const f of TABLE_LITERAL) if (Object.hasOwn(t, f)) checkLiteral(t[f], `tables.${name}.${f}`);
         for (const f of TABLE_STRUCTURAL) if (Object.hasOwn(t, f)) checkStructural(t[f], `tables.${name}.${f}`);
         for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
       }

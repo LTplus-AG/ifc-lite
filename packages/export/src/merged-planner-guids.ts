@@ -42,7 +42,7 @@
  */
 
 import { isTypeObject } from './merged-content-key.js';
-import { canUnifyByGlobalId, matchCopy, recordOrigin, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
+import { canUnifyByGlobalId, matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
@@ -71,11 +71,6 @@ export interface PlannerGuidModel {
   isIncluded: (localId: number) => boolean;
 }
 
-const sourceText = ({ bytes, index }: ModelOrigin, id: number): string => {
-  const span = index.get(id)!;
-  return bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
-};
-
 /** The emit pass's GlobalId records, replayed conservatively across one merge. */
 export class PlannerGuids {
   private readonly records = new Map<string, GuidRecord>();
@@ -102,7 +97,7 @@ export class PlannerGuids {
       const type = model.typeOf(id);
       // An earlier record exists: the emit pass unifies or re-stamps, and never records this GlobalId again.
       settled.add(id);
-      if (isTypeObject(type)) for (const set of typeSetIds(sourceText(model.origin, id))) typeSets.add(set);
+      if (isTypeObject(type)) for (const set of typeSetIds(textOf(model.origin.bytes, model.origin.index.get(id)!))) typeSets.add(set);
       const prior = this.records.get(guid)!;
       if (model.isFirst || !model.compatible || prior === null || !model.canUnify(type)) continue;
       const later = recordOrigin(model.origin, id);

@@ -25,38 +25,40 @@
  * ({@link typeSetIds}). The Rust twin is `merged/type_sets.rs`.
  */
 
-import { asSourceBytes, type IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
-import { referencesOf } from './merged-orphan-shape.js';
+import { argRefs } from './merged-empty-containers-refs.js';
+import { textOf } from './merged-guid.js';
 import { readStepSlots } from './step-argument-parser.js';
+import { refsOutsideStrings } from './step-subset-relations.js';
 
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
   const slot = readStepSlots(record)?.slots[HAS_PROPERTY_SETS];
-  return slot === undefined ? [] : referencesOf(`#0=X(${slot})`);
+  return slot === undefined ? [] : refsOutsideStrings(slot);
 }
 
 /** The local ids of one later model that no written record would name: see the module header. */
-export function withheldTypeSets(index: CompleteEntityIndex, source: Uint8Array | IfcSourceBytes, skipped: ReadonlySet<number>, rooted: ReadonlyMap<number, string>): number[] {
-  const bytes = asSourceBytes(source);
-  const text = (id: number) => { const ref = index.get(id)!; return bytes.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength); };
+export function withheldTypeSets(index: CompleteEntityIndex, bytes: IfcSourceBytes, skipped: ReadonlySet<number>, rooted: ReadonlyMap<number, string>): number[] {
+  const refsOf = (id: number) => { const ref = index.get(id)!; return argRefs(bytes.slice(ref.byteOffset, ref.byteOffset + ref.byteLength)); };
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (!skipped.has(id) || !isTypeObject(index.get(id)!.type.toUpperCase())) continue;
-    for (const set of typeSetIds(text(id))) {
+    for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
       const ref = index.get(set);
       if (ref !== undefined && !skipped.has(set) && isPropertySetDefinition(ref.type.toUpperCase())) candidates.add(set);
     }
   }
   if (candidates.size === 0) return [];
   for (const id of candidates) { // grows while iterated: a breadth-first walk
-    for (const next of referencesOf(text(id))) if (index.has(next) && !skipped.has(next) && !rooted.has(next)) candidates.add(next);
+    for (const next of refsOf(id)) if (index.has(next) && !skipped.has(next) && !rooted.has(next)) candidates.add(next);
   }
   const namedBy = new Map<number, number[]>();
   for (const [id] of index) {
-    for (const named of referencesOf(text(id))) {
-      if (named === id || !candidates.has(named)) continue;
+    if (skipped.has(id)) continue; // a skipped record names nothing in the output
+    for (const named of refsOf(id)) {
+      if (named === id || !candidates.has(named)) continue; // a record naming itself does not keep itself
       const by = namedBy.get(named);
       if (by === undefined) namedBy.set(named, [id]);
       else by.push(id);
@@ -66,7 +68,7 @@ export function withheldTypeSets(index: CompleteEntityIndex, source: Uint8Array 
   for (let grew = true; grew;) {
     grew = false;
     for (const id of candidates) {
-      if (withheld.has(id) || !namedBy.get(id)!.every(by => skipped.has(by) || withheld.has(by))) continue;
+      if (withheld.has(id) || !(namedBy.get(id) ?? []).every(by => withheld.has(by))) continue;
       withheld.add(id);
       grew = true;
     }

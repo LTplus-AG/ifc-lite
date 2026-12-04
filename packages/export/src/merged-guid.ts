@@ -87,7 +87,8 @@ export interface RecordOrigin {
 /** Local id `localId` of the model `origin` describes, as {@link unifiesByContent} reads it. */
 export const recordOrigin = (origin: ModelOrigin, localId: number): RecordOrigin => ({ origin, span: origin.index.get(localId)! });
 
-const textOf = (bytes: IfcSourceBytes, span: RecordSpan) => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
+/** A record's source text. */
+export const textOf = (bytes: IfcSourceBytes, span: RecordSpan): string => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
 function contentKeyOf({ origin, span }: RecordOrigin): string {
   return stepContentKey(textOf(origin.bytes, span), id => {

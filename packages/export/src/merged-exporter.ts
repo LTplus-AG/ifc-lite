@@ -1108,7 +1108,7 @@ export class MergedExporter {
         sharedRemap.set(id, prior.finalId);
         skipEntityIds.add(id);
       }
-      for (const id of withheldTypeSets(completeIndex, source, skipEntityIds, localGuids)) skipEntityIds.add(id); // sets only a unified type named (#12648)
+      for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids)) skipEntityIds.add(id); // sets only a unified type named (#12648)
     }
 
     return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart };

@@ -210,6 +210,18 @@ fn a_polygonal_set_with_voids_writes_inner_bounds() {
 }
 
 #[test]
+fn a_map_another_record_names_is_kept_and_refused() {
+    // Leaving it out would leave #32 naming a record the output does not have.
+    let data = format!("{}\n#30=IFCCOLOURRGBLIST(((1.,0.,0.)));\n#31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));\n#32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);", cube(".T.", "$"));
+    let refused = convert("IFC4", &data).expect_err("a kept map has no IFC2X3 form");
+    // The map and the colour list it names both stay; the first one written is refused.
+    assert!(
+        refused.contains("IFCINDEXEDCOLOURMAP") || refused.contains("IFCCOLOURRGBLIST"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn colour_maps_are_dropped_and_reported() {
     let data = format!("{}\n#30=IFCCOLOURRGBLIST(((1.,0.,0.)));\n#31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));", cube(".T.", "$"));
     let (out, warnings) = convert("IFC4", &data).unwrap();

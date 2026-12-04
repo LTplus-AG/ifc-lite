@@ -62,18 +62,23 @@ export function omitResources(
   for (const id of consumers) {
     for (const f of new Set(facesOf(id) ?? [])) faces.set(f, (faces.get(f) ?? 0) + 1);
   }
+  const maps: [MapType, number, number[]][] = [];
   for (const type of MAP_TYPES) {
     const [mapped, only] = MAP_SLOTS[type];
     for (const id of source.ids(type)) {
       const slots = source.slots(id);
       const target = slotRef(slots?.[mapped] ?? '');
-      if (target === null || !sets.has(target)) continue;
-      omitted.add(id);
-      dropped.set(type, (dropped.get(type) ?? 0) + 1);
-      for (const r of new Set(only.flatMap((slot) => named(slots?.[slot])))) claims.set(r, (claims.get(r) ?? 0) + 1);
+      if (target !== null && sets.has(target)) maps.push([type, id, [...new Set(only.flatMap((slot) => named(slots?.[slot])))]]);
     }
   }
-  const uses = source.referrers(new Set([...claims.keys(), ...faces.keys()]));
+  const uses = source.referrers(new Set([...claims.keys(), ...faces.keys(), ...maps.flatMap(([, id, only]) => [id, ...only])]));
+  // A map another record names stays, and the export refuses it, rather than leave that name dangling.
+  for (const [type, id, only] of maps) {
+    if (uses.has(id)) continue;
+    omitted.add(id);
+    dropped.set(type, (dropped.get(type) ?? 0) + 1);
+    for (const r of only) claims.set(r, (claims.get(r) ?? 0) + 1);
+  }
   const settle = (counts: ReadonlyMap<number, number>) => {
     for (const [id, n] of counts) if (uses.get(id) === n) omitted.add(id);
   };

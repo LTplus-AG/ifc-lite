@@ -149,6 +149,17 @@ ${shape(12, '#11')}`;
     expect(warnings.join('\n')).toMatch(/1 IfcIndexedColourMap dropped/);
   });
 
+  it('keeps a map another record names, and refuses it, rather than leave that name dangling', async () => {
+    const data = `${cube('.T.')}
+#30=IFCCOLOURRGBLIST(((1.,0.,0.)));
+#31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));
+#32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);`;
+    // The map and the colour list it names both stay; the first one written is refused.
+    await expect(convert(data)).rejects.toThrow(/Cannot convert #(30=IFCCOLOURRGBLIST|31=IFCINDEXEDCOLOURMAP)/);
+    const report = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');
+    expect(report.entries.find((e) => e.sourceType === 'IFCINDEXEDCOLOURMAP')).toMatchObject({ kind: 'blocked', expressIds: [31] });
+  });
+
   it('refuses an index outside the point list', async () => {
     const data = cube('.T.').replace('(1,3,2)', '(1,3,99)');
     await expect(convert(data)).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*index 99 of 8/);

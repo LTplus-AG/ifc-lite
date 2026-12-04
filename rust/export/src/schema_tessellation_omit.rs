@@ -106,6 +106,8 @@ pub(crate) fn omit_resources(
             *faces.entry(*f).or_insert(0) += 1;
         }
     }
+    // The maps over a converted set, with the records each one alone may name.
+    let mut maps: Vec<(u32, usize, HashSet<u32>)> = Vec::new();
     for (&id, ty) in kinds {
         let Some(at) = MAPS.iter().position(|m| m.0 == ty) else {
             continue;
@@ -114,26 +116,34 @@ pub(crate) fn omit_resources(
         let Some(slots) = slots_of(content, &spans[&id]) else {
             continue;
         };
-        let Some(target) = slots.get(mapped).and_then(|s| slot_ref(s)) else {
-            continue;
-        };
-        if !done.contains(&target) {
-            continue;
+        if slots
+            .get(mapped)
+            .and_then(|s| slot_ref(s))
+            .is_some_and(|t| done.contains(&t))
+        {
+            let refs = only
+                .iter()
+                .filter_map(|&n| slots.get(n))
+                .flat_map(|s| named(s))
+                .collect();
+            maps.push((id, at, refs));
         }
+    }
+    let wanted: HashSet<u32> = maps
+        .iter()
+        .flat_map(|(id, _, refs)| refs.iter().copied().chain([*id]))
+        .collect();
+    let uses = count_uses(content, kept, &|r| {
+        claims.contains_key(&r) || faces.contains_key(&r) || wanted.contains(&r)
+    });
+    // A map another record names stays, and the export refuses it, rather than leave that name dangling.
+    for (id, at, refs) in maps.into_iter().filter(|(id, _, _)| !uses.contains_key(id)) {
         out.ids.insert(id);
         out.maps[at] += 1;
-        let refs: HashSet<u32> = only
-            .iter()
-            .filter_map(|&n| slots.get(n))
-            .flat_map(|s| named(s))
-            .collect();
         for r in refs {
             *claims.entry(r).or_insert(0) += 1;
         }
     }
-    let uses = count_uses(content, kept, &|r| {
-        claims.contains_key(&r) || faces.contains_key(&r)
-    });
     for (&id, n) in &claims {
         if uses.get(&id) == Some(n) {
             out.ids.insert(id);

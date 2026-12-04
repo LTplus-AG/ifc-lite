@@ -111,26 +111,36 @@ const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '!', ..
 const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
 // Arity [min, max] of every operator and of the builtins whose signature the sketch gives; the
 // rest (signature pending) are not checked.
-const ARITY = { neg: [1, 1], '!': [1, 1], if: [3, 3], min: [2, Infinity], max: [2, Infinity], abs: [1, 1], floor: [1, 1],
-  ceil: [1, 1], round: [1, 1], roundTo: [2, 2], approx: [3, 3], sqrt: [1, 1], pow: [2, 2], div: [2, 2], mod: [2, 2],
-  sin: [1, 1], cos: [1, 1], tan: [1, 1], atan2: [2, 2], isSet: [1, 1], isBound: [1, 1], lookup: [4, 4], concat: [2, Infinity],
-  format: [2, 2], get: [2, 2], lambda: [2, 2] };
-for (const o of Object.keys(PRIO)) if (o !== '=>') ARITY[o] = [2, 2];
-const ORDERING = new Set(['<', '<=', '>', '>=']);
+const ARITY = {};
+for (const [range, names] of [
+  [[1, 1], ['neg', '!', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'sin', 'cos', 'tan', 'isSet', 'isBound']],
+  [[2, 2], ['roundTo', 'pow', 'div', 'mod', 'atan2', 'format', 'get', 'lambda', ...Object.keys(PRIO).filter((o) => o !== '=>')]],
+  [[3, 3], ['if', 'approx']],
+  [[4, 4], ['lookup']],
+  [[2, Infinity], ['min', 'max', 'concat']],
+]) for (const name of names) ARITY[name] = range;
+const CMP = { '<': (x, y) => x < y, '<=': (x, y) => x <= y, '>': (x, y) => x > y, '>=': (x, y) => x >= y };
+const ORDERING = new Set(Object.keys(CMP));
 const isLitOf = (n, test) => n && n.op === 'lit' && n.args.length === 1 && test(n.args[0]);
 const isName = (n) => n && n.op === 'ref' && n.args.length === 1;
+// Builtins whose arguments must be literals or names: [test over the arguments, error].
+const ARG_RULES = {
+  pow: [(a) => isLitOf(a[1], (v) => Number.isSafeInteger(v) && v >= 0), 'pow takes a non-negative integer literal exponent'],
+  lookup: [(a) => isName(a[0]) && a[1].op === 'list' && isLitOf(a[2], (v) => typeof v === 'string')
+    && isLitOf(a[3], (v) => ['exact', 'nearest', 'range'].includes(v)), 'lookup takes a table name, a list, a column literal and a mode literal'],
+  format: [(a) => isLitOf(a[1], (v) => typeof v === 'string' && /^0+(\.0+)?$/.test(v)), 'format takes a pattern literal'],
+  isSet: [(a) => isName(a[0]), 'isSet takes a name'],
+  isBound: [(a) => isName(a[0]), 'isBound takes a name'],
+  get: [(a) => typeof a[1] === 'string', 'get takes a value and a field name'],
+};
 // Load-time call rules: arity, literal-only arguments, no ordering of enum members. Checked on
 // every node, so untaken branches too.
 function checkCall(n) {
   const [lo, hi] = ARITY[n.op] || [0, Infinity];
   if (n.args.length < lo || n.args.length > hi) throw new Error(`${n.op} takes ${lo === hi ? lo : `${lo} or more`} arguments, got ${n.args.length}`);
   const a = n.args;
-  if (n.op === 'pow' && !isLitOf(a[1], (v) => Number.isSafeInteger(v) && v >= 0)) throw new Error('pow takes a non-negative integer literal exponent');
-  if (n.op === 'lookup' && !(isName(a[0]) && a[1].op === 'list' && isLitOf(a[2], (v) => typeof v === 'string')
-    && isLitOf(a[3], (v) => ['exact', 'nearest', 'range'].includes(v)))) throw new Error('lookup takes a table name, a list, a column literal and a mode literal');
-  if (n.op === 'format' && !isLitOf(a[1], (v) => typeof v === 'string' && /^0+(\.0+)?$/.test(v))) throw new Error('format takes a pattern literal');
-  if ((n.op === 'isSet' || n.op === 'isBound') && !isName(a[0])) throw new Error(`${n.op} takes a name`);
-  if (n.op === 'get' && typeof a[1] !== 'string') throw new Error('get takes a value and a field name');
+  const rule = ARG_RULES[n.op];
+  if (rule && !rule[0](a)) throw new Error(rule[1]);
   if (ORDERING.has(n.op) && a.some((x) => isLitOf(x, (v) => v !== null && typeof v === 'object' && 'enum' in v))) throw new Error('enum members are unordered');
   return n;
 }
@@ -166,13 +176,13 @@ class Parser {
     let n; const t = this.pop(); let paren = false;
     // Unary minus whose next token is a numeral folds into it, whitespace or not.
     if (t === '-' && /^[0-9]/.test(this.peek() || '')) n = this.number(this.pop(), -1);
-    else if (t === '-' || t === '!') n = checkCall(ast(t === '-' ? 'neg' : '!', this.expr(8)));
+    else if (t === '-' || t === '!') n = ast(t === '-' ? 'neg' : '!', this.expr(8));
     else if (t === '(') { n = this.expr(); this.expect(')'); paren = true; }
     else if (t === '[') n = ast('list', ...this.items(']'));
     else if (t.startsWith('"')) n = ast('lit', nfc(JSON.parse(t)));
     else if (t === 'true' || t === 'false') n = ast('lit', t === 'true');
     else if (/^[0-9]/.test(t)) n = this.number(t, 1);
-    else if (this.peek() === '(') { this.pop(); n = checkCall(ast(known(t), ...this.items(')'))); }
+    else if (this.peek() === '(') { this.pop(); n = ast(known(t), ...this.items(')')); }
     else n = ast('ref', identifier(t, 'a name'));
     // A field after a name extends the ref path; after any other expression, a parenthesised one
     // included, it is get(value, "field").
@@ -182,7 +192,7 @@ class Parser {
         if (!memberIds(this.enums[n.args[0]]).includes(f)) throw new Error('enum member ' + f);
         n = ast('lit', { enum: n.args[0], member: f });
       } else if (!paren && n.op === 'ref') n = ast('ref', ...n.args, f);
-      else n = checkCall(ast('get', n, f));
+      else n = ast('get', n, f);
       paren = false;
     }
     if (isName(n) && this.enums[n.args[0]]) throw new Error('a bare enum name is not a value: ' + n.args[0]);
@@ -192,11 +202,11 @@ class Parser {
       const op = this.pop();
       if (op === '=>' && !isName(n)) throw new Error('a lambda variable must be a name');
       const rhs = this.expr(op === '=>' ? p : p + 1);
-      n = op === '=>' ? ast('lambda', n.args[0], rhs) : checkCall(ast(op, n, rhs));
+      n = op === '=>' ? ast('lambda', n.args[0], rhs) : ast(op, n, rhs);
     }
     return n;
   }
-  parse() { const n = this.expr(); if (this.i !== this.t.length) throw new Error('trailing ' + this.t.slice(this.i)); return n; }
+  parse() { const n = this.expr(); if (this.i !== this.t.length) throw new Error('trailing ' + this.t.slice(this.i)); checkTree(n); return n; }
 }
 
 // Lowering by position, after the Member kinds table in the sketch. Each member of a known shape
@@ -250,6 +260,8 @@ function checkAst(n) {
   if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
   checkCall(n);
 }
+// The same checks on every node of a parsed tree; lit arguments and name strings are not nodes.
+const checkTree = (n) => { checkAst(n); if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') checkTree(a); };
 // A literal-only value holds no AST node at any depth. A string there is a string, even one
 // beginning with `=`: that marks expression text only in fields that accept expressions.
 function checkLiteral(x, where) {
@@ -489,10 +501,7 @@ export function evaluator(doc, given, packages = {}, context = {}) {
       case '*': return int(n, ev(a[0]) * ev(a[1]));
       case '/': { const d = ev(a[1]); if (d === 0) throw new Error('division by zero'); return finite(ev(a[0]) / d); }
       case 'neg': return int(n, -ev(a[0]));
-      case '<': return order((x, y) => x < y, ev(a[0]), ev(a[1]));
-      case '<=': return order((x, y) => x <= y, ev(a[0]), ev(a[1]));
-      case '>': return order((x, y) => x > y, ev(a[0]), ev(a[1]));
-      case '>=': return order((x, y) => x >= y, ev(a[0]), ev(a[1]));
+      case '<': case '<=': case '>': case '>=': return order(CMP[n.op], ev(a[0]), ev(a[1]));
       case '==': return ev(a[0]) === ev(a[1]);
       case '!=': return ev(a[0]) !== ev(a[1]);
       case '&&': return ev(a[0]) && ev(a[1]);
@@ -512,7 +521,7 @@ export function evaluator(doc, given, packages = {}, context = {}) {
         return values[name] !== null;
       }
       case 'isBound': {
-        const name = a[0].op === 'ref' && a[0].args.length === 1 ? a[0].args[0] : null;
+        const name = isName(a[0]) ? a[0].args[0] : null;
         if (!name || !has(doc.context || {}, name)) throw new Error('isBound takes a context name');
         return context[name] != null;
       }

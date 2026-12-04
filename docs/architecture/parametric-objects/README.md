@@ -1,10 +1,9 @@
 # ifcx-param: parametric building products for IFCX
 
-Status: proposal draft, December 2026. The example tools are MPL-2.0, like the rest of the
-repository; the specification text is not yet licensed for reuse, and its licence must be
-settled before circulation ([ADR 0018](adr/0018-licence-and-output-grant.md)). Author and owner: Louis Trümpler, who maintains ifc-lite. Design
-only. Every decision record is a draft awaiting the owner ([ADRs](adr/README.md)); open
-questions are [below](#questions-for-the-owner).
+Status: proposal draft, December 2026. The specification text is not yet licensed for reuse
+([ADR 0018](adr/0018-licence-and-output-grant.md)). Author and owner: Louis Trümpler, who
+maintains ifc-lite. Design only. Every decision record is a draft awaiting the owner
+([ADRs](adr/README.md)); open questions are [below](#questions-for-the-owner).
 
 A manufacturer publishes one wall-hung basin as a single definition: typed widths, depths and
 waste outlet, a catalog of article rows, and the rules that turn a row into a shape, ports and

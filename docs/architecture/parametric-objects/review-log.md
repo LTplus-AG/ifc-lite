@@ -114,7 +114,5 @@ reduced to a change log.
 
 ## State after round 7
 
-Not run: any evaluator but the example tools'; revolve tessellation; wasm32 output; IFC
-export; performance; the ETIM MC importer. Not established: the MEP type link in
-`catalog-products.ifcx`, the output grant's legal effect, every changed decision. Blocking
-circulation: the licence for the specification text.
+See the [open points](examples/README.md#open-points) and
+[what was run](examples/README.md#what-was-run).

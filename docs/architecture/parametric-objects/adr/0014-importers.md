@@ -58,7 +58,6 @@ out of scope for every v1.x release.
 
 * An MC class gains product geometry only once its reference definition exists; row data
   alone does not produce a shape.
-* The standard contains no host-specific code.
 * Until a host integration instantiates definitions natively, a manufacturer still
   maintains native host content.
 * Host formulas need translation with documented rounding and unit differences. Geometry

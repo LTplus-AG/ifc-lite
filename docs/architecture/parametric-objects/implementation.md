@@ -91,7 +91,7 @@ file. This exception sits against the Rust-first rule in AGENTS.md:6.
 | `difference` | `ClippingProcessor::subtract_operand` (plain weld, boolean-operand path) | `csg/mod.rs` | some `GroupCut::Rejected` variants (`GroupReject` in `csg/group_cut.rs`), see below |
 | clip planes | `ClippingProcessor::clip_mesh(&Mesh, &Plane) -> Result<Mesh>`; keeps front triangles and splits straddlers, does not cap the cut | `csg/mod.rs` | `Err` |
 | `union` | `kernel::mesh_bridge::union` | `kernel/mesh_bridge.rs` | budget trip, see below |
-| `revolve` | none; `rust/param` tessellates it under the segment-count rules ([M0 deliverable 8](#m0-specification-deliverables)) | proposed | |
+| `revolve` | none; `rust/param` tessellates it under the [segment-count rule](spec-sketch.md#tessellation) | proposed | |
 
 `subtract_mesh` (`csg/mod.rs`) applies the opening weld the void router needs; it serves
 host openings from M2 and is not used for `difference`. `GroupCut::Cut` and `Retessellated`
@@ -293,7 +293,7 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
 3. **Text grammar and lowering.** Lexing, escapes, precedence, member paths, lists,
    records, lambdas, and the [lowering rules](spec-sketch.md#lowering) already decided:
    literals to `lit` with SI double and dimension, minus folded into literals, enum members
-   to typed `lit`, names to `ref`, and a unit name is a unit only directly after a numeric literal.
+   to typed `lit`, names to `ref`, and unit names per [lowering rule 6](spec-sketch.md#lowering).
 4. **Type and numeric annex.** Operator signatures, branch unification, integer overflow,
    floor division, signed zero, the `deg` constant, `pow` multiplication order, and the
    full unit table with catalog units and a compound-unit grammar (`kg/m3`, `W/(m2.K)`);
@@ -308,8 +308,8 @@ M0 writes the normative text and vectors; the [spec sketch](spec-sketch.md) show
 7. **Evaluation order and diagnostics.** One typed DAG across derived values, ops and
    bindings; stable error codes and field paths; no partial writes.
 8. **Op catalogue.** Every v1.0 op with fields, defaults, id rules, `when`, `switch`, the
-   success and failure variants of each geometry call, and revolve orientation. It owns the
-   fixed segment-count rules for every curved op, circles and arcs included.
+   success and failure variants of each geometry call, and revolve orientation. It fixes the
+   [segment-count rule](spec-sketch.md#tessellation).
 9. **Transform equations, identity fixtures and use-site addresses.** Matrix convention,
    reflection and winding per record kind; canonical name bytes for child paths and
    GlobalIds, repeat keys included.

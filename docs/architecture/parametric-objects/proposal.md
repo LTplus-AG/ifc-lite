@@ -1,11 +1,9 @@
 # ifcx-param proposal
 
 Status: draft for buildingSMART technical readers, December 2026. Author: Louis Trümpler, who
-maintains ifc-lite ("the owner" in these documents). The example tools are MPL-2.0, like
-the rest of the repository; the specification text is not yet licensed for reuse, and its
-licence and contributor rights must be settled before it is circulated
-([ADR 0018](adr/0018-licence-and-output-grant.md)). Terms are
-defined in the [glossary](spec-sketch.md#glossary); decisions are in the [ADRs](adr/README.md).
+maintains ifc-lite ("the owner" in these documents). The specification text is not yet
+licensed for reuse ([ADR 0018](adr/0018-licence-and-output-grant.md)). Terms are defined in
+the [glossary](spec-sketch.md#glossary); decisions are in the [ADRs](adr/README.md).
 
 ## Problem
 

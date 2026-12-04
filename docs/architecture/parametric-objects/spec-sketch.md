@@ -18,7 +18,7 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 | document digest | SHA-256 of a canonical document's bytes. A pin names a document by `id@version` plus this digest. |
 | procedural record | A geometry record an op emits, which a kernel meshes. |
 | canonical record | A procedural or derived record serialised as RFC 8785 bytes under the record schema (M0). |
-| segment-count rule | The fixed rule, per curved op, for how many segments a kernel meshes a curve with ([M0 deliverable 8](implementation.md#m0-specification-deliverables)). |
+| segment-count rule | The fixed rule, per curved op, for how many segments a kernel meshes a curve with ([Tessellation](#tessellation)). |
 | evaluation digest | SHA-256 of a definition without its metadata. Metadata edits leave it unchanged. |
 | type node | The IFCX node for one product type: class, pin, values, catalog fields. |
 | occurrence | A placed instance that inherits a type node and carries the baked geometry. |
@@ -88,8 +88,8 @@ material `default` is a `{uri}` literal; a writer resolves it to a material node
 `{ref}`, so no value key or hash holds the URI.
 
 **Logic and output.** A derived value, and an interface output (v1.1), is `{type, expr}`. A check is
-`{expr, severity, message}` with severity `error` or `warning`. `interface.anchors` maps an id
-to `{point}`. `properties` maps a property key to an expression; a writer puts it on the type
+`{expr, severity, message}` with severity `error` or `warning`; any other severity is a load
+error. `interface.anchors` maps an id to `{point}`. `properties` maps a property key to an expression; a writer puts it on the type
 node when every input it reads is type-scoped, otherwise on each occurrence. A type node
 written from a row also carries `bsi::ifc::prop::TypeName` set to the row id.
 
@@ -194,7 +194,6 @@ dimension `{m: 1, rad: 1}`, not a length; write `r * θ / 1 rad`. There is no `p
 | `&&`, `\|\|`, `!` | booleans | boolean |
 | unary `-` | a number | the same type |
 
-Enum members are unordered: only `==` and `!=` apply, and ordering an enum is a load error.
 Lists are not comparable. Any other operand combination is a load error where the types are
 static. Integer results are range-checked ([Error model](#evaluation-and-errors)).
 
@@ -207,10 +206,10 @@ these rules and the [operator table](#operators) produce the same bytes and so t
 digests.
 
 Expression text is a sequence of tokens: a numeral `0|[1-9][0-9]*` with an optional `.` and
-one or more fraction digits (no sign, exponent, bare `.5` or trailing `1.`; a leading zero is
-a load error), a name `[A-Za-z_][A-Za-z0-9_]*`, a JSON string, and the operators and
-punctuation of the [operator table](#operators). Whitespace between two tokens is ignored, so
-`2mm` and `2 mm` are the same. A trailing comma in a call or list, and any other character, is
+one or more fraction digits (no sign, exponent, bare `.5` or trailing `1.`), a name
+`[A-Za-z_][A-Za-z0-9_]*`, a JSON string, and the operators and punctuation of the
+[operator table](#operators). Whitespace between two tokens is ignored, so `2mm` and `2 mm`
+are the same. A trailing comma in a call or list, and any other character, is
 a load error. Lowering writes every string in NFC; a lone surrogate is a load error, and a
 loader rejects a document whose ids or keys are not NFC.
 
@@ -252,9 +251,7 @@ loader rejects a document whose ids or keys are not NFC.
     Builtin arity, literal-only arguments and argument types are checked at load, in untaken
     branches too.
 
-The examples were lowered by [examples/tools/lib.mjs](examples/tools/lib.mjs), written to
-follow these rules for the units below; its own [selftest.mjs](examples/tools/selftest.mjs)
-is the only check of it in this folder.
+The examples were produced by a non-conforming [example tool](examples/README.md).
 
 ### Units
 
@@ -827,14 +824,12 @@ produces a key, the writer deletes that child in its own layer and reports it.
 5. **Checks**, reading derived values and datums (v1.1). Every check is evaluated.
    A failed `error` check means no geometry and no outputs; a failed `warning` check is a
    diagnostic. An error in a check's expression fails that check with severity `error`; the
-   other checks are still evaluated. A check's expression is boolean, and a `severity` other
-   than `error` or `warning` is a load error.
+   other checks are still evaluated. A check's expression is boolean.
 6. **Geometry** per representation in the effective bake profile. An op whose `when` is
    false yields nothing and its arguments are not evaluated.
-7. **Mesh** in a cancellable worker. Curves use the fixed [segment-count rules](#glossary). A boolean the
-   kernel rejects, or a deterministic limit exceeded, makes the instance failed. A watchdog
-   (peak memory, kernel steps, wall time) that fires leaves it pending. Neither stores a
-   partial result.
+7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation). A boolean
+   the kernel rejects is an error. A deterministic limit or a watchdog ends the instance
+   [failed or pending](#glossary).
 8. **Cut** hosts (v1.1).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifc` attributes, generated
    children, diagnostics. A fatal error writes nothing; a stored body stays, shown with a
@@ -854,6 +849,12 @@ that check (step 5). An error in a derived value nothing reads has no effect.
 come from one pinned reference math library, chosen in M0, and
 `sqrt` and arithmetic are IEEE 754 binary64 ([ADR 0004](adr/0004-numeric-determinism.md)). Geometry is compared within a
 tolerance.
+
+### Tessellation
+
+A kernel meshes each curved op, circles and arcs included, with a fixed number of segments.
+The segment counts are normative because they determine the meshes and so the output
+digests. The rule itself is pending ([M0 deliverable 8](implementation.md#m0-specification-deliverables)).
 
 ## Federation and merge
 
@@ -879,10 +880,10 @@ ignore them.
 *Release: v1.0.*
 
 Semantic counters (static cost, expansion, lookup work, text and list bytes) are meant to
-be deterministic: exceeding one makes the instance failed with a specified error code, and
-the draft proposes a conformance case for each. Peak memory, kernel work and wall time are
-implementation watchdogs: one that fires leaves the instance pending, never failed, and is
-not conformance-tested ([ADR 0017](adr/0017-resource-limits.md)).
+be deterministic: exceeding one is an error with a specified error code, and the draft
+proposes a conformance case for each. Peak memory, kernel work and wall time are
+implementation watchdogs and are not conformance-tested. Which outcome each gives is in the
+[glossary](#glossary) under failed and pending ([ADR 0017](adr/0017-resource-limits.md)).
 
 | Phase | Limit | Placeholder |
 |---|---|---|

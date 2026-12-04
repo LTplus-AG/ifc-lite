@@ -160,6 +160,8 @@ const supply = structuredClone(basin.interface.ports.supply); delete supply.nomi
 const source = (f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).doc;
 const lowered = (doc) => lower({ inputs: {}, ...doc }).doc;
 const lit = (v) => ({ op: 'lit', args: [v] });
+// The lowered AST of one expression, given as text (or any expression value), with optional enums.
+const exprOf = (t, enums) => lowered({ ...(enums && { enums }), derived: { a: { expr: t } } }).derived.a.expr;
 const window = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const isLit = (n, dim) => n.op === 'lit' && (dim ? n.args.length === 2 : n.args.length === 1);
 const len = (q) => ({ q, u: 'm' });
@@ -258,15 +260,14 @@ const direct = [
     const p = { op: 'circle', radius: '= 1 m' };
     return isLit(lowered(extrude(p)).representations[0].ops[0].profile.radius, true) && throws(() => lowered(extrude([p]))); }],
   ['names, fields and lambda variables are identifiers; => is right-associative', () => {
-    const e = (t) => lowered({ derived: { a: { expr: t } } }).derived.a.expr;
-    const l = e('= x => y => x');
-    return ['= ;', '= a + *', '= a.1', '= a.true', '= 1 => 2', '= a + b => c', '= a.'].every((t) => throws(() => e(t)))
+    const l = exprOf('= x => y => x');
+    return ['= ;', '= a + *', '= a.1', '= a.true', '= 1 => 2', '= a + b => c', '= a.'].every((t) => throws(() => exprOf(t)))
       && l.op === 'lambda' && l.args[0] === 'x' && l.args[1].op === 'lambda' && l.args[1].args[0] === 'y' && l.args[1].args[1].args[0] === 'x'
-      && jcs(e('= host.thickness')) === jcs({ op: 'ref', args: ['host', 'thickness'] }); }],
+      && jcs(exprOf('= host.thickness')) === jcs({ op: 'ref', args: ['host', 'thickness'] }); }],
   ['an unknown function name is a load error, in text and in canonical form', () =>
-    throws(() => lowered({ derived: { a: { expr: '= frobnicate(1, 2)' } } }))
-    && throws(() => lowered({ derived: { a: { expr: { op: 'frobnicate', args: [] } } } }))
-    && lowered({ derived: { a: { expr: '= max(1, 2)' } } }).derived.a.expr.op === 'max'],
+    throws(() => exprOf('= frobnicate(1, 2)'))
+    && throws(() => exprOf({ op: 'frobnicate', args: [] }))
+    && exprOf('= max(1, 2)').op === 'max'],
   ['a derived value is evaluated on demand: an error nothing reads does not fail a flex case', () => {
     const bad = { expr: { op: '/', args: [lit(1), lit(0)] } };
     const flex = [{ values: {}, expect: { checks: { c: 'pass' } } }];
@@ -303,27 +304,24 @@ const direct = [
   ['a flex case expecting geometry while an error check fails disagrees', () => {
     const b = structuredClone(basin); delete b.flex[1].expect.geometry; return runFlex(b)[1].problems.length === 1; }],
   ['numerals have no leading zero, exponent, bare fraction or trailing point; unary minus folds with or without whitespace', () => {
-    const e = (t) => lowered({ derived: { a: { expr: t } } }).derived.a.expr;
-    return ['= 01', '= 00.5', '= 1e3', '= .5', '= 1.', '= 0x10', '= [1, 2,]', '= min(1, 2,)'].every((t) => throws(() => e(t)))
-      && jcs(e('= - 2 m')) === jcs(e('= -2 m')) && jcs(e('= - -2')) === jcs({ op: 'neg', args: [{ op: 'lit', args: [-2] }] })
-      && jcs(e('= 0.5')) === jcs({ op: 'lit', args: [0.5, {}] }); }],
+    return ['= 01', '= 00.5', '= 1e3', '= .5', '= 1.', '= 0x10', '= [1, 2,]', '= min(1, 2,)'].every((t) => throws(() => exprOf(t)))
+      && jcs(exprOf('= - 2 m')) === jcs(exprOf('= -2 m')) && jcs(exprOf('= - -2')) === jcs({ op: 'neg', args: [{ op: 'lit', args: [-2] }] })
+      && jcs(exprOf('= 0.5')) === jcs({ op: 'lit', args: [0.5, {}] }); }],
   ['a unit name is a unit only after a numeral and builtin names are names outside a call', () => {
-    const e = (t) => lowered({ derived: { a: { expr: t } } }).derived.a.expr;
-    return jcs(e('= mm')) === jcs(ref('mm')) && jcs(e('= host.mm')) === jcs({ op: 'ref', args: ['host', 'mm'] })
-      && e('= floor - 1 m').args[0].op === 'ref' && e('= len / 2').args[0].op === 'ref' && isLit(e('= 2 mm'), true); }],
+    return jcs(exprOf('= mm')) === jcs(ref('mm')) && jcs(exprOf('= host.mm')) === jcs({ op: 'ref', args: ['host', 'mm'] })
+      && exprOf('= floor - 1 m').args[0].op === 'ref' && exprOf('= len / 2').args[0].op === 'ref' && isLit(exprOf('= 2 mm'), true); }],
   ['arity, literal-only arguments and list keys are checked at load, in untaken branches too', () => {
-    const e = (t) => lowered({ derived: { a: { expr: t } } }).derived.a.expr;
     return ['= if(true, 1)', '= if(false, sqrt(1, 2), 1)', '= min(1 m)', '= pow(x, -1)', '= pow(x, 2.0)', '= pow(x, a)',
       '= lookup(T, 1 m, "v", "exact")', '= lookup(T, [1 m], "v", "closest")', '= lookup(T, [k], v, "exact")', '= format(1.5, "#")',
-      '= isSet(1)'].every((t) => throws(() => e(t)))
-      && throws(() => lowered({ derived: { a: { expr: { op: 'if', args: [lit(true), lit(1)] } } } }))
-      && e('= pow(x, 2)').op === 'pow' && e('= lookup(T, [k], "v", "nearest")').op === 'lookup' && e('= format(1.5, "0.0")').op === 'format'; }],
+      '= isSet(1)'].every((t) => throws(() => exprOf(t)))
+      && throws(() => exprOf({ op: 'if', args: [lit(true), lit(1)] }))
+      && exprOf('= pow(x, 2)').op === 'pow' && exprOf('= lookup(T, [k], "v", "nearest")').op === 'lookup' && exprOf('= format(1.5, "0.0")').op === 'format'; }],
   ['enum members are unordered and a bare or unknown enum name is an error; ordering takes numbers', () => {
-    const e = (t) => lowered({ enums: { DN: ['dn25', 'dn32'] }, derived: { a: { expr: t } } }).derived.a.expr;
+    const e = (t) => exprOf(t, { DN: ['dn25', 'dn32'] });
     return ['= DN.dn25 < DN.dn32', '= DN.dn25 >= d', '= DN', '= DN.dn99'].every((t) => throws(() => e(t)))
       && e('= d != DN.dn25').op === '!=' && throws(() => evaluator({ inputs: {} }, {}).ev({ op: '<', args: [lit('a'), lit('b')] })); }],
   ['integer overflow is an error; a dimensionless quantity is not range-checked', () => {
-    const v = (t) => evaluator({ inputs: {} }, {}).ev(lowered({ derived: { a: { expr: t } } }).derived.a.expr);
+    const v = (t) => evaluator({ inputs: {} }, {}).ev(exprOf(t));
     return throws(() => v('= 9007199254740991 + 1')) && throws(() => v('= 4294967296 * 4294967296')) && throws(() => v('= -9007199254740991 - 1'))
       && v('= 9007199254740991.0 + 1') === 9007199254740992 && v('= 2 * 3') === 6; }],
   ['an error in a check fails it with severity error and the other checks still run; severity is error or warning', () => {
@@ -333,10 +331,9 @@ const direct = [
     return r.checks.w === 'fail' && r.checks.c === 'pass' && r.geometry === false
       && throws(() => lowered({ checks: { c: { expr: '= 1 < 2', severity: 'info' } } })); }],
   ['strings lower to NFC, a lone surrogate and a non-finite JSON number are errors, a field after parentheses is get', () => {
-    const e = (t) => lowered({ derived: { a: { expr: t } } }).derived.a.expr;
-    return e('= "e\u0301"').args[0] === '\u00e9' && lowered({ properties: { P: 'e\u0301' } }).properties.P.args[0] === '\u00e9'
-      && throws(() => e('= "\\ud800"')) && throws(() => lowered({ derived: { a: { expr: Infinity } } }))
-      && jcs(e('= (x).y')) === jcs({ op: 'get', args: [ref('x'), 'y'] }) && jcs(e('= x.y')) === jcs({ op: 'ref', args: ['x', 'y'] }); }],
+    return exprOf('= "e\u0301"').args[0] === '\u00e9' && lowered({ properties: { P: 'e\u0301' } }).properties.P.args[0] === '\u00e9'
+      && throws(() => exprOf('= "\\ud800"')) && throws(() => exprOf(Infinity))
+      && jcs(exprOf('= (x).y')) === jcs({ op: 'get', args: [ref('x'), 'y'] }) && jcs(exprOf('= x.y')) === jcs({ op: 'ref', args: ['x', 'y'] }); }],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
 ];

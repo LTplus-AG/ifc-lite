@@ -24,7 +24,7 @@ import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, 
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type ProjectionBandDepths, getViewDirectionForPlane, outlineSpansCut, outlineToProjectionLines } from './projection-bands.js';
 import { isFeatureElementType } from './feature-elements.js';
 import { projectionBandMeshes } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
@@ -37,6 +37,8 @@ export interface ProjectionCollectorOptions {
 export class ProjectionCollector {
   private lines: DrawingLine[] = [];
   private readonly coveredKeys = new Set<EntityKey>();
+  /** A spanning mesh was split into its two bands; the shared boundary must not be drawn twice. */
+  private splitSpanning = false;
   private readonly bands: ProjectionBandDepths;
   private readonly outlineProvider: ProjectionCollectorOptions['outlineProvider'];
 
@@ -89,22 +91,49 @@ export class ProjectionCollector {
       for (const mesh of clipped) {
         const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
         if (outline && outline.contours.length > 0) {
-          this.lines.push(...outlineToProjectionLines(outline,
-            { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
-            config.plane, bands));
+          // Unclipped, an outline that straddles the cut is classified as one
+          // piece and drawn entirely solid, so the part of a stair or ramp flight
+          // ABOVE the cut reads as below it. Split it at the cut and outline each
+          // band on its own, exactly as the bounded-projection path already does.
+          if (!config.clipProjectionBands && outlineSpansCut(outline, config.plane, bands)) {
+            const halves = projectionBandMeshes(mesh, config.plane, bands.below, bands.above);
+            if (halves.length > 1) {
+              this.splitSpanning = true;
+              for (const half of halves) this.addMesh(half, viewDir);
+              continue;
+            }
+          }
+          this.pushOutline(outline, mesh);
         } else {
-          const edges = this.edgeExtractor.extractEdges(mesh);
-          const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
-          this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
+          this.pushSilhouette(mesh, viewDir);
         }
       }
     }
   }
 
+  private addMesh(mesh: MeshData, viewDir: ReturnType<typeof getViewDirectionForPlane>): void {
+    const { config, outlineProvider } = this;
+    const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
+    if (outline && outline.contours.length > 0) this.pushOutline(outline, mesh);
+    else this.pushSilhouette(mesh, viewDir);
+  }
+
+  private pushOutline(outline: MeshOutline2D, mesh: MeshData): void {
+    this.lines.push(...outlineToProjectionLines(outline,
+      { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
+      this.config.plane, this.bands));
+  }
+
+  private pushSilhouette(mesh: MeshData, viewDir: ReturnType<typeof getViewDirectionForPlane>): void {
+    const edges = this.edgeExtractor.extractEdges(mesh);
+    const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
+    this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, this.config.plane, this.bands));
+  }
+
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */
   finish(): DrawingLine[] {
     const { config } = this;
-    return config.clipProjectionBands && config.plane.axis === 'y' && !config.plane.customPlane
+    return (config.clipProjectionBands || this.splitSpanning) && config.plane.axis === 'y' && !config.plane.customPlane
       ? removeCoveredOverhead(this.lines) : this.lines;
   }
 }

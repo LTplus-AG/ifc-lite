@@ -637,10 +637,10 @@ choose the mesh through an `input` column.
 
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
-* **Union only.** A `difference` operand that is a `mesh` op, or holds one at any depth through
-  `union`, `group`, `switch`, `repeat` or a `use` of a nested definition, is a load error, in any
-  position of `of`. A slot candidate that places a `mesh` op inside such an operand is known only
-  per instance, so it is an evaluation error. In a
+* **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or holds
+  one at any depth (through `union`, `group`, `switch`, `repeat` or a `use`) is a load error. A
+  slot candidate is known only per instance, so one that puts a `mesh` op in such an operand is an
+  evaluation error. In a
   `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
   result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
@@ -1036,7 +1036,8 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A computed `ifc` enumeration value that is not a member | any | [Properties and IFC attributes](#properties-and-ifc-attributes) |
 | A string or list over its cap, and the other deterministic evaluation limits | any | [Resource limits](#resource-limits) |
 | A value outside its range, off its step or not in `allowed` | 4; 6 for a nested definition's resolved value | [step 4](#steps) |
-| A `mesh` op `digest` that is not a mesh digest; a slot candidate that puts a `mesh` op in a `difference` operand; a `phases` below 1 | any | [Supplied meshes](#supplied-meshes), [Ports](#ports) |
+| A `mesh` op `digest` that is not a mesh digest; a `phases` below 1 | any | [Supplied meshes](#supplied-meshes), [Ports](#ports) |
+| A slot candidate that puts a `mesh` op in a `difference` operand | 6 | [Supplied meshes](#supplied-meshes) |
 | A slot candidate over a limit that sums over the expanded tree; a cycle that closes through a slot value | 4 | [step 4](#steps) |
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |

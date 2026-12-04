@@ -19,7 +19,7 @@ export function drawPlanSymbols2D(
   ctx.beginPath();
   for (const { lines } of symbols) {
     for (const { start, end } of lines) {
-      if (![start.x, start.y, end.x, end.y].every(Number.isFinite)) continue;
+      if (!(isFinite(start.x) && isFinite(start.y) && isFinite(end.x) && isFinite(end.y))) continue;
       const a = map(start.x, start.y);
       const b = map(end.x, end.y);
       ctx.moveTo(a.x, a.y);

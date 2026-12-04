@@ -254,6 +254,13 @@ const cases = [
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'kit', op: 'use',
       ref: { definition: 'example.org/windows/kit@1.0.0', digest: 'sha256-' + '0'.repeat(64) } }); });
     restamp(f, { source: true }); }],
+  ['casement: a non-shared use of a definition whose element sits under a conditional group, repinned and restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/hardware/lever-handle', (d) => { d.language = 'ifcx-param/1.1';
+      d.representations[0].ops.push({ id: 'g', op: 'group', when: { op: 'lit', args: [true] }, ops: [{ id: 'e', op: 'element', class: 'IfcMember' }] }); });
+    const h = docNode(f, 'example.org/hardware/lever-handle');
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'kit', op: 'use',
+      ref: { definition: 'example.org/hardware/lever-handle@1.0.0', digest: sha(h.attributes[P + 'definition']) } }); });
+    restamp(f, { source: true }); }, /under the non-shared use kit/],
   ['casement: OverallWidth in the occurrence ifc key differs from the evaluated width', 'caught', (f) => {
     windowOcc(f).attributes[P + 'ifc'].occurrence.OverallWidth = 1.6; }],
   ['casement: an ifc key on the plain host wall', 'caught', (f) => {

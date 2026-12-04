@@ -314,7 +314,7 @@ export function verify(file) {
       // A non-shared use whose definition generates children, or is not embedded, is not expanded here.
       for (const u of nested) {
         const inner = docs.get(usePin(u)?.digest); const g = inner && generatedOps(inner);
-        ok(g && !g.ops.size && !g.nested.length, `cannot check generated children under the non-shared use ${u.id} of ${doc.id}`);
+        ok(g && !g.ops.size && !g.nested.length && !g.deep.length, `cannot check generated children under the non-shared use ${u.id} of ${doc.id}`);
       }
       for (const id of deep) ok(false, `cannot check generated children of ${id} under a nested repeat or a conditional ancestor in ${doc.id}`);
       const want = new Map();

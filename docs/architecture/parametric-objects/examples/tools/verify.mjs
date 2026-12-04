@@ -67,9 +67,8 @@ export function verify(file) {
   const lines = []; let checks = 0; let fails = 0;
   const expected = new Map(); // recomputed inputsHash and sourceHash per record, for the selftest
   const ok = (cond, what) => { checks++; if (!cond) { fails++; lines.push('FAIL ' + what); } return cond; };
-  const same = (a, b) => jcs(a ?? null) === jcs(b ?? null);
   // Absence is not null: a stored null never stands for a member the definition does not produce.
-  const sameOrAbsent = (a, b) => (a === undefined) === (b === undefined) && same(a, b);
+  const same = (a, b) => (a === undefined) === (b === undefined) && (a === undefined || jcs(a) === jcs(b));
   // An evaluation error or a malformed node is a failed check, never a crash of the verifier.
   const attempt = (what, fn) => { try { fn(); } catch (e) { ok(false, `${what}: ${e.message}`); } };
   ok(Array.isArray(file?.data) && file.data.every((n) => n && typeof n === 'object'), 'data is a list of nodes');
@@ -298,7 +297,7 @@ export function verify(file) {
       ok(run((id, err) => ok(false, `check ${id} of ${n.path}: ${err.message}`)).geometry, `error checks of ${n.path} allow geometry`);
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
-      ok(sameOrAbsent(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
+      ok(same(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
       const usePin = (op) => { const sv = op.slot && (A[`ifcxparam::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
@@ -312,10 +311,14 @@ export function verify(file) {
       for (const [id, { op, repeat }] of ops) {
         const pin = usePin(op);
         if (!repeat) { if (op.when === undefined || ev(op.when)) want.set(id, pin); continue; }
-        const count = ev(repeat.count);
+        // A repeat whose own `when` is false emits nothing.
+        const count = repeat.when === undefined || ev(repeat.when) ? ev(repeat.count) : 0;
         for (let i = 0; i < count; i++) {
           const b = { [repeat.index]: i };
-          if (op.when === undefined || evWith(b, op.when)) want.set(`${id}:${evWith(b, repeat.key)}`, pin);
+          if (op.when !== undefined && !evWith(b, op.when)) continue;
+          const name = `${id}:${evWith(b, repeat.key)}`;
+          ok(!want.has(name), `repeat ${repeat.id} emits the generated child name ${name} twice in ${doc.id}`);
+          want.set(name, pin);
         }
       }
       const have = generated.filter(([parent]) => parent === n);
@@ -324,7 +327,8 @@ export function verify(file) {
         const cref = nodes.get(p)?.attributes?.['ifcxparam::ref']; const pin = want.get(name);
         ok(pin && cref?.digest === pin.digest && cref?.definition === pin.definition, `generated child ${name} pins its use's definition`);
       }
-      ok(same(rec.ports || {}, evalPorts(doc, ev)), `ports ${n.path}`);
+      // Presence is checked above; a stored null is never the empty map.
+      if (Object.hasOwn(rec, 'ports')) ok(same(rec.ports, evalPorts(doc, ev)), `ports ${n.path}`);
       if (eff.representations.includes('Clearance')) {
         for (const [id, e] of Object.entries(doc.interface?.envelopes || {})) {
           const stored = nodes.get(n.children?.[`Clearance.${id}`])?.attributes?.['usd::usdgeom::mesh'];
@@ -345,7 +349,7 @@ export function verify(file) {
     for (const k of Object.keys(A).filter(isInputKey)) ok(inputKey(k, doc, false).named, `${k} names a declared input of ${doc.id} on ${p}`);
     attempt(`ifc attributes of type node ${p}`, () => {
       const { ev } = evaluator(doc, nodeValues(doc, A).given, resolvePackages(doc, ` for ${p}`).packages);
-      ok(sameOrAbsent(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+      ok(same(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
     });
     const cat = A['ifcxparam::catalog'] || {};
     ok(typeof doc.manufacturer === 'string' && typeof doc.uri === 'string' && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);

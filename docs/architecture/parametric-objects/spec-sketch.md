@@ -638,12 +638,14 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or
-  contains one is a load error. Containment looks at the ops an operand holds or names in `of`, at
-  any depth, and ignores `when`, so every `switch` case and `repeat` body counts.
-  Whether the check also follows a `use` into another definition, and a v1.1 host cut of a body
-  that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In a `union` a
-  supplied mesh skips the kernel's boolean: its triangles are appended to the result of the other
-  operands.
+  contains one is a load error ([step 3](#steps)). Containment looks at the ops an operand holds or
+  names in `of`, at any depth, in every representation, and counts every `switch` case, every
+  `repeat` body and every op regardless of `when`. A supplied mesh that still reaches a
+  `difference` operand during evaluation, such as through a `use`, is an evaluation error of the
+  instance ([step 7](#steps)). Whether some of those cases should be load errors, and a v1.1 host
+  cut of a body that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In
+  a `union` a supplied mesh skips the kernel's boolean: its triangles are appended to the result of
+  the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is
   SHA-256 over its RFC 8785 bytes. It travels in the file bundle as an embedded mesh node
@@ -1042,7 +1044,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
 | The geometry errors | 6 | after the [Ops](#ops) table |
-| A boolean the kernel rejects | 7 | [step 7](#steps) |
+| A boolean the kernel rejects; a supplied mesh in a `difference` operand | 7 | [step 7](#steps), [Supplied meshes](#supplied-meshes) |
 
 Derived values are evaluated on demand: an error stops evaluation only when it reaches a geometry
 argument, a port, or an `ifc` or property value; one that reaches a check fails that check (step 5
@@ -1064,7 +1066,8 @@ arguments, and an error that reaches only an envelope the effective profile leav
    bindings within the document (a load error; what a binding cycle is, given that `values` binds in
    the parent scope, is open, [Annex C](#annex-c-open-items) item 59; a cycle through `bind::` keys
    across nodes is a validation error, [Context](#context)), and compute the
-   [static cost bound](#resource-limits), charging every expanded `use` and each slot `use` at zero.
+   [static cost bound](#resource-limits), charging every expanded `use` and each slot `use` at zero,
+   and apply the [union-only](#supplied-meshes) containment check.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys, then the
    reserved `handedness` context. Then:
    * **Values.** A value the instance holds outside its inclusive range, or off its step by the
@@ -1095,8 +1098,10 @@ arguments, and an error that reaches only an envelope the effective profile leav
    expanded uses are checked: those inside the effective profile and in taken `when` and `switch`
    branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
-   [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error; with no boolean mesh
-   rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57).
+   [mesh rules](#meshes). A supplied mesh in a `difference` operand
+   ([union only](#supplied-meshes)) is an evaluation error. A boolean the kernel rejects is an
+   evaluation error; with no boolean mesh rule yet, two kernels can disagree on it
+   ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and
    generated children, for the top-level instance and all its generated children or for none.
@@ -1649,7 +1654,7 @@ Each item names the section it belongs to.
 48. The key of a nested lookup package in `dependencies.packages` and in `sourceHash` `packages`: how the use site prefixes the table name ([Hashes](#hashes)).
 49. What a file without `ifcxparam::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).
 50. Who runs flex cases and when, including those of definitions a file pins but does not embed ([Flex cases](#flex-cases)).
-51. Supplied meshes: whether a mesh digest must be on the locally provisioned pin list; whether a data package can carry mesh bytes; the status of an instance whose mesh digest is computed in step 6 and found unresolved, since `not evaluable` means never evaluated; whether a supplied mesh must be closed, and whether it carries normals or more than one material; what `mirror` (1.1) does to one; how the export mapping writes one; the exact schema of the mesh object; whether the union-only check follows a `use` into another definition (with `ref` or `slot`, shared or not), and if so which representations it scans, what an unresolved or unloadable child means, and which error kind and step apply to a mesh a slot value selects; whether a host cut (1.1) may subtract from a body that holds a supplied mesh; and what a shared `use` means as a `difference` operand at all ([Supplied meshes](#supplied-meshes)).
+51. Supplied meshes: whether a mesh digest must be on the locally provisioned pin list; whether a data package can carry mesh bytes; the status of an instance whose mesh digest is computed in step 6 and found unresolved, since `not evaluable` means never evaluated; whether a supplied mesh must be closed, and whether it carries normals or more than one material; what `mirror` (1.1) does to one; how the export mapping writes one; the exact schema of the mesh object; which cases of a supplied mesh reaching a `difference` operand through a `use` (with `ref` or `slot`, shared or not, in a branch taken or not) should be load errors rather than the step 7 evaluation error, and for those, which representations count and what an unresolved or unloadable child means; whether a host cut (1.1) may subtract from a body that holds a supplied mesh; and what a shared `use` means as a `difference` operand at all ([Supplied meshes](#supplied-meshes)).
 52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).
 53. Which operands are geometry arguments, so that an error reaching them stops evaluation (`when`, the op member `material`, an op's `at`, `part`), whether an error that reaches only `ui.enabled` or `ui.visible` fails the instance, and whether an error that reaches only an envelope fails the instance when the effective profile leaves out `Clearance` ([Error model](#error-model)).
 54. How frames compose beyond the window's case: a `group` whose `at` has axes, a profile op's own `at` inside an `extrude` or `revolve`, a `use` op's `at` over the ops of a child that is not shared, and a `repeat` body ([Representations](#representations)).

@@ -1,6 +1,6 @@
 --- a/apps/viewer/src/lib/photoreal/photoreal-watch.ts
 +++ b/apps/viewer/src/lib/photoreal/photoreal-watch.ts
-@@ -59,7 +59,8 @@
+@@ -123,6 +123,7 @@
    if (worldContext) return 'world';
    if (frame.sectionPlane?.enabled) return 'section';
    if (frame.extraSectionPlanes?.some((plane) => plane.enabled)) return 'section';
@@ -8,4 +8,3 @@
    if (frame.terrainClipY != null) return 'section';
    if (Math.abs(activeLensShift.x) > 1e-6 || Math.abs(activeLensShift.y) > 1e-6) return 'lens-shift';
    return null;
- }

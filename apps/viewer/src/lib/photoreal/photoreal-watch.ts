@@ -24,28 +24,41 @@ export type PhotorealBlocker = 'section' | 'lens-shift' | 'world' | 'empty';
 
 type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY'>;
 
-const tokens = new WeakMap<object, number>();
+const SMALL_VISIBILITY_LIMIT = 32;
+const versions = new WeakMap<ReadonlySet<number>, { token: number; size: number; snapshot?: ReadonlySet<number> }>();
 let nextToken = 1;
 
-/** A stable small id per object, so a key can name a Set without hashing it. */
-function token(value: object | null | undefined): string {
-  if (!value) return '-';
-  let id = tokens.get(value);
-  if (id === undefined) { id = nextToken++; tokens.set(value, id); }
-  return String(id);
+function sameMembers(ids: ReadonlySet<number>, snapshot: ReadonlySet<number>): boolean {
+  for (const id of ids) {
+    if (!snapshot.has(id)) return false;
+  }
+  return true;
 }
 
-/**
- * Changes whenever the traced geometry might. Visibility sets are compared
- * by identity and size: the store replaces them on change, and the size
- * catches an in-place edit that adds or removes ids. `geometryRevision`
- * counts scene geometry events, some of which (GPU paging) change nothing
- * visible: the collector's signature filters those out before a rebuild.
- */
+/** Version a visibility set with bounded work on stable frames. */
+function visibilityKey(ids: ReadonlySet<number> | null | undefined): number {
+  if (!ids) return 0;
+  const previous = versions.get(ids);
+  if (previous?.size === ids.size && (!previous.snapshot || sameMembers(ids, previous.snapshot))) {
+    return previous.token;
+  }
+
+  // Store visibility actions and derived viewport filters publish replacements
+  // (store/slices/visibilitySlice.ts:174, hooks/useViewerSelectors.ts:58,
+  // lib/visibility/effective-empty.ts:53). Large sets rely on that contract. For small
+  // sets, also detect an in-place membership change, irrespective of order.
+  const token = nextToken++;
+  versions.set(ids, {
+    token,
+    size: ids.size,
+    snapshot: ids.size <= SMALL_VISIBILITY_LIMIT ? new Set(ids) : undefined,
+  });
+  return token;
+}
+
+/** Geometry revisions include paging events that the collector may filter out. */
 export function photorealContentKey(frame: WatchedOptions, geometryRevision: number): string {
-  const hidden = frame.hiddenIds;
-  const isolated = frame.isolatedIds;
-  return `${geometryRevision}|h${token(hidden)}:${hidden?.size ?? 0}|i${isolated === null ? 'null' : `${token(isolated)}:${isolated?.size ?? 0}`}`;
+  return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}`;
 }
 
 /** Compare a small visibility edit against the scene's indexed owner IDs. */
@@ -79,22 +92,24 @@ export class PhotorealContentWatch {
   key = '';
   private previous?: WatchedOptions;
   private revision = -1;
-  private hiddenSize = 0;
-  private isolatedSize = 0;
+  private hiddenKey = 0;
+  private isolatedKey = 0;
 
   /** Record a content change and return whether the old image can still be shown. */
   update(frame: WatchedOptions, revision: number, hasEntity: (id: number) => boolean): boolean {
     const previous = this.previous;
+    const hiddenKey = visibilityKey(frame.hiddenIds);
+    const isolatedKey = visibilityKey(frame.isolatedIds);
     const fresh = previous !== undefined && revision === this.revision
-      // A reused Set whose size changed has already lost its old contents.
-      && (previous.hiddenIds !== frame.hiddenIds || this.hiddenSize === (frame.hiddenIds?.size ?? 0))
-      && (previous.isolatedIds !== frame.isolatedIds || this.isolatedSize === (frame.isolatedIds?.size ?? 0))
+      // A mutated Set has already lost its old contents.
+      && (previous.hiddenIds !== frame.hiddenIds || this.hiddenKey === hiddenKey)
+      && (previous.isolatedIds !== frame.isolatedIds || this.isolatedKey === isolatedKey)
       && !visibilityMayChange(previous, frame, hasEntity);
     this.key = photorealContentKey(frame, revision);
     this.previous = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
     this.revision = revision;
-    this.hiddenSize = frame.hiddenIds?.size ?? 0;
-    this.isolatedSize = frame.isolatedIds?.size ?? 0;
+    this.hiddenKey = hiddenKey;
+    this.isolatedKey = isolatedKey;
     return fresh;
   }
 }

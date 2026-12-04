@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SectionPlane } from '@ifc-lite/renderer';
-import { photorealBlocker, photorealContentKey } from './photoreal-watch';
+import { PhotorealContentWatch, photorealBlocker, photorealContentKey } from './photoreal-watch';
 
 const noShift = { x: 0, y: 0 };
 const plane = (enabled: boolean): SectionPlane => ({ axis: 'down', position: 50, enabled } as SectionPlane);
@@ -15,6 +15,23 @@ describe('photorealContentKey', () => {
     const hidden = new Set([1, 2]);
     assert.equal(photorealContentKey({ hiddenIds: hidden, isolatedIds: null }, 7), photorealContentKey({ hiddenIds: hidden, isolatedIds: null }, 7));
   });
+
+  for (const field of ['hiddenIds', 'isolatedIds'] as const) {
+    it(`invalidates a rendered image after an in-place ${field} swap (#12386)`, () => {
+      const ids = new Set([1]);
+      const frame = { [field]: ids };
+      const watch = new PhotorealContentWatch();
+      watch.update(frame, 7, () => true);
+      const originalKey = watch.key;
+
+      ids.delete(1);
+      ids.add(2);
+
+      assert.notEqual(photorealContentKey(frame, 7), originalKey);
+      assert.equal(watch.update(frame, 7, () => true), false);
+      assert.equal(photorealContentKey(frame, 7), watch.key);
+    });
+  }
 
   it('changes when geometry, the hidden set or the isolated set changes', () => {
     const hidden = new Set([1, 2]);

@@ -48,6 +48,7 @@
 
 import { cssToAci } from './aci-colors.js';
 import { dxfWidthFactor } from './text-layout.js';
+import { dxfSegmentKey, fmt } from './coincident.js';
 import type { Point2D } from '../types.js';
 
 /** Line style resolved to a DXF linetype. `dashed` maps to the `DASHED` LTYPE. */
@@ -126,26 +127,6 @@ function sanitizeDxfText(text: string): string {
 /** Sanitize a `999` comment line: no raw newlines/control characters. */
 function sanitizeDxfComment(text: string): string {
   return stripControlChars(text, ' ');
-}
-
-/**
- * Identity of a straight segment at the precision the file stores: its two
- * endpoints as written, in a fixed order, so a segment and its reverse agree.
- * `dxf-exporter.ts` uses it to tell which polygon edges a LINE already draws.
- */
-export function dxfSegmentKey(a: Point2D, b: Point2D): string {
-  const ka = fmt(a.x) + ',' + fmt(a.y);
-  const kb = fmt(b.x) + ',' + fmt(b.y);
-  return ka < kb ? ka + ';' + kb : kb + ';' + ka;
-}
-
-function fmt(n: number): string {
-  // Non-finite input stays deterministic ('0.0'); the condition is surfaced
-  // to the caller via DxfWriter.extend()'s once-per-document console.warn.
-  if (!Number.isFinite(n)) return '0.0';
-  // Fixed precision keeps output deterministic (stable for golden/round-trip
-  // tests) while giving sub-micrometre resolution at metre scale.
-  return n.toFixed(6);
 }
 
 interface EntityWrite {
@@ -268,12 +249,8 @@ export class DxfWriter {
     });
   }
 
-  /**
-   * Add a single straight segment. `colorOverride`: see {@link addPolyline}.
-   * A segment identical to one already written on the same layer with the
-   * same colour (either direction, at the written precision) is not written
-   * again: coincident entities double CAD selection, snapping and take-offs.
-   */
+  /** Add a single straight segment (`colorOverride`: see {@link addPolyline}), unless the same layer, colour and
+   * endpoints, either way round, are already written: duplicates double CAD selection, snapping and take-offs. */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
     const colorGroup = this.colorOverrideGroup(colorOverride);
     const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(start, end);

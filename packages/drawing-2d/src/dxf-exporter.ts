@@ -32,7 +32,8 @@ import { getLineStyle, getHatchPattern } from './styles.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
-import { DxfWriter, dxfSegmentKey, type DxfLinetype } from './dxf/writer.js';
+import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -178,12 +179,7 @@ export class DXFExporter {
     if (showHatching) {
       // A boundary ring whose every edge is already an IFC-CUT LINE would only
       // lay a second copy of the outline over it (#12666).
-      const cutEdges = new Set<string>();
-      for (const line of drawing.cutPolygons.length ? drawing.lines : []) {
-        if (line.visibility !== 'hidden' && line.category === 'cut') {
-          cutEdges.add(dxfSegmentKey(map(line.line.start), map(line.line.end)));
-        }
-      }
+      const cutEdges = cutLineKeys(drawing.cutPolygons.length ? drawing.lines : [], map);
       for (const polygon of drawing.cutPolygons) {
         this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges);
       }
@@ -271,9 +267,7 @@ export class DXFExporter {
     if (pattern.type === 'none') return;
     for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
       const mapped = ring.map(map);
-      const covered = mapped.length > 1
-        && mapped.every((p, i) => cutEdges.has(dxfSegmentKey(p, mapped[(i + 1) % mapped.length])));
-      if (!covered) writer.addPolyline(mapped, layer, true, pattern.strokeColor);
+      if (!ringIsDrawn(mapped, cutEdges)) writer.addPolyline(mapped, layer, true, pattern.strokeColor);
     }
   }
 

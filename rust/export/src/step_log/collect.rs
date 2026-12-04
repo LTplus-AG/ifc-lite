@@ -182,13 +182,21 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    if !out.new_psets.is_empty() {
+    // Only a withheld source set a copy replaces can have its GlobalId taken.
+    let candidates: HashSet<u32> = out
+        .new_psets
+        .iter()
+        .flat_map(|(_, _, reuse)| reuse.sources.values().flatten().map(|(set, _)| *set))
+        .filter(|set| !pass.fresh_set_global_ids && pass.skip.contains(set))
+        .collect();
+    if !candidates.is_empty() {
         for (&entity, pairs) in &rels {
-            if pass.is_omitted(entity) {
-                continue;
-            }
             for &(rel, set) in pairs {
-                if !pass.skip.contains(&rel) && !pass.detached.get(&rel).is_some_and(|d| d.contains(&entity)) {
+                if candidates.contains(&set)
+                    && !pass.is_omitted(entity)
+                    && !pass.skip.contains(&rel)
+                    && !pass.detached.get(&rel).is_some_and(|d| d.contains(&entity))
+                {
                     out.still_named.insert(set);
                 }
             }

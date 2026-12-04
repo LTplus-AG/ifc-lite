@@ -2,7 +2,8 @@
 
 //! #12616, the Rust twin of `edited-set-keeps-global-id.test.ts`: a regenerated
 //! set keeps the GlobalId of the source set it replaces, and its relation the
-//! GlobalId of a withheld source relation, never one still written.
+//! GlobalId of a withheld source relation, never one still written. A
+//! regenerated quantity set does the same (#12656).
 
 use std::collections::HashSet;
 
@@ -32,11 +33,17 @@ const SOURCE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nD
 ENDSEC;\nEND-ISO-10303-21;\n";
 
 fn export_edit(set: &str, prop: &str) -> String {
-    let log = MutationLog::from_json(&format!(
-        r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"{set}","propName":"{prop}","newValue":"x","valueType":0}}]}}"#
-    ))
-    .expect("log");
-    let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), &log).expect("export");
+    export(
+        SOURCE,
+        &format!(
+            r#"{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"{set}","propName":"{prop}","newValue":"x","valueType":0}}"#
+        ),
+    )
+}
+
+fn export(source: &str, mutation: &str) -> String {
+    let log = MutationLog::from_json(&format!(r#"{{"mutations":[{mutation}]}}"#)).expect("log");
+    let (output, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export");
     // A record's leading GlobalId: `#n=IFCTYPE('...'`, DATA records only.
     let guids: Vec<&str> = output
         .lines()
@@ -109,4 +116,54 @@ fn a_withheld_relation_with_a_malformed_global_id_gives_way_to_the_next_one() {
     assert!(!set.starts_with("#71=") && output.contains("IFCLABEL('x')"), "{output}");
     assert!(set.contains("('6badRelSetGlobalId0001'"), "{output}");
     assert!(rel_of(&output, set).contains("('6badRelRelGoodGlobalId'"), "{output}");
+}
+
+const QTO_SOURCE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#9=IFCWALL('0OSuGGYUFyIf0LtE29OSuI',$,'Wall B',$,$,$,$,$,$);\n\
+#30=IFCQUANTITYLENGTH('Length',$,$,5.,$);\n\
+#31=IFCQUANTITYAREA('Area',$,$,12.,$);\n\
+#32=IFCELEMENTQUANTITY('1ownQsetGlobalId000001',$,'Qto_Own',$,$,(#30,#31));\n\
+#33=IFCRELDEFINESBYPROPERTIES('1ownQrelGlobalId000001',$,$,$,(#8),#32);\n\
+#40=IFCQUANTITYLENGTH('Height',$,$,3.,$);\n\
+#41=IFCELEMENTQUANTITY('2sharedQsetGlobalId001',$,'Qto_Shared',$,$,(#40));\n\
+#42=IFCRELDEFINESBYPROPERTIES('2sharedQrelGlobalId001',$,$,$,(#8,#9),#41);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+fn export_quantity_edit(set: &str, quantity: &str) -> String {
+    export(
+        QTO_SOURCE,
+        &format!(
+            r#"{{"type":"UPDATE_QUANTITY","entityId":8,"psetName":"{set}","propName":"{quantity}","newValue":7,"quantityType":0}}"#
+        ),
+    )
+}
+
+#[test]
+fn an_edited_quantity_set_of_one_element_keeps_its_global_ids() {
+    let output = export_quantity_edit("Qto_Own", "Length");
+    let set = copy_of(&output, "Qto_Own", 32);
+    assert!(set.contains("('1ownQsetGlobalId000001'"), "{output}");
+    assert!(rel_of(&output, set).contains("('1ownQrelGlobalId000001'"), "{output}");
+}
+
+#[test]
+fn deleting_one_quantity_keeps_them_too() {
+    let output = export(QTO_SOURCE, r#"{"type":"DELETE_QUANTITY","entityId":8,"psetName":"Qto_Own","propName":"Area"}"#);
+    let set = copy_of(&output, "Qto_Own", 32);
+    // Quantities are written at new ids, so check what the set's one member is.
+    let members = &set[set.rfind(",(").unwrap() + 2..set.rfind("));").unwrap()];
+    assert!(!members.contains(','), "{output}");
+    assert!(output.contains(&format!("{members}=IFCQUANTITYLENGTH('Length'")), "{output}");
+    assert!(set.contains("('1ownQsetGlobalId000001'"), "{output}");
+    assert!(rel_of(&output, set).contains("('1ownQrelGlobalId000001'"), "{output}");
+}
+
+#[test]
+fn a_quantity_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
+    let output = export_quantity_edit("Qto_Shared", "Height");
+    assert!(output.contains("#42=IFCRELDEFINESBYPROPERTIES('2sharedQrelGlobalId001',$,$,$,(#9),#41);"), "{output}");
+    // The copy is related to #8; `export` rules out it repeating either GlobalId.
+    let copy = copy_of(&output, "Qto_Shared", 41);
+    assert!(rel_of(&output, copy).contains(",(#8),"), "{output}");
 }

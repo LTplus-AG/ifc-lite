@@ -325,7 +325,8 @@ describe('a quantity edit never loses the source set’s other quantities', () =
 
     expect(text).not.toContain('#60=IFCELEMENTQUANTITY');
     expect(text).not.toContain('#61=IFCQUANTITYVOLUME');
-    expect(text).not.toContain("'0OSuGGYUFyIf0LtE29OSuW'");
+    // The replacement keeps the withheld relation's GlobalId (#12656), not its line.
+    expect(text).not.toContain('#62=IFCRELDEFINESBYPROPERTIES');
     expect(text).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,2.5,$)");
     expect(text).not.toContain('1.5');
     expect(dataEntityLines(text).filter((l) => l.includes('IFCELEMENTQUANTITY'))).toHaveLength(1);

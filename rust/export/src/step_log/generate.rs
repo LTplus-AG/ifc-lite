@@ -18,7 +18,7 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::ReuseByName;
+use super::cow::{ReuseByName, SourceSets};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -77,6 +77,31 @@ fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) 
     Some(guid)
 }
 
+/// Which record of a regenerated set [`set_global_id`] names.
+#[derive(Clone, Copy)]
+enum Part {
+    Set,
+    Rel,
+}
+
+/// The GlobalId of regenerated record `id`, the set or its relation: kept from
+/// the source set it replaces when it can, new otherwise.
+fn set_global_id(
+    pass: &Pass<'_, '_>,
+    claimed: &mut HashSet<u32>,
+    replaces: Option<&(u32, Vec<u32>)>,
+    part: Part,
+    host: u32,
+    id: u32,
+) -> String {
+    let candidates = match (replaces, part) {
+        (Some((set, _)), Part::Set) => std::slice::from_ref(set),
+        (Some((_, rels)), Part::Rel) => rels.as_slice(),
+        (None, _) => &[],
+    };
+    kept_global_id(pass, claimed, candidates).unwrap_or_else(|| global_id(pass, host, id))
+}
+
 /// The first attribute of source record `id`, as text.
 fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     pass.src.entity(id).and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
@@ -131,8 +156,7 @@ fn pset_lines(
         }
         let set_id = pass.allocate()?;
         let source = reuse.sources.get(&pset.name).and_then(Option::as_ref);
-        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
-            .unwrap_or_else(|| global_id(pass, host, set_id));
+        let guid = set_global_id(pass, claimed, source, Part::Set, host, set_id);
         lines.push((
             set_id,
             format!("#{set_id}=IFCPROPERTYSET('{guid}',{owner},{},$,({}));", quoted(&pset.name), refs.join(",")),
@@ -144,8 +168,7 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = kept_global_id(pass, claimed, source.map(|(_, rels)| rels.as_slice()).unwrap_or_default())
-                .unwrap_or_else(|| global_id(pass, host, rel_id));
+            let guid = set_global_id(pass, claimed, source, Part::Rel, host, rel_id);
             lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
         }
     }
@@ -155,7 +178,13 @@ fn pset_lines(
 /// `generateQuantitySetEntities`. Written in the SOURCE schema's layout
 /// (`Formula` only where the source schema declares it); the writer converts
 /// them to the target with every other record (#7378, #7682).
-fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<Line>, Unwritable> {
+fn qset_lines(
+    pass: &mut Pass<'_, '_>,
+    host: u32,
+    qsets: &[QSet],
+    replaces: &SourceSets,
+    claimed: &mut HashSet<u32>,
+) -> Result<Vec<Line>, Unwritable> {
     let mut lines = Vec::new();
     let owner = pass.owner_history_token(host);
     for qset in qsets {
@@ -180,13 +209,14 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
             refs.push(format!("#{id}"));
         }
         let set_id = pass.allocate()?;
-        let guid = global_id(pass, host, set_id);
+        let source = replaces.get(&qset.name).and_then(Option::as_ref);
+        let guid = set_global_id(pass, claimed, source, Part::Set, host, set_id);
         lines.push((
             set_id,
             format!("#{set_id}=IFCELEMENTQUANTITY('{guid}',{owner},{},$,$,({}));", quoted(&qset.name), refs.join(",")),
         ));
         let rel_id = pass.allocate()?;
-        let guid = global_id(pass, host, rel_id);
+        let guid = set_global_id(pass, claimed, source, Part::Rel, host, rel_id);
         lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
     }
     Ok(lines)
@@ -285,11 +315,11 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
     }
 
-    for (host, qsets) in &collected.new_qsets {
+    for (host, qsets, replaces) in &collected.new_qsets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
-        let lines = qset_lines(pass, *host, qsets)?;
+        let lines = qset_lines(pass, *host, qsets, replaces, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::QuantitySet);
         }

@@ -974,15 +974,16 @@ digests enter `sourceHash` through `uses` and `packages`, so a metadata-only rep
 definition leaves `sourceHash` unchanged. `label` and `description` anywhere else stay in the
 evaluation digest ([Annex C](#annex-c-open-items) item 45).
 
-**`inputsHash`.** `A` holds, from the composed node, `ifcxparam::ref`, `ifcxparam::row`,
-and the value and slot keys of the pinned definition's `definitionKey` that name a declared input;
-any other key with those prefixes is a validation error. Absent keys are omitted. A mismatch is a
-recheck trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged,
-the writer refreshes `inputsHash` without re-meshing; otherwise the object is stale. `A` does not
-cover the project's bake profile, and `sourceHash` does, so a writer that changes the composed bake
-profile MUST rebake, or mark stale, every object it may write whose effective profile changes. How
-the other objects are flagged, and how a reader without an evaluator detects a profile change that
-arrives in another layer, is open ([Annex C](#annex-c-open-items) item 71).
+**`inputsHash`.** `A` holds, from the composed node, `ifcxparam::ref`, `ifcxparam::row`, and the
+value and slot keys of the pinned definition's `definitionKey` that name a declared input; any other
+key with those prefixes is a validation error. Absent keys are omitted. A mismatch is a recheck
+trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged, the
+writer refreshes `inputsHash` without re-meshing; otherwise the object is stale. `A` does not cover
+the project's bake profile, and `sourceHash` does, so a writer that changes the composed bake
+profile MUST rebake, or mark stale, every object in a layer it has write authority over whose
+effective profile changes. How the other objects are flagged, and how a reader without an evaluator
+detects a profile change that arrives in another layer, is open ([Annex C](#annex-c-open-items) item
+71).
 
 **`dependencies`.** The record lists the document digests evaluation read: `definition`, `uses` (use
 site to digest) and `packages` (table name, prefixed by the use site when nested, to digest; the
@@ -1358,7 +1359,8 @@ an opening is refused with a diagnostic, and export uses the baked-only route
 **Placement.** Hosted placements are restricted to upright hosts and openings (rotation
 about Z only). IFC export writes the uncut `BodyBase` with `IfcOpeningElement`,
 `IfcRelVoidsElement` and `IfcRelFillsElement`, except for a host exported baked-only
-([export mapping](export-ifc4.md#hosted-openings-v11-direction)).
+([export mapping](export-ifc4.md#hosted-openings-v11-direction)) and a cut pending host, which is
+refused ([ADR 0012](adr/0012-ifc4-export.md)).
 
 Additions to Part 1: cutting is step 8 of [Evaluation](#evaluation-and-errors).
 
@@ -1681,4 +1683,4 @@ Each item names the section it belongs to.
 68. Whether a v1.1 definition declares a void beside a `cutOut` envelope or instead of it ([Envelopes](#envelopes)).
 69. Accessories: an accessory selected by an instance-scoped input or an enum member, an article number or GTIN that differs per row, and how the [export mapping](export-ifc4.md#catalog-fields) writes `accessories` ([Tables and data packages](#tables-and-data-packages)).
 70. Cable port fields: the alignment of `voltage`, `phases` and `crossSection` with ETIM features (unverified), whether `voltage` means AC RMS or allows DC, an upper bound for `phases`, the export of each field, and a declarable `voltage` value type, so that an input can carry a voltage ([Ports](#ports), item 65).
-71. How a reader without an evaluator detects a bake profile change that arrives in another layer, and how a writer flags objects it may not write after changing the profile, since `inputsHash` does not cover the profile ([Hashes](#hashes)).
+71. How a reader without an evaluator detects a bake profile change that arrives in another layer, and how a writer flags objects in layers it has no write authority over after changing the profile, since `inputsHash` does not cover the profile ([Hashes](#hashes)).

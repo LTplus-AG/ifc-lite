@@ -15,8 +15,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 /// (see [`is_symbolic_representation`]) whose items sit in the frame `base`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn emit_shape_representation(
-    shape_rep: &ifc_lite_core::DecodedEntity,
-    rep_identifier: &str,
+    shape_rep: &DecodedEntity,
     base: &transform::Transform2D,
     single_representation: bool,
     express_id: u32,
@@ -34,6 +33,9 @@ pub(super) fn emit_shape_representation(
         return;
     };
     let direct_fill_ids = fill_provenance::direct_fill_ids(&items, single_representation);
+    let rep_identifier = shape_rep
+        .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
+        .unwrap_or("");
     for item in items {
         if out.is_exhausted() {
             break;
@@ -94,9 +96,6 @@ pub(super) fn walk_own_representations(
         if !is_symbolic_representation(&shape_rep, decoder) {
             continue;
         }
-        let rep_identifier = shape_rep
-            .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
-            .unwrap_or("");
         has_symbolic = true;
 
         // Retain the shared 3D ObjectPlacement frame until plan projection.
@@ -109,7 +108,6 @@ pub(super) fn walk_own_representations(
         let combined_transform = compose_transforms(&context_transform, &placement_transform);
         emit_shape_representation(
             &shape_rep,
-            rep_identifier,
             &combined_transform,
             single_representation,
             id,
@@ -125,43 +123,16 @@ pub(super) fn walk_own_representations(
 }
 
 /// Whether `shape_rep` is a plan symbol: identified Plan / Annotation /
-/// FootPrint / Axis, of type `Annotation2D`, or in a `Plan` context. Bonsai
-/// writes a window's plan symbol as `'Body'` / `Annotation2D` in a Plan
+/// FootPrint / Axis, of type `Annotation2D`, or in a context that is not 3D
+/// (a `Plan` or 2D context, the same rule that keeps it out of the 3D mesh).
+/// Bonsai writes a window's plan symbol as `'Body'` / `Annotation2D` in a Plan
 /// subcontext, which the identifier alone does not reveal (#12675).
 pub(super) fn is_symbolic_representation(shape_rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
     let identifier = shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER);
     let rep_type = shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE);
     matches!(identifier, Some("Plan" | "Annotation" | "FootPrint" | "Axis"))
         || rep_type.is_some_and(|t| t.eq_ignore_ascii_case("Annotation2D"))
-        || in_plan_context(shape_rep, decoder)
-}
-
-/// `ContextOfItems` has `ContextType` `Plan`; a subcontext that leaves it
-/// unset takes its `ParentContext`'s.
-fn in_plan_context(shape_rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
-    let is_plan = |t: Option<&str>| t.is_some_and(|t| t.eq_ignore_ascii_case("Plan"));
-    let Some(context_id) = shape_rep.ref_at(slot::IfcShapeRepresentation::CONTEXT_OF_ITEMS) else {
-        return false;
-    };
-    let Ok(context) = decoder.decode_by_id(context_id) else {
-        return false;
-    };
-    match context.ifc_type {
-        IfcType::IfcGeometricRepresentationContext => {
-            is_plan(context.string_at(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE))
-        }
-        IfcType::IfcGeometricRepresentationSubContext => {
-            match context.string_at(slot::IfcGeometricRepresentationSubContext::CONTEXT_TYPE) {
-                Some(own) => is_plan(Some(own)),
-                None => context
-                    .ref_at(slot::IfcGeometricRepresentationSubContext::PARENT_CONTEXT)
-                    .and_then(|parent| decoder.decode_by_id(parent).ok())
-                    .is_some_and(|parent| {
-                        parent.ifc_type == IfcType::IfcGeometricRepresentationContext
-                            && is_plan(parent.string_at(slot::IfcGeometricRepresentationContext::CONTEXT_TYPE))
-                    }),
-            }
-        }
-        _ => false,
-    }
+        || shape_rep
+            .ref_at(slot::IfcShapeRepresentation::CONTEXT_OF_ITEMS)
+            .is_some_and(|context| !decoder.representation_context_is_3d(context))
 }

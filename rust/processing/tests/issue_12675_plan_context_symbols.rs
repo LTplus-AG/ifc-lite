@@ -47,8 +47,7 @@ fn fixture(occurrence_rep: &str, map_rep: &str) -> String {
          #82=IFCCARTESIANPOINT((9.,9.));\n\
          #20=IFCWINDOWTYPE('t',$,'WT',$,$,$,(#30),$,$,.WINDOW.,.SINGLE_PANEL.,$,$);\n\
          #21=IFCRELDEFINESBYTYPE('r',$,$,$,(#10),#20);\n\
-         #30=IFCREPRESENTATIONMAP(#32,#33);\n\
-         #32=IFCAXIS2PLACEMENT2D(#23,$);\n\
+         #30=IFCREPRESENTATIONMAP(#25,#33);\n\
          {map_rep}\n\
          #36=IFCGEOMETRICCURVESET((#37));\n\
          #37=IFCPOLYLINE((#38,#39));\n\
@@ -115,10 +114,7 @@ fn hello_wall_windows_get_their_bonsai_plan_symbols() {
     let source = include_str!("../../../apps/viewer/public/samples/hello-wall.ifc");
     let data = extract_symbolic_data(source).expect("extraction completes");
     let owners = |identifier: &str| {
-        let mut ids: Vec<u32> =
-            data.polylines.iter().filter(|l| l.representation == identifier).map(|l| l.express_id).collect();
-        ids.dedup();
-        ids
+        data.polylines.iter().filter(|l| l.representation == identifier).map(|l| l.express_id).collect::<std::collections::HashSet<_>>()
     };
     assert_eq!(owners("Axis").len(), 1, "the wall's Axis: {:?}", data.polylines);
     assert_eq!(owners("Body").len(), 2, "one plan symbol per window: {:?}", data.polylines);

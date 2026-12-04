@@ -15,9 +15,11 @@
  */
 
 /**
- * Representation identifier types for symbolic representations
+ * Representation identifier of a symbolic representation. A representation in
+ * a Plan (non-3D) context or of type `Annotation2D` is read whatever its
+ * identifier, so e.g. Bonsai's plan symbols arrive as `'Body'` (#12675).
  */
-export type SymbolicRepIdentifier = 'Plan' | 'Annotation' | 'FootPrint' | 'Axis';
+export type SymbolicRepIdentifier = 'Plan' | 'Annotation' | 'FootPrint' | 'Axis' | (string & {});
 
 /**
  * A 2D polyline from symbolic representations

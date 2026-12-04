@@ -82,9 +82,6 @@ pub(super) fn walk_type_representation_maps(
         if !is_symbolic_representation(&shape_rep, decoder) {
             continue;
         }
-        let rep_identifier = shape_rep
-            .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
-            .unwrap_or("");
         // As if wrapped in an occurrence representation of the same context
         // holding an `IfcMappedItem` with an identity target: the context's
         // WorldCoordinateSystem, then the placement, then the MappingOrigin
@@ -96,7 +93,6 @@ pub(super) fn walk_type_representation_maps(
         let base = compose_transforms(&compose_transforms(&context, &placement), &origin);
         emit_shape_representation(
             &shape_rep,
-            rep_identifier,
             &base,
             // Fill provenance binds a direct fill to a sole representation.
             true,

@@ -17,7 +17,7 @@ keywords = ["ifc", "ifcx", "parametric", "bim", "aec"]
 categories = ["data-structures"]
 readme = "README.md"
 publish = false
-include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
+include = ["src/**", "tests/**", "Cargo.toml", "README.md", "LICENSE"]
 
 [lints]
 workspace = true

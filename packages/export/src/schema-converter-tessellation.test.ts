@@ -154,6 +154,7 @@ ${shape(12, '#11')}`;
 #30=IFCCOLOURRGBLIST(((1.,0.,0.)));
 #31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));
 #32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);`;
+    // The layer assignment is schema-invalid on purpose (no IFC4 attribute names a map): no name may dangle.
     // The map and the colour list it names both stay; the first one written is refused.
     await expect(convert(data)).rejects.toThrow(/Cannot convert #(30=IFCCOLOURRGBLIST|31=IFCINDEXEDCOLOURMAP)/);
     const report = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');

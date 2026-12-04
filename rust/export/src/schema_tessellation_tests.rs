@@ -211,14 +211,12 @@ fn a_polygonal_set_with_voids_writes_inner_bounds() {
 
 #[test]
 fn a_map_another_record_names_is_kept_and_refused() {
-    // Leaving it out would leave #32 naming a record the output does not have.
-    let data = format!("{}\n#30=IFCCOLOURRGBLIST(((1.,0.,0.)));\n#31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));\n#32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);", cube(".T.", "$"));
+    // Leaving it out would leave #32 naming a record the output does not have. The layer assignment is
+    // schema-invalid on purpose (no IFC4 attribute names a map); the point is that no name may dangle.
+    // The colour list comes after the map, so the refusal names the map itself.
+    let data = format!("{}\n#31=IFCINDEXEDCOLOURMAP(#11,$,#33,(1,1,1,1,1,1,1,1,1,1,1,1));\n#32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);\n#33=IFCCOLOURRGBLIST(((1.,0.,0.)));", cube(".T.", "$"));
     let refused = convert("IFC4", &data).expect_err("a kept map has no IFC2X3 form");
-    // The map and the colour list it names both stay; the first one written is refused.
-    assert!(
-        refused.contains("IFCINDEXEDCOLOURMAP") || refused.contains("IFCCOLOURRGBLIST"),
-        "{refused}"
-    );
+    assert!(refused.contains("#31 (IFCINDEXEDCOLOURMAP)"), "{refused}");
 }
 
 #[test]

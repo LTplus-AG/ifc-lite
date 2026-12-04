@@ -249,6 +249,8 @@ const rose = handle.representations[0].ops.find((o) => o.id === 'rose');
 const supply = structuredClone(basin.interface.ports.supply); delete supply.nominalSize;
 const source = (f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).doc;
 const lowered = (doc) => lower({ inputs: {}, ...doc }).doc;
+// Whether a document that declares release r loads.
+const loads = (r, d) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d }));
 const lit = (v) => ({ op: 'lit', args: [v] });
 // The lowered AST of one expression, given as text (or any expression value), with optional enums.
 const exprOf = (t, enums) => lowered({ ...(enums && { enums }), derived: { a: { type: 'string', expr: t } } }).derived.a.expr;
@@ -600,7 +602,6 @@ const direct = [
     const shared = [{ op: 'use', id: 'u', slot: 's', shared: true }, { op: 'group', id: 'g', ops: [{ op: 'use', id: 'u', slot: 's', shared: true }] }];
     const element = [{ op: 'element', id: 'e', class: 'IfcMember' }, { op: 'group', id: 'g', ops: [{ op: 'element', id: 'e', class: 'IfcMember' }] },
       { op: 'repeat', id: 'q', count: 2, max: 2, index: 'j', key: '= "k"', body: { op: 'element', id: 'e', class: 'IfcMember' } }];
-    const loads = (r, d) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d }));
     return shared.every((b) => !loads('1.0', rep(b)) && loads('1.1', rep(b)))
       && element.every((b) => !loads('1.0', rep(b)) && !loads('1.1', rep(b)) && !loads('1.2', rep(b)) && loads('1.3', rep(b)))
       && loads('1.0', rep({ op: 'use', id: 'u', slot: 's' })); }],
@@ -626,16 +627,16 @@ const direct = [
       ['1.3', body({ ...b, at: { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } } })],
       ['1.3', { datums: { f: { frame: { origin: o, axis: '= [0, 0, 1]', refDirection: '= [1, 0, 0]' } }, a: { plane: 'x', at: '= 0 m', in: 'f' } } }],
     ];
-    return cases.every(([r, d]) => !throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))
-      && throws(() => lowered({ language: `ifcx-param/${RELEASES[RELEASES.indexOf(r) - 1]}`, ...d })));
+    return cases.every(([r, d]) => loads(r, d) && !loads(RELEASES[RELEASES.indexOf(r) - 1], d));
   }],
   ['member lists are closed in every release; a document with no language gets no release check', () => {
     const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
     const docs = [{ bogus: 1 }, body({ op: 'block', id: 'b', bogus: '= 1' }), body({ op: 'fill', id: 'f' }), { interface: { bogus: {} } },
       { datums: { a: { plane: 'x', at: '= 0 m', bogus: 'x' } } }, { context: { c: { kind: 'viewCut', bogus: true } } },
       { context: { c: { kind: 'storey' } } }, { context: { c: { from: 'level' } } }, { context: { c: { kind: 'parent' } } }, { context: { c: {} } },
-      { flex: [{ values: {}, context: { host: {} }, expect: {} }] }, { flex: [{ values: {}, context: { 'a declared context': {} }, expect: {} }] }];
-    return docs.every((d) => RELEASES.every((r) => throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))))
+      { flex: [{ values: {}, context: { host: {} }, expect: {} }] }, { flex: [{ values: {}, context: { declared: {} }, expect: {} }] }];
+    if (!throws(() => lowered({ context: { c: {} } }))) return false;
+    return docs.every((d) => RELEASES.every((r) => !loads(r, d)))
       && docs.slice(1, 3).every((d) => !throws(() => lowered(d)))
       && !throws(() => lowered({ language: 'ifcx-param/1.0', flex: [{ values: {}, context: { handedness: 'mirrored' }, expect: {} }] })); }],
   ['a document that declares a later release than its constructs need gets a lint warning and loads', () => {

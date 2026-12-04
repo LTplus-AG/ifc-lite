@@ -156,8 +156,8 @@ class Parser {
 // the release check below closes the member lists of a document that declares a release. A plain
 // object is accepted only where a shape says so: a frame, a mirror plane, an id map, or an op.
 // Anywhere else in an expression position it is an error. User-chosen ids (derived values, checks,
-// datums, ports, switch cases,
-// `use` value bindings) are map keys, so they never decide how their value lowers: in an id map
+// datums, ports, switch cases, `use` value bindings) are map keys, so they never decide how their
+// value lowers: in an id map
 // (`values`, `properties`) a key named `op` does not make the map an op. `ifc.type`,
 // `ifc.occurrence` and an op's `ifc` are shapes with no listed members. A JSON array in
 // an expression position is a `list` node. A body or switch case is one op or a list; a profile
@@ -342,7 +342,6 @@ function uses(d, see) {
   for (const [n, c] of Object.entries(d.context || {})) {
     if (!isPlainObject(c)) { use('context', JSON.stringify(c), `context.${n}`); continue; }
     for (const k of Object.keys(c)) use('context', k, `context.${n}`);
-    if (c.from === undefined && c.kind === undefined) throw new Error(`context.${n} has neither from nor kind`);
     if (c.from !== undefined) use('contextFrom', c.from, `context.${n}`);
     if (c.kind !== undefined) use('contextKind', c.kind, `context.${n}`);
   }
@@ -383,8 +382,7 @@ function uses(d, see) {
     if (isAstNode(x)) return visit(x, where);
     if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, `${where}.${k}`);
   };
-  // Flex cases and migrations hold literals, not expressions.
-  for (const [k, v] of Object.entries(d)) if (k !== 'flex' && k !== 'migrations') walk(v, k);
+  for (const [k, v] of Object.entries(d)) if (!LITERAL_MEMBERS.includes(k)) walk(v, k);
 }
 // The release check: a construct no table lists, or one of a later release than the document
 // declares, is a load error. Returns the lint warning for a document that declares a later release
@@ -408,8 +406,13 @@ export function releaseAllows(language, release) {
   const declared = LANGUAGES.indexOf(language);
   return declared < 0 || releaseIndex(release) <= declared;
 }
+// Document members that hold literals, never expressions: the expression walks skip them.
+const LITERAL_MEMBERS = ['flex', 'migrations', 'rows', 'tables', 'columns'];
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
+  for (const [n, c] of Object.entries(d.context || {})) {
+    if (isPlainObject(c) && c.from === undefined && c.kind === undefined) throw new Error(`context.${n} has neither from nor kind`);
+  }
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
@@ -513,7 +516,7 @@ function loadChecks(d) {
     if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
     Object.values(x).forEach(walk);
   };
-  for (const [k, v] of Object.entries(d)) if (!['flex', 'migrations', 'rows', 'tables', 'columns'].includes(k)) walk(v);
+  for (const [k, v] of Object.entries(d)) if (!LITERAL_MEMBERS.includes(k)) walk(v);
   return releaseCheck(d);
 }
 export function lower(doc) {

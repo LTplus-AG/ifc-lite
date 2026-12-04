@@ -222,7 +222,7 @@ export function verify(file) {
     const A = composed(n);
     const role = ROLES[!A['ifclite::param::ref'] ? 'plainHost'
       : Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown') ? 'parametricHost' : 'instance'];
-    // A member of a later release than the pinned definition's (`outputs`, `cuts`) is not allowed.
+    // A member of a later release than the pinned definition's (RECORD_SINCE) is not allowed.
     const [required, optional] = role.members;
     const language = pinned(A)?.language;
     ok(required.every((k) => Object.hasOwn(rec, k))

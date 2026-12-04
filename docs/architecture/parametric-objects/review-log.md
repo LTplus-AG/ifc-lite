@@ -7,8 +7,7 @@ No person or organisation outside the project has reviewed this work.
 The scripts, their setup and every command are in [examples/tools/](examples/tools/README.md).
 Each step, with its current counts and outputs, is in
 [What was run](examples/README.md#what-was-run) in the examples README. One of them needs a
-checkout of the public IFC5 reference validator (buildingSMART/IFC5-development): both example
-IFCX files load in it with 0 errors, and federate in either order.
+checkout of the public IFC5 reference validator (buildingSMART/IFC5-development).
 
 ## Checks that ran but whose code is not in this folder
 

@@ -268,10 +268,13 @@ export function interactiveProbe(count) {
  * fully interactive. Timings are relative to the input event on the page clock.
  */
 export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000 } = {}) {
-  const t0 = await page.evaluate(armLoadClock, files.length);
-  await page.locator('#file-input-open').setInputFiles(files);
   // IFCX emits neither milestone the IFC rule waits for: its own readiness rule (viewer-load-probe-ifcx.mjs).
-  const handle = await page.waitForFunction(isIfcxOpen(files) ? interactiveProbeIfcx : interactiveProbe, files.length, { timeout: timeoutMs, polling: 100 });
+  // Several IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
+  const ifcx = isIfcxOpen(files);
+  const count = ifcx ? 1 : files.length;
+  const t0 = await page.evaluate(armLoadClock, count);
+  await page.locator('#file-input-open').setInputFiles(files);
+  const handle = await page.waitForFunction(ifcx ? interactiveProbeIfcx : interactiveProbe, count, { timeout: timeoutMs, polling: 100 });
   const value = await handle.jsonValue();
   await page.evaluate(() => globalThis.__benchSettle?.unsub?.());
   if (value.error) throw new Error(value.error);

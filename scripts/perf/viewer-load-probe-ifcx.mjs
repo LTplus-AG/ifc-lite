@@ -25,11 +25,16 @@
  * as the IFC rule (`__ifc_lite_scene_settled__`, bounded). A load that publishes and settles but
  * records no `camera.fit` (a session camera, or no usable bounds) is a failed sample after
  * MISSING_UPLOAD_CAP_MS, never a mark taken from the publish alone.
+ *
+ * The settle-paint and scene-settled gates are copied from `interactiveProbe` (an in-page function cannot
+ * import): a change to either gate there belongs here too.
  */
+
+export const isIfcxPath = (path) => /\.ifcx$/i.test(String(path ?? ''));
 
 /** True when every picked file is an IFCX (the probe the open uses, viewer-load-probe.mjs). */
 export function isIfcxOpen(files) {
-  return files.length > 0 && files.every((f) => /\.ifcx$/i.test(String(f)));
+  return files.length > 0 && files.every(isIfcxPath);
 }
 
 /** In page, polled by `page.waitForFunction`: null until ready, else timings relative to the input event. */
@@ -51,35 +56,36 @@ export function interactiveProbeIfcx(count) {
   const now = performance.now();
   const fitted = loads.map((l) => end(l, 'camera.fit'));
   // First time the load was otherwise ready: the clock of both bounded waits below.
-  if (st.ifcxReadyAt === undefined || st.ifcxReadyAt === null) st.ifcxReadyAt = now;
+  st.ifcxReadyAt ??= now;
   if (fitted.some((v) => v === null)) {
     if (now - st.ifcxReadyAt < MISSING_UPLOAD_CAP_MS) return null;
     return { error: `IFCX load published and settled but recorded no camera.fit span ${Math.round(now - st.ifcxReadyAt)} ms later: no witness that its meshes reached the scene` };
   }
   // The frames after the publish and the settle must be real paints; a stalled rAF (hidden page) keeps the milestone null after 2 s.
-  if (st.at !== null && st.at !== undefined && (st.settlePaint === null || st.settlePaint === undefined) && now - st.at < 2000) return null;
-  if (st.publish !== null && st.publish !== undefined && (st.publishPaint === null || st.publishPaint === undefined) && now - st.publish < 2000) return null;
+  if (st.at != null && st.settlePaint == null && now - st.at < 2000) return null;
+  if (st.publish != null && st.publishPaint == null && now - st.publish < 2000) return null;
   const settledHook = globalThis.__ifc_lite_scene_settled__;
   const sceneSettled = typeof settledHook === 'function' ? Boolean(settledHook())
     : globalThis.__ifc_lite_scene_settled_supported__ === true ? false : null;
   const geometryMs = Math.max(...fitted) - t;
   const propsMs = Math.max(...published) - t;
   const storeSettledMs = (st.at ?? now) - t;
-  const interactiveMs = Math.max(geometryMs, propsMs, st.settlePaint ? st.settlePaint - t : storeSettledMs);
-  if (st.oldGate === undefined || st.oldGate === null) st.oldGate = { at: now, interactiveMs };
+  const interactiveMs = Math.max(geometryMs, propsMs, (st.settlePaint ?? st.at ?? now) - t);
+  st.oldGate ??= { at: now, interactiveMs };
   const heldMs = now - st.oldGate.at;
   if (sceneSettled === false && heldMs < SCENE_SETTLE_CAP_MS) return null;
-  const rel = (v) => (v === null || v === undefined ? null : v - t);
+  const rel = (v) => (v == null ? null : v - t);
+  const changeSeen = st.change != null;
   return {
     // One committing step: nothing is visible before the upload, so the first mark is the upload's.
     firstFrameMs: geometryMs,
     completeFrameMs: geometryMs,
     snapshotAdopted: loads.map(() => false),
     geometryMs, propsMs, storeSettledMs,
-    settleQuantized: st.at === null || st.at === undefined,
+    settleQuantized: st.at == null,
     originAbs: t,
-    inputDelayMs: st.change === null || st.change === undefined ? null : st.change - t0,
-    clockFrom: st.change === null || st.change === undefined ? 'arm (change event not observed)' : 'change event',
+    inputDelayMs: changeSeen ? st.change - t0 : null,
+    clockFrom: changeSeen ? 'change event' : 'arm (change event not observed)',
     publishPaintMs: rel(st.publishPaint), settlePaintMs: rel(st.settlePaint),
     interactiveMs,
     interactiveMsOldGate: st.oldGate.interactiveMs,

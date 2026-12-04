@@ -24,6 +24,7 @@ import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
+import { isIfcxPath } from './viewer-load-probe-ifcx.mjs';
 
 export const IFCX_LANES = ['browser-cold', 'browser-cold-settled'];
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -34,7 +35,7 @@ export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds } 
   if (lanes.length === 0) throw new Error('plan.lanes is empty');
   for (const lane of lanes) if (!IFCX_LANES.includes(lane)) throw new Error(`lane ${lane} is not measurable for IFCX (allowed: ${IFCX_LANES.join(', ')})`);
   if (!Array.isArray(template.fixtures) || template.fixtures.length === 0) throw new Error('plan.fixtures is empty');
-  for (const f of template.fixtures) if (!/\.ifcx$/i.test(f.path ?? '')) throw new Error(`fixture ${f.name} is not an .ifcx file: ${f.path}`);
+  for (const f of template.fixtures) if (!isIfcxPath(f.path)) throw new Error(`fixture ${f.name} is not an .ifcx file: ${f.path}`);
   if (!baseDist || !branchDist) throw new Error('--base-dist and --branch-dist are required (an A/A run passes the same dist twice)');
   const [base, branch] = aa ? ['main-A', 'main-B'] : ['base', 'branch'];
   return { ...template, kind: aa ? 'aa' : 'compare', lanes, rounds: rounds ?? template.rounds,

@@ -43,6 +43,11 @@ for (const s of storeys) {
 
 ### Authoring IDS from a script
 
+In the local viewer SDK, `bim.ids.validateModel(idsXml)` checks IDS XML
+against the active IFC model, including pending edits. The viewer's script
+sandbox exposes this operation as `await bim.ids.validate(idsXml)`. Extension
+commands need the `model.read` grant.
+
 `bim.ids.authoring` edits IDS documents with the typed operations and
 grounding gate that the IDS editor and the MCP `ids_apply_ops` tool use (see
 [Writing IDS documents](ids.md#writing-ids-documents)). A batch that names an entity, property

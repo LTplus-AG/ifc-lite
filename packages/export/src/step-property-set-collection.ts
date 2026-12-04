@@ -11,7 +11,7 @@
  * consume. Split out of `step-property-sets.ts` (#3184).
  */
 
-import { sourceSetText, type SourceSetText } from './step-source-set-text.js';
+import { sameSourceText, sourceSetText, type SourceSetText } from './step-source-set-text.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -144,7 +144,8 @@ export function collectPropertyAndQuantitySetMutations(
       if (seen === psetId) return;
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
-        sourceText.delete(psetName);
+        // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
+        if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
         return;
       }
       sourceSetByName.set(psetName, psetId);
@@ -336,7 +337,7 @@ export function collectPropertyAndQuantitySetMutations(
             sourceQsetByName.set(qsetName, relatedPsetId);
             const text = sourceSetText(ctx, relatedPsetId, true);
             if (text) sourceText.set(qsetName, text);
-          } else if (seen !== relatedPsetId) sourceText.delete(qsetName);
+          } else if (seen !== relatedPsetId && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
         }
         if (qsetName && (regeneratedQsetNames.has(qsetName) || deleted)) {
           // Same copy on write as the property branch above (#5794).

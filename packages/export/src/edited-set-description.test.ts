@@ -59,6 +59,21 @@ const TWINS = SOURCE.replace('ENDSEC;\nEND-ISO', `#50=IFCPROPERTYSINGLEVALUE('T1
 ENDSEC;
 END-ISO`);
 
+const AGREEING = SOURCE.replace('ENDSEC;\nEND-ISO', `#70=IFCPROPERTYSINGLEVALUE('T1',$,IFCLABEL('t'),$);
+#71=IFCPROPERTYSET('0x8Q_7Can5hOwBoiPhy1P1',$,'Pset_Same','Same text',(#70));
+#72=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1P2',$,$,$,(#8),#71);
+#73=IFCPROPERTYSINGLEVALUE('T2',$,IFCLABEL('u'),$);
+#74=IFCPROPERTYSET('0x8Q_7Can5hOwBoiPhy1P3',$,'Pset_Same','Same text',(#73));
+#75=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1P4',$,$,$,(#8),#74);
+#76=IFCQUANTITYLENGTH('Width',$,$,1.,$);
+#77=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1P5',$,'Qto_Same','Same text','Same method',(#76));
+#78=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1P6',$,$,$,(#8),#77);
+#79=IFCQUANTITYLENGTH('Depth',$,$,1.,$);
+#80=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1P7',$,'Qto_Same','Same text','Same method',(#79));
+#81=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1P8',$,$,$,(#8),#80);
+ENDSEC;
+END-ISO`);
+
 async function exportEdited(edit: (view: MutablePropertyView) => void, source = SOURCE): Promise<string> {
   const store: IfcDataStore = await new IfcParser().parseColumnar(
     new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
@@ -111,6 +126,15 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     }, TWINS);
     expect(record(text, 'IFCPROPERTYSET', 'Pset_Twin')).toContain("'Pset_Twin',$,(");
     expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_Twin')).toContain("'Qto_Twin',$,$,(");
+  });
+
+  it('two source sets of one name that say the same thing keep it on the regenerated set', async () => {
+    const text = await exportEdited((v) => {
+      v.setProperty(WALL, 'Pset_Same', 'T1', 'x', PropertyValueType.Label);
+      v.setQuantity(WALL, 'Qto_Same', 'Width', 3, QuantityType.Length);
+    }, AGREEING);
+    expect(record(text, 'IFCPROPERTYSET', 'Pset_Same')).toContain("'Pset_Same','Same text',(");
+    expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_Same')).toContain("'Qto_Same','Same text','Same method',(");
   });
 
   it('a Description the session cleared or rewrote on the set is the one kept, not the source\'s', async () => {

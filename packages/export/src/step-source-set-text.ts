@@ -37,3 +37,8 @@ export function sourceSetText(ctx: PropertySetContext, setId: number, quantity: 
     ? { description: record.slots[3] ?? '$', method: record.slots[4] ?? '$' }
     : { description: record.slots[3] ?? '$' };
 }
+
+/** Whether two source sets say the same thing about themselves: the one text a regenerated copy can keep. */
+export function sameSourceText(a: SourceSetText | undefined, b: SourceSetText | null): boolean {
+  return a !== undefined && b !== null && a.description === b.description && a.method === b.method;
+}

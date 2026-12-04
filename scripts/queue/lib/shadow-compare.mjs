@@ -143,11 +143,11 @@ export function candidateQueries({ repo, labels, from, to }) {
 /**
  * The bot's decisions for one PR, sorted, with the closing check it posts
  * after the PR left the queue ("Not queued: removed from the queue") removed
- * when it falls within `graceMs` before, or any time after, the PR closed.
+ * when it falls within `graceMs` before, or any time after, the PR merged.
  * Those come from a tick that started just before the merge but read the PR
  * after it, so they say nothing about readiness before the merge.
  */
-export function botTimeline(decisions, { closedAt = null, graceMs = 2 * MINUTE } = {}) {
+export function botTimeline(decisions, { mergedAt = null, graceMs = 2 * MINUTE } = {}) {
   return [...decisions]
     .sort((a, b) => a.at - b.at)
     .map((d) => ({ ...d, ...classifyTitle(d.title) }))
@@ -155,7 +155,7 @@ export function botTimeline(decisions, { closedAt = null, graceMs = 2 * MINUTE }
     // "Waiting: GitHub is computing mergeability" for a tick or two. That is
     // not a readiness decision, so the previous state stands.
     .filter((d) => !(d.state === 'waiting' && /computing mergeability/i.test(d.reason ?? '')))
-    .filter((d) => !(closedAt !== null && d.state === 'out' && d.at >= closedAt - graceMs));
+    .filter((d) => !(mergedAt !== null && d.state === 'out' && d.at >= mergedAt - graceMs));
 }
 
 /** Latest decision at or before `t`, or null. */
@@ -201,7 +201,9 @@ const describe = (d) => (d ? `${d.state}${d.reason ? ` (${d.reason})` : ''}` : '
  * - `dequeue`: Mergify removed it at T without merging. A CHECKS_FAILED or
  *   CHECKS_TIMEOUT removal comes from Mergify's own queue CI, which the
  *   report-only bot never runs: `shadow-blind`, not a mismatch. Other
- *   reasons match when the bot is out of the queue by T + tol.
+ *   reasons match when the bot is out of the queue by T + tol. With no
+ *   bot decision for the PR at all the verdict is `no-data` (unexplained,
+ *   counted with the mismatches).
  * - `snapshot`: at `to`, each open labelled PR: Mergify has an open episode
  *   vs. the bot shows it in the queue. Disagreement is a mismatch.
  *   `open`/`labelled` are the PRs' state when they were read, so pass
@@ -212,7 +214,7 @@ const describe = (d) => (d ? `${d.state}${d.reason ? ` (${d.reason})` : ''}` : '
  */
 export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUTE, snapshot = true }) {
   const rows = [];
-  const timelineFor = (pr) => botTimeline(bot.get(pr) ?? [], { closedAt: prs.get(pr)?.closedAt ?? null });
+  const timelineFor = (pr) => botTimeline(bot.get(pr) ?? [], { mergedAt: prs.get(pr)?.mergedAt ?? null });
   for (const e of episodes) {
     const tl = timelineFor(e.pr);
     if (e.queuedAt >= from && e.queuedAt <= to) {
@@ -244,15 +246,21 @@ export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUT
       });
     } else {
       const blind = BLIND.has(e.reason);
-      const after = stateAt(tl, Math.min(e.leftAt + toleranceMs, to));
-      const out = !after || !IN_QUEUE.has(after.state);
+      // The removal window ends at T + tol, or earlier when Mergify queued the PR again.
+      const next = episodes.find((x) => x.pr === e.pr && x.queuedAt > e.leftAt);
+      const end = Math.min(e.leftAt + toleranceMs, next ? next.queuedAt : Infinity, to);
+      const atLeft = stateAt(tl, e.leftAt);
+      const exit = tl.find((d) => d.at > e.leftAt && d.at <= end && !IN_QUEUE.has(d.state));
+      const after = exit ?? stateAt(tl, end);
+      // Out at T, or out at any point in the window, matches. No bot decision at all is no evidence.
+      const out = (!!atLeft && !IN_QUEUE.has(atLeft.state)) || !!exit;
       rows.push({
         kind: 'dequeue',
         pr: e.pr,
         at: e.leftAt,
         mergify: `removed${e.reasonText ? ` (${e.reasonText})` : e.reason ? ` (${e.reason})` : ''}`,
         bot: describe(after),
-        verdict: out ? 'match' : blind ? 'shadow-blind' : 'mismatch',
+        verdict: !after ? 'no-data' : out ? 'match' : blind ? 'shadow-blind' : 'mismatch',
       });
     }
   }
@@ -286,10 +294,10 @@ export function summarize(rows, splits = []) {
     const mine = rows.filter((r) => r.kind !== 'snapshot' && cohortOf(r.at) === c);
     const count = {};
     for (const r of mine) {
-      count[r.kind] ??= { match: 0, mismatch: 0, 'shadow-blind': 0 };
+      count[r.kind] ??= { match: 0, mismatch: 0, 'shadow-blind': 0, 'no-data': 0 };
       count[r.kind][r.verdict] += 1;
     }
-    out.push({ cohort: c, from: c === 0 ? null : edges[c - 1], to: edges[c] ?? null, count, mismatches: mine.filter((r) => r.verdict === 'mismatch').length });
+    out.push({ cohort: c, from: c === 0 ? null : edges[c - 1], to: edges[c] ?? null, count, mismatches: mine.filter((r) => r.verdict === 'mismatch' || r.verdict === 'no-data').length });
   }
   const snap = rows.filter((r) => r.kind === 'snapshot');
   return {

@@ -25,8 +25,8 @@
  *   SUCCESS` and a `completed_at` (ifc-lite #12410, `CLA` at 0c0bcd2, read
  *   2026-12-04 by both GraphQL and REST); GitHub's ruleset and Mergify took
  *   that run as green, and reading it as pending held the PR for good.
- * - A CANCELLED check run is dropped when a non-cancelled run with the same
- *   name started strictly after it (or has not started yet): a workflow's
+ * - A CANCELLED check run is dropped only when a non-cancelled run with the
+ *   same name is provably newer (`supersededCancel`): a workflow's
  *   `concurrency` cancelled it for the
  *   newer run, which is the one GitHub's required-check rule and Mergify's
  *   `check-success` read (#12441: `PR review signal` cancelled at 23:33:59,
@@ -85,7 +85,7 @@ fragment QueuePr on PullRequest {
       pageInfo { hasNextPage endCursor }
       nodes {
         __typename
-        ... on CheckRun { name status conclusion startedAt }
+        ... on CheckRun { databaseId name status conclusion startedAt completedAt }
         ... on StatusContext { context state }
       }
     } } } }
@@ -148,7 +148,7 @@ export interface RawContexts {
 }
 
 export type RawContext =
-  | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; startedAt?: string | null }
+  | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null; databaseId?: number | null; startedAt?: string | null; completedAt?: string | null }
   | { __typename: 'StatusContext'; context: string; state: string };
 
 export interface RawPr {
@@ -181,7 +181,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
         pageInfo { hasNextPage endCursor }
         nodes {
           __typename
-          ... on CheckRun { name status conclusion startedAt }
+          ... on CheckRun { databaseId name status conclusion startedAt completedAt }
           ... on StatusContext { context state }
         }
       } } }
@@ -284,15 +284,32 @@ export function foldChecks(pr: RawPr): Record<string, CheckState> {
 type RawCheckRun = Extract<RawContext, { __typename: 'CheckRun' }>;
 
 /**
- * A CANCELLED run that a strictly newer, non-cancelled run of the same name
- * replaced (a not yet started run counts as newest). Strict on purpose: two
- * cancelled runs never drop each other, and a run that started at the same
- * instant does not count as newer, so the outcome never depends on node order.
+ * Whether check run `a` is provably newer than `b`. GitHub numbers check runs
+ * in creation order, so `databaseId` decides when both carry one (it also
+ * orders a run that was queued or cancelled before it ever started). Without
+ * it, the first time both runs report (`startedAt`, else `completedAt`) must
+ * be strictly later. A missing time never beats a real one, and a tie is not
+ * newer: unprovable means not newer.
+ */
+export function provablyNewer(a: RawCheckRun, b: RawCheckRun): boolean {
+  if (typeof a.databaseId === 'number' && typeof b.databaseId === 'number') return a.databaseId > b.databaseId;
+  const time = (r: RawCheckRun): number | null => {
+    const t = r.startedAt ?? r.completedAt ?? null;
+    return t === null ? null : Date.parse(t);
+  };
+  const ta = time(a);
+  const tb = time(b);
+  return ta !== null && tb !== null && ta > tb;
+}
+
+/**
+ * A CANCELLED run that a provably newer, non-cancelled run of the same name
+ * replaced. Two cancelled runs never drop each other, a tie keeps the cancel,
+ * and the outcome never depends on node order.
  */
 export function supersededCancel(run: RawCheckRun, all: readonly RawCheckRun[]): boolean {
   if (run.conclusion !== 'CANCELLED') return false;
-  const started = run.startedAt ? Date.parse(run.startedAt) : -Infinity;
-  return all.some((o) => o !== run && o.name === run.name && o.conclusion !== 'CANCELLED' && (o.startedAt ? Date.parse(o.startedAt) : Infinity) > started);
+  return all.some((o) => o !== run && o.name === run.name && o.conclusion !== 'CANCELLED' && provablyNewer(o, run));
 }
 
 export function unresolvedThreads(pr: RawPr): number {

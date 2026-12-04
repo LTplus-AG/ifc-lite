@@ -154,6 +154,9 @@ log(`relevant PRs: ${prs.size}; Mergify queue entries: ${episodes.length}`);
 
 let bot = new Map();
 let source;
+let partialNote = null;
+const FORCE_PUSHES = `query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $n) {
+  timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], first: 100) { pageInfo { hasNextPage } nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } afterCommit { oid } } } } } } }`;
 const push = (m, d) => {
   if (!m.has(d.pr)) m.set(d.pr, []);
   m.get(d.pr).push(d);
@@ -164,9 +167,18 @@ if (args['prod-d1'] || args['prod-d1-json']) {
 } else {
   source = `GitHub "${args['check-name']}" check runs by ${args['app-slug']}`;
   const checks = [];
+  const partial = new Set();
   await pool([...prs.keys()], 4, async (n) => {
     const commits = await getAll(`repos/${owner}/${name}/pulls/${n}/commits`);
     const shas = new Set([...commits.map((c) => c.sha), heads.get(n)]);
+    // Heads replaced by a force-push are not in the commit list; the timeline keeps both sides.
+    const pushes = await gh.graphql(FORCE_PUSHES, { owner, name, n });
+    for (const e of pushes.data.repository.pullRequest.timelineItems.nodes) {
+      if (e.afterCommit?.oid) shas.add(e.afterCommit.oid);
+      if (e.beforeCommit?.oid) shas.add(e.beforeCommit.oid);
+      else partial.add(n);
+    }
+    if (pushes.data.repository.pullRequest.timelineItems.pageInfo.hasNextPage) partial.add(n);
     for (const sha of shas) {
       const runs = await getAll(`repos/${owner}/${name}/commits/${sha}/check-runs?check_name=${encodeURIComponent(args['check-name'])}&filter=all`, 'check_runs');
       for (const r of runs) if (r.app?.slug === args['app-slug']) checks.push({ pr: n, at: Date.parse(r.started_at), title: r.output?.title ?? '', sha });
@@ -180,11 +192,13 @@ if (args['prod-d1'] || args['prod-d1-json']) {
     source += `, minus ${r.dropped} posted by the foreign Worker (typical post lag ${Math.round(r.typicalLagMs / 1000)} s)`;
   }
   for (const d of kept) push(bot, d);
+  if (partial.size) partialNote = `partial: a force-pushed head of ${[...partial].sort((a, b) => a - b).map((n) => `#${n}`).join(', ')} is no longer known to GitHub, so its Queue checks are missing`;
 }
 log(`queue-bot source: ${source}; gh calls ${gh.calls}`);
 
 // Open/labelled are read now: the end snapshot is only valid for a window that ends now.
-const snapshot = to >= Date.now() - 15 * MINUTE;
+// An explicit --to is a historical window: labels and open state at that instant are not reconstructed.
+const snapshot = !args.to;
 const rows = compare({ episodes, bot, prs, from, to, toleranceMs, snapshot });
 const summary = summarize(rows, splits);
 
@@ -192,6 +206,7 @@ const pad = (s, n) => String(s).padEnd(n);
 const lines = [];
 lines.push(`Shadow comparison ${args.repo} ${iso(from)} .. ${iso(to)} (tolerance ${args['tolerance-min']} min)`);
 lines.push(`queue-bot source: ${source}`);
+if (partialNote) lines.push(partialNote);
 lines.push('');
 lines.push(`${pad('time (UTC)', 21)}${pad('kind', 9)}${pad('PR', 7)}${pad('verdict', 13)}${pad('Mergify', 44)}queue bot`);
 for (const r of rows) {
@@ -201,13 +216,13 @@ for (const r of rows) {
 lines.push('');
 for (const c of summary.cohorts) {
   const label = c.from === null && c.to === null ? 'whole window' : `${c.from === null ? iso(from) : iso(c.from)} .. ${c.to === null ? iso(to) : iso(c.to)}`;
-  const parts = Object.entries(c.count).map(([k, v]) => `${k} ${v.match}/${v.match + v.mismatch + v['shadow-blind']} match${v['shadow-blind'] ? `, ${v['shadow-blind']} shadow-blind` : ''}`);
+  const parts = Object.entries(c.count).map(([k, v]) => `${k} ${v.match}/${v.match + v.mismatch + v['shadow-blind'] + v['no-data']} match${v['shadow-blind'] ? `, ${v['shadow-blind']} shadow-blind` : ''}${v['no-data'] ? `, ${v['no-data']} no bot data` : ''}`);
   lines.push(`${label}: ${parts.join('; ') || 'no events'}; mismatches ${c.mismatches}`);
 }
-if (!snapshot) lines.push('snapshot: skipped (--to is in the past; PR labels are read as of now)');
+if (!snapshot) lines.push('snapshot: skipped (explicit --to; PR labels are read as of now)');
 else lines.push(`snapshot at ${iso(to)}: ${summary.snapshot.total} open labelled PRs, mismatches ${summary.snapshot.mismatches}, shadow-blind ${summary.snapshot.blind}`);
 const total = summary.cohorts.reduce((s, c) => s + c.mismatches, 0) + summary.snapshot.mismatches;
-lines.push(`TOTAL MISMATCHES: ${total}`);
+lines.push(`TOTAL MISMATCHES: ${total} (no-data rows included)`);
 process.stdout.write(`${lines.join('\n')}\n`);
 
 if (args.json) {

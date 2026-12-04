@@ -7,18 +7,18 @@ The production queue bot (`apps/queue-bot`) runs in report-only mode, with the `
 [`scripts/queue/shadow-compare.mjs`](https://github.com/LTplus-AG/ifc-lite/blob/main/scripts/queue/shadow-compare.mjs) makes GET requests only. It reads two sides.
 
 - **Mergify.** The script reads every PR that carried a queue label in the window, is open with one now, was merged in the window, or has a Mergify comment and was updated in the window. The last query catches a PR that lost its queue label in the window, which Mergify then removed from the queue. Each queue entry comes from the JSON payload that Mergify keeps at the top of its status comment: `queued_at`, `left_at`, `state` and `dequeue_reason`.
-- **Queue bot.** By default the script reads the `Queue` check runs that the bot's App (`ltplus-queue-bot-prod`) posts on PR heads. The bot posts one even in report-only mode whenever a PR's display changes. With `--prod-d1`, the script instead reads the production D1 `decisions` rows of kind `queueCheck`. The bot posts only when the display changes, so the state at time *t* is the latest decision at or before *t*. That decision may have been posted days before the window opened.
+- **Queue bot.** By default the script reads the `Queue` check runs that the bot's App (`ltplus-queue-bot-prod`) posts on PR heads. The bot posts one even in report-only mode whenever a PR's display changes. With `--prod-d1`, the script instead reads the production D1 `decisions` rows of kind `queueCheck`. The bot posts only when the display changes, so the state at time *t* is the latest decision at or before *t*. That decision may have been posted days before the window opened. The bot posts on the PR's head at the time. The script reads the PR's current commits, plus the before and after commits of every force-push in its timeline. If GitHub no longer knows a force-pushed head, the run prints that PR as `partial`, because its `Queue` checks are missing.
 
 | Event | Match when |
 | --- | --- |
 | Mergify merged a PR at *T* | At *T*, the bot showed the PR queued or testing. |
 | Mergify queued a PR at *T* | The bot showed the PR in the queue at some point in *T* ± 15 min. The report also prints the lag. |
-| Mergify removed a PR at *T* | The bot was out of the queue by *T* + 15 min. A `CHECKS_FAILED` or `CHECKS_TIMEOUT` removal is **shadow-blind**, not a mismatch. Mergify's own queue CI failed, and a report-only bot never runs queue CI. |
+| Mergify removed a PR at *T* | The bot was out of the queue at *T*, or left it at some point before *T* + 15 min or Mergify's next entry for that PR, whichever comes first. A removal with no bot decision for the PR at all is **no-data** and counts with the mismatches. A `CHECKS_FAILED` or `CHECKS_TIMEOUT` removal is **shadow-blind**, not a mismatch. Mergify's own queue CI failed, and a report-only bot never runs queue CI. |
 | Snapshot at the end of the window | Each open labelled PR is in or out of the queue on both sides. A PR whose last Mergify exit was a CI failure and which the bot still shows queued is shadow-blind. |
 
 Two artefacts are filtered out.
 
-- **Closing check.** When a PR closes, the bot posts `Not queued: removed from the queue`. This check is dropped if it is posted after the merge or up to 2 min before it. The tick that posts it starts just before the merge but reads the PR after it. D1 stamps decisions with the tick start, so a naive "latest decision before merge" join picks up this closing check.
+- **Closing check.** When a PR merges, the bot posts `Not queued: removed from the queue`. This check is dropped if it is posted after the merge or up to 2 min before it. A removal next to a PR that was closed without merging is kept. The tick that posts it starts just before the merge but reads the PR after it. D1 stamps decisions with the tick start, so a naive "latest decision before merge" join picks up this closing check.
 - **Mergeability blip.** The bot briefly shows `Waiting: GitHub is computing mergeability` after every push to `main`. This is not a readiness decision, so the previous state stands.
 
 ## Finding 0: a second Worker posts as the production App
@@ -62,8 +62,8 @@ The 03:59 UTC Actions policy change has no bearing on any of the five. The same 
 The fix is in `apps/queue-bot/src/github/read-world-query.ts`, with unit tests in `test/runtime/read-world-query.test.ts`.
 
 - **A check run with a conclusion is finished**, whatever its `status` says. A run with no conclusion and a non-completed status is still pending.
-- **A `CANCELLED` check run is dropped when a newer run with the same name exists**: one that started at the same time or later, or has not started yet. A cancelled run with nothing newer still fails. A newer failure still fails, and a newer queued run waits.
-- **Both context queries now ask for `startedAt`**: the main PR query and the follow-up page.
+- **A `CANCELLED` check run is dropped only when a non-cancelled run with the same name is provably newer.** GitHub numbers check runs in creation order, so the higher `databaseId` is newer. Without IDs, the run's `startedAt` (else `completedAt`) must be strictly later. A missing time or a tie keeps the cancellation, and two cancelled runs never drop each other. A cancelled run with nothing newer still fails, a newer failure still fails, and a newer queued run waits.
+- **Both context queries now ask for `databaseId`, `startedAt` and `completedAt`**: the main PR query and the follow-up page.
 
 The production Worker runs the old code, so these two mismatch classes stay in the shadow data until it is redeployed. Judge the shadow week from the deploy instant. Add it with `--split`.
 
@@ -127,7 +127,7 @@ For windows after the second Worker's deletion, read the production decision log
 node scripts/queue/shadow-compare.mjs --from <fix deploy ISO> --prod-d1 e415568a-435c-4a18-b5ae-fe227ddb086e
 ```
 
-The script exits 0 and ends with `TOTAL MISMATCHES: n`. `--json` writes every input and row for review. The end-of-window snapshot needs each PR's labels at the end of the window, and the script reads labels as they are when it runs. It therefore prints the snapshot only for a window that ends now, which means leaving `--to` unset. The event rows do not depend on current labels. Rerunning this page's window with `--to 2026-12-04T12:51:54Z` reproduces every one of them, and the 7 event mismatches among them. A run over this window takes about 700 `gh` calls and two minutes.
+The script exits 0 and ends with `TOTAL MISMATCHES: n`. `--json` writes every input and row for review. The end-of-window snapshot needs each PR's labels at the end of the window, and the script reads labels as they are when it runs. It therefore prints the snapshot only when `--to` is not given. The event rows do not depend on current labels. Rerunning this page's window with `--to 2026-12-04T12:51:54Z` reproduces every one of them, and the 7 event mismatches among them. A run over this window takes about 700 `gh` calls and two minutes.
 
 ## Not verified
 

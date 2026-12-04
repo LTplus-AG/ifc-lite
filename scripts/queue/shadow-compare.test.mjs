@@ -124,13 +124,16 @@ test('botTimeline drops the closing check of a tick that read the PR just after 
       { at: closedAt - 1_000, title: 'Not queued: removed from the queue' },
       { at: closedAt + 30_000, title: 'Not queued: removed from the queue' },
     ],
-    { closedAt },
+    { mergedAt: closedAt },
   );
   assert.deepEqual(tl.map((d) => d.state), ['queued']);
   assert.equal(stateAt(tl, closedAt).state, 'queued');
   // An earlier "removed" (the PR really left the bot's queue) stays.
-  const early = botTimeline([{ at: at(10), title: 'Queued (report-only): x' }, { at: at(20), title: 'Not queued: removed from the queue' }], { closedAt });
+  const early = botTimeline([{ at: at(10), title: 'Queued (report-only): x' }, { at: at(20), title: 'Not queued: removed from the queue' }], { mergedAt: closedAt });
   assert.equal(stateAt(early, closedAt).state, 'out');
+  // A PR closed without merging keeps a removal posted next to the closure (review r4801825351).
+  const unmerged = botTimeline([{ at: at(10), title: 'Queued (report-only): x' }, { at: closedAt - 1_000, title: 'Not queued: removed from the queue' }], { mergedAt: null });
+  assert.equal(stateAt(unmerged, closedAt).state, 'out');
 });
 
 test('stateAt and inQueueSince use decisions posted before the window (the bot posts only on change)', () => {
@@ -146,8 +149,8 @@ test('stateAt and inQueueSince use decisions posted before the window (the bot p
 
 function scenario() {
   const prs = new Map([
-    [1, { open: false, labelled: true, closedAt: at(120) }], // merged, bot queued: match
-    [2, { open: false, labelled: true, closedAt: at(130) }], // merged, bot waiting on CLA: mismatch
+    [1, { open: false, labelled: true, closedAt: at(120), mergedAt: at(120) }], // merged, bot queued: match
+    [2, { open: false, labelled: true, closedAt: at(130), mergedAt: at(130) }], // merged, bot waiting on CLA: mismatch
     [3, { open: true, labelled: true, closedAt: null }], // CI dequeue, bot still queued: shadow-blind
     [4, { open: true, labelled: true, closedAt: null }], // bot queued, Mergify never: snapshot mismatch
     [5, { open: true, labelled: true, closedAt: null }], // label removed: dequeue, bot out: match
@@ -191,7 +194,7 @@ test('compare: merges, entries, dequeues and the end snapshot', () => {
   assert.equal(s.cohorts.length, 2);
   assert.equal(s.cohorts[0].mismatches, 1, 'enter #2 before the split');
   assert.equal(s.cohorts[1].mismatches, 1, 'merge #2 after the split');
-  assert.deepEqual(s.cohorts[1].count.merge, { match: 1, mismatch: 1, 'shadow-blind': 0 });
+  assert.deepEqual(s.cohorts[1].count.merge, { match: 1, mismatch: 1, 'shadow-blind': 0, 'no-data': 0 });
   assert.deepEqual(s.snapshot, { total: 3, mismatches: 1, blind: 1 });
 });
 
@@ -204,6 +207,33 @@ test('compare: an entry the bot reaches within the tolerance matches, later does
   assert.equal(row(10).lagMin, 10);
   assert.equal(row(20).verdict, 'mismatch');
   assert.equal(row(20).bot, 'waiting (PR review signal pending)');
+});
+
+test('a Mergify removal with no bot decision at all is no-data, not a match (review r4801734839)', () => {
+  const prs = new Map([[11, { open: true, labelled: true, closedAt: null }]]);
+  const episodes = [{ pr: 11, state: 'dequeued', queuedAt: at(0), leftAt: at(30), reason: 'PR_UNQUEUED', reasonText: null }];
+  const rows = compare({ episodes, bot: new Map(), prs, from: at(-10), to: at(200), snapshot: false });
+  const row = rows.find((r) => r.kind === 'dequeue');
+  assert.equal(row.verdict, 'no-data');
+  const s = summarize(rows);
+  assert.equal(s.cohorts[0].count.dequeue['no-data'], 1);
+  assert.equal(s.cohorts[0].mismatches, 2, 'the entry (no decision) and the no-data removal are both unexplained');
+});
+
+test('a removal matches when the bot left within the window, even if both queued it again later (review r4801825370)', () => {
+  const prs = new Map([[12, { open: true, labelled: true, closedAt: null, mergedAt: null }]]);
+  const episodes = [
+    { pr: 12, state: 'dequeued', queuedAt: at(0), leftAt: at(30), reason: 'PR_UNQUEUED', reasonText: null },
+    { pr: 12, state: 'queued', queuedAt: at(35), leftAt: null, reason: null, reasonText: null },
+  ];
+  const tl = (exits) => new Map([[12, [
+    { at: at(-1), title: 'Queued (report-only): position 1 of 1' },
+    ...(exits ? [{ at: at(31), title: 'Waiting: 1 unresolved review thread' }] : []),
+    { at: at(36), title: 'Queued (report-only): position 1 of 1' },
+  ]]]);
+  const row = (exits) => compare({ episodes, bot: tl(exits), prs, from: at(-10), to: at(200), snapshot: false }).find((r) => r.kind === 'dequeue');
+  assert.equal(row(true).verdict, 'match');
+  assert.equal(row(false).verdict, 'mismatch', 'the bot never left');
 });
 
 test('compare skips the end snapshot when asked (a past --to: labels are read as of now)', () => {

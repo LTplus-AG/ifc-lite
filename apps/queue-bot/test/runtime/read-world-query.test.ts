@@ -104,14 +104,22 @@ describe('PR mapping', () => {
     );
     expect(toPrState(older).checks['PR review signal']).toBe('failure');
 
-    // The newer run is still queued (no start time yet): wait for it.
+    // The newer run is still queued (no start time yet; its higher id proves it newer): wait for it.
     const queued = rawPr(3);
     const q = queued.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
     q.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', databaseId: 100, startedAt: '2026-12-03T23:33:29Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'QUEUED', conclusion: null, databaseId: 101, startedAt: null },
+    );
+    expect(toPrState(queued).checks['PR review signal']).toBe('pending');
+    // Without ids a queued run's missing start proves nothing: the cancel stands.
+    const noIds = rawPr(5);
+    const ni = noIds.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    ni.splice(1, 1,
       { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: '2026-12-03T23:33:29Z' },
       { __typename: 'CheckRun', name: 'PR review signal', status: 'QUEUED', conclusion: null, startedAt: null },
     );
-    expect(toPrState(queued).checks['PR review signal']).toBe('pending');
+    expect(toPrState(noIds).checks['PR review signal']).toBe('failure');
 
     // A newer failure is still a failure.
     const failed = rawPr(4);
@@ -157,9 +165,48 @@ describe('PR mapping', () => {
     }
   });
 
+  it('a run cancelled before it started is not superseded by an older success (review r4801734224)', () => {
+    // Queued, then cancelled without starting: startedAt is null. The older
+    // green run must not count as newer than a missing time.
+    const noIds = rawPr(1);
+    const a = noIds.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    a.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-03T23:30:00Z', completedAt: '2026-12-03T23:31:00Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: null, completedAt: null },
+    );
+    expect(toPrState(noIds).checks['PR review signal']).toBe('failure');
+
+    // With ids, creation order decides: the cancelled run (higher id) is the newer one.
+    const ids = rawPr(2);
+    const b = ids.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    b.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS', databaseId: 10, startedAt: '2026-12-03T23:30:00Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', databaseId: 11, startedAt: null, completedAt: '2026-12-03T23:32:00Z' },
+    );
+    expect(toPrState(ids).checks['PR review signal']).toBe('failure');
+
+    // completedAt stands in for a missing startedAt: a later green run still replaces it.
+    const later = rawPr(3);
+    const c = later.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    c.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: null, completedAt: '2026-12-03T23:32:00Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-03T23:35:43Z' },
+    );
+    expect(toPrState(later).checks['PR review signal']).toBe('success');
+
+    // Tie on completedAt: not provably newer, the cancel stands.
+    const tie = rawPr(4);
+    const d = tie.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
+    d.splice(1, 1,
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'CANCELLED', startedAt: null, completedAt: '2026-12-03T23:32:00Z' },
+      { __typename: 'CheckRun', name: 'PR review signal', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: null, completedAt: '2026-12-03T23:32:00Z' },
+    );
+    expect(toPrState(tie).checks['PR review signal']).toBe('failure');
+  });
+
   it('asks GitHub for check-run start times in both context queries', () => {
-    expect(buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 })).toContain('... on CheckRun { name status conclusion startedAt }');
-    expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { name status conclusion startedAt }');
+    expect(buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 })).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
   });
 
   it('binds Review posted to the current head only', () => {

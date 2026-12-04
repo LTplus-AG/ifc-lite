@@ -65,6 +65,9 @@ function main(opt) {
     mkdirSync(out, { recursive: true });
     writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
   }
+  // Without a floor, load-scoreboard keeps its own-floor verdict and could print PASS: refuse instead.
+  const { kind } = JSON.parse(readFileSync(planPath, 'utf8'));
+  if (kind === 'compare' && !opt['aa-reference']) throw new Error('an IFCX comparison needs --aa-reference (an IFCX A/A report.json); without it the verdict has no noise floor');
   const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
   if (opt.resume) args.push('--resume');
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);

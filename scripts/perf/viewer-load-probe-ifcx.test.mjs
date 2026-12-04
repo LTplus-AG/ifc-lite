@@ -99,3 +99,15 @@ test('the committed plan names the two fixtures and only the cold lanes; other l
   assert.throws(() => ifcxPlan({ ...template, fixtures: [{ name: 'x', path: 'a.ifc' }] }, { baseDist: 'd', branchDist: 'd' }), /not an \.ifcx/);
   assert.throws(() => ifcxPlan(template, { baseDist: 'd' }), /required/);
 });
+
+test('an IFCX comparison without --aa-reference is refused before any run, so it cannot print a verdict with no floor (#12758)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const script = new URL('./load-scoreboard-ifcx.mjs', import.meta.url).pathname;
+  const out = mkdtempSync(join(tmpdir(), 'ifcx-plan-'));
+  const run = spawnSync(process.execPath, [script, 'run', '--out', out, '--base-dist', out, '--branch-dist', out], { encoding: 'utf8' });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /needs --aa-reference/);
+});

@@ -967,7 +967,7 @@ parametric-objects PRs that touch ingest get a before and after.
 - **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), a private Xvfb and Playwright, so its A/A has
   to run on the benchmark host: `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
-  exists, a verdict from this lane is "no A/A floor".
+  exists, the IFCX wrapper refuses a comparison.
 
 ## Presentation layer attribute reads (#9928)
 

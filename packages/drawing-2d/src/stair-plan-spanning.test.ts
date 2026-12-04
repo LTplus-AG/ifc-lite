@@ -57,7 +57,7 @@ const near = (r: number, a: number) => Math.abs(r - a) < TOL;
 /** Run endpoints `rs` lie within a..b and reach both ends. */
 function expectSpan(rs: number[], a: number, b: number) {
   expect(rs.length).toBeGreaterThan(0);
-  expect(rs.every((r) => r >= Math.min(a, b) - TOL && r <= Math.max(a, b) + TOL)).toBe(true);
+  expect(rs.filter((r) => r < Math.min(a, b) - TOL || r > Math.max(a, b) + TOL), `outside ${a}..${b}`).toEqual([]);
   expect(rs.some((r) => near(r, a)), `reaches ${a}`).toBe(true);
   expect(rs.some((r) => near(r, b)), `reaches ${b}`).toBe(true);
 }
@@ -135,6 +135,6 @@ describe('stair flight crossing the plan cut (#12652)', () => {
     const dashed = unbounded.filter((l) => l.visibility === 'hidden');
     const along = (l: DrawingLine) => !near(run(l.line.end), run(l.line.start));
     expectSpan(ends(dashed.filter(along)), run(at(2.6)), run(at(4)));
-    expect(ends(dashed.filter((l) => !along(l))).every((r) => near(r, run(at(4))))).toBe(true);
+    expectSpan(ends(dashed.filter((l) => !along(l))), run(at(4)), run(at(4)));
   });
 });

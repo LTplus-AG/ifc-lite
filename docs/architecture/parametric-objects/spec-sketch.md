@@ -273,10 +273,10 @@ one pinned reference math library ([Annex C](#annex-c-open-items)), `sqrt` and a
 An input has `type`, and optionally `default`, `range`, `step`, `optional`, `scope` (`type` or
 `instance`, default `type`), `schedulable`, `uri`, `portCode`, `displayUnit`, `label` (localised),
 `description` and `ui`. Values are stored in SI; `displayUnit` only sets how an editor shows them. A
-`step` is positive; zero or a negative step is a load error. A `range` bound or `step` that is not a
-literal of the input's type is a load error, and so is an angle input that writes some of them in
-`deg` and others not. An input without a default that is not
-`"optional": true` is a load error. A schedulable input without `uri` is a load error; its identity
+`step` is positive; zero or a negative step is a load error. A `default`, `range` bound or `step`
+that is not a literal of the input's type is a load error, and so is an angle input that writes
+some of its `range` bounds and `step` in `deg` and others not. An input without a default that is
+not `"optional": true` is a load error. A schedulable input without `uri` is a load error; its identity
 on schedules is `(uri, portCode?)`: `portCode` tells apart two inputs with the same `uri`, such as
 the drain diameter of port 1 and port 2. v1.0 input types are the
 [value types](#values-types-and-units), `material`, `{"enum": "<name>"}` and slot inputs ([`use` and
@@ -386,8 +386,8 @@ A canonical document keeps the `block` op; evaluation turns it into an extrusion
 
 In v1.0 a repeat body that contains a shared `use` or an `element` is a load error: a v1.0 repeat
 produces no child elements, and Parts 2 and 3 lift this. A repeat whose body contains `use` or
-`element` and has no `key` is a load error; a keyless repeat is for plain geometry only. Two equal keys within one repeat are an evaluation error, so every
-expanded use site and generated child has its own address. A verifier MUST identify generated
+`element` and has no `key` is a load error; a keyless repeat is for plain geometry only. Two equal
+keys within one repeat are an evaluation error, so every expanded use site and generated child has its own address. A verifier MUST identify generated
 children from the definition's `use` and `element` op ids, not from the form of the name. A key
 built from the index alone gets a lint warning unless the repeat says `"keyKind": "ordinal"`. When
 an evaluation no longer produces a key, the writer MUST delete that child in its own layer and

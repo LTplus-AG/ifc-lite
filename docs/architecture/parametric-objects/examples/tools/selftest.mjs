@@ -23,6 +23,7 @@ const occurrence = (f, name) => f.data.find((n) => n.attributes?.['bsi::ifc::cla
 const node = (f, path) => f.data.find((n) => n.path === path);
 const casement = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const windowOcc = (f) => f.data.find((n) => n.inherits?.windowType);
+const plainHost = (f) => f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown);
 // Replace a baked node's attributes and rewrite its digest and path wherever they appear.
 function rebake(f, n, attributes) {
   const { node: next, outputDigest } = bakedNode(attributes, n.inherits);
@@ -196,7 +197,7 @@ const cases = [
     const w = windowOcc(f); const t = node(f, w.inherits.windowType); const h = node(f, w.children['handle:sash1']);
     h.attributes[P + 'ref'] = { ...t.attributes[P + 'ref'] }; h.attributes[P + 'derived'].dependencies.definition = t.attributes[P + 'ref'].digest;
     w.attributes[P + 'derived'].dependencies.uses['handle:sash1'] = t.attributes[P + 'ref'].digest; restamp(f, { source: true }); }],
-  ['casement: the plain host record without cuts', 'caught', (f) => { delete f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown).attributes[P + 'derived'].cuts; }],
+  ['casement: the plain host record without cuts', 'caught', (f) => { delete plainHost(f).attributes[P + 'derived'].cuts; }],
   ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {
     const w = windowOcc(f); w.children['frame~handle:sash1'] = uuidv5(ID_NS, [w.path, 'frame', 'handle', 'sash1'].join('/')); }],
   ['casement: a non-shared use of a definition the file does not embed, repinned and restamped', 'caught', (f) => {
@@ -206,7 +207,7 @@ const cases = [
   ['casement: OverallWidth in the occurrence ifc key differs from the evaluated width', 'caught', (f) => {
     windowOcc(f).attributes[P + 'ifc'].occurrence.OverallWidth = 1.6; }],
   ['casement: an ifc key on the plain host wall', 'caught', (f) => {
-    f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown).attributes[P + 'ifc'] = { occurrence: { PredefinedType: 'BOGUS' } }; }],
+    plainHost(f).attributes[P + 'ifc'] = { occurrence: { PredefinedType: 'BOGUS' } }; }],
   ['casement: unchanged', 'ignored', () => {}],
 ].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
@@ -308,8 +309,8 @@ const direct = [
     { interface: { ports: { p: { domain: 'PIPE', size: '= 1 m', connectionTypes: ['= x'] } } } },
     { datums: { m: { mirror: 'a', about: ['= x'] } } },
   ].every((d) => throws(() => lowered(d)))],
-  ['a range or step literal of another type than its input, or deg mixed with rad, is a load error', () => [
-    { type: 'length', step: 0.1 }, { type: 'length', step: { q: '5', u: 'deg' } }, { type: 'integer', step: { q: '1', u: 'mm' } },
+  ['a default, range or step literal of another type than its input, or deg mixed with rad, is a load error', () => [
+    { type: 'length', step: 0.1 }, { type: 'length', default: 0.6 }, { type: 'length', step: { q: '1', u: 'mm', x: 1 } }, { type: 'length', step: { q: '5', u: 'deg' } }, { type: 'integer', step: { q: '1', u: 'mm' } },
     { type: 'length', range: [0, { q: '1', u: 'm' }] },
     { type: 'angle', range: [{ q: '0', u: 'rad' }, { q: '2', u: 'rad' }], step: { q: '15', u: 'deg' } },
   ].every((w) => throws(() => lower({ inputs: { w } })))

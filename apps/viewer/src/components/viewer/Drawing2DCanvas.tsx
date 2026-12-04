@@ -23,6 +23,7 @@ import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnno
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
+import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
@@ -809,6 +810,7 @@ export function Drawing2DCanvas({
           (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
+        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm) * 0.3));
 
         // Point-cloud scan overlay (issue #1805) — drawn last, on top of the
         // cut geometry. `scanPoints` are already in the same drawing space
@@ -1207,6 +1209,7 @@ export function Drawing2DCanvas({
         // 8 px floor so labels stay legible when zoomed way out.
         (worldHeight) => Math.max(8, worldHeight * transform.scale),
       );
+      drawLevelMarkers2D(ctx, drawing.levelMarkers, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), (mm) => Math.max(0.5, mm * transform.scale * 0.3), paperTheme.ink);
 
       // Point-cloud scan overlay (issue #1805) — same drawing-space content
       // as `cutPolygons`/`lines`, so it uses the identical direct scale/

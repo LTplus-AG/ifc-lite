@@ -12,13 +12,12 @@ import {
 } from './photoreal-watch.js';
 import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
-import { mapSunToSky } from './photoreal-sun.js';
+import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js';
 import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
 import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 
 type Vec3 = [number, number, number];
-const DEFAULT_SUN: Vec3 = [-0.4, 0.83, 0.45];
 
 /** Geometry / visibility edits within this window re-collect the scene once. */
 const REBUILD_DEBOUNCE_MS = 150;
@@ -33,10 +32,7 @@ export class PhotorealSession {
   private presenter: PhotorealPresenter | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
-  private sun: Vec3 = DEFAULT_SUN;
-  private skySun: Vec3 | null = null;
-  private skyKey = '';
-  private lightingSunMapping: ReturnType<typeof mapSunToSky> = mapSunToSky(DEFAULT_SUN);
+  private readonly lightingSun = new PhotorealLightingSun();
   private traceSettingsRevision = 0;
   private settings: PhotorealSettings = DEFAULT_PHOTOREAL_SETTINGS;
   private hdri: PhotorealHdri | null = null;
@@ -61,7 +57,7 @@ export class PhotorealSession {
 
   getStats(): PhotorealStats {
     const sunClamped = this.settings.sunSource === 'lighting'
-      ? (!this.hdri || this.stats.hdriFailed) && this.lightingSunMapping.clampedElevation
+      ? (!this.hdri || this.stats.hdriFailed) && this.lightingSun.clamped
       : this.stats.sunClamped;
     return { ...this.stats, sunClamped };
   }
@@ -230,7 +226,7 @@ export class PhotorealSession {
     this.running = true;
     this.resumedAt = performance.now();
     worker.run({
-      revision: this.traceRevision, camera, sun: this.sun, settings: this.settings,
+      revision: this.traceRevision, camera, sun: this.lightingSun.direction, settings: this.settings,
       width: this.width, height: this.height,
     });
     this.emit();
@@ -327,7 +323,7 @@ export class PhotorealSession {
   }
 
   private imageKey(): string {
-    return `${this.lastCameraKey}|${this.stats.sceneRevision}|${this.skyKey}|${this.traceSettingsRevision}|${this.width}x${this.height}`;
+    return `${this.lastCameraKey}|${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`;
   }
 
   refreshEnvironment(): void {
@@ -342,25 +338,11 @@ export class PhotorealSession {
       this.traceSettingsRevision++;
       this.hideOverlay();
     }
-    const sun = (frame.environment?.sunDirection as Vec3 | undefined) ?? DEFAULT_SUN;
-    // Remember the latest direction for a future sky without invalidating HDRI lighting.
+    const sun = (frame.environment?.sunDirection as Vec3 | undefined) ?? PHOTOREAL_DEFAULT_SUN;
     const useViewerSun = this.settings.sunSource === 'lighting' && (!hdri || this.stats.hdriFailed);
-    const wasClamped = this.lightingSunMapping.clampedElevation;
-    if (sun[0] !== this.sun[0] || sun[1] !== this.sun[1] || sun[2] !== this.sun[2]) {
-      this.sun = [...sun];
-      this.lightingSunMapping = mapSunToSky(this.sun);
-    }
-    if (!useViewerSun || this.skySun === this.sun) return;
-    this.skySun = this.sun;
-    const mapping = this.lightingSunMapping;
-    const key = `${mapping.time.toFixed(6)},${mapping.rotationY.toFixed(6)}`;
-    if (key === this.skyKey) {
-      // A changed clamping warning can describe the same rendered sky.
-      if (wasClamped !== mapping.clampedElevation) this.emit();
-      return;
-    }
-    this.skyKey = key;
-    this.hideOverlay();
+    const change = this.lightingSun.update(sun, useViewerSun);
+    if (change === 'sky') this.hideOverlay();
+    if (change === 'warning') this.emit();
   }
 
   applySettings(): void {

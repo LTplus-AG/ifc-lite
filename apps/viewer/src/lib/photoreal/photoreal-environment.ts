@@ -13,15 +13,13 @@ import {
   EnvironmentLight, Mesh, OpenPBRMaterial, ProceduralSky, createPlaneGeometry,
   type Scene, type Texture,
 } from '@meimu/mutracer';
-import { mapSunToSky, rotationYMatrix } from './photoreal-sun.js';
+import { mapSunToSky, PHOTOREAL_DEFAULT_SUN, rotationYMatrix } from './photoreal-sun.js';
 import { manualSunDirection, type PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
 import { decodePhotorealHdri } from './photoreal-rgbe.js';
 
 type Vec3 = [number, number, number];
-/** Used when the viewer has no sun yet (no preset or study). */
-export const PHOTOREAL_DEFAULT_SUN: Vec3 = [-0.4, 0.83, 0.45];
 /** Ground extends this many model widths past the model so low-sun shadows stay on it. */
 const GROUND_EXTENT_FACTOR = 12;
 const GROUND_MIN_HALF_SIZE = 60;

@@ -19,7 +19,7 @@ export const clashPanelIt = {
   'clashPanel.help.tolDescription': 'è la fascia di contatto (m): quanto contatto superficiale semplice viene ignorato.',
   'clashPanel.help.gapDescription': '(modalità distanza minima) è la separazione minima richiesta.',
   'clashPanel.help.severityLabel': 'Gravità',
-  'clashPanel.help.severityDescription': 'deriva dalla coppia di tipi di elemento (ad es. tubazione rispetto a struttura = critica),',
+  'clashPanel.help.severityDescription': 'è definita dalla regola dell’host per le regole di progetto. Negli altri casi deriva dalla coppia di tipi di elemento (ad es. tubazione rispetto a struttura = critica),',
   'clashPanel.help.notLabel': 'non',
   'clashPanel.help.fromOverlapDepth': 'dalla profondità di sovrapposizione. Ordina per',
   'clashPanel.help.overlapDepthLabel': 'profondità di sovrapposizione',

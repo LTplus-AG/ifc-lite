@@ -39,7 +39,7 @@ export const clashPanelEn = {
   'clashPanel.help.tolDescription': 'is the touch band (m) — how much bare surface contact is ignored.',
   'clashPanel.help.gapDescription': '(clearance mode) is the minimum required separation.',
   'clashPanel.help.severityLabel': 'Severity',
-  'clashPanel.help.severityDescription': 'comes from the element-type pair (e.g. pipe vs structure = critical),',
+  'clashPanel.help.severityDescription': 'comes from the host-defined rule in project-rule runs. Otherwise it comes from the element-type pair (e.g. pipe vs structure = critical),',
   'clashPanel.help.notLabel': 'not',
   'clashPanel.help.fromOverlapDepth': 'from overlap depth. Sort by',
   'clashPanel.help.overlapDepthLabel': 'overlap depth',

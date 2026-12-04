@@ -20,7 +20,7 @@ export const clashPanelFr = {
   'clashPanel.help.tolDescription': 'est la bande de contact (m) — la part de simple contact entre surfaces qui est ignorée.',
   'clashPanel.help.gapDescription': '(mode dégagement) est la séparation minimale requise.',
   'clashPanel.help.severityLabel': 'La gravité',
-  'clashPanel.help.severityDescription': 'dépend de la paire de types d’éléments (p. ex. canalisation contre structure = critique),',
+  'clashPanel.help.severityDescription': 'est définie par la règle de l’hôte pour les règles du projet. Sinon, elle dépend de la paire de types d’éléments (p. ex. canalisation contre structure = critique),',
   'clashPanel.help.notLabel': 'et non',
   'clashPanel.help.fromOverlapDepth': 'de la profondeur de chevauchement. Triez par',
   'clashPanel.help.overlapDepthLabel': 'profondeur de chevauchement',

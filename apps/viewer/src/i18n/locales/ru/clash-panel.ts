@@ -19,7 +19,7 @@ export const clashPanelRu = {
   "clashPanel.help.tolDescription": "задаёт зону касания (м) — в каких пределах простой контакт поверхностей не учитывается.",
   "clashPanel.help.gapDescription": "задаёт минимальное расстояние между элементами в режиме проверки зазоров.",
   "clashPanel.help.severityLabel": "Степень серьёзности",
-  "clashPanel.help.severityDescription": "зависит от пары типов элементов (напр. труба и несущая конструкция = критическая),",
+  "clashPanel.help.severityDescription": "при проверке по правилам проекта задаётся правилом хоста. В остальных случаях зависит от пары типов элементов (напр. труба и несущая конструкция = критическая),",
   "clashPanel.help.notLabel": "не",
   "clashPanel.help.fromOverlapDepth": "от глубины взаимопроникновения. Сортируйте по",
   "clashPanel.help.overlapDepthLabel": "глубине взаимопроникновения",

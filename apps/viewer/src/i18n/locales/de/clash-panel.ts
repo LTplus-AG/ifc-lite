@@ -19,7 +19,7 @@ export const clashPanelDe = {
   'clashPanel.help.tolDescription': 'ist das Berührungsband (m) – wie viel reiner Flächenkontakt ignoriert wird.',
   'clashPanel.help.gapDescription': '(Freiraum-Modus) ist die geforderte Mindesttrennung.',
   'clashPanel.help.severityLabel': 'Schweregrad',
-  'clashPanel.help.severityDescription': 'ergibt sich aus dem Paar der Bauteiltypen (z. B. Rohr gegen Tragwerk = kritisch),',
+  'clashPanel.help.severityDescription': 'wird bei Projektregeln vom Host vorgegeben. Sonst ergibt er sich aus dem Paar der Bauteiltypen (z. B. Rohr gegen Tragwerk = kritisch),',
   'clashPanel.help.notLabel': 'nicht',
   'clashPanel.help.fromOverlapDepth': 'aus der Überlappungstiefe. Sortieren Sie nach',
   'clashPanel.help.overlapDepthLabel': 'Überlappungstiefe',

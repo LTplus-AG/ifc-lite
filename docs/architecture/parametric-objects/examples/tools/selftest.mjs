@@ -246,6 +246,10 @@ const cases = [
     const w = windowOcc(f);
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'e', op: 'element', class: 'IfcMember' }); });
     w.children.e = uuidv5(ID_NS, [w.path, 'e'].join('/')); restamp(f, { source: true }); }, /generated child e of .* resolves to a node/],
+  ['casement: a type node edge named after an element under a conditional group, repinned and restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => {
+      d.representations[0].ops.push({ id: 'g', op: 'group', when: { op: 'lit', args: [true] }, ops: [{ id: 'e', op: 'element', class: 'IfcMember' }] }); });
+    const t = typeRow(f, 'W15H12'); t.children = { ...t.children, e: 'missing' }; restamp(f, { source: true }); }, /cannot check generated child e of .* under a nested repeat/],
   ['casement: a null classification on a type node whose definition has none is not absence', 'caught', (f) => { typeRow(f, 'W15H12').attributes[P + 'classification'] = null; }, /classification present exactly/],
   ['casement: the plain host record without cuts', 'caught', (f) => { delete plainHost(f).attributes[P + 'derived'].cuts; }],
   ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {

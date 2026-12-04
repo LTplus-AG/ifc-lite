@@ -183,10 +183,12 @@ export function verify(file) {
   const generated = []; // [parent, child name, child path]
   for (const n of data) {
     const doc = pinned(composed(n)); if (!doc) continue;
-    const { ops, nested } = generatedOps(doc);
+    const { ops, nested, deep } = generatedOps(doc);
     for (const [name, p] of Object.entries(n.children || {})) {
       const site = name.split(':')[0];
       if (name.includes('~') || nested.some((u) => u.id === site)) ok(false, `cannot resolve nested child name ${name} of ${n.path}`);
+      // Here, not only in the instance check, so a node without a record cannot pass such an edge.
+      else if (deep.includes(site)) ok(false, `cannot check generated child ${name} of ${n.path} under a nested repeat or a conditional ancestor`);
       else if (ops.has(site)) generated.push([n, name, p]);
     }
   }

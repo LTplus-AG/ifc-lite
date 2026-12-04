@@ -22,7 +22,6 @@ import {
   SubsetSelectionError,
   serializeSubset,
 } from '@ifc-lite/export';
-import type { JsonSchema } from '../protocol/index.js';
 import type { Tool } from './types.js';
 import { fmtInt, listAllowedModelIds, okResult } from './util.js';
 import { withIfcBytes } from './export-source.js';
@@ -140,19 +139,6 @@ const modelMerge: Tool = {
   },
 };
 
-/** One `lossEntryRow` (transform-schema.ts) in model_convert's output. */
-const LOSS_ROW: JsonSchema = {
-  type: 'object',
-  properties: {
-    type: { type: 'string' },
-    targetType: { type: ['string', 'null'] },
-    kind: { type: 'string', description: 'lossy, proxied or blocked in lossReport; renamed in converted.' },
-    count: { type: 'integer' },
-    droppedAttributes: { type: 'array', items: { type: 'string' }, description: 'Attributes the target schema has no slot for.' },
-    recordGroups: { type: 'array', description: 'When records of this type convert to different targets: one row per target.', items: { type: 'object' } },
-  },
-};
-
 const modelConvert: Tool = {
   name: 'model_convert',
   title: 'Convert schema version',
@@ -173,12 +159,21 @@ const modelConvert: Tool = {
   outputSchema: fileOutputSchema({
     sourceSchema: { type: 'string' },
     targetSchema: { type: 'string' },
-    lossReport: { type: 'array', items: LOSS_ROW },
-    converted: {
+    lossReport: {
       type: 'array',
-      description: 'Records written as another type with nothing lost (kind renamed); not part of the loss.',
-      items: LOSS_ROW,
+      items: {
+        type: 'object',
+        properties: {
+          type: { type: 'string' },
+          targetType: { type: ['string', 'null'] },
+          kind: { type: 'string' },
+          count: { type: 'integer' },
+          droppedAttributes: { type: 'array', items: { type: 'string' }, description: 'Attributes the target schema has no slot for.' },
+          recordGroups: { type: 'array', description: 'When records of this type convert to different targets: one row per target.', items: { type: 'object' } },
+        },
+      },
     },
+    converted: { type: 'array', description: 'lossReport rows (kind renamed) for records written as another type with nothing lost.', items: { type: 'object' } },
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_convert');

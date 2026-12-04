@@ -58,7 +58,8 @@ const near = (r: number, a: number) => Math.abs(r - a) < TOL;
 function expectSpan(rs: number[], a: number, b: number) {
   expect(rs.length).toBeGreaterThan(0);
   expect(rs.every((r) => r >= Math.min(a, b) - TOL && r <= Math.max(a, b) + TOL)).toBe(true);
-  expect(rs.some((r) => near(r, a)) && rs.some((r) => near(r, b))).toBe(true);
+  expect(rs.some((r) => near(r, a)), `reaches ${a}`).toBe(true);
+  expect(rs.some((r) => near(r, b)), `reaches ${b}`).toBe(true);
 }
 
 async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
@@ -129,8 +130,11 @@ describe('stair flight crossing the plan cut (#12652)', () => {
     const sorted = (ls: DrawingLine[]) => ls.map((l) => JSON.stringify(l)).sort();
     const unbounded = await lines(false);
     expect(sorted(unbounded)).toEqual(sorted(await lines(true)));
-    // Independent of the trim: dashed sides (lines along the run) cover only 2.6..4.
-    const sides = unbounded.filter((l) => l.visibility === 'hidden' && !near(run(l.line.end), run(l.line.start)));
-    expectSpan(ends(sides), run(at(2.6)), run(at(4)));
+    // Independent of the trim: dashed sides (lines along the run) lie within 2.6..4 and reach both
+    // ends; dashed cross-lines sit only at the far end, none at the cut.
+    const dashed = unbounded.filter((l) => l.visibility === 'hidden');
+    const along = (l: DrawingLine) => !near(run(l.line.end), run(l.line.start));
+    expectSpan(ends(dashed.filter(along)), run(at(2.6)), run(at(4)));
+    expect(ends(dashed.filter((l) => !along(l))).every((r) => near(r, run(at(4))))).toBe(true);
   });
 });

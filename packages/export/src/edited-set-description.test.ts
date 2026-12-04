@@ -155,7 +155,7 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     expect(record(method, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','Measured',(");
   });
 
-  it('a Description or MethodOfMeasurement edited by position is the one kept too', async () => {
+  it('a Description or MethodOfMeasurement edited by position is the one kept too (#12512)', async () => {
     const text = await exportEdited((v) => {
       v.setPositionalAttribute(31, 3, 'By index');
       v.setProperty(WALL, 'Pset_Described', 'A', 'changed', PropertyValueType.Label);

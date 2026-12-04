@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   jcs, sha, digestOf, uuidv5, URL_NS, ID_NS, lower, evaluationDigest, packageEvaluationProjection, inputsHash,
   bakedNode, definitionKey, si, box, merge, translate, cylinderZ, hollowBend, usdMesh, stats, globalId,
-  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, ROLE_FIELD, sourcePreimage,
+  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, ROLE_FIELD, sourcePreimage, propExpr,
 } from './lib.mjs';
 
 const [EX, STOCK, LOG] = process.argv.slice(2);
@@ -77,10 +77,10 @@ for (const [c, packages] of [[basin, {}], [elbow, elbowPackages], [window_, {}],
 const stock = {};
 for (const f of ['ifc@v5a.ifcx', 'prop@v5a.ifcx', 'usd@v1.ifcx']) Object.assign(stock, JSON.parse(readFileSync(`${STOCK}/${f}`, 'utf8')).schemas);
 const S = (dataType, extra = {}) => ({ value: { dataType, ...extra } });
-// Property keys the examples use that the published prop@v5a file does not define.
-const EXTRA_SCHEMAS = { 'bsi::ifc::prop::NominalDiameter': S('Real', { quantityKind: 'Length' }) };
+// A property the stock schemas lack goes under the publisher's own key, declared inline.
+const PUBLISHER_SCHEMAS = { 'org.example::prop::NominalDiameter': S('Real', { quantityKind: 'Length' }) };
 const stockSchemas = (keys) => Object.fromEntries(keys.map((k) => {
-  const s = stock[k] || EXTRA_SCHEMAS[k]; if (!s) throw new Error('no schema for ' + k); return [k, s];
+  const s = stock[k]; if (!s) throw new Error('no stock schema for ' + k); return [k, s];
 }));
 const obj = (values, extra = {}) => ({ dataType: 'Object', objectRestrictions: { values }, ...extra });
 const str = { dataType: 'String' }; const real = { dataType: 'Real' };
@@ -96,29 +96,27 @@ const coreSchemas = {
     status: opt(enumOf(['active', 'discontinued'])), successor: opt(str), validFrom: opt(str), validTo: opt(str),
     text: opt({ dataType: 'Object' }), disclaimer: opt({ dataType: 'Object' }), package: opt(str), digest: opt(str),
   }) },
-  'ifclite::param::classification': { value: arr(obj({ system: str, code: str, version: str, uri: str })) },
+  'ifclite::param::classification': { value: arr(obj({ system: str, code: str, version: opt(str), uri: opt(str) })) },
+  // One record schema for every role; which members a role requires is an ifcx-param check.
   'ifclite::param::derived': { value: obj({
-    inputsHash: str, sourceHash: str, dependencies: { dataType: 'Object' }, outputDigest: { dataType: 'Object' },
+    inputsHash: opt(str), sourceHash: str, dependencies: opt({ dataType: 'Object' }), outputDigest: { dataType: 'Object' },
     context: opt({ dataType: 'Object' }), outputs: opt({ dataType: 'Object' }), ports: opt({ dataType: 'Object' }),
-    cuts: cutsSchema, baseKnown: opt({ dataType: 'Boolean' }), evaluator: str, language: str, tolerance: real,
+    cuts: cutsSchema, baseKnown: opt({ dataType: 'Boolean' }), evaluator: str, language: opt(str), tolerance: opt(real),
   }) },
   'ifclite::param::baked': { value: obj({ outputDigest: str }) },
   'ifclite::param::bakeProfile': { value: obj({ representations: arr(str), cutHeight: opt({ dataType: 'Real', quantityKind: 'Length' }) }) },
   'ifclite::param::definition': S('String'),
   'ifclite::param::stale': { value: obj({ status: enumOf(['stale', 'failed']), reason: str }) },
 };
-// The v1.1 preview's plain host record has no inputs, so its record type is looser there.
-const plainHostDerived = { value: obj({ sourceHash: str, outputDigest: { dataType: 'Object' },
-  cuts: cutsSchema, baseKnown: opt({ dataType: 'Boolean' }), inputsHash: opt(str), dependencies: opt({ dataType: 'Object' }),
-  context: opt({ dataType: 'Object' }), outputs: opt({ dataType: 'Object' }), ports: opt({ dataType: 'Object' }),
-  evaluator: str, language: opt(str), tolerance: opt(real) }) };
-// Generated schema: one entry per input, from the canonical definition.
-const quantityKind = { length: 'Length', angle: 'PlaneAngle' };
+// Generated schema: one entry per input, from the canonical definition, after the value-type table.
+const VALUE_SCHEMA = { length: ['Real', 'Length'], angle: ['Real', 'Plane angle'], area: ['Real', 'Area'], volume: ['Real', 'Volume'],
+  mass: ['Real', 'Mass'], power: ['Real', 'Power'], temperatureDifference: ['Real', 'Thermodynamic temperature'],
+  integer: ['Integer'], boolean: ['Boolean'], string: ['String'] };
 function generatedSchemas(c) {
   const key = definitionKey(c.doc.id); const out = {};
   for (const [id, inp] of Object.entries(c.doc.inputs)) {
     const t = inp.type;
-    if (t === 'length' || t === 'angle') out[`ifclite::param::value::${key}::${id}`] = S('Real', { quantityKind: quantityKind[t] });
+    if (Object.hasOwn(VALUE_SCHEMA, t)) { const [dataType, kind] = VALUE_SCHEMA[t]; out[`ifclite::param::value::${key}::${id}`] = S(dataType, kind ? { quantityKind: kind } : {}); }
     else if (t === 'material') out[`ifclite::param::value::${key}::${id}`] = { value: obj({ ref: str }) };
     // Enum values are member ids typed String; membership is checked against the pinned definition,
     // so appending a member leaves this schema unchanged.
@@ -146,19 +144,16 @@ const STAMP = { evaluator: 'ifcx-param-example-build/1', language: 'ifcx-param/1
 const T = (x, y, z) => [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, y, z, 1]];
 const meshReport = (label, m) => { const s = stats(m); say(`  mesh ${label}: ${s.vertices} vertices, ${s.triangles} triangles, volume ${s.volume.toFixed(9)} m3, bbox ${JSON.stringify(s.bbox)}`); };
 const header = (id) => ({ id, ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'ifcx-param example', timestamp: '2026-12-04T00:00:00Z' });
-const imports = [
-  { uri: 'https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx' },
-  { uri: 'https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx' },
-  { uri: 'https://ifcx.dev/@openusd.org/usd@v1.ifcx' },
-];
+// No imports: every schema is inline, so no loader has a URL to follow.
 function usedKeys(data) { const k = new Set(); for (const n of data) for (const a of Object.keys(n.attributes || {})) k.add(a); return k; }
-function finishFile(id, data, genSchemas, overrides = {}) {
+function finishFile(id, data, genSchemas) {
   const used = usedKeys(data);
   const stockUsed = [...used].filter((k) => k.startsWith('bsi::') || k.startsWith('usd::')).sort();
   const core = Object.fromEntries(Object.entries(coreSchemas).filter(([k]) => used.has(k)));
-  const schemas = { ...stockSchemas(stockUsed), ...core, ...overrides, ...genSchemas };
+  const publisher = Object.fromEntries(Object.entries(PUBLISHER_SCHEMAS).filter(([k]) => used.has(k)));
+  const schemas = { ...stockSchemas(stockUsed), ...publisher, ...core, ...genSchemas };
   for (const k of used) if (!schemas[k]) throw new Error('missing schema for ' + k);
-  return { header: header(id), imports, schemas, data };
+  return { header: header(id), imports: [], schemas, data };
 }
 const inline = (x) => (x === null || typeof x !== 'object') ? JSON.stringify(x)
   : Array.isArray(x) ? '[' + x.map(inline).join(', ') + ']'
@@ -186,7 +181,7 @@ function bakeEnvelopes(c, ev, label, profile) {
   }
   return out;
 }
-const evalProperties = (c, ev) => Object.fromEntries(Object.entries(c.doc.properties || {}).map(([k, n]) => [k, ev(n)]));
+const evalProperties = (c, ev) => Object.fromEntries(Object.entries(c.doc.properties || {}).map(([k, n]) => [k, ev(propExpr(n))]));
 const dependencies = (c, uses = {}, packages = {}) => ({ definition: c.digest, uses, packages });
 // A lookup package's stamp entries: document digest in dependencies, evaluation digest in sourceHash.
 const pkgDeps = (p) => ({ dependencies: { dims: p.digest }, source: { dims: digestOf(packageEvaluationProjection(p.doc)) } });
@@ -420,8 +415,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     attributes: { 'bsi::ifc::class': cls('IfcWall'), 'bsi::ifc::prop::Width': th,
       'ifclite::param::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: STAMP.evaluator } } });
   data.push(bBase.node, bCut.node);
-  const file = finishFile('example-casement-in-wall', data, { ...generatedSchemas(window_), ...generatedSchemas(handle) },
-    { 'ifclite::param::derived': plainHostDerived });
+  const file = finishFile('example-casement-in-wall', data, { ...generatedSchemas(window_), ...generatedSchemas(handle) });
   write('casement-in-wall.ifcx', file);
 }
 if (LOG) writeFileSync(LOG, log.join('\n') + '\n');

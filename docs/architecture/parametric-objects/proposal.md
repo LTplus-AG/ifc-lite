@@ -55,8 +55,8 @@ Revit or Archicad objects.
   The carrier targets the IFCX alpha encoding and will be redone for the post-alpha form.
 - **Stored geometry.** The file stores the computed meshes with a stamp and digests
   ([hashes](spec-sketch.md#hashes)), so readers can display them directly. Without an
-  evaluator a reader can check the stamp and digests, but not that the bake is correct
-  ([ADR 0006](adr/0006-always-baked-geometry.md)).
+  evaluator a reader can check the stamp and digests, not that the bake is correct, so it
+  reports `unverified` ([ADR 0006](adr/0006-always-baked-geometry.md)).
 - **Catalogs.** Variant tables and separate data packages with typed column roles. Commercial
   columns (article, GTIN, status, successor, dates, text) do not affect evaluation; packages
   carry no prices ([ADR 0007](adr/0007-types-instances-variant-tables-and-parameter-identity.md)).
@@ -67,7 +67,8 @@ Revit or Archicad objects.
   envelopes baked as `Clearance`, and from v1.1 outputs and voids
   ([ADR 0009](adr/0009-object-interface-anchors-ports-voids.md), [ports](spec-sketch.md#ports)).
 - **Resolution and trust.** References are `id@version` plus a document digest; a file can
-  include every dependency; fetching is off unless policy allows it; v1.0 is unsigned
+  include every dependency; fetching is off unless policy allows it, and fetch locations
+  come only from local policy, never from model data; v1.0 is unsigned
   ([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)).
 - **IFC export (planned).** IFC4 and IFC4.3 with specific types, representation maps where
   occurrences share a body, a parameter property set, catalog fields, classification and a
@@ -75,12 +76,17 @@ Revit or Archicad objects.
 
 ## Relation to existing work
 
-**IFC5 and IFCX.** IFCX, the JSON encoding of IFC5, is alpha and has no procedural
-geometry. Three draft pull requests touch this area:
-[#93](https://github.com/buildingSMART/IFC5-development/pull/93) defines 2D profiles for a
-window frame, [#130](https://github.com/buildingSMART/IFC5-development/pull/130) adds a mesh
-tier, [#105](https://github.com/buildingSMART/IFC5-development/pull/105) moves component
-types to JSON Schema. A comment on
+**IFC5 and IFCX.** IFCX, the JSON encoding of IFC5, is alpha. The public
+[IFC5-development](https://github.com/buildingSMART/IFC5-development) repository calls its
+content preliminary examples, and their alpha vocabulary has no procedural geometry. Two
+draft pull requests and one open proposal touch this area: draft
+[#93](https://github.com/buildingSMART/IFC5-development/pull/93) sketches 2D window-frame
+profiles as supplementary data, without extrusion; draft
+[#105](https://github.com/buildingSMART/IFC5-development/pull/105) moves component types to
+JSON Schema; open [#130](https://github.com/buildingSMART/IFC5-development/pull/130) proposes
+a minimal JSON triangle-mesh tier. The alpha reference viewer fetches import URLs without
+integrity checks, so the example files carry no imports
+([ADR 0001](adr/0001-ifcx-extension-namespace.md)). A comment on
 [issue #5](https://github.com/buildingSMART/IFC5-development/issues/5) (2024-12-16, personal,
 not a group decision) describes IFCX as explicit geometry first, with room for secondary
 schemas that carry parametric intent. ifcx-param is a candidate for such a schema.
@@ -228,8 +234,9 @@ Draft for the owner. Questions only the IFCX group can answer:
 
 1. When a federated file carries two schemas for one key, the reference validator keeps the
    last one. Is that merge precedence intended?
-2. May a file declare inline a `bsi::` property that the stock schemas lack, such as the
-   elbow's `bsi::ifc::prop::NominalDiameter`?
+2. A property the stock schemas lack, such as the elbow's nominal diameter, takes a
+   publisher key rather than a `bsi::` key. Is that the intended route, and how would such a
+   property enter the stock schemas?
 3. Should solid and boolean records go upstream into IFC5 PR #93 rather than stay in
    ifcx-param's own record schema?
 

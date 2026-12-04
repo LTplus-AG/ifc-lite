@@ -6,11 +6,7 @@
     "author": "ifcx-param example",
     "timestamp": "2026-12-04T00:00:00Z"
   },
-  "imports": [
-    {"uri": "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx"},
-    {"uri": "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx"},
-    {"uri": "https://ifcx.dev/@openusd.org/usd@v1.ifcx"}
-  ],
+  "imports": [],
   "schemas": {
     "bsi::ifc::class": {
       "value": {
@@ -95,8 +91,13 @@
         "dataType": "Object",
         "objectRestrictions": {
           "values": {
+            "inputsHash": {"dataType": "String", "optional": true},
             "sourceHash": {"dataType": "String"},
+            "dependencies": {"dataType": "Object", "optional": true},
             "outputDigest": {"dataType": "Object"},
+            "context": {"dataType": "Object", "optional": true},
+            "outputs": {"dataType": "Object", "optional": true},
+            "ports": {"dataType": "Object", "optional": true},
             "cuts": {
               "dataType": "Array",
               "arrayRestrictions": {
@@ -125,11 +126,6 @@
               "optional": true
             },
             "baseKnown": {"dataType": "Boolean", "optional": true},
-            "inputsHash": {"dataType": "String", "optional": true},
-            "dependencies": {"dataType": "Object", "optional": true},
-            "context": {"dataType": "Object", "optional": true},
-            "outputs": {"dataType": "Object", "optional": true},
-            "ports": {"dataType": "Object", "optional": true},
             "evaluator": {"dataType": "String"},
             "language": {"dataType": "String", "optional": true},
             "tolerance": {"dataType": "Real", "optional": true}

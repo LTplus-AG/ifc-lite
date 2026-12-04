@@ -56,6 +56,12 @@ re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances a
 pending, never silently current. Per-op weights are published with the
 profile.
 
+The profile also bounds the `pow` exponent and document nesting depth, keeps one per-file
+budget across instances and flex cases, charges a slot `use` for its resolved candidate
+before the cost bound is checked, and rejects a baked mesh with non-finite points, indices
+out of range or faces that are not triangles
+([table](../spec-sketch.md#resource-limits)).
+
 A catalog that exceeds the table or embedded-document limits is split into several data
 packages for the same definition, each under the limits. The splitting rule is in the
 [spec sketch](../spec-sketch.md#tables-and-data-packages); its thresholds are placeholders

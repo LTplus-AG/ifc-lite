@@ -11,7 +11,40 @@ import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
   globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
+  lower, propExpr,
 } from './lib.mjs';
+
+// Duplicate member names in a JSON text: the first duplicate's member name, or null. Different
+// parsers keep different copies, so a file with one is rejected before anything is read.
+export function duplicateKey(text) {
+  const stack = []; let i = 0; let expectKey = false;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1; while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (expectKey) {
+        const k = JSON.parse(text.slice(i, j + 1)); const keys = stack[stack.length - 1];
+        if (keys.has(k)) return k; keys.add(k); expectKey = false;
+      }
+      i = j + 1; continue;
+    }
+    if (c === '{') { stack.push(new Set()); expectKey = true; } else if (c === '[') stack.push(null);
+    else if (c === '}' || c === ']') stack.pop();
+    else if (c === ',') expectKey = stack[stack.length - 1] instanceof Set;
+    i++;
+  }
+  return null;
+}
+// ifcx-param keys a node may carry: the core keys and the value, slot and bind prefixes.
+const CORE_KEYS = ['ref', 'row', 'catalog', 'classification', 'derived', 'baked', 'bakeProfile', 'definition', 'stale'].map((k) => 'ifclite::param::' + k);
+const INPUT_PREFIXES = ['value', 'slot', 'bind'].map((k) => `ifclite::param::${k}::`);
+const CATALOG_MEMBERS = ['manufacturer', 'uri', 'disclaimer', 'articleNumber', 'gtin', 'gln', 'status', 'successor', 'validFrom', 'validTo', 'text', 'package', 'digest'];
+// Derived record members per role: [required, optional]. A parametric host adds cuts and baseKnown.
+const RECORD = {
+  instance: [['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance'], ['context', 'outputs', 'ports', 'cuts', 'baseKnown']],
+  plainHost: [['sourceHash', 'outputDigest', 'cuts', 'baseKnown', 'evaluator'], []],
+};
+const KEY = /^[A-Za-z0-9_.-]{1,64}$/;
 
 export function verify(file) {
   const lines = []; let checks = 0; let fails = 0;
@@ -41,6 +74,9 @@ export function verify(file) {
     ok(n.path === uuidv5(ID_NS, 'definition/' + d), `embedded document path ${n.path}`);
     ok(jcs(doc) === s, `embedded document ${n.path} is in canonical (RFC 8785) form`);
     if (!ok(doc && ['definition', 'package'].includes(doc.kind) && doc.id && doc.version && doc.form === 'canonical', `identity fields of ${doc?.id ?? n.path}`)) continue;
+    // Load rules the lowering applies (id, version and URI grammar, closed members, the IFC attribute
+    // allowlist); a canonical document is a fixed point of the lowering.
+    attempt(`load rules of ${doc.id}`, () => ok(jcs(lower(doc).doc) === s, `${doc.id} is unchanged by lowering`));
     docs.set(d, doc);
     ok(project?.children?.[`definition:${d.slice(7)}`] === n.path, `embedded document ${doc.id} listed under the project by its digest`);
   }
@@ -63,6 +99,13 @@ export function verify(file) {
     });
   }
 
+  // ifcx-param keys: only the core keys and the input prefixes; catalog fields a closed list.
+  for (const n of data) {
+    for (const k of Object.keys(n.attributes || {})) if (k.startsWith('ifclite::param::')) ok(CORE_KEYS.includes(k) || INPUT_PREFIXES.some((p) => k.startsWith(p)), `known ifcx-param key ${k} on ${n.path}`);
+    const cat = n.attributes?.['ifclite::param::catalog'];
+    if (cat) ok(Object.keys(cat).every((k) => CATALOG_MEMBERS.includes(k)), `catalog fields are the listed ones ${n.path}`);
+  }
+
   // Baked nodes: outputDigest over own attributes without the marker and own inherits ({} when absent).
   const baked = new Map();
   for (const n of data) {
@@ -72,8 +115,17 @@ export function verify(file) {
     const d = digestOf(outputPreimage(attributes, n.inherits));
     ok(m.outputDigest === d, `baked marker digest ${n.path}`);
     ok(n.path === uuidv5(ID_NS, 'baked/' + d), `baked path ${n.path}`);
-    const mesh = attributes['usd::usdgeom::mesh'];
-    ok(mesh?.points?.length > 0 && mesh?.faceVertexIndices?.length > 0, `non-empty mesh ${n.path}`);
+    // A valid mesh: finite 3D points, triangle indices that are integers within the points.
+    const mesh = attributes['usd::usdgeom::mesh']; const P = mesh?.points; const F = mesh?.faceVertexIndices;
+    ok(Array.isArray(P) && P.length > 0 && Array.isArray(F) && F.length > 0, `non-empty mesh ${n.path}`);
+    if (Array.isArray(P) && Array.isArray(F)) {
+      ok(P.every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite)), `mesh points are finite 3D points ${n.path}`);
+      ok(F.length % 3 === 0 && F.every((i) => Number.isInteger(i) && i >= 0 && i < P.length), `mesh indices are triangles within the points ${n.path}`);
+    }
+    // What a baked node inherits adds no geometry, visibility or transform outside its digest.
+    for (const [edge, p] of Object.entries(n.inherits || {})) {
+      ok(!Object.keys(nodes.get(p)?.attributes || {}).some((k) => k.startsWith('usd::')), `${edge} inherited by baked node ${n.path} carries no usd attributes`);
+    }
     baked.set(n.path, d);
   }
 
@@ -87,17 +139,19 @@ export function verify(file) {
   const ownTypeMark = (a) => /Type$/.test(a?.['bsi::ifc::class']?.code || '') || Object.hasOwn(a || {}, 'ifclite::param::row') || Object.hasOwn(a || {}, 'ifclite::param::catalog');
   const typeNodes = new Set([...data.map(typeEdge).filter(Boolean).map(([, p]) => p), ...data.filter((n) => !typeEdge(n) && ownTypeMark(n.attributes)).map((n) => n.path)]);
   // Generated children are named after a `use` or `element` op of the parent's pinned definition.
+  // Each such op with the repeat that encloses it, if any.
   const generatedOps = (doc) => {
-    const ids = new Set();
-    const walk = (x) => { if (Array.isArray(x)) return x.forEach(walk); if (!x || typeof x !== 'object') return;
-      if ((x.op === 'use' && x.shared) || x.op === 'element') ids.add(x.id); Object.values(x).forEach(walk); };
-    walk(doc?.representations);
-    return ids;
+    const ops = new Map();
+    const walk = (x, repeat) => { if (Array.isArray(x)) return x.forEach((v) => walk(v, repeat)); if (!x || typeof x !== 'object') return;
+      if ((x.op === 'use' && x.shared) || x.op === 'element') ops.set(x.id, { op: x, repeat });
+      for (const v of Object.values(x)) walk(v, x.op === 'repeat' ? x : repeat); };
+    walk(doc?.representations, null);
+    return ops;
   };
   const generated = []; // [parent, child name, child path]
   for (const n of data) {
-    const ids = generatedOps(pinned(composed(n)));
-    for (const [name, p] of Object.entries(n.children || {})) if (ids.has(name.split(':')[0])) generated.push([n, name, p]);
+    const ops = generatedOps(pinned(composed(n)));
+    for (const [name, p] of Object.entries(n.children || {})) if (ops.has(name.split(':')[0])) generated.push([n, name, p]);
   }
   const generatedPaths = new Set(generated.map(([, , p]) => p));
 
@@ -123,12 +177,17 @@ export function verify(file) {
 
   function checkRecord(n, rec) {
     const A = composed(n);
+    // Record members by role: an instance (occurrence or generated child) or a plain host.
+    const [required, optional] = RECORD[A['ifclite::param::ref'] ? 'instance' : 'plainHost'];
+    const role = A['ifclite::param::ref'] ? 'instance' : 'plain host';
+    ok(required.every((k) => Object.hasOwn(rec, k)) && Object.keys(rec).every((k) => required.includes(k) || optional.includes(k)), `${role} record members ${n.path}`);
     // Every baked child edge has an outputDigest entry and every entry names a baked child edge.
     const bakedEdges = Object.entries(n.children || {}).filter(([, p]) => baked.has(p)).map(([k]) => k).sort();
     ok(same(bakedEdges, Object.keys(rec.outputDigest || {}).sort()), `${n.path} outputDigest lists exactly its baked children`);
     for (const [child, d] of Object.entries(rec.outputDigest || {})) ok(baked.get(n.children?.[child]) === d, `${n.path} outputDigest.${child}`);
     if (!A['ifclite::param::ref']) {
       // Plain host: {v, base, cuts}; each cut matches the composed opening's Void and transform.
+      ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `plain host cuts, baseKnown and BodyBase ${n.path}`);
       for (const c of rec.cuts || []) {
         const occ = nodes.get(c.child);
         ok(baked.get(occ?.children?.[c.void]) === c.digest, `cut digest ${c.child}`);
@@ -144,6 +203,12 @@ export function verify(file) {
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
     const key = definitionKey(doc.id);
+    // Value, slot and bind keys name the pinned definition's declared inputs and contexts only.
+    for (const k of Object.keys(A).filter((x) => INPUT_PREFIXES.some((p) => x.startsWith(p)))) {
+      const [, , kind, ...rest] = k.split('::'); const id = rest.pop();
+      const declared = kind === 'bind' ? Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id) && (kind === 'slot') === !!doc.inputs[id].type?.slot;
+      ok(rest.join('::') === key && declared, `${k} names a declared ${kind === 'bind' ? 'context' : 'input'} of ${doc.id} on ${n.path}`);
+    }
     // Values as written on the node; the evaluator gets the scalar ones.
     const values = {}; const given = {};
     for (const [id, inp] of Object.entries(doc.inputs)) {
@@ -171,8 +236,27 @@ export function verify(file) {
     ok(Object.keys(rec.outputDigest || {}).every((c) => eff.representations.includes(c.split(/[.@]/)[0]) || c === 'Void'), `representations within the bake profile ${n.path}`);
     // Re-evaluate the scalar outputs with the context the record states.
     attempt(`re-evaluation of ${n.path}`, () => {
-      const ev = evaluator(doc, given, pk.packages, rec.context || {}).ev;
-      for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(node)), `property ${k} ${n.path}`);
+      const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
+      for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
+      // Generated children: exactly the names the definition's use and element ops produce, each
+      // pinning the use's ref or the slot value.
+      const want = new Map();
+      for (const [id, { op, repeat }] of generatedOps(doc)) {
+        const slotValue = op.slot && (A[`ifclite::param::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
+        const pin = op.ref ?? (slotValue && { definition: slotValue.definition, digest: slotValue.digest });
+        if (!repeat) { if (op.when === undefined || ev(op.when)) want.set(id, pin); continue; }
+        const count = ev(repeat.count);
+        for (let i = 0; i < count; i++) {
+          const b = { [repeat.index]: i };
+          if (op.when === undefined || evWith(b, op.when)) want.set(`${id}:${evWith(b, repeat.key)}`, pin);
+        }
+      }
+      const have = generated.filter(([parent]) => parent === n);
+      ok(same(have.map(([, name]) => name).sort(), [...want.keys()].sort()), `generated children of ${n.path} are the ones the definition produces`);
+      for (const [, name, p] of have) {
+        const cref = nodes.get(p)?.attributes?.['ifclite::param::ref']; const pin = want.get(name);
+        ok(pin && cref?.digest === pin.digest && cref?.definition === pin.definition, `generated child ${name} pins its use's definition`);
+      }
       ok(same(rec.ports || {}, evalPorts(doc, ev)), `ports ${n.path}`);
       if (eff.representations.includes('Clearance')) {
         for (const [id, e] of Object.entries(doc.interface?.envelopes || {})) {
@@ -190,6 +274,11 @@ export function verify(file) {
     const doc = pinned(A);
     if (!ok(doc?.kind === 'definition', `type node ${p} pins an embedded definition`)) return;
     const key = definitionKey(doc.id);
+    if (A['ifclite::param::row'] !== undefined) ok(A['bsi::ifc::prop::TypeName'] === A['ifclite::param::row'], `TypeName is the row id ${p}`);
+    for (const k of Object.keys(A).filter((x) => INPUT_PREFIXES.some((q) => x.startsWith(q)))) {
+      const [, , kind, ...rest] = k.split('::'); const id = rest.pop();
+      ok(kind !== 'bind' && rest.join('::') === key && Object.hasOwn(doc.inputs, id), `${k} names a declared input of ${doc.id} on ${p}`);
+    }
     const cat = A['ifclite::param::catalog'] || {};
     ok(cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
     ok(same(cat.disclaimer, doc.disclaimer), `catalog disclaimer present exactly when the definition has one ${p}`);
@@ -222,6 +311,7 @@ export function verify(file) {
   // Generated children: path = UUIDv5(<parent>/<op id>/<key>...), GlobalId shown.
   for (const [n, name, p] of generated) {
     const [op, ...keys] = name.split(':');
+    ok(keys.every((k) => KEY.test(k)), `generated child keys of ${name} match the key grammar`);
     if (!ok(p === uuidv5(ID_NS, [n.path, op, ...keys].join('/')), `generated child path ${name}`)) continue;
     lines.push(`  generated child ${name} -> ${p}, GlobalId ${globalId(p)}`);
   }
@@ -236,7 +326,12 @@ if (isMain()) {
   const input = process.argv[2];
   if (!input) { console.error('usage: node verify.mjs <file.ifcx>'); process.exit(2); }
   let file;
-  try { file = JSON.parse(readFileSync(input, 'utf8')); } catch (e) {
+  try {
+    const text = readFileSync(input, 'utf8');
+    const dup = duplicateKey(text);
+    if (dup !== null) throw new Error(`duplicate member name ${JSON.stringify(dup)}`);
+    file = JSON.parse(text);
+  } catch (e) {
     console.error(`FAIL cannot read ${input}: ${e.message}`);
     process.exit(1);
   }

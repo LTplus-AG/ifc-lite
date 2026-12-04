@@ -59,7 +59,10 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   [resource limits](0017-resource-limits.md).
 * **Identity.** A generated child's path is UUIDv5(identity namespace,
   `<parent path>/<op id>` plus `/<key>` per enclosing `repeat`); its child name is
-  `<op id>[:<key>...]`. The IFC GlobalId is the path compressed to IFC base-64. The same
+  `<op id>[:<key>...]`, never containing `/`. The preimage uses the full use-site path, so
+  shared `use` children nested under different use sites get distinct GlobalIds
+  ([generated identity](../spec-sketch.md#generated-identity)). The IFC GlobalId is the path
+  compressed to IFC base-64. The same
   address, repeat keys included, names the use site in `sourceHash` and in the stamp's
   `dependencies`.
 * Nested **evaluation digests** enter the parent's `sourceHash` by use site, not

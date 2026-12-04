@@ -6,6 +6,8 @@ Each round lists what was examined, what was run and what changed. Every changed
 is a draft for the owner ([ADRs](adr/README.md)). Runs are labelled run natively, compiled
 only for wasm32, or not run. A run marked "code not published" cannot be repeated from this folder; the
 example tools in [examples/tools/](examples/tools/README.md) are the only published code.
+Current state: the [open points](examples/README.md#open-points) and
+[what was run](examples/README.md#what-was-run).
 
 ## Round 1
 
@@ -52,12 +54,10 @@ the documents; whether M0 to M1d can start; v1.0 coherence and every claim of pr
 ETIM MC classes (MC000072, MC000287) drafted as definitions.
 Findings: 16 blocker, 58 major, 18 minor.
 Run natively (code not published): lowering of 50 source expressions to the two embedded
-definitions byte for byte, with matching digests, hashes, baked markers, ports and generated
-schemas; three of four flex cases matched, and the fourth showed a wrong expectation in the
-basin (−0.46 where the double −(0.16 + 0.3) is −0.45999999999999996), since corrected. It also
-showed that a property column read by `lookup` could change output without changing the
-source hash. Calls into `rust/geometry` from a separate crate, natively and compiled only
-for wasm32.
+definitions byte for byte, with matching digests, hashes, markers, ports and schemas; three
+of four flex cases matched, the fourth showed a wrong basin expectation, since corrected, and
+a `lookup` property column changed output without changing the source hash. Calls into
+`rust/geometry` from a separate crate, natively and compiled only for wasm32.
 
 Changed: the document set and the ADRs; one output digest rule; masking a stale shared
 node; the stamp's dependency list; `lookup` reads only `lookup` columns; ETIM fit
@@ -72,9 +72,7 @@ ISO 16757 and VDI 3805 ([08](research/08-iso-16757-vdi-3805.md)).
 Findings: 13 blocker, 34 major, 18 minor.
 Run natively: the published tools in a standalone copy, where both validator commands failed
 until an ESM marker was added; mutation tests on the catalog file, where the verifier missed
-four changes and crashed on a fifth; the docs site build, the navigation check and the
-licence header check; after editing, the steps in
-[what was run](examples/README.md#what-was-run), including the new mutation test.
+four changes and crashed on a fifth; the docs build, navigation and licence header checks.
 
 Changed: the ask; an M0 comparison with ISO 16757; every ADR a draft; per-role
 conformance; enums typed `String`; division keeps dimensions; keyed repeats around `use`
@@ -112,7 +110,16 @@ lookup builtins; the `context` declaration shape and how context enters the hash
 release label per feature; the Wasm scope removed from M4; one licence statement; this log
 reduced to a change log.
 
-## State after round 7
+## Round 8
 
-See the [open points](examples/README.md#open-points) and
-[what was run](examples/README.md#what-was-run).
+Examined: the carrier through the public reference loader and compositor, with layered probe
+files; two new products authored from the documents alone; 23 hostile mutations of the examples.
+Findings: 2 blocker, 28 major, 30 minor (carrier 1, 6, 2; authoring 0, 8, 16; mutations 1, 14, 12).
+Run natively (code not published): the public IFCX alpha loader and compositor on both
+examples and the probes; the example tools on the two products and the 23 mutations, all of
+which passed the verifier before fixes.
+
+Changed: one `derived` schema with per-role checks; empty imports; publisher keys for missing
+stock properties; explicit layer order; stale and cut pending detection in the reader; an
+attribute allowlist; strings as data; an `unverified` status; fetch locations from local
+policy; new resource bounds; port `when`; one value-type table.

@@ -30,7 +30,8 @@ and parse-before-verify bugs.
 Chosen option: "pin, resolve offline, upgrade explicitly".
 
 * **Identity.** Every document kind, definition or data package, is identified by `id`
-  (`<dns-name>/<path>`, [0001](0001-ifcx-extension-namespace.md)) and `version`. A
+  (`<dns-name>/<path>`, [0001](0001-ifcx-extension-namespace.md)) and `version`, which
+  follows semantic versioning 2.0.0. URI members are absolute `https` URIs. A
   reference is `id@version` plus the document digest, SHA-256 over the RFC 8785 bytes,
   written `sha256-<hex>`. An evaluator checks that the resolved document's `id` and
   `version` equal the reference; a mismatch is not evaluated.
@@ -46,7 +47,7 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   ([spec sketch](../spec-sketch.md#tables-and-data-packages)).
 * **Resolution.** The file bundle first, then a content-addressed cache. A loader fetches a
   missing document only when the deployment's policy allows network access, as a separate
-  step: https only, no private or link-local ranges, no redirects off the origin, size cap
+  step, from a location built from local policy, never taken from model data: https only, no private or link-local ranges, no redirects off the origin, size cap
   before hashing, digest checked on raw bytes before parsing, cycles rejected. A missing or
   unpinned definition shows the stored geometry with a diagnostic. These are requirements
   and security test targets, not tested properties.

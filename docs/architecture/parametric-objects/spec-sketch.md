@@ -28,6 +28,7 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 | stale | An instance whose stamps no longer match its inputs; its stored geometry stays until it is rebaked. |
 | failed | An instance whose evaluation hit an error or a deterministic limit; it stores no new result. |
 | pending | An instance whose evaluation a watchdog cancelled, or that waits for evaluation; not an error. |
+| current, unverified | A reader's status for an instance: `current` only after it evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
 | cut pending | A host whose composed openings have a `Void`, digest or transform its `cuts` stamp does not list ([Hosts and cutting](#hosts-and-cutting)). |
 | baked node | A node holding evaluated geometry, addressed by the digest of its content. |
 | bake profile | The representation identifiers a project stores, such as `Body` and `Clearance`. |
@@ -67,11 +68,13 @@ layers:
 | Metadata | `migrations`, `flex` | no |
 
 The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
-`[a-z0-9][a-z0-9-]*`). `manufacturer` names the publisher as it should appear on schedules.
-`uri` is any https URL at which this version can be fetched. Both are required for
-publication and travel to every type node and export. `classification` is a list of
-`{system, code, version, uri}`, copied to type nodes and exported with
-`IfcRelAssociatesClassification`. `disclaimer` is a localised text shown with the product.
+`[a-z0-9][a-z0-9-]*`), and `version` follows Semantic Versioning 2.0.0. `manufacturer` names
+the publisher as it should appear on schedules. `uri` is a URL at which this version can be
+fetched. Both are required for publication and travel to every type node and export.
+`classification` is a list of `{system, code, version?, uri?}`, copied to type nodes and
+exported with `IfcRelAssociatesClassification`; ETIM product classes (EC) and modelling
+classes (MC) are different systems (`ETIM`, `ETIM MC`). `disclaimer` is a localised text
+shown with the product; a localised text is an object keyed by BCP 47 language tags.
 Input, enum member and op ids match `[a-z][A-Za-z0-9]*`. Inputs, derived values, datums (v1.1),
 tables, enums and context names share one namespace; a duplicate is a load error. Op ids are
 unique within the definition and live in their own namespace.
@@ -80,16 +83,27 @@ unique within the definition and live in their own namespace.
 `scope` (`type` or `instance`, default `type`), `schedulable`, `uri`, `portCode`,
 `displayUnit`, `label` (localised), `description` and `ui`. Values are stored in SI;
 `displayUnit` only sets how an editor shows them. Only an `"optional": true` input may lack
-a default. A schedulable input's identity on schedules is `(uri, portCode?)`: `portCode`
-tells apart two inputs with the same `uri`, such as the drain diameter of port 1 and port 2.
-v1.0 input types are `length`, `angle`, `material`, `{"enum": "<name>"}` and slot inputs
-([`use` and slots](#use-and-slots)); other types wait for a generated-schema encoding (M0). A
+a default. A schedulable input needs `uri`; its identity on schedules is `(uri, portCode?)`:
+`portCode` tells apart two inputs with the same `uri`, such as the drain diameter of port 1
+and port 2. v1.0 input types are the value types below, `material`, `{"enum": "<name>"}`
+and slot inputs ([`use` and slots](#use-and-slots)); any other type is a load error. A
 material `default` is a `{uri}` literal; a writer resolves it to a material node and writes
 `{ref}`, so no value key or hash holds the URI.
 
+| Value type | Dimension | IFCX `dataType`, `quantityKind` |
+|---|---|---|
+| `length`, `angle` | `{"m": 1}`, `{"rad": 1}` | `Real`, `Length`; `Real`, `Plane angle` |
+| `area`, `volume`, `mass` | `{"m": 2}`, `{"m": 3}`, `{"kg": 1}` | `Real` with `Area`, `Volume`, `Mass` |
+| `power`, `temperatureDifference` | `{"kg": 1, "m": 2, "s": -3}`, `{"K": 1}` | `Real` with `Power`, `Thermodynamic temperature` |
+| `integer`, `boolean`, `string` | none | `Integer`, `Boolean`, `String` |
+| `{"enum": "<name>"}` | none | `String` holding the member id |
+
+Inputs, derived values, interface outputs and table columns take these types.
+
 **Logic and output.** A derived value, and an interface output (v1.1), is `{type, expr}`. A check is
 `{expr, severity, message}` with severity `error` or `warning`; any other severity is a load
-error. `interface.anchors` maps an id to `{point}`. `properties` maps a property key to an expression; a writer puts it on the type
+error. `interface.anchors` maps an id to `{point}`. `properties` maps a property key to an
+expression, or to `{expr, displayUnit}`; a writer puts it on the type
 node when every input it reads is type-scoped, otherwise on each occurrence. A type node
 written from a row also carries `bsi::ifc::prop::TypeName` set to the row id.
 
@@ -98,8 +112,10 @@ unset input yields its declared default. Without a default the read is an error,
 the argument of `isSet(name)`, which is false exactly when the input is unset and has no
 default. Arithmetic on an unset value is an error.
 
-**Enums.** `enums` maps a name to its members, each a string id or `{id, code?, label?}`. A
-new version may add members; removing or renaming one needs a migration and a new input id.
+**Enums.** `enums` maps a name to its members, each a string id or `{id, code?, label?}`.
+`code` is the external value the member stands for, such as a catalog code (`"22"`), written
+where an export needs a code. A new version may add members; removing or renaming one needs
+a migration and a new input id.
 In IFCX an enum value is a `String` holding the member id ([IFCX carrier](#ifcx-carrier)).
 
 **Frame convention.** `"frameConvention": "etim-mc"` declares the ETIM MC frame: X to the
@@ -132,7 +148,9 @@ JSON literal; expression text or an AST node there, at any depth, is a load erro
 literal-only (typed literals; an AST node there is a load error, and a string beginning with
 `=` is a string). Map keys (input, derived, check, port, case and property ids) are names,
 never expressions. An object is allowed in an expression position only where a row below
-gives its members (a frame, a mirror plane); any other object there is a load error.
+gives its members (a frame, a mirror plane); any other object there is a load error. Where
+this sketch lists a part's members (inputs, ports, envelopes, checks, flex cases, records,
+catalog fields), any other member is a load error.
 
 | Part | Expressions | Structural | Literal-only | Release |
 |---|---|---|---|---|
@@ -148,11 +166,11 @@ gives its members (a frame, a mirror plane); any other object there is a load er
 | Frame (`at`, port `frame`, datum `frame` (v1.3)), or an expression | `origin`, `axis`, `refDirection`, each a `list` | | | v1.0 |
 | Frame `rotate` (`{axis, angle}`) | `axis`, `angle` | | | v1.3 |
 | `mirror` op `plane`, or an expression | one of `x`, `y`, `z` | | | v1.0 |
-| Port | `frame`, `size`, `nominalSize` | `domain`, `flow`, `system`, `code`, `connectionTypes` | | v1.0 |
+| Port | `frame`, `size`, `nominalSize`, `code`, `connectionTypes`, `when` | `domain`, `flow`, `system` | | v1.0 |
 | Envelope | as its op (`block`: `x`, `y`, `z`) | `kind`, `op` | | v1.0 |
 | `interface.voids` (an id map) | each value is one op or a list, as the Op row | the keys | | v1.1 |
 | Anchor | `point` | | `label` | v1.0 |
-| `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | each value | the keys | `label`, `description` in `ifc` | v1.0 |
+| `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` | v1.0 |
 | Datum | `at`, `by`; `frame` (v1.3) | `plane`, `offset`, `midpoint`, `mirror`, `about`; `in` (v1.3) | | v1.1 |
 | Context declaration ([Context](#context)) | | every member | | v1.1 |
 | Document | | identity members | `flex`, `migrations` | v1.0 |
@@ -236,8 +254,9 @@ loader rejects a document whose ids or keys are not NFC.
    `floor` and `len` are valid ids; `true` and `false` are literals and not valid ids.
 6. A unit name directly after a numeric literal is that literal's unit; anywhere else it is a
    name. Unit names are not reserved.
-7. `pow(x, n)` takes a non-negative integer literal `n` and evaluates as `1 * x * x ...`,
-   left to right, `n` multiplications.
+7. `pow(x, n)` takes an integer literal `n` from 0 to the exponent limit
+   ([Resource limits](#resource-limits)) and evaluates as `1 * x * x ...`, left to right, `n`
+   multiplications.
 8. `format(x, pattern)` takes an integer or dimensionless `x` (divide a length by a unit
    first) and a string literal matching `0+(\.0+)?` (`"0"`, `"00"`, `"0.000"`). It rounds the
    exact decimal expansion of the double half to even at the last pattern digit, pads with
@@ -259,13 +278,15 @@ The examples were produced by a non-conforming [example tool](examples/README.md
 |---|---|---|
 | `m`, `mm`, `cm`, `in`, `ft` | 1, 1/1000, 1/100, 254/10000, 3048/10000 | `{"m": 1}` |
 | `m2`, `m3`, `l` | 1, 1, 1/1000 | `{"m": 2}`, `{"m": 3}`, `{"m": 3}` |
-| `kg`, `s` | 1 | `{"kg": 1}`, `{"s": 1}` |
-| `Pa`, `W` | 1 | `{"kg": 1, "m": -1, "s": -2}`, `{"kg": 1, "m": 2, "s": -3}` |
+| `kg`, `s`, `K` | 1 | `{"kg": 1}`, `{"s": 1}`, `{"K": 1}` |
+| `Pa`, `bar` | 1, 100000 | `{"kg": 1, "m": -1, "s": -2}` |
+| `W`, `kW` | 1, 1000 | `{"kg": 1, "m": 2, "s": -3}` |
+| `l/s` | 1/1000 | `{"m": 3, "s": -1}`; in expression text write `l / 1 s` |
 | `rad`, `deg` | 1, rule 2 above | `{"rad": 1}` |
 
-The full table, with the other catalog units, the remaining base units such as `K`, and a
-compound-unit grammar (`kg/m3`, `W/(m2.K)`), is an M0 deliverable. Temperatures are
-differences only; there is no offset unit.
+The full table, with the other catalog units, the remaining base units and a compound-unit
+grammar (`kg/m3`, `W/(m2.K)`), is an M0 deliverable. Temperatures are differences only; there
+is no offset unit.
 
 ### Operators
 
@@ -310,6 +331,10 @@ Dimensions follow [Typing](#expression-forms).
 | `isBound(name)` | a context name | boolean | v1.1 |
 | `range`, `map` | signature pending (M0); `map` takes a lambda | list | v1.2 |
 | `length`, `pointAt`, `tangentAt`, `frameAt`, `offsetPath` | a path ([ADR 0015](adr/0015-materials-and-layer-sets.md)); signature pending | | v1.2 |
+
+To test a step exactly, compare integers: `mod(round(length / 1 mm), 200) == 0` holds at
+1400 mm, while `round(length / 200 mm) * 200 mm == length` does not (1.4 / 0.2 is
+6.999999999999999).
 
 ## Worked example: a wall-hung basin
 
@@ -413,13 +438,19 @@ xy plane of its op's `at`, lower-left corner (rectangles) or centre (circles) at
 profile `origin`, default 0. In `at`, local x is `refDirection`, local z is `axis`, local y
 is `axis × refDirection`; an `at` with only `origin` keeps the parent's axes. `emit: false`
 ops are drawn only where a `place` or `mirror` names them. A switch member with no case
-yields nothing. A `switch` case, `body` and void hold one op or a list of ops. `ifc.type` sets attributes of the exported IFC type entity and `ifc.occurrence`
-those of the occurrence, each value an expression; an attribute the target schema lacks is
-skipped.
+yields nothing. A `switch` case, `body` and void hold one op or a list of ops. `ifc.type`
+sets attributes of the exported IFC type entity and `ifc.occurrence` those of the
+occurrence, each value an expression. Only attributes on a closed per-class allowlist (M0)
+are settable: identity, placement, representation and relationship attributes never are, and
+an enumeration value must be a member of the schema enumeration; anything else is a load
+error. An allowlisted attribute the target schema lacks is skipped.
 
-**Flex cases** are `{values, context?, expect: {derived?, checks?, geometry?: "none"}}` and
-compare bit-exact: an expected quantity is a decimal that converts to exactly the evaluated
-double. `"none"` holds exactly when an `error` check fails. Every check is evaluated. The
+**Flex cases** are `{values, context?, expect: {derived?, checks?, ports?, properties?, error?,
+geometry?: "none"}}` and compare bit-exact: an expected quantity is a decimal that converts to
+exactly the evaluated double, and `ports` are compared as the derived record stores them.
+`"none"` holds exactly when an `error` check fails. `error` names the error the case must
+raise: `range` or `step` for a rejected value, or an error code (M0). Every check is
+evaluated. The
 basin has three. Width 500 mm and depth 400 mm expect `wasteY`
 `-0.2 m` and `tailBottom` `-0.45999999999999996 m`, the double that `-(0.16 + 0.3)` gives.
 Depth 300 mm with a 90 mm waste expects `wasteFits` to fail and no geometry. Depth 400 mm
@@ -442,12 +473,12 @@ list of lookup key column ids. A column's `role` is one of:
 | Role | Meaning | Affects evaluation |
 |---|---|---|
 | `input` | type from the input; writing a row sets that input's value key | through the value only |
-| `lookup` | with `type`; read by `lookup` | yes |
-| `property` | with `type`, target `property` key and `uri`; writing a row sets that property on the type node | no |
+| `lookup` | with `type` (a value type); read by `lookup` | yes |
+| `property` | with `type`, target `property` key, `uri` and optionally `displayUnit`; writing a row sets that property on the type node | no |
 | `article` | the article number; copied to `articleNumber` in `ifclite::param::catalog` | no |
 | `gtin`, `gln` | GS1 trade item and location numbers, copied to `catalog` | no |
 | `status` | `active` or `discontinued`, copied to `catalog` | no |
-| `successor` | the row id that replaces a discontinued row | no |
+| `successor` | the row that replaces a discontinued row: its id, or `<package id>#<row id>` in another package | no |
 | `validFrom`, `validTo` | ISO 8601 dates of availability | no |
 | `text` | a localised description, copied to `catalog.text` | no |
 
@@ -498,7 +529,9 @@ property on the type node. Conformant exporters keep every field through the map
 *Release: v1.0.*
 
 `interface.ports` maps a port id to `{frame, domain, flow, system?, code?,
-connectionTypes?, nominalSize?, size}`. The frame's `axis` points out of the object.
+connectionTypes?, nominalSize?, size?, when?}`. A port whose `when` is false is absent, and
+`code` and `connectionTypes` are expressions, so a variant can change its ports. The frame's
+`axis` points out of the object.
 `domain` maps to `IfcDistributionPort.PredefinedType` (`PIPE`, `DUCT`, `CABLE`, ...), `flow`
 to `FlowDirection`, `system` to `SystemType`. `code` is the manufacturer's port code (ETIM
 PortCode). `connectionTypes` lists connection type URIs (ETIM CT classes in bSDD).
@@ -509,9 +542,9 @@ derived record repeats the evaluated ports in the object frame (SI values), so a
 connect objects without an evaluator. A validation contract for
 ports on objects read as baked only is an M1b item.
 
-**Optionality.** `frame`, `domain`, `flow` and `size` are required. `system`, `code`,
-`connectionTypes` and `nominalSize` are optional; an optional field the definition omits is
-absent from the evaluated port. IFC export writes ports on the type only when every
+**Optionality.** `frame`, `domain` and `flow` are required, and `size` unless `domain` is
+`CABLE`. The other fields are optional; an optional field the definition omits is absent
+from the evaluated port. IFC export writes ports on the type only when every
 occurrence of that type has the same evaluated ports; otherwise it writes them on each
 occurrence.
 
@@ -533,12 +566,12 @@ lengths.
 | `polygon` | `points`, a `list` of 2D points | v1.0 |
 | `block` | `x`, `y`, `z`, each an interval | v1.0; between datums v1.1 |
 | `extrude` | `profile` (one profile op), `depth` along local z | v1.0 |
-| `revolve` | `profile`, `angle`, about local y | v1.0 |
+| `revolve` | `profile`, `angle`, about local y; the profile lies at x ≥ 0 and may touch the axis, `angle` is in (0, 360 deg], 360 deg closes the solid, and profile winding is ignored | v1.0 |
 | `difference`, `union` | `of`, op ids; `difference` subtracts the rest from the first | v1.0 |
 | `group` | `ops` | v1.0 |
 | `place`, `mirror` | `of`, a list of op ids; `mirror` also `plane` | v1.0 |
 | `switch` | `on`, `cases` (a member id to one op or a list) | v1.0 |
-| `repeat` | `count`, `max` (literal), `index` (a name), `key`, `keyKind`, `body` | v1.0; keyed shared `use` v1.1; over `element` v1.3 |
+| `repeat` | `count`, `max` (literal), `index` (an integer name, 0 to `count` − 1, bound in `key` and `body` only), `key`, `keyKind`, `body` | v1.0; keyed shared `use` v1.1; over `element` v1.3 |
 | `use` | `ref` or `slot`, `values`, `context`, `shared` ([`use` and slots](#use-and-slots)) | v1.0 |
 | `element` | `class`, `material`, `ifc`, `representations`, `properties` | v1.0 |
 
@@ -554,7 +587,9 @@ as `Clearance.<id>` ([What is stored](#ifcx-carrier)).
 *Release: v1.0.*
 
 This carrier targets the IFCX alpha encoding and will be redone for the post-alpha IFCX
-encoding.
+encoding. Files use the header of the TypeSpec model (`ifcxVersion`, `dataVersion`) and UUID
+paths, which the reference loader at commit 1a63082 accepts, although the generated OpenAPI
+file of that commit still requires `version` and a path pattern that rejects UUIDs.
 
 Keys use the provisional publisher prefix `ifclite::param::`; schema authority, version
 collisions and migration ownership are open ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
@@ -587,27 +622,47 @@ has a `*Type` class, `ifclite::param::row` or `ifclite::param::catalog`. It carr
 derived record and no baked children. The composed node reads the type node's attributes
 first and the occurrence's over them.
 
-**Core schema.** Published once by ifcx-param, version 1; exact JSON in
-[catalog-products.ifcx](examples/catalog-products.ifcx). `derived` is an Object with
-`inputsHash`, `sourceHash`, `dependencies` (Object), `outputDigest` (Object: child name to
-digest), `evaluator`, `language` and `tolerance`, and optionally `context`, `outputs`,
-`ports` (Objects), `cuts` (Array) and `baseKnown` (Boolean).
+**Layering**, as the alpha reference code behaves. The writer states the layer order
+explicitly, since the order of `imports` does not give it. A later opinion replaces an
+attribute value whole, never merging its members. Child names never contain `/`, which
+addresses a path. With several `inherits` edges the alpha code applies them in member order,
+later edges winning, so a writer never lets two edges of one node supply the same attribute.
+An opinion addressed through a child path (`<occurrence>/Body`) changes that use of a baked
+node only, so `outputDigest` is checked on the composed node at each use. The alpha composer
+turns the children of a removed node into roots; an ifcx-param reader does not show them. A
+writer never writes `null` into a typed attribute, which the alpha composer rejects.
 
-**Generated schema.** Produced from the pinned definition: one entry per input. A length is
-`Real`, quantityKind `Length`; an angle `Real`, quantityKind `PlaneAngle`; an enum `String`;
-a material Object `{ref: String}`; a slot Object `{definition: String, digest: String,
-values?: Object}`. ifcx-param validation checks enum membership against the pinned
-definition, so a key's generated schema stays the same when members are appended. Changing
-an input's type needs a new id and a `rename` migration.
+**Core schema.** Published once by ifcx-param, version 1; exact JSON in
+[catalog-products.ifcx](examples/catalog-products.ifcx). Every file carries the same
+descriptors, so files federate in either order. `derived` is one Object schema that requires
+only `sourceHash`, `outputDigest` (child name to digest) and `evaluator`. The members a
+record must have depend on its role, an ifcx-param check:
+
+| Role | Required | Optional |
+|---|---|---|
+| Occurrence, generated child | `inputsHash`, `sourceHash`, `dependencies`, `outputDigest`, `evaluator`, `language`, `tolerance` | `context`, `outputs`, `ports` |
+| Cut host (v1.1) | as an occurrence, plus `cuts`, `baseKnown` | as an occurrence |
+| Plain host (v1.1) | `sourceHash`, `outputDigest`, `cuts`, `baseKnown`, `evaluator` | none |
+
+An `ifclite::param::` key the key table above does not list is a validation error.
+ifcx-param validation does its own shape checks (integers, array bounds, enum membership,
+references that resolve), since the alpha validator checks only that a number is a number
+and an array's items.
+
+**Generated schema.** Produced from the pinned definition: one entry per input, typed after
+the [value-type table](#definition-documents); a material Object `{ref: String}`; a slot
+Object `{definition: String, digest: String, values?: Object}`. ifcx-param validation checks
+enum membership against the pinned definition, so a key's generated schema stays the same
+when members are appended. Changing an input's type needs a new id and a `rename` migration.
 
 **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::`
-entries included, so it validates through a single-file load with nothing fetched. A
-property the stock schemas lack, such as the elbow's `bsi::ifc::prop::NominalDiameter`, is
-declared inline. A loader never follows an import URL unless its policy allows network
-access. A validator that knows ifcx-param regenerates the core and generated schemas from
-the pinned definitions and rejects a file whose inline copy differs. With an unresolved
-definition, a reader treats the object as baked only and does not trust its inline
-generated schema.
+entries included, and its `imports` is empty. The alpha reference viewer fetches every
+import URL without an integrity check, so a loader that works offline or on pinned content
+never follows one. A property the stock schemas lack goes under a publisher key, never under
+`bsi::`: the elbow's nominal diameter is `org.example::prop::NominalDiameter`. A validator
+that knows ifcx-param regenerates the core and generated schemas from the pinned definitions
+and rejects a file whose inline copy differs. With an unresolved definition, a reader treats
+the object as baked only and does not trust its inline generated schema.
 
 **Structured values.** Numbers are SI; angles are radians. A point or vector is an Array of
 3 Real; a frame is `{origin, axis, refDirection}`; a material `{ref: "<material node
@@ -621,7 +676,7 @@ path>"}`; a slot value `{definition: "<id>@<version>", digest, values}`; a bindi
   "attributes": {
     "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
     "bsi::ifc::prop::TypeName": "B600",
-    "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-82d9…" },
+    "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-6693…" },
     "ifclite::param::row": "B600",
     "ifclite::param::catalog": { "manufacturer": "Example Sanitary Ltd", "articleNumber": "WB-600-450",
       "gtin": "9520000006006", "status": "active", …, "digest": "sha256-f34c…" },
@@ -635,8 +690,8 @@ path>"}`; a slot value `{definition: "<id>@<version>", digest, values}`; a bindi
   "children": { "Body": "734254ad-…", "Clearance.installation": "c171ed23-…", "Clearance.functional": "a0b824ec-…" },
   "attributes": { "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
     "usd::xformop": { "transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,0,0.85,1]] },
-    "ifclite::param::derived": { "inputsHash": "sha256-5c50…", "sourceHash": "sha256-08ab…",
-      "dependencies": { "definition": "sha256-82d9…", "uses": {}, "packages": {} },
+    "ifclite::param::derived": { "inputsHash": "sha256-32a3…", "sourceHash": "sha256-09f5…",
+      "dependencies": { "definition": "sha256-6693…", "uses": {}, "packages": {} },
       "outputDigest": { "Body": "sha256-b4af…", "Clearance.installation": "sha256-7849…", "Clearance.functional": "sha256-f2d9…" },
       "ports": { "waste": { "frame": { "origin": [0, -0.225, -0.45999999999999996], "axis": [0,0,-1], "refDirection": [1,0,0] },
                             "domain": "PIPE", "flow": "SOURCE", "system": "DRAINAGE", "code": "1",
@@ -705,9 +760,10 @@ keeps `definition` as the id and drops `digest`, a lookup package keeps `package
 and drops `digest`. The resolved versions enter `sourceHash` through `uses` and `packages`,
 so a metadata-only repin of a nested definition leaves `sourceHash` unchanged.
 
-**`inputsHash`.** `A` holds, from the composed node, every attribute whose key is
-`ifclite::param::ref`, `ifclite::param::row`, or starts with `ifclite::param::value::`,
-`ifclite::param::bind::` or `ifclite::param::slot::`. Absent keys are omitted. A mismatch is
+**`inputsHash`.** `A` holds, from the composed node, `ifclite::param::ref`,
+`ifclite::param::row`, and the value, bind and slot keys of the pinned definition's
+`definitionKey` that name a declared input or context; any other key with those prefixes is a
+validation error. Absent keys are omitted. A mismatch is
 a recheck trigger, not an error: an evaluating writer recomputes `sourceHash`; if it is
 unchanged, the writer refreshes `inputsHash` without re-meshing; otherwise the object is
 stale.
@@ -740,9 +796,12 @@ layer-composed form, without its `ifclite::param::baked` marker, and its own `in
 when it has none. Writers and verifiers use this one rule. The derived record's
 `outputDigest` maps each stored child name to its digest; there is no aggregate. The baked
 node's path is UUIDv5(identity namespace, `"baked/" + outputDigest`), so equal content gives
-one node. A reader that uses baked geometry for analysis or export recomputes each digest
-and compares it with the path and the record; on a mismatch it withholds that geometry from
-analysis and export and shows it with a diagnostic.
+one node. A node a baked node inherits carries no geometry, visibility or transform
+attribute, since those would change the baked result outside its digest; a verifier checks
+it. A baked mesh has finite points and triangle indices that are integers within its points.
+A reader that uses baked geometry for analysis or export recomputes each digest and checks
+the mesh; on a failure it withholds that geometry from analysis and export and shows it with
+a diagnostic.
 
 **What a hash supports.** Byte consistency (each digest matches the bytes it names) and
 input match (the stamps match the current inputs). A reader that re-evaluates may also
@@ -750,7 +809,16 @@ compare its result with the stored geometry within a tolerance it chooses; that 
 never stored. No hash says how geometry was made, who made it, or that it may be reused.
 v1.0 is unsigned: a publisher name in a document is a claim, anyone can publish a definition
 under any name, and only locally provisioned digest pins authorise evaluation
-([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)).
+([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)). A reader reports an
+instance `current` only after evaluating it locally; one that checks only stamps and digests,
+or skips the digest check, reports it `unverified`.
+
+**Strings are data.** No string from a definition, package or layer is interpreted as
+markup, a path, a formula or STEP syntax; exporters and viewers encode every string for their
+target. URI members are absolute `https` URIs without user information. A loader takes fetch
+locations only from local policy, never from model data. Ids follow the id grammar and
+`version` follows Semantic Versioning 2.0.0. A duplicate member name in a definition, a
+package or an extension attribute is a load error.
 
 ## `use` and slots
 
@@ -783,11 +851,13 @@ frame with local x negated, so its placement stays rigid, and its mesh is baked 
 *Release: v1.0; keyed repeats that produce shared-use children from v1.1; `repeat` over `element` from v1.3.*
 
 Every `element` and `use` op has a required `id`. A generated child's path is
-UUIDv5(identity namespace, `<parent path> "/" <op id>` plus `"/" <key>` for each enclosing
-`repeat`, outermost first), over UTF-8. The identity namespace is
-`6694cf7f-4e93-5e1a-b699-8a6a365d411b`, which is UUIDv5(URL namespace,
-`urn:ifcx-param:identity:1`). The child's name in its parent's `children`, and its use site,
-is `<op id>` plus `:<key>` per enclosing repeat; nested use sites join with `/`. Keys match
+UUIDv5(identity namespace, `<parent path>` then, for each enclosing non-shared `use` and the
+op itself, `"/" <op id>` plus `"/" <key>` for each enclosing `repeat`, outermost first), over
+UTF-8, so a shared `use` nested in two non-shared uses gets two GlobalIds. The identity
+namespace is `6694cf7f-4e93-5e1a-b699-8a6a365d411b`, which is UUIDv5(URL namespace,
+`urn:ifcx-param:identity:1`). A use site is `<op id>` plus `:<key>` per enclosing repeat;
+nested use sites join with `/`. The child's name in its parent's `children` is its use site
+with `/` replaced by `~`, since a child name never contains `/`. Keys match
 `[A-Za-z0-9_.-]{1,64}`. `group`, `place`, `mirror` and `switch` add nothing to identity;
 placing one `use` twice is a duplicate-key error. The IFC GlobalId is the path's 128 bits in
 IFC base-64: `handle:sash1` in [casement-in-wall.ifcx](examples/casement-in-wall.ifcx) has
@@ -812,15 +882,18 @@ produces a key, the writer deletes that child in its own layer and reports it.
    not on the locally provisioned pin list, or whose document's id and version differ from
    the reference, is not evaluated: the baked geometry is shown with a diagnostic. v1.0 has
    no yank mechanism; the index that will carry yanks ships later.
-3. **Load.** Check the digest on the raw bytes, parse with a depth cap, reject bytes that are
-   not in canonical form, typecheck, reject cycles in `derived`, `datums` (v1.1), op references and
-   bindings, and compute the static cost bound, charging every expanded `use`.
+3. **Load.** Check the digest on the raw bytes, parse with the document depth cap, reject
+   bytes that are not in canonical form, typecheck, reject cycles in `derived`, `datums`
+   (v1.1), op references and bindings, and compute the static cost bound, charging every
+   expanded `use`; a slot `use` is charged at the candidate its slot value resolves to, read
+   before the bound.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys,
    then context: `handedness`; from v1.1 the parent host, `bind` keys and the view cut
    (`kind: "viewCut"`). A context bound to `null` is unbound, a bare name reads the whole
    binding, and a missing field is an error. An
    instance override of a type-scoped input is a validation error. Ranges and steps are
-   checked; steps on lengths on the shortest round-trip decimal of the stored double.
+   checked; a length step is measured from the range's lower bound, or 0, on the shortest
+   round-trip decimals of the stored doubles.
 5. **Checks**, reading derived values and datums (v1.1). Every check is evaluated.
    A failed `error` check means no geometry and no outputs; a failed `warning` check is a
    diagnostic. An error in a check's expression fails that check with severity `error`; the
@@ -861,19 +934,23 @@ digests. The rule itself is pending ([M0 deliverable 8](implementation.md#m0-spe
 *Release: v1.0.*
 
 A party writes derived records and baked nodes only in its own layers
-([ADR 0006](adr/0006-always-baked-geometry.md)). Instances that another party's type edit
-makes stale stay stale in storage; evaluating readers re-evaluate them in memory under
-budget and show current, pending or failed; the owner rebakes at its next save.
+([ADR 0006](adr/0006-always-baked-geometry.md)), composed by the [layering](#ifcx-carrier)
+rules. Detecting stale and cut-pending instances is the ifcx-param reader's job, since the
+alpha composer carries an old record and old geometry over a changed input unchanged: it
+compares the composed inputs, `Void`, placement and stamps. Instances that another party's
+type edit makes stale stay stale in storage; evaluating readers re-evaluate them in memory
+under budget and show current, pending or failed, other readers show them unverified; the
+owner rebakes at its next save.
 
-Derived records never conflict in a merge. A merge that changes a node's inputs drops that
-node's derived record and marks it stale. Any layer may write a baked node, since equal
-content means an equal path and equal bytes. Re-evaluation that changes an occurrence's
+Derived records never conflict in a merge. A merge that changes a node's inputs keeps that
+node's derived record and sets `ifclite::param::stale`. Any layer may write a baked node,
+since equal content means an equal path and equal bytes. Re-evaluation that changes an occurrence's
 output points that occurrence at a new baked node, masking its reference to the old one in
 the writer's layer; it never removes the old node, which other occurrences may share. No
 per-layer operation removes a baked node: zero references in one layer do not show that no
 other layer uses it. Removal is a compaction over the composed stack, which sees every
-reference. Before compaction a file may hold baked nodes that no record lists; readers
-ignore them.
+reference. Before compaction a file may hold baked nodes that no record lists; ifcx-param
+readers ignore them, but a generic alpha viewer may show them.
 
 ## Resource limits
 
@@ -893,7 +970,9 @@ implementation watchdogs and are not conformance-tested. Which outcome each give
 | Intake | Nodes, attributes and nesting depth of the IFCX structure | 1,000,000 / 10,000,000 / 64 |
 | Resolution | Import depth; cycles rejected | 8 |
 | Resolution | Expanded `use` occurrences, each charged, repeated and shared slots included | 4,096 |
+| Load | JSON nesting depth of a document, enforced while parsing | 600 |
 | Load | AST depth / nodes per definition | 256 / 100,000 |
+| Load | `pow` exponent | 16 |
 | Load | Weighted cost: per-op weights × enclosing iteration bounds × `use` expansion | 10,000,000 units |
 | Load | Table size / points in one literal | 10,000 rows, 1,000,000 cells / 100,000 |
 | Evaluation | List length (`range`, `map`, declared `max`) | 10,000 |
@@ -904,6 +983,7 @@ implementation watchdogs and are not conformance-tested. Which outcome each give
 | Kernel (watchdog) | Kernel steps, cancellable | 10,000,000 steps per instance |
 | Bake | Emitted records / baked output per instance | 100,000 / 1,000,000 vertices, 64 MiB |
 | Per file | Instances evaluated, vertices baked / wall time (watchdog) | 100,000 / 50,000,000 / 120 s |
+| Per file | Weighted cost and `lookup` units over all instances and flex cases | 1,000,000,000 units each |
 
 All numbers are placeholders. Intake, resolution, load and evaluation limits are calibrated
 and frozen in M0; kernel weights and watchdog values in M1. AST depth counts the nodes on the
@@ -941,9 +1021,10 @@ carrier for several styled curves per child is an open v1.1 point.
 
 *Release: v1.1; the reserved `handedness` context is v1.0.*
 
-`context` maps a context name to a declaration: `from` (`"parent"`) or `kind` (`viewCut`;
-`level` and `joins` from v1.2), optionally `class` (the IFC classes a parent may have), `required`,
-`provides` and, for a list context, `max`. `provides` maps each field the definition reads to
+`handedness` reads as a bare name in any definition and is `normal` unless a mirroring
+`use` produced the element. `context` maps a context name to a declaration: `from`
+(`"parent"`) or `kind` (`viewCut`; `level` and `joins` from v1.2), optionally `class` (the
+IFC classes a parent may have), `required`, `provides` and, for a list context, `max`. `provides` maps each field the definition reads to
 `{type, from?}`, where `from` is `{output?, attribute?}`: the host's interface output of that
 name, else the host attribute, which is how a plain host supplies a field. How context
 values enter `sourceHash` is in [Hashes](#hashes).
@@ -964,14 +1045,15 @@ Three stages, in this order, so no cycle arises:
 
 A cut host's `sourceHash` adds `base` (the `BodyBase` digest) and lists `cuts`, sorted by
 `child` then `void`: `{child, void, digest, transform}`. A plain (non-parametric) host's
-`sourceHash` is over `{"v": "ifcx-param-source/1", "base", "cuts"}`, and its derived record
-has `sourceHash`, `outputDigest`, `cuts`, `baseKnown` and `evaluator` but no `inputsHash`.
+`sourceHash` is over `{"v": "ifcx-param-source/1", "base", "cuts"}`; its record has the
+plain-host members of the [core schema](#ifcx-carrier).
 
 **Who writes.** A writer with write authority over the host's layer cuts and writes the
 host's `Body` and record in the same write as the opening change. A writer without that
 authority writes only the opening. The host is then *cut pending*: its composed opening
 children have a `Void`, digest or transform that its `cuts` stamp does not list, which any
-reader can check without evaluating.
+reader can check without evaluating. Readers keep showing the stored `Body` until the host's
+owner recuts.
 
 **Uses.** `Body` is authoritative for display, clash and net quantities. `BodyBase` serves
 re-cutting, gross quantities and export; it and `Void` are invisible and not clash inputs.

@@ -11,8 +11,8 @@ decision-makers: Louis Trümpler
 
 ## Context and Problem Statement
 
-What does a definition's geometry graph produce? IFC5's open drafts cover 2D profiles
-(PR #93) and a mesh tier (PR #130), and neither is part of IFCX today
+What does a definition's geometry graph produce? IFC5's draft PR #93 covers 2D
+profiles and the open PR #130 proposes a mesh tier; neither is part of IFCX today
 ([proposal](../proposal.md#relation-to-existing-work)). ifc-lite's
 Rust kernel already implements the IFC procedural vocabulary.
 

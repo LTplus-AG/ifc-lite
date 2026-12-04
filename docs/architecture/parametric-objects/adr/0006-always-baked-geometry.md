@@ -35,7 +35,8 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
 
 * **Output digest.** Computed over the baked node's own attributes in layer-composed form,
   marker excluded, and its own `inherits` (`{}` when absent). Writing and verification use
-  this one rule.
+  this one rule. A node that a baked node inherits from carries no geometry, visibility or
+  transform attributes, which verification checks.
 * **Content paths.** A baked node's path is UUIDv5 over `"baked/" + outputDigest`, so
   identical canonical node payloads, including inheritance references, share one path. Distinct projections get distinct paths only as far as SHA-256 and
   UUIDv5 resist collisions; a reader compares the full digest, never the path alone.
@@ -53,7 +54,10 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
   that the bake is correct.
 * **Recheck rule.** An `inputsHash` mismatch is a recheck trigger, not an error. An
   evaluating writer recomputes `sourceHash`; if it is unchanged it refreshes the stamp
-  without re-meshing.
+  without re-meshing. `inputsHash` covers only value keys of the pinned definition.
+* **Reader status.** A reader reports `current` only after evaluating locally against its
+  pin list. A reader that only checks stamps and digests, or skips the digest check,
+  reports `unverified` ([hashes](../spec-sketch.md#hashes)).
 * **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
   keeps the stored body and adds a diagnostic. Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked
@@ -61,7 +65,10 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
 * **Federation and merge.** A party writes derived records and baked nodes only in its own
   layers. A merge that changes a node's inputs drops its record and marks it stale.
   Evaluating readers re-evaluate stale instances in memory under budget; the owner rebakes
-  at its next save.
+  at its next save. Detecting stale and cut pending instances is the extension reader's job:
+  it compares composed inputs, voids, placements and stamps, and keeps the old host body
+  until the host owner recuts. Layer order is explicit, and a removed node's children are
+  not shown ([federation](../spec-sketch.md#federation-and-merge)).
 * **Layer hashing.** Records, markers and meshes are ordinary layer data, so a layer id
   covers geometry. Canonical layer hashing is unchanged.
 

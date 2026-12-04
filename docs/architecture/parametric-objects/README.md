@@ -31,7 +31,8 @@ There is no reference or conforming evaluator. The example tools evaluate a limi
 
 ## The questions for the IFCX group
 
-Three questions on the carrier: schema merge precedence, inline `bsi::` properties, and
+Three questions on the carrier: schema merge precedence, publisher keys for properties the
+stock schemas lack, and
 whether solid records belong upstream in IFC5 PR #93
 ([the ask and the evidence gate](proposal.md#what-we-ask-of-buildingsmart-now)).
 
@@ -71,3 +72,15 @@ v1.0. The release cut is a draft for the owner.
 6. Staffing and calendar for M0 to M1d.
 7. Accept, change or cut each draft ADR and the release cut before any external circulation.
 8. Whether pilot files use a neutral prefix such as `ifcxparam::` instead of `ifclite::param::`.
+9. A round `cutOut` envelope in v1.0 as a bridge to the v1.1 void, or recessed products wait:
+   earlier coverage against a construct v1.1 replaces.
+10. Whether evaluation may read catalog property columns and use real-exponent `pow`: richer
+    products against a smaller hashed input and a simpler numeric core.
+11. Whether an optional accessory can carry its own article and GTIN: complete orders against
+    a more complex catalog model.
+12. Allowed-value lists and segmented steps on length inputs: real catalogue ranges against
+    more input forms to specify and test.
+13. Electrical port fields beyond a free-text nominal size: connectable cable data against a
+    larger port schema to agree with ETIM.
+14. Which language id preview examples of later releases declare: runnable previews against
+    files that claim a release not yet specified.

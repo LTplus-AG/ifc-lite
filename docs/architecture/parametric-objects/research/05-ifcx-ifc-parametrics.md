@@ -74,7 +74,8 @@ Key properties:
   example models IfcWindowType as an ordinary node; two window occurrences `inherit` it and get
   its `Void`, `Frame`, `Glazing` children and its attributes.
 - **imports** pull in other IFCX files (schemas or data layers) by URI, with optional
-  `integrity`.
+  `integrity`, which the alpha reference viewer does not check: its fetch layer provider
+  fetches the URL with a "TODO: validation, integrity?" comment.
 
 ### 1.3 Composition semantics (what the reference code actually does)
 

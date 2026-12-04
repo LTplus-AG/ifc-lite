@@ -71,7 +71,7 @@
     }
   },
 
-  "properties": { "bsi::ifc::prop::NominalDiameter": "= nominal" },
+  "properties": { "org.example::prop::NominalDiameter": "= nominal" },
 
   "ifc": { "type": { "PredefinedType": "BEND" } },
 

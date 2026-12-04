@@ -9,14 +9,14 @@ files embed the canonical form of every definition and package they use.
 
 | File | Release | Form | Notes |
 |---|---|---|---|
-| [wall-basin.json](wall-basin.json) | v1.0 | source | Worked example: ETIM MC000287 classification and frame, catalog table, optional input, ports with `code`, two envelopes, no host. Document digest `sha256-82d9062b20aeeb602a9adc7db33a7f2fb2b6d5503c17c48b9dd21b883a153bd8`. |
+| [wall-basin.json](wall-basin.json) | v1.0 | source | Worked example: ETIM MC000287 classification and frame, catalog table, optional input, ports with `code`, two envelopes, no host. Document digest `sha256-66938d0185fb373ac2f87b7a40ed76b474c0405c09aaa5facf8e810ba6e5afe4`. |
 | [wall-basin-catalog.json](wall-basin-catalog.json) | v1.0 | canonical | Catalog package: `input` columns, a null cell, `article`, `gtin`, `gln`, `status`, `successor`, `validFrom`, `validTo` and `text` roles, and a `property` column. Document digest `sha256-f34c87fcd8b4c3238dcaa199450043b951096eda87113a2962bdce5e52114fea`. |
-| [pipe-elbow.json](pipe-elbow.json) | v1.0 | source | Pinned lookup package, revolve, origin at the centreline intersection, two ports, `NominalDiameter`. Document digest `sha256-5ecd35c99f14ac05e1a6781e5cfe6922ba23a9b42b85971b6da4191f14060026`. |
+| [pipe-elbow.json](pipe-elbow.json) | v1.0 | source | Pinned lookup package, revolve, origin at the centreline intersection, two ports, nominal diameter under the publisher key `org.example::prop::NominalDiameter`. Document digest `sha256-c768539bac5dfd8d13295abc73cc8d602f64745cd44bfdf564809476513a3130`. |
 | [pipe-elbow-dims.json](pipe-elbow-dims.json) | v1.0 | canonical | Lookup package with `keys` and `lookup` columns, read by the elbow. Document digest `sha256-4410dbcc6a276be625bfe9f7545c63bfef6a5582af5314f103a684a8a7c7b2f0`. |
 | [lever-handle.json](lever-handle.json) | v1.0 | canonical | Nested hardware. Document digest `sha256-304c23bed51decaec839fa4f6ed093d25c0988d8c412128d5155bf3a2bf9321b`, pinned by the window and the door. |
-| [catalog-products.ifcx](catalog-products.ifcx) | v1.0 | | Three basins (two rows, one shared baked `Body`) and one elbow, with type nodes, classification, catalog fields, ports, `Clearance` envelopes, embedded definitions and both packages. |
+| [catalog-products.ifcx](catalog-products.ifcx) | v1.0 | | Three basins (two rows, one shared baked `Body`) and one elbow, with type nodes, classification, catalog fields, ports, `Clearance` envelopes, embedded definitions and both packages. No imports. |
 | [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-b06937ffe3b68524c110382c42c8c7a9d734a17295c4857c1a939dd37fbd0511`. |
-| [casement-in-wall.ifcx](casement-in-wall.ifcx) | v1.1 preview | | Window in a plain wall: `BodyBase`, cut `Body`, `Void`, generated handles, embedded window and handle definitions. |
+| [casement-in-wall.ifcx](casement-in-wall.ifcx) | v1.1 preview | | Window in a plain wall: `BodyBase`, cut `Body`, `Void`, generated handles, embedded window and handle definitions. No imports. |
 | [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-660ba71678c8efc6ff65d662634f9f83ba8da50fe53ee4975c8efde46bef9814`. |
 | [interior-door-catalog.json](interior-door-catalog.json) | v1.1 preview | canonical | Catalog package with `input` and `article` columns. Document digest `sha256-aed5b44622bb89ab75cf72c94e0745565ad8c647639a61f9219882b8e9871c20`. |
 | [wall.json](wall.json) | v1.2 draft | source | Path input, layer set, levels, join clips, interface output. |
@@ -28,9 +28,9 @@ The scripts that generate and check these files are in [tools/](tools/README.md)
 ## What was run
 
 Every step ran natively on 2026-12-04 in a standalone copy of this folder, following
-[tools/README.md](tools/README.md). Steps 1 to 3 and 5 ran offline after the stock schemas
-(`ifc@v5a`, `prop@v5a`, `usd@v1`) were fetched once from ifcx.dev; the layer stack check in
-step 4 fetches them again.
+[tools/README.md](tools/README.md). Every step ran offline after the stock schemas
+(`ifc@v5a`, `prop@v5a`, `usd@v1`) were fetched once from ifcx.dev; the build copies them
+inline and the files carry no imports.
 
 1. **Generation.** `node tools/build.mjs . "$EXT/schemas" "$EXT/build.log"`. All 7 source
    definitions lower without error (wall 22, railing 31, stair 47, window 157, door 86, basin
@@ -42,13 +42,13 @@ step 4 fetches them again.
    ([what it checks](tools/README.md#what-verifymjs-checks)):
 
    ```
-   catalog-products.ifcx: 168 checks, 0 failures
-   casement-in-wall.ifcx: 98 checks, 0 failures
+   catalog-products.ifcx: 262 checks, 0 failures
+   casement-in-wall.ifcx: 178 checks, 0 failures
      generated child handle:sash1 -> c79d1f0d-8531-5a03-ac5b-b70f4e291478, GlobalId 37dHyDXJ5Q0wnRjmzEAHHu
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/README.md#what-selftestmjs-mutates)): every case
-   is caught or correctly ignored as stated, `78 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `108 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`
@@ -67,16 +67,18 @@ step 4 fetches them again.
 
    `Clearance` children carry `usd::usdgeom::visibility` set to `invisible` and produce no render mesh.
 4. **bSI reference validator**, buildingSMART/IFC5-development at 1a63082:
-   `tools/check-bsi.mts` and `tools/check-bsi-stack.mts`.
+   `tools/check-bsi.mts` on each file and `tools/check-bsi-federate.mts` on both.
 
    ```
-   catalog-products.ifcx: validator errors: 0, exit 0; layer stack BUILD OK, exit 0
-   casement-in-wall.ifcx: validator errors: 0, exit 0; layer stack BUILD OK, exit 0
+   catalog-products.ifcx: validator errors: 0, exit 0
+   casement-in-wall.ifcx: validator errors: 0, exit 0
+   example-catalog-products then example-casement-in-wall: loaded, roots 2
+   example-casement-in-wall then example-catalog-products: loaded, roots 2
    ```
 
-   With the inline `ifclite::param::derived` schema removed, both exit 1. With the inline
-   `usd::usdgeom::mesh` schema removed, the single-file check exits 1 and the stack build
-   passes, since it fetches `usd@v1`, which defines that schema.
+   The two files carry identical descriptors for the 14 schema keys they share. With the
+   inline `ifclite::param::derived` or `usd::usdgeom::mesh` schema removed, each file's check
+   exits 1.
 5. `python3 -m json.tool` on all 13 files: all parse.
 
 Mesh checks against the hand numbers, from the `mesh … volume` lines that step 1 writes to
@@ -100,9 +102,10 @@ window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut,
    with 16 and 8 × 16 segment counts, not the normative segment-count rules.
 4. **2D bake carrier.** How one child carries several styled curve sets is open, so the
    v1.1 preview bakes `Body` only; `FootPrint@PLAN_VIEW` is not in the file.
-5. **`NominalDiameter` is not in `prop@v5a`.** The file declares its schema inline (Real,
-   Length). `Elevation`, `NumberOfRiser`, `NumberOfTreads`, `RiserHeight` and `TreadLength`
-   in the v1.2 and v1.3 drafts are also absent from `prop@v5a`.
+5. **Properties `prop@v5a` lacks.** The elbow's nominal diameter uses the publisher key
+   `org.example::prop::NominalDiameter`, declared inline (Real, Length), until a standard key
+   exists. `Elevation`, `NumberOfRiser`, `NumberOfTreads`, `RiserHeight` and `TreadLength` in
+   the v1.2 and v1.3 drafts are also absent from `prop@v5a` and still use `bsi::` keys.
 6. **ETIM choices not verified against MC data.** The basin's connection type `CT000001`
    (pipe end), the elbow's `CT000017` (pipe sleeve), every `nominalSize` string and the
    basin's port codes are plausible readings, not checked against a manufacturer's MC

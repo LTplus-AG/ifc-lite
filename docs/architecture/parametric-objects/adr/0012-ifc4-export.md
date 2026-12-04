@@ -33,7 +33,7 @@ Chosen option: "types, maps, parameters and reference". Per-schema rules:
 
 | Concept | IFC4 / IFC4.3 | IFC2x3 |
 |---|---|---|
-| Type | Specific `*Type` (`IfcSanitaryTerminalType`, `IfcWindowType`, ...), one per IFCX type node, attributes from the definition's `ifc.type` block. On `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` = FALSE, since geometry comes from the representation maps, not lining and panel properties | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
+| Type | Specific `*Type` (`IfcSanitaryTerminalType`, `IfcWindowType`, ...), one per IFCX type node, attributes from the definition's `ifc.type` block. `ifc.type` and `ifc.occurrence` may set only attributes on a closed per-class allowlist (identity, placement, representation and relationship attributes never) and enum values from the schema enumeration; anything else is a load error. On `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` = FALSE, since geometry comes from the representation maps, not lining and panel properties | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
 | Geometry | Type `RepresentationMaps` only when all occurrences share one body, used through `IfcMappedItem`; otherwise geometry per occurrence. Extrusions lower to `IfcExtrudedAreaSolid`, other bodies to `IfcTriangulatedFaceSet` | meshes as `IfcFacetedBrep` |
 | Values | `IfcxParam_Values` (provisional name), IFC measure types, project units; new files get an SI `IfcUnitAssignment` | same |
 | Catalog fields | Every field of `ifclite::param::catalog` except the package pin, in `IfcxParam_Values`: `Manufacturer`, `DefinitionURI` (from `uri`), `ArticleNumber`, `GTIN`, `GLN`, `Status`, `Successor`, `ValidFrom`, `ValidTo`, `CatalogText` and `Disclaimer` (provisional names) | same |
@@ -51,7 +51,10 @@ published EXPRESS schemas IFC2X3 TC1, IFC4 ADD2 TC1 and IFC4X3 ADD2; that does n
 `Description` the document digest (IFC2x3 has none: `DefinitionDigest` goes in
 `IfcxParam_Values`).
 
-Conformant exporters keep every catalog field through the mapping above. Nothing prevents
+Strings are data: the exporter never reads a string from a definition, package or layer as
+STEP syntax and encodes it per ISO 10303-21
+([carrier](../spec-sketch.md#ifcx-carrier)). Conformant exporters keep every catalog field
+through the mapping above. Nothing prevents
 a third party from stripping them from an exported file.
 
 **Before export.** The exporter must check baked nodes against their digests

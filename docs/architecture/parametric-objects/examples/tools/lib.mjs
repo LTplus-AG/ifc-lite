@@ -52,8 +52,16 @@ const UNITS = new Map(Object.entries({
   in: [254n, 10000n, { m: 1 }], ft: [3048n, 10000n, { m: 1 }],
   m2: [1n, 1n, { m: 2 }], m3: [1n, 1n, { m: 3 }], l: [1n, 1000n, { m: 3 }],
   kg: [1n, 1n, { kg: 1 }], s: [1n, 1n, { s: 1 }], Pa: [1n, 1n, { kg: 1, m: -1, s: -2 }],
-  W: [1n, 1n, { kg: 1, m: 2, s: -3 }], rad: [1n, 1n, { rad: 1 }], deg: [null, null, { rad: 1 }],
+  W: [1n, 1n, { kg: 1, m: 2, s: -3 }], kW: [1000n, 1n, { kg: 1, m: 2, s: -3 }], bar: [100000n, 1n, { kg: 1, m: -1, s: -2 }],
+  K: [1n, 1n, { K: 1 }], 'l/s': [1n, 1000n, { m: 3, s: -1 }], rad: [1n, 1n, { rad: 1 }], deg: [null, null, { rad: 1 }],
 }));
+// The value types of the sketch's value-type table: dimension (null for a type that is not a quantity).
+export const VALUE_TYPES = {
+  length: { m: 1 }, angle: { rad: 1 }, area: { m: 2 }, volume: { m: 3 }, mass: { kg: 1 }, power: { kg: 1, m: 2, s: -3 },
+  temperatureDifference: { K: 1 }, integer: null, boolean: null, string: null,
+};
+// Input types of later releases that the drafts use.
+const LATER_INPUT_TYPES = new Set(['path', 'layerSet', 'profileSet']);
 // The fixed double used for degree literals: the binary64 nearest to pi/180.
 const DEG = 0.017453292519943295;
 
@@ -128,9 +136,12 @@ const CMP = { '<': (x, y) => x < y, '<=': (x, y) => x <= y, '>': (x, y) => x > y
 const ORDERING = new Set(Object.keys(CMP));
 const isLitOf = (n, test) => n && n.op === 'lit' && n.args.length === 1 && test(n.args[0]);
 const isName = (n) => n && n.op === 'ref' && n.args.length === 1;
+// Resource limit placeholders the lowering enforces: the pow exponent and the JSON nesting depth of a document.
+const POW_MAX = 16;
+const DOCUMENT_DEPTH = 600;
 // Builtins whose arguments must be literals or names: [test over the arguments, error].
 const ARG_RULES = {
-  pow: [(a) => isLitOf(a[1], (v) => Number.isSafeInteger(v) && v >= 0), 'pow takes a non-negative integer literal exponent'],
+  pow: [(a) => isLitOf(a[1], (v) => Number.isSafeInteger(v) && v >= 0 && v <= POW_MAX), `pow takes an integer literal exponent from 0 to ${POW_MAX}`],
   lookup: [(a) => isName(a[0]) && a[1].op === 'list' && isLitOf(a[2], (v) => typeof v === 'string')
     && isLitOf(a[3], (v) => ['exact', 'nearest', 'range'].includes(v)), 'lookup takes a table name, a list, a column literal and a mode literal'],
   format: [(a) => isLitOf(a[1], (v) => typeof v === 'string' && /^0+(\.0+)?$/.test(v)), 'format takes a pattern literal'],
@@ -254,16 +265,16 @@ const objectOr = (shape) => ({ object: shape });
 const FRAME = objectOr({ origin: 'E', axis: 'E', refDirection: 'E', rotate: objectOr({ axis: 'E', angle: 'E' }) });
 const MIRROR_PLANE = objectOr({ x: 'E', y: 'E', z: 'E' });
 const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', mirror: 'S', about: 'S', in: 'S', frame: FRAME };
-const PORT = { frame: FRAME, domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
+const PORT = { frame: FRAME, domain: 'S', flow: 'S', system: 'S' };
 const OP = { id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
   index: 'S', closed: 'S', keyKind: 'S', part: 'S', identifier: 'S', targetView: 'S', max: 'L',
-  at: FRAME, plane: MIRROR_PLANE, values: 'ids', properties: 'ids', ifc: {},
+  at: FRAME, plane: MIRROR_PLANE, values: 'ids', properties: 'props', ifc: {},
   body: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
 OP.profile = OP;
 const REPRESENTATION = { identifier: 'S', targetView: 'S', ops: 'ops' };
 const mapOf = (kind) => ({ map: kind });
 const ROOT = {
-  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'ids',
+  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'props',
   ifc: { type: {}, occurrence: {} },
   interface: { envelopes: mapOf(OP), voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
 };
@@ -304,7 +315,119 @@ function checkStructural(x, where) {
   if (x && typeof x === 'object') for (const v of Object.values(x)) checkStructural(v, where);
   return nfcDeep(x);
 }
+// A member list the sketch closes: any other member is a load error.
+function closed(x, members, where) {
+  for (const k of Object.keys(x)) if (!members.includes(k)) throw new Error(`unknown member ${k} at ${where}`);
+  return x;
+}
+// JSON nesting depth, measured without recursion so a hostile document cannot overflow the stack.
+function jsonDepth(x) {
+  let max = 0; const stack = [[x, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (v === null || typeof v !== 'object') continue;
+    if (d > max) max = d;
+    if (max > DOCUMENT_DEPTH) return max;
+    for (const c of Object.values(v)) stack.push([c, d + 1]);
+  }
+  return max;
+}
+const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
+const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
+// An absolute https URI without userinfo.
+const HTTPS = /^https:\/\/[^\s/?#@]+([/?#][^\s]*)?$/;
+const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
+const INPUT_MEMBERS = [...['type', 'optional', 'scope', 'schedulable', 'uri', 'portCode', 'displayUnit'], ...['default', 'range', 'step', 'label', 'description'], 'ui'];
+const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when'];
+const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];
+// IFC attributes a definition may set through `ifc.type`, `ifc.occurrence` and an element op's
+// `ifc`: an illustrative subset of the per-class allowlist (M0). Identity, placement,
+// representation and relationship attributes are never settable.
+const IFC_SETTABLE = {
+  type: { '*': ['PredefinedType', 'ElementType', 'Description'],
+    IfcWindow: ['PartitioningType', 'OperationType', 'ParameterTakesPrecedence', 'ConstructionType', 'Sizeable', 'UserDefinedPartitioningType'],
+    IfcDoor: ['OperationType', 'ParameterTakesPrecedence', 'ConstructionType', 'Sizeable', 'UserDefinedOperationType'] },
+  occurrence: { '*': ['PredefinedType', 'ObjectType', 'Description', 'Tag'],
+    IfcWindow: ['OverallWidth', 'OverallHeight'], IfcDoor: ['OverallWidth', 'OverallHeight'] },
+};
+const IFC_TEXT = new Set(['ElementType', 'Description', 'ObjectType', 'Tag', 'UserDefinedPartitioningType', 'UserDefinedOperationType']);
+function checkIfc(map, kind, cls, where) {
+  const allowed = [...IFC_SETTABLE[kind]['*'], ...(IFC_SETTABLE[kind][cls] || [])];
+  for (const [k, v] of Object.entries(map || {})) {
+    if (k === 'label' || k === 'description') continue;
+    if (!allowed.includes(k)) throw new Error(`${where}.${k} is not settable on ${cls}`);
+    // A literal enumeration value is an enumeration name; membership is checked against the schema at export.
+    if (!IFC_TEXT.has(k) && isLitOf(v, (x) => typeof x === 'string') && !/^[A-Z][A-Z0-9_]*$/.test(v.args[0])) throw new Error(`${where}.${k} is not an enumeration value`);
+  }
+}
+// Load rules on a lowered document that the lowering itself does not enforce.
+function loadChecks(d) {
+  if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
+  if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
+  if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
+  for (const [i, c] of (d.classification || []).entries()) {
+    closed(c, ['system', 'code', 'version', 'uri'], `classification[${i}]`);
+    if (typeof c.system !== 'string' || typeof c.code !== 'string') throw new Error(`classification[${i}] needs system and code`);
+    if (Object.hasOwn(c, 'uri')) https(c.uri, `classification[${i}].uri`);
+  }
+  const enums = d.enums || {};
+  for (const [name, members] of Object.entries(enums)) for (const m of members) {
+    if (typeof m === 'object') closed(m, ['id', 'code', 'label'], `enums.${name}`);
+    if (!ID_GRAMMAR.test(typeof m === 'string' ? m : m.id)) throw new Error(`enum member id ${JSON.stringify(typeof m === 'string' ? m : m.id)} of ${name} does not match the id grammar`);
+  }
+  for (const [id, inp] of Object.entries(d.inputs || {})) {
+    closed(inp, INPUT_MEMBERS, `inputs.${id}`);
+    const t = inp.type;
+    const known = typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) || t === 'material' || LATER_INPUT_TYPES.has(t)
+      : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
+    if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
+    if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
+    if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);
+    if (isPlainObject(inp.default) && Object.hasOwn(inp.default, 'uri')) https(inp.default.uri, `inputs.${id}.default.uri`);
+  }
+  for (const [id, e] of Object.entries(d.derived || {})) closed(e, ['type', 'expr', 'label', 'description'], `derived.${id}`);
+  for (const [id, c] of Object.entries(d.checks || {})) closed(c, ['expr', 'severity', 'message', 'label', 'description'], `checks.${id}`);
+  for (const [id, p] of Object.entries(d.interface?.ports || {})) {
+    closed(p, PORT_MEMBERS, `interface.ports.${id}`);
+    for (const m of ['frame', 'domain', 'flow']) if (!Object.hasOwn(p, m)) throw new Error(`interface.ports.${id} needs ${m}`);
+    if (!Object.hasOwn(p, 'size') && p.domain !== 'CABLE') throw new Error(`interface.ports.${id} needs size unless its domain is CABLE`);
+    if (p.connectionTypes?.op === 'list') p.connectionTypes.args.forEach((a, i) => { if (isLitOf(a, (v) => typeof v === 'string')) https(a.args[0], `interface.ports.${id}.connectionTypes[${i}]`); });
+  }
+  for (const [id, e] of Object.entries(d.interface?.envelopes || {})) {
+    if (e.op !== 'block') throw new Error(`interface.envelopes.${id}: an envelope is a block op`);
+    closed(e, ['kind', 'op', 'id', 'x', 'y', 'z', 'when', 'at', 'label', 'description'], `interface.envelopes.${id}`);
+    if (!ENVELOPE_KINDS.includes(e.kind)) throw new Error(`interface.envelopes.${id}: unknown kind ${e.kind}`);
+  }
+  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) {
+    closed(c, ['values', 'context', 'expect', 'label', 'description'], `flex[${i}]`);
+    closed(c.expect || {}, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
+  }
+  if (d.ifc) { closed(d.ifc, ['type', 'occurrence'], 'ifc'); checkIfc(d.ifc.type, 'type', d.class, 'ifc.type'); checkIfc(d.ifc.occurrence, 'occurrence', d.class, 'ifc.occurrence'); }
+  // Every AST: no field path on a scalar name, a table or an enum; lookup only on a lookup table;
+  // element ifc attributes.
+  const scalar = (t) => (typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) : isPlainObject(t) && Object.hasOwn(t, 'enum'));
+  const names = new Set([...Object.entries({ ...d.inputs, ...d.derived }).filter(([, x]) => scalar(x?.type)).map(([k]) => k),
+    ...Object.keys(d.tables || {}), ...Object.keys(enums)]);
+  const visitAst = (n) => {
+    if (n.op === 'ref' && n.args.length > 1 && names.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
+    if (n.op === 'lookup') {
+      const t = own(d.tables, n.args[0].args[0]);
+      if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
+    }
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a);
+  };
+  const walk = (x) => {
+    if (isAstNode(x)) return visitAst(x);
+    if (Array.isArray(x)) return x.forEach(walk);
+    if (!isPlainObject(x)) return;
+    if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
+    Object.values(x).forEach(walk);
+  };
+  for (const [k, v] of Object.entries(d)) if (!['flex', 'migrations', 'rows', 'tables', 'columns'].includes(k)) walk(v);
+}
 export function lower(doc) {
+  if (jsonDepth(doc) > DOCUMENT_DEPTH) throw new Error(`document nesting deeper than ${DOCUMENT_DEPTH}`);
   const enums = doc.enums || {};
   let count = 0;
   // A JSON number is an integer literal when it is a safe integer, otherwise a dimensionless quantity.
@@ -337,6 +460,9 @@ export function lower(doc) {
     if (kind === 'S') return checkStructural(x, where);
     if (kind === 'E') return expr(x, where);
     if (kind === 'ids') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v, `${where}.${k}`)])) : expr(x, where);
+    // A property is an expression, or {expr, displayUnit} when it states a display unit.
+    if (kind === 'props') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k,
+      isMap(v) ? closed(shaped(v, { expr: 'E', displayUnit: 'S' }, `${where}.${k}`), ['expr', 'displayUnit'], `${where}.${k}`) : expr(v, `${where}.${k}`)])) : expr(x, where);
     if (kind.object) return isMap(x) ? shaped(x, kind.object, where) : expr(x, where);
     if (kind === 'op') return Array.isArray(x) ? at(x, 'ops', where) : shaped(x, OP, where);
     if (kind === 'ops' || kind === 'reps') {
@@ -372,6 +498,7 @@ export function lower(doc) {
     else out[k] = nfcDeep(v);
   }
   for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);
+  loadChecks(out);
   out.form = 'canonical';
   return { doc: out, count };
 }
@@ -398,6 +525,7 @@ export function evaluationProjection(doc) {
   for (const members of Object.values(d.enums || {})) {
     for (const m of members) if (typeof m === 'object') { delete m.label; delete m.code; }
   }
+  for (const p of Object.values(d.properties || {})) if (isMap(p)) delete p.displayUnit;
   for (const inp of Object.values(d.inputs || {})) {
     delete inp.label; delete inp.description; delete inp.ui; delete inp.displayUnit;
     if (inp.type && typeof inp.type === 'object' && inp.type.slot && inp.default) {
@@ -485,7 +613,30 @@ const fail = (message) => { throw new EvaluationError(message); };
 const finite = (v) => { if (typeof v === 'number') { if (!Number.isFinite(v)) fail('non-finite result'); return norm(v); } return v; };
 // Round half to even; a double of magnitude 2^52 or more is already an integer.
 const roundHalfEven = (x) => { const f = Math.floor(x); const d = x - f; return d > 0.5 || (d === 0.5 && f % 2 !== 0) ? f + 1 : f; };
-const DECLARED_DIM = { length: { m: 1 }, angle: { rad: 1 }, integer: {} };
+const DECLARED_DIM = { ...Object.fromEntries(Object.entries(VALUE_TYPES).filter(([, d]) => d)), integer: {} };
+// A property's expression: the value itself, or the expr of {expr, displayUnit}.
+export const propExpr = (p) => (isMap(p) ? p.expr : p);
+// The exact value of a finite double as numerator and power-of-two denominator.
+function exactRational(x) {
+  const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, Math.abs(x));
+  const bits = v.getBigUint64(0); const e = Number((bits >> 52n) & 0x7ffn); let m = bits & ((1n << 52n) - 1n);
+  if (e) m |= 1n << 52n;
+  const shift = (e || 1) - 1075;
+  return shift >= 0 ? [m << BigInt(shift), 1n] : [m, 1n << BigInt(-shift)];
+}
+// format(x, pattern): the exact decimal expansion rounded half to even at the last pattern digit.
+function formatNumber(x, pattern) {
+  const [ip, fp = ''] = pattern.split('.');
+  const [n, d] = exactRational(x); const scaled = n * 10n ** BigInt(fp.length);
+  let q = scaled / d; const r = scaled - q * d;
+  if (2n * r > d || (2n * r === d && (q & 1n))) q += 1n;
+  const digits = q.toString().padStart(ip.length + fp.length, '0');
+  const text = fp.length ? `${digits.slice(0, -fp.length)}.${digits.slice(-fp.length)}` : digits;
+  return (x < 0 && q !== 0n ? '-' : '') + text;
+}
+// Floor division of two safe integers, exact.
+const floorDiv = (a, b) => { const q = BigInt(a) / BigInt(b); return Number(BigInt(a) % BigInt(b) !== 0n && (a < 0) !== (b < 0) ? q - 1n : q); };
+const STRING_CAP = 4096;
 export function evaluator(doc, given, packages = {}, context = {}) {
   const values = {};
   for (const [id, inp] of Object.entries(doc.inputs)) {
@@ -495,12 +646,17 @@ export function evaluator(doc, given, packages = {}, context = {}) {
   }
   const derived = {}; const datums = {};
   const has = Object.hasOwn;
+  // Names bound by an enclosing op, such as a repeat index.
+  const locals = new Map();
   const get = (name) => {
+    if (locals.has(name)) return locals.get(name);
     if (has(values, name)) { if (values[name] === null) fail('unset input ' + name); return values[name]; }
     if (has(derived, name)) return derived[name];
     if (has(doc.derived || {}, name)) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
     if (has(doc.datums || {}, name)) { if (!has(datums, name)) datums[name] = datum(doc.datums[name], name); return datums[name]; }
     if (has(doc.context || {}, name)) return field([name]);
+    // The reserved handedness context reads as a bare name, normal unless a mirroring use set it.
+    if (name === 'handedness') return own(context, 'handedness') ?? 'normal';
     throw new Error('unbound name ' + name);
   };
   // In an expression a datum is its signed offset. Only `plane` + `at` and `offset` + `by` in the object frame.
@@ -529,6 +685,12 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     if (n.op === '/') return combine(-1);
     if (n.op === 'div' || n.op === 'mod') return {};
     if (n.op === 'if') return dim(a[1]);
+    if (n.op === 'atan2') return { rad: 1 };
+    if (n.op === 'sqrt' || n.op === 'pow') {
+      const x = dim(a[0]); if (!x) return null;
+      return Object.fromEntries(Object.entries(x).map(([k, e]) => [k, n.op === 'sqrt' ? e / 2 : e * a[1].args[0]]).filter(([, e]) => e));
+    }
+    if (n.op === 'roundTo') return dim(a[0]);
     return ['+', '-', 'neg', 'min', 'max', 'abs', 'floor', 'ceil', 'round'].includes(n.op) ? dim(a[0]) : null;
   };
   // Statically an integer (Typing): an integer literal, an integer-typed input or derived value,
@@ -587,20 +749,55 @@ export function evaluator(doc, given, packages = {}, context = {}) {
       }
       case 'list': return a.map(ev);
       case 'lookup': return lookup(a);
+      case 'div': case 'mod': {
+        const x = ev(a[0]); const y = ev(a[1]);
+        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) throw new Error(`${n.op} takes two integers`);
+        if (y === 0) fail(`${n.op} by zero`);
+        const q = floorDiv(x, y); return int(n, n.op === 'div' ? q : x - y * q);
+      }
+      case 'roundTo': { const x = ev(a[0]); const st = ev(a[1]); if (!(st > 0)) fail('roundTo step must be positive'); return finite(roundHalfEven(x / st) * st); }
+      case 'approx': return Math.abs(ev(a[0]) - ev(a[1])) <= ev(a[2]);
+      case 'sqrt': { const x = ev(a[0]); if (x < 0) fail('sqrt of a negative'); return finite(Math.sqrt(x)); }
+      case 'pow': { const x = ev(a[0]); let r = 1; for (let i = 0; i < a[1].args[0]; i++) r *= x; return finite(r); }
+      case 'atan2': return finite(Math.atan2(ev(a[0]), ev(a[1])));
+      case 'concat': {
+        const parts = a.map(ev);
+        if (!parts.every((x) => typeof x === 'string')) throw new Error('concat takes strings');
+        const out = parts.join(''); if ([...out].length > STRING_CAP) fail('string over its cap'); return out;
+      }
+      case 'format': {
+        const x = ev(a[0]); if (typeof x !== 'number') throw new Error('format takes a number');
+        return formatNumber(x, a[1].args[0]);
+      }
       default: throw new Error('evaluator does not implement ' + n.op);
     }
   };
   const lookup = ([tableRef, keysNode, colNode, modeNode]) => {
     const name = tableRef.args[0]; const decl = own(doc.tables, name);
-    if (!decl) throw new Error('no table ' + name);
+    if (!decl || decl.catalog) throw new Error(`${name} is not a lookup table`);
     const t = decl.package ? own(packages, name) : decl;
     if (!t) throw new Error(`lookup package for table ${name} is not resolved`);
+    if (!Array.isArray(t.keys) || !t.keys.length) throw new Error(`table ${name} has no keys`);
     const col = colNode.args[0]; const mode = modeNode.args[0];
-    if (mode !== 'exact') throw new Error('only exact lookup here');
     for (const c of [col, ...t.keys]) if (own(t.columns, c)?.role !== 'lookup') throw new Error(`lookup reads column ${c} whose role is not lookup`);
     const keys = ev(keysNode);
-    for (const row of Object.values(t.rows)) if (t.keys.every((k, i) => si(own(row, k)) === keys[i])) return si(own(row, col));
-    fail('exact lookup miss');
+    const rows = Object.values(t.rows);
+    if (mode === 'exact') {
+      for (const row of rows) if (t.keys.every((k, i) => si(own(row, k)) === keys[i])) return si(own(row, col));
+      fail('exact lookup miss');
+    }
+    // nearest and range take one numeric key column.
+    if (t.keys.length !== 1) throw new Error(`${mode} lookup takes one key column`);
+    const k = keys[0]; const keyOf = (row) => si(own(row, t.keys[0]));
+    let best;
+    for (const row of rows) {
+      const v = keyOf(row);
+      if (mode === 'nearest') {
+        if (!best || Math.abs(v - k) < Math.abs(keyOf(best) - k) || (Math.abs(v - k) === Math.abs(keyOf(best) - k) && v < keyOf(best))) best = row;
+      } else if (v <= k && (!best || v > keyOf(best))) best = row;
+    }
+    if (!best) fail('range lookup below the first key');
+    return si(own(best, col));
   };
   const checks = {}; const errors = {};
   // Derived values are evaluated on demand: one that nothing reads cannot fail the run. An error in
@@ -617,19 +814,58 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     }
     return { values, derived, checks, errors, geometry, read: get };
   };
-  return { ev, run };
+  // Evaluate with names bound locally, such as a repeat index.
+  const evWith = (bindings, n) => {
+    const saved = new Map(locals);
+    for (const [k, v] of Object.entries(bindings)) locals.set(k, v);
+    try { return ev(n); } finally { locals.clear(); for (const [k, v] of saved) locals.set(k, v); }
+  };
+  return { ev, evWith, run };
 }
 // A flex case's context in SI: each binding's fields through si().
 const flexContext = (ctx = {}) => Object.fromEntries(Object.entries(ctx).map(([k, b]) => [k,
   b && typeof b === 'object' && !Array.isArray(b) ? Object.fromEntries(Object.entries(b).map(([f, v]) => [f, si(v)])) : b]));
+// The exact decimal of a double's shortest round-trip form, as [digits, scale]: value = digits / 10^scale.
+function shortestDecimal(x) {
+  const [m, e = '0'] = String(x).split('e'); const [ip, fp = ''] = m.split('.');
+  const scale = fp.length - Number(e);
+  return scale >= 0 ? [BigInt(ip + fp), scale] : [BigInt(ip + fp) * 10n ** BigInt(-scale), 0];
+}
+// Range and step of the given values (step 4 of Evaluation and errors): the error code, or null.
+// A length step is measured from the range's lower bound, or from 0 without a range, on the
+// shortest round-trip decimals of the stored doubles.
+export function checkValues(doc, given) {
+  for (const [id, inp] of Object.entries(doc.inputs || {})) {
+    const v = own(given, id);
+    if (typeof v !== 'number') continue;
+    const [lo, hi] = Array.isArray(inp.range) ? inp.range.map(si) : [];
+    if (lo !== undefined && (v < lo || v > hi)) return 'range';
+    // Only length steps are checked on decimals (the sketch's rule); other steps are M0.
+    if (inp.step !== undefined && inp.type === 'length') {
+      const parts = [v, lo ?? 0, si(inp.step)].map(shortestDecimal);
+      const scale = Math.max(...parts.map(([, sc]) => sc));
+      const [x, base, st] = parts.map(([d, sc]) => d * 10n ** BigInt(scale - sc));
+      if ((x - base) % st !== 0n) return 'step';
+    }
+  }
+  return null;
+}
 // Flex cases compared bit-exact: an expected quantity is a decimal that round-trips the evaluated double.
-// "geometry": "none" holds exactly when an error check fails.
+// "geometry": "none" holds exactly when an error check fails. `error` names the error the case must
+// raise: `range` or `step` for a rejected value, `evaluation` for an error reaching a port or property.
 export function runFlex(doc, packages = {}) {
   const results = [];
   (doc.flex || []).forEach((c, i) => {
     const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
-    const r = evaluator(doc, given, packages, flexContext(c.context)).run();
     const problems = [];
+    const rejected = checkValues(doc, given);
+    if (rejected || c.expect.error === 'range' || c.expect.error === 'step') {
+      if (rejected !== c.expect.error) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${rejected ?? 'none'}`);
+      results.push({ index: i + 1, problems, derived: {}, checks: {} });
+      return;
+    }
+    const e = evaluator(doc, given, packages, flexContext(c.context));
+    const r = e.run();
     for (const [id, want] of Object.entries(c.expect.derived || {})) {
       const w = si(want); let got;
       try { got = r.read(id); } catch (e) { problems.push(`${id}: ${e.message}`); continue; }
@@ -639,21 +875,32 @@ export function runFlex(doc, packages = {}) {
     // A check that failed through an error fails the case: the expected result was not computed.
     for (const [id, message] of Object.entries(r.errors)) problems.push(`check ${id}: ${message}`);
     if ((c.expect.geometry === 'none') === r.geometry) problems.push(r.geometry ? 'expected no geometry' : 'an error check failed, but geometry is expected');
+    // Ports and properties as the derived record and type node store them; an evaluation error there
+    // is what `error: "evaluation"` expects.
+    let raised = null;
+    try {
+      if (c.expect.ports) { const got = evalPorts(doc, e.ev); if (jcs(got) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(got)}`); }
+      for (const [k, want] of Object.entries(c.expect.properties || {})) {
+        const got = e.ev(propExpr(own(doc.properties, k))); if (!Object.is(si(want), got)) problems.push(`property ${k}: expected ${si(want)}, computed ${got}`);
+      }
+    } catch (err) { if (!(err instanceof EvaluationError)) throw err; raised = 'evaluation'; }
+    if ((c.expect.error ?? null) !== raised) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${raised ?? 'none'}`);
     results.push({ index: i + 1, problems, derived: r.derived, checks: r.checks });
   });
   return results;
 }
-// Evaluated port record: optional fields (system, code, connectionTypes, nominalSize) are written
-// only when the definition declares them.
+// Evaluated port record: optional fields (system, code, connectionTypes, nominalSize, size) are
+// written only when the definition declares them; `code` and `connectionTypes` are expressions.
 export function evalPort(p, ev) {
   const r = { frame: { origin: ev(p.frame.origin), axis: ev(p.frame.axis), refDirection: ev(p.frame.refDirection) },
     domain: p.domain, flow: p.flow };
-  for (const k of ['system', 'code', 'connectionTypes']) if (p[k] !== undefined) r[k] = p[k];
-  if (p.nominalSize !== undefined) r.nominalSize = ev(p.nominalSize);
-  r.size = ev(p.size);
+  if (p.system !== undefined) r.system = p.system;
+  for (const k of ['code', 'connectionTypes', 'nominalSize', 'size']) if (p[k] !== undefined) r[k] = ev(p[k]);
   return r;
 }
-export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {}).map(([id, p]) => [id, evalPort(p, ev)]));
+// A port whose `when` is false is absent.
+export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {})
+  .filter(([, p]) => p.when === undefined || ev(p.when)).map(([id, p]) => [id, evalPort(p, ev)]));
 // An envelope box as a stored mesh.
 export function envelopeMesh(e, ev) {
   const [x0, x1] = ev(e.x); const [y0, y1] = ev(e.y); const [z0, z1] = ev(e.z);

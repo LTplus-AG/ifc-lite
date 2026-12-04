@@ -43,11 +43,12 @@ declare `scope: type | instance` (default `type`). Detail is in the
 * **Unset inputs.** A missing value key or a `null` cell leaves an input unset. Reading an
   unset input gives its declared default; without a default, reading it is an error except
   inside `isSet(name)`, and arithmetic on it is an error.
-* **Labels and UI.** `label` maps language tags to text, for inputs, enum members and
-  catalog text. `displayUnit` keeps a curated mm or inch presentation over SI storage. `ui`
+* **Labels and UI.** `label` maps BCP 47 language tags to text, for inputs, enum members
+  and catalog text. `displayUnit`, on inputs, property columns and properties, keeps a
+  curated presentation unit over SI storage. `ui`
   holds literal `group`, `order`, `tooltip`, `hidden`, `readOnly`, and expression-valued
   `enabled` and `visible`. None of these affect evaluation.
-* **Schedule identity.** An input marked `schedulable: true` carries a `uri`; schedules
+* **Schedule identity.** An input marked `schedulable: true` requires a `uri`; schedules
   group by `(uri, portCode?)`, where `portCode` names the port a per-connection feature
   belongs to. A bSDD URI is preferred; otherwise any https URL with dimension and unit per
   ISO 23386.
@@ -59,7 +60,10 @@ declare `scope: type | instance` (default `type`). Detail is in the
   list. `lookup` reads only columns with role `lookup`. `input` columns reach evaluation
   through value resolution. `property`, `article`, `gtin`, `gln`, `status` (`active`,
   `discontinued`), `successor`, `validFrom`, `validTo` and `text` columns never affect
-  evaluation. Packages carry no prices.
+  evaluation. Packages carry no prices. Input, column and property types come from one
+  value-type table (length to enum) that gives each a dimension and IFCX quantity kind, with
+  units from the [unit table](../spec-sketch.md#units). A `successor` in another package is
+  written `<package id>#<row id>`.
 * **Data packages** have `kind: "package"`, `id`, `version` and `for`. A catalog table is
   `{catalog: "<package id>", mustMatchRow?}`; the type node pins the exact version in
   `ifclite::param::catalog`. A change to commercial cells only (article, GTIN, GLN, status,

@@ -29,8 +29,9 @@ Chosen option: "a declared interface". A definition's `interface` declares:
 * **anchors**: named points in the object frame (right-handed, Z up). From v1.1 other
   objects bind to anchors, never to faces. Axes, planes and frames as anchors are open.
 * **ports**: typed connection frames mapped to `IfcDistributionPort`, with the ETIM port
-  code, connection types and nominal size. Their fields and which are optional are stated
-  once, in the [spec sketch](../spec-sketch.md#ports). The derived record repeats the
+  code, connection types and nominal size. A port may carry `when`; its code and
+  connection types are expressions; `size` is optional for cable domains. Fields and which
+  are optional are stated once, in the [spec sketch](../spec-sketch.md#ports). The derived record repeats the
   evaluated ports in SI, so readers connect objects without an evaluator.
 * **envelopes**: boxes of kind `installation`, `operation`, `maintenance` or `functional`,
   baked as invisible `Clearance.<id>` children when the bake profile includes `Clearance`,

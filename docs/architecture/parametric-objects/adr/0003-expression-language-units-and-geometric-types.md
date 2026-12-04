@@ -37,7 +37,9 @@ railing posts need rotation, frames and mirroring as well as translation.
 
 Chosen option: "CEL-like semantics, canonical JSON AST, units and geometric types in the
 type system". Types: boolean, integer, quantity, string, enum, list, record, `point`,
-`vector`, `frame` and `path`; an input's type names its quantity kind (`length`, `angle`).
+`vector`, `frame` and `path`; a quantity input or value is typed by its kind (`length`,
+`angle`, `area`, `power` and the others in the
+[value-type table](../spec-sketch.md#definition-documents)).
 No user-defined functions (lambdas, v1.2, appear only as `map` arguments), no recursion, no unbounded loops;
 list operations take a declared maximum length. `derived` expressions form a DAG; cycles
 are a load error.
@@ -68,7 +70,7 @@ are a load error.
   ([operators](../spec-sketch.md#operators)).
 * **Functions.** A fixed builtin set, listed with arity, types and release in the
   [spec sketch](../spec-sketch.md#builtins); a call to any other name is a load error.
-  `pow` takes a non-negative integer literal exponent with a fixed multiplication order;
+  `pow` takes an integer literal exponent within a load limit, with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
 * **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
   or (v1.3, the stair draft's pitch frame) `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.

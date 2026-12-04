@@ -8,8 +8,8 @@
 // disagrees. Usage: node selftest.mjs <examples dir>
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, lower, runFlex, bakedNode, si } from './lib.mjs';
-import { verify } from './verify.mjs';
+import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si } from './lib.mjs';
+import { verify, duplicateKey } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
 const original = JSON.parse(readFileSync(`${EX}/catalog-products.ifcx`, 'utf8'));
@@ -19,6 +19,15 @@ const getDoc = (n) => JSON.parse(n.attributes[P + 'definition']);
 const typeRow = (f, row) => f.data.find((n) => n.attributes?.[P + 'row'] === row);
 const occurrence = (f, name) => f.data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcBuildingStorey').children[name];
 const node = (f, path) => f.data.find((n) => n.path === path);
+const casement = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
+const windowOcc = (f) => f.data.find((n) => n.inherits?.windowType);
+// Replace a baked node's attributes and rewrite its digest and path wherever they appear.
+function rebake(f, n, attributes) {
+  const { node: next, outputDigest } = bakedNode(attributes, n.inherits);
+  const before = n.attributes[P + 'baked'].outputDigest; n.attributes = next.attributes;
+  const text = JSON.stringify(f).split(before).join(outputDigest).split(n.path).join(next.path);
+  Object.assign(f, JSON.parse(text));
+}
 const elbowType = (f) => f.data.find((n) => n.attributes?.[P + 'ref']?.definition?.startsWith('example.org/pipe/copper-elbow@') && !n.attributes[P + 'derived']);
 
 // Replace an embedded document and repin every reference to it: type and use pins, catalog pins,
@@ -44,6 +53,8 @@ function repin(f, node, next) {
     if (changed) repin(f, n, d);
   }
 }
+// Rewrite one embedded document in place and repin it.
+const editDoc = (f, id, fn) => { const n = docNode(f, id); const d = getDoc(n); fn(d); repin(f, n, d); };
 // Write the recomputed inputsHash (and, when asked, sourceHash) into every record.
 function restamp(f, { source = false } = {}) {
   const { expected } = verify(f);
@@ -135,11 +146,56 @@ const cases = [
   ['B500 occurrences removed: the type node is still a type node', 'ignored', (f) => { dropRowOccurrences(f, 'B500'); }],
   ['B500 occurrences removed and its classification removed', 'caught', (f) => {
     dropRowOccurrences(f, 'B500'); delete typeRow(f, 'B500').attributes[P + 'classification']; }],
-];
+  ['TypeName B700 on the B600 type node', 'caught', (f) => { typeRow(f, 'B600').attributes['bsi::ifc::prop::TypeName'] = 'B700'; }],
+  ['a catalog field outside the list (certifiedBy)', 'caught', (f) => { typeRow(f, 'B600').attributes[P + 'catalog'].certifiedBy = 'x'; }],
+  ['an unknown ifcx-param key (ifclite::param::verified)', 'caught', (f) => { typeRow(f, 'B600').attributes[P + 'verified'] = true; }],
+  ['an unknown member in a derived record (signedBy)', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'derived'].signedBy = 'x'; }],
+  ['an unpinned node whose record has inputsHash and no cuts passes as no plain host', 'caught', (f) => {
+    const occ = node(f, occurrence(f, 'Basin_1')); const p = '11111111-2222-4333-8444-555555555555';
+    f.data.push({ path: p, children: { Body: occ.children.Body }, attributes: { 'bsi::ifc::class': { code: 'IfcSanitaryTerminal', uri: 'x' },
+      [P + 'derived']: { inputsHash: 'sha256-00', sourceHash: 'sha256-' + sha(jcs({ v: 'ifcx-param-source/1' })).slice(7),
+        outputDigest: { Body: occ.attributes[P + 'derived'].outputDigest.Body }, evaluator: 'x' } } }); }],
+  ['a definition uri that is not https, repinned', 'caught', (f) => {
+    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.uri = 'javascript:alert(1)'; });
+    for (const r of ['B500', 'B600']) typeRow(f, r).attributes[P + 'catalog'].uri = 'javascript:alert(1)'; restamp(f, { source: true }); }],
+  ['a version that is not semantic versioning, repinned', 'caught', (f) => {
+    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.version = '../x'; }); restamp(f, { source: true }); }],
+  ['ifc.occurrence sets GlobalId and an enumeration value carries STEP syntax, repinned', 'caught', (f) => {
+    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.ifc.occurrence = { GlobalId: { op: 'lit', args: ['37dHyDXJ5Q0wnRjmzEAHHu'] } }; }); restamp(f, { source: true }); }],
+  ['an enumeration value with STEP syntax in ifc.type, repinned', 'caught', (f) => {
+    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.ifc.type.PredefinedType = { op: 'lit', args: ['WASHHANDBASIN.,#999,.X'] }; }); restamp(f, { source: true }); }],
+  ['transform and visibility on the material node a baked Body inherits', 'caught', (f) => {
+    const m = node(f, f.data.find((n) => n.attributes?.[P + 'baked'] && n.inherits?.material).inherits.material);
+    m.attributes['usd::xformop'] = { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [100, 0, 0, 1]] }; }],
+  ['a baked mesh with out-of-range, negative and fractional indices, rebaked', 'caught', (f) => {
+    const n = f.data.find((x) => x.attributes?.[P + 'baked'] && x.inherits?.material); const mesh = structuredClone(n.attributes['usd::usdgeom::mesh']);
+    mesh.faceVertexIndices.splice(-3, 3, 4294967295, -1, 0.5); rebake(f, n, { 'usd::usdgeom::mesh': mesh }); }],
+  ['a baked mesh with a two-coordinate point, rebaked', 'caught', (f) => {
+    const n = f.data.find((x) => x.attributes?.[P + 'baked'] && x.inherits?.material); const mesh = structuredClone(n.attributes['usd::usdgeom::mesh']);
+    mesh.points[0] = [1, 2]; rebake(f, n, { 'usd::usdgeom::mesh': mesh }); }],
+  ['a value key for an undeclared input and one for a foreign definition, restamped', 'caught', (f) => {
+    const a = typeRow(f, 'B600').attributes; a[P + 'value::org.example::sanitary.wall-basin::notDeclared'] = 'x'; a[P + 'value::com.evil::x::y'] = 1;
+    restamp(f); }],
+].map(([name, want, edit, note]) => [name, want, edit, note, original]).concat([
+  ['casement: generated child key with / and .., restamped', 'caught', (f) => {
+    const w = windowOcc(f); const key = 'sash1/../x'; const old = w.children['handle:sash1']; const p = uuidv5(ID_NS, [w.path, 'handle', key].join('/'));
+    delete w.children['handle:sash1']; w.children['handle:' + key] = p; node(f, old).path = p;
+    const u = w.attributes[P + 'derived'].dependencies.uses; u['handle:' + key] = u['handle:sash1']; delete u['handle:sash1']; restamp(f, { source: true }); }],
+  ['casement: a third handle the two-sash window does not produce, restamped', 'caught', (f) => {
+    const w = windowOcc(f); const src = node(f, w.children['handle:sash1']); const p = uuidv5(ID_NS, [w.path, 'handle', 'sash3'].join('/'));
+    f.data.push({ ...structuredClone(src), path: p }); w.children['handle:sash3'] = p;
+    w.attributes[P + 'derived'].dependencies.uses['handle:sash3'] = src.attributes[P + 'ref'].digest; restamp(f, { source: true }); }],
+  ['casement: a handle pinned to the window definition, restamped', 'caught', (f) => {
+    const w = windowOcc(f); const t = node(f, w.inherits.windowType); const h = node(f, w.children['handle:sash1']);
+    h.attributes[P + 'ref'] = { ...t.attributes[P + 'ref'] }; h.attributes[P + 'derived'].dependencies.definition = t.attributes[P + 'ref'].digest;
+    w.attributes[P + 'derived'].dependencies.uses['handle:sash1'] = t.attributes[P + 'ref'].digest; restamp(f, { source: true }); }],
+  ['casement: the plain host record without cuts', 'caught', (f) => { delete f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown).attributes[P + 'derived'].cuts; }],
+  ['casement: unchanged', 'ignored', () => {}],
+].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
 let bad = 0;
-for (const [name, want, edit, note] of cases) {
-  const f = structuredClone(original); edit(f);
+for (const [name, want, edit, note, base] of cases) {
+  const f = structuredClone(base); edit(f);
   let r;
   try { r = verify(f); } catch (e) { bad++; console.log(`FAIL ${name}: verify crashed: ${e.message}`); continue; }
   const got = r.fails ? 'caught' : 'ignored';
@@ -207,15 +263,15 @@ const direct = [
   ['a nested op and a port keep their structural members; type, name, function, domain, severity and message on an op are expressions', () => {
     const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 's', body: { op: 'block', id: 't', kind: 'k',
       targetView: 'v', identifier: 'i', x: '= 1 m', type: '= 1 m', name: 'n', function: 'f', domain: 'd', severity: 's', message: '= 2' } }] }],
-    interface: { ports: { p: { code: '1', domain: 'PIPE', size: '= 1 m' } } } });
+    interface: { ports: { p: { code: '1', domain: 'PIPE', flow: 'SINK', frame: '= f', size: '= 1 m' } } } });
     const t = d.representations[0].ops[0].body; const port = d.interface.ports.p;
     return ['op', 'id', 'kind', 'targetView', 'identifier'].every((k) => typeof t[k] === 'string')
       && ['name', 'function', 'domain', 'severity', 'message'].every((k) => isLit(t[k])) && isLit(t.type, true)
-      && isLit(t.x, true) && port.code === '1' && port.domain === 'PIPE' && isLit(port.size, true); }],
+      && isLit(t.x, true) && isLit(port.code) && port.domain === 'PIPE' && isLit(port.size, true); }],
   ['a switch case and a void may be one op or a list of ops; an envelope is one op', () => {
     const ops = [{ op: 'block', id: 'b', x: '= 1 m' }];
     const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'switch', id: 'w', on: '= x', cases: { a: ops, b: ops[0] } }] }],
-      interface: { voids: { v: ops }, envelopes: { e: ops[0] } } });
+      interface: { voids: { v: ops }, envelopes: { e: { ...ops[0], kind: 'installation' } } } });
     const sw = d.representations[0].ops[0];
     return isLit(sw.cases.a[0].x, true) && isLit(sw.cases.b.x, true) && isLit(d.interface.voids.v[0].x, true) && isLit(d.interface.envelopes.e.x, true)
       && throws(() => lowered({ interface: { envelopes: { e: ops } } })); }],
@@ -247,7 +303,7 @@ const direct = [
     const block = (extra) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', ...extra }] }] });
     const d = lowered({ ...block({ at: { origin: [0, 0, '= 1 m'], rotate: { axis: [1, 0, 0], angle: '= 1 rad' } } }),
       datums: { f: { frame: { origin: [0, 0, 0], rotate: { axis: [1, 0, 0], angle: '= 1 rad' } } } },
-      interface: { ports: { p: { domain: 'PIPE', size: '= 1 m', frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] } } } } });
+      interface: { ports: { p: { domain: 'PIPE', flow: 'SINK', size: '= 1 m', frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] } } } } });
     const m = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'mirror', id: 'm', of: ['b'], plane: { x: '= 1 m' } }] }] });
     const b = d.representations[0].ops[0];
     return b.at.origin.op === 'list' && isLit(b.at.rotate.angle, true) && d.datums.f.frame.rotate.axis.op === 'list'
@@ -315,7 +371,9 @@ const direct = [
       '= lookup(T, 1 m, "v", "exact")', '= lookup(T, [1 m], "v", "closest")', '= lookup(T, [k], v, "exact")', '= format(1.5, "#")',
       '= isSet(1)'].every((t) => throws(() => exprOf(t)))
       && throws(() => exprOf({ op: 'if', args: [lit(true), lit(1)] }))
-      && exprOf('= pow(x, 2)').op === 'pow' && exprOf('= lookup(T, [k], "v", "nearest")').op === 'lookup' && exprOf('= format(1.5, "0.0")').op === 'format'; }],
+      && exprOf('= pow(x, 2)').op === 'pow' && exprOf('= format(1.5, "0.0")').op === 'format'
+      && lowered({ tables: { T: { keys: ['k'], columns: { k: { role: 'lookup' }, v: { role: 'lookup' } }, rows: {} } },
+        derived: { a: { expr: '= lookup(T, [k], "v", "nearest")' } } }).derived.a.expr.op === 'lookup'; }],
   ['enum members are unordered and a bare or unknown enum name is an error; ordering takes numbers', () => {
     const e = (t) => exprOf(t, { DN: ['dn25', 'dn32'] });
     return ['= DN.dn25 < DN.dn32', '= DN.dn25 >= d', '= DN', '= DN.dn99'].every((t) => throws(() => e(t)))
@@ -347,7 +405,7 @@ const direct = [
   ['only a spec evaluation error fails a check; a tool limitation propagates and an error fails a flex case', () => {
     const check = (expr) => ({ inputs: { u: { type: 'length', optional: true } }, checks: { c: { severity: 'warning', expr } } });
     const unset = check({ op: '>', args: [ref('u'), { op: 'lit', args: [0, { m: 1 }] }] });
-    return throws(() => evaluator(check({ op: 'sqrt', args: [lit(1)] }), {}).run())
+    return throws(() => evaluator(check({ op: 'len', args: [lit(1)] }), {}).run())
       && throws(() => evaluator(check({ op: 'lookup', args: [ref('t'), { op: 'list', args: [] }, lit('v'), lit('nearest')] }), {}).run())
       && evaluator(unset, {}).run().errors.c === 'unset input u'
       && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'fail' }, geometry: 'none' } }] })[0].problems.join() === 'check c: unset input u'; }],
@@ -380,6 +438,71 @@ const direct = [
   ['whitespace is space, tab, LF and CR; any other character is a load error', () =>
     ['= 1 + 2', '= 1 + 2', '= 1\f+ 2', '= 1\v+ 2', '= 1 % 2', '= "a', '= 1 + 2 '].every((t) => throws(() => exprOf(t)))
     && jcs(exprOf('= 1\t+\r\n2 ')) === jcs(exprOf('= 1 + 2'))],
+  ['mod and div floor with the sign of the divisor; roundTo, approx, sqrt, pow, atan2, concat and format evaluate', () => {
+    const v = (t) => evaluator({ inputs: {} }, {}).ev(exprOf(t));
+    return v('= mod(-7, 2)') === 1 && v('= mod(7, -2)') === -1 && v('= div(-7, 2)') === -4 && throws(() => v('= mod(1, 0)'))
+      && v('= roundTo(1.37 m, 200 mm)') === 1.4000000000000001 && v('= approx(1 m, 1.0005 m, 1 mm)') === true && v('= sqrt(4 m2)') === 2
+      && throws(() => v('= sqrt(-1 m2)')) && v('= pow(2 m, 3)') === 8 && v('= atan2(1 m, 1 m)') === Math.atan2(1, 1)
+      && v('= concat("a", "b", "c")') === 'abc' && v('= format(2.5, "0")') === '2' && v('= format(0.125, "0.00")') === '0.12'
+      && v('= format(7, "000")') === '007' && v('= format(-0.004, "0.00")') === '0.00' && v('= format(1234.5, "00.0")') === '1234.5'; }],
+  ['a step is tested exactly through integers: mod(round(length / 1 mm), 200) == 0 holds at 1400 mm', () => {
+    const doc = lowered({ inputs: { length: { type: 'length', default: { q: '1400', u: 'mm' } } } });
+    const v = (t) => evaluator(doc, {}).ev(exprOf(t));
+    return v('= round(length / 200 mm) * 200 mm == length') === false && v('= mod(round(length / 1 mm), 200) == 0') === true; }],
+  ['nearest and range lookups; a lookup on a catalog table or an unknown table is a load error', () => {
+    const t = { keys: ['k'], columns: { k: { role: 'lookup' }, v: { role: 'lookup' } }, rows: { a: { k: len('1'), v: 10 }, b: { k: len('2'), v: 20 }, c: { k: len('3'), v: 30 } } };
+    const doc = (mode) => lowered({ tables: { t }, derived: { x: { expr: `= lookup(t, [k], "v", "${mode}")` } }, inputs: { k: { type: 'length', default: len('2.5') } } });
+    const at = (mode, k) => evaluator(doc(mode), { k }).ev(ref('x'));
+    return at('nearest', 2.5) === 20 && at('nearest', 2.6) === 30 && at('range', 2.9) === 20 && at('range', 3) === 30 && throws(() => at('range', 0.5))
+      && throws(() => at('exact', 2.5)) && throws(() => lowered({ tables: { t: { catalog: 'example.org/x' } }, derived: { x: { expr: '= lookup(t, [1], "v", "exact")' } } }))
+      && throws(() => lowered({ derived: { x: { expr: '= lookup(u, [1], "v", "exact")' } } })); }],
+  ['load errors: an extrude envelope, an unknown input type or member, a field of an input, a schedulable input without uri, an enum id "11", pow beyond 16', () => [
+    { interface: { envelopes: { e: { kind: 'installation', op: 'extrude', profile: { op: 'circle', radius: '= 1 m' }, depth: '= 1 m' } } } },
+    { interface: { envelopes: { e: { kind: 'clearance', op: 'block', x: '= [0 m, 1 m]' } } } },
+    { inputs: { w: { type: 'colour' } } }, { inputs: { w: { type: 'length', allowed: [] } } },
+    { inputs: { t: { type: { enum: 'T' } } }, enums: { T: ['a'] }, derived: { x: { expr: '= t.code' } } },
+    { inputs: { w: { type: 'length', schedulable: true } } }, { inputs: {}, enums: { T: ['11'] } },
+    { inputs: {}, derived: { x: { expr: '= pow(2, 17)' } } }, { inputs: { w: { type: 'length', uri: 'http://example.org/p' } } },
+  ].every((d) => throws(() => lower(d))) && lowered({ inputs: { p: { type: 'power', default: { q: '1.2', u: 'kW' } } } }).inputs.p.type === 'power'],
+  ['a document nested beyond the depth cap is a load error, not a crash', () => {
+    let op = { op: 'block', id: 'b' }; for (let i = 0; i < 5000; i++) op = { op: 'group', id: `g${i}`, ops: [op] };
+    let x = 1; for (let i = 0; i < 20000; i++) x = [x];
+    return throws(() => lowered({ representations: [{ identifier: 'Body', ops: [op] }] })) && throws(() => lowered({ flex: x })); }],
+  ['units kW, K, bar and l/s convert to SI', () => {
+    const q = (u, v) => evaluator({ inputs: {} }, {}).ev(exprOf(lit({ q: v, u })));
+    return q('kW', '1.5') === 1500 && q('K', '20') === 20 && q('bar', '3') === 300000 && q('l/s', '0.25') === 0.00025
+      && jcs(exprOf(lit({ q: '1', u: 'l/s' })).args[1]) === jcs({ m: 3, s: -1 }); }],
+  ['a port with when is absent when it is false; code and connectionTypes are expressions; a cable port may omit size', () => {
+    const d = lowered({ inputs: { hood: { type: 'length', optional: true } }, interface: { ports: {
+      a: { when: '= isSet(hood)', frame: '= f', domain: 'PIPE', flow: 'SINK', size: '= 1 m' },
+      b: { frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'CABLE', flow: 'SINK', code: '= if(isSet(hood), "2", "1")',
+        connectionTypes: ['https://example.org/ct'] } } } });
+    const ports = evalPorts(d, evaluator(d, {}).ev);
+    return jcs(Object.keys(ports)) === '["b"]' && ports.b.code === '1' && jcs(ports.b.connectionTypes) === '["https://example.org/ct"]' && !('size' in ports.b)
+      && throws(() => lowered({ interface: { ports: { c: { frame: '= f', domain: 'PIPE', flow: 'SINK' } } } }))
+      && throws(() => lowered({ interface: { ports: { c: { frame: '= f', domain: 'PIPE', flow: 'SINK', size: '= 1 m', label: 'x' } } } })); }],
+  ['handedness reads as a bare name, normal by default', () => {
+    const d = lowered({ derived: { m: { type: 'boolean', expr: '= handedness == "mirrored"' } } });
+    return evaluator(d, {}).ev(ref('m')) === false && evaluator(d, {}, {}, { handedness: 'mirrored' }).ev(ref('m')) === true; }],
+  ['a property may state a display unit; it leaves the evaluation digest unchanged', () => {
+    const d = lowered({ properties: { 'x::P': { expr: '= 1 m', displayUnit: 'mm' } } });
+    return isLit(d.properties['x::P'].expr, true) && d.properties['x::P'].displayUnit === 'mm'
+      && throws(() => lowered({ properties: { 'x::P': { expr: '= 1 m', unit: 'mm' } } })); }],
+  ['flex cases check ranges, length steps, ports, properties and expected errors', () => {
+    const base = { inputs: { w: { type: 'length', default: len('1'), range: [len('0.4'), len('3')], step: { q: '100', u: 'mm' } } },
+      properties: { 'x::W': '= w' }, interface: { ports: { p: { frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'PIPE', flow: 'SINK', size: '= w' } } } };
+    const run = (c) => runFlex(lowered({ ...base, flex: [c] }))[0].problems.length === 0;
+    return run({ values: { w: len('3.25') }, expect: { error: 'range' } }) && run({ values: { w: len('1.45') }, expect: { error: 'step' } })
+      && run({ values: { w: len('1.4') }, expect: { properties: { 'x::W': len('1.4') } } }) && !run({ values: { w: len('3.25') }, expect: {} })
+      && run({ values: { w: len('1') }, expect: { ports: { p: { frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'PIPE', flow: 'SINK', size: 1 } } } })
+      && !run({ values: { w: len('1') }, expect: { ports: {} } }); }],
+  ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [
+    { inputs: {}, id: 'Example.org/x' }, { inputs: {}, classification: [{ system: 'ETIM', code: 'EC1', uri: 'file:///etc/passwd' }] },
+    { inputs: {}, classification: [{ system: 'ETIM' }] }, { inputs: {}, uri: 'https://user@example.org/x' },
+  ].every((d) => throws(() => lower(d))) && lower({ inputs: {}, id: 'example.org/a/b', version: '1.0.0-rc.1' }).doc.version === '1.0.0-rc.1'],
+  ['a JSON text with a duplicate member name is found; the example files have none', () =>
+    duplicateKey('{"a": {"b": 1, "c": [{"d": 1}, {"d": 2}], "b": 2}}') === 'b' && duplicateKey('{"a": [{"x": 1}, {"x": 1}]}') === null
+    && ['catalog-products.ifcx', 'casement-in-wall.ifcx'].every((f) => duplicateKey(readFileSync(`${EX}/${f}`, 'utf8')) === null)],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
 ];

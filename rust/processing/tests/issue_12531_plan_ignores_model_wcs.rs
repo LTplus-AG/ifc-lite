@@ -1,0 +1,108 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #12531: a rotated model-context `WorldCoordinateSystem` must not turn plan
+//! symbols away from the 3D bodies they annotate.
+//!
+//! The 3D placement path never reads the context WCS (IfcOpenShell's geometry
+//! does not either), so the plan path must not compose it in. The fixture
+//! puts one box on a model context whose WCS is offset (10, 0, 0) and rotated
+//! 90 degrees about Z. The box carries a Body (in the Body subcontext) and a
+//! `FootPrint` outline of the same 4 x 1 rectangle held directly on the model
+//! context. Every outline vertex must coincide with a vertex of the box mesh
+//! the same pipeline produces, in the renderer's plan pair (`x`, `-y`).
+//!
+//! With the WCS composed in, the outline lands at x in [9, 10], y in [0, 4]:
+//! turned a quarter and shifted, metres away from every mesh vertex.
+
+use ifc_lite_processing::{
+    extract_symbolic_data_with_provenance_in_frame, process_geometry, ProcessingResult,
+};
+
+const EPS: f32 = 1e-4;
+
+const MODEL: &str = r##"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-03T00:00:00',(''),(''),'test','test','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#2=IFCUNITASSIGNMENT((#1));
+#3=IFCCARTESIANPOINT((10.,0.,0.));
+#80=IFCDIRECTION((0.,0.,1.));
+#81=IFCDIRECTION((0.,1.,0.));
+#4=IFCAXIS2PLACEMENT3D(#3,#80,#81);
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-06,#4,$);
+#6=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#5,$,.MODEL_VIEW.,$);
+#7=IFCPROJECT('11tEAnIV5BixApwp1YzpwS',$,'t',$,$,$,$,(#5),#2);
+#8=IFCCARTESIANPOINT((0.,0.));
+#9=IFCCARTESIANPOINT((4.,0.));
+#10=IFCCARTESIANPOINT((4.,1.));
+#11=IFCCARTESIANPOINT((0.,1.));
+#12=IFCPOLYLINE((#8,#9,#10,#11,#8));
+#13=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#12);
+#14=IFCCARTESIANPOINT((0.,0.,0.));
+#15=IFCAXIS2PLACEMENT3D(#14,$,$);
+#16=IFCDIRECTION((0.,0.,1.));
+#17=IFCEXTRUDEDAREASOLID(#13,#15,#16,2.);
+#18=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#17));
+#24=IFCSHAPEREPRESENTATION(#5,'FootPrint','Curve2D',(#12));
+#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18,#24));
+#20=IFCCARTESIANPOINT((0.,0.,0.));
+#21=IFCAXIS2PLACEMENT3D(#20,$,$);
+#22=IFCLOCALPLACEMENT($,#21);
+#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,#19,$,$);
+ENDSEC;
+END-ISO-10303-21;
+"##;
+
+fn mesh_vertices(result: &ProcessingResult) -> Vec<[f32; 3]> {
+    let mut out = Vec::new();
+    for m in result.meshes.iter().filter(|m| m.express_id == 23) {
+        for p in m.positions.chunks_exact(3) {
+            out.push([
+                p[0] + m.origin[0] as f32,
+                p[1] + m.origin[1] as f32,
+                p[2] + m.origin[2] as f32,
+            ]);
+        }
+    }
+    assert!(!out.is_empty(), "the box (#23) must mesh");
+    out
+}
+
+#[test]
+fn footprint_on_a_rotated_model_context_lands_on_the_body() {
+    let result = process_geometry(MODEL);
+    let vertices = mesh_vertices(&result);
+    let symbolic = extract_symbolic_data_with_provenance_in_frame(MODEL, result.frame)
+        .expect("symbolic extraction must complete")
+        .into_parts()
+        .0;
+    let outline = symbolic
+        .polylines
+        .iter()
+        .find(|p| p.representation == "FootPrint")
+        .unwrap_or_else(|| panic!("the FootPrint must be drawn: {:?}", symbolic.polylines));
+    assert!(outline.points.len() >= 8, "{:?}", outline.points);
+    for plan in outline.points.chunks_exact(2) {
+        let nearest = vertices
+            .iter()
+            .map(|v| {
+                let dx = plan[0] - v[0];
+                let dy = plan[1] - -v[1];
+                (dx * dx + dy * dy).sqrt()
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            nearest < EPS,
+            "FootPrint vertex {plan:?} is {nearest} m from the nearest body vertex; \
+             the plan symbol was turned by the context WCS the body ignores. \
+             Outline: {:?}",
+            outline.points
+        );
+    }
+}

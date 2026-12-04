@@ -28,7 +28,9 @@ async function waitForLoadedFrame(page: Page): Promise<void> {
   }, null, { timeout: deadline, polling: 100 });
 }
 
-test('#10218 reopen ignores a viewport click until restored geometry can be picked', async ({ context }) => {
+// f32 meshes, and compact GPU records (`?compactGeom=1`), whose reopen draws its paged meshes from pages again.
+for (const MODE of [{ name: 'f32', query: '' }, { name: 'compact', query: '&compactGeom=1' }] as const)
+test(`#10218 reopen ignores a viewport click until restored geometry can be picked (${MODE.name})`, async ({ context }) => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)) || !existsSync(join(process.cwd(), WARMUP)), 'IFC fixtures missing — run `pnpm fixtures`');
   const settled = () => {
     const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__?.getState();
@@ -41,7 +43,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     predicate: (msg) => msg.text().startsWith('[Viewport] quantized vertices'),
     timeout: deadline,
   });
-  await cold.goto('/?perfTrace=1');
+  await cold.goto(`/?perfTrace=1${MODE.query}`);
   await cold.waitForFunction(() => Boolean((globalThis as E2EWindow).__ifc_lite_viewer_store__));
   await cold.locator('#file-input-open').setInputFiles(join(process.cwd(), WARMUP));
   await cold.waitForFunction(settled, null, { timeout: deadline });
@@ -80,7 +82,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   await page.addInitScript(() => {
     (globalThis as E2EWindow).__ifc_lite_geometry_restore_test__ = { releaseDelayMs: 2500 };
   });
-  await page.goto('/?perfTrace=1');
+  await page.goto(`/?perfTrace=1${MODE.query}`);
   await page.waitForFunction(() => Boolean((globalThis as E2EWindow).__ifc_lite_viewer_store__));
   await page.locator('#file-input-open').setInputFiles(join(process.cwd(), FIXTURE));
   await page.waitForFunction(() => {

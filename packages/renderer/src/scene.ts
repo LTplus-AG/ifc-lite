@@ -1796,6 +1796,17 @@ export class Scene {
     }
   }
 
+  /** scene-compact.ts: a decoded paged mesh joins the stream's buckets. Appended whole, it is a queued piece only if a reopen's hydration would not split it. */
+  private noteCapturedPieces(source: MeshData, pieces?: readonly MeshData[]): void {
+    if (!this.snapshots.capturing) return;
+    for (const piece of pieces ?? (this.splitMeshForStreaming(source).length === 1 ? [source] : [])) this.snapshots.notePiece(piece, source);
+  }
+
+  /** scene-snapshot-lifecycle.ts: a hydrating reopen's compact meshes go back to pages (scene-compact.ts `restore`); false without the page code or when a page refuses one. */
+  private restoreCompactMeshes(meshes: readonly MeshData[]): boolean {
+    return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.restore(meshes) ?? false;
+  }
+
   /** True if the mesh queue has pending work. */
   hasQueuedMeshes(): boolean {
     return this.compact?.hasQueued === true || this.meshQueueReadIndex < this.meshQueue.length;

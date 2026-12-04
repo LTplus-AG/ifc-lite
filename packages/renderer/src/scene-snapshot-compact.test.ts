@@ -1,0 +1,229 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A finished scene with compact pages, out of one Scene and into another. The
+ * snapshot holds the bucket batches only; a hydrating reopen queues its compact
+ * meshes for pages again, with the verdicts the cold load's settle reached, and
+ * neither side decodes a paged mesh.
+ */
+
+import { beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
+import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry, type CompactPayload } from '@ifc-lite/geometry/compact';
+import { loadCompactPages } from './compact-page-deps.js';
+import { Scene } from './scene.js';
+import type { RenderPipeline } from './pipeline.js';
+import { colorSaltByte, packEntityLane } from './scene-geometry.js';
+import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
+import type { BatchedMesh } from './types.js';
+
+Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 } });
+
+type Rgba = [number, number, number, number];
+const GREY: Rgba = [0.5, 0.5, 0.5, 1];
+const RED: Rgba = [1, 0, 0, 1];
+const BLUE: Rgba = [0, 0, 1, 1];
+
+interface FakeBuffer { size: number; data: Uint8Array; destroy(): void }
+
+function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
+  const device = {
+    limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
+    createBuffer(descriptor: GPUBufferDescriptor): FakeBuffer {
+      return { size: descriptor.size, data: new Uint8Array(descriptor.size), destroy() {} };
+    },
+    createBindGroup() { return {}; },
+    createCommandEncoder() {
+      const copies: Array<() => void> = [];
+      return {
+        copyBufferToBuffer(src: FakeBuffer, srcOffset: number, dst: FakeBuffer, dstOffset: number, size: number) {
+          copies.push(() => dst.data.set(src.data.subarray(srcOffset, srcOffset + size), dstOffset));
+        },
+        finish: () => copies,
+      };
+    },
+    queue: {
+      writeBuffer(buffer: FakeBuffer, offset: number, data: ArrayBufferView | ArrayBuffer, dataOffset = 0, size?: number) {
+        const view = ArrayBuffer.isView(data) ? data : new Uint8Array(data);
+        const width = 'BYTES_PER_ELEMENT' in view ? (view as Uint8Array).BYTES_PER_ELEMENT : 1;
+        const from = view.byteOffset + dataOffset * width;
+        const length = size === undefined ? view.byteLength - dataOffset * width : size * width;
+        buffer.data.set(new Uint8Array(view.buffer, from, length), offset);
+      },
+      submit(commands: Array<Array<() => void>>) { for (const copies of commands) for (const copy of copies) copy(); },
+    },
+  } as unknown as GPUDevice;
+  return { device, pipeline: { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline };
+}
+
+interface Box { expressId: number; at: [number, number, number]; color: Rgba }
+const BOX_TRIANGLES = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+const corner = (box: Box, c: number, axis: number): number => box.at[axis] + ((c >> axis) & 1);
+
+/** Unit boxes as a geometry worker sends them: one compact batch (level 10, cell 0), lanes stamped. */
+function compactBoxes(boxes: readonly Box[]): MeshData[] {
+  const scale = 1024, window = -16 * scale;
+  const payload: CompactPayload = {
+    records: new Uint8Array(boxes.length * 96), indices: new Uint16Array(boxes.length * 36),
+    table: new Uint32Array(boxes.length * 7), windows: new Float64Array(boxes.length * 3).fill(window),
+    bounds: new Float64Array(boxes.length * 6), cells: new Int32Array(boxes.length * 3),
+  };
+  const view = new DataView(payload.records.buffer);
+  boxes.forEach((box, row) => {
+    payload.table.set([row, row * 8, 8, row * 36, 36, 10, 24], row * 7);
+    payload.bounds.set([...box.at, box.at[0] + 1, box.at[1] + 1, box.at[2] + 1], row * 6);
+    payload.indices.set(BOX_TRIANGLES, row * 36);
+    for (let c = 0; c < 8; c++) {
+      const at = (row * 8 + c) * 12;
+      for (let axis = 0; axis < 3; axis++) view.setUint16(at + axis * 2, Math.round(corner(box, c, axis) * scale) - window, true);
+      view.setUint16(at + 6, 0x8080, true);
+      view.setUint32(at + 8, packEntityLane(box.expressId, colorSaltByte(box.color)), true);
+    }
+  });
+  const meshes = boxes.map((box, row) => ({
+    expressId: box.expressId, modelIndex: 0, color: box.color,
+    positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0), compact: { batch: 0, row },
+  })) as unknown as MeshData[];
+  adoptCompactMeshes(meshes, [payload]);
+  return meshes;
+}
+
+/** A unit box as the cache reads back a compact mesh the cold load decoded: ordinary f32 arrays. */
+function f32Box(box: Box): MeshData {
+  const positions = new Float32Array(24), normals = new Float32Array(24).fill(Math.SQRT1_2);
+  for (let c = 0; c < 8; c++) for (let axis = 0; axis < 3; axis++) positions[c * 3 + axis] = corner(box, c, axis);
+  return { expressId: box.expressId, modelIndex: 0, color: box.color, positions, normals, indices: new Uint32Array(BOX_TRIANGLES) } as MeshData;
+}
+
+/** The reopen's meshes as the cache reads them back: the f32 ones (#13 decoded at the cold settle), the paged ones compact. */
+const reopened = (): MeshData[] => [triangle(1, 0, RED), triangle(2, 2, BLUE),
+  ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }]), f32Box({ expressId: 13, at: [4, 0, 0], color: BLUE })];
+
+function triangle(expressId: number, x: number, color: Rgba): MeshData {
+  return { expressId, modelIndex: 0, color, positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) } as MeshData;
+}
+
+/** A load: two f32 triangles (red, blue), two grey compact boxes, and one blue compact box whose bucket holds an f32 mesh too. */
+const load = (): MeshData[] => [
+  triangle(1, 0, RED), triangle(2, 2, BLUE),
+  ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }, { expressId: 13, at: [4, 0, 0], color: BLUE }]),
+];
+
+async function newScene(): Promise<Scene> {
+  const scene = new Scene();
+  scene.setQuantizedBatches(true);
+  await loadCompactPages();
+  return scene;
+}
+
+function flushAll(scene: Scene, gpu: ReturnType<typeof fakeGpu>): void {
+  for (let pass = 0; scene.hasQueuedMeshes(); pass++) {
+    assert.ok(pass < 1000, 'the mesh queue never drained');
+    scene.flushPending(gpu.device, gpu.pipeline, 0);
+  }
+}
+
+const pages = (scene: Scene): BatchedMesh[] => scene.getBatchedMeshes().filter((batch) => batch.indexFormat === 'uint16');
+const buckets = (scene: Scene): BatchedMesh[] => scene.getBatchedMeshes().filter((batch) => batch.indexFormat === undefined);
+const ids = (batches: readonly BatchedMesh[]): number[] => batches.flatMap((batch) => batch.expressIds).sort((a, b) => a - b);
+const roundTrip = async (snapshot: SceneSnapshot) => decodeSceneSnapshot(await encodeSceneSnapshot(snapshot).arrayBuffer())!;
+
+let decodedBefore = 0;
+const decoded = (): number => compactHydrationStats().meshes - decodedBefore;
+
+await loadCompactGeometry();
+
+/** The cold load: queue, drain, finalize with a capture armed. Returns the snapshot, its sources and the scene. */
+async function coldLoad(meshes: MeshData[], gpu: ReturnType<typeof fakeGpu>) {
+  const scene = await newScene();
+  const out: { captured: { snapshot: SceneSnapshot; sources: readonly MeshData[]; unchanged: () => boolean } | null; dropped: string | null } = { captured: null, dropped: null };
+  scene.captureNextFinalize((snapshot, sources, unchanged) => { out.captured = { snapshot, sources, unchanged }; }, (reason) => { out.dropped = reason; });
+  scene.clearFlatGeometry();
+  scene.queueMeshes(meshes);
+  flushAll(scene, gpu);
+  await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+  flushAll(scene, gpu);
+  return { scene, ...out };
+}
+
+describe('finished-scene snapshot of a compact load', () => {
+  beforeEach(() => { decodedBefore = compactHydrationStats().meshes; });
+
+  it('captures the bucket batches, with the compact mesh settle moved into a bucket as a queued piece', async () => {
+    const gpu = fakeGpu();
+    const meshes = load();
+    const { scene, captured, dropped } = await coldLoad(meshes, gpu);
+    assert.equal(dropped, null);
+    assert.ok(captured, 'a scene with pages is captured');
+    assert.deepEqual(ids(pages(scene)), [11, 12], 'the grey boxes stay paged');
+    assert.deepEqual(ids(buckets(scene)), [1, 2, 13], 'the blue box shares the blue triangle\'s bucket');
+    assert.equal(meshes[4].compact, undefined, 'and was decoded in place, as the cache then stores it');
+    assert.equal(captured.snapshot.pieceCount, 3);
+    assert.deepEqual([...captured.sources].map((m) => m.expressId).sort((a, b) => a - b), [1, 2, 13]);
+    assert.equal(captured.unchanged(), true);
+    scene.demoteCompact();
+    assert.equal(captured.unchanged(), false, 'a paged mesh moved to a bucket since the swap');
+  });
+
+  it('reopens with the stored bucket batches and the compact meshes on pages, decoding none, and settles without a finalize', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption);
+    const reopen = reopened();
+    decodedBefore = compactHydrationStats().meshes;
+    const adopted = buckets(scene);
+    assert.equal(scene.hydrateSceneSnapshot(adoption, reopen), true);
+    flushAll(scene, gpu);
+    assert.ok(buckets(scene).length === adopted.length && buckets(scene).every((batch, i) => batch === adopted[i]), 'the adopted batches are drawn as stored');
+    assert.deepEqual(ids(pages(scene)), [11, 12]);
+    assert.equal(decoded(), 0, 'no paged mesh decoded');
+    assert.equal(scene.hasStreamingFragments(), false, 'pages trimmed at their upload: nothing left for a finalize');
+    assert.deepEqual(scene.getCompactStats()?.decodes, {}, 'the cold load\'s verdicts kept: nothing moved again');
+    assert.deepEqual(scene.getEntityBoundingBox(12), { min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 } });
+  });
+
+  it('refuses a reopen whose compact meshes are not the ones the snapshot left out, and adopts nothing paged', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    // The cache holding #13 compact, where the snapshot has it in a bucket: one piece short.
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, load()), false);
+    assert.equal(scene.getBatchedMeshes().length, 0);
+    assert.equal(scene.hasQueuedMeshes(), false, 'no compact mesh was queued');
+  });
+
+  it('refuses a reopen whose pages cannot draw: without quantized pipelines the stored scene is not used', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    scene['quantizedBatchesEnabled'] = false; // as if admission were withdrawn between adoption and hydration
+    const reopen = reopened();
+    decodedBefore = compactHydrationStats().meshes;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, reopen), false);
+    assert.equal(decoded(), 0);
+  });
+
+  it('captures nothing while compact work could still move a mesh into a bucket', async () => {
+    const gpu = fakeGpu();
+    const scene = await newScene();
+    const out: { dropped: string | null } = { dropped: null };
+    scene.captureNextFinalize(() => assert.fail('captured an unsettled scene'), (reason) => { out.dropped = reason; });
+    scene.clearFlatGeometry();
+    scene.queueMeshes([triangle(1, 0, RED)]);
+    flushAll(scene, gpu);
+    // A paged box arrives after the f32 stream drained, and the finalize meets it still queued (probe in flight).
+    scene['quantizedBatchesEnabled'] = false;
+    scene.beginQuantizedProbe();
+    scene.queueMeshes(compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }]));
+    await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+    assert.equal(out.dropped, 'not-exact');
+  });
+});

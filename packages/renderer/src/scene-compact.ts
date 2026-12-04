@@ -3,19 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * The Scene's compact geometry: which queued meshes may draw from compact
- * pages (`compact-store.ts`), their upload, and the way back.
- *
- * Any other compact mesh is decoded (`@ifc-lite/geometry` compact-shell.ts) and
+ * The Scene's compact geometry: which queued meshes may draw from compact pages (`compact-store.ts`), their
+ * upload, and the way back. Any other compact mesh is decoded (`@ifc-lite/geometry` compact-shell.ts) and
  * handed back to the caller as an ordinary f32 mesh.
  *
- * Pages are outside the Scene's buckets, so nothing that edits, moves, removes,
- * recolours or evicts bucket geometry can reach them. `demote` is the way
- * back, per mesh: it decodes the paged meshes an operation is about (an
- * entity's, a model's, or all of them), retires them from their pages and
- * appends them through the bucket path; every other mesh stays on its page.
- * The Scene calls it before any such operation. `drop` retires an entity's
- * meshes without moving them, for a removal.
+ * Pages are outside the Scene's buckets, so nothing that edits, moves, removes, recolours or evicts bucket
+ * geometry can reach them. `demote` is the way back, per mesh: it decodes the paged meshes an operation is
+ * about (an entity's, a model's, or all of them), retires them from their pages and appends them through the
+ * bucket path; every other mesh stays on its page. The Scene calls it before any such operation. `drop`
+ * retires an entity's meshes without moving them, for a removal.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -102,6 +98,18 @@ export class SceneCompact {
   }
 
   get unsettled(): boolean { return this.queue.length > 0 || this.store.untrimmed; } // queued meshes, or pages with growth slack
+  /** Nothing queued, owed a judgment or asked to demote: a finished scene's buckets will not change for the pages (scene-snapshot-lifecycle.ts). */
+  get settled(): boolean { return this.queue.length === 0 && this.demotionPages.size === 0 && !this.trimAfterDrain; }
+
+  /** A reopen's compact meshes, as the load that wrote them left them: its settle already moved the groups that belong in buckets,
+   *  so they are queued with those verdicts kept (`restore`). False, queuing none, when a page would not draw one (the reopen streams instead). */
+  restore(meshes: readonly MeshData[]): boolean {
+    const mode = pageMode(this.scene);
+    if ((mode !== 'pages' && mode !== 'wait') || meshes.some((mesh) => pageRefusal(this.scene, (m) => this.deps.laneOf(m), mesh) !== null)) return false;
+    this.queue.push(...meshes);
+    this.trimAfterDrain = 'restore';
+    return true;
+  }
   get stats(): CompactStoreStats { return this.store.stats; }
   get meshCount(): number { return this.members.size; } // meshes currently drawn from pages
 
@@ -260,10 +268,9 @@ export class SceneCompact {
   }
 
   /**
-   * Decoded queued meshes onto the bucket path. During a stream they join its queue; outside one they are
-   * appended at once, since a streaming fragment would wait for a finalize that never comes (a device
-   * recovery whose pipelines did not come back, an edit right after one). One the bucket path refuses
-   * keeps the queue, as any f32 mesh would.
+   * Decoded queued meshes onto the bucket path. During a stream they join its queue; outside one they are appended
+   * at once, since a streaming fragment would wait for a finalize that never comes (a device recovery whose
+   * pipelines did not come back, an edit right after one). One the bucket path refuses keeps the queue.
    */
   private toBuckets(meshes: MeshData[], edit = false): void {
     if (meshes.length === 0) return;
@@ -274,19 +281,17 @@ export class SceneCompact {
     for (const mesh of meshes) if (!now.includes(mesh)) {
       const pieces = scene.splitMeshForStreaming(mesh);
       if (edit) for (const piece of pieces) this.editPieces.add(scene.modelTranslations.placeMesh(piece));
+      scene.noteCapturedPieces(mesh, pieces); // a finished-scene capture counts them as queued pieces
       scene.meshQueue.push(...pieces);
     }
   }
 
   /**
-   * Move the compact meshes `selection` names (every one by default) to the
-   * bucket path; the others stay on their pages. Queued ones are decoded and
-   * queued there; uploaded ones are decoded, retired from their pages and
-   * appended to buckets. Returns whether anything moved.
-   *
-   * Each mesh is judged first: one the bucket path would refuse stays on its
-   * page, the rest move, and the call then throws, so an edit of that mesh
-   * fails while edits of every other mesh go on working.
+   * Move the compact meshes `selection` names (every one by default) to the bucket path; the others stay on
+   * their pages. Queued ones are decoded and queued there; uploaded ones are decoded, retired from their pages
+   * and appended to buckets. Returns whether anything moved. Each mesh is judged first: one the bucket path
+   * would refuse stays on its page, the rest move, and the call then throws, so an edit of that mesh fails
+   * while edits of every other mesh go on working.
    */
   demote(selection?: CompactSelection): boolean {
     const normal = normalize(selection);
@@ -295,12 +300,10 @@ export class SceneCompact {
   }
 
   /**
-   * The quantized pipelines went away: every uploaded page moves to buckets,
-   * but queued meshes stay queued, still compact. A device recovery turns the
-   * pipelines off while it rebuilds them, after the lost pages were queued
-   * again; sent to the bucket queue then, they became streaming fragments no
-   * stream would ever finalize. `drain` judges them against the pipelines it
-   * finds (and decodes them only if the pipelines stay off).
+   * The quantized pipelines went away: every uploaded page moves to buckets, but queued meshes stay queued,
+   * still compact. A device recovery turns the pipelines off while it rebuilds them, after the lost pages were
+   * queued again; sent to the bucket queue then, they became streaming fragments no stream would ever
+   * finalize. `drain` judges them against the pipelines it finds (and decodes them only if they stay off).
    */
   demotePages(): boolean {
     return this.demoteChosen(this.chosen(undefined));
@@ -333,7 +336,7 @@ export class SceneCompact {
     // `drain` uploaded them, so its device is known. While a stream or its finalize is under way they
     // join it as fragments; a synchronous rebuild would republish the batch list without the stream's.
     const streaming = this.streaming;
-    if (streaming) for (const [, kept] of moving) this.editPieces.add(kept);
+    if (streaming) for (const [source, kept] of moving) { this.editPieces.add(kept); scene.noteCapturedPieces(source); }
     let failure: unknown, failed = false;
     try { scene.appendToBatches(sources, this.gpu!.device, this.gpu!.pipeline, streaming, true); } catch (error) { failure = error; failed = true; }
     // The append validates before it changes anything and builds GPU batches last. If it refused the
@@ -347,11 +350,7 @@ export class SceneCompact {
     if (failed) throw failure;
   }
 
-  /**
-   * Stop drawing the given entities' meshes from pages without moving them
-   * anywhere, for a removal: the caller drops their registrations. Queued
-   * ones are discarded.
-   */
+  /** Stop drawing the given entities' meshes from pages without moving them anywhere, for a removal: the caller drops their registrations. Queued ones are discarded. */
   drop(ids: Iterable<number>): void {
     const selection = { ids: new Set(ids) };
     // Queued meshes of a removed entity are discarded: uploaded later, the entity would come back.
@@ -360,11 +359,7 @@ export class SceneCompact {
     if (sources.length > 0) this.unpage(sources);
   }
 
-  /**
-   * The GPU device is lost, and every page with it. The paged meshes are
-   * queued again, still compact, and upload to the next device at its first
-   * `drain`. Nothing here touches the lost device.
-   */
+  /** The GPU device is lost, and every page with it. The paged meshes are queued again, still compact, and upload to the next device at its first `drain`. Nothing here touches the lost device. */
   onDeviceLost(): void {
     if (this.members.size === 0 && this.store.size === 0) return;
     this.requeuePages(false);

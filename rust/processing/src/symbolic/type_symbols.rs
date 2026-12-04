@@ -86,12 +86,12 @@ pub(super) fn walk_type_representation_maps(
             continue;
         }
         // As if wrapped in an occurrence representation of the same context
-        // holding an `IfcMappedItem` with an identity target: the context's
-        // WorldCoordinateSystem, then the placement, then the MappingOrigin
-        // (the own-representation walk composes context and placement the
-        // same way, #7779). Skipping the context would draw type symbols in a
-        // different frame from every other symbol of a rotated or offset model.
-        let context = resolve_context_transform(&shape_rep, decoder, unit_scale);
+        // holding an `IfcMappedItem` with an identity target: the context
+        // check, then the placement, then the MappingOrigin (the
+        // own-representation walk composes context and placement the same
+        // way). The context contributes no frame (#12531), only the
+        // unresolved sentinel for a dangling or absent reference.
+        let context = resolve_context_transform(&shape_rep, decoder);
         let origin = resolve_mapping_origin(&rep_map, decoder, unit_scale);
         let base = compose_transforms(&compose_transforms(&context, &placement), &origin);
         emit_shape_representation(

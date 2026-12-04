@@ -18,9 +18,11 @@
 //!      `ty`, and the 2x2 rotation block, never `tz` — a WCS that is a pure
 //!      vertical offset was discarded as trivial even once read correctly.
 //!
-//! Both must be fixed together: fixing the index alone without the gate
-//! still drops a pure-Z-offset WCS, and the primary test below (a pure
-//! Z-offset WCS) is RED against either defect independently.
+//! #12531 later dropped the WCS composition itself: the 3D placement path
+//! never reads the context WCS (nor does IfcOpenShell's geometry), so
+//! composing it turned plan symbols away from their bodies. The offset and
+//! rotated fixtures below now pin that the WCS moves nothing, while the
+//! mandatory-reference sentinels stay as they were.
 //!
 //! This file also proves the sentinel convention (#2352/#2355) is applied
 //! correctly to the four sites this composition touches:
@@ -154,6 +156,16 @@ DATA;
 #157=IFCSHAPEREPRESENTATION(#150,'Annotation','Annotation2D',(#156));
 #158=IFCPRODUCTDEFINITIONSHAPE($,$,(#157));
 #159=IFCANNOTATION('8xScRe4drECQ4DMSqUjdID',$,'IdentityNote',$,$,#40,#158);
+
+/* Context G: the WCS decodes, but its mandatory Location (#9997) is absent. */
+#170=IFCAXIS2PLACEMENT3D(#9997,$,$);
+#171=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',3,1.0E-5,#170,$);
+#172=IFCCARTESIANPOINT((0.,0.));
+#173=IFCCARTESIANPOINT((1.,0.));
+#174=IFCPOLYLINE((#172,#173));
+#175=IFCSHAPEREPRESENTATION(#171,'Annotation','Annotation2D',(#174));
+#176=IFCPRODUCTDEFINITIONSHAPE($,$,(#175));
+#177=IFCANNOTATION('9xScRe4drECQ4DMSqUjdLC',$,'MissingLocationNote',$,$,#40,#176);
 ENDSEC;
 END-ISO-10303-21;
 "#;
@@ -166,29 +178,26 @@ fn polyline_for(express_id: u32) -> ifc_lite_processing::SymbolicPolyline {
         .unwrap_or_else(|| panic!("annotation #{express_id} should produce a polyline"))
 }
 
-/// The critical test: a pure-Z-offset WCS must land on `world_y`. This is
-/// RED against BOTH pre-existing defects — the wrong attribute index (WCS
-/// never read) AND the gate that discards a WCS with zero tx/ty/rotation
-/// even once it IS read.
+/// A pure-Z-offset WCS does not lift the annotation (#12531): the 3D path
+/// ignores the context WCS, so the plan path does too.
 #[test]
-fn pure_z_offset_wcs_is_composed_into_world_y() {
+fn pure_z_offset_wcs_is_not_composed_into_world_y() {
     let pl = polyline_for(28);
     assert_eq!(
-        pl.world_y, 7.0,
+        pl.world_y, 0.0,
         "IfcGeometricRepresentationContext #12's WorldCoordinateSystem is a \
-         pure Z=7 offset with identity ObjectPlacement; world_y must reflect \
-         it. Got: {}",
+         pure Z=7 offset with identity ObjectPlacement; the WCS is ignored, \
+         so world_y stays 0. Got: {}",
         pl.world_y
     );
 }
 
-/// A WCS with an X/Y offset must also compose into the annotation's plan
-/// coordinates, not just its elevation.
+/// An X/Y-offset WCS does not shift the annotation's plan coordinates.
 #[test]
-fn xy_offset_wcs_is_composed_into_plan_coordinates() {
+fn xy_offset_wcs_is_not_composed_into_plan_coordinates() {
     let pl = polyline_for(42);
-    assert_eq!(pl.points[0], 10.0, "x should be shifted by WCS tx=10");
-    assert_eq!(pl.points[1], -20.0, "y (screen, flipped) should be shifted by WCS ty=20");
+    assert_eq!(pl.points[0], 0.0, "x must not be shifted by WCS tx=10");
+    assert_eq!(pl.points[1], 0.0, "y must not be shifted by WCS ty=20");
 }
 
 /// A dangling `WorldCoordinateSystem` ref is malformed data (the attribute
@@ -199,6 +208,19 @@ fn dangling_wcs_ref_is_not_finite() {
     assert!(
         !pl.world_y.is_finite(),
         "WorldCoordinateSystem #9999 does not exist. world_y must be \
+         non-finite, not silently 0.0. Got: {}",
+        pl.world_y
+    );
+}
+
+/// A `WorldCoordinateSystem` that decodes but whose mandatory `Location` is
+/// absent is malformed too — it must stay `unresolved()`, not read as success.
+#[test]
+fn wcs_with_absent_location_is_not_finite() {
+    let pl = polyline_for(177);
+    assert!(
+        !pl.world_y.is_finite(),
+        "WCS #170's Location #9997 does not exist. world_y must be \
          non-finite, not silently 0.0. Got: {}",
         pl.world_y
     );
@@ -281,12 +303,8 @@ fn identity_wcs_context_is_byte_identical_to_pre_fix_placement() {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Composition-order pin. Every fixture above uses an identity
-// `IfcLocalPlacement` (`#40`, Location at the origin) — `compose(a, I) ==
-// compose(I, a)` for ANY `a`, so none of them can tell `compose_transforms`'s
-// argument order apart from its reverse. This fixture uses a non-identity
-// ObjectPlacement AND a non-identity (translated + rotated) WCS so the two
-// orders diverge.
+// A non-identity ObjectPlacement under a translated AND rotated WCS: the
+// annotation lands where its placement alone puts it (#12531).
 // ────────────────────────────────────────────────────────────────────────────
 
 const ORDER_FIXTURE: &str = r#"ISO-10303-21;
@@ -322,19 +340,12 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
-/// Pins `compose_transforms(&context_transform, &placement_transform)` —
-/// context outer, placement inner — as the IFC-correct order: the object's
-/// local placement is expressed in the context's WCS frame, so the WCS
-/// transform must apply LAST (be the outer/left argument).
-///
 /// With ObjectPlacement translation (3,4,0) and a WCS translation of
-/// (10,20,0) with a 90-degree RefDirection, the two polyline vertices
-/// (0,0) and (1,0) resolve to screen points [6, -23, 6, -24] in the
-/// correct order. Flipping the two `compose_transforms` arguments instead
-/// yields [13, -24, 13, -25] — a different, WRONG result — proving this
-/// test actually exercises the argument order (mutation-verified).
+/// (10,20,0) with a 90-degree RefDirection, the polyline vertices (0,0) and
+/// (1,0) land at screen points [3, -4, 4, -4]: the placement alone. Composing
+/// the WCS would give [6, -23, 6, -24].
 #[test]
-fn composition_order_is_context_outer_placement_inner() {
+fn rotated_wcs_leaves_the_placement_alone() {
     let data = extract_symbolic_data(ORDER_FIXTURE).expect("symbolic extraction must complete");
     let pl = data
         .polylines
@@ -343,9 +354,9 @@ fn composition_order_is_context_outer_placement_inner() {
         .unwrap_or_else(|| panic!("annotation #28 should produce a polyline"));
     assert_eq!(
         pl.points,
-        vec![6.0, -23.0, 6.0, -24.0],
-        "context-outer composition order gives a specific result; got {:?}. \
-         (The flipped order would give [13, -24, 13, -25] instead.)",
+        vec![3.0, -4.0, 4.0, -4.0],
+        "the context WCS must not move the annotation; got {:?}. \
+         (Composing it would give [6, -23, 6, -24].)",
         pl.points
     );
 }

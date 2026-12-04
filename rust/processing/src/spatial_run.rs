@@ -130,7 +130,11 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
     segments.sort_unstable_by(|a, b| cmp_f64_nan_last(a[0][0], b[0][0]));
     let half = width / 2.0;
     let end_band = (width * 0.05).min(0.10);
-    // Saturating float-to-int cast: a non-finite or huge width clamps to the bin limits.
+    // A run too long for MAX_RUN_BINS bins of MAX_BIN_WIDTH is refused, not
+    // sampled with wider bins that could hide a storey step.
+    if !(width <= MAX_BIN_WIDTH * MAX_RUN_BINS as f64) {
+        return None;
+    }
     let bin_count = ((width / MAX_BIN_WIDTH).ceil() as usize).clamp(MIN_RUN_BINS, MAX_RUN_BINS);
     let mut bins = vec![f64::NEG_INFINITY; bin_count];
     let mut heights = [f64::NEG_INFINITY; 2];

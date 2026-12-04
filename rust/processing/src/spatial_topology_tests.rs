@@ -170,6 +170,19 @@ fn long_touching_slabs_with_a_storey_step_have_no_run() {
     assert_eq!(stair_endpoints(&body, low, high), [None, None]);
 }
 
+// Discussion #12430. A run longer than the bin cap is refused rather than
+// sampled with bins wide enough to pass a 0.6 m step.
+#[test]
+fn overlong_touching_slabs_with_a_step_have_no_run() {
+    let body = [
+        block([0., 0., -0.2], [100., 1., 0.]),
+        block([100., 0., 0.4], [200., 1., 0.6]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([200., 0., 0.6], [202., 1., 2.6]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
 // Discussion #12430. The upper flight hides the lower one in the center section.
 #[test]
 fn stacked_switchback_has_no_run_from_the_turn_landing() {

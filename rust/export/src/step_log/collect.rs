@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
-use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments};
+use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceSets};
 use super::effective::{psets_for, qsets_for};
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -25,7 +25,8 @@ pub(crate) struct Collected {
     /// Each host's regenerated sets, with the source atoms they may reuse and
     /// the source sets they replace (#12616).
     pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
-    pub(crate) new_qsets: Vec<(u32, Vec<QSet>)>,
+    /// Each host's regenerated quantity sets, with the source sets they replace (#12656).
+    pub(crate) new_qsets: Vec<(u32, Vec<QSet>, SourceSets<()>)>,
 }
 
 /// `isTypeClass`.
@@ -165,16 +166,20 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         let relevant: Vec<QSet> =
             qsets_for(&pass.overlay, base, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        if !relevant.is_empty() {
-            out.new_qsets.push((entity, relevant));
-        }
+        let mut replaces = SourceSets::<()>::default();
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
             let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
             if !name.is_empty() && (regenerated.contains(&name) || deleted) {
                 detachments.detach(rel, set, entity);
+                if regenerated.contains(&name) {
+                    let _ = replaces.note(&name, set, Some(rel));
+                }
                 pass.ledger.record_withheld(entity, Kind::QuantitySet);
             }
+        }
+        if !relevant.is_empty() {
+            out.new_qsets.push((entity, relevant, replaces));
         }
     }
 

@@ -1246,8 +1246,8 @@
     "#48=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
     "#49=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
     "#50=IFCQUANTITYVOLUME('NetVolume',$,$,4.2,$);",
-    "#51=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_WallBaseQuantities',$,$,(#48,#49,#50));",
-    "#52=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#21),#51);",
+    "#51=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#48,#49,#50));",
+    "#52=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#51);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -1500,8 +1500,8 @@
     "#47=IFCRELDEFINESBYPROPERTIES('2Aa3Bb4Cc5Dd6Ee7Ff8Gg9',#5,$,$,(#23),#46);",
     "#48=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
     "#49=IFCQUANTITYVOLUME('NetVolume',$,$,3.1,$);",
-    "#50=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_WallBaseQuantities',$,$,(#48,#49));",
-    "#51=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#21),#50);",
+    "#50=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#48,#49));",
+    "#51=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#50);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -2203,8 +2203,8 @@
     "#58=IFCQUANTITYLENGTH('Length',$,$,5000.,$);",
     "#59=IFCQUANTITYAREA('NetSideArea',$,$,15.5,$);",
     "#60=IFCQUANTITYVOLUME('NetVolume',$,$,5.5,$);",
-    "#61=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_WallBaseQuantities',$,$,(#58,#59,#60));",
-    "#62=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#21),#61);",
+    "#61=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kL',#5,'Qto_WallBaseQuantities',$,$,(#58,#59,#60));",
+    "#62=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pO',#5,$,$,(#21),#61);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -2586,8 +2586,8 @@
     "#55=IFCQUANTITYCOUNT('Count',$,$,4.,$);",
     "#56=IFCQUANTITYWEIGHT('Weight',$,$,0.0015,$);",
     "#57=IFCQUANTITYTIME('Time',$,$,60.,$);",
-    "#58=IFCELEMENTQUANTITY('<GUID>',#5,'Qto_Door',$,$,(#55,#56,#57));",
-    "#59=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#58);",
+    "#58=IFCELEMENTQUANTITY('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#5,'Qto_Door',$,$,(#55,#56,#57));",
+    "#59=IFCRELDEFINESBYPROPERTIES('0uK8j9R5T5E8Gf7Ybq5ZpA',#5,$,$,(#18),#58);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -2677,8 +2677,8 @@
     "#28=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI60'),$);",
     "#29=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8N',#5,'Pset_DoorCommon',$,(#28));",
     "#30=IFCQUANTITYLENGTH('Length',$,$,6.);",
-    "#31=IFCELEMENTQUANTITY('<GUID>',#6,'BaseQuantities',$,$,(#30));",
-    "#32=IFCRELDEFINESBYPROPERTIES('<GUID>',#6,$,$,(#11),#31);",
+    "#31=IFCELEMENTQUANTITY('2Nn3Mm4Ll5Kk6Jj7Ii8Hh9',#6,'BaseQuantities',$,$,(#30));",
+    "#32=IFCRELDEFINESBYPROPERTIES('0uK8j9R5T5E8Gf7Ybq5ZpA',#6,$,$,(#11),#31);",
     "#20=IFCDOORSTYLE('2kL3m4N5o6P7q8R9s0T1uV',#5,'Door style',$,$,(#29),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.F.,.F.);",
     "ENDSEC;",
     "END-ISO-10303-21;"
@@ -7175,7 +7175,7 @@
     "#18=IFCRELDEFINESBYPROPERTIES('0rel000000000000000002',$,$,$,(#10),#17);",
     "#23=IFCQUANTITYLENGTH('Len',$,$,7.,$);",
     "#24=IFCELEMENTQUANTITY('<GUID>',$,'Qto_O''BrienQ',$,$,(#23));",
-    "#25=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#10),#24);",
+    "#25=IFCRELDEFINESBYPROPERTIES('0rel000000000000000003',$,$,$,(#10),#24);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

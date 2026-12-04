@@ -117,8 +117,9 @@ function contentKeyOf({ origin, span }: RecordOrigin): string {
 export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
   if (isSharedContainerType(typeUpper)) return true;
   if (earlier.origin.schema !== later.origin.schema || !unitScalesEqual(earlier.origin.scale, later.origin.scale)) return true;
-  // The earlier record's key is kept: a self-merge, or N models repeating one record, reads it once.
-  return (earlier.key ??= contentKeyOf(earlier)) === contentKeyOf(later);
+  // Both keys are kept: a self-merge, or N models repeating one record, reads the earlier once, and a
+  // later record compared with several copies (`matchCopy`) is read once too.
+  return (earlier.key ??= contentKeyOf(earlier)) === (later.key ??= contentKeyOf(later));
 }
 
 /**

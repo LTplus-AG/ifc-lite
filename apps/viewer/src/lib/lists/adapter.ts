@@ -29,7 +29,7 @@ import { resolveEntityPredefinedType, typePropertySetsFor } from '@ifc-lite/rule
 import { buildSpatialAncestryIndex, type SpatialAncestryIndex } from '../../utils/spatialHierarchy.js';
 import { validEntry } from '../zones/index.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveListEntitySets, effectiveListStringAttribute, effectiveListTypeName, effectiveOccurrenceQuantitySets, effectiveTypeQuantitySets } from './effective-provider-entities.js';
+import { effectiveListEntitySets, effectiveListNumberAttribute, effectiveListStringAttribute, effectiveListTypeName, effectiveOccurrenceQuantitySets, effectiveTypeQuantitySets } from './effective-provider-entities.js';
 import type { ZoneListContext } from './zone-list-context.js';
 import { materialNamesOf } from './list-material-names.js';
 export type { ZoneListContext } from './zone-list-context.js';
@@ -221,6 +221,7 @@ export function createListDataProvider(
     getEntityPredefinedType: (id) => stringAttr(id, 'PredefinedType', () => getPredefinedTypeFor(id)),
     // Source-gated like Description: server-parsed stores carry no LongName column yet.
     getEntityLongName: (id) => stringAttr(id, 'LongName', () => getOnDemandAttrs(id).longName),
+    getEntityNumericAttribute: (id, name) => effectiveListNumberAttribute(store, view, id, name),
     getEntityTag: (id) => stringAttr(id, 'Tag', () => store.entities.getTag?.(id) || getOnDemandAttrs(id).tag),
     getEntityTypeName: (id) => view ? effectiveListTypeName(store, view, id) : exactTypeName(store.entities, id), // declared class, not coalesced (#3325)
 

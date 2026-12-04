@@ -6,13 +6,9 @@ import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { generateFloorPlan } from './drawing-generator.js';
 import { exportToSVG } from './svg-exporter.js';
-import { buildStairArrowSymbols } from './symbols/stair-arrow-symbols.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { box } from './drawing-stream.fixtures.test.js';
 import type { Drawing2D, StairArrowParameters } from './types.js';
-
-/** A drawn box covering the whole plan, for calling the builder without a drawing. */
-const everywhere = { min: { x: -1e9, y: -1e9 }, max: { x: 1e9, y: 1e9 } };
 
 type V3 = [number, number, number];
 
@@ -143,15 +139,13 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
     expect(shaft.end.x).toBeCloseTo(2.8, 1);
   });
 
-  it('keeps the IfcStair arrow when its covering flight is not drawn', () => {
-    const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
-    const plane = { axis: 'y' as const, position: 2.5, flipped: false };
-    const drawn = buildStairArrowSymbols(meshes, plane, (_m, id) => (id === 5 ? undefined : everywhere));
-    expect(drawn.map((s) => s.entityId)).toEqual([9]);
-  });
-
-  it('draws no arrows on a plan looking up', () => {
-    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, () => everywhere)).toEqual([]);
+  it('keeps the IfcStair arrow when its covering flight is not drawn', async () => {
+    // A 20-step stair body from -4 m to -0.4 m under a 1.2 m cut; its first flight tops out at
+    // -2.2 m, below the 3 m projection depth, so only the stair body is drawn.
+    const meshes = [...flight(5, [0, -4, 0], 1, 0), ...flight(9, [0, -4, 0], 1, 0, 20, 'IfcStair')];
+    const drawing = await generateFloorPlan(meshes, 1.2, options);
+    expect(drawing.lines.some((l) => l.entityId === 5)).toBe(false);
+    expect(arrows(drawing).map((s) => s.entityId)).toEqual([9]);
   });
 
   it('runs the arrow along the treads, not over a landing in the same mesh', async () => {

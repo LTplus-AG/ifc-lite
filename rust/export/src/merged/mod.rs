@@ -13,8 +13,9 @@
 //!   are matched onto the first model's by name / elevation ([`spatial`]).
 //! - **GlobalId reconciliation** — a rooted entity that duplicates a prior
 //!   GlobalId in the same unit space is unified (refs remapped to the first
-//!   instance); otherwise it is re-stamped with a deterministic fresh GlobalId
-//!   ([`guid`]), so a federated file never carries duplicate GlobalIds.
+//!   instance) when it is a container or its content matches (#12648);
+//!   otherwise it is re-stamped with a deterministic fresh GlobalId ([`guid`]),
+//!   so a federated file never carries duplicate GlobalIds.
 //! - **Visibility filtering** — a per-model `included` allowlist is honored via
 //!   the forward-reference closure ([`plan::resolve_included`]).
 //!
@@ -23,10 +24,9 @@
 //! (kept as its own project, never mis-scaled) and [`MergedStats::unit_rescale_required`]
 //! is set so the caller can gate that case to the JS path.
 
-mod content_key;
 mod empty;
 mod entry_points;
-pub use entry_points::try_export_merged;
+pub use entry_points::{export_merged, export_merged_with_stats, try_export_merged};
 mod guid;
 mod header;
 mod line_edit;
@@ -41,7 +41,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::schema_detect::detect_schema;
 
-use guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidMinter, GuidRecord, KeptApart, RecordSource};
+use guid::{can_unify_by_global_id, is_rooted_entity_type, read_leading_guid, replace_global_id, GuidMinter, GuidRecord, KeptApart, Origin};
 pub use guid::{deterministic_global_id, extract_global_id_fast, leading_rooted_global_id};
 use line_edit::{rewrite_refs, LineDecision};
 use plan::{build_plan, model_salt, ModelIndex, PlanCtx};
@@ -137,25 +137,6 @@ pub struct MergedStats {
     pub warnings: Vec<String>,
 }
 
-/// Merge whole models into a STEP file. A refused merge reports its diagnostic
-/// to stderr and returns an empty string. Use [`try_export_merged`] to handle the error.
-pub fn export_merged(models: &[&[u8]], opts: &MergedOptions) -> String {
-    try_export_merged(models, opts).unwrap_or_else(|error| {
-        eprintln!("{error}");
-        String::new()
-    })
-}
-
-/// Like [`export_merged`] but also returns coverage stats.
-pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (String, MergedStats) {
-    let inputs: Vec<MergedModel> = models
-        .iter()
-        .enumerate()
-        .map(|(i, &content)| MergedModel { content, id: i.to_string(), included: None })
-        .collect();
-    export_merged_models(&inputs, opts)
-}
-
 /// Merge several parsed models into one STEP/IFC string, honoring per-model
 /// visibility, spatial-merge strategies, and unit reconciliation.
 /// An unrepresentable bounded property (#11117) yields empty output and a diagnostic.
@@ -217,7 +198,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     // has to know which models unify before anything is written, and the emit
     // loop below must reach the same verdict — so both read this one answer.
     let modes = resolve_model_modes(models, opts.unit_reconciliation, primary_scale);
-    let drop_plan = empty::plan_drops(models, opts, &spatial_lookup, &modes);
+    let origins = Origin::all(models, &modes); // #12648
+    let drop_plan = empty::plan_drops(models, opts, &spatial_lookup, &modes, &origins);
     stats.dropped_container_count = drop_plan.as_ref().map_or(0, |p| p.count);
 
     let mut guid_to_final: HashMap<String, GuidRecord> = HashMap::new();
@@ -252,8 +234,12 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         // id-space break above still reports only the models actually merged.
         let mode = &modes[i];
         let (compatible, effective_scale) = (mode.compatible, mode.scale);
-        stats.federated_model_count += usize::from(mode.federated);
-        stats.unit_rescale_required |= mode.rescale_required;
+        if mode.federated {
+            stats.federated_model_count += 1;
+        }
+        if mode.rescale_required {
+            stats.unit_rescale_required = true;
+        }
 
         // Empty spatial containers this model must not write (#3643). The plan
         // covers only the models that will actually be emitted, so a model past
@@ -272,7 +258,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             merge_storeys: opts.merge_storeys,
             primary_scale,
             guid_to_final: &guid_to_final,
-            schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)), source_scale: mode.source_scale,
+            schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)),
+            origin: &origins[i],
         });
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
@@ -373,9 +360,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
                     final_text = replace_global_id(&final_text, &minted);
                     emitted = minted;
                 }
-                let source = RecordSource::new(crate::schema_convert::canon(&source_schema), mode.source_scale, ty, &index, id);
                 guid_to_final.insert(emitted.clone(), GuidRecord { final_id: id.saturating_add(offset), scale: effective_scale,
-                    can_unify: can_unify_by_global_id(ty, converting.then_some(&final_text)), source });
+                    can_unify: can_unify_by_global_id(ty, converting.then_some(&final_text)), source: origins[i].record(index.line_bytes(id)) });
                 emitted_guids.insert(emitted);
             }
 
@@ -388,8 +374,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
         offset = next;
     }
-    stats.warnings.extend(kept_apart.warning());
-    warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
+    warnings::push_merge_warnings(&mut stats, &kept_apart, refused_refs_total, unrepresented_types_kept, &schema);
     if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset) {
         return stats.refused(error);
     }

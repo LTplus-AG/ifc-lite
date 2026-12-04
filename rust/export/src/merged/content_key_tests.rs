@@ -4,7 +4,7 @@
 use super::*;
 
 fn key(record: &str) -> String {
-    content_key("IFCWALL", record.as_bytes(), &|_| None)
+    content_key(record.as_bytes(), &|_| None)
 }
 
 #[test]
@@ -17,11 +17,12 @@ fn spelling_is_not_content() {
 
 #[test]
 fn numbers_compare_by_value() {
-    let door = |h: &str| content_key("IFCDOOR", format!("#7=IFCDOOR('g',$,'D',$,$,$,$,$,{h},0.9);").as_bytes(), &|_| None);
-    for spelling in ["2.1", "2.10", "2.1E0", "2.10e+00", "21.E-1", "+2.1"] {
+    let door = |h: &str| content_key(format!("#7=IFCDOOR('g',$,'D',$,$,$,$,$,{h},0.9);").as_bytes(), &|_| None);
+    for spelling in ["2.1", "2.10", "2.1E0", "2.10e+00", "21.E-1", "+2.1", "2.1/* m */"] {
         assert_eq!(door(spelling), door("2.1"), "{spelling}");
     }
     assert_eq!(door("-0."), door("0"));
+    assert_eq!(door(".5"), door("0.5"), "core's literal reader, as the TypeScript twin's");
     assert_ne!(door("2100."), door("2.1"));
     // Digits inside a name are not numbers.
     assert_ne!(key("#1=IFCX2D(1.);"), key("#1=IFCX2.0D(1.);"));
@@ -35,15 +36,17 @@ fn a_property_set_keys_its_members_one_level_deep() {
         (22, b"#22=IFCPROPERTYSINGLEVALUE( 'A' ,$,IFCLABEL('a'),#5);"),
     ];
     let members = |id: u32| lines.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
-    let set = |member: u32| content_key("IFCPROPERTYSET", format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#{member}));").as_bytes(), &members);
+    let set = |member: u32| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#{member}));").as_bytes(), &members);
     assert_ne!(set(20), set(21), "an edited value");
     assert_eq!(set(20), set(22), "the same value, its own references positions only");
     assert_ne!(set(20), set(99), "a member with no record");
-    assert_eq!(member_ids("IFCPROPERTYSET", b"#30=IFCPROPERTYSET('g',#5,'(#7)',$,(#20,#21));"), vec![20, 21]);
-    assert_eq!(member_ids("IFCWALL", b"#6=IFCWALL('g',$,$,$,$,(#9),$,$,$);"), Vec::<u32>::new());
+    assert_eq!(set(20), content_key(b"#30= ifcPropertySet('g',#5,'Pset_Own',$,(#22));", &members), "the type is read from the record");
+    // Only list members are looked up: not the owner history, not a reference in a literal.
+    let only_lists = |id: u32| if id == 20 { members(id) } else { panic!("looked up #{id}") };
+    content_key(b"#30=IFCPROPERTYSET('g',#5,'(#7)',$,(#20));", &only_lists);
     // Not a property set definition: a list member is a position.
-    assert_eq!(content_key("IFCRELAGGREGATES", b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#20));", &members),
-        content_key("IFCRELAGGREGATES", b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#21));", &members));
+    assert_eq!(content_key(b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#20));", &members),
+        content_key(b"#1=IFCRELAGGREGATES('g',$,$,$,#2,(#21));", &members));
 }
 
 #[test]

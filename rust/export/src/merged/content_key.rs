@@ -11,7 +11,9 @@
 //!   references count as positions only. A `$` against a `#n` placement or
 //!   representation still matches, which the TypeScript shape adoption of
 //!   #12265 depends on;
-//! - numbers are compared by value, so `1.`, `1.0` and `1.E0` match;
+//! - numbers are read by core's one STEP literal reader ([`read_step_number`])
+//!   and compared by value, so `1.`, `1.0` and `1.E0` match, as do `.5` and
+//!   `0.5`;
 //! - one exception to positions only: in a property set definition
 //!   ([`has_keyed_members`]), a reference inside a list (`HasProperties`,
 //!   `Quantities`) is replaced by its member's own key, one level deep, in
@@ -26,9 +28,9 @@
 //! written text has been remapped, rescaled or converted, so it is never
 //! compared.
 
-use std::cell::RefCell;
 use std::fmt::Write as _;
 
+use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber, StepRecord};
 use ifc_lite_core::step_encoding::step_string_literal_end;
 use ifc_lite_core::IfcType;
 
@@ -41,57 +43,23 @@ const MISSING_MEMBER: &str = "#?";
 pub(super) type Members<'m> = &'m dyn Fn(u32) -> Option<&'m [u8]>;
 
 /// Property set definitions (IfcPropertySet, IfcElementQuantity, ...): their
-/// list members are keyed by content. TypeScript: `hasKeyedMembers`.
-pub(super) fn has_keyed_members(type_upper: &str) -> bool {
-    IfcType::from_str(type_upper).is_subtype_of(IfcType::IfcPropertySetDefinition)
+/// list members are keyed by content. TypeScript: `hasKeyedMembers`. Not
+/// cached, unlike the twin: `IfcType::from_str` is a perfect-hash lookup and
+/// `is_subtype_of` an allocation-free walk of the enum's parents.
+fn has_keyed_members(keyword: &str) -> bool {
+    IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition)
 }
 
-/// The content key of one STEP record (`#n=TYPE(...);`) of type `type_upper`,
-/// normalised as the module doc says. `members` resolves the list members of
-/// a property set definition.
-pub(super) fn content_key(type_upper: &str, record: &[u8], members: Members<'_>) -> String {
-    normalise(record, has_keyed_members(type_upper).then_some(members))
-}
-
-/// The ids a property set definition's lists name: what [`content_key`] will
-/// ask `members` for. Empty for any other type.
-pub(super) fn member_ids(type_upper: &str, record: &[u8]) -> Vec<u32> {
-    if !has_keyed_members(type_upper) {
-        return Vec::new();
-    }
-    let ids = RefCell::new(Vec::new());
-    normalise(record, Some(&|id| {
-        ids.borrow_mut().push(id);
-        None
-    }));
-    ids.into_inner()
+/// The content key of one STEP record (`#n=TYPE(...);`), normalised as the
+/// module doc says. `members` resolves the list members of a property set
+/// definition.
+pub(super) fn content_key(record: &[u8], members: Members<'_>) -> String {
+    let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).is_some_and(has_keyed_members);
+    normalise(record, keyed.then_some(members))
 }
 
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-/// The length of the number at the start of `bytes`
-/// (`[+-]?\d+(\.\d*)?([eE][+-]?\d+)?`), or 0.
-fn number_len(bytes: &[u8]) -> usize {
-    let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
-    let sign = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
-    let whole = digits(sign);
-    if whole == 0 {
-        return 0;
-    }
-    let mut end = sign + whole;
-    if bytes.get(end) == Some(&b'.') {
-        end += 1 + digits(end + 1);
-    }
-    if matches!(bytes.get(end), Some(b'e' | b'E')) {
-        let exp_sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
-        let exp = digits(end + 1 + exp_sign);
-        if exp > 0 {
-            end += 1 + exp_sign + exp;
-        }
-    }
-    end
 }
 
 fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
@@ -101,14 +69,13 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
     let (mut out, mut depth, mut i) = (String::with_capacity(bytes.len()), 0i32, 0usize);
     while i < bytes.len() {
         let byte = bytes[i];
-        if byte == b'\'' {
+        let past = skip_step_trivia(bytes, i).unwrap_or(bytes.len()); // an unclosed comment runs to the end
+        if past != i {
+            i = past;
+        } else if byte == b'\'' {
             let stop = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
             out.push_str(&text[i..stop]);
             i = stop;
-        } else if byte == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = text[i + 2..].find("*/").map_or(bytes.len(), |close| i + 2 + close + 2);
-        } else if matches!(byte, b' ' | b'\t'..=b'\r') {
-            i += 1;
         } else if byte == b'$' {
             out.push_str(PLACEHOLDER);
             i += 1;
@@ -124,22 +91,25 @@ fn normalise(record: &[u8], members: Option<Members<'_>>) -> String {
                     None => out.push_str(MISSING_MEMBER),
                 },
             }
+        } else if let Some((number, len)) = (i == 0 || !is_word(bytes[i - 1])).then(|| read_step_number(&bytes[i..])).flatten() {
+            let value = match number {
+                StepNumber::Integer(n) => n as f64,
+                StepNumber::Real(r) => r,
+                // `1.E400`: overflows as the TypeScript twin's `Number` does.
+                StepNumber::Unrepresentable(raw) => text[i..i + raw.len()].parse().unwrap_or(f64::NAN),
+            };
+            let value = if value == 0.0 { 0.0 } else { value }; // `-0.` is `0.`
+            let _ = write!(out, "{value}");
+            i += len;
         } else {
-            let len = if i > 0 && is_word(bytes[i - 1]) { 0 } else { number_len(&bytes[i..]) };
-            if let Some(value) = (len > 0).then(|| text[i..i + len].parse::<f64>().ok()).flatten() {
-                let value = if value == 0.0 { 0.0 } else { value }; // `-0.` is `0.`
-                let _ = write!(out, "{value}");
-                i += len;
-            } else {
-                match byte {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-                let ch = text[i..].chars().next().unwrap_or('\u{fffd}');
-                out.push(ch.to_ascii_uppercase());
-                i += ch.len_utf8();
+            match byte {
+                b'(' => depth += 1,
+                b')' => depth -= 1,
+                _ => {}
             }
+            let ch = text[i..].chars().next().unwrap_or('\u{fffd}');
+            out.push(ch.to_ascii_uppercase());
+            i += ch.len_utf8();
         }
     }
     out

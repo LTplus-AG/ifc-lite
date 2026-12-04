@@ -93,7 +93,7 @@ fn an_edited_copy_of_a_wall_is_kept_apart_restamped_and_named() {
 fn an_unedited_copy_still_unifies_however_it_is_spelled() {
     let mut respelled = building("b", &Building::default());
     respelled[5] = format!("#6 = ifcwall( '{}' , $ ,'Wall',/* same wall */$,$,#99,$,'W-1',.standard.);", guid("wall"));
-    respelled[6] = door("2.10E0,0.900,.DOOR.,$,$");
+    respelled[6] = door("2.10E0,.900,.DOOR.,$,$"); // `.900` is `0.9`: the shared STEP number reader
     respelled.push("#99=IFCLOCALPLACEMENT($,$);".into());
     let (out, warnings) = merge(&pair(building("a", &Building::default()), respelled), &ifc4());
     assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");

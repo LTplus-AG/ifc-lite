@@ -5,14 +5,17 @@
 //! schema-derived rooted-entity check, and the read/replace helpers used to
 //! unify or re-stamp a duplicated GlobalId across federated models.
 
-use std::collections::{BTreeSet, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::rooted_type::is_rooted_type;
 use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 
-use super::content_key::{content_key, member_ids};
-use super::plan::ModelIndex;
-use super::units::units_compatible;
+use crate::step_index::RecordIndex;
+
+use content_key::content_key;
+use super::units::{units_compatible, ModelUnitMode};
+use super::MergedModel;
 
 /// Deterministic 22-char GlobalId from a seed, byte-identical to
 /// `@ifc-lite/parser`'s `deterministicGlobalId`. See [`ifc_lite_core::guid::deterministic`].
@@ -70,45 +73,69 @@ pub(super) fn is_shared_container_type(type_upper: &str) -> bool {
         .any(|parent| ty.is_subtype_of(parent))
 }
 
-/// A record's source, as [`unifies_by_content`] reads it: its model's own
-/// source schema and length unit scale (before any conversion or rescale), its
-/// source bytes, and, for a property set definition, the records its lists name
-/// (resolved now: the model's index is not kept once the model is written).
-#[derive(Clone)]
-pub(super) struct RecordSource<'a> {
-    pub(super) schema: &'static str,
-    pub(super) scale: f64,
-    line: &'a [u8],
-    members: Vec<(u32, &'a [u8])>,
+/// One model's source, as [`unifies_by_content`] reads it (#12648): its own
+/// source schema and length unit scale (before any conversion or rescale) and
+/// its bytes. Built once per model, for both the drop planner and the emit loop.
+pub(super) struct Origin<'a> {
+    schema: &'static str,
+    scale: f64,
+    content: &'a [u8],
+    /// id → record span, indexed the first time a property set's members are
+    /// keyed: the per-model index is gone by the time a later model repeats it.
+    spans: OnceCell<HashMap<u32, (usize, usize)>>,
 }
 
-impl<'a> RecordSource<'a> {
-    pub(super) fn new(schema: &'static str, scale: f64, ty: &str, index: &ModelIndex<'a>, id: u32) -> Self {
-        let line = index.line_bytes(id).unwrap_or_default();
-        let members = member_ids(ty, line).into_iter().filter_map(|m| Some((m, index.line_bytes(m)?))).collect();
-        Self { schema, scale, line, members }
+impl<'a> Origin<'a> {
+    /// One per model, its scale the model's own (`ModelUnitMode::source_scale`).
+    pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode]) -> Vec<Self> {
+        models.iter().zip(modes).map(|(model, mode)| Origin {
+            schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
+            scale: mode.source_scale,
+            content: model.content,
+            spans: OnceCell::new(),
+        }).collect()
     }
 
-    fn key(&self, type_upper: &str) -> String {
-        content_key(type_upper, self.line, &|id| self.members.iter().find(|(m, _)| *m == id).map(|&(_, line)| line))
+    /// The source record of `id` in this model, read lazily: nothing is keyed
+    /// until a repeat reaches the content comparison.
+    pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new() }
+    }
+
+    fn line(&self, id: u32) -> Option<&'a [u8]> {
+        let spans = self.spans.get_or_init(|| RecordIndex::build(self.content, |_, _, _| {}).spans);
+        spans.get(&id).map(|&(start, end)| &self.content[start..end])
+    }
+}
+
+/// One record's source bytes in its model, its content key computed once,
+/// when first compared.
+pub(super) struct SourceRecord<'a> {
+    origin: &'a Origin<'a>,
+    line: &'a [u8],
+    key: OnceCell<String>,
+}
+
+impl SourceRecord<'_> {
+    fn key(&self) -> &str {
+        self.key.get_or_init(|| content_key(self.line, &|id| self.origin.line(id)))
     }
 }
 
 /// What an emitted GlobalId resolves to: the record that wrote it, its unit
 /// scale, and whether a later repeat may unify onto it.
-#[derive(Clone)]
 pub(super) struct GuidRecord<'a> {
     pub(super) final_id: u32,
     pub(super) scale: f64,
     pub(super) can_unify: bool,
-    pub(super) source: RecordSource<'a>,
+    pub(super) source: SourceRecord<'a>,
 }
 
 /// Whether a later record that repeats the GlobalId `earlier` was written
 /// under, and meets every other condition for unifying onto it, is unified
 /// (#12648). A container always is ([`is_shared_container_type`]). Anything
 /// else is only when its content matches the earlier record's
-/// ([`super::content_key`]); otherwise the caller keeps it, re-stamped, and
+/// ([`content_key`]); otherwise the caller keeps it, re-stamped, and
 /// reports it. The emit loop (`plan::reconcile_global_ids`) and the drop
 /// planner (`PlannerGuids`) both decide through this, so their verdicts agree.
 /// The TypeScript twin is `unifiesByContent`.
@@ -120,11 +147,11 @@ pub(super) struct GuidRecord<'a> {
 /// own conversion would otherwise duplicate it. Such repeats unify by GlobalId
 /// alone, as before. Known gap: an edit made together with a schema conversion
 /// or a unit change goes undetected.
-pub(super) fn unifies_by_content(type_upper: &str, earlier: &RecordSource, later: &RecordSource) -> bool {
+pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
     is_shared_container_type(type_upper)
-        || earlier.schema != later.schema
-        || !units_compatible(earlier.scale, later.scale)
-        || earlier.key(type_upper) == later.key(type_upper)
+        || earlier.origin.schema != later.origin.schema
+        || !units_compatible(earlier.origin.scale, later.origin.scale)
+        || earlier.key() == later.key()
 }
 
 /// How many GlobalIds the kept-apart warning names.
@@ -266,6 +293,9 @@ impl GuidMinter {
         candidate
     }
 }
+
+#[path = "content_key.rs"]
+mod content_key;
 
 #[cfg(test)]
 #[path = "guid_tests.rs"]

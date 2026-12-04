@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use crate::schema_material_referent::MaterialReferents;
 
-use super::guid::{can_unify_converted_type, extract_global_id_fast, unifies_by_content, GuidRecord, RecordSource};
+use super::guid::{can_unify_converted_type, extract_global_id_fast, unifies_by_content, GuidRecord, Origin};
 use super::line_edit::rewrite_refs;
 use super::spatial::{
     ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy,
@@ -289,8 +289,8 @@ pub(super) struct PlanCtx<'a> {
     pub(super) primary_scale: f64,
     pub(super) guid_to_final: &'a HashMap<String, GuidRecord<'a>>,
     pub(super) schemas: (&'static str, &'static str),
-    /// The model's own length unit scale, before any rescale (#12648).
-    pub(super) source_scale: f64,
+    /// The model's source, for the content comparison (#12648).
+    pub(super) origin: &'a Origin<'a>,
 }
 
 /// Build the [`ModelPlan`] for one model: project / infrastructure / spatial
@@ -363,7 +363,7 @@ fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut
         let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
         if !(compatible && prior.can_unify && units_compatible(prior.scale, ctx.primary_scale) && can_unify_converted_type(ty, ctx.schemas)) { continue; }
         // A repeat whose content differs is re-stamped by the emit loop, and reported (#12648).
-        if !unifies_by_content(ty, &prior.source, &RecordSource::new(ctx.schemas.0, ctx.source_scale, ty, index, id)) {
+        if !unifies_by_content(ty, &prior.source, &ctx.origin.record(index.line_bytes(id))) {
             plan.kept_apart.insert(id);
             continue;
         }

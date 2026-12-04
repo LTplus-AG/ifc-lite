@@ -1,5 +1,24 @@
 // SPDX-License-Identifier: MPL-2.0
-use super::{export_merged_with_stats, MergedOptions};
+use super::{export_merged_models, MergedModel, MergedOptions, MergedStats};
+
+/// Merge whole models into a STEP file. A refused merge reports its diagnostic
+/// to stderr and returns an empty string. Use [`try_export_merged`] to handle the error.
+pub fn export_merged(models: &[&[u8]], opts: &MergedOptions) -> String {
+    try_export_merged(models, opts).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        String::new()
+    })
+}
+
+/// Like [`export_merged`] but also returns coverage stats.
+pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (String, MergedStats) {
+    let inputs: Vec<MergedModel> = models
+        .iter()
+        .enumerate()
+        .map(|(i, &content)| MergedModel { content, id: i.to_string(), included: None })
+        .collect();
+    export_merged_models(&inputs, opts)
+}
 
 /// Merge whole models into a STEP file, returning `InvalidData` with the
 /// record diagnostic if conversion is refused.

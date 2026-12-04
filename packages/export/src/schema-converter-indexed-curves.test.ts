@@ -53,6 +53,11 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     expect(through(step, 11)).toEqual(['0.,0.', '2.,0.', '2.,1.']);
   });
 
+  it('reads past a comment in a coordinate', async () => {
+    const { step } = await convert(curve('IFCCARTESIANPOINTLIST2D(((0.,0.),(/* s */2.,0.)))', '$'));
+    expect(through(step, 11)).toEqual(['0.,0.', '/* s */2.,0.']);
+  });
+
   it('joins consecutive runs at their shared point and skips unused points', async () => {
     const { step } = await convert(curve(SQUARE, '(IFCLINEINDEX((3,4)),IFCLINEINDEX((4,1)))'));
     expect(through(step, 11)).toEqual(['2.,1.', '0.,1.', '0.,0.']);
@@ -102,10 +107,16 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     const lineOnly = await preview(curve(SQUARE, '(IFCLINEINDEX((1,2,3)))'));
     expect(lineOnly.hasBlocking).toBe(false);
     expect(lineOnly.entries.map((e) => e.sourceType)).not.toContain('IFCINDEXEDPOLYCURVE');
+    expect(lineOnly.hasLoss).toBe(false);
+    expect(lineOnly.converted).toMatchObject([{ sourceType: 'IFCINDEXEDPOLYCURVE', targetType: 'IFCPOLYLINE', count: 1, expressIds: [11] }]);
+    expect(lineOnly.describe()).toContain('1 × IFCINDEXEDPOLYCURVE → IFCPOLYLINE (#11).');
     const flagged = await preview(curve(SQUARE, '$').replace('IFCINDEXEDPOLYCURVE(#10,$,$)', 'IFCINDEXEDPOLYCURVE(#10,$,.F.)'));
     expect(flagged.hasBlocking).toBe(false);
     expect(flagged.entries.find((e) => e.sourceType === 'IFCINDEXEDPOLYCURVE')).toMatchObject({ kind: 'lossy', targetType: 'IFCPOLYLINE', droppedAttributes: ['SelfIntersect'], expressIds: [11] });
-    expect((await preview(curve(SQUARE, '(IFCARCINDEX((1,2,3)))'))).hasBlocking).toBe(true);
+    const arc = await preview(curve(SQUARE, '(IFCARCINDEX((1,2,3)))'));
+    expect(arc.hasBlocking).toBe(true);
+    expect(arc.entries.find((e) => e.sourceType === 'IFCINDEXEDPOLYCURVE')).toMatchObject({ kind: 'blocked', expressIds: [11] });
+    expect(arc.converted).toEqual([]);
     // A merge runs no source pre-pass, so its preview keeps the curve blocked.
     const merge = analyzeConversionLoss(await parse(model('IFC4', curve(SQUARE, '$'))), 'IFC4', 'IFC2X3', { sourcePrePasses: false });
     expect(merge.hasBlocking).toBe(true);

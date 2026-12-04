@@ -100,7 +100,8 @@ export class IndexedCurveConversion {
   private readonly omitted = new Set<number>();
   /** Omitted point lists that carried a `TagList`, which IfcCartesianPoint has no slot for. */
   private readonly tagged = new Set<number>();
-  private readonly lists = new Map<number, readonly string[]>();
+  /** Point lists read, null for one this pre-pass cannot read, so it is read once. */
+  private readonly lists = new Map<number, readonly string[] | null>();
   private readonly pointIds = new Map<number, Map<number, number>>();
   private readonly pending: string[] = [];
   private written = 0;
@@ -121,9 +122,9 @@ export class IndexedCurveConversion {
       if (slots?.length !== 3 || list === null) continue;
       const dim = POINT_LISTS[source.type(list) ?? ''];
       if (dim === undefined) continue;
-      const points = this.lists.get(list) ?? readList(source, list, dim);
+      let points = this.lists.get(list);
+      if (points === undefined) this.lists.set(list, points = readList(source, list, dim));
       if (!points) continue;
-      this.lists.set(list, points);
       const segments = readSegments(id, slots[1]);
       if (segments === undefined) continue;
       if ('refusal' in segments) { this.refused.set(id, segments.refusal); this.refused.set(list, segments.refusal); continue; } // the list is refused too, with the arc's reason, not the generic one
@@ -181,10 +182,11 @@ export class IndexedCurveConversion {
   /**
    * The loss preview's view of the same reading: every curve written as a
    * polyline and every point list omitted is handled, and reported only for an
-   * attribute it held that the polyline has no slot for. Refused curves are
-   * left to the preview's own `blocked` entry.
+   * attribute it held that the polyline has no slot for, and every curve
+   * written is in `converted`. Refused curves are left to the preview's own
+   * `blocked` entry.
    */
-  preview(source: SourceRecords): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } {
+  preview(source: SourceRecords): { entries: ConversionLossEntry[]; converted: ConversionLossEntry[]; handled: ReadonlySet<number> } {
     const handled = new Set<number>();
     const entries: ConversionLossEntry[] = [];
     const lost = (sourceType: string, targetType: string, ids: Iterable<number>, slot: number, attribute: string): void => {
@@ -197,7 +199,9 @@ export class IndexedCurveConversion {
     };
     lost(CURVE, 'IFCPOLYLINE', this.curves.keys(), 2, 'SelfIntersect');
     for (const type of Object.keys(POINT_LISTS)) lost(type, 'IFCCARTESIANPOINT', [...this.omitted].filter((id) => source.type(id) === type), 1, 'TagList');
-    return { entries, handled };
+    const curves = [...this.curves.keys()];
+    const converted: ConversionLossEntry[] = curves.length ? [{ sourceType: CURVE, targetType: 'IFCPOLYLINE', kind: 'renamed', droppedAttributes: [], count: curves.length, expressIds: curves }] : [];
+    return { entries, converted, handled };
   }
 }
 

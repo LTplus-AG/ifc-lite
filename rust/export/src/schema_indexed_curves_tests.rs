@@ -184,3 +184,9 @@ fn a_signed_index_is_the_same_index() {
     let (out, _) = convert(&curve(SQUARE, "(IFCLINEINDEX((+1,+2,3)))")).unwrap();
     assert_eq!(through(&out, 11), ["0.,0.", "2.,0.", "2.,1."]);
 }
+
+#[test]
+fn a_comment_in_a_coordinate_is_read_past() {
+    let (out, _) = convert(&curve("IFCCARTESIANPOINTLIST2D(((0.,0.),(/* s */2.,0.)))", "$")).unwrap();
+    assert_eq!(through(&out, 11), ["0.,0.", "/* s */2.,0."]);
+}

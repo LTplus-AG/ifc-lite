@@ -198,7 +198,7 @@ const modelConvert: Tool = {
       const bytes = content.length;
       return okResult(
         `Converted ${source} to ${target}: wrote ${fmtInt(bytes)} bytes to ${filePath}.` +
-          (loss.entries.length > 0 ? `\n${loss.describe().join('\n')}` : ''),
+          (loss.entries.length + loss.converted.length > 0 ? `\n${loss.describe().join('\n')}` : ''),
         {
           filePath,
           bytes,

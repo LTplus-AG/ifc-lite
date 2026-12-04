@@ -200,7 +200,9 @@ export interface ConversionLossReport {
   /** True when the store contains a type `exportToStep(store, {schema:
    *  toSchema})` cannot write at all — the export will throw. */
   hasBlocking: boolean;
-  /** Human-readable lines, one per entry, naming the type, how many
+  /** Records rewritten as another type with nothing lost, which `hasLoss` ignores: IfcIndexedPolyCurves written as IfcPolyline (#12611). */
+  converted: readonly ConversionLossEntry[];
+  /** Human-readable lines, one per entry and converted entry, naming the type, how many
    *  instances, their express ids and which attributes do not survive. */
   describe(): string[];
 }
@@ -274,6 +276,7 @@ export function analyzeConversionLoss(
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
+  const converted: ConversionLossEntry[] = [];
   const { entityIndex, deferredEntityIndex, source } = store;
   const bytes = source?.byteLength ? { entityIndex, deferredEntityIndex, source } : undefined;
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
@@ -373,7 +376,7 @@ export function analyzeConversionLoss(
     }
     entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
-    if (curves) entries.push(...curves.entries);
+    if (curves) { entries.push(...curves.entries); converted.push(...curves.converted); }
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {
@@ -390,7 +393,8 @@ export function analyzeConversionLoss(
     entries,
     hasLoss: entries.length > 0,
     hasBlocking: entries.some((e) => e.kind === 'blocked'),
-    describe: () => entries.flatMap((entry) => entry.recordGroups
-      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]),
+    converted,
+    describe: () => [...entries.flatMap((entry) => entry.recordGroups
+      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]), ...converted.map((entry) => describeEntry(entry))],
   };
 }

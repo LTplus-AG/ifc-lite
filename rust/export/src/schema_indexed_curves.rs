@@ -31,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_ref, slot_unset};
+use crate::step_slot::without_comments;
 
 const CURVE: &str = "IFCINDEXEDPOLYCURVE";
 const LIST_2D: &str = "IFCCARTESIANPOINTLIST2D";
@@ -182,7 +183,7 @@ impl IndexedCurves {
                 (!members.is_empty()
                     && members.iter().all(|m| {
                         list_items(m).is_some_and(|c| {
-                            c.len() == dim && c.iter().all(|x| crate::schema_ifc2x3_records::num(x).is_some())
+                            c.len() == dim && c.iter().all(|x| crate::schema_ifc2x3_records::num(&without_comments(x)).is_some())
                         })
                     }))
                 .then(|| members.iter().map(|m| m.trim().to_string()).collect())

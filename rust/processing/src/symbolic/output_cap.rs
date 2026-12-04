@@ -27,7 +27,7 @@ pub(super) mod execution_tests;
 ///
 /// The per-item recursion bounds in `item_walk.rs` bound ONE top-level
 /// representation item. `extract_symbolic_data` calls the walk once per item of
-/// every Plan/Annotation/FootPrint/Axis representation of every product and
+/// every plan-symbol representation of every product and
 /// accumulates into one `SymbolicData`, so the file-level total was
 /// `items x per-item bound` and nothing bounded the extraction (#2937).
 /// Measured on a crafted acyclic DAG: 20,002,500 polylines and **2.74 GB RSS from a 1.13 MB upload**, linear in file size, on a path the HTTP server calls

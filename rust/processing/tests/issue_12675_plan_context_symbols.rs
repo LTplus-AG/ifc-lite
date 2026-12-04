@@ -38,6 +38,9 @@ fn fixture(occurrence_rep: &str, map_rep: &str) -> String {
          #10=IFCWINDOW('g',$,'W',$,$,#3,{occurrence_rep},$,$,$,$,$,$);\n\
          #40=IFCPRODUCTDEFINITIONSHAPE($,$,(#45));\n\
          #41=IFCPRODUCTDEFINITIONSHAPE($,$,(#45,#46));\n\
+         #42=IFCPRODUCTDEFINITIONSHAPE($,$,(#45,#49));\n\
+         #49=IFCSHAPEREPRESENTATION(#28,'Box','BoundingBox',(#90));\n\
+         #90=IFCBOUNDINGBOX(#11,1.,1.,1.);\n\
          #45=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#80));\n\
          #46=IFCSHAPEREPRESENTATION(#28,'Body','MappedRepresentation',(#47));\n\
          #47=IFCMAPPEDITEM(#30,#48);\n\
@@ -97,6 +100,22 @@ fn annotation2d_outside_a_plan_context_is_drawn() {
 fn subcontext_without_a_context_type_inherits_plan_from_its_parent() {
     let rep = "#33=IFCSHAPEREPRESENTATION(#29,'Body','Curve2D',(#36));";
     assert_symbol_at_window(&window_lines(&fixture("#40", rep)));
+}
+
+/// A Plan-context rep that draws nothing (a bounding box) does not stop the
+/// type's plan symbol from being drawn, as an identified symbol would.
+#[test]
+fn plan_context_rep_that_draws_nothing_keeps_the_type_fallback() {
+    assert_symbol_at_window(&window_lines(&fixture("#42", BONSAI_SYMBOL)));
+}
+
+/// A Plan-context rep without an identifier is labelled `Plan`, not `""`.
+#[test]
+fn plan_context_rep_without_identifier_is_labelled_plan() {
+    let rep = "#33=IFCSHAPEREPRESENTATION(#28,$,'Curve2D',(#36));";
+    let data = extract_symbolic_data(&fixture("#40", rep)).expect("extraction completes");
+    assert_eq!(data.polylines.len(), 1, "{:?}", data.polylines);
+    assert_eq!(data.polylines[0].representation, "Plan");
 }
 
 /// Counter-case: a `'Body'` in a Model context that is not `Annotation2D`

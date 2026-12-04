@@ -33,9 +33,11 @@ pub(super) fn emit_shape_representation(
         return;
     };
     let direct_fill_ids = fill_provenance::direct_fill_ids(&items, single_representation);
+    // A Plan-context rep may leave its identifier unset (#12675): label it Plan.
     let rep_identifier = shape_rep
         .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
-        .unwrap_or("");
+        .filter(|identifier| !identifier.is_empty())
+        .unwrap_or("Plan");
     for item in items {
         if out.is_exhausted() {
             break;
@@ -96,7 +98,11 @@ pub(super) fn walk_own_representations(
         if !is_symbolic_representation(&shape_rep, decoder) {
             continue;
         }
-        has_symbolic = true;
+        // An identified symbol stops the type fallback even if it draws
+        // nothing (#8233). A rep admitted only by its 2D context or type
+        // (#12675), e.g. a Plan 'Box', does so only when it draws something.
+        let identified = has_symbolic_identifier(&shape_rep);
+        let emitted_before = out.len();
 
         // Retain the shared 3D ObjectPlacement frame until plan projection.
         let placement_transform = resolve_object_placement(entity, decoder, unit_scale);
@@ -118,6 +124,7 @@ pub(super) fn walk_own_representations(
             styled_items,
             out,
         );
+        has_symbolic |= identified || out.len() > emitted_before;
     }
     has_symbolic
 }
@@ -128,11 +135,17 @@ pub(super) fn walk_own_representations(
 /// Bonsai writes a window's plan symbol as `'Body'` / `Annotation2D` in a Plan
 /// subcontext, which the identifier alone does not reveal (#12675).
 pub(super) fn is_symbolic_representation(shape_rep: &DecodedEntity, decoder: &mut EntityDecoder) -> bool {
-    let identifier = shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER);
     let rep_type = shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE);
-    matches!(identifier, Some("Plan" | "Annotation" | "FootPrint" | "Axis"))
+    has_symbolic_identifier(shape_rep)
         || rep_type.is_some_and(|t| t.eq_ignore_ascii_case("Annotation2D"))
         || shape_rep
             .ref_at(slot::IfcShapeRepresentation::CONTEXT_OF_ITEMS)
             .is_some_and(|context| !decoder.representation_context_is_3d(context))
+}
+
+fn has_symbolic_identifier(shape_rep: &DecodedEntity) -> bool {
+    matches!(
+        shape_rep.string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER),
+        Some("Plan" | "Annotation" | "FootPrint" | "Axis")
+    )
 }

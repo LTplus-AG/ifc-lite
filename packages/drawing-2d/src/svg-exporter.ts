@@ -14,8 +14,7 @@
 
 import { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
 import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type Point2D, type Bounds2D } from './types.js';
-import type { HatchLine } from './hatch-generator.js';
-import { HatchGenerator } from './hatch-generator.js';
+import { HatchGenerator, type HatchLine } from './hatch-generator.js';
 import { createHatchPatternDefs } from './svg-hatch-patterns.js';
 import {
   getLineStyle,

@@ -164,5 +164,10 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     });
     expect(record(text, 'IFCPROPERTYSET', 'Pset_Described')).toContain("'Pset_Described','By index',(");
     expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_WallBaseQuantities')).toContain("'Quantity text','Indexed',(");
+    const cleared = await exportEdited((v) => {
+      v.setPositionalAttribute(31, 3, null);
+      v.setProperty(WALL, 'Pset_Described', 'A', 'changed', PropertyValueType.Label);
+    });
+    expect(record(cleared, 'IFCPROPERTYSET', 'Pset_Described')).toContain("'Pset_Described',$,(");
   });
 });

@@ -70,8 +70,9 @@ export function materializeInstances(expressId: number, occ: readonly Occurrence
       // decoded template's exact index reference as the canonical source fence,
       // and carry its model-scoped slot onto the materialized occurrence.
       const indices = tpl.indices;
-      // The occurrence's placement, row-major as `Scene.getEntityTransform` reads it, so a
-      // consumer that needs the element's own axes (a door's swing side, #12672) has them.
+      // The occurrence's axes, row-major, for a consumer that needs the element's own
+      // frame (a door's swing side, #12672). Unlike a flat mesh's pre-RTC placement,
+      // the translation is this occurrence's anchor in the frame `positions` render in.
       const localToWorld = [m0, m4, m8, m12, m1, m5, m9, m13, m2, m6, m10, m14, 0, 0, 0, 1];
       out.push({ expressId, modelIndex: tpl.modelIndex, positions, normals, indices, color, origin: [m12, m13, m14], localToWorld, occurrenceKey, ...item,
         appearanceSource: { kind: 'canonical-item', indices, sourceIndices: indices } });

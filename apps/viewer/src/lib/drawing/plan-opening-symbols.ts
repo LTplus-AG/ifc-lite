@@ -44,9 +44,9 @@ export interface AuthoredSymbols {
 }
 
 /**
- * What the model states for each opening; an opening that states nothing keeps
- * its cut body (as #12633 does headless), and one with an authored plan symbol
- * keeps that.
+ * What the model states for each opening. One with an authored plan symbol
+ * keeps that; `buildOpeningSymbols` decides the rest as it does headless (a
+ * door stating no operation keeps its body, #12633; a window defaults to one panel).
  */
 function openingInfos(openings: readonly MeshData[], authored: AuthoredSymbols): Map<EntityKey, PlanOpeningInfo> {
   const state = useViewerStore.getState();
@@ -59,8 +59,7 @@ function openingInfos(openings: readonly MeshData[], authored: AuthoredSymbols):
     const store = legacy ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
     // Authored ids are local to their store; a federated mesh id is global.
     if (!ref || !store || (store === authored.store && authored.entities.has(ref.expressId))) continue;
-    const info = openingInfo(store, state.mutationViews.get(legacy ? '__legacy__' : ref.modelId), ref.expressId);
-    if (/door/i.test(mesh.ifcType ?? '') ? info.operationType : info.partitioningType) infos.set(key, info);
+    infos.set(key, openingInfo(store, state.mutationViews.get(legacy ? '__legacy__' : ref.modelId), ref.expressId));
   }
   return infos;
 }

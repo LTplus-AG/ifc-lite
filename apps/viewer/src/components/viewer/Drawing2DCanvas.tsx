@@ -753,7 +753,6 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
-
         drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), '#000000');
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
@@ -1132,7 +1131,6 @@ export function Drawing2DCanvas({
         ctx.strokeStyle = strokeColor;
         ctx.lineWidth = lineWidth / transform.scale;
         ctx.setLineDash(dashPattern.map((d) => d / transform.scale));
-
         ctx.beginPath();
         ctx.moveTo(line.line.start.x, line.line.start.y);
         ctx.lineTo(line.line.end.x, line.line.end.y);

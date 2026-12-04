@@ -25,15 +25,16 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
 #10=IFCDOOR('0Door00000000000000010',$,'Right',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
+#11=IFCWINDOW('0Window000000000000011',$,'Unstated',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
 ENDSEC;
 END-ISO-10303-21;`;
 
 /** A 0.9 x 2.1 x 0.1 door at x = 1, local X along the wall (the wasm shape). */
-function door(): MeshData {
+function door(expressId = 10, ifcType = 'IfcDoor'): MeshData {
   const [x0, y0, z0, x1, y1, z1] = [1, 0, 0.1, 1.9, 2.1, 0.2];
   const positions = new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]);
   const indices = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]);
-  return { expressId: 10, ifcType: 'IfcDoor', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [0.5, 0.5, 0.5, 1],
+  return { expressId, ifcType, modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [0.5, 0.5, 0.5, 1],
     localToWorld: [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0.2, 0, 0, 0, 1] } as MeshData;
 }
 
@@ -52,9 +53,9 @@ beforeEach(async () => {
   useViewerStore.setState({ ifcDataStore: await new IfcParser().parseColumnar(new TextEncoder().encode(STEP).buffer, { disableWorkerScan: true }) });
 });
 
-async function cut(config: ReturnType<typeof createSectionConfig>): Promise<{ plan: ReturnType<typeof planOpeningSymbols>; reads: number }> {
+async function cut(config: ReturnType<typeof createSectionConfig>, mesh = door()): Promise<{ plan: ReturnType<typeof planOpeningSymbols>; reads: number }> {
   let reads = 0;
-  const source: DrawingMeshSource = { async *pass() { reads++; yield [door()]; } };
+  const source: DrawingMeshSource = { async *pass() { reads++; yield [mesh]; } };
   const plan = planOpeningSymbols(config);
   for await (const _batch of plan.tee(source).pass('geometry')) { /* the cutter consumes it */ }
   return { plan, reads };
@@ -82,4 +83,11 @@ it('keeps an authored door symbol instead of generating one, matched in its own 
   // The same local id authored in another model's store says nothing about this door.
   const elsewhere = plan.attach(original, { store: { ...store! }, entities: new Set([10]) });
   assert.deepEqual(elsewhere.planSymbols?.map((s) => s.entityId), [10]);
+});
+
+it('frames a window that states no partitioning, as the headless plan does (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const { plan } = await cut(config, door(11, 'IfcWindow'));
+  const drawing = plan.attach(cutPlan(config), none);
+  assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[11, 'window']]);
 });

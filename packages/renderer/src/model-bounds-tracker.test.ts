@@ -150,13 +150,12 @@ describe('ModelBoundsTracker.expandForPointClouds', () => {
 });
 
 describe('ModelBoundsTracker.updateFromMeshes', () => {
-  it('seeds from +/-Infinity on first write, so a mesh with no finite vertex leaves it at Infinity (mutation target: the seeded Infinity initializer)', () => {
+  it('seeds from +/-Infinity on first write, hidden from readers until a finite vertex folds in (mutation target: the seeded Infinity initializer, #12668)', () => {
     const tracker = new ModelBoundsTracker(makeSources());
     tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([]) })]);
-    const b = tracker.get();
-    assert.ok(b, 'bounds object is created even with no vertices to fold');
-    assert.strictEqual(b!.min.x, Infinity);
-    assert.strictEqual(b!.max.x, -Infinity);
+    assert.strictEqual(tracker.get(), null, 'the empty seed reads as no bounds, not an inverted box');
+    tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([2, 2, 2]) })]);
+    assert.deepStrictEqual(tracker.get(), box([2, 2, 2], [2, 2, 2]), 'the seed folds the next finite vertex');
   });
 
   it('folds per-mesh origin into world-space positions (mutation target: `const ox = o ? o[0] : 0` / the position+origin sum)', () => {

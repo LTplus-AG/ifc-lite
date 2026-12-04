@@ -249,7 +249,7 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     const tracker = new ModelBoundsTracker({ meshBounds: () => null, pointCloudBounds: () => null });
     tracker.updateFromMeshes([mesh]);
     const drawn = scene.getBatchedMeshes().some((batch) => batch.expressIds.includes(8));
-    const bounded = Number.isFinite(tracker.get()!.min.x);
+    const bounded = tracker.get() !== null;
     assert.strictEqual(drawn, bounded, 'the scene and model bounds agree on the mesh');
     assert.strictEqual(drawn, false, 'an origin past f32 is not drawn, whatever its vertices');
   });

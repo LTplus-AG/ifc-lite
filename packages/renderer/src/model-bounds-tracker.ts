@@ -66,9 +66,13 @@ export class ModelBoundsTracker {
 
     constructor(private readonly sources: ModelBoundsSources) {}
 
-    /** The live tracked AABB (not a copy), or null when nothing is loaded. */
+    /** The live tracked AABB (not a copy), or null when nothing is loaded or no
+     * vertex was folded in yet (every mesh skipped): consumers never see the
+     * +/-Infinity seed, which fit-to-view turns into a NaN camera (#12668). */
     get(): ModelBoundsBox | null {
-        return this.bounds;
+        const b = this.bounds;
+        return b && [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].every(Number.isFinite)
+            && b.min.x <= b.max.x && b.min.y <= b.max.y && b.min.z <= b.max.z ? b : null;
     }
 
     /** Replace the tracked AABB outright. */

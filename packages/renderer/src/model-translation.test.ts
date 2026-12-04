@@ -131,6 +131,22 @@ describe('whole-model renderer placement (#4226)', () => {
     assert.deepEqual(renderer.getCamera().getTarget(), { x: 10_003, y: 0.5, z: 0 });
     assert.deepEqual(first.origin, [0, 0, 0], 'incremental bounds do not mutate source coordinates');
   });
+  for (const streaming of [false, true]) it(`reports no bounds and keeps a finite camera when every uploaded mesh is skipped (streaming: ${streaming}, #12668)`, () => {
+    const { device, pipeline } = recordingGpu();
+    const renderer = new Renderer({ width: 256, height: 256, getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement);
+    const internals = renderer as unknown as Record<string, unknown>;
+    internals.device = { isInitialized: () => true, getDevice: () => device };
+    internals.pipeline = pipeline;
+    const target = renderer.getCamera().getTarget();
+    const skipped = [triangle(1, 0, 1e39), triangle(2, 0, Number.NaN)];
+    if (streaming) renderer.addMeshes(skipped, true); else renderer.loadGeometry(skipped);
+    assert.strictEqual(renderer.getModelBounds(), null, 'an empty box reads as no bounds');
+    renderer.fitToView();
+    assert.deepEqual(renderer.getCamera().getTarget(), target, 'fitToView leaves the camera as it was');
+    renderer.addMeshes([triangle(3, 0, 5)], streaming);
+    assert.deepEqual(renderer.getModelBounds(), { min: { x: 5, y: 0, z: 0 }, max: { x: 6, y: 1, z: 0 } }, 'a later drawn mesh still bounds');
+  });
+
   it('moves picking and snap vertices with the model while preserving source geometry', () => {
     const scene = new Scene(), source = triangle(1, 0);
     scene.addMeshData(source);

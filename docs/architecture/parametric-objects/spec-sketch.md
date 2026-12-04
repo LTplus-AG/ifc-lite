@@ -121,9 +121,11 @@ members.
 | `[0, -1, 0]` | a list; in an expression position it lowers to one `list` node ([rule 9](#lowering)) |
 
 **Member kinds.** Each member of a document part is an expression position, structural (a
-JSON literal; expression text or an AST node there is a load error) or literal-only (typed
-literals; an AST node there is a load error, and a string beginning with `=` is a string).
-Map keys (input, derived, check, port, case and property ids) are names, never expressions.
+JSON literal; expression text or an AST node there, at any depth, is a load error) or
+literal-only (typed literals; an AST node there is a load error, and a string beginning with
+`=` is a string). Map keys (input, derived, check, port, case and property ids) are names,
+never expressions. An object is allowed in an expression position only where a row below
+gives its members (a frame, a mirror plane); any other object there is a load error.
 
 | Part | Expressions | Structural | Literal-only | Release |
 |---|---|---|---|---|
@@ -132,14 +134,18 @@ Map keys (input, derived, check, port, case and property ids) are names, never e
 | Check | `expr` | `severity` | `message` | v1.0 |
 | Table, package | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells | v1.0 |
 | Representation entry | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label` | v1.0 |
-| Op ([Ops](#ops)) | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `style`, `closed`, `identifier`, `targetView`; op-valued `body`, `profile`, `cases`, `ops` | `max`, `label`, `description` | v1.0 |
+| Op ([Ops](#ops)) | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `style`, `closed`, `identifier`, `targetView`; op-valued `body` (one op or a list), `profile` (one op), `cases`, `ops` | `max`, `label`, `description` | v1.0 |
 | `use` op `values` (an id map) | each value | the keys | | v1.0 |
-| Frame (`at`, port `frame`) | `origin`, `axis`, `refDirection`, each a `list` | | | v1.0 |
+| `element` op `representations` | a list of representation entries, each as its row | | | v1.0 |
+| Frame (`at`, port `frame`, datum `frame`), or an expression | `origin`, `axis`, `refDirection`, each a `list` | | | v1.0 |
+| Frame `rotate` (`{axis, angle}`) | `axis`, `angle` | | | v1.3 |
+| `mirror` op `plane`, or an expression | one of `x`, `y`, `z` | | | v1.0 |
 | Port | `frame`, `size`, `nominalSize` | `domain`, `flow`, `system`, `code`, `connectionTypes` | | v1.0 |
 | Envelope | as its op (`block`: `x`, `y`, `z`) | `kind`, `op` | | v1.0 |
+| `interface.voids` (an id map) | each value is one op or a list, as the Op row | the keys | | v1.1 |
 | Anchor | `point` | | `label` | v1.0 |
-| `properties`, `ifc.type`, `ifc.occurrence` | each value | the keys | | v1.0 |
-| Datum | `at`, `by` | `plane`, `offset`, `midpoint`, `in` | | v1.1 |
+| `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | each value | the keys | `label`, `description` in `ifc` | v1.0 |
+| Datum | `at`, `by`; `frame` (v1.3) | `plane`, `offset`, `midpoint`, `mirror`, `about`, `in` | | v1.1 |
 | Document | | identity members | `flex`, `migrations` | v1.0 |
 
 The closed member list per op is open.
@@ -220,7 +226,8 @@ The full table, with the other catalog units and a compound-unit grammar (`kg/m3
 
 ### Operators
 
-Lowest precedence first. Binary operators are left-associative. Unary `-` and `!` bind
+Lowest precedence first. Binary operators are left-associative; `=>` is right-associative
+(`x => y => x` is `x => (y => x)`) and its left side is one name. Unary `-` and `!` bind
 tighter than every binary operator (`!a == b` is `(!a) == b`); a field `.` and a call bind
 tightest.
 
@@ -923,8 +930,8 @@ storey, so it is a local plane in the object frame. Authored 2D ops (`line`, `ar
 
 A datum is a plane normal to x, y or z, or an axis where two such planes meet, in a named
 frame: the object frame by default, or a frame datum given by `in`. Planes are defined by
-`plane` + `at`, `offset` + `by`, `midpoint` of two parallel planes, or `mirror` of one plane
-about another. An `offset` whose `by` is a single input reference is a labelled dimension
+`plane` + `at`, `offset` + `by`, `midpoint` of two parallel planes, or `mirror` + `about`
+(the plane `mirror` reflected about the plane `about`). An `offset` whose `by` is a single input reference is a labelled dimension
 the viewer draws with a grip. In an expression a datum is its signed offset, a length
 ([ADR 0002](adr/0002-declarative-core-and-datums.md)). From the window:
 

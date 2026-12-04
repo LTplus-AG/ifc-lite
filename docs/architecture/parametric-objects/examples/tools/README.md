@@ -14,7 +14,7 @@ them.
 | `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering by position, evaluation projections, hashes, the scalar evaluator (with context and datums), flex cases, ports, mesh helpers. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 28 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 33 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
@@ -81,8 +81,8 @@ gives failed checks and exit 1, not a crash.
 - Load rules: the id grammar, the shared namespace and its duplicates, op-id uniqueness,
   cycles, duplicate lookup key tuples, and expression text left in an unevaluated member of a
   canonical document (only RFC 8785 bytes and `form` are checked).
-- Literal-only members other than `default`, `range`, `step`, `max` and table cells: an AST
-  node in `flex`, `migrations`, `label` or `ui` is kept.
+- The document's literal-only `flex` and `migrations` and its structural identity members:
+  lowering keeps an AST node or expression text there.
 - Value rules: ranges, steps, enum membership of value keys, that only optional inputs lack a
   default, and instance overrides of type-scoped inputs (composition lets the occurrence win).
 - Record stamp fields `evaluator`, `language` and `tolerance`, and that the `*Type` edge name
@@ -103,8 +103,11 @@ malformed files (no bake profile, no project node, an embedded document that is 
 `data`). Direct cases: unset reads, `isSet`, defaults, an optional port field, the handle's
 references, lowering by position rather than member name, literal-only fields (AST nodes
 rejected, strings kept), text fields kept as written, structural members of a nested op and a
-port, expression text in a structural member (rejected), cases and voids as op lists and an
-envelope as one op, a JSON array and `[a, b]` as one `list` node, unknown function names
+port, expression text in a structural member at any depth and in input and table members
+(rejected), op members outside the structural list lowered as expressions, objects in an
+expression position (rejected except frames, `rotate` and a mirror plane), cases and voids as
+op lists and an envelope and a profile as one op, identifiers for names, fields and lambda
+variables, right-associative `=>`, a JSON array and `[a, b]` as one `list` node, unknown function names
 (rejected), derived values evaluated on demand, variadic `max` and `min`, null and scalar context,
 a generated child edge that is not a path, importing `verify.mjs` from stdin, the quantity
 literal grammar and unit names, JSON numbers, context field paths, `geometry: none` in both

@@ -109,6 +109,12 @@ const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '!', ..
   'approx', 'concat', 'format', 'len', 'at', 'range', 'map', 'sum', 'flatten', 'isBound', 'isSet', 'lookup',
   'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
 const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
+// A name, field or lambda variable is an identifier and not a unit name.
+const identifier = (t, what) => {
+  if (!/^[A-Za-z_]\w*$/.test(t || '')) throw new Error(`expected ${what}, got ${t}`);
+  if (UNITS.has(t)) throw new Error(`unit name "${t}" used as ${what}`);
+  return t;
+};
 class Parser {
   constructor(text, enums) {
     this.t = text.slice(1).match(/"(?:[^"\\]|\\.)*"|[0-9]+(?:\.[0-9]+)?|[A-Za-z_]\w*|=>|&&|\|\||[!=<>]=|[^\s]/g) || [];
@@ -137,11 +143,10 @@ class Parser {
     else if (t.startsWith('"')) n = ast('lit', JSON.parse(t));
     else if (t === 'true' || t === 'false') n = ast('lit', t === 'true');
     else if (/^[0-9]/.test(t)) n = this.number(t, 1);
-    else if (UNITS.has(t)) throw new Error(`unit name "${t}" used as a name`);
     else if (this.peek() === '(') { this.pop(); n = ast(known(t), ...this.items(')')); }
-    else n = ast('ref', t);
+    else n = ast('ref', identifier(t, 'a name'));
     while (this.peek() === '.') {
-      this.pop(); const f = this.pop();
+      this.pop(); const f = identifier(this.pop(), 'a field');
       if (n.op === 'ref' && n.args.length === 1 && this.enums[n.args[0]]) {
         if (!memberIds(this.enums[n.args[0]]).includes(f)) throw new Error('enum member ' + f);
         n = ast('lit', { enum: n.args[0], member: f });
@@ -150,7 +155,10 @@ class Parser {
     }
     for (;;) {
       const p = PRIO[this.peek()] || 0; if (p < min) break;
-      const op = this.pop(); const rhs = this.expr(p + 1);
+      // `=>` is right-associative and its left side is one variable.
+      const op = this.pop();
+      if (op === '=>' && !(n.op === 'ref' && n.args.length === 1)) throw new Error('a lambda variable must be a name');
+      const rhs = this.expr(op === '=>' ? p : p + 1);
       n = op === '=>' ? ast('lambda', n.args[0], rhs) : ast(op, n, rhs);
     }
     return n;
@@ -158,22 +166,32 @@ class Parser {
   parse() { const n = this.expr(); if (this.i !== this.t.length) throw new Error('trailing ' + this.t.slice(this.i)); return n; }
 }
 
-// Lowering by position. Each member of a known shape is an expression (E), structural (S: kept
-// as written; expression text or an AST node is an error) or literal only (L: kept as written, an
-// AST node is an error). In every shape `label`, `description` and `message` are literal only and
-// other unlisted members are expressions; the sketch has no closed member list to reject against.
-// User-chosen ids (derived values, checks, datums, ports, switch cases, `use` value bindings)
-// are map keys, so they never decide how their value lowers: `values` and `properties` are id
-// maps (ids), where a key named `op` does not make the map an op. A JSON array in an expression
-// position is a `list` node. A body, profile or switch case is one op or a list; an envelope is one op.
-const TEXT = { label: 'L', description: 'L', message: 'L' };
+// Lowering by position, after the Member kinds table in the sketch. Each member of a known shape
+// is an expression (E), structural (S: kept as written; expression text or an AST node at any
+// depth is an error) or literal only (L: kept as written, an AST node is an error). In every
+// shape `label` and `description` are literal only and other unlisted members are expressions;
+// the sketch has no closed member list to reject against. A plain object is accepted only where
+// a shape says so: a frame, a mirror plane, an id map, or an op. Anywhere else in an expression
+// position it is an error. User-chosen ids (derived values, checks, datums, ports, switch cases,
+// `use` value bindings) are map keys, so they never decide how their value lowers: in an id map
+// (`values`, `properties`) a key named `op` does not make the map an op. `ifc.type`,
+// `ifc.occurrence` and an op's `ifc` are shapes with no listed members. A JSON array in
+// an expression position is a `list` node. A body or switch case is one op or a list; a profile
+// and an envelope are one op.
+const TEXT = { label: 'L', description: 'L' };
 const ENTRY = { type: 'S' }; // a derived value or an interface output
-const CHECK = { severity: 'S' };
-const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', in: 'S' };
-const PORT = { domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
+const CHECK = { severity: 'S', message: 'L' };
+// A frame (`at`, port `frame`, frame datum) or a mirror plane: an object of that shape, or an expression.
+const objectOr = (shape) => ({ object: shape });
+const FRAME = objectOr({ origin: 'E', axis: 'E', refDirection: 'E', rotate: objectOr({ axis: 'E', angle: 'E' }) });
+const MIRROR_PLANE = objectOr({ x: 'E', y: 'E', z: 'E' });
+const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', mirror: 'S', about: 'S', in: 'S', frame: FRAME };
+const PORT = { frame: FRAME, domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
 const OP = { id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
-  index: 'S', closed: 'S', keyKind: 'S', part: 'S', type: 'S', name: 'S', function: 'S', domain: 'S', severity: 'S',
-  identifier: 'S', targetView: 'S', max: 'L', values: 'ids', properties: 'ids', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
+  index: 'S', closed: 'S', keyKind: 'S', part: 'S', identifier: 'S', targetView: 'S', max: 'L',
+  at: FRAME, plane: MIRROR_PLANE, values: 'ids', properties: 'ids', ifc: {},
+  body: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
+OP.profile = OP;
 const REPRESENTATION = { identifier: 'S', targetView: 'S', ops: 'ops' };
 const mapOf = (kind) => ({ map: kind });
 const ROOT = {
@@ -181,13 +199,15 @@ const ROOT = {
   ifc: { type: {}, occurrence: {} },
   interface: { envelopes: mapOf(OP), voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
 };
+const INPUT_STRUCTURAL = ['type', 'optional', 'scope', 'schedulable', 'uri', 'portCode', 'displayUnit'];
+const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
+const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
 const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const isMap = (x) => isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x);
 const isExpressionText = (x) => typeof x === 'string' && x.startsWith('=');
-// An op object: a string `op` naming an op, with members other than exactly `op` and `args`.
-const isOpObject = (x) => isPlainObject(x) && typeof x.op === 'string' && !isExpressionText(x.op) && !isAstNode(x);
 
 // Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
 // value or context by strings only; a lit holds one value and, for quantities, a dimension.
@@ -203,6 +223,12 @@ function checkLiteral(x, where) {
   if (x && typeof x === 'object') for (const v of Object.values(x)) checkLiteral(v, where);
   return x;
 }
+// A structural value holds no expression text and no AST node at any depth.
+function checkStructural(x, where) {
+  if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a structural member: ${where}`);
+  if (x && typeof x === 'object') for (const v of Object.values(x)) checkStructural(v, where);
+  return x;
+}
 export function lower(doc) {
   const enums = doc.enums || {};
   let count = 0;
@@ -215,16 +241,15 @@ export function lower(doc) {
   };
   // An expression position. Canonical input keeps its AST nodes, except a quantity literal still
   // in {q, u} form, which is lowered. A bare string argument of an AST node is a name, never a literal.
-  const expr = (x) => {
+  const expr = (x, where) => {
     if (x === null) return x;
     if (isAstNode(x)) {
       checkAst(x);
       if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : x;
-      return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a))) };
+      return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a, where))) };
     }
-    if (Array.isArray(x)) return ast('list', ...x.map(expr));
-    if (isOpObject(x)) return shaped(x, OP, x.op);
-    if (isPlainObject(x) && !isTypedLiteral(x)) return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v)]));
+    if (Array.isArray(x)) return ast('list', ...x.map((v) => expr(v, where)));
+    if (isMap(x)) throw new Error(`an object in an expression position: ${where}`);
     return scalar(x);
   };
   const shaped = (x, shape, where) => {
@@ -233,10 +258,10 @@ export function lower(doc) {
   };
   const at = (x, kind, where) => {
     if (kind === 'L') return checkLiteral(x, where);
-    if (kind === 'S') { if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a structural member: ${where}`); return x; }
-    if (kind === 'E') return expr(x);
-    if (kind === 'ids') return isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x)
-      ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, 'ids', `${where}.${k}`)])) : expr(x);
+    if (kind === 'S') return checkStructural(x, where);
+    if (kind === 'E') return expr(x, where);
+    if (kind === 'ids') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v, `${where}.${k}`)])) : expr(x, where);
+    if (kind.object) return isMap(x) ? shaped(x, kind.object, where) : expr(x, where);
     if (kind === 'op') return Array.isArray(x) ? at(x, 'ops', where) : shaped(x, OP, where);
     if (kind === 'ops' || kind === 'reps') {
       if (!Array.isArray(x)) throw new Error(`expected a list at ${where}`);
@@ -255,12 +280,17 @@ export function lower(doc) {
     else if (k === 'inputs') {
       out[k] = Object.fromEntries(Object.entries(v).map(([id, inp]) => {
         const copy = { ...inp };
-        for (const f of ['default', 'range', 'step']) if (f in inp) checkLiteral(inp[f], `inputs.${id}.${f}`);
-        if (inp.ui) copy.ui = Object.fromEntries(Object.entries(inp.ui).map(([uk, uv]) => [uk, ['enabled', 'visible'].includes(uk) ? expr(uv) : uv]));
+        for (const f of INPUT_STRUCTURAL) if (f in inp) checkStructural(inp[f], `inputs.${id}.${f}`);
+        for (const f of INPUT_LITERAL) if (f in inp) checkLiteral(inp[f], `inputs.${id}.${f}`);
+        if (inp.ui) copy.ui = Object.fromEntries(Object.entries(inp.ui).map(([uk, uv]) => [uk,
+          ['enabled', 'visible'].includes(uk) ? expr(uv, `inputs.${id}.ui.${uk}`) : checkLiteral(uv, `inputs.${id}.ui.${uk}`)]));
         return [id, copy];
       }));
     } else if (k === 'tables') {
-      for (const [name, t] of Object.entries(v)) for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
+      for (const [name, t] of Object.entries(v)) {
+        for (const f of TABLE_STRUCTURAL) if (f in t) checkStructural(t[f], `tables.${name}.${f}`);
+        for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
+      }
       out[k] = v;
     } else out[k] = v;
   }

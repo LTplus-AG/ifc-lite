@@ -68,7 +68,7 @@ for (const f of ['wall.json', 'railing.json', 'stair.json']) canonical(f, JSON.p
 // Flex cases of the v1.0 and v1.1 definitions, scalar part, compared bit-exact.
 for (const [c, packages] of [[basin, {}], [elbow, elbowPackages], [window_, {}], [door, {}]]) {
   for (const r of runFlex(c.doc, packages)) {
-    say(`  flex ${c.doc.id} #${r.index}: ${r.problems.length ? 'FAIL ' + r.problems.join('; ') : 'pass'} ${JSON.stringify(r.derived)} ${JSON.stringify(r.checks)}`);
+    say(`  flex ${c.doc.id} #${r.index}: ${r.problems.length ? 'FAIL ' + r.problems.join('; ') : 'pass'} derived values read ${JSON.stringify(r.derived)} checks ${JSON.stringify(r.checks)}`);
     if (r.problems.length) process.exitCode = 1;
   }
 }

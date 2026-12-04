@@ -188,10 +188,10 @@ const direct = [
     { inputs: {}, tables: { t: { columns: { a: { role: 'lookup' } }, rows: { r: { a: ref('x') } } } } },
   ].every((d) => throws(() => lower(d)))],
   ['a use binding or property named op does not turn its map into an op', () => {
-    const d = lowered({ properties: { P: { op: '= 2' } }, representations: [{ identifier: 'Body', ops: [
+    const d = lowered({ properties: { op: '= 2' }, representations: [{ identifier: 'Body', ops: [
       { op: 'use', id: 'u', values: { op: 'left', name: 'x', max: '= 3' } }] }] });
     const v = d.representations[0].ops[0].values;
-    return isLit(v.op) && isLit(v.name) && isLit(v.max) && isLit(d.properties.P.op); }],
+    return isLit(v.op) && isLit(v.name) && isLit(v.max) && isLit(d.properties.op); }],
   ['a string beginning with = in an input default or a table cell stays a string', () => {
     const d = lower({ inputs: { n: { type: 'string', default: '=x' } }, tables: { t: { rows: { r: { a: '=y' } } } } }).doc;
     return d.inputs.n.default === '=x' && d.tables.t.rows.r.a === '=y'; }],
@@ -202,12 +202,13 @@ const direct = [
     return d.checks.c.message === 'm' && d.representations[0].label === 'r' && d.representations[0].ops[0].description === 'o'
       && d.interface.label === 'i' && d.interface.anchors.a.label === 'a' && d.interface.anchors.a.point.op === 'ref'
       && d.ifc.type.label === 't' && isLit(d.ifc.type.PredefinedType); }],
-  ['an op under an unlisted member and a port keep their structural members', () => {
-    const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'subtract', id: 's', body: { op: 'block', id: 'b' },
-      tool: { op: 'block', id: 't', kind: 'k', type: 'y', name: 'n', function: 'f', domain: 'd', severity: 's', targetView: 'v', identifier: 'i', x: '= 1 m' } }] }],
+  ['a nested op and a port keep their structural members; type, name, function, domain, severity and message on an op are expressions', () => {
+    const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 's', body: { op: 'block', id: 't', kind: 'k',
+      targetView: 'v', identifier: 'i', x: '= 1 m', type: '= 1 m', name: 'n', function: 'f', domain: 'd', severity: 's', message: '= 2' } }] }],
     interface: { ports: { p: { code: '1', domain: 'PIPE', size: '= 1 m' } } } });
-    const t = d.representations[0].ops[0].tool; const port = d.interface.ports.p;
-    return ['op', 'id', 'kind', 'type', 'name', 'function', 'domain', 'severity', 'targetView', 'identifier'].every((k) => typeof t[k] === 'string')
+    const t = d.representations[0].ops[0].body; const port = d.interface.ports.p;
+    return ['op', 'id', 'kind', 'targetView', 'identifier'].every((k) => typeof t[k] === 'string')
+      && ['name', 'function', 'domain', 'severity', 'message'].every((k) => isLit(t[k])) && isLit(t.type, true)
       && isLit(t.x, true) && port.code === '1' && port.domain === 'PIPE' && isLit(port.size, true); }],
   ['a switch case and a void may be one op or a list of ops; an envelope is one op', () => {
     const ops = [{ op: 'block', id: 'b', x: '= 1 m' }];
@@ -225,6 +226,43 @@ const direct = [
     { interface: { ports: { p: { domain: ref('x'), size: '= 1 m' } } } },
     { derived: { a: { type: '= x', expr: 1 } } },
   ].every((d) => throws(() => lowered(d)))],
+  ['expression text or an AST node nested in a structural member is rejected', () => [
+    { representations: [{ identifier: 'Body', ops: [{ op: 'place', of: ['= x'] }] }] },
+    { representations: [{ identifier: 'Body', ops: [{ op: 'place', of: [ref('x')] }] }] },
+    { representations: [{ identifier: 'Body', ops: [{ op: 'use', id: 'u', ref: { definition: 'a/b', digest: '= x' } }] }] },
+    { interface: { ports: { p: { domain: 'PIPE', size: '= 1 m', connectionTypes: ['= x'] } } } },
+    { datums: { m: { mirror: 'a', about: ['= x'] } } },
+  ].every((d) => throws(() => lowered(d)))],
+  ['structural members of inputs and tables are checked; structural plain values pass', () => [
+    { type: '= x' }, { type: 'length', optional: ref('b') }, { type: 'length', scope: '= s' }, { type: 'length', schedulable: ref('b') },
+    { type: 'length', uri: '= u' }, { type: 'length', portCode: '= c' }, { type: 'length', displayUnit: ref('mm') },
+    { type: 'length', ui: { group: ref('g') } },
+  ].every((w) => throws(() => lower({ inputs: { w } })))
+    && ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'].every((k) => throws(() => lower({ inputs: {}, tables: { t: { [k]: ['= x'] } } })))
+    && lower({ inputs: { w: { type: { slot: 'IfcDoor' }, optional: true, displayUnit: 'mm', ui: { group: 'g', visible: '= true' } } },
+      tables: { t: { keys: ['a'], columns: { a: { role: 'lookup' } }, mustMatchRow: true, rows: {} } } }).doc.inputs.w.ui.visible.op === 'lit'],
+  ['an object in an expression position is rejected except a frame, a frame rotation and a mirror plane', () => {
+    const block = (extra) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', ...extra }] }] });
+    const d = lowered({ ...block({ at: { origin: [0, 0, '= 1 m'], rotate: { axis: [1, 0, 0], angle: '= 1 rad' } } }),
+      datums: { f: { frame: { origin: [0, 0, 0], rotate: { axis: [1, 0, 0], angle: '= 1 rad' } } } },
+      interface: { ports: { p: { domain: 'PIPE', size: '= 1 m', frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] } } } } });
+    const m = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'mirror', id: 'm', of: ['b'], plane: { x: '= 1 m' } }] }] });
+    const b = d.representations[0].ops[0];
+    return b.at.origin.op === 'list' && isLit(b.at.rotate.angle, true) && d.datums.f.frame.rotate.axis.op === 'list'
+      && d.interface.ports.p.frame.axis.op === 'list' && isLit(m.representations[0].ops[0].plane.x, true)
+      && [block({ x: { op: 'block', id: 'c' } }), block({ x: { foo: '= 1 m' } }), block({ material: { uri: 'https://example.org/m' } }),
+        block({ at: { origin: { foo: 1 } } }), { properties: { P: { a: '= 1' } } }, { derived: { a: { expr: [{ op: 'block' }] } } },
+      ].every((x) => throws(() => lowered(x))); }],
+  ['a profile is one op, not a list', () => {
+    const extrude = (profile) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'extrude', id: 'e', depth: '= 1 m', profile }] }] });
+    const p = { op: 'circle', radius: '= 1 m' };
+    return isLit(lowered(extrude(p)).representations[0].ops[0].profile.radius, true) && throws(() => lowered(extrude([p]))); }],
+  ['names, fields and lambda variables are identifiers; => is right-associative', () => {
+    const e = (t) => lowered({ derived: { a: { expr: t } } }).derived.a.expr;
+    const l = e('= x => y => x');
+    return ['= ;', '= a + *', '= a.1', '= host.mm', '= mm', '= 1 => 2', '= a + b => c', '= a.'].every((t) => throws(() => e(t)))
+      && l.op === 'lambda' && l.args[0] === 'x' && l.args[1].op === 'lambda' && l.args[1].args[0] === 'y' && l.args[1].args[1].args[0] === 'x'
+      && jcs(e('= host.thickness')) === jcs({ op: 'ref', args: ['host', 'thickness'] }); }],
   ['an unknown function name is a load error, in text and in canonical form', () =>
     throws(() => lowered({ derived: { a: { expr: '= frobnicate(1, 2)' } } }))
     && throws(() => lowered({ derived: { a: { expr: { op: 'frobnicate', args: [] } } } }))

@@ -70,7 +70,7 @@ are a load error.
   `pow` takes a non-negative integer literal exponent with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
 * **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
-  or `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
+  or (v1.3, the stair draft's pitch frame) `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
   `mirror` is an op; its output keeps outward normals and placements keep determinant +1.
   Mirroring a `use` passes the reserved context `handedness: mirrored`.
 * **Cost.** The static cost bound and runtime counters are in

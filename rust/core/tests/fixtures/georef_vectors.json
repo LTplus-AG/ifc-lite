@@ -65,6 +65,7 @@
     "projected_crs_conversion_based_INCH",
     "projected_crs_no_map_unit_defers_to_project_unit",
     "epset_map_conversion_ifc2x3",
+    "epset_projected_crs_only_ifc2x3",
     "epset_map_conversion_millimetre_unit",
     "epset_map_unit_label_DECAMETRE",
     "epset_map_unit_label_HECTOMETRE",
@@ -483,6 +484,19 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "name": "epset_projected_crs_only_ifc2x3",
+      "_note": "#12665: an IFC2X3 file whose only georeference is ePSet_ProjectedCRS (what a CRS-only IFC4 model converts to) declares that CRS with no placement, as an IfcProjectedCRS without an IfcMapConversion does, so source is absent.",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0ppppppppppppppppppppp',$,'P',$,$,$,$,$,$);\n#20=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);\n#21=IFCPROPERTYSINGLEVALUE('GeodeticDatum',$,IFCLABEL('CH1903+'),$);\n#22=IFCPROPERTYSINGLEVALUE('MapUnit',$,IFCLABEL('METRE'),$);\n#23=IFCPROPERTYSET('0bbbbbbbbbbbbbbbbbbbbb',$,'ePSet_ProjectedCRS',$,(#20,#21,#22));\n#24=IFCRELDEFINESBYPROPERTIES('0ccccccccccccccccccccc',$,$,$,(#1),#23);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "expect": {
+        "hasGeoreference": true,
+        "source": null,
+        "crsName": "EPSG:2056",
+        "geodeticDatum": "CH1903+",
+        "mapUnit": "METRE",
+        "mapUnitScale": 1.0
       }
     },
       {

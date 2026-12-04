@@ -119,9 +119,12 @@ impl GeoRefExtractor {
 
         // ePSet_MapConversion and/or ePSet_MapConversionScaled, else
         // ePSet_RigidOperation. Scaled is read first so ePSet_MapConversion
-        // wins where both name a property (TS parity).
+        // wins where both name a property (TS parity). With none, an
+        // ePSet_ProjectedCRS still declares its CRS, placing nothing, as an
+        // IfcProjectedCRS without an IfcMapConversion does (#12665).
         let (operation_psets, rigid) = match (found.map_conversion, found.map_conversion_scaled, found.rigid_operation) {
-            (None, None, None) => return Ok(None),
+            (None, None, None) if found.projected_crs.is_none() => return Ok(None),
+            (None, None, None) => (Vec::new(), false),
             (None, None, Some(rigid)) => (vec![rigid], true),
             (conversion, scaled, _) => (scaled.into_iter().chain(conversion).collect(), false),
         };
@@ -136,6 +139,7 @@ impl GeoRefExtractor {
         // refused when either is. Only the placement fields count, as in TS:
         // an unrepresentable `TargetCRS` or other member does not.
         let mut placement_refused = false;
+        let operated = !operation_psets.is_empty();
         for pset_id in operation_psets {
             let pset = decoder.decode_by_id(pset_id)?;
             let Some(list) = pset.attr(slot::IfcPropertySet::HAS_PROPERTIES).and_then(|attr| attr.as_list()) else {
@@ -168,7 +172,8 @@ impl GeoRefExtractor {
         }
 
         let real = |name: &str| props.get(name).and_then(|prop| prop.real_at(nominal));
-        let placed = !placement_refused
+        let placed = operated
+            && !placement_refused
             && if rigid {
                 let target = RigidTarget {
                     geographic,

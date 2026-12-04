@@ -38,6 +38,9 @@ export function classifyTitle(title) {
 
 export const IN_QUEUE = new Set(['queued', 'testing']);
 
+/** The check the bot posts once a PR left the queue (plan.ts `postChecks`). */
+export const CLOSING_TITLE = 'Not queued: removed from the queue';
+
 /** Mergify dequeue reasons that come from its own queue CI: invisible to a report-only bot. */
 export const BLIND = new Set(['CHECKS_FAILED', 'CHECKS_TIMEOUT']);
 
@@ -155,7 +158,7 @@ export function botTimeline(decisions, { mergedAt = null, graceMs = 2 * MINUTE }
     // "Waiting: GitHub is computing mergeability" for a tick or two. That is
     // not a readiness decision, so the previous state stands.
     .filter((d) => !(d.state === 'waiting' && /computing mergeability/i.test(d.reason ?? '')))
-    .filter((d) => !(mergedAt !== null && d.state === 'out' && d.at >= mergedAt - graceMs));
+    .filter((d) => !(mergedAt !== null && d.title === CLOSING_TITLE && d.at >= mergedAt - graceMs));
 }
 
 /** Latest decision at or before `t`, or null. */
@@ -279,7 +282,8 @@ export function compare({ episodes, bot, prs, from, to, toleranceMs = 15 * MINUT
       at: to,
       mergify: inMergify ? 'in queue' : last ? `not queued (last left: ${last.reason ?? last.state})` : 'not queued',
       bot: describe(at),
-      verdict: inMergify === inBot ? 'match' : blind ? 'shadow-blind' : 'mismatch',
+      // Neither side ever handled it: no evidence either way, not a match.
+      verdict: !at && mine.length === 0 ? 'no-data' : inMergify === inBot ? 'match' : blind ? 'shadow-blind' : 'mismatch',
     });
   }
   return rows.sort((a, b) => a.at - b.at || a.pr - b.pr);
@@ -302,6 +306,6 @@ export function summarize(rows, splits = []) {
   const snap = rows.filter((r) => r.kind === 'snapshot');
   return {
     cohorts: out,
-    snapshot: { total: snap.length, mismatches: snap.filter((r) => r.verdict === 'mismatch').length, blind: snap.filter((r) => r.verdict === 'shadow-blind').length },
+    snapshot: { total: snap.length, mismatches: snap.filter((r) => r.verdict === 'mismatch' || r.verdict === 'no-data').length, noData: snap.filter((r) => r.verdict === 'no-data').length, blind: snap.filter((r) => r.verdict === 'shadow-blind').length },
   };
 }

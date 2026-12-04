@@ -195,7 +195,7 @@ test('compare: merges, entries, dequeues and the end snapshot', () => {
   assert.equal(s.cohorts[0].mismatches, 1, 'enter #2 before the split');
   assert.equal(s.cohorts[1].mismatches, 1, 'merge #2 after the split');
   assert.deepEqual(s.cohorts[1].count.merge, { match: 1, mismatch: 1, 'shadow-blind': 0, 'no-data': 0 });
-  assert.deepEqual(s.snapshot, { total: 3, mismatches: 1, blind: 1 });
+  assert.deepEqual(s.snapshot, { total: 3, mismatches: 1, noData: 0, blind: 1 });
 });
 
 test('compare: an entry the bot reaches within the tolerance matches, later does not', () => {
@@ -234,6 +234,23 @@ test('a removal matches when the bot left within the window, even if both queued
   const row = (exits) => compare({ episodes, bot: tl(exits), prs, from: at(-10), to: at(200), snapshot: false }).find((r) => r.kind === 'dequeue');
   assert.equal(row(true).verdict, 'match');
   assert.equal(row(false).verdict, 'mismatch', 'the bot never left');
+});
+
+test('an open labelled PR that neither side ever handled is no-data in the snapshot (review r4801948264)', () => {
+  const prs = new Map([[13, { open: true, labelled: true, closedAt: null, mergedAt: null }]]);
+  const rows = compare({ episodes: [], bot: new Map(), prs, from: at(0), to: at(200) });
+  assert.equal(rows.find((r) => r.kind === 'snapshot').verdict, 'no-data');
+  assert.deepEqual(summarize(rows).snapshot, { total: 1, mismatches: 1, noData: 1, blind: 0 });
+});
+
+test('only the closing check is dropped near a merge, other out-of-queue decisions stay (review r4801948041)', () => {
+  const mergedAt = at(100);
+  const tl = botTimeline([
+    { at: at(10), title: 'Queued (report-only): x' },
+    { at: mergedAt - 30_000, title: 'Not queued: queue label removed' }, // any other out-of-queue text stays
+    { at: mergedAt + 30_000, title: 'Not queued: removed from the queue' },
+  ], { mergedAt });
+  assert.deepEqual(tl.map((d) => d.title), ['Queued (report-only): x', 'Not queued: queue label removed']);
 });
 
 test('compare skips the end snapshot when asked (a past --to: labels are read as of now)', () => {

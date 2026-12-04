@@ -14,7 +14,7 @@ The production queue bot (`apps/queue-bot`) runs in report-only mode, with the `
 | Mergify merged a PR at *T* | At *T*, the bot showed the PR queued or testing. |
 | Mergify queued a PR at *T* | The bot showed the PR in the queue at some point in *T* ± 15 min. The report also prints the lag. |
 | Mergify removed a PR at *T* | The bot was out of the queue at *T*, or left it at some point before *T* + 15 min or Mergify's next entry for that PR, whichever comes first. A removal with no bot decision for the PR at all is **no-data** and counts with the mismatches. A `CHECKS_FAILED` or `CHECKS_TIMEOUT` removal is **shadow-blind**, not a mismatch. Mergify's own queue CI failed, and a report-only bot never runs queue CI. |
-| Snapshot at the end of the window | Each open labelled PR is in or out of the queue on both sides. A PR whose last Mergify exit was a CI failure and which the bot still shows queued is shadow-blind. |
+| Snapshot at the end of the window | Each open labelled PR is in or out of the queue on both sides. A PR whose last Mergify exit was a CI failure and which the bot still shows queued is shadow-blind. A PR with no Mergify entry and no bot decision at all is no-data and counts with the mismatches. |
 
 Two artefacts are filtered out.
 

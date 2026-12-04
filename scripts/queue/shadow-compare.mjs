@@ -220,7 +220,7 @@ for (const c of summary.cohorts) {
   lines.push(`${label}: ${parts.join('; ') || 'no events'}; mismatches ${c.mismatches}`);
 }
 if (!snapshot) lines.push('snapshot: skipped (explicit --to; PR labels are read as of now)');
-else lines.push(`snapshot at ${iso(to)}: ${summary.snapshot.total} open labelled PRs, mismatches ${summary.snapshot.mismatches}, shadow-blind ${summary.snapshot.blind}`);
+else lines.push(`snapshot at ${iso(to)}: ${summary.snapshot.total} open labelled PRs, mismatches ${summary.snapshot.mismatches} (${summary.snapshot.noData} no data), shadow-blind ${summary.snapshot.blind}`);
 const total = summary.cohorts.reduce((s, c) => s + c.mismatches, 0) + summary.snapshot.mismatches;
 lines.push(`TOTAL MISMATCHES: ${total} (no-data rows included)`);
 process.stdout.write(`${lines.join('\n')}\n`);

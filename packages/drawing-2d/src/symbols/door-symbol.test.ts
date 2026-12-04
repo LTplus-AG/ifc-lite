@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { DoorSymbolGenerator } from './door-symbol.js';
-import type { DoorSwingParameters, OpeningInfo, Point2D } from '../types.js';
+import type { DoorSwingParameters, Line2D, OpeningInfo, Point2D } from '../types.js';
 
 describe('DoorSymbolGenerator.generateSymbol (single swing)', () => {
   const generator = new DoorSymbolGenerator();
@@ -194,5 +194,82 @@ describe('DoorSymbolGenerator: DOUBLE_DOOR_DOUBLE_SWING (#12620)', () => {
         expect(ends.some((p) => Math.hypot(p.x - center.x, p.y - center.y) < 1e-9)).toBe(true);
       });
     });
+  }
+});
+
+// #12632: a sliding or folding door shows its operation. Left is local -X, as for swing doors
+// "viewed in the direction of the positive y-axis"; the symbol sits on the local +Y side.
+describe('DoorSymbolGenerator: sliding and folding doors show their operation (#12632)', () => {
+  const generator = new DoorSymbolGenerator();
+  const center = { x: 10, y: 5 };
+  const width = 1;
+  const frames: Array<[string, Point2D, Point2D]> = [
+    ['right-handed', { x: 1, y: 0 }, { x: 0, y: 1 }],
+    ['X reversed', { x: -1, y: 0 }, { x: 0, y: 1 }],
+    ['Y reversed', { x: 1, y: 0 }, { x: 0, y: -1 }],
+    ['rotated', { x: Math.SQRT1_2, y: Math.SQRT1_2 }, { x: -Math.SQRT1_2, y: Math.SQRT1_2 }],
+  ];
+  const near = (a: Point2D, b: Point2D) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-9;
+  /** Local (u along the wall, v to the swing side) coordinates of a sheet point. */
+  const localOf = (wall: Point2D, swing: Point2D) => (p: Point2D) => ({
+    u: (p.x - center.x) * wall.x + (p.y - center.y) * wall.y,
+    v: (p.x - center.x) * swing.x + (p.y - center.y) * swing.y,
+  });
+  /** Arrow tips: points where at least three off-leaf line ends meet (shaft end and both head strokes). */
+  const tips = (lines: Line2D[]) => {
+    const ends = lines.flatMap((l) => [l.start, l.end]);
+    return ends.filter((p, i) => ends.findIndex((q) => near(p, q)) === i && ends.filter((q) => near(p, q)).length >= 3);
+  };
+
+  for (const [name, wall, swing] of frames) {
+    const local = localOf(wall, swing);
+    const leafAndArrows = (op: 'SLIDING_TO_LEFT' | 'SLIDING_TO_RIGHT' | 'DOUBLE_DOOR_SLIDING') => {
+      const lines = generator.generateSymbol(center, width, op, wall, swing).lines;
+      const onAxis = lines.filter((l) => Math.abs(local(l.start).v) < 1e-9 && Math.abs(local(l.end).v) < 1e-9);
+      const arrows = lines.filter((l) => !onAxis.includes(l));
+      return { onAxis, arrows };
+    };
+
+    for (const [op, sign] of [['SLIDING_TO_LEFT', -1], ['SLIDING_TO_RIGHT', 1]] as const) {
+      it(`${name}: ${op} has the leaf across the opening and an arrow off it pointing ${sign < 0 ? '-X' : '+X'}`, () => {
+        const { onAxis, arrows } = leafAndArrows(op);
+        const span = onAxis.flatMap((l) => [local(l.start).u, local(l.end).u]);
+        expect(Math.min(...span)).toBeCloseTo(-width / 2, 9);
+        expect(Math.max(...span)).toBeCloseTo(width / 2, 9);
+        expect(arrows.length).toBeGreaterThanOrEqual(3);
+        for (const l of arrows) for (const p of [l.start, l.end]) expect(local(p).v).toBeGreaterThan(1e-3);
+        const [tip, ...more] = tips(arrows);
+        expect(more).toEqual([]);
+        const tipU = local(tip).u;
+        for (const l of arrows) for (const p of [l.start, l.end]) expect(sign * (tipU - local(p).u)).toBeGreaterThanOrEqual(-1e-9);
+        expect(Math.sign(tipU)).toBe(sign);
+      });
+    }
+
+    it(`${name}: DOUBLE_DOOR_SLIDING has an arrow on each leaf pointing away from the centre`, () => {
+      const { arrows } = leafAndArrows('DOUBLE_DOOR_SLIDING');
+      for (const l of arrows) for (const p of [l.start, l.end]) expect(local(p).v).toBeGreaterThan(1e-3);
+      expect(tips(arrows).map((p) => Math.sign(local(p).u)).sort()).toEqual([-1, 1]);
+    });
+
+    for (const [op, stack] of [['FOLDING_TO_LEFT', -1], ['FOLDING_TO_RIGHT', 1]] as const) {
+      it(`${name}: ${op} is one connected zigzag folded against the ${stack < 0 ? '-X' : '+X'} jamb, on the +Y side`, () => {
+        const lines = generator.generateSymbol(center, width, op, wall, swing).lines;
+        expect(lines.length).toBeGreaterThanOrEqual(2);
+        for (let i = 1; i < lines.length; i++) expect(near(lines[i - 1].end, lines[i].start)).toBe(true);
+        const vertices = [lines[0].start, ...lines.map((l) => l.end)].map(local);
+        expect(vertices[0].u).toBeCloseTo((stack * width) / 2, 9);
+        expect(vertices[0].v).toBeCloseTo(0, 9);
+        for (const p of vertices) {
+          expect(p.v).toBeGreaterThanOrEqual(-1e-9);
+          expect(stack * p.u).toBeGreaterThanOrEqual(-1e-9); // stacked on the half it folds to
+        }
+        // a zigzag: consecutive vertices alternate between the axis and the fold side
+        for (let i = 1; i < vertices.length; i++) expect(Math.abs(vertices[i].v - vertices[i - 1].v)).toBeGreaterThan(1e-3);
+        // equal panels that together are the leaf width
+        const lengths = lines.map((l) => Math.hypot(l.end.x - l.start.x, l.end.y - l.start.y));
+        for (const len of lengths) expect(len).toBeCloseTo(width / lines.length, 9);
+      });
+    }
   }
 });

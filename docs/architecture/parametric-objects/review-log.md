@@ -9,12 +9,8 @@ Each step, with its current counts and outputs, is in
 [What was run](examples/README.md#what-was-run) in the examples README. One of them needs a
 checkout of the public IFC5 reference validator (buildingSMART/IFC5-development).
 
-What these checks show:
-
-- The build and the check script share code, so a passing check shows that the files are
-  self-consistent, not that they follow the sketch. Every digest is illustrative and will change.
-- The reference validator checks attribute values against schemas only. It says nothing about
-  parametric meaning.
+The build and the check script share code, so a passing check shows that the files are
+self-consistent, not that they follow the sketch. Every digest is illustrative and will change.
 
 ## Checks that ran but whose code is not in this folder
 

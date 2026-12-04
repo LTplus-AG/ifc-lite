@@ -163,6 +163,7 @@ class Parser {
 // an expression position is a `list` node. A body or switch case is one op or a list; a profile
 // and an envelope are one op.
 const TEXT = { label: 'L', description: 'L' };
+const TEXT_MEMBERS = Object.keys(TEXT);
 const ENTRY = { type: 'S' }; // a derived value or an interface output
 const CHECK = { severity: 'S', message: 'L' };
 // A frame (`at`, port `frame`, frame datum) or a mirror plane: an object of that shape, or an expression.
@@ -184,13 +185,13 @@ const ROOT = {
   interface: { envelopes: mapOf(OP), voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
 };
 const INPUT_STRUCTURAL = ['type', 'optional', 'scope', 'schedulable', 'uri', 'portCode', 'displayUnit'];
-const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
+const INPUT_LITERAL = ['default', 'range', 'step', ...TEXT_MEMBERS];
 const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
-const TABLE_LITERAL = ['label', 'description'];
+const TABLE_LITERAL = TEXT_MEMBERS;
 const TABLE_MEMBERS = [...TABLE_STRUCTURAL, ...TABLE_LITERAL, 'rows'];
 // Document members that are literal-only: test data, rows and free text, where a string beginning
 // with `=` is a string. Every other document member with no rule of its own is structural.
-const ROOT_LITERAL = ['flex', 'migrations', 'rows', 'label', 'description', 'disclaimer', 'manufacturer', 'classification'];
+const ROOT_LITERAL = ['flex', 'migrations', 'rows', ...TEXT_MEMBERS, 'disclaimer', 'manufacturer', 'classification'];
 // Document members that can hold an expression: the expression walks visit these only.
 const WALKED = [...Object.keys(ROOT), 'inputs'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
@@ -255,7 +256,7 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA
 const HTTPS = /^https:\/\/[^\s/?#@]+([/?#][^\s]*)?$/;
 const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
 const INPUT_MEMBERS = [...INPUT_STRUCTURAL, ...INPUT_LITERAL, 'ui'];
-const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when', 'label', 'description'];
+const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when', ...TEXT_MEMBERS];
 const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];
 // IFC attributes a definition may set through `ifc.type`, `ifc.occurrence` and an element op's
 // `ifc`, per class ('*' for every class), each with its kind: an illustrative subset of the
@@ -296,7 +297,7 @@ function releaseIndex(release) {
   if (i < 0) throw new Error(`release ${release} in a release table is not a release`);
   return i;
 }
-const COMMON = rows('1.0', ['id', 'op', 'when', 'emit', 'at', 'label', 'description']);
+const COMMON = { ...rows('1.0', ['id', 'op', 'when', 'emit', 'at']), ...rows('1.0', TEXT_MEMBERS) };
 const SOLID = { ...rows('1.0', ['material', 'part']), clips: '1.2' };
 const PLANAR = rows('1.1', ['class', 'style']);
 // An Ops row: the op's release and its members: the common ones, those named (of the op's
@@ -321,11 +322,11 @@ const OPS = {
 const SINCE = {
   member: { ...rows('1.0', ['form', 'kind', 'id', 'version', 'language', 'class', 'manufacturer', 'uri', 'classification', 'frameConvention',
     'licence', 'outputGrant', 'disclaimer', 'enums', 'inputs', 'tables', 'derived', 'checks', 'representations', 'interface',
-    'properties', 'ifc', 'migrations', 'flex', 'label', 'description']), context: '1.1', datums: '1.1' },
-  package: rows('1.0', ['form', 'kind', 'id', 'version', 'for', 'language', 'licence', 'outputGrant', 'columns', 'rows', 'keys', 'migrations',
-    'label', 'description']),
-  interface: { ...rows('1.0', ['anchors', 'ports', 'envelopes', 'label', 'description']), ...rows('1.1', ['outputs', 'voids']) },
-  representation: rows('1.0', ['identifier', 'targetView', 'when', 'ops', 'label', 'description']),
+    'properties', 'ifc', 'migrations', 'flex']), ...rows('1.0', TEXT_MEMBERS), context: '1.1', datums: '1.1' },
+  package: { ...rows('1.0', ['form', 'kind', 'id', 'version', 'for', 'language', 'licence', 'outputGrant', 'columns', 'rows', 'keys',
+    'migrations']), ...rows('1.0', TEXT_MEMBERS) },
+  interface: { ...rows('1.0', ['anchors', 'ports', 'envelopes']), ...rows('1.0', TEXT_MEMBERS), ...rows('1.1', ['outputs', 'voids']) },
+  representation: { ...rows('1.0', ['identifier', 'targetView', 'when', 'ops']), ...rows('1.0', TEXT_MEMBERS) },
   // Representation identifiers, the row of the sketch's Representations section.
   identifier: { ...rows('1.0', ['Body', 'Clearance']), ...rows('1.1', ['FootPrint', 'Annotation']), Axis: '1.2' },
   // Input types by name; `{enum}` and `{slot}` stand for the object forms.
@@ -334,21 +335,23 @@ const SINCE = {
   builtin: BUILTIN_SINCE,
   form: { fieldPath: '1.1', sharedUseInRepeat: '1.1', elementInRepeat: '1.3' },
   frame: { ...rows('1.0', ['origin', 'axis', 'refDirection']), rotate: '1.3' },
-  datum: { ...rows('1.1', ['plane', 'at', 'offset', 'by', 'midpoint', 'mirror', 'about', 'label', 'description']), ...rows('1.3', ['frame', 'in']) },
-  context: { ...rows('1.1', ['from', 'kind', 'class', 'required', 'provides', 'label', 'description']), max: '1.2' },
+  datum: { ...rows('1.1', ['plane', 'at', 'offset', 'by', 'midpoint', 'mirror', 'about']), ...rows('1.1', TEXT_MEMBERS), ...rows('1.3', ['frame', 'in']) },
+  context: { ...rows('1.1', ['from', 'kind', 'class', 'required', 'provides']), ...rows('1.1', TEXT_MEMBERS), max: '1.2' },
   contextFrom: { parent: '1.1' },
   contextKind: { viewCut: '1.1', ...rows('1.2', ['level', 'joins']) },
   // A flex case's context binds `handedness` or a context the definition declares.
   flexContext: { handedness: '1.0', declared: '1.1' },
 };
 // An input type's row name. The load checks have already rejected any other type.
+// The release table for a document's own members.
+const docRows = (d) => (d.kind === 'package' ? 'package' : 'member');
 const inputTypeName = (t) => (typeof t === 'string' ? t : `{${Object.keys(t)[0]}}`);
 // Calls see(release, kind, name, where) for every construct a lowered document uses; the release
 // is undefined when no table lists the construct.
 function uses(d, see) {
   // A name that is not a string has no row.
   const use = (kind, name, where) => see(typeof name === 'string' ? own(SINCE[kind], name) : undefined, kind, name, where);
-  for (const k of Object.keys(d)) use(d.kind === 'package' ? 'package' : 'member', k, 'document');
+  for (const k of Object.keys(d)) use(docRows(d), k, 'document');
   if (isPlainObject(d.interface)) for (const k of Object.keys(d.interface)) use('interface', k, 'interface');
   for (const [id, inp] of Object.entries(d.inputs || {})) use('inputType', inputTypeName(inp.type), `inputs.${id}`);
   for (const [n, c] of Object.entries(d.context || {})) {
@@ -445,7 +448,7 @@ function loadChecks(d) {
     if (!Array.isArray(members)) throw new Error(`enums.${name} is a list of members`);
     for (const m of members) {
       if (!isPlainObject(m) || typeof m.id !== 'string') throw new Error(`a member of enums.${name} has no id`);
-      closed(m, ['id', 'code', 'label', 'description'], `enums.${name}`);
+      closed(m, ['id', 'code', ...TEXT_MEMBERS], `enums.${name}`);
       if (!ID_GRAMMAR.test(m.id)) throw new Error(`enum member id ${JSON.stringify(m.id)} of ${name} does not match the id grammar`);
     }
   }
@@ -489,16 +492,17 @@ function loadChecks(d) {
       : isPlainObject(t) && Object.keys(t).join() === 'enum' && (d.kind === 'package' || Object.hasOwn(enums, t.enum));
     if (!ok) throw new Error(`${where}: ${JSON.stringify(t)} is not a value type`);
   };
-  for (const [id, e] of Object.entries(d.derived || {})) { closed(e, ['type', 'expr', 'label', 'description'], `derived.${id}`); valueType(e.type, `derived.${id}`); }
-  for (const [id, e] of Object.entries(d.interface?.outputs || {})) { closed(e, ['type', 'expr', 'label', 'description'], `interface.outputs.${id}`); valueType(e.type, `interface.outputs.${id}`); }
-  for (const [id, a] of Object.entries(d.interface?.anchors || {})) closed(a, ['point', 'label', 'description'], `interface.anchors.${id}`);
+  for (const [where, m] of [['derived', d.derived], ['interface.outputs', d.interface?.outputs]]) {
+    for (const [id, e] of Object.entries(m || {})) { closed(e, ['type', 'expr', ...TEXT_MEMBERS], `${where}.${id}`); valueType(e.type, `${where}.${id}`); }
+  }
+  for (const [id, a] of Object.entries(d.interface?.anchors || {})) closed(a, ['point', ...TEXT_MEMBERS], `interface.anchors.${id}`);
   // A lookup or property column has a value type; an input column takes its input's type, and any
   // other column states one only optionally.
   const columns = [['columns', d.columns], ...Object.entries(d.tables || {}).map(([t, x]) => [`tables.${t}.columns`, x.columns])];
   for (const [where, cols] of columns) for (const [id, c] of Object.entries(cols || {})) {
     if (Object.hasOwn(c, 'type') || c.role === 'lookup' || c.role === 'property') valueType(c.type, `${where}.${id}`);
   }
-  for (const [id, c] of Object.entries(d.checks || {})) closed(c, ['expr', 'severity', 'message', 'label', 'description'], `checks.${id}`);
+  for (const [id, c] of Object.entries(d.checks || {})) closed(c, ['expr', 'severity', 'message', ...TEXT_MEMBERS], `checks.${id}`);
   for (const [id, p] of Object.entries(d.interface?.ports || {})) {
     closed(p, PORT_MEMBERS, `interface.ports.${id}`);
     for (const m of ['frame', 'domain', 'flow']) if (!Object.hasOwn(p, m)) throw new Error(`interface.ports.${id} needs ${m}`);
@@ -507,14 +511,14 @@ function loadChecks(d) {
   }
   for (const [id, e] of Object.entries(d.interface?.envelopes || {})) {
     if (e.op !== 'block') throw new Error(`interface.envelopes.${id}: an envelope is a block op`);
-    closed(e, ['kind', 'op', 'id', 'x', 'y', 'z', 'when', 'at', 'label', 'description'], `interface.envelopes.${id}`);
+    closed(e, ['kind', 'op', 'id', 'x', 'y', 'z', 'when', 'at', ...TEXT_MEMBERS], `interface.envelopes.${id}`);
     if (!ENVELOPE_KINDS.includes(e.kind)) throw new Error(`interface.envelopes.${id}: unknown kind ${e.kind}`);
   }
   for (const [i, c] of (d.flex || []).entries()) {
     if (!isPlainObject(c) || !isPlainObject(c.values) || !isPlainObject(c.expect) || (Object.hasOwn(c, 'context') && !isPlainObject(c.context))) {
       throw new Error(`flex[${i}] is an object with values and expect, and context when present, as objects`);
     }
-    closed(c, ['values', 'context', 'expect', 'label', 'description'], `flex[${i}]`);
+    closed(c, ['values', 'context', 'expect', ...TEXT_MEMBERS], `flex[${i}]`);
     closed(c.expect, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
   }
   if (d.ifc) { closed(d.ifc, ['type', 'occurrence'], 'ifc'); checkIfc(d.ifc.type, 'type', d.class, 'ifc.type'); checkIfc(d.ifc.occurrence, 'occurrence', d.class, 'ifc.occurrence'); }
@@ -575,11 +579,12 @@ export function lower(doc) {
     if (kind === 'S') return checkStructural(x, where);
     if (kind === 'E') return expr(x, where);
     // A use op's `values` and `properties` are id maps, never one expression for the whole map.
-    if ((kind === 'ids' || kind === 'props') && !isMap(x)) throw new Error(`${where} is a map`);
-    if (kind === 'ids') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v, `${where}.${k}`)]));
     // A property is an expression, or {expr, displayUnit} when it states a display unit.
-    if (kind === 'props') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k,
-      isMap(v) ? closed(shaped(v, { expr: 'E', displayUnit: 'S' }, `${where}.${k}`), ['expr', 'displayUnit'], `${where}.${k}`) : expr(v, `${where}.${k}`)]));
+    if (kind === 'ids' || kind === 'props') {
+      if (!isMap(x)) throw new Error(`${where} is a map`);
+      const prop = (v, w) => (isMap(v) ? shaped(closed(v, ['expr', 'displayUnit'], w), { expr: 'E', displayUnit: 'S' }, w) : expr(v, w));
+      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, (kind === 'props' ? prop : expr)(v, `${where}.${k}`)]));
+    }
     if (kind.object) {
       if (!isMap(x)) return expr(x, where);
       // A frame, its `rotate` or a mirror plane written as an object, in every release: its listed
@@ -604,7 +609,7 @@ export function lower(doc) {
   // In a document that declares a release, an unknown member is reported by name before any
   // member-kind error.
   if (Object.hasOwn(doc, 'language')) {
-    const listed = doc.kind === 'package' ? SINCE.package : SINCE.member;
+    const listed = SINCE[docRows(doc)];
     for (const k of Object.keys(doc)) if (!Object.hasOwn(listed, k)) throw new Error(`document: member ${k} is in no release`);
   }
   const out = {};
@@ -635,9 +640,12 @@ export function lower(doc) {
     } else if (ROOT_LITERAL.includes(k)) out[k] = checkLiteral(v, k);
     // A context declaration is structural, except its literal-only `label` and `description`.
     else if (k === 'context' && isPlainObject(v)) {
-      out[k] = Object.fromEntries(Object.entries(v).map(([n, c]) => [n, isPlainObject(c)
-        ? Object.fromEntries(Object.entries(c).map(([ck, cv]) => [ck, Object.hasOwn(TEXT, ck) ? checkLiteral(cv, `context.${n}.${ck}`) : checkStructural(cv, `context.${n}.${ck}`)]))
-        : checkStructural(c, `context.${n}`)]));
+      // A declaration that is not an object passes unchanged; the load checks reject it.
+      const decl = (n, c) => {
+        if (!isPlainObject(c)) return c;
+        return Object.fromEntries(Object.entries(c).map(([ck, cv]) => [ck, (Object.hasOwn(TEXT, ck) ? checkLiteral : checkStructural)(cv, `context.${n}.${ck}`)]));
+      };
+      out[k] = Object.fromEntries(Object.entries(v).map(([n, c]) => [n, decl(n, c)]));
     }
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {

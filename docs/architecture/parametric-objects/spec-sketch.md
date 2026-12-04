@@ -4,9 +4,8 @@ This is a design sketch, not yet a specification, but it governs where documents
 the names, keys, hash preimages and rules the [ADRs](adr/README.md) use and shows them on worked
 examples. The normative text grammar, the op catalogue with every field, hash byte vectors, record
 schemas and conformance vectors are open: they are deliverables of the M0
-[milestone](implementation.md#milestones), which has no date. An ADR records a decision and its reasons; where an
-ADR and this sketch state a rule differently, this sketch governs. Full example files are in
-[examples/](examples/README.md).
+[milestone](implementation.md#milestones), which has no date. An ADR records a decision and its
+reasons. Full example files are in [examples/](examples/README.md).
 
 **Conventions.** Part 1 is the proposed normative text for v1.0, except its examples and its rows
 for later releases ([Release](#definition-documents)). Example files are illustrative, the core
@@ -469,15 +468,15 @@ release:
 | `FootPrint`, `Annotation` | 1.1 |
 | `Axis` | 1.2 |
 
- A profile lies in the local xy plane of its op's `at`,
-lower-left corner (rectangles) or centre (circles) at the profile `origin`, default 0. In `at`,
-local x is `refDirection`, local z is `axis`, local y is `axis × refDirection`; an `at` with only
-`origin` keeps the parent's axes. A frame's `origin` is a `list` of three lengths (two in the `at` of a 2D op or of a group of them,
-[View cut and authored 2D](#view-cut-and-authored-2d)), its `axis` and
-`refDirection` each a `list` of three dimensionless numbers (integers or dimensionless quantities),
-and a profile `origin` a `list` of two lengths; any other dimension is a load error. A frame's
-`axis` and `refDirection` are normalised to unit length before use. The geometry errors are listed
-after the [Ops](#ops) table.
+A profile lies in the local xy plane of its op's `at`, lower-left corner (rectangles) or centre
+(circles) at the profile `origin`, default 0. In `at`, local x is `refDirection`, local z is `axis`,
+local y is `axis × refDirection`; an `at` with only `origin` keeps the parent's axes. A frame's
+`origin` is a `list` of three lengths (two in the `at` of a 2D op or of a group of them,
+[View cut and authored 2D](#view-cut-and-authored-2d)), its `axis` and `refDirection` each a
+`list` of three dimensionless numbers (integers or dimensionless quantities), and a profile
+`origin` a `list` of two lengths; any other dimension is a load error. A frame's `axis` and
+`refDirection` are normalised to unit length before use. The geometry errors are listed after the
+[Ops](#ops) table.
 
 ### Ops
 
@@ -488,7 +487,7 @@ frame, [Representations](#representations)), `label` and `description`. Solids (
 ([ADR 0015](adr/0015-materials-and-layer-sets.md)), `part` ([Baked children](#ifcx-carrier)) and
 `clips` (1.2). A length interval is a `list` of two lengths; sizes are lengths. The members of the
 rows for 1.1 and 1.2 are named only; what they mean is pending, and so is what `place`, `mirror` and
-`element` produce ([Annex C](#annex-c-open-items) items 4 and 39).
+`element` produce ([Annex C](#annex-c-open-items) items 4, 37 and 39).
 
 | Op | Release | Members |
 |---|---|---|
@@ -902,8 +901,7 @@ fails that check (step 5 below). An error in a derived value nothing reads has n
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error. A deterministic limit
    or a watchdog ends the instance [failed or pending](#instance-status).
-8. **Cut** hosts ([Hosts and cutting](#hosts-and-cutting)); the Cut host row of the role table
-   gives its release.
+8. **Cut** hosts ([Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifclite::param::ifc` and
    generated children, with their diagnostics. After an evaluation error a writer MUST write none
    of these outputs; it reports the error as a diagnostic, a stored body stays and is shown with
@@ -1148,10 +1146,8 @@ A path input is a start point and line or arc segments. A join record is
 ([ADR 0015](adr/0015-materials-and-layer-sets.md)). A frame datum can be derived from expressions,
 such as a stair's pitch frame. Drafts: [wall.json](examples/wall.json),
 [railing.json](examples/railing.json), [stair.json](examples/stair.json). They are not aligned with
-[Schemas in files](#ifcx-carrier) yet: they write `Elevation`, `NumberOfRiser`, `NumberOfTreads`,
-`RiserHeight` and `TreadLength` under `bsi::` keys, though the stock schemas lack those properties
-and a publisher key (`org.example::prop::…`) is the route for them
-([Annex C](#annex-c-open-items) item 51).
+[Schemas in files](#ifcx-carrier) yet. They still write five properties under `bsi::` keys that the
+publisher-key route covers ([Annex C](#annex-c-open-items) item 51).
 
 `get` has args `[value, "<field>"]`; a field after any expression that is not a name, a
 parenthesised name included, is `get`. `lambda` is `[variable, body]` and right-associative
@@ -1398,7 +1394,7 @@ Each item names the section it belongs to.
 35. Whether frame normalisation and the orthogonality test are exact or within a tolerance ([Representations](#representations)).
 36. The exact JSON of every core schema descriptor, `ifclite::param::stale`'s included, and one
     published file holding them; the example files carry illustrative copies ([IFCX carrier](#ifcx-carrier)).
-37. Named, not yet specified. These constructs of releases after 1.0 are named in this sketch or the ADRs but have no row, or a row whose members are only named, so no release allows them or fixes their meaning: `fill` and `textAnchor` and their members; an optional derived `section` and whether it is an op; what the members of `sweep`, `sweepLayers` and `polyline3` mean, and the members of path, layer set, profile set and join records; the member kind of a `use` op's `context`; the signatures of `range`, `map` and the path functions; field paths on names other than contexts (a `layerSet` input, a lambda variable, a list element, all read by the wall draft); `layerSet` and `profileSet` as types of derived values and columns; `point`, `vector`, `frame`, `list` and `record` as declared types; what the representation identifiers `FootPrint`, `Annotation` and `Axis` hold; the release that lifts the upright-only hosted placement ([Hosts and cutting](#hosts-and-cutting)); and how the carrier's release rule applies where no record gives a `language`: a plain host, and a project node's `bakeProfile.cutHeight` in a file that mixes releases ([Release](#definition-documents), [IFCX carrier](#ifcx-carrier)).
+37. Named, not yet specified. These constructs of releases after 1.0 are named in this sketch or the ADRs but have no row, so no release allows them, or a row whose members are only named, so a document using them loads but their meaning is not fixed: `fill` and `textAnchor` and their members; an optional derived `section` and whether it is an op; what the members of `sweep`, `sweepLayers` and `polyline3` mean, and the members of path, layer set, profile set and join records; the member kind of a `use` op's `context`; the signatures of `range`, `map` and the path functions; field paths on names other than contexts (a `layerSet` input, a lambda variable, a list element, all read by the wall draft); `layerSet` and `profileSet` as types of derived values and columns; `point`, `vector`, `frame`, `list` and `record` as declared types; what the representation identifiers `FootPrint`, `Annotation` and `Axis` hold; the release that lifts the upright-only hosted placement ([Hosts and cutting](#hosts-and-cutting)); and how the carrier's release rule applies where no record gives a `language`: a plain host, and a project node's `bakeProfile.cutHeight` in a file that mixes releases ([Release](#definition-documents), [IFCX carrier](#ifcx-carrier)).
 38. Whether the step test keeps the tie rule step 4 states, taken from the example tools, for (v − base) / step exactly midway between two integers ([Evaluation and errors](#evaluation-and-errors), step 4).
 39. What the members of the 1.1 2D ops mean: `from`, `to`, `center`, `radius`, `start`, `end`, `points`, `closed` ([Ops](#ops), [View cut and authored 2D](#view-cut-and-authored-2d)).
 40. The window's hinge convention against IFC handing and EN 12519 ([Annex B](#annex-b-observations-about-other-implementations-informative)).

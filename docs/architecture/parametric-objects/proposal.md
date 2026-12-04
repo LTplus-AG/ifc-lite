@@ -17,9 +17,7 @@ parametric parts are rarely used, because kernels solve constraints differently
 `Expression` attribute, but its documentation says the IFC model cannot derive the dependent
 value from it ([IFC 4.3 documentation source](https://github.com/buildingSMART/IFC4.3.x-development/blob/master/docs/schemas/resource/IfcPropertyResource/Entities/IfcPropertyDependencyRelationship.md)).
 ifcx-param proposes a formula language that is not executable code, designed so that two tools
-evaluate it to the same numbers. No conforming evaluator exists yet to show this. The proposal
-does not remove the per-tool maintenance above: no release described here produces native
-objects of any authoring tool.
+evaluate it to the same numbers. No conforming evaluator exists yet to show this.
 
 ## Scope and non-goals
 
@@ -114,7 +112,8 @@ A revision of part 1, ISO/AWI 16757-1, started on 2026-04-23 in ISO/TC 59/SC 13/
 ([DIN project page](https://www.din.de/en/getting-involved/standards-committees/nabau/projects/wdc-proj:din21:402225415)).
 ifcx-param aims to evaluate without executable code and to carry its data in IFCX next to
 stored meshes. The table uses public previews and papers only. "Sketched" means described in
-the spec sketch with details open; "in the examples" means present in the example files:
+the spec sketch with details open; "in the examples" means the example files show it and no rule
+fixes it yet:
 
 | Feature | ifcx-param today | ISO 16757 / VDI 3805 |
 |---|---|---|
@@ -256,4 +255,4 @@ A formal submission to buildingSMART would follow only when these are met:
    definition from an MC data sheet, recorded against their time for the same product in their
    current tool.
 7. **Demo.** An ETIM MC row becomes an IFCX instance, and its IFC4 export opens with correct
-   types through the standard IFC import of two authoring tools, with no plug-in.
+   types through the standard IFC import of two authoring tools.

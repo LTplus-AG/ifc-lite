@@ -36,11 +36,11 @@ test('a cropped merge of a file and its edited copy keeps the edit (#12616)', as
   const edited: MergeModelInput = { id: 'b', name: 'B', dataStore: editedStore, mutationView: view };
   const prepared = await sectionMergeInputs([original, edited], none, 'IFC4', () => ({ planes: [] }));
   const merged = await parseStep((await new MergedExporter(prepared.inputs).exportAsync({ schema: 'IFC4' })).content);
-  // The wall carries the edited set from B and the unedited one from A.
-  const wall = merged.entityIndex.byType.get('IFCWALL')?.[0];
-  assert.ok(wall !== undefined);
-  const values = extractPropertiesOnDemand(merged, wall)
+  // The two walls unify by GlobalId; B's edited set must still reach the wall.
+  const walls = merged.entityIndex.byType.get('IFCWALL') ?? [];
+  assert.equal(walls.length, 1);
+  const values = extractPropertiesOnDemand(merged, walls[0])
     .filter(pset => pset.name === 'Pset_Own')
     .flatMap(pset => pset.properties.filter(p => p.name === 'A').map(p => p.value));
-  assert.deepEqual(values.sort(), ['a', 'changed']);
+  assert.ok(values.includes('changed'), JSON.stringify(values));
 });

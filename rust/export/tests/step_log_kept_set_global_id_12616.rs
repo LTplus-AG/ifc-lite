@@ -14,6 +14,9 @@ const SOURCE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nD
 #30=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);\n\
 #32=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30));\n\
 #33=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#32);\n\
+#40=IFCPROPERTYSINGLEVALUE('S',$,IFCLABEL('s'),$);\n\
+#41=IFCPROPERTYSET('2sharedSetGlobalId0001',$,'Pset_Shared',$,(#40));\n\
+#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#8,#9),#41);\n\
 #50=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('t'),$);\n\
 #51=IFCPROPERTYSET('3twoRelSetGlobalId0001',$,'Pset_TwoRels',$,(#50));\n\
 #52=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',$,$,$,(#8),#51);\n\
@@ -66,4 +69,13 @@ fn of_two_elements_on_separate_relations_the_edited_one_keeps_its_relation_globa
     let copy = output.lines().find(|l| l.contains("'Pset_TwoRels'") && !l.starts_with("#51=")).expect("copy");
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('3twoRelRelAGlobalId001'"), "{output}");
+}
+
+#[test]
+fn a_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
+    let output = export_edit("Pset_Shared", "S");
+    assert!(output.contains("#41=IFCPROPERTYSET('2sharedSetGlobalId0001'"), "{output}");
+    assert!(output.contains("#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#9),#41);"), "{output}");
+    let copy = output.lines().find(|l| l.contains("'Pset_Shared'") && !l.starts_with("#41=")).expect("copy");
+    assert!(!copy.contains("'2sharedSetGlobalId0001'"), "{output}");
 }

@@ -14,6 +14,7 @@ use std::collections::HashSet;
 
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::slot_unset;
+use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
 
 /// One face: its outer loop and any inner loops, as 1-based numbers into the point list.
 pub(crate) type Face = (Vec<usize>, Vec<Vec<usize>>);
@@ -26,27 +27,32 @@ pub(crate) struct Plan {
     pub(crate) inner_left: usize,
 }
 
+/// The one STEP number `token` spells, comments and whitespace around it read as space:
+/// `1/* corner */` is 1, `1/* c */2` is no number.
+fn step_number(token: &str) -> Option<StepNumber<'_>> {
+    let bytes = token.as_bytes();
+    let start = skip_step_trivia(bytes, 0)?;
+    let (number, len) = read_step_number(&bytes[start..])?;
+    (skip_step_trivia(bytes, start + len)? == bytes.len()).then_some(number)
+}
+
 pub(crate) fn index_list(token: &str) -> Option<Vec<usize>> {
     list_items(token)?
         .iter()
-        .map(|t| {
-            let t = t.trim();
-            // A STEP integer may carry a sign; a leading `+` is still an index.
-            let t = t.strip_prefix('+').unwrap_or(t);
-            (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| t.parse().ok())
-                .flatten()
+        .map(|t| match step_number(t)? {
+            StepNumber::Integer(n) => usize::try_from(n).ok(),
+            _ => None,
         })
         .collect()
 }
 
 /// Whether a point coordinate token spells a finite number.
 fn finite(token: &str) -> bool {
-    let t = token.trim();
-    t.bytes()
-        .next()
-        .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.'))
-        && t.parse::<f64>().is_ok_and(f64::is_finite)
+    match step_number(token) {
+        Some(StepNumber::Integer(_)) => true,
+        Some(StepNumber::Real(value)) => value.is_finite(),
+        _ => false,
+    }
 }
 
 /// The points of an `IfcCartesianPointList3D` `CoordList`, each as its trimmed tuple, or `None` when it is not a list of 3D points.

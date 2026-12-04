@@ -225,6 +225,11 @@ impl Tessellation {
         std::mem::take(&mut self.added)
     }
 
+    /// The attribute values written without their source value: each populated `Normals` and `TagList`.
+    pub(crate) fn values_dropped(&self) -> usize {
+        self.normals + self.tag_lists
+    }
+
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.brep + self.surface > 0 {

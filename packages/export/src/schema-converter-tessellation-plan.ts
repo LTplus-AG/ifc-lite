@@ -17,6 +17,7 @@
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotUnset } from './schema-converter-structural-source.js';
 import { parseStepNumber } from './step-slot-grammar.js';
+import { withoutComments } from './step-comment-skip.js';
 
 /** One face: its outer loop and any inner loops, as 1-based numbers into the point list. */
 export interface Face { outer: number[]; inner: number[][] }
@@ -29,10 +30,11 @@ export interface Plan {
 }
 
 // A STEP integer may carry a sign; a leading `+` is still an index, and `0` or a negative one fails the bounds check later.
-const isIndex = (s: string): boolean => /^\s*\+?\d+\s*$/.test(s);
+const isIndex = (s: string): boolean => /^\+?\d+$/.test(s);
 export const indexList = (token: string | undefined): number[] | null => {
-  const items = listItems(token);
-  return items && items.every(isIndex) ? items.map(Number) : null;
+  // A comment reads as a space: `1/* corner */` is the index 1, `1/* c */2` is not one index.
+  const items = listItems(token)?.map(withoutComments);
+  return items?.every(isIndex) ? items.map(Number) : null;
 };
 
 /** The points of an `IfcCartesianPointList3D` `CoordList`, each as its trimmed tuple, or why it is not one. */

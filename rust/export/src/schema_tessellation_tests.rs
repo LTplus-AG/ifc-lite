@@ -127,6 +127,30 @@ fn normals_are_dropped_and_reported() {
 }
 
 #[test]
+fn dropped_normals_count_as_dropped_attribute_values() {
+    let dropped = |normals: &str| {
+        export_step_with_diagnostics(model("IFC4", &cube(".T.", normals)).as_bytes(), &to2x3())
+            .unwrap()
+            .1
+            .attribute_values_dropped
+    };
+    assert_eq!(dropped("(((0.,0.,1.)))"), 1);
+    assert_eq!(dropped("$"), 0);
+}
+
+#[test]
+fn a_comment_inside_coord_index_reads_as_a_space() {
+    let commented = cube(".T.", "$").replace("((1,3,2),", "((1/* corner */,3,2),");
+    let (out, _) = convert("IFC4", &commented).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
+    // A comment between two digits parts them: that is no index, the set is not converted, and
+    // its point list, which a converted set would have consumed, refuses first.
+    let split = cube(".T.", "$").replace("((1,3,2),", "((1/* c */2,3,2),");
+    let error = convert("IFC4", &split).unwrap_err();
+    assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{error}");
+}
+
+#[test]
 fn coord_index_goes_through_pn_index() {
     let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(5.,0.,0.),(5.,5.,0.),(9.,9.,9.)));\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),(3,1,2));\n{}", shape("#11"));
     let (out, _) = convert("IFC4", &data).unwrap();
@@ -272,7 +296,9 @@ fn a_polygonal_texture_map_goes_with_its_texture_coordinate_records() {
 #[test]
 fn a_face_another_record_still_names_is_kept_and_refuses_the_export() {
     let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));\n#20=IFCINDEXEDPOLYGONALFACE((1,2,3));\n#11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);\n#31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);\n{}", shape("#11"));
-    assert!(convert("IFC4", &data).is_err());
+    // The face is kept, so the export refuses it by name: had it been left out, #31 would refuse instead.
+    let error = convert("IFC4", &data).unwrap_err();
+    assert!(error.contains("#20 (IFCINDEXEDPOLYGONALFACE)"), "{error}");
 }
 
 #[test]
@@ -281,13 +307,15 @@ fn a_tag_list_an_ifc4x3_point_list_discards_is_reported() {
         &format!("POINTLIST3D({CUBE_POINTS})"),
         &format!("POINTLIST3D({CUBE_POINTS},('a','b','c','d','e','f','g','h'))"),
     );
-    let (_, warnings) = convert("IFC4X3", &tagged).unwrap();
+    let (_, stats, warnings) =
+        export_step_with_diagnostics(model("IFC4X3", &tagged).as_bytes(), &to2x3()).unwrap();
     assert!(
         warnings
             .join("\n")
             .contains("1 IfcCartesianPointList3D TagList"),
         "{warnings:?}"
     );
+    assert_eq!(stats.attribute_values_dropped, 1);
     let unset = cube(".T.", "$").replace(
         &format!("POINTLIST3D({CUBE_POINTS})"),
         &format!("POINTLIST3D({CUBE_POINTS},$)"),

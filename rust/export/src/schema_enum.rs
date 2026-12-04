@@ -231,7 +231,8 @@ pub(crate) struct ConversionChecks {
     pub(crate) merged: bool,
     /// Non-`$` source values the converted record has no slot for (#7683):
     /// a trimmed tail, an alignment proxy's attributes past IfcProduct's, and
-    /// by-name remap sources with no same-named target attribute.
+    /// by-name remap sources with no same-named target attribute, and the
+    /// face set Normals and point list TagLists tessellation drops (#12565).
     pub(crate) attribute_values_dropped: usize,
     upgrade_omissions: Vec<String>,
 }
@@ -271,6 +272,7 @@ impl ConversionChecks {
             return checks;
         }
         checks.tessellation = crate::schema_tessellation::Tessellation::scan(content, from, to, kept, &mut *allocate);
+        checks.attribute_values_dropped += checks.tessellation.values_dropped();
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
         match (from, to) {
             ("IFC2X3", "IFC4") => {

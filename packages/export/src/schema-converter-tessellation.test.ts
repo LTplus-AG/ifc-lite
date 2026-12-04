@@ -46,6 +46,15 @@ describe('tessellated face sets in an IFC2X3 conversion (#12565)', () => {
     expect(record(step, 10)).toBeUndefined();
   });
 
+  it('reads a comment inside CoordIndex as a space', async () => {
+    const commented = cube('.T.').replace('((1,3,2),', '((1/* corner */,3,2),');
+    expect(record((await convert(commented)).step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    // A comment between two digits parts them: that is no index, the set is not converted, and
+    // its point list, which a converted set would have consumed, refuses first.
+    const split = cube('.T.').replace('((1,3,2),', '((1/* c */2,3,2),');
+    await expect(convert(split)).rejects.toThrow(/#10=IFCCARTESIANPOINTLIST3D/);
+  });
+
   it('reads CoordIndex as 1-based: the first loop names points 1, 3, 2 of the list', async () => {
     const { step } = await convert(cube('.T.'));
     const loop = lines(step).find((l) => l.includes('=IFCPOLYLOOP('))!;
@@ -245,7 +254,8 @@ ${shape(12, '#11')}`;
 #11=IFCPOLYGONALFACESET(#10,.F.,(#20),$);
 #31=IFCTEXTURECOORDINATEINDICES((1,2,3),#20);
 ${shape(12, '#11')}`;
-    await expect(convert(data)).rejects.toThrow(/IFCINDEXEDPOLYGONALFACE|IFCTEXTURECOORDINATEINDICES/);
+    // The face is kept, so the export refuses it by name: had it been left out, #31 would refuse instead.
+    await expect(convert(data)).rejects.toThrow(/#20=IFCINDEXEDPOLYGONALFACE/);
   });
 
   it('reports the TagList of an IFC4X3 point list it discards, in the export and in the preview', async () => {

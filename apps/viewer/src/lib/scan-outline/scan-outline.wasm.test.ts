@@ -76,7 +76,9 @@ describe('scan outline through the real wasm engine (#6871)', () => {
       assert.equal(poly.layer, SCAN_OUTLINE_DXF_LAYER);
       assert.equal(poly.closed, true);
       poly.vertices.forEach((v, k) => {
-        const want = transform(layer.rings[r][k]);
+        // A plan's drawing Y is negated by `exportToDXF` before the transform (#12563).
+        const p = layer.rings[r][k];
+        const want = transform({ x: p.x, y: -p.y });
         assert.ok(Math.abs(v.x - want.x) < 1e-6 && Math.abs(v.y - want.y) < 1e-6, `ring ${r} vertex ${k}`);
       });
     });

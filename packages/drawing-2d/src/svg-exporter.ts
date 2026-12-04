@@ -13,7 +13,7 @@
  */
 
 import { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
-import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, Bounds2D } from './types.js';
+import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type Point2D, type Bounds2D } from './types.js';
 import type { HatchLine } from './hatch-generator.js';
 import { HatchGenerator } from './hatch-generator.js';
 import { createHatchPatternDefs } from './svg-hatch-patterns.js';
@@ -29,7 +29,7 @@ import {
 import {
   computeTransform,
   scaleLabel,
-  sheetFlipsY,
+  sheetFlipsX, sheetFlipsY,
   transformPoint,
   type Transform2D,
 } from './svg-transform.js';
@@ -121,7 +121,7 @@ export class SVGExporter {
       underlays = [],
     } = options;
 
-    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane));
+    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);
@@ -164,7 +164,7 @@ export class SVGExporter {
     }
 
     // Layer: Cut lines (top)
-    const cutLines = drawing.lines.filter((l) => l.category === 'cut');
+    const cutLines = drawing.lines.filter((l) => l.category === 'cut' && l.visibility !== 'hidden');
     if (cutLines.length > 0) {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }
@@ -247,7 +247,7 @@ export class SVGExporter {
   }
 
   private renderLine(line: DrawingLine, transform: Transform2D): string {
-    const style = getLineStyle(line.category, line.ifcType);
+    const style = getLineStyle(styleCategoryOf(line), line.ifcType);
     const p0 = transformPoint(line.line.start, transform);
     const p1 = transformPoint(line.line.end, transform);
 

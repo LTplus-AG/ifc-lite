@@ -13,7 +13,7 @@ import { resolvedGeometryOptions, type HeadlessBackendOptions } from './options.
 import { createHeadlessRoomBackend } from './headless-backend-room.js';
 import { createRecordedModellingBackend } from './headless-backend-modelling.js';
 import { createRecordedRoofBackend } from './headless-backend-roof.js';
-import { withWallAutojoinAppend } from '@ifc-lite/create';
+import { removeProductRecorded, withWallAutojoinAppend } from '@ifc-lite/create';
 
 export function createHeadlessStoreAdapter(
   dataStore: IfcDataStore, modelId: string, get: () => StoreEditor, assertKnownModelId: (id: string) => void,
@@ -38,7 +38,7 @@ export function createHeadlessStoreAdapter(
         return { modelId, expressId: ref.expressId };
       });
     },
-    removeEntity: (ref) => get().removeEntity(ref.expressId),
+    removeEntity: (ref) => removeProductRecorded(dataStore, get(), ref.expressId),
     setPositionalAttribute: (ref, index, value) => {
       get().setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);
     },

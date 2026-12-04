@@ -59,7 +59,7 @@ fn aabb_contains(p: [f64; 3], bb: &Aabb, pad: f64) -> bool {
 /// Slab test: whether the segment `p`→`far` intersects `bb` grown by `pad`.
 /// Conservative — returns true on any rounding-ambiguous near-miss so the BVH
 /// never drops a triangle the exact ray-cast would hit.
-fn seg_hits_aabb(p: [f64; 3], far: [f64; 3], bb: &Aabb, pad: f64) -> bool {
+pub(crate) fn seg_hits_aabb(p: [f64; 3], far: [f64; 3], bb: &Aabb, pad: f64) -> bool {
     let (mut tmin, mut tmax) = (0.0f64, 1.0f64);
     for k in 0..3 {
         let (lo, hi) = (bb.0[k] - pad, bb.1[k] + pad);

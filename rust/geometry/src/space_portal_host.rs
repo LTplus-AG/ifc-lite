@@ -82,6 +82,11 @@ pub(super) fn require_clearance(
     Ok(())
 }
 
+/// Whether a segment touches a triangle, both in the common frame.
+pub(crate) fn segment_touches(segment: [[f64; 3]; 2], corners: [[f64; 3]; 3]) -> bool {
+    segment_hits_triangle(segment.map(Vector3::from), corners.map(Vector3::from))
+}
+
 fn vertex(mesh: &Mesh, index: u32) -> Result<Vector3<f64>, PortalRefusal> {
     let xyz = mesh.positions.chunks_exact(3).nth(index as usize);
     match xyz {

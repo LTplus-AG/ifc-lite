@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use ifc_lite_core::IfcType;
 use ifc_lite_geometry::{
     space_index::SpaceIndex,
-    space_portal::{probe_point, PortalRefusal, PortalSide},
+    space_portal::{probe_past_face, probe_point, PortalRefusal, PortalSide},
     Mesh,
 };
 use serde::Serialize;
@@ -256,20 +256,20 @@ fn circulation(
 
     let mut ends = [None; 2];
     for (index, sign) in [-1.0, 1.0].into_iter().enumerate() {
-        let along = sign * (portal.width / 2.0 + 0.05);
         let mut sides = [PortalSide::NoRoom; 3];
         for (lane, side) in [-0.25, 0.0, 0.25].into_iter().zip(&mut sides) {
             let across = lane * portal.depth;
             let [x, y] = portal.across;
-            *side = probe_point(
+            // From the run end to the landing probe just past it.
+            let path = [portal.width / 2.0, portal.width / 2.0 + 0.05].map(|reach| {
+                let along = sign * reach;
                 [
                     portal.center[0] + along * x - across * y,
                     portal.center[1] + along * y + across * x,
                     heights[index] + 0.25,
-                ],
-                rooms,
-                budget,
-            )?;
+                ]
+            });
+            *side = probe_past_face(path, element, rooms, budget)?;
         }
         if let [PortalSide::Room(a), PortalSide::Room(b), PortalSide::Room(c)] = sides {
             if a == b && b == c {

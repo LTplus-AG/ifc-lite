@@ -276,15 +276,14 @@ An input has `type`, and optionally `default`, `range`, `step`, `optional`, `sco
 `step` is positive; zero or a negative step is a load error. A `default`, `range` bound or `step`
 that is not a literal of the input's type is a load error. Only quantity and integer inputs take
 `range`, a list of two bounds, and `step`; either on another input, or a `range` of another shape,
-is a load error, and so is an angle input that writes some of its `range` bounds and `step` in
-`deg` and others not. An input without a default that is
-not `"optional": true` is a load error. A schedulable input without `uri` is a load error; its identity
-on schedules is `(uri, portCode?)`: `portCode` tells apart two inputs with the same `uri`, such as
-the drain diameter of port 1 and port 2. v1.0 input types are the
-[value types](#values-types-and-units), `material`, `{"enum": "<name>"}` and slot inputs ([`use` and
-slots](#use-and-slots)); any other type is a load error. A material `default` is a `{uri}` literal;
-a writer MUST resolve it to a material node and write `{ref}`, so no value key or hash holds the
-URI.
+is a load error, and so is an angle input that writes some of its `range` bounds and `step` in `deg`
+and others not. An input without a default that is not `"optional": true` is a load error. A
+schedulable input without `uri` is a load error; its identity on schedules is `(uri, portCode?)`:
+`portCode` tells apart two inputs with the same `uri`, such as the drain diameter of port 1 and
+port 2. v1.0 input types are the [value types](#values-types-and-units), `material`, `{"enum": "<name>"}`
+and slot inputs ([`use` and slots](#use-and-slots)); any other type is a load error. A material
+`default` is a `{uri}` literal; a writer MUST resolve it to a material node and write `{ref}`, so no
+value key or hash holds the URI.
 
 ### Tables and data packages
 

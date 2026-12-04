@@ -300,10 +300,12 @@ function loadChecks(d) {
     if (!stepped && (Object.hasOwn(inp, 'range') || Object.hasOwn(inp, 'step'))) throw new Error(`inputs.${id}: range and step need a quantity or integer input`);
     if (Object.hasOwn(inp, 'range') && !(Array.isArray(inp.range) && inp.range.length === 2)) throw new Error(`inputs.${id}: range is a list of two bounds`);
     const bounds = [...(inp.range || []), ...(Object.hasOwn(inp, 'step') ? [inp.step] : [])];
-    const fits = (b) => (dim ? isTypedLiteral(b) && 'q' in b && jcs(quantity(b).dim) === jcs(dim)
-      : t === 'integer' ? Number.isSafeInteger(b)
-        : t === 'boolean' || t === 'string' ? typeof b === t
-          : !isPlainObject(t) || !t.enum || (isTypedLiteral(b) && b.enum === t.enum && memberIds(enums[t.enum]).includes(b.member)));
+    const fits = (b) => {
+      if (dim) return isTypedLiteral(b) && 'q' in b && jcs(quantity(b).dim) === jcs(dim);
+      if (t === 'integer') return Number.isSafeInteger(b);
+      if (t === 'boolean' || t === 'string') return typeof b === t;
+      return !t.enum || (isTypedLiteral(b) && b.enum === t.enum && memberIds(enums[t.enum]).includes(b.member));
+    };
     const literals = { 'range[0]': inp.range?.[0], 'range[1]': inp.range?.[1], step: inp.step, default: inp.default ?? undefined };
     for (const [member, b] of Object.entries(literals)) {
       if (b !== undefined && !fits(b)) throw new Error(`inputs.${id}.${member} is not a literal of the input's type`);

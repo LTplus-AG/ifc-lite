@@ -25,6 +25,7 @@ import { offerErrorReport } from '@/lib/error-reports/context';
 
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { posthog } from '@/lib/analytics';
 import { reloadKeepingOpenModels } from '@/lib/reload-resume';
@@ -190,14 +191,15 @@ function ChunkErrorFallback({
     return (
       <div role="alert" className="flex h-full items-center gap-2 px-3 whitespace-nowrap">
         <span className="text-xs text-muted-foreground" title={detail}>{message}</span>
-        <button
+        <Button
           type="button"
           onClick={reload}
-          className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-colors hover:bg-accent"
+          variant="outline"
+          size="sm"
         >
-          <RefreshCw className="h-3 w-3" aria-hidden />
+          <RefreshCw aria-hidden />
           {t('viewerShell.chunkError.reload')}
-        </button>
+        </Button>
       </div>
     );
   }

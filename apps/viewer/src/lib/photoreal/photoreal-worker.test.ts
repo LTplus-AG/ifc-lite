@@ -57,7 +57,8 @@ it('Render shows only the current completed worker view and preserves the raster
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     indices: new Uint32Array([0, 1, 2]),
   };
-  const pieces = [mesh, { ...mesh, expressId: 2 }];
+  const wall2 = { ...mesh, expressId: 2, positions: Float32Array.of(0, 0, 0, 3, 0, 0, 0, 2, 0) };
+  const pieces = [mesh, wall2];
   let geometryChanged: (() => void) | undefined;
   let cameraX = 0;
   const renderer = Object.assign(Object.create(null) as Renderer, {
@@ -138,6 +139,12 @@ it('Render shows only the current completed worker view and preserves the raster
   const replacementRun = commands.at(-1);
   assert.equal(replacementRun?.type, 'run', 'later edits must not postpone the first scheduled scan');
   assert.ok(replacementRun.view.revision > secondRun.view.revision);
+  const replacementScene = commands.filter(command => command.type === 'scene').at(-1);
+  assert.equal(replacementScene?.type, 'scene');
+  assert.notEqual(replacementScene, scene);
+  assert.equal(replacementScene.scene.groups.length, 1);
+  assert.deepEqual(replacementScene.scene.groups[0].positions, wall2.positions);
+  assert.deepEqual(replacementScene.scene.groups[0].indices, wall2.indices);
   worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
   pieces.pop();

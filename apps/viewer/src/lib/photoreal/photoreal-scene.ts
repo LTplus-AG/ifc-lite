@@ -13,7 +13,7 @@
  * elements but only tens to hundreds of distinct appearances.
  */
 
-import { visibleMergedMesh } from './photoreal-merged-mesh.js';
+import { isPhotorealExcludedType, visibleMergedMesh } from './photoreal-merged-mesh.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { yieldForPaint } from '@ifc-lite/data';
 import { PhotorealSignature } from './photoreal-signature.js';
@@ -49,21 +49,8 @@ export interface PhotorealSceneSource {
 export interface PhotorealVisibility {
   hiddenIds?: ReadonlySet<number>;
   isolatedIds?: ReadonlySet<number> | null;
+  ownerType?: (id: number) => string | undefined;
 }
-
-/**
- * IFC types never rendered in Render mode, whatever the viewer shows: they
- * are documentation or abstract volumes, not built matter. Rendered, spaces
- * and zones fill rooms with opaque boxes and block all light; grids and
- * annotations become floating lines; openings and virtual elements are
- * cutters. Upper-case STEP names, compared case-insensitively.
- */
-export const PHOTOREAL_EXCLUDED_TYPES: ReadonlySet<string> = new Set([
-  'IFCSPACE', 'IFCSPATIALZONE', 'IFCZONE', 'IFCEXTERNALSPATIALELEMENT',
-  'IFCGRID', 'IFCGRIDAXIS', 'IFCANNOTATION',
-  'IFCOPENINGELEMENT', 'IFCOPENINGSTANDARDCASE', 'IFCVOIDINGFEATURE',
-  'IFCVIRTUALELEMENT',
-]);
 
 interface PendingGroup {
   material: PhotorealMaterialInput;
@@ -75,8 +62,8 @@ interface PendingGroup {
 /** The same filter the collector applies: what Render traces of this piece. */
 function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): boolean {
   if ((md.geometryClass ?? 0) === 2) return false;
-  if (md.ifcType && PHOTOREAL_EXCLUDED_TYPES.has(md.ifcType.toUpperCase())) return false;
   if (md.entityIds?.length) return true;
+  if (isPhotorealExcludedType(md.ifcType)) return false;
   if (visibility.hiddenIds?.has(md.expressId)) return false;
   if (visibility.isolatedIds && !visibility.isolatedIds.has(md.expressId)) return false;
   return true;

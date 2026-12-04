@@ -142,6 +142,24 @@ describe('collectPhotorealScene', () => {
     assert.notEqual(visible.signature, isolated.signature);
   });
 
+  it('traces only the wall in a merged wall and space batch (#12386)', () => {
+    const wall = triangle(2, [0, 0, 0], grey, { ifcType: 'IfcWall' });
+    const mixed = triangle(1, [0, 0, 0], grey, {
+      ifcType: 'IfcSpace',
+      positions: Float32Array.of(20, 0, 0, 21, 0, 0, 20, 1, 0, ...wall.positions),
+      normals: Float32Array.of(...wall.normals, ...wall.normals),
+      indices: Uint32Array.of(0, 1, 2, 3, 4, 5),
+      entityIds: Uint32Array.of(1, 1, 1, 2, 2, 2),
+    });
+    const ownerType = (id: number) => id === 1 ? 'IfcSpace' : 'IfcWall';
+    const expected = collectPhotorealScene(sourceOf([wall]));
+    for (const ifcType of ['IfcSpace', 'IfcWall']) {
+      const scene = collectPhotorealScene(sourceOf([{ ...mixed, ifcType }]), { ownerType });
+      assert.deepEqual(scene.groups, expected.groups);
+      assert.deepEqual(scene.bounds, expected.bounds);
+    }
+  });
+
   it('always leaves out spaces, grids, annotations and openings, even when visible', () => {
     const meshes = [
       triangle(1, [0, 0, 0], grey, { ifcType: 'IfcWall' }),

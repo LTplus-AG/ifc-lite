@@ -344,7 +344,7 @@ export default defineConfig(({ mode }) => {
               name: 'ifcx-parser',
               priority: 100,
               includeDependenciesRecursively: false,
-              test: /\/packages\/ifcx\/src\/(index|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
+              test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
             tslibChunkGroup,
             quickjsRuntimeChunkGroup,

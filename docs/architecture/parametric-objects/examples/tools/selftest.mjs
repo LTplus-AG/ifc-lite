@@ -894,10 +894,13 @@ const direct = [
     return ['https://example.org:bogus/x', 'https://[::1/x', 'https://example.org:80:80/x', 'https://:80/x', 'http://example.org', 'https://[.]/x', 'https://[1:2]/x',
       'https://a\\b/x', 'https://exa"mple/x', 'https://exa\u0000mple/x', 'https://example.org:99999/x', 'https://example.org/a\\b'].every(uri)
       && ['https://example.org:8080/x', 'https://example.org/x', 'https://[::1]:80/x', 'https://[2001:db8::1]/x', 'https://example.org?q=1'].every((u) => !throws(() => lower({ inputs: {}, uri: u }))); }],
-  ['ifc.type reads no instance-scoped input through a datum, by its expression or through the datum its offset names', () => {
+  ['ifc.type reads no instance-scoped input through a datum, by its expression or through a datum its members name', () => {
     const d = (datums) => ({ language: 'ifcx-param/1.3', inputs: { width: { type: 'length', scope: 'instance', default: len('1') } }, datums, ifc: { type: { ElementType: '= format(edge, "0.0")' } } });
     return rejects(d({ edge: { plane: 'x', at: '= width' } }), /ifc.type reads width/)
       && rejects(d({ base: { plane: 'x', at: '= width' }, edge: { offset: 'base', by: len('0') } }), /ifc.type reads width/)
+      && rejects(d({ a: { plane: 'x', at: '= width' }, b: { plane: 'x', at: len('0') }, edge: { midpoint: ['a', 'b'] } }), /ifc.type reads width/)
+      && rejects(d({ f: { frame: { origin: '= [width, 0 m, 0 m]' } }, edge: { plane: 'x', at: len('0'), in: 'f' } }), /ifc.type reads width/)
+      && rejects(d({ a: { plane: 'x', at: '= width' }, p: { plane: 'x', at: len('0') }, edge: { mirror: 'a', about: 'p' } }), /ifc.type reads width/)
       && !throws(() => lower(d({ edge: { plane: 'x', at: len('0') } }))); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],

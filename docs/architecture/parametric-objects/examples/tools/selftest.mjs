@@ -120,9 +120,9 @@ const cases = [
     p.children['definition:' + '0'.repeat(64)] = p.children[k]; delete p.children[k]; }],
   ['classification invented on the unclassified elbow type', 'caught', (f) => {
     elbowType(f).attributes[P + 'classification'] = typeRow(f, 'B600').attributes[P + 'classification']; }],
-  ['manufacturer removed from the basin definition and from its type nodes, repinned', 'caught', (f) => {
-    editBasin(f, (d) => { delete d.manufacturer; });
-    for (const n of f.data) if (n.attributes?.[P + 'catalog']?.manufacturer === 'Example Sanitary Ltd') delete n.attributes[P + 'catalog'].manufacturer; }],
+  ['manufacturer set to null in the basin definition and on its type nodes, repinned', 'caught', (f) => {
+    editBasin(f, (d) => { d.manufacturer = null; });
+    for (const n of f.data) if (n.attributes?.[P + 'catalog']?.manufacturer === 'Example Sanitary Ltd') n.attributes[P + 'catalog'].manufacturer = null; }],
   ['classification removed from the B600 type', 'caught', (f) => { delete typeRow(f, 'B600').attributes[P + 'classification']; }],
   ['property column value changed on the B600 type', 'caught', (f) => { typeRow(f, 'B600').attributes['bsi::ifc::prop::Description'] = 'other'; }],
   ['package width cell differs from the type value, mustMatchRow true', 'caught', (f) => {

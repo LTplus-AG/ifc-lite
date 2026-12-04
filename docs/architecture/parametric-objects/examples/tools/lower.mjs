@@ -476,8 +476,9 @@ export function lower(doc) {
     if (kind.object) {
       if (!isMap(x)) return expr(x, where);
       // A frame, its `rotate` or a mirror plane written as an object, in every release: its listed
-      // members only, `rotate` from v1.3 (or with no declared language), a plane exactly one of x, y, z.
-      if (kind === FRAME && Object.hasOwn(x, 'rotate') && Object.hasOwn(doc, 'language') && doc.language !== V13) throw new Error(`${where}.rotate needs ${V13}`);
+      // members only, `rotate` from v1.3 (an unknown or missing language is left to loadChecks), a plane
+      // exactly one of x, y, z.
+      if (kind === FRAME && Object.hasOwn(x, 'rotate') && LANGUAGES.includes(doc.language) && LANGUAGES.indexOf(doc.language) < LANGUAGES.indexOf(V13)) throw new Error(`${where}.rotate needs ${V13}`);
       closed(x, Object.keys(kind.object), where);
       if (kind === MIRROR_PLANE && Object.keys(x).length !== 1) throw new Error(`${where}: a mirror plane has one of x, y, z`);
       return shaped(x, kind.object, where);

@@ -336,9 +336,8 @@ export class SceneCompact {
     if (streaming) for (const [, kept] of moving) this.editPieces.add(kept);
     let failure: unknown, failed = false;
     try { scene.appendToBatches(sources, this.gpu!.device, this.gpu!.pipeline, streaming, true); } catch (error) { failure = error; failed = true; }
-    // The append validates before it changes anything and builds GPU batches last. It refuses exactly the
-    // meshes `demoteChosen` kept back (an undrawable placed origin, #12668), so it skips none of these; if
-    // it threw before registering them they are in no bucket: the pages still draw them, so pages and registrations stay.
+    // The append skips none of these (it refuses only what `demoteChosen` kept back, #12668) and builds GPU batches
+    // last. If it threw before registering them they are in no bucket: the pages still draw them, so pages and registrations stay.
     if (failed && !moving.every(([, kept]) => scene.meshDataMap.get(kept.expressId)?.includes(kept))) {
       for (const source of sources) scene.addMeshData(source);
       throw failure;

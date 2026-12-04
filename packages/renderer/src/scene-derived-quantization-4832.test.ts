@@ -26,7 +26,6 @@ import assert from 'node:assert';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
 import { ModelBoundsTracker } from './model-bounds-tracker.js';
-import { drawableOrigin } from './renderable-coordinates.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import type { BatchedMesh } from './types.js';
 import { MAX_QUANT_EXTENT } from './quantize.js';
@@ -262,9 +261,13 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     const sliver = (origin: [number, number, number]): MeshData => ({ ...triangle(2, origin),
       positions: new Float32Array([0, 0, 0, 0.000001, 0, 0, 0, 1, 0, 1000, 0, 0, 1010, 0, 0, 1000, 10, 0]),
       indices: new Uint32Array([0, 1, 2, 3, 4, 5]) });
-    for (const origin of [[0, 0, 0], [800_000_000, 0, 0], [3.4e38, -3.4e38, 0], [3.5e38, 0, 0], [Number.NaN, 0, 0], [0, 0, -Infinity]] as Array<[number, number, number]>) {
+    const cases: Array<[[number, number, number], boolean]> = [
+      [[0, 0, 0], false], [[800_000_000, 0, 0], false], [[3.4e38, -3.4e38, 0], false],
+      [[3.5e38, 0, 0], true], [[Number.NaN, 0, 0], true], [[0, 0, -Infinity], true],
+    ];
+    for (const [origin, refused] of cases) {
       for (const mesh of [triangle(2, origin), sliver(origin), tinyTriangle(2, origin)]) {
-        assert.strictEqual(scene.refusesBucketPath(mesh), !drawableOrigin(...origin), `origin ${origin}`);
+        assert.strictEqual(scene.refusesBucketPath(mesh), refused, `origin ${origin}`);
       }
     }
   });

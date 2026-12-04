@@ -16,7 +16,7 @@ import {
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { formatDistance } from './tools/formatDistance';
 import { formatArea, computePolygonCentroid } from './tools/computePolygonArea';
-import { drawCloudOnCanvas } from './tools/cloudPathGenerator';
+import { cloudArcRadius, drawCloudOnCanvas } from './tools/cloudPathGenerator';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D, Annotation2DTool, Point2D, SelectedAnnotation2D } from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
@@ -1407,10 +1407,7 @@ export function Drawing2DCanvas({
       const p1 = cloud.points[0];
       const p2 = cloud.points[1];
 
-      // Determine arc radius based on rectangle size (in drawing coords)
-      const rectW = Math.abs(p2.x - p1.x);
-      const rectH = Math.abs(p2.y - p1.y);
-      const arcRadius = Math.min(rectW, rectH) * 0.15 || 0.2;
+      const arcRadius = cloudArcRadius(p1, p2);
 
       // Draw cloud fill
       ctx.globalAlpha = 0.05;

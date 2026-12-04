@@ -84,6 +84,12 @@ export function makeColdGeometryProvider(input: {
   }
   // Tiny decoded-chunk LRU keyed by chunk index.
   const lru = new Map<number, MeshData[]>();
+  /** Evict oldest-first to the count and byte bounds. Re-measured on every access, not only on insertion: a cached
+   *  compact mesh grows after it entered when a caller decodes it or a copy (cold restore), and `heldBytes` sees that
+   *  through `compactDecodedArrays` without reading a getter. A chunk alone over budget is evicted too (still returned). */
+  function trim(): void {
+    while (lru.size > DECODED_LRU_MAX || (lru.size > 0 && heldBytes(lru.values()) > budget)) lru.delete(lru.keys().next().value as number);
+  }
 
   async function loadChunk(index: number): Promise<MeshData[]> {
     const hit = lru.get(index);
@@ -91,6 +97,7 @@ export function makeColdGeometryProvider(input: {
       // Refresh recency
       lru.delete(index);
       lru.set(index, hit);
+      trim();
       return hit;
     }
     const info = chunks[index];
@@ -100,10 +107,7 @@ export function makeColdGeometryProvider(input: {
     // Do not evict useful neighbours for a chunk that cannot itself be retained.
     if (budget === 0 || heldBytes([meshes]) > budget) return meshes;
     lru.set(index, meshes);
-    while (lru.size > DECODED_LRU_MAX || heldBytes(lru.values()) > budget) {
-      const oldest = lru.keys().next().value as number;
-      lru.delete(oldest);
-    }
+    trim();
     return meshes;
   }
 

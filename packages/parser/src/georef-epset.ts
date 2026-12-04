@@ -185,10 +185,7 @@ function asString(value: string | number | undefined): string | undefined {
 }
 
 /** {@link asString}, with a blank name as no name, as in Rust (#12665). */
-function nonBlank(value: string | number | undefined): string | undefined {
-  const s = asString(value);
-  return s?.trim() ? s : undefined;
-}
+const nonBlank = (value: string | number | undefined): string | undefined => asString(value)?.trim() ? asString(value) : undefined;
 
 /**
  * Delegates outright rather than short-circuiting an already-`number` value.

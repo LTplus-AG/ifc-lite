@@ -26,6 +26,35 @@ pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 /// name (`SourceSetIds`, #12616).
 pub(crate) type SourceSets = HashMap<String, Option<(u32, Vec<u32>)>>;
 
+/// What [`note_source_set`] found.
+pub(crate) enum Noted {
+    /// The first set seen under the name.
+    First,
+    /// A second distinct set: the name now has no source set.
+    Conflict,
+    /// The same set again, or a name that already had two.
+    Again,
+}
+
+/// `noteSourceSet`: the element reached source set `set`, named `name`, through `rel`.
+pub(crate) fn note_source_set(sources: &mut SourceSets, name: &str, set: u32, rel: Option<u32>) -> Noted {
+    match sources.get_mut(name) {
+        None => {
+            sources.insert(name.to_string(), Some((set, rel.into_iter().collect())));
+            Noted::First
+        }
+        Some(None) => Noted::Again,
+        Some(Some((seen, rels))) if *seen == set => {
+            rels.extend(rel);
+            Noted::Again
+        }
+        Some(Some(_)) => {
+            sources.insert(name.to_string(), None);
+            Noted::Conflict
+        }
+    }
+}
+
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
 pub(crate) struct SharedSetDetachments {
@@ -161,17 +190,14 @@ impl ReuseByName {
         if !regenerated.contains(name) {
             return;
         }
-        match self.sources.get_mut(name) {
-            Some(None) => {}
-            Some(Some((seen, rels))) if *seen == set => rels.extend(rel),
-            Some(Some(_)) => {
-                self.members.insert(name.to_string(), HashMap::new());
-                self.sources.insert(name.to_string(), None);
-            }
-            None => {
-                self.sources.insert(name.to_string(), Some((set, rel.into_iter().collect())));
+        match note_source_set(&mut self.sources, name, set, rel) {
+            Noted::First => {
                 self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
             }
+            Noted::Conflict => {
+                self.members.insert(name.to_string(), HashMap::new());
+            }
+            Noted::Again => {}
         }
     }
 }

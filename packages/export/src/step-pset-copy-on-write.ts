@@ -43,6 +43,27 @@ import { readLeadingGuid } from './merged-guid.js';
  * distinct source sets share the name, so neither is the one replaced (#12616).
  */
 export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[] } | null>;
+export type SourceSetMap = Map<string, { setId: number; relIds: number[] } | null>;
+
+/**
+ * Notes that the element reached source set `setId`, named `name`, through
+ * `relId`. Says whether it is the first set seen under the name, or the second
+ * distinct one, which leaves the name with no source set.
+ */
+export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, relId?: number): 'first' | 'conflict' | undefined {
+  const seen = sets.get(name);
+  if (seen === undefined) {
+    sets.set(name, { setId, relIds: relId === undefined ? [] : [relId] });
+    return 'first';
+  }
+  if (seen === null) return undefined;
+  if (seen.setId !== setId) {
+    sets.set(name, null);
+    return 'conflict';
+  }
+  if (relId !== undefined) seen.relIds.push(relId);
+  return undefined;
+}
 
 /** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
 export interface KeptSetGlobalIdOptions {

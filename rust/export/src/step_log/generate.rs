@@ -18,7 +18,7 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::ReuseByName;
+use super::cow::{ReuseByName, SourceSets};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -155,7 +155,13 @@ fn pset_lines(
 /// `generateQuantitySetEntities`. Written in the SOURCE schema's layout
 /// (`Formula` only where the source schema declares it); the writer converts
 /// them to the target with every other record (#7378, #7682).
-fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<Line>, Unwritable> {
+fn qset_lines(
+    pass: &mut Pass<'_, '_>,
+    host: u32,
+    qsets: &[QSet],
+    replaces: &SourceSets,
+    claimed: &mut HashSet<u32>,
+) -> Result<Vec<Line>, Unwritable> {
     let mut lines = Vec::new();
     let owner = pass.owner_history_token(host);
     for qset in qsets {
@@ -180,13 +186,16 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
             refs.push(format!("#{id}"));
         }
         let set_id = pass.allocate()?;
-        let guid = global_id(pass, host, set_id);
+        let source = replaces.get(&qset.name).and_then(Option::as_ref);
+        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
+            .unwrap_or_else(|| global_id(pass, host, set_id));
         lines.push((
             set_id,
             format!("#{set_id}=IFCELEMENTQUANTITY('{guid}',{owner},{},$,$,({}));", quoted(&qset.name), refs.join(",")),
         ));
         let rel_id = pass.allocate()?;
-        let guid = global_id(pass, host, rel_id);
+        let guid = kept_global_id(pass, claimed, source.map(|(_, rels)| rels.as_slice()).unwrap_or_default())
+            .unwrap_or_else(|| global_id(pass, host, rel_id));
         lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
     }
     Ok(lines)
@@ -285,11 +294,11 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
     }
 
-    for (host, qsets) in &collected.new_qsets {
+    for (host, qsets, replaces) in &collected.new_qsets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
-        let lines = qset_lines(pass, *host, qsets)?;
+        let lines = qset_lines(pass, *host, qsets, replaces, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::QuantitySet);
         }

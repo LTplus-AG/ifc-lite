@@ -22,7 +22,7 @@ import { recordCompoundMutation, recordSessionMutation, StoreEditor, type Mutabl
 import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
 import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
 import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
-import { withAttributeEdits } from './attribute-overlay.js';
+import { MANDATORY_MC_FIELDS, withAttributeEdits } from './attribute-overlay.js';
 import { assertWritable, assessTrust } from './trust.js';
 import { planUpdate } from './plan-update.js';
 import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
@@ -212,8 +212,8 @@ export class GeoreferencingSession {
     const mcSet = facts.ePSetMapConversion;
     const mc = mcSet && MC_FIELDS.some((f) => isUnrepresentableNumericValue(mcSet.values[f])) ? null : pick(mcSet, MC_FIELDS, true);
     // The reader's own rule decides whether the sets declare anything, and which name the CRS reads as (#12731).
-    const declared = ePSetDeclaration(facts.ePSetProjectedCRS?.values['Name'], facts.ePSetMapConversion?.values['TargetCRS'],
-      mc && [mc.Eastings, mc.Northings, mc.OrthogonalHeight]);
+    const declared = ePSetDeclaration(facts.ePSetProjectedCRS?.values['Name'], mcSet?.values['TargetCRS'],
+      mc && MANDATORY_MC_FIELDS.map((f) => mc[f]));
     if (!declared) return none();
     const fromSet = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
     // With no name to resolve, the reader still names a CRS set '' (#12731).
@@ -229,7 +229,7 @@ export class GeoreferencingSession {
     }
     // The convention requires all three offsets and the reader takes a missing one as 0. Left out here, so update
     // still asks for it; said here, not as a trust reason, which would refuse update outright (#12731).
-    const unset = mc ? (['Eastings', 'Northings', 'OrthogonalHeight'] as const).filter((f) => mc[f] === undefined) : [];
+    const unset = mc ? MANDATORY_MC_FIELDS.filter((f) => mc[f] === undefined) : [];
     if (unset.length > 0) state.untrusted = [`ePSet_MapConversion has no ${unset.join(', ')}, which the reader takes as 0`];
     return state;
   }

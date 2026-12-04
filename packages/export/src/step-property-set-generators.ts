@@ -13,7 +13,7 @@ import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parse
 import type { PropertySet, QuantitySet, Quantity } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import type { SourceSetText } from './step-source-set-text.js';
+import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';

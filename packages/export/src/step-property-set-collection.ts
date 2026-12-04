@@ -11,7 +11,7 @@
  * consume. Split out of `step-property-sets.ts` (#3184).
  */
 
-import { sameSourceText, sourceSetText, type SourceSetText } from './step-source-set-text.js';
+import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { extractQuantitiesOnDemand, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';

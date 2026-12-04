@@ -36,7 +36,7 @@ import type { createSourceRefReader } from './source-ref-bounds.js';
 import type { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js'; import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import type { StepCoordinateNormalizationOptions, StepGeoreferencingOptions } from './step-coordinate-options.js';
-import type { TypeQuantitySource } from './step-type-owned-quantities.js'; import type { SourceSetText } from './step-source-set-text.js';
+import type { TypeQuantitySource } from './step-type-owned-quantities.js'; import type { SourceSetText } from './step-property-set-source-text.js';
 
 /** Options for STEP export */
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions {

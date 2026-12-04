@@ -65,6 +65,7 @@ function validateEndpoints(from: number, to: number): void {
 export interface SpatialTopologyGraph {
   doors: DoorTopologyGraph;
   occupancy: { element: number; space: number; samples_inside: number; samples_tested: number }[];
+  /** One row per room pair; a wall between several rooms has several rows. */
   shared_walls: { wall: number; spaces: [number, number] }[];
   circulation: {
     element: number;

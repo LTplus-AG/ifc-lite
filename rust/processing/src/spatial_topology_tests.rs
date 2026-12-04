@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use super::spatial_wall::shared_wall;
 use super::*;
+use ifc_lite_geometry::space_volume::SpaceVolume;
 
 fn block(low: [f32; 3], high: [f32; 3]) -> Mesh {
     let [x, y, z] = low;
@@ -51,13 +53,11 @@ fn shared_wall_requires_rooms_at_both_actual_faces() {
         (2, SpaceVolume::new(&b).unwrap()),
     ];
     let wall = block([0., 2., 0.], [4., 2.2, 3.]);
-    let row = shared_wall(10, std::slice::from_ref(&wall), &SpaceIndex::new(rooms.to_vec()), &mut 10_000)
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.spaces, [1, 2]);
+    let rows = shared_wall(10, std::slice::from_ref(&wall), &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    assert_eq!(rows.iter().map(|row| row.spaces).collect::<Vec<_>>(), [[1, 2]]);
     assert!(shared_wall(10, &[wall], &SpaceIndex::new(rooms[..1].to_vec()), &mut 10_000)
         .unwrap()
-        .is_none());
+        .is_empty());
 }
 
 // Discussion #12430. Straight flights still establish routes through their landings.
@@ -336,6 +336,72 @@ fn unrelated_unavailable_space_keeps_a_vertical_link_12430() {
     );
 }
 
+// #12540. One 6 m wall separates two rooms on one side from a single room
+// on the other. Each pair is evidence, found where the rooms face each other.
+#[test]
+fn a_wall_between_several_rooms_pairs_them_locally_12540() {
+    let first = block([0., 0., 0.], [3., 2., 3.]);
+    let second = block([3., 0., 0.], [6., 2., 3.]);
+    let across = block([0., 2.2, 0.], [6., 4., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&first).unwrap()),
+        (2, SpaceVolume::new(&second).unwrap()),
+        (3, SpaceVolume::new(&across).unwrap()),
+    ];
+    let wall = block([0., 2., 0.], [6., 2.2, 3.]);
+    let rows = shared_wall(10, std::slice::from_ref(&wall), &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    let pairs: Vec<_> = rows.iter().map(|row| (row.wall, row.spaces)).collect();
+    assert_eq!(pairs, [(10, [1, 3]), (10, [2, 3])]);
+}
+
+// #12540. A 1.2 m wall with room A along the left two thirds of one face
+// and room B along the right two thirds of the other. They face each other
+// at one station only, so the three-lane majority still pairs them.
+#[test]
+fn a_short_wall_with_offset_rooms_still_pairs_them_12540() {
+    let a = block([-0.6, -2., 0.], [0.2, 0., 3.]);
+    let b = block([-0.2, 0.2, 0.], [0.6, 2.2, 3.]);
+    let rooms = [(1, SpaceVolume::new(&a).unwrap()), (2, SpaceVolume::new(&b).unwrap())];
+    let wall = block([-0.6, 0., 0.], [0.6, 0.2, 3.]);
+    let rows = shared_wall(10, &[wall], &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    assert_eq!(rows.iter().map(|row| row.spaces).collect::<Vec<_>>(), [[1, 2]]);
+}
+
+/// A 3 m tall prism over a plan outline whose caps are the convex quads
+/// `quads` (indices into `outline`, counter-clockwise).
+fn prism(outline: &[[f32; 2]], quads: &[[u32; 4]]) -> Mesh {
+    let n = outline.len() as u32;
+    let mut positions = Vec::new();
+    for z in [0., 3.] {
+        positions.extend(outline.iter().flat_map(|&[x, y]| [x, y, z]));
+    }
+    let mut indices = Vec::new();
+    for &[a, b, c, d] in quads {
+        indices.extend([a, c, b, a, d, c]);
+        indices.extend([a + n, b + n, c + n, a + n, c + n, d + n]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        indices.extend([i, j, j + n, i, j + n, i + n]);
+    }
+    Mesh { positions, indices, ..Mesh::default() }
+}
+
+// #12540. A chevron wall fills a quarter of its fitted box. Its legs cross
+// the fitted centreline, but the fitted faces lie far from the real ones, so
+// probes from them pair rooms the wall does not separate.
+#[test]
+fn a_chevron_wall_pairs_no_rooms_12540() {
+    let outline = [[0., 0.], [3., 1.3], [6., 0.], [6., 0.4], [3., 1.7], [0., 0.4]];
+    let wall = prism(&outline, &[[0, 1, 4, 5], [1, 2, 3, 4]]);
+    assert!(SpaceVolume::new(&wall).is_some(), "the chevron is closed");
+    let a = block([0., -2., 0.], [6., -0.01, 3.]);
+    let b = block([0., 1.72, 0.], [6., 3.7, 3.]);
+    let rooms = [(1, SpaceVolume::new(&a).unwrap()), (2, SpaceVolume::new(&b).unwrap())];
+    let rows = shared_wall(10, &[wall], &SpaceIndex::new(rooms.to_vec()), &mut 1_000_000).unwrap();
+    assert!(rows.is_empty(), "{:?}", rows.iter().map(|row| row.spaces).collect::<Vec<_>>());
+}
+
 // #12540. A straight 2 m by 2 m ramp has no door-shaped footprint; the
 // rising section alone decides its run axis.
 #[test]
@@ -347,6 +413,6 @@ fn a_near_square_ramp_connects_its_landings_12540() {
         (2, SpaceVolume::new(&high).unwrap()),
     ];
     let ramp = slope([0., 0., -0.2], [2., 2., 0.], 0.3);
-    let result = circulation(20, CirculationKind::Ramp, &[ramp], &rooms, &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Ramp, &[ramp], &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
 }

@@ -6,7 +6,8 @@ decision-makers: Louis Trümpler
 
 # Materials, layer sets and profile sets
 
-**Release:** v1.0. `layerSet`, `profileSet`, `sweepLayers` and joins are v1.2.
+**Release:** v1.0 for material inputs and per-part materials. `layerSet`, `profileSet`,
+`sweepLayers`, joins and clips are the proposed v1.2 approach (design direction only).
 
 ## Context and Problem Statement
 
@@ -34,14 +35,14 @@ Chosen option: "material inputs and set types".
   after that input (`Body.frameMaterial`); any other expression needs an explicit `part`.
   A representation that resolves to one part is stored unsplit as `Body`. Each part
   inherits its material node.
-* `layerSet` is a value type: layers listed exterior first, each with name, material,
+* (v1.2) `layerSet` is a value type: layers listed exterior first, each with name, material,
   thickness and function (`core`, `finish`, `insulation`, `membrane`). `sweepLayers`
   sweeps one rectangle per layer along a path from a reference offset. The STEP layer
   slicer is not used.
-* Joins arrive as context records `{end, plane: {point, normal}, mode: butt | miter}`.
+* (v1.2) Joins arrive as context records `{end, plane: {point, normal}, mode: butt | miter}`.
   Solid ops take `clips: list<plane>`. Layer-priority cleanup (core joins core, finishes
   wrap) is not part of v1.
-* `profileSet` is a value type: named profiles with materials, swept along a path, for
+* (v1.2) `profileSet` is a value type: named profiles with materials, swept along a path, for
   mullions and members. Its encoding is an M3 deliverable.
 * IFC4 export uses `IfcRelAssociatesMaterial` with `IfcMaterial`,
   `IfcMaterialLayerSetUsage` or `IfcMaterialProfileSetUsage`. Windows and doors use
@@ -49,12 +50,12 @@ Chosen option: "material inputs and set types".
 
 ### Consequences
 
-* Good, because takeoff and rendering read materials without evaluating.
-* Good, because layered walls with offsets work, which the slicer path cannot do.
-* Bad, because per-layer sweeps produce more solids than a sliced body.
-* Bad, because material inputs enter the baked content, so two colours of one window are
-  two baked nodes.
-* Bad, because v1 walls meet with plane clips only.
+* Takeoff and rendering read materials without evaluating.
+* Material inputs enter the baked content, so two colours of one window are two baked
+  nodes.
+* In the proposed v1.2 approach, layered walls with offsets would work, which the slicer
+  path cannot do; per-layer sweeps would produce more solids than a sliced body, and walls
+  would meet with plane clips only.
 
 ### More Information
 

@@ -1,32 +1,31 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# Optional IFCX extension "ifcx-param" under the publisher prefix `ifclite::param::`
+# Optional IFCX extension "ifcx-param" under a provisional publisher prefix
 
 **Release:** v1.0.
 
-**Awaiting owner ratification:** the key prefix is the publisher prefix `ifclite::param::` instead of `ifcx::param`, and every file inlines the schemas it uses.
 
 ## Context and Problem Statement
 
 Where does the standard live, who governs it, and what do its IFCX keys look like? IFCX is
-alpha; its procedural geometry, units and override semantics are not settled. In public
-issue #5, aothms describes IFCX as "reliability/explicit first", with room for "embedding
-secondary schemas in the exchange where much richer parametric intent can be encoded". Our
-own position, not a buildingSMART one, is that parametrics fits best as an optional domain
-extension ([research 05](../research/05-ifcx-ifc-parametrics.md)). Every ifcx.dev namespace
-matches its publisher (`bsi::`, `usd::`, `nlsfb::`). The buildingSMART reference validator
-rejects keys without a schema, federates schemas last-wins per key, and loads `imports` over
-the network.
+alpha; its procedural geometry, units and override semantics are not settled. In a comment
+on public issue #5, a contributor describes IFCX as "reliability/explicit first", with room
+for "embedding secondary schemas in the exchange where much richer parametric intent can be
+encoded". Our own position, not a buildingSMART one, is that parametrics fits best as an
+optional domain extension ([research 05](../research/05-ifcx-ifc-parametrics.md)). By code
+reading at commit 1a63082, the reference validator rejects keys without a schema, keeps the
+last schema per key when it federates, and loads `imports` over the network; a successful
+load does not test conflicting schemas.
 
 ## Decision Drivers
 
 * Do not block on, or block, IFCX core.
-* Earn legitimacy with a second implementation before asking buildingSMART to adopt.
-* Readers that ignore the extension must still work.
+* Show an implementation outside ifc-lite before any formal submission.
+* Readers that ignore the extension must still display the stored geometry.
 * Files must pass the reference validator with nothing fetched at load.
 
 ## Considered Options
@@ -39,9 +38,15 @@ the network.
 ## Decision Outcome
 
 Chosen option: "extension from ifc-lite under its own prefix". The standard is called
-"ifcx-param". Its IFCX keys use the publisher prefix `ifclite::param::`. On adoption by
-buildingSMART they will be renamed by a published key-rename migration. The extension is
-optional: a reader that ignores it sees normal IFCX with baked geometry.
+"ifcx-param". Its alpha examples use the provisional publisher prefix `ifclite::param::`.
+If buildingSMART takes up the work, it would decide namespace ownership, registration,
+compatibility and migration. The extension is optional: a reader that ignores it can display
+the stored meshes.
+
+Open, for the IFCX group: who is the authority for the core and generated schemas; how two
+publishers' or two versions' claims on one key are resolved; who owns a key migration; and
+whether a file may declare inline a stock-namespace property the stock schemas lack (the
+elbow's `bsi::ifc::prop::NominalDiameter`).
 
 Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 
@@ -54,7 +59,10 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 * Fixed keys: `ifclite::param::ref`, `row`, `catalog`, `classification`, `derived`,
   `baked`, `bakeProfile`, `definition`, `stale`. The **core schema**, published once by
   ifcx-param, covers them. The **generated schema** covers one definition's value, slot
-  and bind keys, with enum options as part of an input's type.
+  and bind keys. Enum values are member ids typed `String`; membership is checked against
+  the pinned definition. Since an input's type is fixed for its id, every version of a
+  definition generates the same schema for a key, and appending enum members changes
+  nothing in it.
 * **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::`
   ones included, so a single-file load validates it with nothing fetched. A file lists no
   import whose URL does not serve content. A validator that knows ifcx-param regenerates
@@ -67,20 +75,22 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 
 ### Confirmation
 
-Both example files load with zero errors in the reference validator's single-file load,
-and ifc-lite's parser reads them; [examples/README.md](../examples/README.md#what-was-run)
-lists the commands and results.
+Both illustrative files passed the pinned IFCX alpha validator's single-file schema check.
+ifc-lite extracted their meshes but did not resolve the basin and elbow type links. An
+unrelated reader has not tested display and composition
+([what was run](../examples/README.md#what-was-run)).
 
 ### Consequences
 
-* Good, because work can start now and adapt to IFCX changes behind one adapter.
-* Good, because keys are scoped by a DNS name, so two publishers that each use their own
+* Work can start now and adapt to IFCX changes behind one adapter.
+* Keys are scoped by a DNS name, so two publishers that each use their own
   name get different `Width` keys. The name is not authenticated in v1.0.
-* Good, because a buildingSMART proposal can arrive with a spec, a conformance suite and two
+* A later submission can arrive with a spec, a conformance suite and two
   evaluators.
-* Bad, because adoption means a key rename across existing files.
-* Bad, because inlining stock schemas makes small files larger.
-* Bad, because a DNS name in a definition id is a claim in v1.0, not a proof
+* A different namespace decided by buildingSMART would mean a key migration
+  across existing files.
+* Inlining stock schemas makes small files larger.
+* A DNS name in a definition id is a claim in v1.0, not a proof
   ([0011](0011-versioning-distribution-and-resolution.md)).
 
 ## More Information

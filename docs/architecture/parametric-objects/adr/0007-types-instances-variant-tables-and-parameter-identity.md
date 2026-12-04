@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
@@ -8,13 +8,12 @@ decision-makers: Louis Trümpler
 
 **Release:** v1.0.
 
-**Awaiting owner ratification:** catalog data packages, the catalog roles, `classification`, optional inputs and dictionary URIs as schedule identity were added in review.
 
 ## Context and Problem Statement
 
-Revit's type/instance split and type catalogs are the most valued part of families
-([01](../research/01-revit-families.md)); ETIM MC shows most manufacturer content is one
-generic definition plus a value table ([05](../research/05-ifcx-ifc-parametrics.md)). IFCX
+Revit's type/instance split and type catalogs are central to how families are used
+([01](../research/01-revit-families.md)); ETIM MC pairs one class drawing with per-product
+values ([05](../research/05-ifcx-ifc-parametrics.md)). IFCX
 composition replaces attribute values whole, so one "all parameters" object would block
 single-value overrides. A parameter name used as storage key gives no localisation and no
 cross-definition identity: `Width` from two manufacturers schedules as two columns.
@@ -38,9 +37,12 @@ declare `scope: type | instance` (default `type`). Detail is in the
 
 * **Identity.** Each input has a stable id (`[a-z][A-Za-z0-9]*`), part of the value key.
   Its type, enum included, is fixed for that id; a change needs a `rename` migration. An
-  enum may grow by appending members; a member is an id or `{id, code?, label?}`.
-* **Optional inputs.** `optional: true` allows no value; a table cell may be `null`.
-  `isSet(name)` tests it; any other use of an unset input is an error.
+  enum may grow by appending members; a member is an id or `{id, code?, label?}`. In IFCX an
+  enum value is its member id, typed `String`; validation checks membership against the
+  pinned definition.
+* **Unset inputs.** A missing value key or a `null` cell leaves an input unset. Reading an
+  unset input gives its declared default; without a default, reading it is an error except
+  inside `isSet(name)`, and arithmetic on it is an error.
 * **Labels and UI.** `label` maps language tags to text, for inputs, enum members and
   catalog text. `displayUnit` keeps a curated mm or inch presentation over SI storage. `ui`
   holds literal `group`, `order`, `tooltip`, `hidden`, `readOnly`, and expression-valued
@@ -49,8 +51,9 @@ declare `scope: type | instance` (default `type`). Detail is in the
   group by `(uri, portCode?)`, where `portCode` names the port a per-connection feature
   belongs to. A bSDD URI is preferred; otherwise any https URL with dimension and unit per
   ISO 23386.
-* **Classification.** `classification: [{system, code, version, uri}]` on definitions and
-  type nodes, exported with `IfcRelAssociatesClassification`. A definition may declare
+* **Classification.** `classification: [{system, code, version, uri}]` on a definition is
+  copied to each of its type nodes; a type node carries it exactly when the definition does.
+  It is exported with `IfcRelAssociatesClassification`. A definition may declare
   `frameConvention: "etim-mc"`; a lint then checks origin and axes against that convention.
 * **Tables** have typed columns with a role, rows keyed by row id, and an ordered `keys`
   list. `lookup` reads only columns with role `lookup`. `input` columns reach evaluation
@@ -59,14 +62,19 @@ declare `scope: type | instance` (default `type`). Detail is in the
   evaluation. Packages carry no prices.
 * **Data packages** have `kind: "package"`, `id`, `version` and `for`. A catalog table is
   `{catalog: "<package id>", mustMatchRow?}`; the type node pins the exact version in
-  `ifclite::param::catalog`, so a catalog change never changes a definition pin or a hash.
-  A package-splitting rule bounds package size; its limits are placeholders until M0.
+  `ifclite::param::catalog`. A change to commercial cells only (article, GTIN, GLN, status,
+  successor, dates, text) in that package leaves the definition pin, `inputsHash` and
+  `sourceHash` unchanged; the package gets a new document digest. With `mustMatchRow`, a
+  validator checks the type node's input values against the named row; without it, the
+  type node's values stand. A package-splitting rule bounds package size; its limits are
+  placeholders until M0.
 * **Rows are authoring sugar.** Writing a row expands `input` columns to value keys and the
   commercial roles to fields of `ifclite::param::catalog`, and records
   `ifclite::param::row`.
-* **Catalog fields** (`manufacturer`, `uri`, `articleNumber` and the roles above) are
-  mandatory in the format and conformant exporters keep them
-  ([0012](0012-ifc4-export.md)). Nothing prevents a third party from stripping them.
+* **Catalog fields.** Every type node carries `manufacturer` and `uri` from the definition.
+  `disclaimer` and each role field are present exactly when the definition or the row
+  supplies a value. Conformant exporters keep every field through the mapping in
+  [0012](0012-ifc4-export.md). Nothing prevents a third party from stripping them.
 * **Two digests** ([hashes](../spec-sketch.md#hashes)). The document digest covers every
   canonical byte and is what pins verify. The evaluation digest removes metadata at
   schema-defined locations only; `sourceHash` uses it, so a metadata-only release does not
@@ -74,10 +82,9 @@ declare `scope: type | instance` (default `type`). Detail is in the
 
 ### Consequences
 
-* Good, because no new composition machinery is needed, and edits to commercial catalog
+* No new composition machinery is needed, and edits to commercial catalog
   columns do not touch geometry hashes.
-* Good, because two manufacturers' widths schedule together when they cite the same URI.
-* Bad, because publishers must pick URIs; a validator flags schedulable inputs without one.
-* Bad, because ifc-lite's `bake.ts` flattens `inherits` today and must keep it for
-  ifcx-param content ([0006](0006-always-baked-geometry.md)), and ifc-lite resolves only
-  architectural type classes until M1a.
+* Two manufacturers' widths schedule together when they cite the same URI.
+* Publishers must pick URIs; a validator flags schedulable inputs without one.
+* Readers must keep `inherits` edges rather than flatten them, which ifc-lite
+  does not do today ([implementation plan](../implementation.md#type-nodes-and-properties-in-ifc-lite)).

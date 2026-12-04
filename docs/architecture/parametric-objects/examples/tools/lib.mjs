@@ -157,6 +157,12 @@ const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Obje
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
 
+// Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
+// value or context by strings only; a lit holds one value and, for quantities, a dimension.
+export function checkAst(n) {
+  if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
+  if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
+}
 export function lower(doc) {
   const enums = doc.enums || {};
   let count = 0;
@@ -174,9 +180,11 @@ export function lower(doc) {
       return typeof x === 'string' && x.startsWith('=') ? toNode(x) : x;
     }
     // Canonical input: AST nodes are kept, except a quantity literal still in {q, u} form, which is lowered.
+    // A bare string argument of an AST node is a name (ref, lambda, get), never a literal.
     if (isAstNode(x)) {
+      checkAst(x);
       if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : x;
-      return { op: x.op, args: x.args.map((a) => walk(a, undefined, true)) };
+      return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : walk(a, undefined, true))) };
     }
     if (Array.isArray(x)) return x.map((v) => walk(v, undefined, expr));
     if (x && typeof x === 'object') {
@@ -279,22 +287,28 @@ export function effectiveProfile(doc, profile) {
 }
 
 // ---------- a small evaluator over canonical ASTs, for the scalar parts of the examples ----------
+// Unset rule: a missing value key or null cell leaves an input unset. Reading it gives its declared
+// default; without a default every read is an error except inside isSet().
+// packages maps a table name to the resolved data package of a lookup table pinned by
+// {package, digest}; inline tables are read from the definition.
 const finite = (v) => { if (typeof v === 'number') { if (!Number.isFinite(v)) throw new Error('non-finite result'); return norm(v); } return v; };
-export function evaluator(doc, given) {
+export function evaluator(doc, given, packages = {}) {
   const values = {};
   for (const [id, inp] of Object.entries(doc.inputs)) {
     if (inp.type === 'material') continue;
-    values[id] = id in given ? given[id] : (inp.default !== undefined ? si(inp.default) : null);
+    const v = given[id];
+    values[id] = v !== undefined && v !== null ? v : (inp.default !== undefined ? si(inp.default) : null);
   }
   const derived = {};
   const get = (name) => {
-    if (name in values) return values[name];
+    if (name in values) { if (values[name] === null) throw new Error('unset input ' + name); return values[name]; }
     if (name in derived) return derived[name];
     if (doc.derived?.[name]) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
     throw new Error('unbound name ' + name);
   };
   const num = (n) => ev(n);
   const ev = (n) => {
+    checkAst(n);
     const a = n.args;
     switch (n.op) {
       case 'lit': return typeof a[0] === 'object' && a[0] !== null && 'enum' in a[0] ? a[0].member : a[0];
@@ -316,14 +330,21 @@ export function evaluator(doc, given) {
       case 'sin': return finite(Math.sin(num(a[0])));
       case 'cos': return finite(Math.cos(num(a[0])));
       case 'tan': return finite(Math.tan(num(a[0])));
-      case 'isSet': { if (a[0].op !== 'ref') throw new Error('isSet takes a name'); const v = get(a[0].args[0]); return v !== null && v !== undefined; }
+      case 'isSet': {
+        const name = a[0].op === 'ref' ? a[0].args[0] : null;
+        if (!name || !(name in values)) throw new Error('isSet takes an input name');
+        return values[name] !== null;
+      }
       case 'list': return a.map(ev);
       case 'lookup': return lookup(a);
       default: throw new Error('evaluator does not implement ' + n.op);
     }
   };
   const lookup = ([tableRef, keysNode, colNode, modeNode]) => {
-    const t = doc.tables[tableRef.args[0]];
+    const name = tableRef.args[0]; const decl = doc.tables?.[name];
+    if (!decl) throw new Error('no table ' + name);
+    const t = decl.package ? packages[name] : decl;
+    if (!t) throw new Error(`lookup package for table ${name} is not resolved`);
     const col = colNode.args[0]; const mode = modeNode.args[0];
     if (mode !== 'exact') throw new Error('only exact lookup here');
     for (const c of [col, ...t.keys]) if (t.columns[c]?.role !== 'lookup') throw new Error(`lookup reads column ${c} whose role is not lookup`);
@@ -344,11 +365,11 @@ export function evaluator(doc, given) {
   return { ev, run };
 }
 // Flex cases compared bit-exact: an expected quantity is a decimal that round-trips the evaluated double.
-export function runFlex(doc) {
+export function runFlex(doc, packages = {}) {
   const results = [];
   (doc.flex || []).forEach((c, i) => {
     const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
-    const r = evaluator(doc, given).run();
+    const r = evaluator(doc, given, packages).run();
     const problems = [];
     for (const [id, want] of Object.entries(c.expect.derived || {})) {
       const w = si(want); if (!Object.is(w, r.derived[id])) problems.push(`${id}: expected ${w}, computed ${r.derived[id]}`);
@@ -359,6 +380,24 @@ export function runFlex(doc) {
   });
   return results;
 }
+// Evaluated port record: optional fields (system, code, connectionTypes, nominalSize) are written
+// only when the definition declares them.
+export function evalPort(p, ev) {
+  const r = { frame: { origin: p.frame.origin.map(ev), axis: p.frame.axis.map(ev), refDirection: p.frame.refDirection.map(ev) },
+    domain: p.domain, flow: p.flow };
+  for (const k of ['system', 'code', 'connectionTypes']) if (p[k] !== undefined) r[k] = p[k];
+  if (p.nominalSize !== undefined) r.nominalSize = ev(p.nominalSize);
+  r.size = ev(p.size);
+  return r;
+}
+export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {}).map(([id, p]) => [id, evalPort(p, ev)]));
+// An envelope box as a stored mesh.
+export function envelopeMesh(e, ev) {
+  const [x0, x1] = e.x.map(ev); const [y0, y1] = e.y.map(ev); const [z0, z1] = e.z.map(ev);
+  return usdMesh(box(x0, x1, y0, y1, z0, z1));
+}
+// Lookup tables a definition pins as data packages: table name to {package, digest}.
+export const lookupPins = (doc) => Object.fromEntries(Object.entries(doc.tables || {}).filter(([, t]) => t.package).map(([k, t]) => [k, t]));
 
 // ---------- meshes (illustrative bake; coordinates rounded to 1 micrometre) ----------
 const r6 = (v) => { const x = Math.round(v * 1e6) / 1e6; return x === 0 ? 0 : x; };

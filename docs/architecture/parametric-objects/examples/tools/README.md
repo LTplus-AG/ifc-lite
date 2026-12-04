@@ -7,40 +7,64 @@ the reference evaluator. Licence: MPL-2.0, as the rest of the repository.
 
 | File | Purpose |
 |---|---|
-| `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering, evaluation projections, hashes, the scalar evaluator, flex cases, mesh helpers. |
+| `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering, evaluation projections, hashes, the scalar evaluator, flex cases, ports, mesh helpers. |
 | `build.mjs` | Lowers every source definition, writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
-| `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. |
-| `check-bsi.ts` | Reference validator, single-file load with schema validation on, nothing fetched. |
-| `check-bsi-stack.ts` | Reference validator through the layer stack builder; fetches the imported schemas. |
+| `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
+| `selftest.mjs` | Applies 19 mutations to `catalog-products.ifcx` and 7 direct evaluator cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `check-bsi.mts` | Reference validator, single-file load with schema validation on, nothing fetched. Exits 1 on any validator error. |
+| `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
 
 ## Usage
 
-Node 22 or later. Run from `examples/`.
+Node 22 or later. The scripts work in a standalone copy of `examples/`. Run every command
+from `examples/`.
 
 ```sh
-# Generation needs the stock schemas ifc@v5a, prop@v5a and usd@v1 as files in one directory,
-# named ifc@v5a.ifcx, prop@v5a.ifcx and usd@v1.ifcx (fetched once from https://ifcx.dev).
-node tools/build.mjs . <schema dir> <log file>
+# Stock schemas, fetched once. Expected SHA-256:
+#   ifc@v5a.ifcx  7ada4aea92eefd97e1bc0e4f18bc280ec869cfe7a443250da8f0e4b429cf047a
+#   prop@v5a.ifcx 5bd444faf1b515b20f441b4293bdcc9874a888618017d3822d94b15a794d96c2
+#   usd@v1.ifcx   ec9d50cd00e20c8b7fefd0eca1ca0246d2153c93739f6b4e62721f775e58b3cc
+mkdir -p ../schemas
+curl -fsSL -o ../schemas/ifc@v5a.ifcx https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx
+curl -fsSL -o ../schemas/prop@v5a.ifcx https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx
+curl -fsSL -o ../schemas/usd@v1.ifcx https://ifcx.dev/@openusd.org/usd@v1.ifcx
+shasum -a 256 ../schemas/*.ifcx
 
-# Offline recomputation.
+# Generation: rewrites the canonical documents, the patched pins and both IFCX files in place.
+node tools/build.mjs . ../schemas ../build.log
+
+# Offline recomputation and mutation tests.
 node tools/verify.mjs catalog-products.ifcx
 node tools/verify.mjs casement-in-wall.ifcx
+node tools/selftest.mjs .
 ```
+
+### What `verify.mjs` does not check
+
+- That classification, catalog fields or port codes are true of the product. It checks only
+  that they match the definition and the pinned package row.
+- Layer composition. It reads one layer and composes over one `*Type` edge; it does not apply
+  attribute layers, masks or deletions, so it cannot show that an inherited change leaves a
+  baked digest fixed.
+- Body meshes against the definition. It checks their digests, paths and that they are not
+  empty; only `Clearance` boxes are re-evaluated.
+- Flex cases, ports and properties of definitions that read host context (the window).
+- That inline generated schemas match the definitions.
 
 ### Reference validator
 
 Needs a checkout of buildingSMART/IFC5-development. The recorded run used commit 1a63082.
 
 ```sh
-git clone https://github.com/buildingSMART/IFC5-development
-git -C IFC5-development checkout 1a63082
-IFC5_DEV=$PWD/IFC5-development npx --yes tsx tools/check-bsi.ts catalog-products.ifcx
-IFC5_DEV=$PWD/IFC5-development npx --yes tsx tools/check-bsi-stack.ts catalog-products.ifcx  # network
+git clone https://github.com/buildingSMART/IFC5-development ../IFC5-development
+git -C ../IFC5-development checkout 1a63082
+IFC5_DEV=$PWD/../IFC5-development npx --yes tsx tools/check-bsi.mts catalog-products.ifcx
+IFC5_DEV=$PWD/../IFC5-development npx --yes tsx tools/check-bsi-stack.mts catalog-products.ifcx  # network
 ```
 
-`check-bsi.ts` reports every schema error: on each failure it drops the offending attribute and
-loads again.
+To report more than the first error, `check-bsi.mts` drops the offending attribute and loads
+again, at most 500 times. An error it cannot attribute to an attribute stops the loop.
 
 ### ifc-lite parser
 

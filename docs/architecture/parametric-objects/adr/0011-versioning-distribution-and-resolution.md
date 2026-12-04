@@ -1,16 +1,14 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# Exact versions and digests, offline-first resolution, explicit upgrades
+# Exact versions and digests, resolution without network by default, explicit upgrades
 
 **Release:** v1.0 for pins, resolution, data packages and migrations. The static index,
 yanks, the upgrade tool and signing ship with the distribution work (M5), after v1.0.
 
-**Awaiting owner ratification:** review added offline-first resolution by digest, locally
-provisioned pin lists, and catalog packages pinned by the type node.
 
 ## Context and Problem Statement
 
@@ -23,7 +21,7 @@ and parse-before-verify bugs.
 
 ## Considered Options
 
-* Pin exact version and digest; offline-first resolution; explicit upgrade with migrations
+* Pin exact version and digest; resolve without network by default; explicit upgrade with migrations
 * Fetch by URI during load and float within a SemVer range
 * Embed every definition in every file
 
@@ -41,18 +39,22 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   ([spec sketch](../spec-sketch.md#hashes)). A metadata-only release changes the document
   digest and `inputsHash`, not `sourceHash`; an evaluating writer then refreshes the stamp
   without re-meshing ([0006](0006-always-baked-geometry.md)).
-* **Data packages.** A definition pins only packages its evaluation reads. A catalog package
-  (article numbers, GTIN, status, texts) is pinned by the type node in
-  `ifclite::param::catalog`, so a catalog change never changes a definition pin or
-  `sourceHash` ([spec sketch](../spec-sketch.md#tables-and-data-packages)).
-* **Resolution.** The file bundle first, then a content-addressed cache. A loader never
-  follows an import URL unless policy allows network. A network fetch is a separate step:
-  https only, no private or link-local ranges, no redirects off the origin, size cap before
-  hashing, digest checked on raw bytes before parsing, cycles rejected. `parseIfcx` does no
-  network I/O. A missing or unpinned definition shows the baked geometry with a diagnostic.
+* **Data packages.** A definition pins only packages its evaluation reads (lookup packages).
+  A catalog package (article numbers, GTIN, status, texts) is pinned by the type node in
+  `ifclite::param::catalog`. A change to its commercial cells only leaves the definition pin
+  and `sourceHash` unchanged; the package gets a new document digest
+  ([spec sketch](../spec-sketch.md#tables-and-data-packages)).
+* **Resolution.** The file bundle first, then a content-addressed cache. A loader fetches a
+  missing document only when the deployment's policy allows network access, as a separate
+  step: https only, no private or link-local ranges, no redirects off the origin, size cap
+  before hashing, digest checked on raw bytes before parsing, cycles rejected. A missing or
+  unpinned definition shows the stored geometry with a diagnostic. These are requirements
+  and security test targets, not tested properties.
 * **Pins.** A deployment's pin list holds exact digests, covering every resolved dependency.
   An administrator provisions it by hand or from an index the administrator chose; nothing
-  in a file selects it. Every evaluator defaults to baked only for unpinned digests.
+  in a file selects it. Every evaluator defaults to stored geometry only for unpinned
+  digests. Pinning is an authorisation policy; it does not verify identity, rights, safety
+  or freshness.
 * **Upgrades.** Releases are immutable as index policy. A change to output geometry for an
   existing flex case is a major version. Upgrading runs declarative migrations (rename, map
   value, default, drop, `renameRow`, `removeRow` with `mapTo`) and is written as a new IFCX
@@ -66,9 +68,11 @@ match it, not who wrote them. v1.0 has no yank mechanism; yanks arrive with the 
 
 ### Consequences
 
-* Good, because stored geometry never changes on reload, and loading works offline.
-* Good, because an article data update or a translation fix does not force a project-wide
+* A reader can display stored meshes offline when the file contains their
+  data. Evaluating readers may compute a different display result.
+* An article data update or a translation fix does not force a project-wide
   upgrade.
-* Bad, because projects accumulate old versions; tooling must report outdated instances.
-* Bad, because v1.0 cannot prove who wrote a definition or withdraw a bad release; signing
-  and the index (M5) close that.
+* Projects accumulate old versions; tooling must report outdated instances.
+* V1.0 cannot prove who wrote a definition or withdraw a bad release. M5
+  proposes signatures and index withdrawals; signer identity needs a trust policy, and files
+  already distributed stay available.

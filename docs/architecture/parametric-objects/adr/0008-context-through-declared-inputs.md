@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
@@ -9,8 +9,6 @@ decision-makers: Louis Trümpler
 **Release:** v1.1. The reserved `handedness` context is v1.0; `path`, `level` and `joins`
 are v1.2.
 
-**Awaiting owner ratification:** review added named bindings, host `interface.outputs` as the
-only source of host values, the join record and the reserved `handedness` context.
 
 ## Context and Problem Statement
 
@@ -41,10 +39,10 @@ Binding cycles are a validation error.
   provides its `interface.outputs` (a wall's `thickness`), recorded in its derived record; a
   plain host provides a declared attribute (for example `bsi::ifc::prop::Width`). Measured
   geometry is never read.
-* **View cut** is fed by the project's bake profile; its `height` is a local plane in the
+* **View cut** (v1.1) is fed by the project's bake profile; its `height` is a local plane in the
   object frame. Hosted placements are upright in v1.1.
-* **Joins** are a list of `{end, plane: {point, normal}, mode: butt | miter}`, applied as
-  `clips` on solids ([0015](0015-materials-and-layer-sets.md)).
+* **Joins** (v1.2) are a list of `{end, plane: {point, normal}, mode: butt | miter}`,
+  applied as `clips` on solids ([0015](0015-materials-and-layer-sets.md)).
 * **`handedness`** (`normal` or `mirrored`) is a reserved context every definition may
   read ([0003](0003-expression-language-units-and-geometric-types.md)).
 * `isBound(context)` tests an optional context; reading an unbound one is an error.
@@ -55,7 +53,8 @@ preimage is in the [spec sketch](../spec-sketch.md#hashes).
 
 ### Consequences
 
-* Good, because evaluation stays a pure function of its inputs and the `sourceHash`
-  covers context.
-* Bad, because a host change requires re-evaluating dependents. param-runtime tracks
-  bindings to find them ([0021](implementation/0021-runtime-ownership-and-performance.md)).
+* The evaluator receives only the host values the definition declares, and a
+  change to a referenced host value changes the evaluation fingerprint.
+* A host change requires re-evaluating dependents. The proposed ifc-lite
+  runtime would track bindings to find them
+  ([0021](implementation/0021-runtime-ownership-and-performance.md)).

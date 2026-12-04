@@ -1,14 +1,13 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# Typed, total expression language with units and geometric types
+# Typed expression language with units, load-time cost checks and geometric types
 
 **Release:** v1.0. `path` and the path functions are v1.2.
 
-**Awaiting owner ratification:** the source and canonical forms, the fixed lowering rules, the radian angle base with one fixed `deg` factor, and the geometric value types were added in review.
 
 ## Context and Problem Statement
 
@@ -18,12 +17,12 @@ coerce units ([01](../research/01-revit-families.md)). JSONLogic and JSONata are
 their JS reference implementations and drift between ports
 ([07](../research/07-ecosystem-runtime.md)). IFCX has no units yet
 ([05](../research/05-ifcx-ifc-parametrics.md)). Hinge sides, handing, pipe elbows and
-railing posts need rotation, frames and mirroring, not only translation.
+railing posts need rotation, frames and mirroring as well as translation.
 
 ## Decision Drivers
 
 * Specifiable precisely, implementable twice.
-* Always terminates, with a cost bound known at load time.
+* Load-time checks reject cycles and evaluation beyond the cost model.
 * Familiar to people who write Revit or Excel formulas.
 * Unit errors fail at load, not on site.
 
@@ -59,8 +58,10 @@ are a load error.
 * **Errors.** An error propagates strictly; `if`, `switch`, `&&` and `||` evaluate lazily,
   left to right ([errors](../spec-sketch.md#evaluation-and-errors)). An error reaching
   geometry, an output or an `error` check stops geometry.
-* **Numbers.** Integers are 53-bit; overflow is an error. `/` gives a dimensionless
-  quantity; `div` floors. Every result normalises `-0` to `+0`. `==` is exact;
+* **Numbers.** Integers are 53-bit; overflow is an error. `/` subtracts dimension
+  exponents: a quantity divided by a dimensionless value keeps its dimension (`depth / 4` is
+  a length, `angle / 2` an angle), and a quotient whose exponents cancel is dimensionless.
+  `div` floors. Every result normalises `-0` to `+0`. `==` is exact;
   `approx(a, b, tol)` is the tolerant form.
 * **Functions.** `if`, `switch`, `min`, `max`, `abs`, `floor`, `ceil`, `round`, `roundTo`,
   `sqrt`, `pow` (non-negative integer literal exponent, fixed multiplication order), `sin`,
@@ -68,7 +69,7 @@ are a load error.
   `len`, `at`, `range`, `map`, `sum`, `flatten`, `isBound`, `isSet`, `approx` and
   `lookup(table, keys, column, mode)`. Path functions (v1.2): `length`, `pointAt`,
   `tangentAt`, `frameAt`, `offsetPath`.
-* **Frames.** `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
+* **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin`, `axis` (local z), `refDirection` (local x),
   or `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
   `mirror` is an op; its output keeps outward normals and placements keep determinant +1.
   Mirroring a `use` passes the reserved context `handedness: mirrored`.
@@ -79,11 +80,11 @@ Signatures, golden vectors, the text grammar and the full unit table are M0 deli
 
 ### Consequences
 
-* Good, because termination and a cost bound are checked before evaluation.
-* Good, because diffs, hashes and conformance cases use the AST while people write text.
-* Good, because ETIM MC values in mm and inch map without conversion code in definitions.
-* Bad, because it is a new language: we own its spec, parser and suite. CEL's spec is the
+* Cycles and cost-model violations are rejected before evaluation.
+* Diffs, hashes and conformance cases use the AST while people write text.
+* ETIM MC values in mm and inch map without conversion code in definitions.
+* It is a new language: we own its spec, parser and suite. CEL's spec is the
   starting text.
-* Bad, because `sin(180 deg)` is about 1.2e-16, not 0; exact quarter turns are not promised.
-* Bad, because mirrored components cannot share a mapped representation with unmirrored
+* `sin(180 deg)` is about 1.2e-16, not 0; exact quarter turns are not promised.
+* Mirrored components cannot share a mapped representation with unmirrored
   ones; they bake their own body.

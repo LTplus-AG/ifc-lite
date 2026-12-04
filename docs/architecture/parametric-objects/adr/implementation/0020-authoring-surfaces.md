@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
@@ -9,7 +9,6 @@ decision-makers: Louis Trümpler
 **Release:** v1.0 for the text form and the flex panel (M1d). Grips from datums with
 v1.1. The node graph round trip, MCP tools and the table editor ship in M5, after v1.0.
 
-**Awaiting owner ratification:** text is the authoring form and the AST the canonical form, grips come from datum dimensions instead of separate handles, and MCP publishing needs a person's confirmation.
 
 ## Context and Problem Statement
 
@@ -42,16 +41,17 @@ A canonical document (`form: canonical`) holds the AST, and digests are over it
   and labelled dimensions ([0002](../0002-declarative-core-and-datums.md)) give grips: a
   labelled dimension whose offset is a single input reference gets a grip that edits that
   input. There is no separate handle declaration.
-* **MCP tools**: create, flex and validate definitions. Publishing through MCP is a
-  separate tool call that stops until a person confirms it in the host application, with
-  the definition id, version and document digest shown. An agent cannot confirm its own
-  request. Once signing ships with the distribution work (M5), the same publish also needs
+* **MCP tools**: create, flex and validate definitions. The proposed MCP publish call
+  requires human confirmation in the host application, with the definition id, version and
+  document digest shown, and an agent could not confirm its own request. The runtime that
+  would enforce this is unbuilt. Once signing ships with the distribution work (M5), the same publish also needs
   the publisher's signature, like every other publish path. v1.0 has no signing
   ([0011](../0011-versioning-distribution-and-resolution.md)).
 
 ### Consequences
 
-* Good, because users pick a surface without locking content to it.
-* Good, because no agent can publish through the MCP tools without a person approving it.
-* Bad, because every language feature needs a representation on every surface. The graph
-  may show some expressions as text nodes.
+* Users pick a surface without locking content to it.
+* Once the confirmation step is built and tested, an MCP publish would need a person's
+  approval.
+* Every language feature needs a representation on every surface. The graph may show some
+  expressions as text nodes.

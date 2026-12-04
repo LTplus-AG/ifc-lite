@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
@@ -8,7 +8,6 @@ decision-makers: Louis Trümpler
 
 **Release:** v1.0.
 
-**Awaiting owner ratification:** baked nodes get content-derived paths, the stamp records its dependencies, and envelopes are baked as `Clearance`.
 
 ## Context and Problem Statement
 
@@ -37,24 +36,28 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
 * **Output digest.** Computed over the baked node's own attributes in layer-composed form,
   marker excluded, and its own `inherits` (`{}` when absent). Writing and verification use
   this one rule.
-* **Content paths.** A baked node's path is UUIDv5 over `"baked/" + outputDigest`, so equal
-  geometry is one node. Distinct projections get distinct paths only as far as SHA-256 and
+* **Content paths.** A baked node's path is UUIDv5 over `"baked/" + outputDigest`, so
+  identical canonical node payloads, including inheritance references, share one path. Distinct projections get distinct paths only as far as SHA-256 and
   UUIDv5 resist collisions; a reader compares the full digest, never the path alone.
-* **What is baked.** The v1.0 bake profile holds `Body` and `Clearance`. `Body` is required
+* **What is baked.** A v1.0 bake profile may list `Body` and `Clearance`. `Body` is required
   only when the definition's Body representation yields geometry; output made only of
-  child elements is allowed. Each declared envelope is baked as `Clearance.<id>`, invisible,
-  with kind `installation`, `operation`, `maintenance` or `functional`. `Axis` is not in the
+  child elements is allowed. When the effective profile includes `Clearance`, each declared
+  envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
+  `maintenance` or `functional` (to be aligned with the ISO 16757 space types in M0);
+  otherwise no envelope is baked. `Axis` is not in the
   v1.0 profile. A failed first placement stores no body and a diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
   package it read and of each nested definition by use-site address. A reader without an
-  evaluator can check those and the raw inputs; it cannot check that the geometry follows
-  from them.
+  evaluator can check that the raw inputs match and that each listed document's bytes match
+  its pinned digest. It cannot check that the list is complete, that context is current, or
+  that the bake is correct.
 * **Recheck rule.** An `inputsHash` mismatch is a recheck trigger, not an error. An
   evaluating writer recomputes `sourceHash`; if it is unchanged it refreshes the stamp
   without re-meshing.
 * **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
   keeps the stored body and adds a diagnostic. Re-evaluation masks the occurrence's
-  reference to a stale shared baked node; it never removes the shared node.
+  reference to a stale shared baked node. No per-layer operation removes a shared baked
+  node; removal is a compaction over the composed stack.
 * **Federation and merge.** A party writes derived records and baked nodes only in its own
   layers. A merge that changes a node's inputs drops its record and marks it stale.
   Evaluating readers re-evaluate stale instances in memory under budget; the owner rebakes
@@ -62,29 +65,19 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
 * **Layer hashing.** Records, markers and meshes are ordinary layer data, so a layer id
   covers geometry. Canonical layer hashing is unchanged.
 
-Planned code changes in ifc-lite:
-
-1. `rust/param` will compute every ifcx-param hash. A small `packages/ifcx` module will
-   compute `inputsHash` for readers without an evaluator.
-2. One `packages/ifcx` verifier will recompute each baked child's digest against its path,
-   marker and record, within the intake limits ([0017](0017-resource-limits.md)). It will
-   run in `packages/collab-server/src/layer-registry.ts`, `layer-registry-fs.ts`,
-   `packages/cli/src/commands/layer-store.ts` and
-   `apps/viewer/src/lib/layers/browser-store.ts`, and before baked geometry is used for
-   analysis or export. A mismatch withholds that geometry.
-3. `BAKE_STRIPPED_PREFIXES` (`packages/ifcx/src/bake.ts:28`) stays; a test will pin that
-   bake keeps the param keys. `materializeNode` (`bake.ts:86`) will gain a param-aware path
-   that keeps `inherits` and writes only own attributes.
-4. The merge rule will land in `packages/merge/src/component-state.ts`.
+A reader that uses stored geometry for analysis or export recomputes each baked node's
+digest first and withholds geometry that does not match. ifc-lite's code changes are in the
+[implementation plan](../implementation.md#layer-hashing-bake-and-verification).
 
 ### Confirmation
 
-The example generator and an offline recomputation script check these rules on both
-example files; [examples/README.md](../examples/README.md#what-was-run) has the counts.
+The sample scripts check the listed hashes, paths and sample cut references
+([what was run](../examples/README.md#what-was-run)). Federation, edit and rebake behaviour
+and export have no implementation evidence here.
 
 ### Consequences
 
-* Good, because a reader that ignores the extension still shows the stored geometry.
-* Good, because a layer id covers geometry with no special hashing rule.
-* Bad, because files are larger; content paths share equal bakes.
-* Bad, because federated edits leave other parties' instances stale until they save.
+* A reader that ignores the extension can display the stored meshes.
+* A layer id covers geometry with no special hashing rule.
+* Files are larger; content paths share equal bakes.
+* Federated edits leave other parties' instances stale until they save.

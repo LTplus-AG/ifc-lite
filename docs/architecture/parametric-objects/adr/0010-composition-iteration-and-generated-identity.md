@@ -1,16 +1,15 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
 # Composition: nested definitions, child elements, bounded iteration and generated identity
 
-**Release:** v1.0 for `use`, slots, `element`, and `repeat` that produces no child elements.
-Keyed `repeat` producing shared-use children is v1.1; `repeat` over `element` is v1.3.
+**Release:** v1.0 for `use`, slots, `element` outside a repeat, and `repeat` that produces no
+child elements. Keyed `repeat` producing shared-use children is v1.1; `repeat` over `element`
+is v1.3.
 
-**Awaiting owner ratification:** review added `use` with typed slots, the `element` op and the
-fixed UUIDv5 identity scheme to the original bounded-iteration decision.
 
 ## Context and Problem Statement
 
@@ -44,14 +43,17 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   value's `values`, the nested defaults; a slot value setting an input the `use` binds is a
   validation error.
 * `shared: true` makes the result a child element carrying class, pin, resolved values and
-  baked `Body`. Without it the geometry merges into the parent's representations.
+  baked `Body`. Without it the geometry merges into the parent's representations. A shared
+  `use` outside any repeat (v1.0) is one child named by its op id; inside a keyed repeat
+  (v1.1) it is one child per key.
   Mirroring a `use` passes `handedness: mirrored`.
 * **`element`** has a required `id` and declares a child with `class`, an `ifc` block,
   `properties`, `material`, its own `representations` and optionally its own `interface`.
   Elements may nest.
 * **`repeat`** takes a `count` expression, a literal `max`, an `index` binding and a `key`
-  expression. `key` is required when the body produces child elements and optional
-  otherwise. `count` outside `0..max` or not an integer, and two iterations with the same
+  expression. `key` is required when the body contains a `use` or an `element`, shared or
+  not, so every expansion has its own use-site address; a keyless repeat holds plain
+  geometry only. `count` outside `0..max` or not an integer, and two iterations with the same
   key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` are the
   expression-level counterparts. Every expansion counts against the
   [resource limits](0017-resource-limits.md).
@@ -71,10 +73,10 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
 
 ### Consequences
 
-* Good, because manufacturers publish hardware once and many doors and windows use it;
+* Manufacturers publish hardware once and many doors and windows use it;
   swapping a slot is one value key.
-* Good, because data attached to a generated child survives regeneration, and its GlobalId
-  is stable across exports.
-* Bad, because evaluation now depends on other definitions, so resolution must be
-  offline-first and digest-checked.
-* Bad, because deleted keys drop attached data; the writer must report it, not hide it.
+* A generated child that keeps its parent path, op id and repeat keys keeps
+  its computed id. Export and edit behaviour remain to be implemented.
+* Evaluation now depends on other definitions, so resolution must work without
+  network access and check digests.
+* Deleted keys drop attached data; the writer must report it, not hide it.

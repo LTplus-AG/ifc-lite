@@ -1,11 +1,17 @@
 # ifcx-param review log
 
-The proposal, spec sketch, ADRs and examples were reviewed in four rounds by independent
-reviewers, including two outside the authoring toolchain. Each round used reviewers who had
-not seen earlier findings. Each finding was graded blocker, major or minor, with evidence
-and a proposed fix. Editors applied the accepted fixes; parts of the design changed in
-review await owner ratification ([ADRs](adr/README.md)). This log separates what was established by running code from what was established by
-reading documents, this repository's code and public sources.
+The reviews in this log were automated review passes run by the author, using reviewers from
+two different toolchains. No person or organisation outside the project has reviewed this
+work. The prototypes written during review were limited and are not published, apart from
+the example tools in [examples/tools/](examples/tools/README.md). No external conformance
+implementation exists. Each finding was graded blocker, major or minor, with evidence and a
+proposed fix; an editor applied the accepted fixes, and every changed decision is a draft
+for the owner ([ADRs](adr/README.md)).
+
+Each round says what was established by reading (documents, this repository's code, public
+sources) and what by running. Runs are labelled **ran natively**, **compiled only for
+wasm32** or **not run**. A run by an unpublished prototype is a reported observation; it
+cannot be reproduced from this folder.
 
 ## Round 1
 
@@ -13,25 +19,24 @@ Six reviews: language and specification design; practitioner (content author, BI
 manager); security, supply chain and licensing; geometry kernel and object modelling;
 ifc-lite architecture; buildingSMART standards.
 Findings: 20 blocker, 45 major, 19 minor.
-Established by reading only; nothing was built or run. During editing, the ETIM MC entry
-count in bSDD was checked against the public bSDD API.
+Established by reading only. During editing, the ETIM MC entry count in bSDD was looked up
+in the public bSDD API; the query and response were not recorded.
 
-Main changes: the publisher prefix `ifclite::param::` and a schema generated per
-definition; plain SI values in IFCX and typed AST nodes in documents; nested definitions,
-child elements, materials, authored 2D, datums, rigid frames and mirroring; three hashes on
-a derived record; a normative resource profile; offline-first resolution by digest; a
-licence and output grant; a vertical slice before the core milestone.
+Main changes: the publisher prefix and a schema generated per definition; plain SI values in
+IFCX and typed AST nodes in documents; nested definitions, child elements, materials,
+authored 2D, datums, rigid frames and mirroring; three hashes on a derived record; a resource
+profile; resolution by digest without network access; a licence and output grant; a vertical
+slice before the core milestone.
 
 ## Round 2
 
-Six reviews: security; cross-document consistency; second implementer; authoring (five
+Six reviews: security; cross-document consistency; a prototype implementer; authoring (five
 definitions written against the documents); delivery; standards conformance.
 Findings: 30 blocker, 55 major, 12 minor.
-Established by running: the second implementer built a provisional evaluator from the
-documents and ran the worked window through it (records, flex values, hashes); a GUID
-compression check of a hello-wall path against its IFC GlobalId; during editing, example
-digests and child paths were recomputed from the files. The five authored definitions were
-a drafting test, not an execution.
+Ran natively, unpublished: a prototype evaluator written from the documents ran the worked
+window (records, flex values, hashes); a GUID compression check of one hello-wall path
+against its IFC GlobalId. During editing, example digests and child paths were recomputed
+by script. The five authored definitions were drafting only.
 
 Main changes: hash preimages and what a hash does and does not show; `definitionKey`
 derived from the definition id; generated schemas inlined; owners rebake only their own
@@ -40,80 +45,86 @@ worker and the single evaluation seam.
 
 ## Round 3
 
-Six reviews: security; cross-document consistency; second implementer; validation;
+Six reviews: security; cross-document consistency; a prototype implementer; validation;
 strategy and adoption; delivery.
 Findings: 18 blocker, 51 major, 16 minor.
-Established by running: ifc-lite's parser and the buildingSMART IFCX reference validator
-on the IFCX example; a prototype evaluator, written from the documents, on the example
-definitions (scalar flex expectations of the window, door, elbow and stair matched); a
-canonicalisation check of the IFCX example (101 comparisons). After editing, both IFCX
-examples were validated again and their digests and paths recomputed by script.
+Ran natively: ifc-lite's parser and the buildingSMART IFCX reference validator on the IFCX
+example. Ran natively, unpublished: a prototype evaluator on the example definitions (scalar
+flex expectations of the window, door, elbow and stair matched) and a canonicalisation check
+of the IFCX example (101 comparisons).
 
-Main changes: the release cut with v1.0 catalog products first; mesh payloads hashed as
-ordinary layer data and baked paths derived from `outputDigest`; every schema inlined;
-one trust policy with pins provisioned outside model data; geometry through the existing
-public API of `rust/geometry` with no STEP fallback; adopters, outcomes, incumbents and an
-evidence gate.
+Main changes: the release cut with catalog products first; mesh payloads hashed as ordinary
+layer data and baked paths derived from the output digest; every schema inlined; one trust
+policy with pins provisioned outside model data; geometry through the existing public API of
+`rust/geometry` with no STEP fallback; potential pilot participants, outcomes, incumbents and
+an evidence gate.
 
 ## Round 4
-
-Five reviews:
 
 | Review | What it looked at | Blocker | Major | Minor |
 |---|---|---|---|---|
 | Standards reader | The package as a buildingSMART technical group would read it | 3 | 10 | 5 |
-| Independent prototype | v1.0 rules, reimplemented from the documents and run on the examples | 2 | 5 | 0 |
-| Startability | Whether M0 to M1d can start, with a compile probe against the geometry crate | 2 | 10 | 6 |
+| Prototype | v1.0 rules, reimplemented from the documents and run on the examples | 2 | 5 | 0 |
+| Startability | Whether M0 to M1d can start, with a probe against the geometry crate | 2 | 10 | 6 |
 | Consistency and claims | v1.0 coherence across documents, and every claim of proof | 6 | 22 | 3 |
-| Manufacturer | Two real ETIM MC classes (MC000072, MC000287) drafted as definitions | 3 | 11 | 4 |
+| Manufacturer | Two ETIM MC classes (MC000072, MC000287) drafted as definitions | 3 | 11 | 4 |
 | **Total** | | **16** | **58** | **18** |
 
-Established by running:
-
-- The independent prototype (Node 22) lowered 50 source expressions to the two embedded
-  definitions byte for byte and reproduced their document digests, `inputsHash`,
-  `sourceHash`, baked markers, output digests, eight ports and the generated schemas. Three
-  of four flex cases matched exactly; the fourth was one ULP off and was corrected. Probes
-  showed that a property column read by `lookup` could change output without changing
-  `sourceHash`, and that a metadata-only repin of a nested definition leaves `sourceHash`
-  unchanged.
-- A probe crate outside the workspace called `extrude_profile`, `subtract_mesh`, the
-  kernel `subtract` and `clip_mesh`: native `cargo test` passed and
-  `cargo check --target wasm32-unknown-unknown` was clean. Nothing ran on wasm32.
-- The consistency review parsed all 12 structured example files, reproduced mesh extents
-  and volumes, and recomputed the canonical form of five embedded documents, ten output
+- Ran natively, unpublished: the prototype lowered 50 source expressions to the two embedded
+  definitions byte for byte and reproduced their document digests, input and source hashes,
+  baked markers, output digests, eight ports and the generated schemas. It also showed that a
+  property column read by `lookup` could change output without changing the source hash.
+  Three of four flex cases matched. In the fourth, basin flex case 1 (width 500 mm, depth
+  400 mm), the document expected `tailBottom` as −460 mm (−0.46) and the prototype computed
+  −0.45999999999999996, the double that −(0.16 + 0.3) gives. The expectation was wrong; the
+  editor changed it to the computed double, and the example tool's later run passed all five
+  v1.0 flex cases.
+- Ran natively, unpublished: a probe crate outside the workspace ran native tests of
+  `extrude_profile`, `subtract_mesh`, the kernel `subtract` and `clip_mesh`. Compiled only for
+  wasm32: the same crate. Not run: `subtract_operand`, `union`, revolve, and anything on wasm32.
+- Ran natively, unpublished: the consistency review parsed the 12 structured example files,
+  reproduced mesh extents and volumes, and recomputed five embedded documents, ten output
   digests and seven input hashes.
-- The manufacturer review drafted its definitions from public bSDD data: a drafting
-  test, not an execution.
-- After editing, the example tools in [examples/tools/](examples/tools/README.md) were run:
-  `catalog-products.ifcx` 140 recomputation checks and `casement-in-wall.ifcx` 58, with 0
-  failures; reference validator single-file load with 0 errors for both; ifc-lite's parser
-  read 11 entities and 4 meshes, and 10 entities and 5 meshes; the five v1.0 flex cases
-  matched bit for bit with the example tool
-  ([what was run](examples/README.md#what-was-run)).
+- Drafting only: the manufacturer review's two definitions.
 
-Main changes: the documents became a README, a proposal for standards readers, an ifc-lite
-implementation plan, and 18 standard ADRs plus 3 for ifc-lite. Claims now say what ran;
-planned work is in the future tense. v1.0 fixes: one output
-digest rule over a baked node's own attributes; re-evaluation masks a stale shared node
-instead of removing it; the stamp records its dependencies; `lookup` reads only `lookup`
-columns; one identity rule for every document kind. ETIM fit: classification, optional
-inputs, port codes and connection types, catalog roles without prices, envelopes baked as
-`Clearance`, an MC importer and batch CLI in M1b. Licence and output grant are now
-recommendations awaiting the owner; the grant is no longer a condition of format
-conformance. M0 starts by choosing one reference math library that every evaluator runs.
+Main changes: the document set (README, proposal, implementation plan, 18 standard ADRs and
+3 for ifc-lite); one output digest rule; masking instead of removing a stale shared node; the
+stamp's dependency list; `lookup` reads only `lookup` columns; ETIM fit (classification,
+optional inputs, port codes, catalog roles, envelopes as `Clearance`); licence and grant as
+recommendations; the reference math library as the first M0 task.
 
-## State after round 4
+## Round 5
 
-Demonstrated by running: both example IFCX files load with zero errors in the reference
-validator's single-file load; their digests, content paths, stamps and generated child
-paths are recomputed from the files alone; an independent prototype reproduced the
-embedded canonical documents and their hashes; the scalar flex cases pass with the example
-tool; the public geometry calls compile outside the workspace and run natively.
+| Review | What it looked at | Blocker | Major | Minor |
+|---|---|---|---|---|
+| Cold read | The package as a buildingSMART group would first read it | 4 | 15 | 10 |
+| Outsider rerun | The published tools in a standalone copy, with mutation tests | 6 | 13 | 1 |
+| Implementation plan | The plan against this repository's code and gates | 3 | 6 | 7 |
+| ISO 16757 research | Public sources on ISO 16757 and VDI 3805 ([08](research/08-iso-16757-vdi-3805.md)) | | | |
+| **Total** | | **13** | **34** | **18** |
 
-Not demonstrated: no evaluator exists, so no definition has been evaluated by `rust/param`;
-the example meshes are an illustrative bake computed with JavaScript's `Math`; revolve
-tessellation and wasm32 output are unrun; no IFC export exists; the MEP type link in
-`catalog-products.ifcx` does not resolve in ifc-lite; no performance has been measured; the
-ETIM MC importer's exchange format is unverified; the output grant has no legal review. The
-release cut and the parts of the ADRs changed in review await owner ratification.
+- Ran natively by the reviewers: the two offline recomputations; the published tools in a
+  standalone copy, where both validator commands failed until an ESM marker was added;
+  mutation tests on the catalog file, where the verifier missed four changes and crashed on a
+  fifth; the docs site build, the navigation check and the licence header check.
+- Ran natively after editing, from this folder: the steps in
+  [what was run](examples/README.md#what-was-run), including the new mutation test.
+
+Main changes: the ask is one question for the IFCX group; the position against ISO 16757
+with an M0 comparison; every ADR a draft; per-role conformance criteria; enum values typed
+`String`; division keeps dimensions; keyed repeats for `use` and `element`; one unset rule;
+envelopes baked only under `Clearance`; deterministic limits fail, watchdogs leave pending;
+the elbow reads a pinned lookup package; the verifier checks package stamps, both directions
+of baked edges, embedded document names, requiredness and `mustMatchRow`; publishing and
+hashing steps in the implementation plan.
+
+## State after round 5
+
+Ran natively: example generation reproduces the committed files byte for byte; both IFCX
+files pass offline recomputation and the reference validator's single-file load; 26 mutation
+and evaluator cases behave as stated; ifc-lite's parser reads both files.
+
+Not run: any evaluator other than the example tools' scalar evaluator using JavaScript's
+`Math`; revolve tessellation and wasm32 output; IFC export; performance; the ETIM MC
+importer. Not established: the MEP type link in `catalog-products.ifcx` (ifc-lite does not
+resolve it), the output grant's legal effect, and every decision changed in review.

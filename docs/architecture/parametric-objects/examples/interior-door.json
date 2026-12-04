@@ -39,7 +39,7 @@
                                        "requires": {"inputs": {"projection": "length", "roseDiameter": "length"}}}},
                      "scope": "instance",
                      "default": {"definition": "example.org/hardware/lever-handle@1.0.0",
-                                 "digest": "sha256-63ac6cceb71302c1174037091f131aee94b13aa1f06eb01a87eca267d3e3f387",
+                                 "digest": "sha256-53e28b10f7691fb966442ed0bccfae48ffa371f66b75dc07cf90efa205186c9a",
                                  "values": {}},
                      "label": {"en": "Handle"} }
   },

@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   jcs, sha, digestOf, uuidv5, URL_NS, ID_NS, lower, evaluationDigest, packageEvaluationProjection, inputsHash,
   bakedNode, definitionKey, si, box, merge, translate, cylinderZ, hollowBend, usdMesh, stats, globalId,
-  effectiveProfile, evaluator, runFlex,
+  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh,
 } from './lib.mjs';
 
 const [EX, STOCK, LOG] = process.argv.slice(2);
@@ -41,13 +41,18 @@ function pkgCanonical(name) {
 // The lever handle is stored canonical; lowering is idempotent on canonical input.
 const handle = canonical('lever-handle', JSON.parse(read('lever-handle.json')));
 writeFileSync(`${EX}/lever-handle.json`, handle.bytes);
-// Patch the handle pin in the window and door sources, keeping their formatting.
-for (const f of ['casement-window.json', 'interior-door.json']) {
-  const s = read(f).replace(/("definition": "example\.org\/hardware\/lever-handle@1\.0\.0",\s*"digest": ")sha256-[0-9a-f]{64}/g, `$1${handle.digest}`);
-  writeFileSync(`${EX}/${f}`, s);
+// Patch a pin in source documents, keeping their formatting.
+function patchPin(files, field, ref, digest) {
+  const re = new RegExp(`("${field}": "${ref.replace(/[./]/g, '\\$&')}",\\s*"digest": ")sha256-[0-9a-f]{64}`, 'g');
+  for (const f of files) writeFileSync(`${EX}/${f}`, read(f).replace(re, `$1${digest}`));
 }
+patchPin(['casement-window.json', 'interior-door.json'], 'definition', 'example.org/hardware/lever-handle@1.0.0', handle.digest);
 pkgCanonical('interior-door-catalog');
 const basinPkg = pkgCanonical('wall-basin-catalog');
+// The elbow reads its dimensions from a pinned lookup package.
+const elbowDims = pkgCanonical('pipe-elbow-dims');
+patchPin(['pipe-elbow.json'], 'package', `${elbowDims.doc.id}@${elbowDims.doc.version}`, elbowDims.digest);
+const elbowPackages = { dims: elbowDims.doc };
 
 const window_ = canonical('casement-window', JSON.parse(read('casement-window.json')));
 canonical('interior-door', JSON.parse(read('interior-door.json')));
@@ -56,8 +61,8 @@ const elbow = canonical('pipe-elbow', JSON.parse(read('pipe-elbow.json')));
 for (const f of ['wall.json', 'railing.json', 'stair.json']) canonical(f, JSON.parse(read(f)));
 
 // Flex cases of the v1.0 definitions, scalar part, compared bit-exact.
-for (const c of [basin, elbow]) {
-  for (const r of runFlex(c.doc)) {
+for (const [c, packages] of [[basin, {}], [elbow, elbowPackages]]) {
+  for (const r of runFlex(c.doc, packages)) {
     say(`  flex ${c.doc.id} #${r.index}: ${r.problems.length ? 'FAIL ' + r.problems.join('; ') : 'pass'} ${JSON.stringify(r.derived)} ${JSON.stringify(r.checks)}`);
     if (r.problems.length) process.exitCode = 1;
   }
@@ -105,14 +110,15 @@ const plainHostDerived = { value: obj({ sourceHash: str, outputDigest: { dataTyp
   evaluator: str, language: opt(str), tolerance: opt(real) }) };
 // Generated schema: one entry per input, from the canonical definition.
 const quantityKind = { length: 'Length', angle: 'PlaneAngle' };
-const memberIds = (m) => m.map((x) => (typeof x === 'string' ? x : x.id));
 function generatedSchemas(c) {
   const key = definitionKey(c.doc.id); const out = {};
   for (const [id, inp] of Object.entries(c.doc.inputs)) {
     const t = inp.type;
     if (t === 'length' || t === 'angle') out[`ifclite::param::value::${key}::${id}`] = S('Real', { quantityKind: quantityKind[t] });
     else if (t === 'material') out[`ifclite::param::value::${key}::${id}`] = { value: obj({ ref: str }) };
-    else if (t.enum) out[`ifclite::param::value::${key}::${id}`] = S('Enum', { enumRestrictions: { options: memberIds(c.doc.enums[t.enum]) } });
+    // Enum values are member ids typed String; membership is checked against the pinned definition,
+    // so appending a member leaves this schema unchanged.
+    else if (t.enum) out[`ifclite::param::value::${key}::${id}`] = S('String');
     else if (t.slot) out[`ifclite::param::slot::${key}::${id}`] = { value: obj({ definition: str, digest: str, values: opt({ dataType: 'Object' }) }) };
     else throw new Error('no encoding for ' + JSON.stringify(t));
   }
@@ -172,24 +178,13 @@ function fmt(x, ind = '') {
 }
 const write = (f, j) => { const s = fmt(j) + '\n'; if (JSON.stringify(JSON.parse(s)) !== JSON.stringify(j)) throw new Error('layout changed data'); writeFileSync(`${EX}/${f}`, s); };
 
-// Evaluated port records and envelope boxes, from the canonical definition.
-function evalPorts(c, ev) {
-  const out = {};
-  for (const [id, p] of Object.entries(c.doc.interface.ports || {})) {
-    const r = { frame: { origin: p.frame.origin.map(ev), axis: p.frame.axis.map(ev), refDirection: p.frame.refDirection.map(ev) },
-      domain: p.domain, flow: p.flow };
-    for (const k of ['system', 'code', 'connectionTypes']) if (p[k] !== undefined) r[k] = p[k];
-    r.nominalSize = ev(p.nominalSize); r.size = ev(p.size);
-    out[id] = r;
-  }
-  return out;
-}
+// Envelope boxes, baked only when the effective bake profile includes Clearance.
 const invisible = { 'usd::usdgeom::visibility': { visibility: 'invisible' } };
-function bakeEnvelopes(c, ev, label) {
+function bakeEnvelopes(c, ev, label, profile) {
   const out = {};
+  if (!effectiveProfile(c.doc, profile).representations.includes('Clearance')) return out;
   for (const [id, e] of Object.entries(c.doc.interface.envelopes || {})) {
-    const [x0, x1] = e.x.map(ev); const [y0, y1] = e.y.map(ev); const [z0, z1] = e.z.map(ev);
-    const mesh = usdMesh(box(x0, x1, y0, y1, z0, z1));
+    const mesh = envelopeMesh(e, ev);
     meshReport(`${label} Clearance.${id}`, mesh);
     out[`Clearance.${id}`] = bakedNode({ 'usd::usdgeom::mesh': mesh, ...invisible }, {});
   }
@@ -197,6 +192,8 @@ function bakeEnvelopes(c, ev, label) {
 }
 const evalProperties = (c, ev) => Object.fromEntries(Object.entries(c.doc.properties || {}).map(([k, n]) => [k, ev(n)]));
 const dependencies = (c, uses = {}, packages = {}) => ({ definition: c.digest, uses, packages });
+// A lookup package's stamp entries: document digest in dependencies, evaluation digest in sourceHash.
+const pkgDeps = (p) => ({ dependencies: { dims: p.digest }, source: { dims: digestOf(packageEvaluationProjection(p.doc)) } });
 
 // =====================================================================================
 // v1.0: catalog-products.ifcx (wall basin from its catalog, copper elbow)
@@ -212,19 +209,20 @@ say('\n== catalog-products.ifcx (v1.0)');
   };
   const bk = definitionKey(basin.doc.id); const ek = definitionKey(elbow.doc.id);
   const data = [];
-  const basinDoc = docNode(basin); const elbowDoc = docNode(elbow); const pkgDoc = docNode(basinPkg);
-  data.push({ path: P.project, children: { Level_1: P.storey, [basinDoc.name]: basinDoc.node.path, [elbowDoc.name]: elbowDoc.node.path, [pkgDoc.name]: pkgDoc.node.path },
-    attributes: { 'bsi::ifc::class': cls('IfcProject'), 'ifclite::param::bakeProfile': profile } });
-  data.push(basinDoc.node, elbowDoc.node, pkgDoc.node);
+  const basinDoc = docNode(basin); const elbowDoc = docNode(elbow); const pkgDoc = docNode(basinPkg); const dimsDoc = docNode(elbowDims);
+  data.push({ path: P.project, children: { Level_1: P.storey, [basinDoc.name]: basinDoc.node.path, [elbowDoc.name]: elbowDoc.node.path,
+    [pkgDoc.name]: pkgDoc.node.path, [dimsDoc.name]: dimsDoc.node.path },
+  attributes: { 'bsi::ifc::class': cls('IfcProject'), 'ifclite::param::bakeProfile': profile } });
+  data.push(basinDoc.node, elbowDoc.node, pkgDoc.node, dimsDoc.node);
   data.push({ path: P.ceramic, attributes: mat('CERAMIC') }, { path: P.copper, attributes: mat('COPPER') });
 
   const records = {};
-  function record(c, attrs, vals, baked, ports, tag) {
+  function record(c, attrs, vals, baked, ports, tag, pk = { dependencies: {}, source: {} }) {
     const children = Object.fromEntries(Object.entries(baked).map(([k, b]) => [k, b.path]));
     return { children, derived: {
       inputsHash: inputsHash(attrs),
-      sourceHash: sourceHash(c, { values: vals, profile }, tag),
-      dependencies: dependencies(c),
+      sourceHash: sourceHash(c, { values: vals, profile, packages: pk.source }, tag),
+      dependencies: dependencies(c, {}, pk.dependencies),
       outputDigest: Object.fromEntries(Object.entries(baked).map(([k, b]) => [k, b.outputDigest])),
       ports, evaluator: 'ifcx-param-example-build/1', language: c.doc.language, tolerance: 1e-6,
     } };
@@ -240,6 +238,8 @@ say('\n== catalog-products.ifcx (v1.0)');
     const catalog = { manufacturer: basin.doc.manufacturer, uri: basin.doc.uri };
     const roleField = { article: 'articleNumber', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', text: 'text' };
     for (const [col, spec] of Object.entries(cols)) if (roleField[spec.role] && row[col] !== null) catalog[roleField[spec.role]] = row[col];
+    // property columns write their cell to the named property key on the type node.
+    const rowProps = Object.fromEntries(Object.entries(cols).filter(([col, spec]) => spec.role === 'property' && row[col] !== null).map(([col, spec]) => [spec.property, si(row[col])]));
     Object.assign(catalog, { disclaimer: basin.doc.disclaimer, package: `${basinPkg.doc.id}@${basinPkg.doc.version}`, digest: basinPkg.digest });
     const attrs = {
       'bsi::ifc::class': cls('IfcSanitaryTerminal'), 'bsi::ifc::prop::TypeName': rowId,
@@ -249,6 +249,7 @@ say('\n== catalog-products.ifcx (v1.0)');
       'ifclite::param::classification': basin.doc.classification,
       ...Object.fromEntries(Object.entries(vals).map(([k, v]) => [`ifclite::param::value::${bk}::${k}`, v])),
       ...evalProperties(basin, ev),
+      ...rowProps,
     };
     // Bake: bowl block and waste tail cylinder (sketch, worked example), plus the two envelopes.
     const w = ev({ op: 'ref', args: ['width'] }); const d = ev({ op: 'ref', args: ['depth'] });
@@ -256,10 +257,10 @@ say('\n== catalog-products.ifcx (v1.0)');
     const wasteY = ev({ op: 'ref', args: ['wasteY'] }); const tailBottom = ev({ op: 'ref', args: ['tailBottom'] });
     const mesh = usdMesh(merge(box(-w / 2, w / 2, -d, 0, -bh, 0), cylinderZ(0, wasteY, tailBottom, -bh, wd / 2, 16)));
     meshReport(`basin ${rowId} Body`, mesh);
-    const baked = { Body: bakedNode({ 'usd::usdgeom::mesh': mesh }, { material: P.ceramic }), ...bakeEnvelopes(basin, ev, `basin ${rowId}`) };
+    const baked = { Body: bakedNode({ 'usd::usdgeom::mesh': mesh }, { material: P.ceramic }), ...bakeEnvelopes(basin, ev, `basin ${rowId}`, profile) };
     for (const [k, b] of Object.entries(baked)) say(`  basin ${rowId} ${k} outputDigest ${b.outputDigest} path ${b.path}`);
     // The record sits on each occurrence; with no instance inputs its inputsHash equals the type's.
-    records[path] = record(basin, attrs, vals, baked, evalPorts(basin, ev), `basin ${rowId}`);
+    records[path] = record(basin, attrs, vals, baked, evalPorts(basin.doc, ev), `basin ${rowId}`);
     say(`  basin ${rowId} inputsHash ${records[path].derived.inputsHash}`);
     data.push({ path, attributes: attrs }, ...Object.values(baked).map((b) => b.node));
   }
@@ -268,7 +269,7 @@ say('\n== catalog-products.ifcx (v1.0)');
   // Elbow type DN25, 90 degrees. Origin at the intersection of the connector centrelines.
   {
     const vals = { dn: 'dn25', angle: si({ q: '90', u: 'deg' }), material: { ref: P.copper } };
-    const ev = evaluator(elbow.doc, vals).ev;
+    const ev = evaluator(elbow.doc, vals, elbowPackages).ev;
     const attrs = {
       'bsi::ifc::class': cls('IfcPipeFitting'), 'bsi::ifc::prop::TypeName': 'DN25-90',
       'ifclite::param::ref': { definition: `${elbow.doc.id}@${elbow.doc.version}`, digest: elbow.digest },
@@ -284,7 +285,7 @@ say('\n== catalog-products.ifcx (v1.0)');
     meshReport('elbow Body', body);
     say(`  elbow expected volume (Pappus) ${(Math.PI * ((od / 2) ** 2 - (od / 2 - wall) ** 2) * R * a).toFixed(9)}`);
     const baked = { Body: bakedNode({ 'usd::usdgeom::mesh': body }, { material: P.copper }) };
-    records[P.elbowType] = record(elbow, attrs, vals, baked, evalPorts(elbow, ev), 'elbow');
+    records[P.elbowType] = record(elbow, attrs, vals, baked, evalPorts(elbow.doc, ev), 'elbow', pkgDeps(elbowDims));
     say(`  elbow inputsHash ${records[P.elbowType].derived.inputsHash}; Body ${baked.Body.outputDigest}`);
     data.push({ path: P.elbowType, attributes: attrs }, baked.Body.node);
   }

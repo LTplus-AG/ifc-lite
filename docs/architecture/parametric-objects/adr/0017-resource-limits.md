@@ -4,7 +4,7 @@ date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# Normative resource profile
+# Resource profile
 
 **Release:** v1.0. Expression and structure limits are an M0 deliverable; kernel weights
 and watchdog values follow in M1.
@@ -16,9 +16,9 @@ untrusted input in browsers, servers and CI. A cost bound over nested `repeat` `
 values leaves many paths unbounded: string growth, author-chosen list `max`, large tables,
 deep ASTs, booleans whose intermediate work dwarfs their result, nested definitions that
 fan out, large strings and meshes read from files, and federated edits that stale many
-bodies at once. The repository's agent guidelines (`AGENTS.md`, "Bounding walks over
-file-supplied references") already require a depth cap, a visited set and a work budget
-for walks over file-supplied references.
+bodies at once. References inside a file can form cycles or fan out exponentially, so any
+walk over them needs a depth cap, a visited set and a work budget to terminate on hostile
+input.
 
 ## Considered Options
 
@@ -29,13 +29,16 @@ for walks over file-supplied references.
 ## Decision Outcome
 
 Chosen option: "normative profile", in two kinds. The table is in the
-[spec sketch](../spec-sketch.md#resource-limits).
+[spec sketch](../spec-sketch.md#resource-limits). The draft proposes shared counters and
+error codes; limits, their precedence and test vectors remain open.
 
 * **Semantic counters** cover intake, resolution, load, evaluation and expansion. They are
-  deterministic: every conforming evaluator counts them the same way and fails the same
-  input with the same error code. Each has a conformance case.
+  meant to be deterministic: every conforming evaluator would count them the same way.
+  Exceeding one means the instance is **failed** with a specified error code. The draft
+  proposes a conformance case for each.
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
-  limits: they leave the object pending, not failed, and are not conformance-tested.
+  limits: a watchdog that fires leaves the instance **pending**, never failed, and is not
+  conformance-tested.
 
 All numbers are placeholders. Expression and structure limits will be calibrated on real
 content and frozen in M0; kernel weights and watchdog values in M1.
@@ -43,12 +46,14 @@ content and frozen in M0; kernel weights and watchdog values in M1.
 Intake caps apply before parsing, canonical hashing, composition or upload. An over-limit
 payload is not rendered, even as fallback. Exceeding a load limit is a load error and
 exceeding an evaluation limit is an evaluation error; both show the stored baked body with
-a diagnostic. A watchdog refuses work before it allocates; keeping one geometry job from
-exhausting the process is an implementation target. Evaluation runs in a worker that can be isolated and cancelled.
+a diagnostic. Two mechanisms are distinct: **preflight ceilings** reject input from its
+declared sizes before work starts (a semantic counter, so failed); **watchdog cancellation**
+stops work already running (pending). Implementations would need cancellable meshing and
+tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
 charge for every `use` occurrence. When a per-file budget runs out during federated
-re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances show
-pending or failed status, never silent success. Per-op weights are published with the
+re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are
+pending, never silently current. Per-op weights are published with the
 profile.
 
 A catalog that exceeds the table or embedded-document limits is split into several data
@@ -58,10 +63,10 @@ like the rest of the profile.
 
 ### Consequences
 
-* Good, because a definition that exceeds a semantic counter fails with the same error code
-  in every conforming evaluator.
-* Good, because each semantic counter has a conformance case.
-* Bad, because some legitimate large content, such as a long curtain wall or a large
+* A definition that exceeds a semantic counter would fail with the same error code in
+  every conforming evaluator, once the counters and cases are specified.
+* A watchdog result depends on the machine, so it never decides conformance.
+* Some legitimate large content, such as a long curtain wall or a large
   fitting class, may hit a limit and need splitting until the profile is revised.
 
 ### More Information

@@ -1,24 +1,24 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# IFC2x3/IFC4/IFC4.3 export: specific types, mapped items, parameters, library reference
+# IFC4/IFC4.3 export (IFC2x3 later): specific types, mapped items, parameters, library reference
 
 **Release:** v1.0 for IFC4 and IFC4.3 (M1d). Openings and hosts from v1.1; IFC2x3 ships in
 M5, after v1.0.
 
-**Awaiting owner ratification:** review added per-schema library references, classification
-export and the baked-only rule for hosts without a known uncut base.
 
 ## Context and Problem Statement
 
-Most of the industry reads IFC2x3 and IFC4, and IFC4.3 (ISO 16739-1:2024) is current. Authoring
-tools today export parametric content as flat geometry and properties, losing intent
+We target IFC4 and IFC4.3 (ISO 16739-1:2024) first, with IFC2x3 considered later. Typical
+vendor exports retain evaluated geometry and properties but not portable formulas
 ([01](../research/01-revit-families.md)). IFC reserves the `Pset_` prefix for buildingSMART.
-Typed occurrences must use their type's representation maps when the type has any. IFC
-openings are implicit booleans the receiver performs, so a host must be exported uncut.
+Typed occurrences must use their type's representation maps when the type has any. With
+`IfcRelVoidsElement`, the exporter writes the known uncut host body; whether target
+applications apply the relationship must be tested. The planned export is checked against
+the EN 17549-2 subset that ISO 16757-5 uses (from public summaries).
 
 ## Considered Options
 
@@ -32,28 +32,30 @@ Chosen option: "types, maps, parameters and reference". Per-schema rules:
 
 | Concept | IFC4 / IFC4.3 | IFC2x3 |
 |---|---|---|
-| Type | Specific `*Type` (`IfcSanitaryTerminalType`, `IfcWindowType`, ...), one per IFCX type node, attributes from the definition's `ifc.type` block, `ParameterTakesPrecedence` = FALSE | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
+| Type | Specific `*Type` (`IfcSanitaryTerminalType`, `IfcWindowType`, ...), one per IFCX type node, attributes from the definition's `ifc.type` block. On `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` = FALSE, since geometry comes from the representation maps, not lining and panel properties | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
 | Geometry | Type `RepresentationMaps` only when all occurrences share one body, used through `IfcMappedItem`; otherwise geometry per occurrence. Extrusions lower to `IfcExtrudedAreaSolid`, other bodies to `IfcTriangulatedFaceSet` | meshes as `IfcFacetedBrep` |
 | Values | `IfcxParam_Values` (provisional name), IFC measure types, project units; new files get an SI `IfcUnitAssignment` | same |
-| Catalog fields | `Manufacturer`, `ArticleNumber`, `GTIN` and `DefinitionURI` in `IfcxParam_Values` from `ifclite::param::catalog` | same |
+| Catalog fields | Every field of `ifclite::param::catalog` except the package pin, in `IfcxParam_Values`: `Manufacturer`, `DefinitionURI` (from `uri`), `ArticleNumber`, `GTIN`, `GLN`, `Status`, `Successor`, `ValidFrom`, `ValidTo`, `CatalogText` and `Disclaimer` (provisional names) | same |
 | Classification | `ifclite::param::classification` entries as `IfcClassificationReference` via `IfcRelAssociatesClassification` | same |
 | Materials | `IfcRelAssociatesMaterial`, constituent, layer and profile sets ([0015](0015-materials-and-layer-sets.md)) | `IfcMaterialList`; profile sets lost |
 | Openings (v1.1) | Host from its uncut `BodyBase`; `IfcOpeningElement`, `IfcRelVoidsElement`, `IfcRelFillsElement` | same |
-| Ports | `IfcDistributionPort` via `IfcRelNests` on type and occurrence | occurrence ports only |
+| Ports | `IfcDistributionPort` via `IfcRelNests`: on the type only when every occurrence of that type has the same evaluated ports, otherwise on each occurrence | occurrence ports only |
 | Generated children | `IfcRelAggregates`; GlobalId = compressed child path ([0010](0010-composition-iteration-and-generated-identity.md)) | same |
-| Representations | Subcontexts per `targetView` ([0016](0016-2d-symbols-and-representations.md)); `Clearance` envelopes kept | no `Clearance` identifier: dropped, loss reported |
+| Representations | Subcontexts per `targetView` ([0016](0016-2d-symbols-and-representations.md)); `Clearance` envelopes kept | the proposed profile drops `Clearance` and reports the loss |
 
-**Library reference** on the type through `IfcRelAssociatesLibrary`, names checked against
-the EXPRESS files in `packages/codegen/schemas`: `Location` holds the definition URI,
+**Library reference** on the type through `IfcRelAssociatesLibrary`. Attribute names were
+checked against the EXPRESS definitions of `IfcLibraryReference` and its supertype
+`IfcExternalReference` in each schema; that does not establish exchange semantics or import
+behaviour. `Location` holds the definition URI,
 `Identification` (IFC2x3 `ItemReference`) holds `id@version`, `Name` the label, and
 `Description` the document digest (IFC2x3 has none: `DefinitionDigest` goes in
 `IfcxParam_Values`).
 
-Catalog fields are mandatory in the format and conformant exporters keep them. Nothing
-prevents a third party from stripping them from an exported file.
+Conformant exporters keep every catalog field through the mapping above. Nothing prevents
+a third party from stripping them from an exported file.
 
-**Before export.** Baked geometry passes `checkBakedNodes`
-([0006](0006-always-baked-geometry.md)); a mismatch is withheld. A cut pending host is
+**Before export.** The exporter must check baked nodes against their digests
+([0006](0006-always-baked-geometry.md)) and withhold a mismatch. A cut pending host is
 refused until rebaked. A host with `baseKnown: false` is exported baked-only: its stored
 `Body`, no `IfcOpeningElement`, fillings without `IfcRelFillsElement`, and the loss reported
 per host ([spec sketch](../spec-sketch.md#hosts-and-cutting)).
@@ -64,14 +66,14 @@ representation maps. M1d writes them before the adapter. M1d's exit and the expo
 share one acceptance bar, set in the
 [implementation plan](../implementation.md#export-acceptance-bar).
 
-The adapter will be a new module in `packages/create` on `IfcCreator`.
+ifc-lite's adapter plan is in the [implementation plan](../implementation.md#ifc-export-adapter).
 
 ### Consequences
 
-* Good, because IFC readers get geometry, specific types, materials, classification,
+* IFC readers get geometry, specific types, materials, classification,
   readable parameters and manufacturer attribution.
-* Bad, because formulas and tables do not travel in IFC; the definition is fetched by
+* Formulas and tables do not travel in IFC; the definition is fetched by
   reference.
-* Bad, because occurrences of one type with different bodies lose mapped geometry.
-* Bad, because `IfcCreator` first needs triangulated bodies, type products, maps, mapped
-  items, library references, mirrored placements and keyed GlobalIds (M1d).
+* Occurrences of one type with different bodies lose mapped geometry.
+* An exporter needs triangulated bodies, type products, maps, mapped items,
+  library references, mirrored placements and keyed GlobalIds.

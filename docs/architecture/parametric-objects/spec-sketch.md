@@ -32,7 +32,7 @@ the ADR is the short form. Full example files are in [examples/](examples/README
 ## Releases
 
 The scope of each release is in the [README](README.md#releases). Every section below says
-the first release it applies to. Part 1 covers v1.0 and is complete on its own; Part 2
+the first release it applies to. Part 1 covers v1.0; Part 2
 covers v1.1; Part 3 gives direction for v1.2 and v1.3.
 
 The op set per release is in [ADR 0005](adr/0005-geometry-ops-emit-procedural-tier.md).
@@ -53,7 +53,7 @@ layers:
 | Identity | `form`, `kind`, `id`, `version`, `language`, `class`, `manufacturer`, `uri`, `classification`, `frameConvention`, `licence`, `outputGrant`, `disclaimer` | `form`, `kind`, `id`, `language`, `class` |
 | Parameters | `enums`, `inputs`, `tables` | yes, without the metadata listed under [Hashes](#hashes) |
 | Context | `context` | yes |
-| Logic | `derived`, `checks`, `datums` | yes, without check `message` |
+| Logic | `derived`, `checks`, `datums` (v1.1) | yes, without check `message` |
 | Output | `representations`, `interface`, `properties`, `ifc` | yes |
 | Metadata | `migrations`, `flex` | no |
 
@@ -63,20 +63,25 @@ The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
 publication and travel to every type node and export. `classification` is a list of
 `{system, code, version, uri}`, copied to type nodes and exported with
 `IfcRelAssociatesClassification`. `disclaimer` is a localised text shown with the product.
-Input, enum member and op ids match `[a-z][A-Za-z0-9]*`. Inputs, derived values, datums,
+Input, enum member and op ids match `[a-z][A-Za-z0-9]*`. Inputs, derived values, datums (v1.1),
 tables, enums and context names share one namespace; a duplicate is a load error. Op ids are
 unique within the definition and live in their own namespace.
 
 **Inputs.** An input has `type`, and optionally `default`, `range`, `step`, `optional`,
-`schedulable`, `uri`, `portCode`, `displayUnit`, `label` (localised), `description` and `ui`.
-Values are stored in SI; `displayUnit` only sets how an editor shows them. An input with
-`"optional": true` and no default is unset until a value arrives; `isSet(name)` tests it,
-and reading an unset input anywhere else is an error. A schedulable input's identity on
-schedules is `(uri, portCode?)`: `portCode` tells apart two inputs with the same `uri`, such
-as the drain diameter of port 1 and port 2.
+`scope` (`type` or `instance`, default `type`), `schedulable`, `uri`, `portCode`,
+`displayUnit`, `label` (localised), `description` and `ui`. Values are stored in SI;
+`displayUnit` only sets how an editor shows them. Only an `"optional": true` input may lack
+a default. A schedulable input's identity on schedules is `(uri, portCode?)`: `portCode`
+tells apart two inputs with the same `uri`, such as the drain diameter of port 1 and port 2.
+
+**Unset.** A value is unset when its key is absent or its row cell is `null`. Reading an
+unset input yields its declared default. Without a default the read is an error, except as
+the argument of `isSet(name)`, which is false exactly when the input is unset and has no
+default. Arithmetic on an unset value is an error.
 
 **Enums.** `enums` maps a name to its members, each a string id or `{id, code?, label?}`. A
 new version may add members; removing or renaming one needs a migration and a new input id.
+In IFCX an enum value is a `String` holding the member id ([IFCX carrier](#ifcx-carrier)).
 
 **Frame convention.** `"frameConvention": "etim-mc"` declares the ETIM MC frame: X to the
 right, Y away from the viewer, Z up; a surface-mounted object has its origin at the mounting
@@ -116,7 +121,9 @@ stored as:
 ```
 
 Typing: an integer mixed with a quantity promotes to a dimensionless quantity;
-`integer / integer` is a dimensionless quantity; `floor`, `ceil` and `round` of a
+`integer / integer` is a dimensionless quantity; a quantity divided by a dimensionless value
+keeps its dimension; a quantity divided by a quantity subtracts exponents (`length / length`
+is dimensionless, `volume / length` an area); `floor`, `ceil` and `round` of a
 dimensionless quantity give an integer; `if` and `switch` branches unify the same way;
 comparisons need equal dimensions; `atan2` of two equal dimensions gives an angle; enums
 compare only with their own type. Every result normalises `-0` to `+0`.
@@ -138,7 +145,7 @@ these rules produce the same bytes and so the same digests.
    boolean, string or enum member lowers to `lit` with its value and no dimension.
 4. Unary minus directly on a numeric literal folds into it: `-0.5 m` is
    `{"op": "lit", "args": [-0.5, {"m": 1}]}`. Anywhere else it is `neg`.
-5. Input, derived, datum, table and context names lower to `ref`; a field path adds
+5. Input, derived, datum (v1.1), table and context names lower to `ref`; a field path adds
    arguments (`host.thickness` is `{"op": "ref", "args": ["host", "thickness"]}`). `DN.dn25`
    is `{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`.
 6. Unit names are a reserved token class: no input, derived value or lambda variable may use
@@ -303,7 +310,7 @@ list of lookup key column ids. A column's `role` is one of:
 | `text` | a localised description, copied to `catalog.text` | no |
 
 A cell may be `null`. A null `input` cell writes no value key, so the input is unset
-(the basin's `B500` has no tap hole). Packages carry no prices.
+([Unset](#definition-documents)); the basin's `B500` has no tap hole. Packages carry no prices.
 
 `lookup(table, keys, column, mode)` takes one key value per entry of `keys`, in that order,
 and may read only columns whose role is `lookup`; inputs reach evaluation through value
@@ -311,19 +318,22 @@ resolution, never through `lookup`. `exact` compares with `==`; `nearest` and `r
 numeric key column. `column` must be a string literal, so the result type is known at load.
 
 **Data packages.** A data package is a canonical document with `kind: "package"`, `id`,
-`version`, `for` (the definition id), `language`, `licence`, `outputGrant`, `columns` and
-`rows`. Who pins it depends on what reads it:
+`version`, `for` (the definition id), `language`, `licence`, `outputGrant`, `columns`,
+`rows` and, for a lookup package, `keys`. Who pins it depends on what reads it:
 
 * **Lookup package.** The definition declares `{"package": "<id>@<version>", "digest"}`.
   Only packages whose `lookup` columns evaluation reads are pinned here.
 * **Catalog package.** The definition declares `{"catalog": "<package id>",
   "mustMatchRow"?}`. The type node pins the exact version in `ifclite::param::catalog`
   (`package`, `digest`). Evaluation never reads a catalog package. With `mustMatchRow`, a
-  validator checks that the type node's values equal the named row of the pinned package.
+  validator checks that the type node's input values equal the named row of the pinned
+  package. It does not check occurrences, which may override instance-scoped inputs.
+  Without `mustMatchRow` the type node's values stand.
 
-An article or availability change is a new package version. The writer repins the type
-nodes that use it and rewrites the fields it copied; no definition pin, `inputsHash` or
-`sourceHash` changes. Package migrations add `renameRow` and `removeRow → mapTo`.
+A change to commercial cells only (article, GTIN, GLN, status, successor, dates, text) is a
+new package version. The writer repins the type nodes that use it and rewrites the fields
+it copied; no definition pin, `inputsHash` or `sourceHash` changes. A change to an `input`
+cell is not commercial: under `mustMatchRow` it needs new type values, and so new hashes. Package migrations add `renameRow` and `removeRow → mapTo`.
 
 **Splitting.** A catalog larger than the table limits ([Resource limits](#resource-limits))
 is published as several packages with the same `for`, split along a column the publisher
@@ -331,9 +341,11 @@ chooses, such as a product series. A type node pins the one package that holds i
 The limits that force a split are placeholders.
 
 **Catalog fields.** Every type node written from a definition carries
-`ifclite::param::catalog` with `manufacturer`, `uri` and `disclaimer` from the definition,
-plus the fields its row's roles supply. The fields are mandatory in the format and
-conformant exporters keep them; nothing prevents a third party from stripping them.
+`ifclite::param::catalog` with `manufacturer` and `uri` from the definition. `disclaimer`,
+`ifclite::param::classification` and each role field are present exactly when the
+definition or the row supplies a value. `property` cells are written to their target
+property on the type node. Conformant exporters keep every field through the mapping in
+[ADR 0012](adr/0012-ifc4-export.md); nothing prevents a third party from stripping them.
 
 ## Ports
 
@@ -349,12 +361,18 @@ evaluated diameter. The derived record repeats the evaluated ports in the object
 values), so a reader can connect objects without an evaluator. A validation contract for
 ports on objects read as baked only is an M1b item.
 
+**Optionality.** `frame`, `domain`, `flow` and `size` are required. `system`, `code`,
+`connectionTypes` and `nominalSize` are optional; an optional field the definition omits is
+absent from the evaluated port. IFC export writes ports on the type only when every
+occurrence of that type has the same evaluated ports; otherwise it writes them on each
+occurrence.
+
 ## IFCX carrier
 
 *Release: v1.0.*
 
-Keys use the publisher prefix `ifclite::param::` until buildingSMART adopts the namespace
-([ADR 0001](adr/0001-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
+Keys use the provisional publisher prefix `ifclite::param::`; schema authority, version
+collisions and migration ownership are open ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
 definition id: reversed DNS labels joined by `.`, then `::`, then the path segments joined
 by `.`. `example.org/sanitary/wall-basin` gives `org.example::sanitary.wall-basin`.
 
@@ -387,10 +405,11 @@ digest), `evaluator`, `language` and `tolerance`, and optionally `context`, `out
 `ports` (Objects), `cuts` (Array) and `baseKnown` (Boolean).
 
 **Generated schema.** Produced from the pinned definition: one entry per input. A length is
-`Real`, quantityKind `Length`; an angle `Real`, quantityKind `PlaneAngle`; an enum `Enum`
-with its member ids; a material Object `{ref: String}`; a slot Object `{definition: String,
-digest: String, values?: Object}`. Changing an input's type needs a new id and a `rename`
-migration; adding enum members does not.
+`Real`, quantityKind `Length`; an angle `Real`, quantityKind `PlaneAngle`; an enum `String`;
+a material Object `{ref: String}`; a slot Object `{definition: String, digest: String,
+values?: Object}`. ifcx-param validation checks enum membership against the pinned
+definition, so a key's generated schema stays the same when members are appended. Changing
+an input's type needs a new id and a `rename` migration.
 
 **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::`
 entries included, so it validates through a single-file load with nothing fetched. A
@@ -416,7 +435,7 @@ path>"}`; a slot value `{definition: "<id>@<version>", digest, values}`; a bindi
     "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-f0b9…" },
     "ifclite::param::row": "B600",
     "ifclite::param::catalog": { "manufacturer": "Example Sanitary Ltd", "articleNumber": "WB-600-450",
-      "gtin": "9520000006006", "status": "active", …, "digest": "sha256-a195…" },
+      "gtin": "9520000006006", "status": "active", …, "digest": "sha256-f34c…" },
     "ifclite::param::classification": [ { "system": "ETIM MC", "code": "MC000287", "version": "3", "uri": "…" } ],
     "ifclite::param::value::org.example::sanitary.wall-basin::width": 0.6,
     "ifclite::param::value::org.example::sanitary.wall-basin::tapHoleOffset": 0.09,
@@ -447,8 +466,9 @@ other `material` expression needs an explicit `part` on the op. A representation
 solids resolve to one part is stored unsplit. Each part's node inherits its material node.
 
 **What is stored.** `Body` is stored when the definition's `Body` representation yields
-geometry. A definition whose output is only child elements stores no `Body`. Each envelope is
-stored as `Clearance.<envelope id>`, a closed mesh with `usd::usdgeom::visibility` set to
+geometry. A definition whose output is only child elements stores no `Body`. When the
+effective bake profile includes `Clearance`, each envelope is stored as
+`Clearance.<envelope id>`, a closed mesh with `usd::usdgeom::visibility` set to
 `invisible`, and is exported as a `Clearance` representation where the target schema has
 that identifier. An instance whose first evaluation fails stores no body and a diagnostic.
 
@@ -460,8 +480,9 @@ string.
 
 **Bake profile.** `{"representations": ["Body", "Clearance"]}` on the project node. The
 effective profile of a definition is `Body` plus the listed identifiers it declares, sorted,
-plus `cutHeight` when it declares a view cut (v1.1). A definition that declares envelopes
-declares `Clearance`. The basin's is `["Body", "Clearance"]`, the elbow's `["Body"]`.
+plus `cutHeight` when it declares a view cut (v1.1). Envelopes are baked only when the
+effective profile includes `Clearance`; a project profile of `["Body"]` bakes none. The
+basin's is `["Body", "Clearance"]`, the elbow's `["Body"]`.
 
 ## Hashes
 
@@ -510,7 +531,7 @@ evaluation digest; `uses` maps each expanded `use` site to the evaluation digest
 there, not deduplicated; `packages` maps each lookup table that evaluation reads (prefixed by
 the use site when nested) to its package evaluation digest; `bakeProfile` is the effective
 profile; `values` holds every declared input of the root after defaults (quantities as SI
-doubles, enums as member ids, unset optional inputs as `null`, materials as node paths, slots
+doubles, enums as member ids, unset inputs without a default as `null`, materials as node paths, slots
 as `{definition: "<id>", values}`); `context` maps binding name to field to value, holding
 `handedness` when an expression names it and always for an element produced by a `use`;
 `cuts` is `[]` except on a cut host (v1.1, [Hosts and cutting](#hosts-and-cutting)).
@@ -574,7 +595,10 @@ IFC base-64: `handle:sash1` in [casement-in-wall.ifcx](examples/casement-in-wall
 path `c79d1f0d-8531-5a03-ac5b-b70f4e291478` and GlobalId `37dHyDXJ5Q0wnRjmzEAHHu`.
 
 `repeat` takes `count`, a literal `max` and an `index` binding. `key` is required when the
-body produces child elements and optional otherwise. A key built from the index alone gets
+body contains `use` or `element`; a keyless repeat is for plain geometry only. Keys must be
+distinct within one repeat, so every expanded use site and generated child has its own
+address. A verifier identifies generated children from the definition's `use` and `element`
+op ids, not from the form of the name. A key built from the index alone gets
 a lint warning unless the repeat says `"keyKind": "ordinal"`. When an evaluation no longer
 produces a key, the writer deletes that child in its own layer and reports it.
 
@@ -590,18 +614,20 @@ produces a key, the writer deletes that child in its own layer and reports it.
    the reference, is not evaluated: the baked geometry is shown with a diagnostic. v1.0 has
    no yank mechanism; the index that will carry yanks ships later.
 3. **Load.** Check the digest on the raw bytes, parse with a depth cap, reject bytes that are
-   not in canonical form, typecheck, reject cycles in `derived`, `datums`, op references and
+   not in canonical form, typecheck, reject cycles in `derived`, `datums` (v1.1), op references and
    bindings, and compute the static cost bound, charging every expanded `use`.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys,
    then context: `handedness`; from v1.1 the parent host, `bind` keys and the view cut. An
    instance override of a type-scoped input is a validation error. Ranges and steps are
    checked; steps on lengths on the shortest round-trip decimal of the stored double.
-5. **Derived, datums, checks** in dependency order. A failed `error` check stops
+5. **Derived, datums (v1.1), checks** in dependency order. A failed `error` check stops
    evaluation; a failed `warning` check is a diagnostic.
 6. **Geometry** per representation in the effective bake profile. An op whose `when` is
    false yields nothing and its arguments are not evaluated.
-7. **Mesh** in a cancellable worker under a hard peak-memory limit. Curves use the fixed
-   segment-count rules. A boolean that trips its budget is a failure, not a partial result.
+7. **Mesh** in a cancellable worker. Curves use the fixed segment-count rules. A boolean the
+   kernel rejects, or a deterministic limit exceeded, makes the instance failed. A watchdog
+   (peak memory, kernel steps, wall time) that fires leaves it pending. Neither stores a
+   partial result.
 8. **Cut** hosts (v1.1).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifc` attributes, generated
    children, diagnostics. A fatal error writes nothing; a stored body stays, shown with a
@@ -611,8 +637,9 @@ produces a key, the writer deletes that child in its own layer and reports it.
 error propagates strictly. `if`, `switch`, `&&` and `||` evaluate lazily left to right.
 Errors: a non-finite result, division or `mod` by zero, `sqrt` of a negative, integer
 overflow past ±(2^53 − 1), `count` outside `0..max`, a duplicate or malformed key, an exact
-`lookup` miss, `at` out of range, reading an unset optional input or unbound optional
-context, a string or list over its cap. An error that reaches a geometry argument, an `ifc`
+`lookup` miss, `at` out of range, reading an unset input that has no default outside
+`isSet`, arithmetic on an unset value, unbound optional context, a string or list over its
+cap. An error that reaches a geometry argument, an `ifc`
 or property value, or an `error` check stops evaluation as in step 5.
 
 **Numbers.** Scalars must be bit-exact across implementations: `sin`, `cos`, `tan` and `atan2`
@@ -633,18 +660,20 @@ Derived records never conflict in a merge. A merge that changes a node's inputs 
 node's derived record and marks it stale. Any layer may write a baked node, since equal
 content means an equal path and equal bytes. Re-evaluation that changes an occurrence's
 output points that occurrence at a new baked node, masking its reference to the old one in
-the writer's layer; it never removes the old node, which other occurrences may share. A
-writer deletes a baked node from its own layer only when no child entry in that layer points
-at it.
+the writer's layer; it never removes the old node, which other occurrences may share. No
+per-layer operation removes a baked node: zero references in one layer do not show that no
+other layer uses it. Removal is a compaction over the composed stack, which sees every
+reference.
 
 ## Resource limits
 
 *Release: v1.0.*
 
-Semantic counters (static cost, expansion, lookup work, text and list bytes) are
-conformance-tested and fail the same way in every implementation. Peak memory, kernel work
-and wall time are implementation watchdogs that leave the object pending, not failed
-([ADR 0017](adr/0017-resource-limits.md)).
+Semantic counters (static cost, expansion, lookup work, text and list bytes) are meant to
+be deterministic: exceeding one makes the instance failed with a specified error code, and
+the draft proposes a conformance case for each. Peak memory, kernel work and wall time are
+implementation watchdogs: one that fires leaves the instance pending, never failed, and is
+not conformance-tested ([ADR 0017](adr/0017-resource-limits.md)).
 
 | Phase | Limit | Placeholder |
 |---|---|---|
@@ -661,7 +690,7 @@ and wall time are implementation watchdogs that leave the object pending, not fa
 | Evaluation | `lookup` key cells checked and string comparison work, metered before the scan | 10,000,000 units per instance |
 | Evaluation | String length; `format` metered before allocation | 4,096 code points |
 | Evaluation | Aggregate list bytes, metered before allocation | 16 MiB per instance |
-| Kernel (watchdog) | Peak memory of the geometry job, refused before allocation | 1 GiB |
+| Kernel (watchdog) | Peak memory of the geometry job, cancellable | 1 GiB |
 | Kernel (watchdog) | Kernel steps, cancellable | 10,000,000 steps per instance |
 | Bake | Emitted records / baked output per instance | 100,000 / 1,000,000 vertices, 64 MiB |
 | Per file | Instances evaluated, vertices baked / wall time (watchdog) | 100,000 / 50,000,000 / 120 s |

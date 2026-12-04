@@ -15,7 +15,8 @@ grip drag must feel live. Putting the dependency index, invalidation and schedul
 IFCX adapter would load scheduling work onto a key-mapping adapter and lose locality. A layer
 commit in the viewer reloads the whole stack through `loadFile`
 (`apps/viewer/src/hooks/useIfcFederation.ts:476`), which re-parses, recomposes and
-re-extracts all geometry: O(model) per edit. No IFCX load has been measured.
+re-extracts all geometry. Reading that code path suggests O(model) cost per edit; it has not
+been measured. This project has no parametric IFCX load benchmark yet.
 
 ## Considered Options
 
@@ -38,7 +39,8 @@ Chosen option: "separate param-runtime module". It owns:
   never meshes read from a file;
 * the evaluator worker client, on the `RemeshClient` pattern (one long-lived worker,
   ordered replies, a deadline that kills the worker), cancellable under the per-file
-  watchdogs of [0017](../0017-resource-limits.md);
+  watchdogs of [0017](../0017-resource-limits.md); a watchdog that fires leaves the
+  instance pending;
 * grip preview and commit: a drag evaluates the preview outside composition, and release
   writes one layer.
 
@@ -51,9 +53,9 @@ Diagnostics go to the load diagnostics and the property panel.
 
 Performance rules:
 
-* `rust/param` joins the perf-sensitive paths in `AGENTS.md`. That line lands with the
-  first Rust PR.
-* Equal baked geometry is one node, since its path comes from `outputDigest`
+* `rust/param` joins the perf-sensitive paths in `AGENTS.md`. That line lands with PR m0,
+  which creates the crate.
+* Baked nodes with identical payloads are one node, since its path comes from `outputDigest`
   ([0006](../0006-always-baked-geometry.md)). Uploading it once as GPU instances needs
   IFCX instancing in ingest (M1c).
 * Loading a file whose stamps match their raw inputs and pinned dependencies needs no
@@ -66,10 +68,10 @@ Performance rules:
 
 ### Consequences
 
-* Good, because each module has one job: evaluate, schedule, or map keys.
-* Good, because caching and sharing live in one place and can be measured there.
-* Bad, because it adds a package and an interface between it and the viewer store.
-* Bad, because commit cost stays a full reload until incremental recompose lands.
+* Each module has one job: evaluate, schedule, or map keys.
+* Caching and sharing live in one place and can be measured there.
+* It adds a package and an interface between it and the viewer store.
+* Commit cost stays a full reload until incremental recompose lands.
 
 ### More Information
 

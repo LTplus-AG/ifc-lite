@@ -1,15 +1,13 @@
 ---
-status: accepted
+status: draft
 date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
 # Object interface: anchors, outputs, ports, voids, envelopes, representations
 
-**Release:** v1.0. Voids, outputs and hosts are v1.1.
+**Release:** v1.0. Voids, outputs, hosts and bindings from one object to another's anchors are v1.1.
 
-**Awaiting owner ratification:** review added the ETIM port fields, `Clearance` envelopes and
-the `BodyBase`/`Body` cutting of hosts.
 
 ## Context and Problem Statement
 
@@ -29,15 +27,15 @@ envelopes. IFC has `IfcRelVoidsElement` for openings
 Chosen option: "a declared interface". A definition's `interface` declares:
 
 * **anchors**: named points, axes, planes and frames in the object frame (right-handed,
-  Z up). Other objects bind to anchors, never to faces.
-* **ports**: `{frame, domain, flow, system?, code?, connectionTypes[], nominalSize?, size}`,
-  mapped to `IfcDistributionPort`. `code` is the ETIM port code; `connectionTypes` lists
-  ETIM connection type URIs; `nominalSize` is the trade size as text. The derived record
-  repeats the evaluated ports in SI, so readers connect objects without an evaluator
-  ([spec sketch](../spec-sketch.md#ports)).
+  Z up). From v1.1 other objects bind to anchors, never to faces.
+* **ports**: typed connection frames mapped to `IfcDistributionPort`, with the ETIM port
+  code, connection types and nominal size. Their fields and which are optional are stated
+  once, in the [spec sketch](../spec-sketch.md#ports). The derived record repeats the
+  evaluated ports in SI, so readers connect objects without an evaluator.
 * **envelopes**: boxes of kind `installation`, `operation`, `maintenance` or `functional`,
-  baked as invisible `Clearance.<id>` children and exported where the target schema has the
-  `Clearance` identifier.
+  baked as invisible `Clearance.<id>` children when the bake profile includes `Clearance`,
+  and exported where the target schema has that identifier. M0 aligns the kinds with the
+  ISO 16757 space types.
 * **outputs** (v1.1): named values published for dependents, such as a wall's `thickness`.
 * **voids** (v1.1): geometry the host loses, baked as the `Void` child.
 
@@ -66,15 +64,15 @@ change. A writer without it writes only the opening; the host is then cut pendin
 reader sees because a composed `Void` is missing from `cuts`. `Body` is authoritative for
 display, clash and net quantities; `BodyBase` serves re-cutting, gross quantities and
 export. `BodyBase` is written only when the geometry is known to be uncut; otherwise the
-record says `baseKnown: false` and opening deletes are refused. hello-wall stores the wall
-already cut, and ifc-lite's IFCX geometry path (`rust/imported-geometry/src`) contains no
-boolean step, so nothing is subtracted on load.
+record says `baseKnown: false` and opening deletes are refused. The public hello-wall
+sample stores its wall already cut.
 
 ### Consequences
 
-* Good, because hosting, connection and clash become data other tools read without
+* Hosting, connection and clash become data other tools read without
   evaluating.
-* Good, because ETIM port codes and connection types let a manufacturer's MC data map onto
-  ports without translation.
-* Bad, because the host's `Body` must be rewritten on every opening change, and stays cut
+* ETIM port codes and connection types give an MC importer fields to map. A
+  real feed's port codes, units and connection types still have to be mapped and checked
+  against its class drawing.
+* The host's `Body` must be rewritten on every opening change, and stays cut
   pending until someone with authority does it.

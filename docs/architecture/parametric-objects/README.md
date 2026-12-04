@@ -1,44 +1,56 @@
 # ifcx-param: parametric building products for IFCX
 
-Status: proposal draft, December 2026. Owner: Louis Trümpler. Design only; no evaluator
-exists yet. Decisions changed during review await owner ratification
-([ADRs](adr/README.md)).
+Status: proposal draft, December 2026. Owner: Louis Trümpler. Design only. Every decision
+record is a draft awaiting the owner ([ADRs](adr/README.md)).
 
-ifcx-param is a proposed open format for parametric building products, such as basins, pipe
-fittings, doors and windows. A definition is one JSON document: typed inputs with units,
-variant tables, a small expression language designed to always terminate, and a list of
-geometry operations. There is no constraint solver and no executable code, so two
-implementations given the same inputs are required to compute the same numbers.
+A manufacturer publishes one wall-hung basin as a single definition: typed widths, depths and
+waste outlet, a catalog of article rows, and the rules that turn a row into a shape, ports and
+clearance boxes. Any tool that implements those rules can flex the basin from an IFCX file,
+and a tool that does not still shows the mesh stored beside the definition.
 
-Definitions travel inside IFCX as an optional extension under the publisher prefix
-`ifclite::param::`, to be renamed if buildingSMART adopts it. Every successfully evaluated
-object also stores its evaluated mesh, so a reader that ignores the extension still shows
-the stored geometry, and the planned IFC4 export can work from that stored data.
+ifcx-param proposes a way for two tools to exchange the dimensions and shape rules of the
+same catalog product. A definition is one JSON document: typed inputs with units, variant
+tables, an expression language with load-time cost checks, and a list of geometry
+operations. The draft excludes embedded scripts and constraint solving from exchange; it
+proposes exact agreement on scalar results, checked by public test cases.
 
-What is new: product logic that any tool can evaluate, including in a browser, to be
-checked by a public conformance suite rather than by one vendor's runtime.
+Definitions travel inside IFCX as an optional extension under a provisional publisher prefix,
+`ifclite::param::`. Both illustrative IFCX files passed the pinned IFCX alpha validator's
+single-file schema check. ifc-lite extracted their meshes but did not resolve the basin and
+elbow type links ([what was run](examples/README.md#what-was-run)). An unrelated reader has
+not yet tested display and composition.
 
-Status: design only. A Rust reference evaluator and an independent TypeScript evaluator are
-planned; neither exists. The two example IFCX files load with zero errors in the
-buildingSMART IFCX reference validator ([what was run](examples/README.md#what-was-run)).
-The first release covers catalog products.
+ISO 16757, used in practice mainly as VDI 3805, already standardises most of this domain
+model for building-services catalogues. ifcx-param differs in evaluation without executable
+code, an open conformance suite with public examples, and carriage in IFCX with stored
+geometry ([comparison](proposal.md#iso-16757-and-vdi-3805)).
 
-What we ask of buildingSMART now: feedback from the IFC5/IFCX group on carrying parametric
-definitions as an optional extension, and guidance on namespace, schema registration and
-the route to a formal proposal ([proposal](proposal.md#what-we-ask-of-buildingsmart-now)).
-We will not seek adoption until an implementation outside ifc-lite passes the suite.
+There is no reference or conforming evaluator. The example scripts and review prototypes
+exercise limited subsets. The sketch gives the most detail for catalog products; grammar,
+operation schemas, and several reader and export rules are still open.
+
+## The question for the IFCX group
+
+Is an optional, namespaced extension that carries a parametric definition next to stored
+geometry the right boundary, and who owns schema registration for such extensions?
+
+## Later steps
+
+We seek informal input on that question now. A formal submission would follow only after the
+[evidence gate](proposal.md#evidence-gate): external publishers, an implementation outside
+ifc-lite that passes the suite, and an IFC4 export that opens in Revit and Archicad.
 
 ## Documents
 
 | Document | For | Contents |
 |---|---|---|
-| [proposal.md](proposal.md) | standards readers | Problem, scope, design on one page, relation to IFC5, bSDD, IDS, ISO 16757, ISO 23387, ETIM MC; conformance, licence, outcomes, risks, the ask |
+| [proposal.md](proposal.md) | standards readers | Problem, scope, design on one page, relation to IFC5, bSDD, IDS, ISO 23387, ETIM MC and ISO 16757; conformance, licence, outcomes, risks, the ask |
 | [spec-sketch.md](spec-sketch.md) | implementers | Glossary, data shapes, lowering, hashes, limits, worked examples |
 | [adr/](adr/README.md) | reviewers | 18 decisions for the standard and 3 for ifc-lite, MADR 4 |
 | [examples/](examples/README.md) | implementers | Definitions, data packages, two IFCX files, the scripts that generate and check them |
 | [implementation.md](implementation.md) | ifc-lite contributors | Modules, seams, code paths, milestones M0 to M6, first pull requests, risks |
-| [review-log.md](review-log.md) | everyone | Four review rounds: who looked at what, what ran, what changed |
-| [research/](research/) | background | Seven source reports on Revit, GDL, BricsCAD, CATIA, IFC5, ifc-lite and content ecosystems |
+| [review-log.md](review-log.md) | everyone | Five automated review rounds: what was looked at, what ran, what changed |
+| [research/](research/) | background | Eight source reports: Revit, GDL, BricsCAD, CATIA, IFC5, ifc-lite, content ecosystems, ISO 16757 and VDI 3805 |
 
 ## Releases
 
@@ -46,11 +58,10 @@ One specification, released in stages. Each release has its own conformance suit
 
 | Release | Scope | Milestones |
 |---|---|---|
-| **v1.0** catalog products | Definitions, typed and optional values, tables and data packages, `lookup`, classification, ports, envelopes, materials, nested `use`, `element`, `repeat` that produces no child elements, geometric types, hashes, baked geometry, resolution, resource profile, IFC4 and IFC4.3 export | M0, M0.5, M1a to M1d |
-| v1.1 hosted openings | Host context, voids, `BodyBase`/`Body` cutting, keyed `repeat` producing shared-use children, view cut, authored 2D, datums | M2 |
-| v1.2 layered and linear systems | Paths, layer sets, profile sets, joins (design direction only) | M3 |
+| **v1.0** catalog products | Definitions, typed and optional values, tables and data packages, `lookup`, classification, ports, envelopes, materials, nested `use`, `element`, `repeat` that produces no child elements, geometric types, hashes, stored geometry, resolution, resource profile, IFC4 and IFC4.3 export | M0, M0.5, M1a to M1d |
+| v1.1 hosted openings | Host context, voids, `BodyBase`/`Body` cutting, keyed `repeat` producing shared-use children, view cut, authored 2D, datums, anchor bindings between objects | M2 |
+| v1.2 layered and linear systems | Paths, layer sets, profile sets, joins and clips (design direction only) | M3 |
 | v1.3 generative assemblies | `repeat` over `element`, frame datums from expressions (design direction only) | M4 |
 
 Distribution work (static index, yanks, upgrade tool, signing, IFC2x3 export) is M5, after
-v1.0. The buildingSMART proposal (M6) waits for the
-[evidence gate](proposal.md#evidence-gate). The release cut awaits owner ratification.
+v1.0. The release cut is a draft for the owner.

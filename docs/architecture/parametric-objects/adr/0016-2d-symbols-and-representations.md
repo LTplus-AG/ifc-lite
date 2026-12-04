@@ -34,24 +34,22 @@ Chosen option: "authored 2D with a lint".
   The baked child is named `FootPrint@PLAN_VIEW`. Window and door swings go in
   `FootPrint`. `Body` and `Clearance` stay 3D. `Axis` with the 3D curve ops `polyline3`
   and `arc3` is not in the v1.0 bake profile.
-* `targetView` maps to the IFC geometric representation subcontext. IFC2x3 has no
-  `Clearance` identifier, so IFC2x3 export drops that representation and reports it.
+* `targetView` maps to the IFC geometric representation subcontext; schema-specific
+  export rules are in [0012](0012-ifc4-export.md).
 * The cut height is the `viewCut` context, fed by the bake profile and expressed in the
   object frame. 2D ops use `when` against it, for example to draw a high window dashed.
 * `section` is optional and derived from `Body`. Authors use it where a cut is enough.
 * A lint compares authored 2D extents with the `Body` footprint and warns past tolerance.
 * Baked 2D will use `usd::usdgeom::basiscurves` for lines and meshes for fills. How one
-  child carries several styled curve sets is open until v1.1, so the v1.1 preview
-  example bakes `Body` only.
+  child carries several styled curve sets is open until v1.1. The v1.1 preview includes 3D
+  geometry, including cut and void data; it has no authored 2D bake.
 
 ### Consequences
 
-* Good, because drawings look as practices expect and read without an evaluator.
-* Good, because the view cut is data, so the drawing does not depend on ambient view
-  settings.
-* Bad, because authors maintain 2D next to 3D. The lint limits drift but does not
-  prevent it.
-* Bad, because each cut height needs its own 2D bake; the bake profile picks one.
+* Plan symbols such as swing arcs are stored as drawn and read without an evaluator.
+* The view cut is data, so the drawing does not depend on ambient view settings.
+* Authors maintain 2D next to 3D. The lint limits drift but does not prevent it.
+* Each cut height needs its own 2D bake; the bake profile picks one.
 
 ### More Information
 

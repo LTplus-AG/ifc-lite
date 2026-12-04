@@ -1,5 +1,7 @@
 # 04: CATIA knowledgeware, mechanical CAD, code-CAD, and neutral exchange of parametrics
 
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
+
 Research input for an open standard for parametric objects in AEC, built into ifc-lite on IFCX.
 Date: 2026-12-03. Claims without a source are marked **(unverified)**. Where a source is a
 forum post or vendor marketing rather than a specification, that is said.
@@ -485,7 +487,7 @@ re-evaluate, and make the evaluator identity and version part of the data.
 - **Relying on a constraint solver to reproduce the sender's result** without the explicit
   result to pick the root.
 
-## Open questions for the standard's author
+## Open questions
 
 1. Is the recipe layer meant to be **re-evaluated by any consumer** (needs a specified
    language and kernel-free operations) or only by **a named reference evaluator** (needs

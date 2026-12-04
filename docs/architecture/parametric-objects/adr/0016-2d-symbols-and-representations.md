@@ -46,8 +46,9 @@ Chosen option: "authored 2D with a lint".
   ([spec sketch Annex C](../spec-sketch.md#annex-c-open-items)).
 * A lint compares authored 2D extents with the `Body` footprint and warns past tolerance.
 * Baked 2D will use `usd::usdgeom::basiscurves` for lines and meshes for fills. How one
-  child carries several styled curve sets is open until v1.1. The v1.1 preview includes 3D
-  geometry, including cut and void data; it has no authored 2D bake.
+  child carries several styled curve sets is open until v1.1. The v1.1 example file,
+  [casement-in-wall.ifcx](../examples/casement-in-wall.ifcx), bakes 3D geometry with cut and
+  void data and no authored 2D.
 
 ### Consequences
 

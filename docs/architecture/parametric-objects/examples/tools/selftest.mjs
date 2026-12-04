@@ -651,7 +651,7 @@ const direct = [
     { tables: { t: { columns: { p: { role: 'property', property: 'x::P' } }, rows: {} } } },
     { kind: 'package', columns: { k: { role: 'lookup', type: 'colour' } }, rows: {} },
   ].every((d) => throws(() => lowered(d)))
-    && lowered({ kind: 'package', columns: { k: { role: 'lookup', type: { enum: 'DN' } } }, rows: {} }).columns.k.type.enum === 'DN'],
+    && lowered({ kind: 'package', for: 'example.org/a', columns: { k: { role: 'lookup', type: { enum: 'DN' } } }, rows: {} }).columns.k.type.enum === 'DN'],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
   ['a language other than the four release strings is a load error; each release string loads', () =>
@@ -923,6 +923,30 @@ const direct = [
     return problems({ derived: [] }) === 'derived: expected a map' && problems({ checks: null }) === 'checks: expected a map'
       && problems({ error: 'range', geometry: 'none', derived: [] }, '5') === 'derived: expected a map'
       && problems({ derived: 'ab', checks: [] }) === 'derived: expected a map; checks: expected a map'; }],
+  ['form and kind take their listed values, a package is canonical and has for, and licence and outputGrant are not null', () =>
+    rejects({ form: 'raw' }, /form is/) && rejects({ kind: 'catalog' }, /kind is/)
+    && rejects({ form: 'source', kind: 'package', for: 'example.org/a' }, /package is canonical/) && rejects({ kind: 'package' }, /has for/)
+    && rejects({ licence: null }, /licence is null/) && rejects({ kind: 'package', for: 'example.org/a', outputGrant: null }, /outputGrant is null/)
+    && !throws(() => lowered({ form: 'source', kind: 'definition', licence: 'CC0-1.0' }))
+    && !throws(() => lowered({ form: 'canonical', kind: 'package', for: 'example.org/a', outputGrant: 'ifcx-param-output-1.0' }))],
+  ['a lookup reads key columns only when they are lookup columns', () => {
+    const doc = (role) => ({ inputs: { k: { type: 'integer', default: 1 } }, derived: { n: { type: 'integer', expr: '= lookup(t, [1], "v", "exact")' } },
+      tables: { t: { keys: ['k'], columns: { k: { role, ...(role === 'lookup' ? { type: 'integer' } : {}) }, v: { role: 'lookup', type: 'integer' } }, rows: { r: { k: 1, v: 2 } } } } });
+    return rejects(doc('input'), /key column/) && !throws(() => lowered(doc('lookup'))); }],
+  ['a canonical lit holds no null, no zero exponent and no {q, u}', () => {
+    const d = (expr) => ({ form: 'canonical', derived: { n: { type: 'length', expr } } });
+    return rejects(d({ op: 'lit', args: [null] }), /malformed lit/) && rejects(d({ op: 'lit', args: [1, { m: 1, s: 0 }] }), /malformed lit/)
+      && rejects(d({ op: 'lit', args: [{ q: '5', u: 'm' }] }), /holds \{q, u\}/) && !throws(() => lowered(d({ op: 'lit', args: [5, { m: 1 }] }))); }],
+  ['a repeat index is a name, never true or false', () => {
+    const body = (index) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 1, max: 1, index, body: { op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]' } }] }] });
+    return rejects(body('true'), /repeat index/) && rejects(body('1i'), /repeat index/) && !throws(() => lowered(body('i'))); }],
+  ['in a v1.0 document a pending 1.0 row (place, mirror, element, switch, len, at, sum, flatten) is a load error; in v1.1 it loads', () => {
+    const place = { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', y: '= [0 m, 1 m]', z: '= [0 m, 1 m]', emit: false }, { op: 'place', id: 'p', of: ['b'] }] }] };
+    const len = { inputs: { w: { type: 'integer', default: 1 } }, derived: { n: { type: 'integer', expr: '= len([w])' } } };
+    return [place, len].every((d) => !loads('1.0', d) && loads('1.1', d)); }],
+  ['a lambda variable shadows an enum name in its body; outside it a bare enum name is still a load error', () => {
+    const d = (expr) => ({ enums: { DN: ['a'] }, derived: { r: { type: 'integer', expr } } });
+    return loads('1.2', d('= sum(map([1], DN => DN))')) && !loads('1.2', d('= sum(map([1], x => DN))')); }],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

@@ -44,8 +44,9 @@ and `path`; a quantity input or value is typed by its kind (`length`, `angle`, `
 the others in the [value-type table](../spec-sketch.md#values-types-and-units)). `point`, `vector`,
 `frame`, `list` and `record` are types of expressions only: no input, derived value or column
 declares one, and whether a later release allows that is
-[pending](../spec-sketch.md#annex-c-open-items). No user-defined functions (lambdas, v1.2, appear
-only as `map` arguments, and `=>` is the one right-associative operator), no recursion, no unbounded loops; list operations take a declared maximum
+[pending](../spec-sketch.md#annex-c-open-items). No user-defined functions (a lambda, v1.2, is
+allowed only as a direct argument of `map`, a lambda as a lambda's body is pending, and `=>` is the
+one right-associative operator), no recursion, no unbounded loops; list operations take a declared maximum
 length. `derived` expressions form a DAG; cycles are a load error.
 
 * **Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In `form: "source"`

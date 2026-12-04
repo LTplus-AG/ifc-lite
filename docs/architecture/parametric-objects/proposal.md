@@ -6,6 +6,9 @@ December 2026. "ifcx-param" is a working title, not a buildingSMART name. No lic
 specification text has been chosen. Comments go to the [issues](README.md#how-to-comment).
 Terms are in the [glossary](spec-sketch.md#glossary).
 
+**What is asked:** answers to the four [questions for the IFCX group](#questions-for-the-ifcx-group).
+The rest of this document is background to them.
+
 ## Problem
 
 A manufacturer that supports Revit, Archicad, AutoCAD and SketchUp maintains one product
@@ -72,8 +75,8 @@ geometry. Two draft pull requests and one open proposal touch this area: draft
 [#93](https://github.com/buildingSMART/IFC5-development/pull/93) sketches 2D window-frame
 profiles as supplementary data, without extrusion; draft
 [#105](https://github.com/buildingSMART/IFC5-development/pull/105) moves component types to
-JSON Schema; open [#130](https://github.com/buildingSMART/IFC5-development/pull/130) proposes
-a minimal JSON triangle-mesh tier. My position: IFCX carries explicit geometry first, and
+JSON Schema; open [#130](https://github.com/buildingSMART/IFC5-development/pull/130), my own proposal,
+adds a minimal JSON triangle-mesh tier. My position: IFCX carries explicit geometry first, and
 ifcx-param is an optional secondary schema that carries parametric intent beside it
 ([ADR 0001](adr/0001-ifcx-extension-namespace.md)).
 

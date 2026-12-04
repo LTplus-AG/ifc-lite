@@ -47,7 +47,8 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
   `maintenance` or `functional`, mapped to the ISO 16757-2 space types in the
   [proposal](../proposal.md#iso-16757-and-vdi-3805) (M0 confirms the mapping);
-  otherwise no envelope is baked. A failed first evaluation stores no body and is reported as a diagnostic.
+  otherwise no envelope is baked. A failed first evaluation stores no body, is reported as a
+  diagnostic and, when the writer saves, gets the `failed` marker (below).
 * **Dependencies.** The stamp lists the document digests of the definition, of every data
   package it read and of each nested definition by use-site address. A reader without an
   evaluator can check that the raw inputs match and that each listed document's bytes match
@@ -59,10 +60,14 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   [Hashes](../spec-sketch.md#hashes) section.
 * **Reader status.** A reader reports `current` only after evaluating locally against its
   pin list. A reader that only checks stamps and digests, or skips the digest check,
-  reports `unverified` ([instance status](../spec-sketch.md#instance-status)).
-* **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
-  keeps the stored body and is reported as a diagnostic; the writer of the instance's layer
-  may set `ifclite::param::stale` to `failed` ([steps](../spec-sketch.md#steps)). Re-evaluation masks the occurrence's
+  reports `unverified`. An instance that is never evaluated, for example because its definition
+  cannot be loaded, resolved or pinned, is `not evaluable`; a reader computes that status and
+  never stores it ([instance status](../spec-sketch.md#instance-status)).
+* **Stale state** is the marker `ifclite::param::stale: {status: stale | failed, reason}`,
+  which any party may set in its own layer; a reader takes the topmost opinion. A failure
+  keeps the stored body and is reported as a diagnostic. After a failed first evaluation a
+  writer that saves MUST write the `failed` marker, so a reader can tell the instance from one
+  that waits; after a later failure it may ([marker rule](../spec-sketch.md#instance-status)). Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked
   node; removal is a compaction over the composed stack.
 * **Federation and merge.** A party writes derived records and baked nodes only in its own

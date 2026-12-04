@@ -92,12 +92,18 @@ to a shared name or `handedness`, an input without a default that is not optiona
 `element` without `id`, a `use` without exactly one of `ref` and `slot`, a keyless `repeat` whose
 body holds a `use` or `element`, a cycle among derived values or among op `of` references, an
 `ifc.type` that reads an instance-scoped input or a context, directly or through derived values, a
-lambda anywhere but as an argument of `map` or as a lambda's body (pending), a parenthesised lambda
-variable, an object key that is not NFC, an expression deeper than 256 nodes, expression text or a
+lambda anywhere but as a direct argument of `map` or as a lambda's body (pending), a parenthesised lambda
+variable (which shadows an enum name in its body), an object key that is not NFC, an expression deeper than 256 nodes, expression text or a
 literal in an expression position of a document whose `form` is `canonical`, and, on an inline
 table or a package, two rows with one key tuple (rows with a `null` key cell take no part), a
 `lookup` of a column that is not a `lookup` column, a key list whose length differs from `keys`,
-and `nearest` or `range` without one numeric key column. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
+and `nearest` or `range` without one numeric key column, or a key column that is not a `lookup`
+column. It also rejects a `form` other than `source` and `canonical`, a `kind` other than
+`definition` and `package`, a package in source form or without `for`, a `null` `licence` or
+`outputGrant`, a `repeat` index that is not a name (`true` and `false` included), a `lit` holding
+`null` or a dimension with a zero exponent, a `lit` holding `{q, u}` in a canonical document, and,
+in a document that declares `ifcx-param/1.0`, a pending 1.0 row: the ops `place`, `mirror` and
+`element` and the builtins `switch`, `len`, `at`, `sum` and `flatten`. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
 frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a `rotate` with a
 member other than `axis` and `angle`, and a mirror plane that is not exactly one of `x`, `y`, `z`.
 
@@ -116,7 +122,9 @@ returns beside the document. A document with no `language` gets no release check
 keeps the releases of derived record members in its own short table, `RECORD_SINCE`, and applies
 the same comparison.
 
-Lowering does not check: the `default` of a material, slot or later-release input; the member list and `role` of a table or package column, or that
+Lowering does not check: a missing `form`, `kind`, `id` or `version`, since the self-test lowers
+document fragments; a package without `columns` or `rows`; the shape of a non-null `default` of a
+material, slot or later-release input; the member list and `role` of a table or package column, or that
 `rows` and `columns` are maps; that a
 derived value, check or interface output has `expr`, an anchor `point`, or a datum one of its
 defining pairs; a missing `language`; that a document declares no later release than the loader
@@ -203,7 +211,9 @@ A malformed file gives failed checks and exit 1, not a crash.
   [Ops](../../spec-sketch.md#ops) table.
 - Enumeration membership of `ifc` values against the IFC schema.
 - Value rules on stored values: enum membership of value keys and instance overrides of type-scoped inputs (composition lets the occurrence
-  win). Ranges and steps are checked on instances and in flex cases.
+  win). Ranges and steps are checked on instances and in flex cases; a value an occurrence inherits
+  is reported on the occurrence, not on its type node.
+- That a pinned node without a derived record carries the `failed` marker.
 - Strings: encoding for export or display, lone surrogates outside embedded documents, bidi
   controls. Two project nodes, two documents with one `id@version`, and the content of
   `ifclite::param::stale` and of slot `values`.

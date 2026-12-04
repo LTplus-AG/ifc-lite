@@ -1,5 +1,7 @@
 # 06: How ifc-lite works today, and where a parametric-object runtime plugs in
 
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md), and its seam recommendation by [ADR 0019](../adr/implementation/0019-ifcx-native-authoring-in-ifc-lite.md).
+
 Scope: survey of ifc-lite at commit `ab5201d678`. Terms: module, interface, implementation, depth,
 seam, adapter, leverage, locality, as in the [implementation plan](../implementation.md). All paths
 are repo-relative. Each claim points at a file and line unless stated. Nothing here was run.

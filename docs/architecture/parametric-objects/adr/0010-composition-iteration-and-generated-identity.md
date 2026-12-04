@@ -7,7 +7,8 @@ decision-makers: Louis Trümpler
 # Composition: nested definitions, child elements, bounded iteration and generated identity
 
 **Release:** v1.0 for `use`, slots, `element` outside a repeat, and `repeat` that produces no
-child elements. Keyed `repeat` producing shared-use children is v1.1; `repeat` over `element`
+child elements. The `element` and `mirror` rows are pending, so a v1.0 document that uses them
+is a load error until M0 fixes them ([Release](../spec-sketch.md#definition-documents)). Keyed `repeat` producing shared-use children is v1.1; `repeat` over `element`
 is v1.3.
 
 
@@ -38,8 +39,8 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   scope (`values`), places the result with `at`, and passes context only when listed.
 * A **slot input** declares an IFC class and the inputs and ports a candidate must have. Its value
   is `{definition, digest, values?}`, stored as `ifclite::param::slot::<definitionKey>::<inputId>`. A
-  candidate that lacks one of those inputs with that type, or one of those ports, is a validation
-  error. Precedence, highest first: the `use` op's `values`, the slot value's `values`, the nested
+  slot value whose definition has another class, or lacks one of those inputs with that type or
+  one of those ports, is a validation error of the node that holds it. Precedence, highest first: the `use` op's `values`, the slot value's `values`, the nested
   defaults; a slot value setting an input the `use` binds is a validation error.
 * `shared: true` makes the result a child element carrying class, pin, resolved values and
   baked `Body`. Without it the geometry merges into the parent's representations. A shared
@@ -59,7 +60,9 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   the [resource limits](0017-resource-limits.md).
 * **Identity.** A generated child's path is UUIDv5(identity namespace, `<parent path>` then,
   for each enclosing non-shared `use` and the op itself, `/<op id>` plus `/<key>` per
-  enclosing `repeat`, outermost first). Its child name is its use site (`<op id>` plus
+  enclosing `repeat`, outermost first; the `<parent path>` text form and this order when repeats
+  and non-shared uses nest more than one level are open,
+  [Annex C](../spec-sketch.md#annex-c-open-items) item 66). Its child name is its use site (`<op id>` plus
   `:<key>` per enclosing repeat, nested use sites joined by `/`) with `/` replaced by `~`,
   so it never contains `/`. The preimage uses the full use-site path, so
   shared `use` children nested under different use sites get distinct GlobalIds
@@ -73,6 +76,10 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   evaluation digest and so `sourceHash` unchanged. Cycles between definitions are a load
   error. A trust policy pins slot candidates and their dependencies by digest
   ([0011](0011-versioning-distribution-and-resolution.md)).
+* **Errors in children.** A generated child is evaluated with the top-level instance that
+  generates it. An error while evaluating the child is an evaluation error of that top-level
+  instance, and the outputs of the whole tree are written or none are
+  ([steps](../spec-sketch.md#steps)).
 * A count change keeps existing keys. A key no longer produced is deleted by the writer in
   its own layer, which reports the removed keys. A key computed from the index alone gets a
   lint warning unless the repeat says `keyKind: ordinal` (stair steps, railing posts).

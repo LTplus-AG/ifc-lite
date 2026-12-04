@@ -24,8 +24,9 @@ uses public previews of ISO 16757 only.
   that build them and recompute every hash and path from the file alone. Build and check share
   code, so a passing check shows self-consistency only. Every digest is illustrative.
 - A second program, written from the sketch without reading those scripts, reproduced the
-  examples' documents, hashes and meshes after choices the text did not state; the sketch now
-  states them ([what was run](review-log.md)). It is not published.
+  examples' documents, hashes, flex cases and meshes. Some error kinds it could not decide
+  from the text; those are [open items](spec-sketch.md#annex-c-open-items)
+  ([what was run](review-log.md)). It is not published.
 - Both IFCX files load in the IFC5 reference validator with 0 errors. It checks attribute
   values against schemas only, nothing about parametric meaning.
 - No conforming evaluator, no conformance suite, no adopter, no outside review. The scripts'
@@ -45,6 +46,9 @@ under another organisation's prefix. Detail is in the [proposal](proposal.md#que
    planned for the IFC5 core schema?
 4. **Extension prefix.** Should pilot files use a neutral prefix such as `ifcxparam::` instead of
    the provisional `ifclite::param::`?
+
+Nothing else is asked yet: the spec sketch, ADRs and export mapping are background to these
+questions.
 
 Open, with no one asked yet: which buildingSMART group, if any, would host this work, and who
 would pick the product classes for the first reference definitions (ETIM International, which

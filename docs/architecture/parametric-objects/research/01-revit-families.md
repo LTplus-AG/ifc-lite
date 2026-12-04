@@ -1,5 +1,7 @@
 # Revit families: a critical read for an open parametric-object standard
 
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
+
 Scope: how Revit families work, why they won, where they hurt, how they reach IFC today, and what an IFCX-based open standard in ifc-lite should copy or avoid. Sources are inline. Claims I could not source are marked **(unverified)**. Practitioner forum posts are evidence of lived pain, not of Autodesk policy.
 
 ## 1. The model
@@ -211,7 +213,7 @@ Round-tripping IFC back to Revit turns everything into generic, non-editable con
 - Evaluation that requires a licensed desktop app; scripting bolted on outside the object (Dynamo).
 - Exporting only evaluated geometry and flat psets, which throws away intent; and depending on reverse-engineered `.rfa` parsing for import.
 
-## Open questions for the standard's author
+## Open questions
 
 1. Declarative directional expressions only, or also a geometric constraint solver? If a solver, which one is normative, and how is determinism across implementations guaranteed?
 2. What is the geometry vocabulary of the logic layer: IFC's own (`IfcExtrudedAreaSolid`, `IfcRevolvedAreaSolid`, sweeps, booleans) so evaluated output is native IFC, or a separate CSG/sketch kernel?

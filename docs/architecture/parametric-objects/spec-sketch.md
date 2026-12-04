@@ -36,25 +36,27 @@ examples, Annex B observations about other implementations and Annex C the open 
 | procedural record | A geometry record an op emits, which a kernel meshes. |
 | canonical record | A procedural or derived record serialised as RFC 8785 bytes under the record schema (M0). |
 | segment-count rule | The rule that fixes how many segments a kernel uses for each curved op ([Tessellation](#tessellation)). |
-| evaluation digest | SHA-256 of a definition without the metadata listed under [Hashes](#hashes). Edits to that metadata leave it unchanged. |
+| evaluation digest | SHA-256 of a definition without the metadata listed under [Hashes](#hashes). |
 | type node | The IFCX node for one product type: class, pin, values, catalog fields. |
 | occurrence | A placed instance that inherits a type node and carries the baked geometry. |
-| instance | An occurrence or a generated child: the unit that is evaluated and stamped. |
+| instance | An occurrence or a generated child: the unit that is stamped. A generated child is evaluated with the top-level instance that generates it. |
 | derived record | `ifclite::param::derived` on an occurrence: hashes, dependencies, ports, evaluator. |
-| stamp | The hashes and dependency list in a derived record. |
-| stale, failed, pending, current, unverified | Instance statuses, defined in [Instance status](#instance-status). |
+| stamp | The hashes `inputsHash` and `sourceHash` and the dependency list in a derived record ([Hashes](#hashes)). |
+| stale, failed, pending, not evaluable, current, unverified | Instance statuses ([Instance status](#instance-status)); `stale` and `failed` are also stored markers. |
 | cut pending | See [Hosts and cutting](#hosts-and-cutting). |
 | baked node | A node holding evaluated geometry, addressed by the digest of its content. |
-| bake profile | The representation identifiers a project stores, such as `Body` and `Clearance`. |
+| bake profile, effective profile | The representation identifiers a project stores, such as `Body` and `Clearance`; the part of them one definition declares ([Bake profile](#ifcx-carrier)). |
 | use site | The name path of a nested definition inside its parent, repeat keys included (`handle:sash1`). |
 | port | A typed connection frame on an object, such as a drain outlet. |
 | envelope | A box of space an object needs, such as room to operate or maintain it ([Envelopes](#envelopes)). |
 | flex case | A stored test: input values plus the derived values and check results they must produce. |
 | frame convention | The declared origin and axes of the object frame, for example `etim-mc`. |
+| `handedness` | The reserved context, `normal` or `mirrored` ([Mirroring](#use-and-slots)). |
 | value key | The attribute on a node that holds one input's value ([Stored values](#stored-values)). |
 | pinned node | A node whose composed attributes hold `ifclite::param::ref`: a type node, an occurrence that inherits one, or a generated child. |
 | candidate | The definition a slot value names, tested against the slot input's `requires`. |
 | static cost bound | The weighted cost of a definition, computed at load ([Resource limits](#resource-limits)). |
+| per-file limit, watchdog | A limit in a Per file row of [Resource limits](#resource-limits); a non-deterministic limit (memory, kernel steps, wall time). Exceeding either leaves instances pending. |
 | diagnostic | A message a tool reports to its user ([Error kinds](#error-kinds)). |
 | file bundle | The IFCX files being composed, with the documents they embed. |
 | content-addressed cache | A local store of documents keyed by their document digest. |
@@ -64,7 +66,7 @@ examples, Annex B observations about other implementations and Annex C the open 
 | validator | A tool that checks a file against this sketch's rules and reports what breaks them. |
 | exporter, viewer | A tool that writes IFC from a file ([export mapping](export-ifc4.md)); a reader that displays a file. |
 | kernel | The geometry library that meshes procedural records. |
-| party, layer | A party is a person or organisation that writes files; a layer is one IFCX file in a composed stack. A party's own layers are those it writes; the writer of an instance's layer is the party whose layer holds its derived record, or would hold it when no evaluation of the instance has succeeded. |
+| party, layer | A party is a person or organisation that writes files; a layer is one IFCX file in a composed stack. A party's own layers are those it writes; the writer of an instance's layer is the party whose layer holds its derived record or, when no layer holds one, the party that writes the topmost layer with an opinion on the instance's node. |
 
 # Part 1. ifcx-param v1.0
 
@@ -79,15 +81,17 @@ error; it leaves instances pending ([Resource limits](#resource-limits)).
 
 * A *load error* means the document cannot be used at all: a loader rejects it, and nothing that
   pins it is evaluated.
-* An *evaluation error* fails one instance, and none of its outputs is written ([step 9](#steps)). The
-  [Error model](#error-model) lists the evaluation errors and says how errors propagate.
+* An *evaluation error* fails one instance, and none of its outputs is written ([step 9](#steps)). An
+  error while evaluating a generated child is an evaluation error of the top-level instance that
+  generates it. The [Error model](#error-model) lists the evaluation errors and says how errors
+  propagate.
 * A *validation error* means a file or a node breaks a carrier rule, and a validator reports it
   against that file or node. What a reader or evaluator then does with a failed node is open
   ([Annex C](#annex-c-open-items) item 52).
 * A *lint warning* is reported; nothing fails.
 
-One failure has one kind. A validator that evaluates reports an evaluation error of a node as a
-validation error of that node. An evaluation error or a rejected value while expanding a type node
+One failure has one kind. A load error never depends on a node's values. A validator that
+evaluates reports an evaluation error of a node as a validation error of that node. An evaluation error or a rejected value while expanding a type node
 is a validation error of that type node ([step 7](#expanding-a-type-node)). A file that breaks a
 writer MUST is a validation error unless the rule states another kind.
 
@@ -112,7 +116,8 @@ evaluation digest leaves out.
 The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
 `[a-z0-9][a-z0-9-]*`), and `version` follows Semantic Versioning 2.0.0; any other id or version is a
 load error. `licence` and `outputGrant` are optional on a definition and required on a data package
-([Data packages](#tables-and-data-packages)); a data package that lacks either is a load error.
+([Data packages](#tables-and-data-packages)); a data package that lacks either, or a document in which either
+is `null`, is a load error.
 `manufacturer` names the publisher as it should appear on schedules. `uri` is a URL at which this
 version can be fetched. Both are expected for publication, and a definition without them
 gets a lint warning; they travel to every type node and export, and writing a type node from a
@@ -133,9 +138,11 @@ list is closed in every release. A document that uses a construct of a later rel
 declares, or one that no list allows, is a load error, whichever loader reads it. A document that
 declares a later release than its constructs need gets a lint warning. A loader that implements
 release N MUST reject a document that declares a later release (a load error) and loads one that
-declares N or an earlier one under N's rules. A construct whose row is pending loads and lowers; its
-digests are provisional and its evaluation is not specified ([Annex C](#annex-c-open-items) item 37
-names these rows). In the [IFCX carrier](#ifcx-carrier), a record member or a key on an instance
+declares N or an earlier one under N's rules. A document that declares `ifcx-param/1.0` and uses a
+1.0 row that is pending (the ops `place`, `mirror` and `element`, the builtins `switch`, `len`, `at`,
+`sum` and `flatten`; [Annex C](#annex-c-open-items) items 4 and 6) is a load error until M0 fixes
+that row. In a document of a later release a pending construct loads and lowers; its digests are
+provisional and its evaluation is not specified (item 37). In the [IFCX carrier](#ifcx-carrier), a record member or a key on an instance
 whose release is later than the record's `language` is a validation error; the rule reads values on
 nodes, never the schema descriptors a file carries.
 
@@ -148,7 +155,8 @@ expression: `"= \"=x\""`.
 **Canonical form.** An expression position holds an AST node, an object whose only members are
 `op` and `args`, or an object of a shape a [Member kinds](#member-kinds) row allows there (a frame,
 its `rotate`, a mirror plane), each member in turn as that row says. Expression text or a typed
-literal there is a load error. Typed literals appear only in literal-only members.
+literal there is a load error. Typed literals appear only in literal-only members, written as in
+source form: a quantity stays `{q, u}` ([Stored values](#stored-values)).
 
 | Typed literal | Meaning |
 |---|---|
@@ -235,7 +243,7 @@ and so is an id or key that is not NFC.
    `-0.5 m` and `- 0.5 m` are `{"op": "lit", "args": [-0.5, {"m": 1}]}`, and `- -2` is `neg` of
    `lit -2`. Anywhere else it is `neg`.
 5. A declared enum's name followed by `.` and a field is an enum member, and this case is decided
-   first: `DN.dn25` is `{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`; an unknown
+   first, except where a lambda variable shadows the name ([Builtins](#builtins)): `DN.dn25` is `{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`; an unknown
    member or a bare enum name is a load error. Input, derived and table names, datum names (1.1),
    context names (1.1), `handedness`, and a `repeat` index name within that repeat's `key` and
    `body` lower to `ref` (`{"op": "ref", "args": ["depth"]}`); a name that is not declared or bound
@@ -291,7 +299,7 @@ and so is an id or key that is not NFC.
 | field path `a.b` ([rule 5](#lowering)) | 1.1 | a context name and one of its fields ([Context](#context)); on other names a load error or pending, as rule 5 says | the field's type |
 | `isBound(name)` | 1.1 | a context name | boolean |
 | `get(value, "field")` | 1.2 | a value that is not a name, a field name | the field's type |
-| `x => body` (`lambda`) | 1.2 | one name, an expression | a function, allowed only as a direct argument of `map`; a lambda as a lambda's body is pending ([Annex C](#annex-c-open-items) item 37) |
+| `x => body` (`lambda`) | 1.2 | one name, an expression; in the body the name shadows every other name, an enum name, an input, a repeat index and `handedness` included | a function, allowed only as a direct argument of `map`; a lambda as a lambda's body is pending ([Annex C](#annex-c-open-items) item 37) |
 | `range`, `map` | 1.2 | signature pending ([Annex C](#annex-c-open-items)) | a list |
 | `length`, `pointAt`, `tangentAt`, `frameAt`, `offsetPath` | 1.2 | a path; signature pending ([Annex C](#annex-c-open-items)) | |
 
@@ -312,8 +320,8 @@ string beginning with `=` is a string). A member that holds ops or representatio
 each as its own row says, so the expressions inside a structural `ops`, `body`, `profile` or
 `cases` follow the Op row. A group (`inputs`, `derived`, `checks`, `tables`, `enums`, `context`,
 `datums`, each map in `interface`, a table's `rows`) maps ids to parts, each as its row says. Map
-keys (input, derived, check, port, case, row and property ids) are names, never expressions. An
-object is allowed in an expression position only where a row below gives its members (a frame, its
+keys (input, derived, check, port, case, row and property ids) are names, never expressions. In
+canonical form an object is allowed in an expression position only where a row below gives its members (a frame, its
 `rotate`, a mirror plane); any other object there is a load error. Member lists are closed
 ([Release](#definition-documents)). Every part a row below gives members for, other than a
 `use` op's `values`, `properties` and its values, a frame and a mirror plane, may also carry `label`
@@ -395,8 +403,7 @@ Temperatures are differences only; there is no offset unit.
 A value is unset when its key is absent or its row cell
 ([Tables](#tables-and-data-packages)) is `null`. Reading an unset input yields its
 declared default. Without a default the read is an evaluation error, except as the argument of
-`isSet(name)`, which is false exactly when the input is unset and has no default. Arithmetic on an
-unset value is an evaluation error.
+`isSet(name)`, which is false exactly when the input is unset and has no default.
 
 ### Enums
 
@@ -599,8 +606,9 @@ report the deletion as a diagnostic. The types of `count`, `max` and `key` are o
 
 ### `use` and slots
 
-`use` inserts another definition. It has a required `id`, and either `ref`
-(`{definition: "<id>@<version>", digest}`) or `slot` (the name of a slot input). `values` binds the
+`use` inserts another definition. It has a required `id` and exactly one of `ref`
+(`{definition: "<id>@<version>", digest}`) and `slot` (the name of a slot input); both or neither is a
+load error. `values` binds the
 nested inputs with expressions in the parent scope; the op's `at` places it. `shared: true` makes the result
 a child element with its own class, pin, values and baked `Body`; otherwise its geometry merges into
 the parent's representations. A slot input's `type` is
@@ -662,8 +670,8 @@ types in the [proposal](proposal.md#iso-16757-and-vdi-3805).
 `properties` maps a property key to an expression, or to `{expr, displayUnit}`, where `displayUnit`
 is metadata like an input's ([Hashes](#hashes)). A writer MUST put the property value on the type
 node when every input it reads, directly or through derived values, is type-scoped and it reads no
-context, `handedness` included; otherwise on each instance. A writer MUST also write `bsi::ifc::prop::TypeName`, set to the row id, on a type
-node written from a row; a different value is a validation error.
+context, `handedness` included; otherwise on each instance. `TypeName` is set as
+[Expanding a type node](#expanding-a-type-node) says.
 
 `ifc.type` sets attributes of the exported IFC type entity and `ifc.occurrence` those of the
 occurrence, each value an expression. Only attributes on a closed per-class allowlist ([Annex
@@ -719,10 +727,9 @@ in [Stored values](#stored-values).
 | `ifclite::param::baked` | core | 1.0 | marks a baked node: `{outputDigest}` |
 | `ifclite::param::bakeProfile` | core | 1.0 | on the project node: `{representations, cutHeight? (1.1)}` |
 | `ifclite::param::definition` | core | 1.0 | an embedded canonical document as one string |
-| `ifclite::param::stale` | core | 1.0 | `{status: stale \| failed, reason}` set by the writer of the instance's layer |
+| `ifclite::param::stale` | core | 1.0 | `{status: stale \| failed, reason}`, the marker ([Instance status](#instance-status)) |
 
-**Types and occurrences.** A type node carries the class, `ref`, `catalog`, `classification`, `ifc`,
-`row`, the value keys a writer set and the type-scoped `properties`. An occurrence inherits its type
+**Types and occurrences.** An occurrence inherits its type
 through the edge named after its class: drop `Ifc`, lower-case the first letter, append `Type`
 (`IfcSanitaryTerminal` gives `sanitaryTerminalType`). Baked part nodes, not occurrences, inherit
 their material node ([Baked children](#ifcx-carrier)). The derived record and the baked children sit on each occurrence; equal bakes share one baked node
@@ -827,18 +834,15 @@ the result.
 1. **Class and pin.** `bsi::ifc::class` is the definition's `class` (`IfcSanitaryTerminal`, not a
    `*Type` class); `ifclite::param::ref` pins the definition.
 2. **Row.** A type written from a row has `ifclite::param::row` set to the bare row id (`"B600"`)
-   and `bsi::ifc::prop::TypeName` set to the same id. A type written without a row has no `row`
+   and `bsi::ifc::prop::TypeName` set to the same id; a different value is a validation error. A type written without a row has no `row`
    key, and its `TypeName` is the writer's choice (the elbow's is `DN25-90`).
 3. **Value keys.** Each `input` cell that is not `null` gives its input's value key, in SI, an enum
    as its member id; a `null` cell gives none. The writer adds the keys of the other type-scoped
    inputs it sets, the key of every material input ([Materials](#inputs)) and the value of each
    slot input it resolves (the window writes its slot default). Inputs without a key read their
    defaults.
-4. **Catalog fields.** `ifclite::param::catalog` holds `manufacturer` and `uri` from the definition,
-   `disclaimer` when the definition has one, one field per role cell that is not `null`
-   ([Tables](#tables-and-data-packages)), and `package` and `digest` when the row comes from a
-   catalog package. `ifclite::param::classification` copies the definition's `classification` when
-   it has one.
+4. **Catalog fields** as [Catalog fields](#ifcx-carrier) says, with `package` and `digest` when the
+   row comes from a catalog package.
 5. **Property cells.** Each `property` cell that is not `null` is written in SI to its target
    property key.
 6. **Evaluation.** The properties that belong on the type node
@@ -888,20 +892,18 @@ the writer refreshes `inputsHash` without re-meshing; otherwise the object is st
 site to digest) and `packages` (table name, prefixed by the use site when nested, to digest; the
 form of that prefix is open, [Annex C](#annex-c-open-items) item 48).
 
-**`sourceHash`** fields: `language` is the root definition's `language` value, such as
-`ifcx-param/1.0`; `definition` its evaluation
-digest; `uses` maps each expanded `use` site to the evaluation digest resolved there, not
-deduplicated; `packages` maps each lookup table that evaluation reads (prefixed by the use site when
-nested) to its package evaluation digest; `bakeProfile` is the effective profile as an object
-(`{"representations": ["Body"]}`), not a list; `values` holds every declared input of the root after
-defaults (quantities as SI doubles, enums as member ids, unset inputs without a default as `null`,
-materials as bare node path strings, never a URI, slots as `{definition: "<id>", values}` with the
-slot value's own `values` as stored (`{}` when it has none), neither the `use` op's bindings nor the child's defaults, which
-enter the child's own `values`); `context` holds `handedness`, a string, `normal` by default,
-present when an expression names it and always for an element produced by a `use`, and the
-[declared contexts](#context) evaluation reads (whether that means the reads evaluation makes or
-every name an expression holds is open, [Annex C](#annex-c-open-items) item 61); `cuts` is `[]` except on a
-[cut host](#hosts-and-cutting).
+**`sourceHash`** fields:
+
+| Field | Content |
+|---|---|
+| `language` | the root definition's `language` value, such as `ifcx-param/1.0` |
+| `definition` | the root definition's evaluation digest |
+| `uses` | each expanded `use` site to the evaluation digest resolved there, not deduplicated |
+| `packages` | each lookup table evaluation reads (prefixed by the use site when nested) to its package evaluation digest |
+| `bakeProfile` | the effective profile, an object, not a list |
+| `values` | every declared input of the root after defaults: quantities as SI doubles, enums as member ids, unset inputs without a default as `null`, materials as bare node path strings (never a URI), slots as `{definition: "<id>", values}` with the slot value's own `values` as stored (`{}` when it has none); the `use` op's bindings and the child's defaults enter the child's own `values` |
+| `context` | `handedness`, a string, `normal` by default, present when an expression names it and always for an element produced by a `use`; and the [declared contexts](#context) evaluation reads (whether that means the reads evaluation makes or every name an expression holds is open, [Annex C](#annex-c-open-items) item 61) |
+| `cuts` | `[]` except on a [cut host](#hosts-and-cutting) |
 
 **`outputDigest` and baked node paths.** The preimage is the baked node's own attributes in
 layer-composed form, without its `ifclite::param::baked` marker, and its own `inherits`, `{}` when
@@ -933,27 +935,27 @@ error.
 ### Error model
 
 This section lists the [evaluation errors](#error-kinds). An error propagates strictly. `if`, the
-`switch` builtin, `&&` and `||` evaluate lazily left to right. These evaluation errors are raised
-while evaluating expressions, checking stored values and expanding a `repeat`: a non-finite
-result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
-`roundTo` with a `step` that is not positive, a [`repeat`](#repeat) `count` outside `0..max`, a
-duplicate `repeat` key ([`repeat`](#repeat)) or a malformed one
-([Generated identity](#generated-identity)), an exact
-`lookup` miss, an index of the `at` builtin out of range, a value outside its range or off its
-step ([step 4](#steps)), reading an unset input that has no default outside `isSet`, arithmetic
-on an unset value, a string or list over its cap. The other evaluation errors are defined with
-their rules: a `range` lookup with no key at or below the value
-([Tables](#tables-and-data-packages)), the geometry errors after the [Ops](#ops) table, a failed
-`error` check ([step 5](#steps)), a boolean the kernel rejects ([step 7](#steps)), a computed `ifc`
-enumeration value that is not a member
-([Properties and IFC attributes](#properties-and-ifc-attributes)), placing one `use` twice
-([Generated identity](#generated-identity)), a missing context field or a read of an unbound
-optional context ([Context](#context)), and the deterministic evaluation limits
-([Resource limits](#resource-limits)). Derived
-values are evaluated on demand: an error stops evaluation only when it reaches a geometry argument,
-a port, or an `ifc` or property value; one that reaches a check fails that check (step 5 below). An
-error in a derived value nothing reads has no effect. Which operands are geometry arguments, and an
-error that reaches only an envelope the effective profile leaves out, are open
+`switch` builtin, `&&` and `||` evaluate lazily left to right.
+
+| Error | Step | Defined at |
+|---|---|---|
+| A non-finite result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1) | any | here |
+| `roundTo` with a `step` that is not positive; an index of the `at` builtin out of range | any | [Builtins](#builtins) |
+| Reading an unset input that has no default, outside `isSet` | any | [Unset](#unset) |
+| An exact `lookup` miss; a `range` lookup with no key at or below the value | any | [Tables](#tables-and-data-packages) |
+| A missing context field or a read of an unbound optional context (1.1) | any | [Context](#context) |
+| A computed `ifc` enumeration value that is not a member | any | [Properties and IFC attributes](#properties-and-ifc-attributes) |
+| A string or list over its cap, and the other deterministic evaluation limits | any | [Resource limits](#resource-limits) |
+| A value outside its range or off its step; a slot candidate over a resolution or load limit | 4 | [step 4](#steps) |
+| A failed `error` check | 5 | [step 5](#steps) |
+| A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
+| The geometry errors | 6 | after the [Ops](#ops) table |
+| A boolean the kernel rejects | 7 | [step 7](#steps) |
+
+Derived values are evaluated on demand: an error stops evaluation only when it reaches a geometry
+argument, a port, or an `ifc` or property value; one that reaches a check fails that check (step 5
+below). An error in a derived value nothing reads has no effect. Which operands are geometry
+arguments, and an error that reaches only an envelope the effective profile leaves out, are open
 ([Annex C](#annex-c-open-items) item 53).
 
 ### Steps
@@ -964,41 +966,50 @@ error that reaches only an envelope the effective profile leaves out, are open
    cache; a network fetch only as an explicit policy-gated step. A reader MUST NOT evaluate a digest
    that is not on its locally provisioned pin list, or whose document's id and version differ from
    the reference (whether an embedded document counts as provisioned is open,
-   [Annex C](#annex-c-open-items) item 23); it shows the baked geometry with a diagnostic.
+   [Annex C](#annex-c-open-items) item 23); the instance is [not evaluable](#instance-status).
 3. **Load.** Check the digest on the raw bytes, parse with the document depth cap, reject bytes that
    are not in canonical form, typecheck, reject cycles in `derived`, op references and `use` value
    bindings within the document (a load error; what a binding cycle is, given that `values` binds in
    the parent scope, is open, [Annex C](#annex-c-open-items) item 59; a cycle through `bind::` keys
-   across nodes is a validation error, [Context](#context)), and compute the [static cost bound](#resource-limits), charging every
-   expanded `use`; a slot `use` is charged at the candidate its slot value resolves to, read before
-   the bound.
+   across nodes is a validation error, [Context](#context)), and compute the
+   [static cost bound](#resource-limits), charging every expanded `use` and each slot `use` at zero.
 4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys, then the
-   reserved `handedness` context. An instance override of a type-scoped input is a validation error
-   of the instance's node. A value outside its inclusive
-   range, or off its step by the [step test](#inputs), is an evaluation error (codes `range`, `step`).
-5. **Checks**, reading derived values. Every check is evaluated. A failed `error` check is an
-   evaluation error, so step 9 applies; a failed `warning` check fails nothing and is reported as a diagnostic. An error in a check's
+   reserved `handedness` context. A value the instance holds outside its inclusive range, or off its
+   step by the [step test](#inputs), is an evaluation error (codes `range`, `step`). Values from a
+   type node are tested once, on the type node: a failure is a validation error of the type node
+   ([Error kinds](#error-kinds)) and its occurrences are not evaluable. An instance override of a
+   type-scoped input is only a validation error of the instance's node; the instance is not
+   evaluable. Each slot candidate is then charged against the resolution and load limits; exceeding
+   one is an evaluation error of the instance.
+5. **Checks**, reading derived values. Every check of the definition and of each definition it
+   expands, nested ones included, is evaluated. A failed `error` check is an evaluation error, so
+   step 9 applies; a failed `warning` check is a lint warning. An error in a check's
    expression fails that check with severity `error`; the other checks are still evaluated.
-6. **Geometry** per representation in the effective bake profile.
+6. **Geometry** per representation in the effective profile.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error; with no boolean mesh
-   rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57). A per-file
-   limit leaves the instance [pending](#instance-status) ([Resource limits](#resource-limits)), any
-   other deterministic limit leaves it failed, and a watchdog leaves it pending.
+   rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifclite::param::ifc` and
-   generated children. After an evaluation error a writer MUST write none of these outputs; it
-   reports the error as a diagnostic, a stored body stays and is shown, and the writer of the instance's
-   layer may set `ifclite::param::stale` to `failed`.
+   generated children, for the top-level instance and all its generated children or for none.
+   After an evaluation error a writer MUST write none of these outputs; it reports the error as a
+   diagnostic, and a stored body stays and is shown. After a failed first evaluation (no derived
+   record) a writer that saves the file MUST set `ifclite::param::stale` to `failed`, so a reader can
+   tell the instance from one that waits; after a later failure it may.
 
 ### Instance status
 
-| Status | Meaning |
-|---|---|
-| stale | An instance whose stamps no longer match its inputs; its stored geometry stays until it is rebaked. |
-| failed | An instance whose evaluation hit an error or a deterministic limit other than a per-file limit ([Resource limits](#resource-limits)); it stores no new result. |
-| pending | An instance whose evaluation a watchdog cancelled or a per-file limit stopped, or that waits for evaluation; not an error. |
-| current, unverified | A reader's status for an instance: `current` only after it evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
+| Status | Stored marker | Meaning |
+|---|---|---|
+| stale | `stale` | An instance whose stamps no longer match its inputs; its stored geometry stays until it is rebaked. |
+| failed | `failed` ([step 9](#steps)), or none | An instance whose evaluation ended in an evaluation error; it stores no new result. |
+| pending | none | An instance that a watchdog or a per-file limit stopped ([Resource limits](#resource-limits)), or that waits for evaluation; not an error. |
+| not evaluable | none | An instance that is never evaluated: its definition is a load error, unresolved or not on the pin list ([steps](#steps) 2 and 3), its type node fails a value test or its node overrides a type-scoped input ([step 4](#steps)), or its file exceeded an intake limit. The stored body is shown with a diagnostic, except a payload over an intake limit, which is not rendered. |
+| current, unverified | none | `current` only after the reader evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
+
+A reader computes every status; a marker is the value of `ifclite::param::stale`. Any party may set
+it in its own layer, such as a writer after a failed evaluation ([step 9](#steps)) or a merge that changes the node's inputs
+([Federation and merge](#federation-and-merge)). A reader takes the topmost opinion.
 
 ### Flex cases
 
@@ -1012,10 +1023,15 @@ bit-exact: an expected quantity is a decimal that converts to exactly the evalua
 `ports` are compared as the derived record stores them. `"none"` holds exactly when evaluation ends
 in an evaluation error, a failed `error` check included. `error` names the error the case must
 raise: the code `range` or `step` for a rejected value, or an error code
-([Annex C](#annex-c-open-items) item 8). The form of `expect.properties`, which no example uses,
-and the bake profile a case evaluates under are open ([Annex C](#annex-c-open-items) item 55). A flex case whose expectation fails is a validation error
-of the node that embeds the definition ([Embedded documents](#ifcx-carrier)); who runs flex cases,
-and when, is open ([Annex C](#annex-c-open-items) item 50).
+([Annex C](#annex-c-open-items) item 8). A case without `error` and without `geometry: "none"`
+expects evaluation to succeed. An absent member of `expect` is not compared, and neither is a check
+or derived value it does not list. After a rejected value no derived value or check is computed, so
+a non-empty `derived` or `checks` expectation fails the case. The form of `expect.properties`,
+which no example uses, and the bake profile a case evaluates under are open
+([Annex C](#annex-c-open-items) item 55). A failing case is reported against the definition
+document, and in a file it is a validation error of the node that embeds the definition
+([Embedded documents](#ifcx-carrier)); who runs flex cases, and when, is open
+([Annex C](#annex-c-open-items) item 50).
 
 ### Tessellation
 
@@ -1075,41 +1091,38 @@ from boxes, a hollow rectangle as four, and do not.
 
 ## Resource limits
 
-A *per-file limit* is a deterministic limit in a Per file row of the table below. Exceeding an
-intake limit is a validation error of the file, a resolution or load limit a load error, and any
-other deterministic limit but a per-file limit an evaluation error. Peak memory, kernel work and
-wall time are implementation watchdogs: exceeding a per-instance one leaves the instance
-[pending](#instance-status), and they are not conformance-tested
-([ADR 0017](adr/0017-resource-limits.md)). The wall time in a Per file row is a watchdog, not a
-per-file limit. When a per-file limit or the per-file wall
-time is reached the evaluator stops: instances already evaluated keep their results, the remaining
-instances are not evaluated, keep their stored geometry and are [pending](#instance-status), and
-the evaluator reports a diagnostic. The instance being evaluated when it stops is pending like the
-remaining ones, and its partial results are discarded. Which instances remain depends on
-evaluation order, which is not fixed ([Annex C](#annex-c-open-items) item 64).
+The On exceed column gives each limit's consequence. A limit of N allows N and is exceeded at N + 1.
+Watchdogs are implementation limits and are not conformance-tested
+([ADR 0017](adr/0017-resource-limits.md)). When a per-file limit or the per-file wall time is
+exceeded the evaluator stops and reports a diagnostic: instances already evaluated keep their
+results, and the instance being evaluated, whose partial results are discarded, and the remaining
+ones keep their stored geometry and are [pending](#instance-status). Which instances remain depends
+on evaluation order, which is not fixed ([Annex C](#annex-c-open-items) item 64). When one charge
+exceeds both an instance limit and a per-file limit, the per-file limit applies.
 
-| Phase | Limit | Placeholder |
-|---|---|---|
-| Intake | File bytes, before parsing materialises anything | 512 MiB |
-| Intake | Embedded definition string, decoded, before allocation | 4 MiB each, 64 MiB per file |
-| Intake | Baked mesh or curve read from a file / all in one file | 1,000,000 vertices per node / 50,000,000 elements |
-| Intake | Nodes, attributes and nesting depth of the IFCX structure | 1,000,000 / 10,000,000 / 64 |
-| Resolution | `use` nesting depth across documents; cycles rejected | 8 |
-| Resolution | Expanded `use` occurrences, each charged, repeated and shared slots included | 4,096 |
-| Load | JSON nesting depth of a document, enforced while parsing | 600 |
-| Load | AST depth / nodes per definition | 256 / 100,000 |
-| Load | `pow` exponent | 16 |
-| Load | Weighted cost (the static cost bound): per-op weights × enclosing iteration bounds × `use` expansion | 10,000,000 units |
-| Load | Table size / points in one literal | 10,000 rows, 1,000,000 cells / 100,000 |
-| Evaluation | List length (declared `max`) | 10,000 |
-| Evaluation | `lookup` key cells checked and string comparison work, metered before the scan | 10,000,000 units per instance |
-| Evaluation | String length; `format` metered before allocation | 4,096 code points |
-| Evaluation | Aggregate list bytes, metered before allocation | 16 MiB per instance |
-| Kernel (watchdog) | Peak memory of the geometry job, cancellable | 1 GiB |
-| Kernel (watchdog) | Kernel steps, cancellable | 10,000,000 steps per instance |
-| Bake | Emitted records / baked output per instance | 100,000 / 1,000,000 vertices, 64 MiB |
-| Per file | Instances evaluated, vertices baked / wall time (watchdog) | 100,000 / 50,000,000 / 120 s |
-| Per file | Weighted cost and `lookup` units over all instances and flex cases | 1,000,000,000 units each |
+| Phase | Limit | Placeholder | On exceed |
+|---|---|---|---|
+| Intake | File bytes, before parsing materialises anything | 512 MiB | validation error of the file |
+| Intake | Embedded definition string, decoded, before allocation | 4 MiB each, 64 MiB in one file | validation error of the file |
+| Intake | Baked mesh or curve read from a file / all in one file | 1,000,000 vertices per node / 50,000,000 elements | validation error of the file |
+| Intake | Nodes, attributes and nesting depth of the IFCX structure | 1,000,000 / 10,000,000 / 64 | validation error of the file |
+| Resolution | `use` nesting depth across documents; cycles rejected | 8 | load error; for a slot candidate, [step 4](#steps) |
+| Resolution | Expanded `use` occurrences, each charged, repeated ones included | 4,096 | load error; for a slot candidate, [step 4](#steps) |
+| Load | JSON nesting depth of a document, enforced while parsing | 600 | load error |
+| Load | AST depth / nodes per definition | 256 / 100,000 | load error |
+| Load | `pow` exponent | 16 | load error |
+| Load | Weighted cost (the static cost bound): per-op weights × enclosing iteration bounds × `use` expansion | 10,000,000 units | load error; for a slot candidate, [step 4](#steps) |
+| Load | Table size / points in one literal | 10,000 rows, 1,000,000 cells / 100,000 | load error |
+| Evaluation | List length (declared `max`) | 10,000 | evaluation error |
+| Evaluation | `lookup` key cells checked and string comparison work, metered before the scan | 10,000,000 units per instance | evaluation error |
+| Evaluation | String length; `format` metered before allocation | 4,096 code points | evaluation error |
+| Evaluation | Aggregate list bytes, metered before allocation | 16 MiB per instance | evaluation error |
+| Bake | Emitted records / baked output per instance | 100,000 / 1,000,000 vertices, 64 MiB | evaluation error |
+| Watchdog | Peak memory of the geometry job, cancellable | 1 GiB | the instance is pending |
+| Watchdog | Kernel steps, cancellable | 10,000,000 steps per instance | the instance is pending |
+| Watchdog | Wall time per file | 120 s | evaluation stops (above) |
+| Per file | Instances evaluated, vertices baked | 100,000 / 50,000,000 | evaluation stops (above) |
+| Per file | Weighted cost and `lookup` units over all instances and flex cases | 1,000,000,000 units each | evaluation stops (above) |
 
 AST depth counts the nodes on the longest root-to-leaf path, a `lit`'s arguments adding none, and
 lowering enforces the same cap.
@@ -1492,7 +1505,7 @@ Each item names the section it belongs to.
 31. The join seam, the material partition of a layered body and branch-to-interior joins ([Part 3](#part-3-v12-and-v13-design-direction)).
 32. The rows marked draft in the [export mapping](export-ifc4.md), including GlobalIds for entities with no IFCX node and the model view a file with openings declares ([Generated identity](#generated-identity)).
 33. Where a shared `use` child, which has no type node, stores its definition's `ifc.type` ([Properties and IFC attributes](#properties-and-ifc-attributes)).
-34. Provisional choices in [Expanding a type node](#expanding-a-type-node): checks do not run on a type node, a value outside its range or off its step or an evaluation error on a type node is a validation error of that type node and the type node is not written, and a type written without a row has no `row` key and a `TypeName` of the writer's choice.
+34. The choices in steps 2, 6 and 7 of [Expanding a type node](#expanding-a-type-node) are provisional.
 35. Whether frame normalisation and the orthogonality test are exact or within a tolerance ([Representations](#representations)).
 36. The exact JSON of every core schema descriptor, `ifclite::param::stale`'s included, and one
     published file holding them; the exact JSON of a generated schema descriptor, and whether an
@@ -1513,8 +1526,8 @@ Each item names the section it belongs to.
 49. What a file without `ifclite::param::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).
 50. Who runs flex cases and when, including those of definitions a file pins but does not embed ([Flex cases](#flex-cases)).
 51. The v1.2 and v1.3 drafts write `Elevation`, `NumberOfRiser`, `NumberOfTreads`, `RiserHeight` and `TreadLength` under `bsi::` keys, which the stock schemas lack, so they are not aligned with the publisher-key route yet ([Part 3](#part-3-v12-and-v13-design-direction)).
-52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: an override of a type-scoped input, a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).
-53. Which operands are geometry arguments, so that an error reaching them stops evaluation (`when`, the op member `material`, an op's `at`, `part`), and whether an error that reaches only an envelope fails the instance when the effective profile leaves out `Clearance` ([Error model](#error-model)).
+52. What failing a node means to a reader or evaluator (the node skipped, shown baked only, or the file rejected), and what an evaluator does with an instance whose node breaks a carrier rule found during evaluation: a slot value of another class or lacking a required input or port, a slot value that sets an input the `use` binds ([Error kinds](#error-kinds), [Steps](#steps), [`use` and slots](#use-and-slots)).
+53. Which operands are geometry arguments, so that an error reaching them stops evaluation (`when`, the op member `material`, an op's `at`, `part`), whether an error that reaches only `ui.enabled` or `ui.visible` fails the instance, and whether an error that reaches only an envelope fails the instance when the effective profile leaves out `Clearance` ([Error model](#error-model)).
 54. How frames compose beyond the window's case: a `group` whose `at` has axes, a profile op's own `at` inside an `extrude` or `revolve`, a `use` op's `at` over the ops of a child that is not shared, and a `repeat` body ([Representations](#representations)).
 55. Flex cases: the form of `expect.properties`, and which bake profile a case evaluates under ([Flex cases](#flex-cases); see item 53).
 56. Baked child names that collide: a `Clearance` representation entry beside envelopes, and a part named like an envelope (`Clearance.material` against an envelope `material`) ([IFCX carrier](#ifcx-carrier)).
@@ -1525,4 +1538,7 @@ Each item names the section it belongs to.
 61. Whether `sourceHash` `context` holds the contexts and fields evaluation reads, or every one an expression names, untaken branches included ([Hashes](#hashes)).
 62. Void overshoot: [ADR 0004](adr/0004-numeric-determinism.md) and [ADR 0013](adr/0013-conformance-and-second-implementation.md) propose that from v1.1 a void overshoots its host by at least 1 mm per face that would otherwise be coplanar with a host face; the rule and its consequence are not in this sketch ([Hosts and cutting](#hosts-and-cutting)).
 63. Whether `ifc.type` may read an instance-scoped input through a datum; the rule names only direct reads and reads through derived values ([Properties and IFC attributes](#properties-and-ifc-attributes), [Datums](#datums)).
-64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; and what a per-file limit reached while running flex cases does is undecided ([Resource limits](#resource-limits)).
+64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; whether generated children count towards the per-file instance limit; and what a flex case interrupted by a per-file limit reports ([Resource limits](#resource-limits), [Flex cases](#flex-cases)).
+65. Value types for a dimensionless number and for the dimensions the unit table offers beyond the declarable types (`Pa`, `bar`, `s`, `l/s`), and a typed literal for a dimensionless value; today none can be declared or written in `expect.derived` ([Values, types and units](#values-types-and-units), [Units](#units)).
+66. The `<parent path>` text form and the order of op ids and keys in the identity preimage when repeats and non-shared uses nest more than one level; the example tools handle one level only ([Generated identity](#generated-identity)).
+67. Whether a hollow profile's `wall` of zero or below is an evaluation error; only its upper bound is stated ([Ops](#ops)).

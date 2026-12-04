@@ -55,15 +55,14 @@ inline and the files carry no imports.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `167 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `178 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering. `build.mjs` and `verify.mjs` share
    code, so a pass shows that the files are consistent with that code, not that the code follows
    the sketch. A separate program written from the sketch alone is the cross-check.
 3. **ifc-lite parser.** ifc-lite is an open-source IFC toolkit.
    `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with `parseIfcx` from a
-   `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src` is identical to this
-   branch. This step ran before the window and door moved to `ifcx-param/1.1` and the window's
-   `Height` moved to its type node, and has not been re-run on the current casement file:
+   `packages/ifcx/dist` built from ifc-lite's `packages/ifcx`. This step ran on an earlier version
+   of the casement file and has not been re-run on the current one:
 
    ```
    catalog-products.ifcx

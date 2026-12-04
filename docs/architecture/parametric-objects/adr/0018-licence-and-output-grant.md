@@ -40,7 +40,8 @@ listing". The grant is recommended on a definition and required on a data packag
   evaluated geometry and parameter values be embedded, modified and redistributed in
   project deliverables without attribution, provided as is. It would not cover commercial
   catalog columns such as article numbers, GTINs or texts.
-* A data package without `licence` or `outputGrant` is a load error
+* A data package without `licence` or `outputGrant`, or a document in which either is `null`, is a
+  load error
   ([Definition documents](../spec-sketch.md#definition-documents)). For a definition the grant is
   not a condition of format conformance: a definition without it is valid. A future reference
   index could adopt a listing policy that lists a definition only if it and everything it
@@ -58,8 +59,9 @@ listing". The grant is recommended on a definition and required on a data packag
   text: to be set before wider circulation; comments are welcome through repository issues.
   Recommended: a licence for specification prose; MPL-2.0 for reference code subject to
   dependency review. The repository's MPL-2.0 `LICENSE` does not decide
-  future releases, third-party fixtures or dependencies. Rights to circulate this packet, including
-  examples and borrowed schema snapshots, and the contribution route still need confirming. A formal
+  future releases, third-party fixtures or dependencies. Rights to redistribute the
+  examples and the inlined copies of the stock schemas, and the contribution route, still need
+  confirming. A formal
   submission would require the relevant buildingSMART IPR participation arrangements.
 
 We do not define an encrypted definition format. Reading stored geometry when evaluation

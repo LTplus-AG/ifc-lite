@@ -20,7 +20,9 @@ service was not run. Neither the script nor its output is published, and the run
 outside review ([what was run](review-log.md)).
 
 Status: settled: another document in this folder states the rule; draft: proposed here. "Type
-node", "occurrence" and "instance" are as in the [glossary](spec-sketch.md#glossary).
+node", "occurrence" and "instance" are as in the [glossary](spec-sketch.md#glossary). An *export error* belongs to this mapping
+only and is not one of the sketch's [error kinds](spec-sketch.md#error-kinds): the exporter
+writes nothing for the entity or occurrence named and reports it.
 
 ## Identity
 

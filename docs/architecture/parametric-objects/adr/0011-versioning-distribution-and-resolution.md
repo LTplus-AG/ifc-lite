@@ -55,8 +55,9 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   document only when the deployment's policy allows network access, as a separate step, from a
   location built from local policy, never taken from model data: https only, no private or
   link-local ranges, no redirects off the origin, size cap before hashing, digest checked on raw
-  bytes before parsing, cycles rejected. A missing or unpinned definition shows the stored geometry
-  with a diagnostic. These are requirements and security test targets, not tested properties.
+  bytes before parsing, cycles rejected. An instance whose definition is missing or unpinned is
+  [not evaluable](../spec-sketch.md#instance-status): its stored geometry is shown with a
+  diagnostic. These are requirements and security test targets, not tested properties.
 * **Pins.** A deployment's pin list holds exact digests, covering every resolved dependency.
   An administrator provisions it by hand or from an index the administrator chose; nothing
   in a file selects it. Every evaluator defaults to stored geometry only for unpinned

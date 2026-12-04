@@ -44,12 +44,18 @@ sketch](../spec-sketch.md#tables-and-data-packages).
   pinned definition.
 * **Unset inputs.** A missing value key or a `null` cell leaves an input unset. Reading an
   unset input gives its declared default; without a default, reading it is an error except
-  inside `isSet(name)`, and arithmetic on it is an error.
+  inside `isSet(name)` ([Unset](../spec-sketch.md#unset)).
+* **Scope.** Values a type node supplies are tested once, on the type node: a value outside
+  its range or off its step is a validation error of the type node, and its occurrences are
+  not evaluable. An instance that overrides a type-scoped input is a validation error of the
+  instance's node only, and that instance is not evaluable ([step 4](../spec-sketch.md#steps)).
 * **Labels and UI.** `label` maps BCP 47 language tags to text, for inputs, enum members
   and catalog text. `displayUnit`, on inputs, property columns and properties, keeps a
   curated presentation unit over SI storage. `ui` holds expression-valued `enabled` and
   `visible`; literal `group`, `order`, `tooltip`, `hidden` and `readOnly` are proposed and
-  open ([Annex C](../spec-sketch.md#annex-c-open-items)). None of these affect evaluation.
+  open ([Annex C](../spec-sketch.md#annex-c-open-items)). None of these affect evaluation
+  results; whether an error that reaches only `ui.enabled` or `ui.visible` fails the instance
+  is open ([Annex C](../spec-sketch.md#annex-c-open-items) item 53).
 * **Schedule identity.** An input marked `schedulable: true` requires a `uri`; schedules
   group by `(uri, portCode?)`, where `portCode` names the port a per-connection feature
   belongs to. A bSDD URI is preferred; otherwise any https URL with dimension and unit per

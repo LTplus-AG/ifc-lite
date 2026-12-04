@@ -4,7 +4,7 @@ Status: draft, December 2026. This plan covers ifc-lite only and binds no other 
 standard is described in the [proposal](proposal.md), the [spec sketch](spec-sketch.md) and [ADRs
 0001 to 0018](adr/README.md); ifc-lite decisions are in
 [adr/implementation/](adr/README.md#implementation-decisions-ifc-lite). Nothing here has been built.
-Every file and line reference below was re-read in this repository for this plan; "proposed" marks a
+File and line references are to the ifc-lite repository as of December 2026; "proposed" marks a
 file that does not exist yet.
 
 Words used in their plain sense: a **module** is a unit of code with an **interface**

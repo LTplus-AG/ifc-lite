@@ -93,9 +93,10 @@ function tokenize(text) {
 class Parser {
   constructor(text, enums) {
     this.t = tokenize(text.slice(1));
-    this.i = 0; this.enums = enums;
+    this.i = 0; this.enums = enums; this.bound = [];
   }
-  enumOf(n) { return isName(n) && Object.hasOwn(this.enums, n.args[0]) ? this.enums[n.args[0]] : undefined; }
+  // A lambda variable shadows an enum name in the lambda's body.
+  enumOf(n) { return isName(n) && !this.bound.includes(n.args[0]) && Object.hasOwn(this.enums, n.args[0]) ? this.enums[n.args[0]] : undefined; }
   peek() { return this.t[this.i]; }
   pop() { if (this.i >= this.t.length) throw new Error('unexpected end'); return this.t[this.i++]; }
   expect(x) { const g = this.pop(); if (g !== x) throw new Error(`expected ${x}, got ${g}`); }
@@ -135,14 +136,16 @@ class Parser {
       else n = ast('get', n, f);
       paren = false;
     }
-    if (this.enumOf(n)) throw new Error('a bare enum name is not a value: ' + n.args[0]);
+    if (this.enumOf(n) && this.peek() !== '=>') throw new Error('a bare enum name is not a value: ' + n.args[0]);
     for (;;) {
       const p = Object.hasOwn(PRIO, this.peek() ?? '') ? PRIO[this.peek()] : 0; if (p < min) break;
       // `=>` is right-associative and its left side is one variable.
       const op = this.pop();
       if (op === '=>' && !isName(n)) throw new Error('a lambda variable must be a name');
       if (op === '=>' && paren) throw new Error('a lambda variable is one name, not a parenthesised one');
+      if (op === '=>') this.bound.push(n.args[0]);
       const rhs = this.expr(op === '=>' ? p : p + 1);
+      if (op === '=>') this.bound.pop();
       n = op === '=>' ? ast('lambda', n.args[0], rhs) : ast(op, n, rhs);
     }
     return n;
@@ -211,8 +214,10 @@ const isExpressionText = (x) => typeof x === 'string' && x.startsWith('=');
 export function checkAst(n) {
   known(n.op);
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
-  if (n.op === 'lit' && !(n.args.length === 1 ? typeof n.args[0] !== 'number' || Number.isSafeInteger(n.args[0])
-    : n.args.length === 2 && Number.isFinite(n.args[0]) && isPlainObject(n.args[1]))) throw new Error('malformed lit ' + JSON.stringify(n));
+  // A lit never holds null, and a dimension omits zero exponents (rule 1).
+  if (n.op === 'lit' && !(n.args.length === 1 ? n.args[0] !== null && (typeof n.args[0] !== 'number' || Number.isSafeInteger(n.args[0]))
+    : n.args.length === 2 && Number.isFinite(n.args[0]) && isPlainObject(n.args[1])
+      && Object.values(n.args[1]).every((e) => Number.isInteger(e) && e !== 0))) throw new Error('malformed lit ' + JSON.stringify(n));
   // A lambda is a variable name and a body: a node, a typed literal, a list, a number or a boolean.
   const body = n.args[1];
   if (n.op === 'lambda' && !(n.args.length === 2 && typeof n.args[0] === 'string'
@@ -439,6 +444,8 @@ function uses(d, see) {
   };
   for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, k);
 }
+// The 1.0 rows whose rule is pending (Annex C items 4 and 6): a load error in a v1.0 document.
+const PENDING_1_0 = { op: ['place', 'mirror', 'element'], builtin: ['switch', 'len', 'at', 'sum', 'flatten'] };
 // The release check: a construct no table lists, or one of a later release than the document
 // declares, is a load error. Returns the lint warning for a document that declares a later release
 // than its constructs need.
@@ -448,6 +455,7 @@ function releaseCheck(d) {
   let needed = 0;
   uses(d, (since, kind, name, where) => {
     if (since === undefined) throw new Error(`${where}: ${kind} ${typeof name === 'string' ? name : JSON.stringify(name)} is in no release`);
+    if (declared === 0 && own(PENDING_1_0, kind)?.includes(name)) throw new Error(`${where}: ${kind} ${name} is pending in ifcx-param/1.0`);
     const i = releaseIndex(since);
     if (i > declared) throw new Error(`${where}: ${kind} ${name} needs ifcx-param/${since}`);
     if (i > needed) needed = i;
@@ -472,6 +480,12 @@ function loadChecks(d) {
     if (source.length !== 1 || typeof c[source[0]] !== 'string') throw new Error(`context.${n} needs exactly one of from and kind, a string`);
   }
   if (Object.hasOwn(d, 'flex') && !Array.isArray(d.flex)) throw new Error('flex is a list of cases');
+  // `form` and `kind` take their listed values; a package is canonical and names its definition;
+  // `licence` and `outputGrant` are never null.
+  if (Object.hasOwn(d, 'form') && !['source', 'canonical'].includes(d.form)) throw new Error('form is source or canonical: ' + d.form);
+  if (Object.hasOwn(d, 'kind') && !['definition', 'package'].includes(d.kind)) throw new Error('kind is definition or package: ' + d.kind);
+  if (d.kind === 'package' && (d.form === 'source' || !Object.hasOwn(d, 'for'))) throw new Error('a package is canonical and has for');
+  for (const k of ['licence', 'outputGrant']) if (d[k] === null) throw new Error(`${k} is null`);
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
@@ -596,6 +610,7 @@ function loadChecks(d) {
       // On an inline table: a lookup column, one key per key column, and one numeric key column for nearest and range.
       const col = (c) => own(t.columns, c);
       if (t.columns && col(n.args[2].args[0])?.role !== 'lookup') throw new Error(`lookup reads ${n.args[2].args[0]}, which is not a lookup column`);
+      if (t.columns && Array.isArray(t.keys) && t.keys.some((k) => col(k) && col(k).role !== 'lookup')) throw new Error('lookup reads a key column that is not a lookup column');
       if (Array.isArray(t.keys) && n.args[1].args.length !== t.keys.length) throw new Error('lookup takes one key value per key column');
       if (t.columns && n.args[3].args[0] !== 'exact' && !(t.keys?.length === 1 && ordered(col(t.keys[0])?.type))) throw new Error('nearest and range need one numeric key column');
     }
@@ -613,6 +628,7 @@ function loadChecks(d) {
       if (x.op === 'use' && Object.hasOwn(x, 'ref') === Object.hasOwn(x, 'slot')) throw new Error(`use ${x.id} takes exactly one of ref and slot`);
       if (keyless && (x.op === 'use' || x.op === 'element')) throw new Error('a repeat whose body holds a use or element needs a key');
       if (x.op === 'repeat' && (x.index === 'handedness' || shared.has(x.index))) throw new Error(`repeat index ${x.index} is a name of the shared namespace`);
+      if (x.op === 'repeat' && Object.hasOwn(x, 'index')) identifier(x.index, 'a repeat index name');
       if (Object.hasOwn(x, 'id')) {
         if (!ID_GRAMMAR.test(x.id) || opIds.has(x.id)) throw new Error(`op id ${JSON.stringify(x.id)} is outside the id grammar or not unique`);
         opIds.add(x.id); if (Array.isArray(x.of)) opOf[x.id] = x.of;
@@ -657,7 +673,9 @@ export function lower(doc) {
     if (x === null) return x;
     if (isAstNode(x)) {
       checkAst(x);
-      if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : nfcDeep(x);
+      const quantityLit = x.op === 'lit' && x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0];
+      if (quantityLit && doc.form === 'canonical') throw new Error(`a canonical lit holds {q, u}: ${where}`);
+      if (x.op === 'lit') return quantityLit ? litQuantity(x.args[0]) : nfcDeep(x);
       return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a, where))) };
     }
     if (isMap(x)) throw new Error(`an object in an expression position: ${where}`);

@@ -201,7 +201,7 @@ Starlark would be a credible alternative to the Wasm escape hatch if the communi
 - Copyleft solver code (SolveSpace GPL-3) inside the reference evaluator, if permissive licensing matters to adopters.
 - Licence terms that leave unclear whether baked objects may travel inside project deliverables.
 
-## Open questions for the standard's author
+## Open questions
 
 1. Units: are they part of the expression type system (preventing mm+m errors at load time), or stored as metadata only?
 2. Scalar determinism: bit-exact with a mandated reference libm, or ULP-bounded? Which elementary functions are in v1?

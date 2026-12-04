@@ -304,7 +304,7 @@ Level-of-detail is solved in both by parameters and view context, never by the f
 - **Lazy-only migration** that leaves old-version instances in files indefinitely and requires a manual edit per instance.
 - Declaring the format **"open" without a second implementation and conformance suite** (GDL 1999).
 
-## Open questions for the standard's author
+## Open questions
 
 1. Is the generator language a sandboxed general language (WASM, restricted JS), a declarative geometry graph (closer to PARAM-O's nodes or IFC5 composition), or both with a strict boundary? Who owns the interpreter and what is its conformance suite?
 2. Must evaluated geometry always be stored alongside parameters? If yes, what is the rule when a re-run produces different geometry than the stored one (trust stored, trust re-run, flag)?

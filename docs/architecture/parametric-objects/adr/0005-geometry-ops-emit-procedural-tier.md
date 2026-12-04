@@ -39,7 +39,9 @@ are in the [spec sketch](../spec-sketch.md#ops). Later groups: 2D ops `line`, `a
 `section` are named but pending: they have no members yet, so no release allows them. The v1.0
 worked examples are a wall-hung basin and a pipe elbow ([examples](../examples/README.md)).
 The member lists there are closed in every release; defaults and the remaining signatures are
-[open items](../spec-sketch.md#annex-c-open-items) for M0.
+[open items](../spec-sketch.md#annex-c-open-items) for M0. What `place`, `mirror` and `element`
+produce is pending, so a v1.0 document that uses them is a load error until M0 fixes them
+([Release](../spec-sketch.md#definition-documents)).
 
 **Kernel.** A kernel meshes records under the segment-count rules
 ([0004](0004-numeric-determinism.md)) and the [mesh rules](../spec-sketch.md#meshes), both

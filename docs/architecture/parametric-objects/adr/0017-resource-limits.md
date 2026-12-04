@@ -30,21 +30,24 @@ input.
 
 Chosen option: "normative profile", in two kinds. The table is in the
 [spec sketch](../spec-sketch.md#resource-limits). The draft proposes shared counters and
-error codes; limits, their precedence and test vectors remain open.
+error codes; the limit values and test vectors remain open.
 
 * **Semantic counters** cover intake, resolution, load, evaluation and expansion. They are
   meant to be deterministic: every conforming evaluator would count them the same way.
-  Exceeding an intake limit is a validation error of the file, a resolution or load limit a
-  load error, and any other but a per-file limit an evaluation error, which leaves the instance
-  **failed**; each of these errors gets a specified error code. When a *per-file limit*
-  ([Resource limits](../spec-sketch.md#resource-limits)) is reached, the remaining instances,
-  the one being evaluated included, are **pending**. The draft
+  The table's On exceed column gives each limit's kind of error; an evaluation error leaves
+  the instance **failed**, and each error gets a specified error code. A limit of N is
+  exceeded at N + 1. A load error never depends on a node's values, so the static cost bound
+  charges a slot `use` at zero; the slot candidate is charged per instance in
+  [step 4](../spec-sketch.md#steps), where exceeding a limit is an evaluation error. When a
+  *per-file limit* is exceeded, the remaining instances, the one being evaluated included,
+  are **pending**; when one charge exceeds both an instance limit and a per-file limit, the
+  per-file limit applies. The draft
   proposes a conformance case for each semantic counter. Which instances are pending after a
   per-file limit depends on evaluation order, which is not fixed, so those limits are tested
   at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
 * **Watchdogs** cover peak memory, kernel work and wall time. They are implementation
-  limits: a per-instance watchdog that fires leaves the instance **pending**, never failed, and is not
-  conformance-tested. The per-file wall time stops evaluation like a per-file limit.
+  limits and are not conformance-tested: a per-instance watchdog that fires leaves the instance
+  **pending**, never failed. The per-file wall time stops evaluation like a per-file limit.
 
 All numbers are placeholders. Expression and structure limits will be calibrated on real
 content and frozen in M0; kernel weights and watchdog values in M1a.
@@ -57,7 +60,7 @@ its declared sizes before work starts (a semantic counter, with the outcome give
 cancellable meshing and tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
 charge for every `use` occurrence. When a per-file limit is
-reached during federated re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining
+exceeded during federated re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining
 instances are pending as above, never silently current. Per-op weights are published with the
 profile.
 

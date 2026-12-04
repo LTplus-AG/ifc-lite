@@ -1,14 +1,16 @@
 # 03: BricsCAD parametric components, AutoCAD dynamic blocks, and solver-based parametrics
 
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
+
 Research input for an open parametric-object standard built on IFCX in ifc-lite. Scope: BricsCAD (Pro/BIM/Mechanical) parametric blocks/components, AutoCAD dynamic blocks and 2D constraints, Inventor iParts/iLogic as the table-driven pattern, and the solver question.
 
 Evidence levels: "help" means vendor documentation; "forum" means user reports (anecdotal); **unverified** means I could not find a source.
 
 ---
 
-## 1. Correction to the brief: BricsCAD does not run on D-Cubed
+## 1. BricsCAD's solver is LGS, not D-Cubed
 
-The brief assumes BricsCAD uses Siemens D-Cubed 2D/3D DCM. The sources say otherwise:
+BricsCAD is sometimes assumed to use Siemens D-Cubed 2D/3D DCM. The sources say otherwise:
 
 - Bricsys (via parent Menhirs NV) bought the **LGS 2D and LGS 3D** solvers from LEDAS in October 2011, including source code, after already using LEDAS tech for BricsCAD direct modeling. Development moved to a Bricsys team in Novosibirsk. ([DE247](https://digitalengineering247.com/article/menhirs-nv-acquires-intellectual-property-rights-from-ledas), [LEDAS news](https://ledas.com/news/160-menhirs-nv-acquires-intellectual-property-rights-from-ledas/), [LEDAS success story](https://ledas.com/success-stories/bricsys/))
 - Bricsys continued to license LGS to third parties ([DE247, LGS v8](https://www.digitalengineering247.com/article/bricsys-announces-version-8-of-bricsys-lgs-2d-and-3d-component-technology/news)). Bricsys is owned by Hexagon since 2018 ([Wikipedia](https://en.wikipedia.org/wiki/BricsCAD)).
@@ -179,7 +181,7 @@ Cons:
 7. **A procedural action vocabulary that is too small to compose** (dynamic-block chained actions); if procedural, make it a real, small, pure language.
 8. **Licensing-gated interop**: whatever the standard needs must be implementable from the spec alone.
 
-## Open questions for the standard's author
+## Open questions
 
 1. Is the normative evaluable form explicit expressions (procedural, deterministic), with constraints only as optional non-normative intent? If constraints are stored, what is the defined behaviour when a reader's re-solve differs from stored geometry?
 2. What numeric contract do expressions have (IEEE-754 double, defined trig, rounding mode, unit conversion), so that two implementations produce the same geometry within a stated tolerance?

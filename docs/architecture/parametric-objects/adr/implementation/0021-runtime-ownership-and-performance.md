@@ -39,9 +39,10 @@ Chosen option: "separate param-runtime module". It owns:
   is local and never an identity. The cache holds only output this evaluator computed,
   never meshes read from a file;
 * the evaluator worker client, on the `RemeshClient` pattern (one long-lived worker,
-  ordered replies, a deadline that kills the worker), cancellable under the per-file
-  watchdogs of [0017](../0017-resource-limits.md); a watchdog that fires leaves the
-  instance pending;
+  ordered replies, a deadline that kills the worker), cancellable under the watchdogs
+  of [0017](../0017-resource-limits.md): a per-instance watchdog that fires leaves the
+  instance pending, and the per-file wall time stops evaluation and leaves the remaining
+  instances pending;
 * grip preview and commit: a drag evaluates the preview outside composition, and release
   writes one layer.
 

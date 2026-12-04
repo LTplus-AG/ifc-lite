@@ -15,6 +15,7 @@ export const propertiesSelectionEn = {
   'properties.copy.valueLabel': 'Copy {name}',
   'properties.copy.valueTooltip': 'Copy {name} (Shift or hold: copy name=value)',
   'properties.copy.copied': 'Copied to clipboard',
+  "properties.copy.globalIdUnavailable": "GlobalId is unavailable for this element",
   'properties.copy.failed': 'Could not copy to the clipboard',
 
   'properties.summary.elementCount': { one: '{countDisplay} element', other: '{countDisplay} elements' },

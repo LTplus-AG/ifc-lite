@@ -109,8 +109,9 @@ export interface ProjectedCRS {
    */
   mapUnitResolved?: boolean;
   /**
-   * `IfcWellKnownText.WellKnownText` attached to this CRS (WKT1 or WKT2,
-   * ISO 19125-1 / ISO 19162). When present it is the authoritative definition;
+   * CRS definition in WKT1 or WKT2 (ISO 19125-1 / ISO 19162), from
+   * `IfcWellKnownText.WellKnownText` or `ePSet_ProjectedCRS.Description` with
+   * `Name = WKT`. When present it is the authoritative definition;
    * `name` may then be a placeholder (WHERE NameOrWKT).
    */
   wellKnownText?: string;

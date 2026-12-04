@@ -91,8 +91,15 @@ export const createLayerStackSlice: StateCreator<LayerStackSlice, [], [], LayerS
 
   setLayersPanelVisible: (visible) => set({ layersPanelVisible: visible }),
 
+  // Each publication gets a fresh identity so pending Inspect requests lose ownership.
   setLayerStack: (entries, pathToId, modelId) =>
-    set({ layerStack: entries, layerStackPathToId: pathToId, layerStackModelId: modelId, layerStackDiff: null }),
+    set({
+      layerStack: [...entries],
+      layerStackPathToId: pathToId,
+      layerStackModelId: modelId,
+      layerStackDiff: null,
+      layerDiffBusy: false,
+    }),
   clearLayerStack: () =>
     set({ layerStack: [], layerStackPathToId: null, layerStackModelId: null, layerStackDiff: null, layerDiffBusy: false }),
   setLayerStackDiff: (result) => set({ layerStackDiff: result }),

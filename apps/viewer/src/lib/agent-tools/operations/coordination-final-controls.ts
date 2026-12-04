@@ -30,10 +30,8 @@ export const coordinationFinalControlOperations = [
     };
     return c.commitAsync(async () => {
       checkAdmission();
-      const previousStack = useViewerStore.getState().layerStack;
-      await host.loadFederatedIfcx(files, checkAdmission);
+      if (await host.loadFederatedIfcx(files, checkAdmission) !== 'loaded') throw internal('Native IFCX stack loading did not produce a composition.');
       const loaded = useViewerStore.getState();
-      if (loaded.layerStack === previousStack || !loaded.layerStack.length) throw internal('Native IFCX stack loading did not produce a composition.');
       const requested = i.files.map(file => {
         try { return (JSON.parse(file.content) as { header?: { id?: unknown } }).header?.id; } catch { return undefined; }
       });

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { create } from 'zustand';
 import type { FlowDocument } from '@ifc-lite/flow';
 import { Button } from '@/components/ui/button';
@@ -34,7 +35,7 @@ export function WorkflowFlowSave({ name }: { name: string }) {
   const [actions, setActions] = useState<ReviewedAction[]>(() => [...(review.intent?.reviewedActionTypes ?? [])]);
   const [approved, setApproved] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setApproved(false), [review.proposal?.digest]);
+  if (useChanged([review.proposal?.digest])) setApproved(false);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
   const currentGraph = useViewerStore(state => state.flowDoc);

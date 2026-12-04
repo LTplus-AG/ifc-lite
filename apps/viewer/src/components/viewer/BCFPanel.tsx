@@ -26,6 +26,7 @@ import { useDialogs } from '@/components/ui/confirm-dialog';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { Badge } from '@/components/ui/badge';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { posthog } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
@@ -197,9 +198,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
 
   // Close the edit form whenever the active topic changes (back, delete, or
   // selecting another topic) so it never reopens onto a different topic. (#1461)
-  useEffect(() => {
-    setShowEditForm(false);
-  }, [activeTopicId]);
+  if (useChanged([activeTopicId])) setShowEditForm(false);
 
   const runCreate = createFlight.start;
   const handleCreateTopic = useCallback(

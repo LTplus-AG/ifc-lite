@@ -76,7 +76,7 @@ You only need `@ifc-lite/geometry` (and its dependency `@ifc-lite/wasm`) — ski
 ```bash
 npx create-ifc-lite my-viewer --template threejs
 cd my-viewer
-npm install
+npm ci
 npm run dev
 ```
 

@@ -82,9 +82,9 @@ const sameCamera = (a: WorldPoint | null, b: WorldPoint): boolean =>
  * This is the sole writer of the delta streams. It applies the shared f64
  * boundary/envelope check before any f32 rounding, so a colour, picker,
  * shadow or mask pass cannot independently subtract two large rounded
- * origins on the GPU. An occurrence outside the camera-relative envelope
- * cannot be rasterised this frame and its lanes stay stale, so it is left out
- * of the runs; draw them with `drawInstanceRuns` (#6128).
+ * origins on the GPU. An occurrence outside the source or camera-relative
+ * envelope is left out of the runs and its lanes stay stale. Draw the returned
+ * runs with `drawInstanceRuns` (#6128, #12490).
  *
  * A stream already holding `camera` (exact component equality) returns its
  * cached runs with no queue write; otherwise the packed span from the first
@@ -158,24 +158,23 @@ function checkSourceAxis(value: number): void {
 
 /**
  * Pack every occurrence's `(anchor - camera)` high/low lanes into `scratch`
- * and return the drawable runs: byte-for-byte what `tryPackRteDrawableDelta`
- * writes per instance, in the same check order (anchor, then camera on the
- * first instance, then the eye envelope), without its per-instance tuple
- * allocations and repeated camera validation. A camera move repacks every
+ * and return the drawable runs. For supported anchors this writes the same
+ * lanes as `tryPackRteDrawableDelta` without per-instance tuple allocations
+ * or repeated camera validation. A camera move repacks every
  * occurrence of every visible template, so this loop was the largest single
  * main-thread cost of orbiting a large instanced model.
  */
 function packInstanceDeltas(anchors: Float64Array, count: number, camera: WorldPoint, scratch: Float32Array): InstanceRun[] {
   const [cx, cy, cz] = camera;
-  let cameraChecked = false;
+  if (count === 0) return [];
+  checkSourceAxis(cx); checkSourceAxis(cy); checkSourceAxis(cz);
   return collectInstanceRuns(count, (instance) => {
     const source = instance * 3;
     const ax = anchors[source]!, ay = anchors[source + 1]!, az = anchors[source + 2]!;
-    checkSourceAxis(ax); checkSourceAxis(ay); checkSourceAxis(az);
-    if (!cameraChecked) {
-      checkSourceAxis(cx); checkSourceAxis(cy); checkSourceAxis(cz);
-      cameraChecked = true;
-    }
+    // Match the GPU instance pool: an unsupported occurrence has no draw
+    // lane. Other occurrences in the same template can still be drawn.
+    if (!(Math.abs(ax) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(ay) <= MAX_RTE_SOURCE_ABS_METRES
+      && Math.abs(az) <= MAX_RTE_SOURCE_ABS_METRES)) return false;
     const dx = ax - cx, dy = ay - cy, dz = az - cz;
     // Inside the eye envelope (|d| <= 1e6) every split precondition holds.
     if (!(Math.abs(dx) <= MAX_RTE_EYE_RELATIVE_METRES && Math.abs(dy) <= MAX_RTE_EYE_RELATIVE_METRES

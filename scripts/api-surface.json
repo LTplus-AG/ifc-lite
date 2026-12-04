@@ -8058,6 +8058,8 @@
     "ProvenanceManifest: interface",
     "ProvenanceSignature: interface",
     "SPATIAL_TYPES: const",
+    "StoredProvenance: interface",
+    "StoredProvenanceAuthor: interface",
     "TraversalFrame: interface",
     "TypedPropertyValue: interface",
     "UsdMesh: interface",
@@ -8102,6 +8104,7 @@
     "parseIfcx: function",
     "parsePath: function",
     "parseV5aKey: function",
+    "readProvenance: function",
     "setProvenance: function",
     "validateProvenance: function",
     "walkComposedFrames: function"

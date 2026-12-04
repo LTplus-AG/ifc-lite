@@ -30,7 +30,7 @@ export function loadFailureReporter(
   /** The source to offer with an error report; absent when there are no bytes here (a processed model). */
   file: File | undefined,
   activity: { fail(message: string): string },
-  retryThisLoad: () => void,
+  retryThisLoad: (() => void) | null,
   onLoadError: ((message: string) => void) | undefined,
 ): LoadFailureReporter {
   return (message, code, retry = retryThisLoad) => {

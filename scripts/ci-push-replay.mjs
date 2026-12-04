@@ -47,6 +47,11 @@
  * and runs in full. A batch ran the push-only lanes too, so `replay_queue=true`
  * lets test.yml skip those as well.
  *
+ * A green `push` run on a `queue/**` ref (the self-built queue bot's batch,
+ * QUEUE_REF_CI=on) is the same evidence, but ONLY when the queue-bot App named by
+ * the repository variable QUEUE_BOT_LOGIN both started and triggered it. A ref
+ * name proves nothing on its own; with the variable unset no queue ref counts.
+ *
  * A commit touching cache-keying paths (keysMainCaches) also replays this way
  * when each of those files changes again in a later commit on main. The same
  * file means the same caches, and path filters run the same lanes: a later
@@ -67,7 +72,7 @@ import { appendFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import { gh, GhError } from './lib/gh.mjs';
-import { isMergifyBatchRef } from './lib/queue-ref.mjs';
+import { isMergifyBatchRef, isQueueBotPushRun } from './lib/queue-ref.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { KEYING_LIST_PATH, isListed, parseKeyingList, validKeyingList } from './lib/cache-keying-list.mjs';
 
@@ -116,15 +121,16 @@ const newestFirst = (a, b) => (a.created_at < b.created_at ? 1 : a.created_at > 
  * artifact evidence: a fork's `pull_request` run executes the fork's workflow,
  * so it could name a branch and an artifact after any tree it likes.
  */
-const isGreenBatchRun = (r, repo) =>
+const isGreenBatchRun = (r, repo, queueBotLogin) =>
   r &&
-  r.event === 'pull_request' &&
   r.status === 'completed' &&
   r.conclusion === 'success' &&
   isTestWorkflow(r) &&
   // Trust, so Mergify's exact prefix only: a `pull_request` run from `queue/`
   // is a human PR (the queue bot pushes refs, opens no PRs), not a batch.
-  isMergifyBatchRef(r.head_branch) &&
+  ((r.event === 'pull_request' && isMergifyBatchRef(r.head_branch)) ||
+    // A queue-bot push: queue/** AND started and triggered by QUEUE_BOT_LOGIN.
+    isQueueBotPushRun(r, queueBotLogin)) &&
   typeof repo === 'string' &&
   r.head_repository?.full_name === repo;
 
@@ -143,11 +149,12 @@ const isGreenBatchRun = (r, repo) =>
  *   laterChangedFiles?: string[],
  *   rekeyAlreadyJudged?: boolean,
  *   keyingList?: string[] | null,
+ *   queueBotLogin?: string,
  * }} input `queueEvidence` lists this commit's tree, then later commits' trees, each with the runs holding its artifact.
  * @returns {{replay: true, runId: number, pr: number, queue?: true} | {replay: false, reason: string}}
  */
 export function decidePushReplay(input) {
-  const { pushSha, pushTree, parentSha, before, changedFiles, pulls, runs, artifactNamesByRun, repo, queueEvidence = [], laterChangedFiles = [], rekeyAlreadyJudged = false, keyingList = null } = input;
+  const { pushSha, pushTree, parentSha, before, changedFiles, pulls, runs, artifactNamesByRun, repo, queueEvidence = [], laterChangedFiles = [], rekeyAlreadyJudged = false, keyingList = null, queueBotLogin } = input;
   if (!SHA.test(pushSha ?? '') || !SHA.test(pushTree ?? '')) return { replay: false, reason: 'push SHA or tree is not a full hash' };
   // One squash commit on top of the previous tip. A multi-commit push (a
   // direct push, a rebase merge) is not the shape a single PR run tested.
@@ -183,7 +190,7 @@ export function decidePushReplay(input) {
   if (hit && !blocker) return { replay: true, runId: hit.id, pr: pr.number };
 
   for (const { runs: treeRuns } of queueEvidence) {
-    const proven = treeRuns.filter((r) => isGreenBatchRun(r, repo)).sort(newestFirst)[0];
+    const proven = treeRuns.filter((r) => isGreenBatchRun(r, repo, queueBotLogin)).sort(newestFirst)[0];
     if (proven) return { replay: true, runId: proven.id, pr: pr.number, queue: true };
   }
 
@@ -323,6 +330,7 @@ export function run(argv, env = process.env) {
     // --verify re-reads the run, not main's later history: a later revert must
     // not fail an aggregate whose replay the probe already chose correctly.
     if (mode === 'verify') inputs.rekeyAlreadyJudged = true;
+    inputs.queueBotLogin = env.QUEUE_BOT_LOGIN;
     decision = decidePushReplay(inputs);
   } catch (err) {
     // The probe only saves work. Unreadable evidence must run the full suite,

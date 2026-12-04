@@ -8,6 +8,7 @@
  * discovery around it. Target: about 2 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { TOUR_ANCHORS } from '../anchors';
 import { ensureTourModel, loadDemoProject } from '../demo-kit';
 import { EVENT_CAMERA_INTERACTED } from '../events';
@@ -55,7 +56,7 @@ function clearAutoSelection(store: ViewerStoreApi): void {
 
 export const WELCOME_TOUR: TourDefinition = {
   id: 'welcome',
-  title: 'Get started',
+  get title() { return resolve('tours.title.welcome'); },
   description: 'Load a model, look around, and read BIM data. The core loop in about two minutes.',
   minutes: 2,
   // 2: right-drag became fly navigation (#4864); completed users see the new orbit step.

@@ -62,6 +62,7 @@ const CHUNK_LABEL_KEYS = {
   'Linked records panel': 'semantic.title',
   'Appearance panel': 'viewerShell.chunkLabel.appearancePanel',
   'Charts panel': 'viewerShell.chunkLabel.chartsPanel',
+  'Environment panel': 'viewportLighting.sunSkyPanel.header.title',
   'Assistant panel': 'assistant.title',
   'Point cloud panel': 'pointCloudPanel.title',
   'Load report panel': 'loadReportPanel.title',
@@ -83,6 +84,7 @@ const CHUNK_LABEL_KEYS = {
   'Storey manager': 'storeyManager.title',
   'Structural Analysis card': 'properties.structural.heading',
   'Structural derivation': 'commandPalette.tool.deriveStructural.label',
+  'Viewer help': 'keyboardShortcuts.header.title',
   "What's New tab": 'keyboardShortcuts.tabs.whatsNew',
 } as const satisfies Record<string, TranslationKey>;
 

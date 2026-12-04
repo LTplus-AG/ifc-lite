@@ -11,11 +11,10 @@
 3 apps/viewer/src/store/globalId.ts  # toGlobalIdFromModels, localIdInParseRange, localIdInOverlay: the single home
 
 # Ingest: assigning the offset is what creates the global id space.
-5 apps/viewer/src/hooks/useIfcLoader.ts  # offsets point clouds, instanced hash/AABB/volume maps and mesh provenance at load
-4 apps/viewer/src/hooks/ingest/federationOffset.ts  # offsets a mesh's expressId, texture, geometry item and material ids at load
+2 apps/viewer/src/hooks/useIfcLoader.ts  # offsets point clouds and mesh provenance at load
+5 apps/viewer/src/hooks/ingest/federationOffset.ts  # offsets flat mesh references and instanced map keys at load
 2 apps/viewer/src/components/viewer/instancedFederationOffset.ts  # offsets instanced occurrence entity/item ids at drain
-2 apps/viewer/src/hooks/ingest/landXmlLoad.ts  # offsets LandXML meshes by the registry-reserved offset at commit
-1 apps/viewer/src/hooks/ingest/landXmlProvisionalTransaction.ts  # publishes LandXML meshes at the registry-reserved offset
+1 apps/viewer/src/hooks/ingest/landXmlLoad.ts  # offsets LandXML provenance by the registry-reserved offset at commit
 
 # Inverse or forward over ids the model's own ingest offset produced: the owner
 # is known, so the subtraction is the exact inverse of federationOffset.ts.

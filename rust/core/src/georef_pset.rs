@@ -62,7 +62,6 @@ const EPSET_PLACEMENT_FIELDS: [&str; 9] = [
 struct PsetCrs {
     /// `ePSet_GeographicCRS.AngleUnit`.
     angle_unit: Option<String>,
-    /// Whether `ePSet_ProjectedCRS.MapUnit` resolved; `None` when absent.
     map_unit_resolved: Option<bool>,
 }
 
@@ -84,6 +83,7 @@ impl GeoRefExtractor {
     pub(super) fn extract_from_pset(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],
+        well_known_text: &mut Option<String>,
     ) -> Result<Option<(GeoReference, Option<bool>)>> {
         // The match is case-insensitive: the buildingSMART geo-referencing
         // guide spells these `ePSet_…` (capital S), but real authoring tools
@@ -211,15 +211,18 @@ impl GeoRefExtractor {
         // names no CRS (the IfcSite fallback then runs).
         georef.source = placed.then_some(GeoRefSource::EPSetMapConversion);
 
-        // The CRS set's Name wins, but an empty/whitespace-only name must
-        // not block the operation's TargetCRS label — the viewer gate
-        // requires a truthy CRS name, so leaving `crs_name = Some("")` would
-        // silently drop the model to the IfcSite/EPSG:4326 fallback.
-        if georef.crs_name.as_ref().is_none_or(|name| name.trim().is_empty()) {
-            georef.crs_name = props
-                .get("TargetCRS")
-                .and_then(pset_value_string)
-                .filter(|name| !name.trim().is_empty());
+        // Only the projected set's own Name opts into the WKT convention.
+        match georef.crs_name.as_deref().map(str::trim) {
+            Some("WKT") if !geographic => {
+                if let Some(text) = georef.crs_description.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+                    *well_known_text = Some(text.to_owned());
+                }
+            }
+            None | Some("") => {
+                georef.crs_name = props.get("TargetCRS").and_then(pset_value_string)
+                    .filter(|name| !name.trim().is_empty());
+            }
+            _ => {}
         }
 
         georef.sanitize_transform();

@@ -17,7 +17,7 @@ import type { TranslationValue } from '../types';
  *    `SCRIPT_TEMPLATES`, user-authored automation content, not UI copy.
  *  - Tour entries (`tour:*`) — the label wraps `tour.title` from
  *    `TOUR_REGISTRY`; only the "Tour: " wrapper and the "{minutes} min"
- *    detail are catalogued here, the title itself is registry content.
+ *    detail are catalogued here, the registry resolves the title through the shared tours catalogue.
  *  - Extension-contributed entries (`ext:*`) — `payload.title`, sourced
  *    from the extension registry at runtime, not a literal in this repo.
  *  - Built-in panel rows resolve their names from the workspace panel registry

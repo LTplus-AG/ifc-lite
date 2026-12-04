@@ -642,12 +642,14 @@ const direct = [
       { context: [{ kind: 'viewCut' }] }, { context: 5 }, { flex: { a: {} } }, { flex: [5] }, { flex: [{}] }, { flex: [null] },
       { flex: [{ values: {}, expect: {}, context: [] }] }, { tables: [] }, { tables: { t: [] } }, { tables: { t: { label: ast } } },
       { tables: { t: { description: ast } } }, { kind: 'package', keys: [ast] }, { kind: 'package', for: ast }, { label: ast }, { description: { en: ast } },
-      { enums: { E: [{ id: 'a', label: ast }] } }, { enums: { E: [{ id: 'a', code: ast }] } }, { kind: ast }, { licence: ast },
-      { classification: [{ system: 's', code: ast }] }, { frameConvention: ast }, { kind: 'package', for: '= x' }, { kind: 'package', keys: ['= x'] }, { flex: [{ values: { a: ast }, expect: {} }] }, { migrations: [{ from: '1.0.0', steps: [ast] }] },
+      { enums: { E: [{ id: 'a', label: ast }] } }, { enums: { E: [{ id: 'a', code: ast }] } }, { kind: ast }, { kind: '= package' }, { class: '= x' }, { licence: '= x' },
+      { classification: [{ system: 's', code: 'c', version: ast }] }, { classification: '= s' }, { classification: [null] }, { frameConvention: '= x' }, { manufacturer: ast }, { kind: 'package', for: '= x' }, { kind: 'package', keys: ['= x'] }, { flex: [{ values: { a: ast }, expect: {} }] }, { migrations: [{ from: '1.0.0', steps: [ast] }] },
       { tables: { t: { note: 1 } } }, { kind: 'package', rows: { r: { a: ast } } }, { kind: 'package', columns: { c: { note: ast } } },
     ].every((d) => throws(() => lowered(d)) && !loads('1.3', d))) return false;
     // Free text may begin with `=`; a path names a list item with brackets.
-    if (throws(() => lowered({ classification: [{ system: 'IEC 81346-12', code: '=J1' }], disclaimer: { en: '= approx.' }, label: { en: '= x' } }))) return false;
+    const text = { classification: [{ system: 'IEC 81346-12', code: '=J1' }], disclaimer: { en: '= approx.' }, label: { en: '= x' }, manufacturer: '= Co' };
+    const kept = lowered({ language: 'ifcx-param/1.0', ...text });
+    if (!Object.keys(text).every((k) => jcs(kept[k]) === jcs(text[k]))) return false;
     try { lowered({ language: 'ifcx-param/1.0', ...body({ op: 'block', id: 'b', x: '= a.b' }) }); return false; } catch (e) { if (!e.message.startsWith('representations[0].ops[0].x: ')) return false; }
     try { lowered({ language: 'ifcx-param/1.3', ...body({ op: ['block'], id: 'b' }) }); return false; } catch (e) { if (!e.message.includes('representations[0].ops[0]: op ["block"] is in no release')) return false; }
     return docs.every((d) => RELEASES.every((r) => !loads(r, d)))

@@ -59,9 +59,10 @@ Lowering rejects, besides the expression rules: an id outside the id grammar, a 
 not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown member
 of an input, port, envelope, check, derived value, enum member, inline table, flex case or
 classification entry, an AST node in `flex`, `migrations`, package `rows`, an enum member, a
-table's `label` or `description` or any document member with no rule of its own (the identity
-members, `label`, `description`), an AST node or expression text in `context` or a package's
-`columns`, `keys` or `for`, a `flex` that is not a
+table's `label` or `description` or a free-text document member (`label`, `description`,
+`disclaimer`, `manufacturer`, `classification`), an AST node or expression text in any other
+document member that holds no expression (the other identity members, `context`, a package's
+`columns`, `keys` and `for`), a `classification` that is not a list of objects, a `flex` that is not a
 list, a flex case that is not an object, lacks `values` or `expect`, or has a `context` that is not
 an object, a `context` or `tables` that is not a map, a table that is not an object, a
 context declaration that is not an object with exactly one of `from` and `kind`, a declared

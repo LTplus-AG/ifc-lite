@@ -188,12 +188,11 @@ const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
 const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
 const TABLE_LITERAL = ['label', 'description'];
 const TABLE_MEMBERS = [...TABLE_STRUCTURAL, ...TABLE_LITERAL, 'rows'];
-// Document members that are structural. Every other document member with no rule of its own is
-// literal-only: identity and free-text members, where a string beginning with `=` is a string.
-const ROOT_STRUCTURAL = ['context', 'columns', 'keys', 'for'];
-// Document members the expression walks skip: lowering has checked that they hold no expression,
-// and they can be large.
-const WALK_SKIP = ['flex', 'migrations', 'rows', 'tables', 'context', 'columns'];
+// Document members that are literal-only: test data, rows and free text, where a string beginning
+// with `=` is a string. Every other document member with no rule of its own is structural.
+const ROOT_LITERAL = ['flex', 'migrations', 'rows', 'label', 'description', 'disclaimer', 'manufacturer', 'classification'];
+// Document members that can hold an expression: the expression walks visit these only.
+const WALKED = [...Object.keys(ROOT), 'inputs'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
@@ -392,7 +391,7 @@ function uses(d, see) {
     if (isAstNode(x)) return visit(x, where);
     if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, under(x, where, k));
   };
-  for (const [k, v] of Object.entries(d)) if (!WALK_SKIP.includes(k)) walk(v, k);
+  for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, k);
 }
 // The release check: a construct no table lists, or one of a later release than the document
 // declares, is a load error. Returns the lint warning for a document that declares a later release
@@ -431,6 +430,7 @@ function loadChecks(d) {
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
+  if (Object.hasOwn(d, 'classification') && !(Array.isArray(d.classification) && d.classification.every(isPlainObject))) throw new Error('classification is a list of entries');
   for (const [i, c] of (d.classification || []).entries()) {
     closed(c, ['system', 'code', 'version', 'uri'], `classification[${i}]`);
     if (typeof c.system !== 'string' || typeof c.code !== 'string') throw new Error(`classification[${i}] needs system and code`);
@@ -534,7 +534,7 @@ function loadChecks(d) {
     if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
     Object.values(x).forEach(walk);
   };
-  for (const [k, v] of Object.entries(d)) if (!WALK_SKIP.includes(k)) walk(v);
+  for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v);
   return releaseCheck(d);
 }
 export function lower(doc) {
@@ -617,13 +617,13 @@ export function lower(doc) {
         for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
       }
       out[k] = nfcDeep(v);
-    } else if (ROOT_STRUCTURAL.includes(k)) out[k] = checkStructural(v, k);
+    } else if (ROOT_LITERAL.includes(k)) out[k] = checkLiteral(v, k);
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
       const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));
       out[k] = checkLiteral(Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map(member) : ms])), k);
     }
-    else out[k] = checkLiteral(v, k);
+    else out[k] = checkStructural(v, k);
   }
   for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);
   const warnings = loadChecks(out);

@@ -64,4 +64,27 @@ describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
     const same = await convertWithWarnings(model(data.replace("'Second'", "'First'")), 'IFC4');
     expect(same.warnings.filter((w) => w.includes(PORT_NESTING_METADATA_LOST))).toEqual([]);
   });
+
+  // The twin of `port_nesting_reports_a_repeated_port_claim_and_ignores_step_trivia_12560` in `schema_port_nesting_parity.rs`.
+  it('reports the metadata a repeated claim of the same port drops, and compares slots without STEP trivia', async () => {
+    const head = [
+      "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);",
+      "#11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);",
+      "#12=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);",
+      "#30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#10);",
+    ];
+    const lost = async (...more: string[]) => {
+      const { step, warnings } = await convertWithWarnings(model([...head, ...more].join('\n')), 'IFC4');
+      expect(records(step, 'IFCRELNESTS')).toHaveLength(1);
+      return warnings.filter((w) => w.includes(PORT_NESTING_METADATA_LOST));
+    };
+    // The same port on the same proxy again, with a Name of its own: the nesting keeps 'First', so it is a loss.
+    expect(await lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'Other',$,#11,#10);"))
+      .toEqual([`1 structural conversion record(s): ${PORT_NESTING_METADATA_LOST} (#9668).`]);
+    // The same metadata, a comment or whitespace apart, loses nothing: on a repeated claim and on an absorbed port alike.
+    expect(await lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',/*c*/$,'First' /* d */,$ ,#11,#10);")).toEqual([]);
+    expect(await lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$/*c*/,/* d */'First',$,#12,#10);")).toEqual([]);
+    // A comment-looking text inside a string literal is a value, not trivia.
+    expect(await lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'First/**/',$,#12,#10);")).toHaveLength(1);
+  });
 });

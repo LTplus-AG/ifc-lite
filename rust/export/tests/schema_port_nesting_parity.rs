@@ -120,3 +120,35 @@ fn port_nesting_lists_ports_in_connection_id_order_and_reports_lost_metadata_125
     let (_, same) = convert_with_warnings(&data.replace("'Second'", "'First'"), "IFC4");
     assert!(!same.iter().any(|w| w.contains(METADATA_LOST)), "{same:?}");
 }
+
+#[test]
+fn port_nesting_reports_a_repeated_port_claim_and_ignores_step_trivia_12560() {
+    // Twin of the TypeScript test of the same name.
+    let head = "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);\n\
+        #11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);\n\
+        #12=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);\n\
+        #30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#10);\n";
+    let lost = |more: &str| -> Vec<String> {
+        let (out, warnings) = convert_with_warnings(&format!("{head}{more}"), "IFC4");
+        assert_eq!(records(&out, "IFCRELNESTS").len(), 1, "{out}");
+        warnings
+            .into_iter()
+            .filter(|w| w.contains(METADATA_LOST))
+            .collect()
+    };
+    let expected = format!("1 structural conversion record(s): {METADATA_LOST} (#9668).");
+    // The same port on the same proxy again, with a Name of its own: the nesting keeps 'First', so it is a loss.
+    assert_eq!(
+        lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'Other',$,#11,#10);"),
+        [expected]
+    );
+    // The same metadata, a comment or whitespace apart, loses nothing: on a repeated claim and on an absorbed port alike.
+    assert!(lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',/*c*/$,'First' /* d */,$ ,#11,#10);").is_empty());
+    assert!(lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$/*c*/,/* d */'First',$,#12,#10);").is_empty());
+    // A comment-looking text inside a string literal is a value, not trivia.
+    assert_eq!(
+        lost("#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'First/**/',$,#12,#10);")
+            .len(),
+        1
+    );
+}

@@ -18,16 +18,43 @@
  *
  * A port connected more than once keeps its first connection (lowest id),
  * whatever that connection's element is: its later connections are left out.
+ * One repeating the first connection's own proxy is compared with the lead like
+ * any absorbed connection, so a Name it alone carries is reported too.
  * Reads the source store, so only an unedited full export arms it. Twin of
  * `schema_port_nesting.rs`.
  */
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { SourceRecords, StructuralRewrite } from './schema-converter-structural-source.js';
 import { isSubtype, slotRef } from './schema-converter-structural-source.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 
 const CONNECTS = 'IFCRELCONNECTSPORTTOELEMENT';
 /** Reported once per absorbed connection whose OwnerHistory, Name or Description the nesting does not carry. Twin of `METADATA_LOST` in `schema_port_nesting.rs`. */
 export const PORT_NESTING_METADATA_LOST = 'IfcRelConnectsPortToElement OwnerHistory, Name or Description differing from the element\'s first connection is not carried by its IfcRelNests';
+
+/** A slot's value with STEP whitespace and comments removed outside string literals, so `$` with a comment after it and a bare `$` compare equal. */
+function slotValue(token: string): string {
+  let out = '';
+  for (let i = 0; i < token.length;) {
+    const at = skipStepTrivia(token, i);
+    if (at < 0) return token.trim(); // an unterminated comment: nothing to normalise
+    if (at >= token.length) break;
+    if (token[at] === "'") {
+      const end = stepStringLiteralEnd(token, at);
+      if (end < 0) return token.trim();
+      out += token.slice(at, end);
+      i = end;
+    } else {
+      out += token[at];
+      i = at + 1;
+    }
+  }
+  return out;
+}
+
+/** Whether `args` carries different OwnerHistory, Name or Description than `lead`. */
+const metadataDiffers = (args: readonly string[], lead: readonly string[]): boolean => [1, 2, 3].some((slot) => slotValue(args[slot]) !== slotValue(lead[slot]));
 
 /** The upgrade targets this covers: IFC4 and IFC4X3 share the typing. */
 export const portNestingApply = (from: string, to: string): boolean => from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3');
@@ -40,7 +67,7 @@ export class PortNesting {
 
   fromStore(source: SourceRecords, from: string, to: string): void {
     if (!portNestingApply(from, to)) return;
-    const taken = new Set<number>();
+    const taken = new Map<number, number>(); // port -> the element of the connection that claimed it
     const groups = new Map<number, { lead: readonly string[]; leadId: number; ports: number[]; ids: number[]; lost: number }>();
     for (const id of [...source.ids(CONNECTS)].sort((a, b) => a - b)) {
       const args = source.slots(id);
@@ -52,15 +79,21 @@ export class PortNesting {
       // An element of unknown type or a non-port is left alone and claims nothing.
       if (!type || !isSubtype('IFC2X3', type, 'IfcElement') || !isSubtype('IFC2X3', source.type(port), 'IfcPort')) continue;
       // A port has one host: a later connection of a claimed port is dropped, whatever its element is.
-      if (taken.has(port)) { this.consumed.add(id); continue; }
-      taken.add(port);
+      if (taken.has(port)) {
+        this.consumed.add(id);
+        // Repeating the claim on the same non-distribution element drops only what the connection carries of its own.
+        const same = groups.get(element);
+        if (taken.get(port) === element && same && metadataDiffers(args, same.lead)) same.lost++;
+        continue;
+      }
+      taken.set(port, element);
       // A distribution element's connection stays as it is, but it still claims its port.
       if (isSubtype('IFC2X3', type, 'IfcDistributionElement')) continue;
       const group = groups.get(element);
       if (group) {
         group.ports.push(port);
         group.ids.push(id);
-        if ([1, 2, 3].some((slot) => args[slot].trim() !== group.lead[slot].trim())) group.lost++;
+        if (metadataDiffers(args, group.lead)) group.lost++;
       } else groups.set(element, { lead: args, leadId: id, ports: [port], ids: [id], lost: 0 });
     }
     for (const [element, { lead, leadId, ports, ids, lost }] of groups) {

@@ -18,13 +18,49 @@
 //!
 //! A port connected more than once keeps its first connection (lowest id),
 //! whatever that connection's element is: its later connections are left out.
+//! One repeating the first connection's own proxy is compared with the lead like
+//! any absorbed connection, so a Name it alone carries is reported too.
 //! Reads the source, so only an unedited full export arms it.
 use crate::schema_structural_links::slot_ref;
 use crate::schema_structural_varying::record;
+use ifc_lite_core::parser::skip_step_trivia;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Reported once per absorbed connection whose OwnerHistory, Name or Description the nesting does not carry. Twin of `PORT_NESTING_METADATA_LOST`.
 pub(crate) const METADATA_LOST: &str = "IfcRelConnectsPortToElement OwnerHistory, Name or Description differing from the element's first connection is not carried by its IfcRelNests";
+
+/// A slot's value with STEP whitespace and comments removed outside string literals, so `$/*c*/` and `$` compare equal.
+fn slot_value(token: &str) -> String {
+    let bytes = token.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        // An unterminated comment: nothing to normalise.
+        let Some(at) = skip_step_trivia(bytes, i) else {
+            return token.trim().to_string();
+        };
+        if at >= bytes.len() {
+            break;
+        }
+        if bytes[at] == b'\'' {
+            let Some(end) = ifc_lite_core::step_encoding::step_string_literal_end(bytes, at) else {
+                return token.trim().to_string();
+            };
+            out.push_str(&token[at..end]);
+            i = end;
+        } else {
+            let ch = token[at..].chars().next().unwrap_or_default();
+            out.push(ch);
+            i = at + ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Whether `args` carries a different OwnerHistory, Name or Description than `lead`.
+fn metadata_differs(args: &[String], lead: &[String]) -> bool {
+    (1..=3).any(|slot| slot_value(&args[slot]) != slot_value(&lead[slot]))
+}
 
 /// One element's lead connection id, its argument strings, its ports in
 /// order, the ids of the connections it absorbs and how many of them differ in metadata.
@@ -93,7 +129,8 @@ impl PortNesting {
                 .get(&id)
                 .is_some_and(|t| ifc_lite_core::SchemaVersion::Ifc2x3.is_subtype_of(t, parent))
         };
-        let mut taken: HashSet<u32> = HashSet::new();
+        // Port -> the element of the connection that claimed it.
+        let mut taken: HashMap<u32, u32> = HashMap::new();
         // Element id -> lead connection (id, args), ports in order, connection ids; ordered by element for a stable write.
         let mut groups: BTreeMap<u32, ConnectionGroup> = BTreeMap::new();
         for (id, args, port, element) in connections {
@@ -102,10 +139,19 @@ impl PortNesting {
                 continue;
             }
             // A port has one host: a later connection of a claimed port is dropped, whatever its element is.
-            if !taken.insert(port) {
+            if let Some(&host) = taken.get(&port) {
                 result.consumed.insert(id);
+                // Repeating the claim on the same non-distribution element drops only what the connection carries of its own.
+                if host == element {
+                    if let Some(group) = groups.get_mut(&element) {
+                        if metadata_differs(&args, &group.lead) {
+                            group.lost += 1;
+                        }
+                    }
+                }
                 continue;
             }
+            taken.insert(port, element);
             // A distribution element's connection stays as it is, but it still claims its port.
             if is(element, "IfcDistributionElement") {
                 continue;
@@ -114,7 +160,7 @@ impl PortNesting {
                 Some(group) => {
                     group.ports.push(port);
                     group.ids.push(id);
-                    if (1..=3).any(|slot| args[slot].trim() != group.lead[slot].trim()) {
+                    if metadata_differs(&args, &group.lead) {
                         group.lost += 1;
                     }
                 }

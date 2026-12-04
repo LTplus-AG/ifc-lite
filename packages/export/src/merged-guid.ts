@@ -177,8 +177,16 @@ export class MergedGuids extends Map<string, GuidRecord> {
 
   /** {@link matchCopy} over the record written under `guid` and every copy re-stamped from it. */
   match(guid: string, typeUpper: string, later: RecordOrigin, mayUnify: (record: GuidRecord) => boolean): GuidRecord | 'apart' | undefined {
-    const copies = [guid, ...this.copies.get(guid) ?? []].map(g => this.get(g)).filter((r): r is GuidRecord => r !== undefined);
-    return matchCopy(copies, typeUpper, later, mayUnify);
+    return matchCopy(this.copiesOf(guid), typeUpper, later, mayUnify);
+  }
+
+  /** The record `guid` or a copy re-stamped from it was written as `finalId`: what a repeat unified onto. */
+  unifiedOnto(guid: string, finalId: number | undefined): GuidRecord | undefined {
+    return finalId === undefined ? undefined : this.copiesOf(guid).find(record => record.finalId === finalId);
+  }
+
+  private copiesOf(guid: string): GuidRecord[] {
+    return [guid, ...this.copies.get(guid) ?? []].map(g => this.get(g)).filter((r): r is GuidRecord => r !== undefined);
   }
 
   /** The kept-apart warning, then {@link duplicateSetWarnings} over the written `lines`. */

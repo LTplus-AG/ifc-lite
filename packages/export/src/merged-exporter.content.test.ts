@@ -208,6 +208,27 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('withholds the shape and placement of a repeat unified onto a re-stamped copy', async () => {
+    // C repeats B's edited wall exactly, so it unifies onto B's copy, not A's original.
+    const shaped = (tag: string, wallName: string) => [
+      ...building(tag).filter(line => !line.startsWith('#6=')),
+      '#9=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#10=IFCAXIS2PLACEMENT3D(#9,$,$);',
+      '#11=IFCLOCALPLACEMENT($,#10);',
+      '#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,\'Model\',3,1.E-05,#10,$);',
+      '#13=IFCCARTESIANPOINT((1.,0.,0.));',
+      '#14=IFCPOLYLINE((#9,#13));',
+      "#15=IFCSHAPEREPRESENTATION(#12,'Axis','Curve2D',(#14));",
+      '#16=IFCPRODUCTDEFINITIONSHAPE($,$,(#15));',
+      `#6=IFCWALL('${WALL}',$,'${wallName}',$,$,#11,#16,'W-1',.STANDARD.);`,
+    ];
+    const models = [await model('a', shaped('a', 'Wall')), await model('b', shaped('b', 'Wall (edited)')), await model('c', shaped('c', 'Wall (edited)'))];
+    const { content } = await merge(models);
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(content, 'IFCPRODUCTDEFINITIONSHAPE')).toHaveLength(2);
+    expect(linesOf(content, 'IFCSHAPEREPRESENTATION')).toHaveLength(2);
+  });
+
   /** A project whose own site holds only an edited copy of the wall. */
   const siteWithWall = (tag: string) => [
     `#1=IFCPROJECT('${guid(`p${tag}`)}',$,'P',$,$,$,$,$,$);`,

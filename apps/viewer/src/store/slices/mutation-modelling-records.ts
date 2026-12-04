@@ -24,7 +24,7 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 import type { StoreApi } from 'zustand';
 import { MutablePropertyView, StoreEditor, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { readRelatedLists } from '@ifc-lite/create';
+import { readRelatedLists, removeProductInStore } from '@ifc-lite/create';
 import { createModellingStoreBackendWithoutStoreys, resolveLiveOwnerHistoryId } from '@ifc-lite/sdk';
 import { roomSlotFor } from '@/lib/collab/room-model-target';
 import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-adapter-cost';
@@ -117,11 +117,13 @@ export function recordResolvedModellingCommit<T>(
   /** Publish creation metadata with the room graph while the local overlay is still a draft. */
   publishCreated?: (result: T, view: MutablePropertyView) => void,
   registerBeforeRewrite?: (capture: () => void) => void,
+  /** False keeps the edit local: it is recorded for undo but nothing is published to the room. */
+  mirror = true,
 ): T {
   const state = store.getState();
   const { modelId } = target;
   const { dataStore, view, editor } = target;
-  const room = roomSlotFor(state, modelId) ? snapshotOverlay(view) : null;
+  const room = mirror && roomSlotFor(state, modelId) ? snapshotOverlay(view) : null;
   // Ordinary builders start append-only. Rewrites/deletions retain id-based
   // bookkeeping because forgetting a record can remove earlier journal rows.
   const cursor = appendOnly ? view.getMutationCount() : 0;
@@ -188,5 +190,13 @@ function stashForgottenRecords(
     .filter((m) => m.type === 'DELETE_ENTITY' && overlayBefore.has(m.entityId))
     .map((m) => [`${modelId}:${m.entityId}`, overlayBefore.get(m.entityId)!] as const);
   if (forgotten.length === 0) return;
-  store.setState((s) => ({ removedNewEntities: new Map([...s.removedNewEntities, ...forgotten]) }));
+  store.setState((s) => ({ removedNewEntities: new Map([...(s.removedNewEntities ?? []), ...forgotten]) }));
+}
+
+/**
+ * Delete `expressId` and the records only it used (its shape, placement, an opening that voided it, a material
+ * usage only it had), as one batch of undo history (#12372). False when the entity is not live.
+ */
+export function removeProductWithHistory(store: ModellingStore, target: ModelEditTarget, expressId: number, mirror = true): boolean {
+  return recordResolvedModellingCommit(store, target, (editor, dataStore) => removeProductInStore(dataStore, editor, expressId), undefined, false, undefined, undefined, mirror).length > 0;
 }

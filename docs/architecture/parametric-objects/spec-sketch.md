@@ -637,10 +637,10 @@ choose the mesh through an `input` column.
 
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
-* **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or draws
-  one at any depth through its ops or a `use` of a definition that does, shared or not, is a load
-  error. A mesh that a slot value selects, from any source and at any depth, and a v1.1 host cut
-  of a body that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In a `union` a supplied mesh skips the kernel's
+* **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or
+  contains one at any depth, directly or through a `use`, shared or not, is a load error. A mesh
+  that a slot value selects, and a v1.1 host cut of a body that holds a supplied mesh, are open
+  ([Annex C](#annex-c-open-items) item 51). In a `union` a supplied mesh skips the kernel's
   boolean: its triangles are appended to the result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is

@@ -47,8 +47,9 @@ produce is open for M2.
 **Supplied meshes.** The v1.0 op `mesh` places a mesh the publisher supplies, such as a moulded
 basin, named by its mesh digest in the definition or through an input a catalog row sets. No input
 deforms it: it may be placed by a rigid frame and unioned with generated geometry, and it is
-never in a `difference` operand at any depth; slot-selected meshes are open. Its bytes travel in the file bundle or the content-addressed cache
-by digest, and the stamp lists the digest under `dependencies.meshes`
+never in a `difference` operand at any depth. Slot-selected meshes are open. Its bytes travel in
+the file bundle or the content-addressed cache by digest, and the stamp lists the digest under
+`dependencies.meshes`
 ([Supplied meshes](../spec-sketch.md#supplied-meshes)). Open details are
 [Annex C](../spec-sketch.md#annex-c-open-items) item 51.
 

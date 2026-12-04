@@ -56,7 +56,10 @@ export function readViewerCamera(renderer: Renderer): ViewerCameraSnapshot {
   const orthoSize = cam.getOrthoSize();
   const aspect = cam.getAspect();
   const { x: shiftX, y: shiftY } = cam.getActiveLensShift();
-  const key = [p.x, p.y, p.z, t.x, t.y, t.z, u.x, u.y, u.z, fovDeg, orthoSize, aspect, shiftX, shiftY]
+  // Only the active projection's fields (lens shift is perspective-only): an
+  // inactive one changes nothing traced, and a new key would discard a finished
+  // image for no new one.
+  const key = [p.x, p.y, p.z, t.x, t.y, t.z, u.x, u.y, u.z, aspect, ...(orthographic ? [orthoSize] : [fovDeg, shiftX, shiftY])]
     .map((n) => n.toFixed(5)).join(',') + (orthographic ? 'o' : 'p');
   return { key, p, t, u, fovDeg, orthographic, orthoSize, aspect, shiftX, shiftY };
 }
@@ -76,13 +79,16 @@ export function applyViewerCamera(
     camera.bottom = -orthoSize;
     camera.right = orthoSize * aspect;
     camera.left = -orthoSize * aspect;
+    camera.fStop = 0;
+  } else {
+    // Perspective-only fields stay put in ortho, so editing them commits nothing.
+    camera.fov = fovDeg;
+    const lens = photorealLens(settings, Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z));
+    camera.fStop = lens.fStop;
+    camera.focusDistance = lens.focusDistance;
+    camera.shiftX = shiftX;
+    camera.shiftY = shiftY;
   }
-  camera.fov = fovDeg;
-  camera.shiftX = shiftX;
-  camera.shiftY = shiftY;
-  const lens = photorealLens(settings, Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z));
-  camera.fStop = orthographic ? 0 : lens.fStop;
-  camera.focusDistance = lens.focusDistance;
   const [ax, ay, az] = anchor;
   let position: Vec3 = [p.x - ax, p.y - ay, p.z - az];
   const target: Vec3 = [t.x - ax, t.y - ay, t.z - az];

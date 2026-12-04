@@ -58,8 +58,9 @@ node tools/selftest.mjs .
 Lowering rejects, besides the expression rules: an id outside the id grammar, a `version` that is
 not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown member
 of an input, port, envelope, check, derived value, enum member, inline table, flex case or
-classification entry, an expression in `flex`, `migrations`, package `rows`, `columns`, `keys` or
-`for`, or a `label` or `description` of the document, a table or an enum member, a `flex` that is not a
+classification entry, an AST node in `flex`, `migrations`, package `rows`, an enum member or a
+`label` or `description` of the document or a table, an AST node or expression text in any other
+document member that holds no expression (the identity members, `context`, `columns`), a `flex` that is not a
 list, a flex case that is not an object, lacks `values` or `expect`, or has a `context` that is not
 an object, a `context` or `tables` that is not a map, a table that is not an object, a
 context declaration that is not an object with exactly one of `from` and `kind`, a declared
@@ -154,8 +155,6 @@ A malformed file gives failed checks and exit 1, not a crash.
   Representations section, and expression text left in an unevaluated member of a canonical
   document.
 - Enumeration membership of `ifc` values against the IFC schema.
-- Expression text in a literal-only member, where a string beginning with `=` is a string, and in
-  the identity members `kind`, `class` and `manufacturer`: lowering keeps it.
 - Value rules on stored values: enum membership of value keys, that only optional inputs lack
   a default, and instance overrides of type-scoped inputs (composition lets the occurrence
   win). Ranges and steps are checked on instances and in flex cases.

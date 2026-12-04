@@ -642,10 +642,11 @@ const direct = [
       { context: [{ kind: 'viewCut' }] }, { context: 5 }, { flex: { a: {} } }, { flex: [5] }, { flex: [{}] }, { flex: [null] },
       { flex: [{ values: {}, expect: {}, context: [] }] }, { tables: [] }, { tables: { t: [] } }, { tables: { t: { label: ast } } },
       { tables: { t: { description: ast } } }, { kind: 'package', keys: [ast] }, { kind: 'package', for: ast }, { label: ast }, { description: { en: ast } },
-      { enums: { E: [{ id: 'a', label: ast }] } }, { flex: [{ values: { a: ast }, expect: {} }] }, { migrations: [{ from: '1.0.0', steps: [ast] }] },
+      { enums: { E: [{ id: 'a', label: ast }] } }, { enums: { E: [{ id: 'a', code: ast }] } }, { kind: ast }, { licence: '= x' },
+      { classification: [{ system: '= s', code: 'c' }] }, { frameConvention: ast }, { flex: [{ values: { a: ast }, expect: {} }] }, { migrations: [{ from: '1.0.0', steps: [ast] }] },
       { tables: { t: { note: 1 } } }, { kind: 'package', rows: { r: { a: ast } } }, { kind: 'package', columns: { c: { note: ast } } },
     ].every((d) => throws(() => lowered(d)) && !loads('1.3', d))) return false;
-    try { lowered({ language: 'ifcx-param/1.3', ...body({ op: ['block'], id: 'b' }) }); return false; } catch (e) { if (!e.message.includes('op ["block"] is in no release')) return false; }
+    try { lowered({ language: 'ifcx-param/1.3', ...body({ op: ['block'], id: 'b' }) }); return false; } catch (e) { if (!e.message.includes('representations[0].ops[0]: op ["block"] is in no release')) return false; }
     return docs.every((d) => RELEASES.every((r) => !loads(r, d)))
       && docs.slice(1, 3).every((d) => !throws(() => lowered(d)))
       && !throws(() => lowered({ language: 'ifcx-param/1.0', flex: [{ values: {}, context: { handedness: 'mirrored' }, expect: {} }] })); }],

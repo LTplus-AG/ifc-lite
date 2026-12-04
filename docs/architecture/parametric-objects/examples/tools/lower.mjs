@@ -188,10 +188,10 @@ const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
 const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
 const TABLE_LITERAL = ['label', 'description'];
 const TABLE_MEMBERS = [...TABLE_STRUCTURAL, ...TABLE_LITERAL, 'rows'];
-// Document members that hold no expression: literal-only ones and structural ones. The expression
-// walks skip them and inline tables.
+// Document members that hold no expression and can be large: literal-only ones and structural
+// ones. The expression walks skip them and inline tables.
 const ROOT_LITERAL = ['flex', 'migrations', 'rows', 'label', 'description'];
-const ROOT_STRUCTURAL = ['context', 'columns', 'keys', 'for'];
+const ROOT_STRUCTURAL = ['context', 'columns'];
 const LITERAL_MEMBERS = [...ROOT_LITERAL, ...ROOT_STRUCTURAL, 'tables'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
@@ -389,7 +389,7 @@ function uses(d, see) {
   };
   const walk = (x, where) => {
     if (isAstNode(x)) return visit(x, where);
-    if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, `${where}.${k}`);
+    if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, under(x, where, k));
   };
   for (const [k, v] of Object.entries(d)) if (!LITERAL_MEMBERS.includes(k)) walk(v, k);
 }
@@ -616,14 +616,14 @@ export function lower(doc) {
         for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
       }
       out[k] = nfcDeep(v);
-    } else if (ROOT_STRUCTURAL.includes(k)) out[k] = checkStructural(v, k);
-    else if (ROOT_LITERAL.includes(k)) out[k] = checkLiteral(v, k);
+    } else if (ROOT_LITERAL.includes(k)) out[k] = checkLiteral(v, k);
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
       const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));
       out[k] = checkLiteral(Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map(member) : ms])), k);
     }
-    else out[k] = nfcDeep(v);
+    // Every other document member is an identity member, which is structural.
+    else out[k] = checkStructural(v, k);
   }
   for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);
   const warnings = loadChecks(out);

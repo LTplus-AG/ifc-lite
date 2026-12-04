@@ -123,7 +123,7 @@ error. A definition's members, `interface`'s included, are those of the layer ta
 | Input | 1.0 | `ui.enabled`, `ui.visible` | `type`, `optional`, `scope`, `schedulable`, `uri`, `portCode`, `displayUnit` | `default`, `range`, `step`, `label`, `description`, other `ui` members |
 | Derived value | 1.0 | `expr` | `type` | |
 | Check | 1.0 | `expr` | `severity` | `message` |
-| Table, package | 1.0 | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells |
+| Table, package | 1.0 | | `catalog`, `package`, `digest`, `mustMatchRow`, `keys`, `columns` | row cells, `label`, `description` |
 | Representation entry | 1.0 | `when` | `identifier`, `targetView`, `ops` (a list of ops) | `label`, `description` |
 | Op ([Ops](#ops)) | 1.0 | every other member, including `when`, `at`, `material` | `id`, `op`, `of`, `ref`, `slot`, `shared`, `emit`, `index`, `keyKind`, `part`, `kind`, `class`, `identifier`, `targetView`; op-valued `body` (one op or a list), `profile` (one op), `cases`, `ops` | `max`, `label`, `description` |
 | `use` op `values` (an id map) | 1.0 | each value | the keys | |
@@ -134,7 +134,8 @@ error. A definition's members, `interface`'s included, are those of the layer ta
 | Envelope ([Envelopes](#envelopes)) | 1.0 | `x`, `y`, `z`, `when`, `at` | `kind`, `op`, `id` | `label`, `description` |
 | Anchor | 1.0 | `point` | | `label` |
 | `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | 1.0 | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` |
-| Document | 1.0 | | identity members | `flex`, `migrations` |
+| Document | 1.0 | | identity members | `flex`, `migrations`, `label`, `description` |
+| Enum member | 1.0 | | | `id`, `code`, `label` |
 | Flex case ([Flex cases](#flex-cases)) | 1.0 | | | `values`, `expect`, `context`, which binds `handedness`, or a declared context (1.1) |
 | Context declaration ([Context](#context)) | 1.1 | | every member: `from` (`parent`), `kind` (`viewCut`; `level` (1.2), `joins` (1.2)), `class`, `required`, `provides`, `max` (1.2) | |
 | Datum ([Datums](#datums)) | 1.1 | `at`, `by`; `frame` (1.3) | `plane`, `offset`, `midpoint`, `mirror`, `about`; `in` (1.3) | |

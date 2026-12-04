@@ -1,5 +1,13 @@
 # @ifc-lite/ids-agent
 
+## 0.3.12
+
+### Patch Changes
+
+- Updated dependencies [[`bf4887c`](https://github.com/LTplus-AG/ifc-lite/commit/bf4887ccd151213a9e6d08e24f3a6fb3fde71dc7)]:
+  - @ifc-lite/ids@4.0.9
+  - @ifc-lite/ids-authoring@0.3.17
+
 ## 0.3.11
 
 ### Patch Changes

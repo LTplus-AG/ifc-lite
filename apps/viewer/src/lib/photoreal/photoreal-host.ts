@@ -1,0 +1,153 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Viewport host for the opt-in path-traced Render mode (#12386).
+ *
+ * The viewport registers its renderer here; nothing else loads until the mode
+ * is switched on (View ribbon → Render, the command palette, or
+ * `window.__ifcLitePhotoreal` for automation), at which point the MuTracer
+ * session chunk is imported. The on/off state is an external store so the
+ * ribbon can show it without a viewer-store field.
+ *
+ * While on, the session watches the viewer. When the geometry or the visible
+ * set changes, it re-collects the scene in place (the mode stays on). When the
+ * view needs something Render mode cannot draw yet (a section, a shifted
+ * lens) or tracing fails, the mode turns off and a notice says why.
+ */
+
+import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import type { PhotorealSession } from './photoreal-session.js';
+import type { PhotorealStats } from './photoreal-types.js';
+import type { PhotorealBlocker } from './photoreal-watch.js';
+import { photorealActive, publishPhotorealStatus } from './photoreal-state.js';
+
+export { photorealActive, photorealAvailable, subscribePhotoreal } from './photoreal-state.js';
+
+interface Registration {
+  renderer: Renderer;
+  renderOptions: () => RenderOptions;
+  worldContext?: () => boolean;
+}
+
+/** Why Render mode turned itself off (or refused to start). */
+export type PhotorealNotice =
+  | { kind: 'blocked'; blocker: PhotorealBlocker }
+  | { kind: 'failed'; message: string };
+
+let registration: Registration | null = null;
+let session: PhotorealSession | null = null;
+/** The in-flight start; cleared by `stopPhotoreal` so the UI flips off at once. */
+let starting: Promise<void> | null = null;
+let lastStats: PhotorealStats | null = null;
+/** Bumped by every stop, so a start that is still loading knows it was cancelled. */
+let generation = 0;
+let noticeHandler: ((notice: PhotorealNotice) => void) | null = null;
+
+function notify(): void {
+  publishPhotorealStatus(registration !== null, session !== null || starting !== null);
+}
+
+/** Where notices go (the ribbon command turns them into toasts). One handler. */
+export function setPhotorealNoticeHandler(handler: ((notice: PhotorealNotice) => void) | null): void {
+  noticeHandler = handler;
+}
+
+function stopWithNotice(notice: PhotorealNotice): void {
+  stopPhotoreal();
+  noticeHandler?.(notice);
+}
+
+export function startPhotoreal(): Promise<void> {
+  if (starting) return starting;
+  if (session) return Promise.resolve();
+  const current = registration;
+  if (!current) return Promise.reject(new Error('photoreal: no viewer renderer registered'));
+  const ticket = generation;
+  const attempt: Promise<void> = (async () => {
+    const { PhotorealSession } = await import('./photoreal-session.js');
+    if (registration !== current || generation !== ticket) return;
+    const next = new PhotorealSession({
+      renderer: current.renderer,
+      renderOptions: current.renderOptions,
+      worldContext: current.worldContext,
+      onStats: (stats) => { lastStats = stats; },
+      onInvalidated: (blocker) => {
+        if (session === next) stopWithNotice({ kind: 'blocked', blocker });
+      },
+      onError: (error) => {
+        if (session !== next) return;
+        console.error('[photoreal] tracing failed', error);
+        stopWithNotice({ kind: 'failed', message: error.message });
+      },
+    });
+    session = next;
+    try {
+      await next.start();
+    } catch (error) {
+      next.dispose();
+      if (session === next) session = null;
+      throw error;
+    }
+  })().catch((error: unknown) => {
+    if (generation === ticket) throw error;
+  }).finally(() => {
+    if (starting === attempt) starting = null;
+    notify();
+  });
+  starting = attempt;
+  notify();
+  return attempt;
+}
+
+export function stopPhotoreal(): void {
+  generation++;
+  starting = null;
+  session?.dispose();
+  session = null;
+  notify();
+}
+
+/** Ribbon / palette entry: flip the mode; a failed start rejects with the reason. */
+export function togglePhotoreal(): Promise<void> {
+  if (photorealActive()) {
+    stopPhotoreal();
+    return Promise.resolve();
+  }
+  return startPhotoreal();
+}
+
+/** Latest session stats, for diagnostics and automation. */
+export function photorealStats(): PhotorealStats | null {
+  return session?.getStats() ?? lastStats;
+}
+
+/** Called each viewer frame so the session follows sun/time-of-day edits. */
+export function notifyPhotorealFrame(): void {
+  session?.refreshEnvironment();
+}
+
+type AutomationHandle = { start: typeof startPhotoreal; stop: typeof stopPhotoreal; stats: typeof photorealStats };
+
+/** Register the viewport's renderer; returns the unregister function. */
+export function registerPhotorealHost(
+  renderer: Renderer,
+  renderOptions: () => RenderOptions,
+  worldContext?: () => boolean,
+): () => void {
+  const entry: Registration = { renderer, renderOptions, worldContext };
+  if (registration) stopPhotoreal();
+  registration = entry;
+  const handle: AutomationHandle = { start: startPhotoreal, stop: stopPhotoreal, stats: photorealStats };
+  const global = globalThis as { __ifcLitePhotoreal?: AutomationHandle };
+  global.__ifcLitePhotoreal = handle;
+  notify();
+  return () => {
+    if (registration !== entry) return;
+    stopPhotoreal();
+    registration = null;
+    if (global.__ifcLitePhotoreal === handle) delete global.__ifcLitePhotoreal;
+    notify();
+  };
+}

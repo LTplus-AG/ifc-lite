@@ -11,10 +11,11 @@
  * per-style layer/colour derivation.
  *
  * Unlike SVG, DXF has no "paper" concept — coordinates are written verbatim
- * in the drawing's own unit (metres) with no scale/padding transform. A
- * `Drawing2D` generated without a render-frame shift (the package-level
- * contract; see `svg-exporter.ts`'s underlay caveat) therefore round-trips
- * through this exporter unchanged. Callers that need real-world or
+ * in the drawing's own unit (metres) with no scale/padding transform, apart
+ * from the `dxfSheetFlips` orientation (plans north-up, `x` sections from +X).
+ * A `Drawing2D` generated without a render-frame shift (the package-level
+ * contract; see `svg-exporter.ts`'s underlay caveat) round-trips up to those
+ * flips. Callers that need real-world or
  * map-projected output (the viewer's georeferenced plan-section export)
  * supply `coordinateTransform`, applied to every point — drawing and
  * underlay alike — right before it reaches the writer.
@@ -29,6 +30,7 @@
 
 import type { Drawing2D, DrawingLine, DrawingPolygon, LineCategory, Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
+import { dxfSheetFlips } from './svg-transform.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -162,7 +164,11 @@ export class DXFExporter {
     } = options;
 
     const writer = new DxfWriter({ headerComment: metadataComment });
-    const map = (p: Point2D): Point2D => coordinateTransform(p);
+    // Written the way `exportToSVG` reads (#12563): `x` sections from +X, plans
+    // north-up (drawing Y is render z, IFC south; DXF is Y-up). The flip runs
+    // first, so `coordinateTransform` gets flipped points and must not flip again.
+    const { flipX, flipY } = dxfSheetFlips(drawing.config.plane);
+    const map = (p: Point2D): Point2D => coordinateTransform(flipX || flipY ? { x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y } : p);
 
     // Layer per line category, DASHED linetype for the hidden layer only —
     // matches how SVGExporter groups its <g> layers. Lines whose
@@ -195,7 +201,7 @@ export class DXFExporter {
       this.writeLine(writer, line, categoryLayers, map);
     }
 
-    // Door swings and window symbols that stand in for cut bodies (#10932).
+    // Door swings and window symbols that stand in for cut bodies (#10932), and stair arrows (#12694).
     if (drawing.planSymbols?.length) {
       const symbolLayer = writer.layer('IFC-SYMBOLS', '#000000');
       for (const symbol of drawing.planSymbols) {
@@ -278,24 +284,17 @@ export class DXFExporter {
     map: (p: Point2D) => Point2D,
   ): void {
     const { underlay, placement = DEFAULT_DXF_PLACEMENT, layerVisibility = {} } = options;
-    // Underlay points are already in world plan coordinates (metres, +Y
-    // north) — the same convention DXF itself uses, so unlike SVG (+Y
-    // down), the FINAL output needs no sign flip relative to world space.
-    // But `applyDxfPlacement` itself is defined in DRAWING space (+Y down —
-    // see `DxfPlacement`'s docs: "Offset in metres (drawing space)",
-    // "counter-clockwise as seen on a plan view"): every other consumer
-    // (`svg-exporter.ts`'s underlay mapping, `dxfUnderlayMath.ts`'s
-    // `worldToDrawing`) negates Y, applies the placement, and — for
-    // consumers that stay in world space — negates Y back. Calling
-    // `applyDxfPlacement` directly on a world-space (+Y up) point skips
-    // that round trip, so a non-zero `offsetY` lands with the opposite
-    // sign and a non-zero `rotationDeg` spins the opposite direction from
-    // what the same `placement` produces everywhere else (2D canvas, 3D
-    // overlay, SVG export) — a silently mirrored underlay in the DXF.
-    const mapPoint = (p: Point2D): Point2D => {
-      const drawingSpace = applyDxfPlacement({ x: p.x, y: -p.y }, placement);
-      return map({ x: drawingSpace.x, y: -drawingSpace.y });
-    };
+    // Underlay points are in world plan coordinates (metres, +Y north), the
+    // frame `exportToSVG` reads them in: `applyDxfPlacement` is defined in
+    // DRAWING space (+Y down — see `DxfPlacement`'s docs: "Offset in metres
+    // (drawing space)", "counter-clockwise as seen on a plan view"), so the
+    // point is negated into drawing space and placed exactly as
+    // `svg-exporter.ts` and `dxfUnderlayMath.ts`'s `worldToDrawing` do. From
+    // there it takes the same `map` as the drawing's own lines, sheet flips
+    // included, so an underlay stays on the geometry it was traced from: on
+    // a plan both come out north-up (#12563). Negating Y back here as well
+    // would leave the underlay mirrored against the plan it belongs to.
+    const mapPoint = (p: Point2D): Point2D => map(applyDxfPlacement({ x: p.x, y: -p.y }, placement));
     const underlayPrefix = `DXF_${underlay.name}`;
 
     for (const dxfLayer of underlay.layers) {
@@ -329,7 +328,8 @@ export class DXFExporter {
         const dirLength = Math.hypot(text.dirX, text.dirY) || 1;
         // Aligned stays uniform only while the output map keeps the text's aspect; a stretched
         // axis re-emits it as Fit so CAD does not scale the height with the span.
-        const normal = mapPoint({ x: text.position.x - text.dirY, y: text.position.y + text.dirX });
+        // Across the baseline the way the lines stack (clockwise, world Y up); only |area| is used.
+        const normal = mapPoint({ x: text.position.x + text.dirY, y: text.position.y - text.dirX });
         const along = Math.hypot(tip.x - anchor.x, tip.y - anchor.y) / dirLength;
         const area = Math.abs((tip.x - anchor.x) * (normal.y - anchor.y) - (tip.y - anchor.y) * (normal.x - anchor.x)) / dirLength ** 2;
         const keepsAspect = along <= 1e-12 || Math.abs(along * along - area) <= 1e-9 * Math.max(1, area);

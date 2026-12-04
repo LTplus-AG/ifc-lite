@@ -1,7 +1,9 @@
 ---
-"@ifc-lite/drawing-2d": minor
+"@ifc-lite/drawing-2d": major
 ---
 
-DXF export writes a typed `%%` literally, as `%%%` per percent sign, so CAD no longer reads `50%%c` as `50Ø`. The DXF parser decodes `%%%` back to `%` in TEXT; MTEXT keeps `%%%` as typed, as AutoCAD shows it. TEXT longer than the R12 limit of 255 bytes, counted after escaping and encoding, loses its surrounding whitespace, is cut between whole characters and codes if still too long, and is written without its Fit span; a cut logs one warning per document (#12704).
+DXF text keeps a typed `%%` literal and stays within the R12 string limit (#12704).
 
-This is a minor bump because `DxfWriter.addText` and `exportToDXF` change their output for the same input: text that relied on `%%c`, `%%d` or `%%p` to draw Ø, ° or ± now shows the codes. Write the symbols themselves.
+- Breaking: `DxfWriter.addText` and `exportToDXF` write every `%` in a run of two or more as `%%%`, so the same input gives different DXF. Text that relied on `%%c`, `%%d` or `%%p` to draw Ø, ° or ± now shows the codes; write the symbols themselves.
+- Breaking: `decodeDxfText` and `parseDxf` decode TEXT `%%%` to `%`. MTEXT keeps `%%%` as typed, since Autodesk documents it as a TEXT-only code.
+- TEXT over the R12 limit of 255 bytes, counted after escaping and encoding, loses its surrounding whitespace, is cut between whole characters and codes if still too long, and is written without its Fit span. A cut logs one warning per document.

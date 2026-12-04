@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
-import type { SectionPlaneConfig } from './types.js';
+import type { MeshOutline2D, SectionPlaneConfig } from './types.js';
 import { type ProjectionBandDepths, classifyDepthRange, getViewDirectionForPlane, signedAxisDepth } from './projection-bands.js';
 import { clipMeshToHalfSpace } from './half-space-clip.js';
 import { worldBoundsOfMeshes } from './view-plane.js';
@@ -25,10 +25,30 @@ export function projectionBandMeshes(mesh: MeshData, plane: SectionPlaneConfig, 
     clipMeshToProjectionWindow(mesh, plane, -above, 0)].filter((m): m is MeshData => m !== null);
 }
 
-/** Whether a mesh's vertical extent straddles a plan cut, so one band would misclassify part of it (#12652). */
-export function meshSpansPlanCut(mesh: MeshData, plane: SectionPlaneConfig, depths: ProjectionBandDepths): boolean {
+/**
+ * How far a mesh reaches below and above a plan cut, when it straddles it and one band would
+ * misclassify part of it (#12652); `null` otherwise.
+ */
+export function planCutReach(mesh: MeshData, plane: SectionPlaneConfig, depths: ProjectionBandDepths): ProjectionBandDepths | null {
   const bounds = worldBoundsOfMeshes([mesh]);
-  if (!bounds) return false;
-  const depth = (y: number) => signedAxisDepth(y, plane.position, plane.flipped);
-  return classifyDepthRange(depth(bounds.min.y), depth(bounds.max.y), depths) === 'spanning';
+  if (!bounds) return null;
+  const lo = signedAxisDepth(bounds.min.y, plane.position, plane.flipped);
+  const hi = signedAxisDepth(bounds.max.y, plane.position, plane.flipped);
+  if (classifyDepthRange(lo, hi, depths) !== 'spanning') return null;
+  return { below: -Math.min(lo, hi), above: Math.max(lo, hi) };
+}
+
+/** Float32 slack on a vertex the clipper put on the cut, in metres. */
+const CUT_SLACK = 1e-3;
+
+/**
+ * A mesh clipped at the cut reaches it only up to float32 rounding, which can put its extent
+ * a hair across and band it `spanning`, drawn solid (#12652). Put the extent nearest the cut
+ * exactly on it. Never moves the outline into another band.
+ */
+export function pinOutlineToCut(outline: MeshOutline2D, cut: number): MeshOutline2D {
+  const nearMin = Math.abs(outline.axisMin - cut) <= Math.abs(outline.axisMax - cut);
+  const near = nearMin ? outline.axisMin : outline.axisMax;
+  if (Math.abs(near - cut) > CUT_SLACK) return outline;
+  return nearMin ? { ...outline, axisMin: cut } : { ...outline, axisMax: cut };
 }

@@ -45,35 +45,45 @@ const projectionLines = async (meshes: MeshData[], config: SectionConfig, outlin
   (await new Drawing2DGenerator().generate(meshes, config, { ...planOptions, outlineProvider }))
     .lines.filter((l) => l.category === 'projection');
 
-async function plan(cutY: number) {
-  const lines = await projectionLines([flight()], planConfig(cutY), outlineOf);
+async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
+  const lines = await projectionLines([flight()], { ...planConfig(cutY), ...config }, outlineOf);
   // The run coordinate in drawing space: whichever axis of the 2D plane z maps to.
   const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
   const useX = Math.abs(at(4).x - at(0).x) > Math.abs(at(4).y - at(0).y);
   const run = (q: { x: number; y: number }) => (useX ? q.x : q.y);
-  const [a0, a16, a4] = [run(at(0)), run(at(1.6)), run(at(4))];
+  // The run reaches the cut height at z = cutY / 0.75 (1.6 for a cut at 1.2).
+  const [a0, aCut, a4] = [run(at(0)), run(at(cutY / 0.75)), run(at(4))];
   const ends = (ls: typeof lines) => ls.flatMap((l) => [run(l.line.start), run(l.line.end)]);
   const dashedLines = lines.filter((l) => l.visibility === 'hidden');
   return {
     solid: ends(lines.filter((l) => l.visibility === 'visible')),
     dashed: ends(dashedLines),
     dashedSegs: dashedLines.map((l) => [run(l.line.start), run(l.line.end)]),
-    start: a0, cutRun: a16, far: a4,
+    start: a0, cutRun: aCut, far: a4,
   };
 }
 
 describe('stair flight crossing the plan cut', () => {
-  it('draws the run below the cut solid and the run above it dashed', async () => {
-    const { solid, dashed, start, cutRun, far } = await plan(1.2);
+  // 1.3 and 0.7 have no exact float32 value, so the clipped halves reach the cut only up to rounding.
+  it.each([
+    [1.2, false], [1.3, false], [0.7, false], [1.2, true], [1.3, true], [0.7, true],
+  ])('draws the run below a cut at %s solid and the run above it dashed (bounded %s)', async (cutY, clipProjectionBands) => {
+    const { solid, dashed, start, cutRun, far } = await plan(cutY, { clipProjectionBands });
     const tol = 1e-4;
     const within = (r: number, a: number, b: number) => r >= Math.min(a, b) - tol && r <= Math.max(a, b) + tol;
     const near = (r: number, a: number) => Math.abs(r - a) < tol;
-    // Solid from the start of the run up to the cut at z = 1.6, dashed from there to the far end.
+    // Solid from the start of the run up to the cut, dashed from there to the far end.
     expect(solid.every((r) => within(r, start, cutRun))).toBe(true);
     expect(solid.some((r) => near(r, cutRun))).toBe(true);
     expect(dashed.every((r) => within(r, cutRun, far))).toBe(true);
     expect(dashed.some((r) => near(r, cutRun))).toBe(true);
     expect(dashed.some((r) => near(r, far))).toBe(true);
+  });
+
+  it('keeps the whole footprint below a shallow projection depth, as it did unsplit', async () => {
+    // The run below the cut reaches 1.2 m down, past a 0.5 m depth; the default path never truncates.
+    const { solid, start } = await plan(1.2, { projectionBelowDepth: 0.5 });
+    expect(solid.some((r) => Math.abs(r - start) < 1e-4)).toBe(true);
   });
 
   it('does not draw the shared cut boundary a second time as a dashed line', async () => {

@@ -185,8 +185,8 @@ const cases = [
     const a = typeRow(f, 'B600').attributes; a[P + 'value::org.example::sanitary.wall-basin::notDeclared'] = 'x'; a[P + 'value::com.evil::x::y'] = 1;
     restamp(f); }],
   ['a pinned record with baseKnown and no cuts', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'derived'].baseKnown = true; }],
-  ['B600 width 600 mm outside a width range narrowed to 550 mm, repinned and restamped', 'caught', (f) => {
-    editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; }); }],
+  ['B600 width 600 mm outside a width range narrowed to 550 mm, default kept inside at 500 mm, repinned and restamped', 'caught', (f) => {
+    editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; d.inputs.width.default.q = '500'; }); }, /pass the range check/],
   ['ifc PredefinedType on the B600 type differs from the evaluated ifc.type', 'caught', (f) => {
     typeRow(f, 'B600').attributes[P + 'ifc'].type.PredefinedType = 'PEDESTAL'; }],
   ['ifc key removed from the elbow type', 'caught', (f) => { delete elbowType(f).attributes[P + 'ifc']; }],
@@ -849,6 +849,14 @@ const direct = [
     return named({ language: 'ifcx-param/1.0', inputs: {}, foo: '= x' }, 'foo') && named({ language: 'ifcx-param/1.3', kind: 'package', bogus: { op: 'ref', args: ['x'] } }, 'bogus')
       && named({ language: 'ifcx-param/1.0', kind: 'package', inputs: {} }, 'inputs')
       && [{ outputGrant: '= x' }, { form: '= source' }].every((d) => throws(() => lowered(d)) && throws(() => lowered({ language: 'ifcx-param/1.0', ...d }))); }],
+  ['a typed enum literal {enum, member} names a member the enum declares, in a scalar position and in a lit node, as Name.member text must', () => {
+    const d = (expr) => ({ inputs: {}, enums: { DN: ['dn25'] }, derived: { a: { type: { enum: 'DN' }, expr } } });
+    return rejects(d('= DN.dn99'), /enum member dn99/)
+      && rejects(d({ enum: 'DN', member: 'dn99' }), /not declared by enum DN/) && rejects(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/)
+      && rejects(d({ enum: 'Nope', member: 'dn25' }), /not declared by enum Nope/)
+      && rejects(d({ op: 'list', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/) && rejects(d({ op: 'if', args: [true, { enum: 'DN', member: 'dn99' }, { enum: 'DN', member: 'dn25' }] }), /not declared by enum DN/)
+      && rejects({ inputs: {}, enums: { DN: null }, derived: { a: { type: 'length', expr: { enum: 'DN', member: 'a' } } } }, /not declared by enum DN/)
+      && !throws(() => lower(d({ enum: 'DN', member: 'dn25' }))) && !throws(() => lower(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn25' }] }))); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
   ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {

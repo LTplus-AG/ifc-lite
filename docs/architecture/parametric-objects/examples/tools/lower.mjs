@@ -659,10 +659,14 @@ export function lower(doc) {
   if (jsonDepth(doc) > DOCUMENT_DEPTH) throw new Error(`document nesting deeper than ${DOCUMENT_DEPTH}`);
   const enums = doc.enums || {};
   let count = 0;
+  // A typed enum literal names a member the document declares, as the expression text `Name.member` must.
+  const checkEnumLit = (v, where) => {
+    if (isTypedLiteral(v) && 'enum' in v && !(Object.hasOwn(enums, v.enum) && Array.isArray(enums[v.enum]) && enums[v.enum].some((m) => (typeof m === 'string' ? m : m?.id) === v.member))) throw new Error(`enum member ${v.member} is not declared by enum ${v.enum}: ${where}`);
+  };
   // A JSON number is an integer literal when it is a safe integer, otherwise a dimensionless quantity.
-  const scalar = (v) => {
+  const scalar = (v, where) => {
     if (isExpressionText(v)) { count++; return new Parser(v, enums).parse(); }
-    if (isTypedLiteral(v)) return 'q' in v ? litQuantity(v) : ast('lit', v);
+    if (isTypedLiteral(v)) { checkEnumLit(v, where); return 'q' in v ? litQuantity(v) : ast('lit', v); }
     if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('a JSON number that is not a finite binary64');
     if (typeof v === 'number') return Number.isSafeInteger(v) ? ast('lit', norm(v)) : ast('lit', norm(v), {});
     return ast('lit', typeof v === 'string' ? nfc(v) : v);
@@ -675,14 +679,14 @@ export function lower(doc) {
       checkAst(x);
       const quantityLit = x.op === 'lit' && x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0];
       if (quantityLit && doc.form === 'canonical') throw new Error(`a canonical lit holds {q, u}: ${where}`);
-      if (x.op === 'lit') return quantityLit ? litQuantity(x.args[0]) : nfcDeep(x);
+      if (x.op === 'lit') { if (x.args.length === 1) checkEnumLit(x.args[0], where); return quantityLit ? litQuantity(x.args[0]) : nfcDeep(x); }
       return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a, where))) };
     }
     if (isMap(x)) throw new Error(`an object in an expression position: ${where}`);
     // A canonical document holds only AST nodes in expression positions.
     if (doc.form === 'canonical') throw new Error(`expression text or a literal in an expression position of a canonical document: ${where}`);
     if (Array.isArray(x)) return ast('list', ...x.map((v) => expr(v, where)));
-    return scalar(x);
+    return scalar(x, where);
   };
   const shaped = (x, shape, where) => {
     if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);

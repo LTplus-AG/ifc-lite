@@ -247,7 +247,7 @@ export class SVGExporter {
   }
 
   private renderLine(line: DrawingLine, transform: Transform2D): string {
-    const style = getLineStyle(line.category, line.ifcType);
+    const style = getLineStyle(line.visibility === 'hidden' ? 'hidden' : line.category, line.ifcType); // as DXFExporter.writeLine
     const p0 = transformPoint(line.line.start, transform);
     const p1 = transformPoint(line.line.end, transform);
 

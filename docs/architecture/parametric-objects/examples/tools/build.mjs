@@ -334,7 +334,8 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   };
   const wGiven = { width: 1.5, height: 1.2 };
   // Height reads only the type-scoped height, so it goes on the type node.
-  Object.assign(typeAttrs, ifcKey(window_, 'type', evaluator(window_.doc, wGiven).ev), evalProperties(window_, evaluator(window_.doc, wGiven).ev));
+  const wEv = evaluator(window_.doc, wGiven).ev;
+  Object.assign(typeAttrs, ifcKey(window_, 'type', wEv), evalProperties(window_, wEv));
   data.push({ path: P.type, attributes: typeAttrs });
 
   // Window geometry at W15H12 in a 0.3 m wall (other values are the definition's defaults).

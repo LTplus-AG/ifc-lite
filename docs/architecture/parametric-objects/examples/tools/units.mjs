@@ -82,6 +82,12 @@ export function onStep(v, step, base) {
   const x = step.u === 'deg' ? signedToDouble(n, d) * DEG : signedToDouble(n * s[0], d * s[1]);
   return norm(x) === v;
 }
+// Why a stored SI value is rejected by an input's range (inclusive) or step: 'range', 'step' or null.
+export const rangeStepError = (inp, v) => {
+  const range = Array.isArray(inp.range) ? inp.range : null;
+  if (range && (v < si(range[0]) || v > si(range[1]))) return 'range';
+  return inp.step !== undefined && !onStep(v, inp.step, range ? range[0] : null) ? 'step' : null;
+};
 // Any literal cell or default to its evaluation value.
 export function si(lit) {
   if (lit === null || lit === undefined) return null;

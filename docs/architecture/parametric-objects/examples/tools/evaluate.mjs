@@ -4,7 +4,7 @@
 
 // A small evaluator over canonical ASTs for the scalar parts of the examples, flex cases and ports.
 import { jcs, own } from './canon.mjs';
-import { VALUE_TYPES, norm, onStep, si } from './units.mjs';
+import { VALUE_TYPES, norm, rangeStepError, si } from './units.mjs';
 import { CMP, checkAst, isName, propExpr } from './lower.mjs';
 
 // Unset rule: a missing value key or null cell leaves an input unset. Reading it gives its declared
@@ -238,14 +238,13 @@ export function evaluator(doc, given, packages = {}, context = {}) {
 const flexContext = (ctx = {}) => Object.fromEntries(Object.entries(ctx).map(([k, b]) => [k,
   b && typeof b === 'object' && !Array.isArray(b) ? Object.fromEntries(Object.entries(b).map(([f, v]) => [f, si(v)])) : b]));
 // Range and step of the given values (step 4 of Evaluation and errors): the error code, or null.
-// A step is measured from the range's lower bound, or from 0 without a range (onStep in units.mjs).
+// A step is measured from the range's lower bound, or from 0 without a range (rangeStepError in units.mjs).
 export function checkValues(doc, given) {
   for (const [id, inp] of Object.entries(doc.inputs || {})) {
     const v = own(given, id);
     if (typeof v !== 'number') continue;
-    const range = Array.isArray(inp.range) ? inp.range : null;
-    if (range && (v < si(range[0]) || v > si(range[1]))) return 'range';
-    if (inp.step !== undefined && !onStep(v, inp.step, range ? range[0] : null)) return 'step';
+    const why = rangeStepError(inp, v);
+    if (why) return why;
   }
   return null;
 }

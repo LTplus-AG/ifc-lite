@@ -4,17 +4,18 @@
 
 // Expression text to canonical AST, lowering by position, and the load rules on a lowered document.
 import { jcs, own } from './canon.mjs';
-import { UNITS, VALUE_TYPES, decimalToDouble, norm, onStep, quantity, si } from './units.mjs';
+import { UNITS, VALUE_TYPES, decimalToDouble, norm, quantity, rangeStepError, si } from './units.mjs';
 
 const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach((ops, i) => ops.split(' ').forEach((o) => { PRIO[o] = i + 1; }));
 const ast = (op, ...args) => ({ op, args });
 const litQuantity = (lit) => { const { value, dim } = quantity(lit); return ast('lit', value, dim); };
 const memberIds = (members) => members.map((m) => (typeof m === 'string' ? m : m.id));
+// AST ops of releases after v1.0: a load error in a document that declares ifcx-param/1.0.
+const LATER_OPS = new Set(['get', 'lambda', 'isBound', 'range', 'map', 'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
 // Every AST op name the sketch defines (operators, leaves, builtins); any other name is a load error.
-const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
+const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
   'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
-  'approx', 'concat', 'format', 'len', 'at', 'range', 'map', 'sum', 'flatten', 'isBound', 'isSet', 'lookup',
-  'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
+  'approx', 'concat', 'format', 'len', 'at', 'sum', 'flatten', 'isSet', 'lookup', ...LATER_OPS]);
 const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
 // Names callable in expression text: the builtins. Operators and the AST-only nodes are not.
 const BUILTINS = new Set([...KNOWN_OPS].filter((o) => /^[a-z]/i.test(o) && !['lit', 'ref', 'list', 'neg', 'get', 'lambda'].includes(o)));
@@ -273,7 +274,8 @@ function checkIfc(map, kind, cls, where) {
 // Releases. A document declares the lowest release whose constructs it uses. This tool reads every
 // release up to v1.3, so any other language is a load error; the v1.0 rules below bind a document
 // that declares ifcx-param/1.0.
-export const LANGUAGES = ['ifcx-param/1.0', 'ifcx-param/1.1', 'ifcx-param/1.2', 'ifcx-param/1.3'];
+export const V10 = 'ifcx-param/1.0';
+const LANGUAGES = [V10, 'ifcx-param/1.1', 'ifcx-param/1.2', 'ifcx-param/1.3'];
 const V10_MEMBERS = {
   definition: ['form', 'kind', 'id', 'version', 'language', 'class', 'manufacturer', 'uri', 'classification', 'frameConvention',
     'licence', 'outputGrant', 'disclaimer', 'enums', 'inputs', 'tables', 'derived', 'checks', 'representations', 'interface',
@@ -294,7 +296,6 @@ const V10_OPS = {
   repeat: ['count', 'max', 'index', 'key', 'keyKind', 'body'], use: ['ref', 'slot', 'values', 'shared'],
   element: ['class', 'material', 'ifc', 'representations', 'properties'],
 };
-const LATER_OPS = new Set(['get', 'lambda', 'isBound', 'range', 'map', 'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
 // The v1.0 rules: closed member lists, no context but the reserved handedness (so no `context`
 // member and no field path), no later builtin or input type, and no shared `use` or `element` in a
 // repeat body.
@@ -328,7 +329,7 @@ function v10Checks(d) {
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
   if (Object.hasOwn(d, 'language') && !LANGUAGES.includes(d.language)) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
-  if (d.language === LANGUAGES[0]) v10Checks(d);
+  if (d.language === V10) v10Checks(d);
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
@@ -339,8 +340,8 @@ function loadChecks(d) {
   }
   const enums = d.enums || {};
   for (const [name, members] of Object.entries(enums)) for (const m of members) {
-    if (typeof m === 'object') closed(m, ['id', 'code', 'label'], `enums.${name}`);
-    if (!ID_GRAMMAR.test(typeof m === 'string' ? m : m.id)) throw new Error(`enum member id ${JSON.stringify(typeof m === 'string' ? m : m.id)} of ${name} does not match the id grammar`);
+    closed(m, ['id', 'code', 'label'], `enums.${name}`); // lowering wrote every member as an object
+    if (!ID_GRAMMAR.test(m.id)) throw new Error(`enum member id ${JSON.stringify(m.id)} of ${name} does not match the id grammar`);
   }
   for (const [id, inp] of Object.entries(d.inputs || {})) {
     closed(inp, INPUT_MEMBERS, `inputs.${id}`);
@@ -368,13 +369,9 @@ function loadChecks(d) {
     if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
     if (new Set(bounds.map((b) => b?.u === 'deg')).size > 1) throw new Error(`inputs.${id}: range and step mix deg with another angle unit`);
     // Range bounds are inclusive. A reversed range, or a default outside the range or off the step, is a load error.
-    const range = Array.isArray(inp.range) ? inp.range : null;
-    if (range && si(range[0]) > si(range[1])) throw new Error(`inputs.${id}: range is reversed`);
-    if (stepped && inp.default !== undefined && inp.default !== null) {
-      const v = si(inp.default);
-      if (range && (v < si(range[0]) || v > si(range[1]))) throw new Error(`inputs.${id}: default outside its range`);
-      if (Object.hasOwn(inp, 'step') && !onStep(v, inp.step, range ? range[0] : null)) throw new Error(`inputs.${id}: default off its step`);
-    }
+    if (inp.range && si(inp.range[0]) > si(inp.range[1])) throw new Error(`inputs.${id}: range is reversed`);
+    const why = stepped && inp.default != null ? rangeStepError(inp, si(inp.default)) : null;
+    if (why) throw new Error(`inputs.${id}: default ${why === 'range' ? 'outside its range' : 'off its step'}`);
     if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
     if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);
     if (isPlainObject(inp.default) && Object.hasOwn(inp.default, 'uri')) https(inp.default.uri, `inputs.${id}.default.uri`);
@@ -504,7 +501,8 @@ export function lower(doc) {
     } else if (k === 'context') out[k] = checkStructural(v, k);
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
-      out[k] = Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map((m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m))) : nfcDeep(ms)]));
+      const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));
+      out[k] = Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map(member) : nfcDeep(ms)]));
     }
     else out[k] = nfcDeep(v);
   }

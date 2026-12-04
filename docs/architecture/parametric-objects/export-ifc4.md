@@ -76,7 +76,7 @@ row here.
 | Type `Name` | `bsi::ifc::prop::TypeName`, else `ifclite::param::row`, else the definition id | draft |
 | Type `Tag` | catalog `articleNumber`, else `$` | draft |
 | Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (`PredefinedType` on every type, `PartitioningType` on `IfcWindowType`, `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
-| `IfcWindowType`, `IfcDoorType` | `ParameterTakesPrecedence` FALSE | draft |
+| Type attribute defaults | on `IfcWindowType` and `IfcDoorType`, `ParameterTakesPrecedence` FALSE when the key lacks it | draft |
 | Type property sets | through `HasPropertySets` on the type | draft |
 | Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |

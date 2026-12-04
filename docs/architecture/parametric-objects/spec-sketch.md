@@ -102,9 +102,10 @@ node there is a load error, and a string beginning with `=` is a string). Map ke
 check, port, case and property ids) are names, never expressions. An object is allowed in an
 expression position only where a row below gives its members (a frame, a mirror plane); any other
 object there is a load error. Where this sketch lists a part's members (inputs, ports, envelopes,
-checks, flex cases), any other member is a load error. In v1.0 a definition's members are those of
-the layer table in [Definition documents](#definition-documents), with top-level `label` and
-`description`; `interface` holds `anchors`, `ports` and `envelopes`.
+checks, flex cases, the rows of the table below, the [Ops](#ops) table), any other member is a load
+error. In v1.0 a definition's members are those of the layer table in [Definition
+documents](#definition-documents), with top-level `label` and `description`; `interface` holds
+`anchors`, `ports` and `envelopes`.
 
 | Part | Expressions | Structural | Literal-only |
 |---|---|---|---|
@@ -123,9 +124,6 @@ the layer table in [Definition documents](#definition-documents), with top-level
 | Anchor | `point` | | `label` |
 | `properties`, `ifc.type`, `ifc.occurrence`, `element` op `ifc` | each value, or a property's `expr` | the keys, a property's `displayUnit` | `label`, `description` in `ifc` |
 | Document | | identity members | `flex`, `migrations` |
-
-The member lists in this table and in the [Ops](#ops) table are closed for v1.0; any other member is
-a load error.
 
 ## Values, types and units
 
@@ -542,10 +540,11 @@ A writer MUST store the evaluated attributes in `ifclite::param::ifc` with the v
 {<attribute>: <value>}}` on a type node (`ifc.type`, evaluated with the type node's values) and
 `{"occurrence": {<attribute>: <value>}}` on an instance (`ifc.occurrence`, or for a child an
 `element` op produces, that op's `ifc`), leaving out `label` and `description`. The key is present
-on the node's own attributes, before composition, exactly when the definition declares that member;
-a missing, extra or different key is a validation error; on any other node the key is a validation
-error. An `ifc.type` expression that reads an instance-scoped input or a context, directly or
-through derived values, is a load error. An exporter MUST read IFC attributes only from this key.
+exactly when the definition declares that member (read on the node's own attributes, as
+[Layering](#ifcx-carrier) says); a missing, extra or different key is a validation error; on any
+other node the key is a validation error. An `ifc.type` expression that reads an instance-scoped
+input or a context, directly or through derived values, is a load error. An exporter MUST read IFC
+attributes only from this key.
 
 ## Generated identity
 
@@ -873,12 +872,12 @@ the host's until M0 pins a library ([Annex C](#annex-c-open-items) item 13).
   and `O(0,k) I(0,k+1) I(0,k)` and the end cap `O(8,k) I(8,k+1) O(8,k+1)` and
   `O(8,k) I(8,k) I(8,k+1)`.
 
-The solids of one representation, or of one part, are concatenated in op order: each op's points
-are appended and its indices offset by the points before them, with no union and no shared points.
-The basin `Body` is the block's 8 points then the tail's 34, 42 points and 76 triangles. A mirrored
-bake reverses each triangle's winding; no example has one. The handle mesh follows these rules; the
-window and wall meshes in [casement-in-wall.ifcx](examples/casement-in-wall.ifcx) are assembled
-from boxes, a hollow rectangle as four, and do not.
+The solids of one representation, or of one part, are concatenated in op order: each op's points are
+appended and its indices offset by the points before them, with no union and no shared points. The
+basin `Body` is the block's 8 points then the tail's 34, 42 points and 76 triangles. No example has
+a mirrored bake ([`use` and slots](#use-and-slots)). The handle mesh follows these rules; the window and wall
+meshes in [casement-in-wall.ifcx](examples/casement-in-wall.ifcx) are assembled from boxes, a hollow
+rectangle as four, and do not.
 
 ## Resource limits
 

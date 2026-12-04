@@ -4,7 +4,7 @@
 
 //! Read-only geometry evidence for room connections through hosted doors.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 use ifc_lite_geometry::{
     space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal},
     space_volume::SpaceVolume,
@@ -97,8 +97,9 @@ pub(crate) fn analyze_topology(
     let mut rooms = Vec::new();
     let mut unavailable_spaces = Vec::new();
     let spaces: Vec<_> = inputs.spaces.into_iter().collect();
-    for &id in &spaces {
-        if let Some(solid) = unique_mesh(meshes.get(&id)).and_then(SpaceVolume::new) {
+    let bodies: Vec<_> = spaces.iter().map(|id| space_body(meshes.get(id))).collect();
+    for (&id, body) in spaces.iter().zip(&bodies) {
+        if let Some(solid) = body.as_deref().and_then(SpaceVolume::new) {
             rooms.push((id, solid));
         } else {
             unavailable_spaces.push(id);
@@ -201,10 +202,24 @@ fn evaluate(
     }
 }
 
-fn unique_mesh(meshes: Option<&Vec<Mesh>>) -> Option<&Mesh> {
-    match meshes?.as_slice() {
-        [mesh] => Some(mesh),
-        _ => None,
+/// One body per space. A body split into several render meshes (by an
+/// indexed colour map, say) is joined into one buffer; vertices are not
+/// shared, and `SpaceVolume::new` still requires the joined body to close.
+fn space_body(parts: Option<&Vec<Mesh>>) -> Option<Cow<'_, Mesh>> {
+    match parts?.as_slice() {
+        [] => None,
+        [mesh] => Some(Cow::Borrowed(mesh)),
+        parts => {
+            // An index past its own part must not land in the next one.
+            let vertices = |part: &Mesh| part.positions.len() / 3;
+            let in_range = parts.iter().all(|part| {
+                part.positions.len() % 3 == 0 && part.indices.iter().all(|&index| (index as usize) < vertices(part))
+            });
+            u32::try_from(parts.iter().map(vertices).sum::<usize>()).ok().filter(|_| in_range)?;
+            let mut body = Mesh::default();
+            body.merge_all(parts);
+            Some(Cow::Owned(body))
+        }
     }
 }
 

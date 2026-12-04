@@ -11,6 +11,7 @@
 import { entityIdAttr, svgNum, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { jsPDF } from 'jspdf';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
+import { isPagePoint } from '@/lib/export/section-pdf-cut-polygons';
 
 type MapPoint = (x: number, y: number) => { x: number; y: number };
 
@@ -41,7 +42,7 @@ export function drawPlanSymbolsPdf(doc: jsPDF, drawing: Drawing2D, map: MapPoint
     for (const { start, end } of symbol.lines) {
       const a = map(start.x, start.y);
       const b = map(end.x, end.y);
-      if (finite(a) && finite(b)) doc.line(a.x, a.y, b.x, b.y);
+      if (isPagePoint(a) && isPagePoint(b)) doc.line(a.x, a.y, b.x, b.y);
     }
   }
   doc.setLineDashPattern([], 0);

@@ -552,10 +552,8 @@ export function useDrawingGeneration({
       // copies the contour data off the WASM heap and frees the handle inline.
       // Undefined when projection is off or the binding isn't in this wasm
       // build → the generator falls back to the TS mesh silhouette.
-      const outlineProvider =
-        projectionOn && typeof meshOutline2dFn === 'function'
-          ? createMeshOutlineProvider(meshOutline2dFn)
-          : undefined;
+      const outlineProvider = projectionOn && typeof meshOutline2dFn === 'function'
+        ? createMeshOutlineProvider(meshOutline2dFn) : undefined;
 
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.

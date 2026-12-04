@@ -47,13 +47,20 @@ export interface PlanOpeningSymbols {
   attach: (drawing: Drawing2D) => Drawing2D;
 }
 
-export async function planOpeningSymbols(geometry: DrawingGeometry, keep: DrawingMeshFilter, config: SectionConfig): Promise<PlanOpeningSymbols> {
+/**
+ * `authored` holds the express ids that carry the model's own plan symbol, read from the
+ * symbolic representation the hybrid drawing draws when "Use symbolic representations" is
+ * on; omit it when that option is off. Those elements are left out of the generated
+ * symbols and stay in the cut, so the hybrid step finds them there and replaces their body
+ * with the authored symbol, rather than the plan showing both.
+ */
+export async function planOpeningSymbols(geometry: DrawingGeometry, keep: DrawingMeshFilter, config: SectionConfig, authored?: ReadonlySet<number>): Promise<PlanOpeningSymbols> {
   const none: PlanOpeningSymbols = { keep, attach: (drawing) => drawing };
   if (config.plane.axis !== 'y' || config.plane.customPlane) return none;
   const openings: MeshData[] = [];
-  const wanted: DrawingMeshFilter = (mesh) => isOpeningType(mesh.ifcType) && keep(mesh);
+  const wanted: DrawingMeshFilter = (mesh) => isOpeningType(mesh.ifcType) && keep(mesh) && !authored?.has(mesh.expressId);
   for await (const batch of geometry.source(wanted, { instanced: true }).pass('geometry')) {
-    for (const mesh of batch) if (isOpeningType(mesh.ifcType)) openings.push(mesh);
+    for (const mesh of batch) if (isOpeningType(mesh.ifcType) && !authored?.has(mesh.expressId)) openings.push(mesh);
   }
   if (openings.length === 0) return none;
 

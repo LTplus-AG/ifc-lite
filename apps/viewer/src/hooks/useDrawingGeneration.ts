@@ -529,7 +529,7 @@ export function useDrawingGeneration({
 
       // Plan doors and windows draw as swing/frame symbols instead of cut bodies (viewer, SVG, DXF).
       const { planOpeningSymbols } = await import('@/lib/drawing/plan-opening-symbols');
-      const { keep, attach: withPlanSymbols } = await planOpeningSymbols(geometry, shown, config);
+      const { keep, attach: withPlanSymbols } = await planOpeningSymbols(geometry, shown, config, useSymbolic ? entitiesWithSymbols : undefined);
       if (!isCurrent()) return;
 
       // Construction projection (issue #979): when enabled, project geometry

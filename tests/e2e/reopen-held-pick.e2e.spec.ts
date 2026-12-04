@@ -9,8 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = 'tests/models/ara3d/C20-Institute-Var-2.ifc';
 const WARMUP = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const deadline = 180_000;
-type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
-type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number };
+type E2EModel = { id: string; idOffset?: number; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
+type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; selectionRevision: number; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number };
 type E2EWindow = typeof globalThis & {
   __ifc_lite_geometry_restore_test__?: { releaseDelayMs?: number; geometryRestoreBackstopFires?: () => number };
   __ifc_lite_viewer_store__?: { getState(): E2EState };
@@ -26,6 +26,24 @@ async function waitForLoadedFrame(page: Page): Promise<void> {
     const frame = g.__ifc_lite_render_frame__?.();
     return end != null && frame && frame.timestamp > end;
   }, null, { timeout: deadline, polling: 100 });
+}
+
+// The selected element's express id (offsets differ per page).
+const selectedExpressId = (page: Page) => page.evaluate(() => {
+  const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState();
+  const offset = s.activeModelId ? s.models.get(s.activeModelId)?.idOffset ?? 0 : 0;
+  return s.selectedEntityId === null ? null : s.selectedEntityId - offset;
+});
+
+/** Click the viewport and read what the click selected. A resolved pick always writes the selection, a miss
+ *  included (it selects null), so the selection revision tells "missed" apart from "still picking". A pick
+ *  that is dropped (superseded by a camera move, say) writes nothing and counts as a miss. */
+async function clickAndReadSelection(page: Page, point: { x: number; y: number }): Promise<number | null> {
+  const revision = () => page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().selectionRevision);
+  const before = await revision();
+  await page.mouse.click(point.x, point.y);
+  const resolved = await expect.poll(revision, { timeout: 10_000 }).not.toBe(before).then(() => true, () => false);
+  return resolved ? selectedExpressId(page) : null;
 }
 
 test('#10218 reopen ignores a viewport click until restored geometry can be picked', async ({ context }) => {
@@ -55,22 +73,15 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     ?.spans?.find((span) => span.name === 'cache.writeSceneSnapshot')?.attrs);
   expect(snapshot, 'the cold load must write the scene that the reopen will adopt').toMatchObject({ outcome: 'written' });
   await waitForLoadedFrame(cold);
-  // A point of the canvas that selects an element of the fixture, and that element's express id (offsets differ per page).
-  const selectedExpressId = (page: Page) => page.evaluate(() => {
-    const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState() as unknown as { selectedEntityId: number | null; activeModelId: string | null; models: Map<string, { idOffset: number }> };
-    const offset = s.activeModelId ? s.models.get(s.activeModelId)?.idOffset ?? 0 : 0;
-    return s.selectedEntityId === null ? null : s.selectedEntityId - offset;
-  });
-  const coldCanvas = cold.locator('canvas').first();
-  const box = await coldCanvas.boundingBox();
+  // A point of the canvas that selects an element of the fixture, and that element's express id.
+  const box = await cold.locator('canvas').first().boundingBox();
   if (!box) throw new Error('no render canvas');
   let point: { x: number; y: number } | null = null;
   let expected: number | null = null;
   for (const [fx, fy] of [[0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.6, 0.5], [0.4, 0.45]] as const) {
-    await coldCanvas.click({ position: { x: box.width * fx, y: box.height * fy } });
-    await cold.waitForTimeout(300);
-    expected = await selectedExpressId(cold);
-    if (expected !== null) { point = { x: box.x + box.width * fx, y: box.y + box.height * fy }; break; }
+    const candidate = { x: box.x + box.width * fx, y: box.y + box.height * fy };
+    expected = await clickAndReadSelection(cold, candidate);
+    if (expected !== null) { point = candidate; break; }
   }
   if (!point || expected === null) throw new Error('no probe point selects an element of the cold-loaded model');
   await cold.close();

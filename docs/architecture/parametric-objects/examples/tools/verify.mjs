@@ -68,6 +68,8 @@ export function verify(file) {
   const expected = new Map(); // recomputed inputsHash and sourceHash per record, for the selftest
   const ok = (cond, what) => { checks++; if (!cond) { fails++; lines.push('FAIL ' + what); } return cond; };
   const same = (a, b) => jcs(a ?? null) === jcs(b ?? null);
+  // Absence is not null: a stored null never stands for a member the definition does not produce.
+  const sameOrAbsent = (a, b) => (a === undefined) === (b === undefined) && same(a, b);
   // An evaluation error or a malformed node is a failed check, never a crash of the verifier.
   const attempt = (what, fn) => { try { fn(); } catch (e) { ok(false, `${what}: ${e.message}`); } };
   ok(Array.isArray(file?.data) && file.data.every((n) => n && typeof n === 'object'), 'data is a list of nodes');
@@ -286,7 +288,7 @@ export function verify(file) {
       const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
-      ok(same(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
+      ok(sameOrAbsent(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
       const usePin = (op) => { const sv = op.slot && (A[`ifcxparam::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
@@ -334,7 +336,7 @@ export function verify(file) {
     for (const k of Object.keys(A).filter(isInputKey)) ok(inputKey(k, doc, false).named, `${k} names a declared input of ${doc.id} on ${p}`);
     attempt(`ifc attributes of type node ${p}`, () => {
       const { ev } = evaluator(doc, nodeValues(doc, A).given, resolvePackages(doc, ` for ${p}`).packages);
-      ok(same(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+      ok(sameOrAbsent(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
     });
     const cat = A['ifcxparam::catalog'] || {};
     ok(typeof doc.manufacturer === 'string' && typeof doc.uri === 'string' && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);

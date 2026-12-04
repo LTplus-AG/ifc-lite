@@ -189,6 +189,7 @@ const cases = [
     editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; d.inputs.width.default.q = '500'; }); }, /pass the range check/],
   ['ifc PredefinedType on the B600 type differs from the evaluated ifc.type', 'caught', (f) => {
     typeRow(f, 'B600').attributes[P + 'ifc'].type.PredefinedType = 'PEDESTAL'; }],
+  ['a null ifc key on Basin_1, which declares no ifc.occurrence, is not absence', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = null; }],
   ['ifc key removed from the elbow type', 'caught', (f) => { delete elbowType(f).attributes[P + 'ifc']; }],
   ['the B600 type ifc key copied onto Basin_1, which declares no ifc.occurrence', 'caught', (f) => {
     node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = structuredClone(typeRow(f, 'B600').attributes[P + 'ifc']); }],
@@ -857,6 +858,10 @@ const direct = [
       && rejects(d({ op: 'list', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/) && rejects(d({ op: 'if', args: [true, { enum: 'DN', member: 'dn99' }, { enum: 'DN', member: 'dn25' }] }), /not declared by enum DN/)
       && rejects({ inputs: {}, enums: { DN: null }, derived: { a: { type: 'length', expr: { enum: 'DN', member: 'a' } } } }, /not declared by enum DN/)
       && !throws(() => lower(d({ enum: 'DN', member: 'dn25' }))) && !throws(() => lower(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn25' }] }))); }],
+  ['a uri is an https URI with a host and, when it has one, an all-digit port', () => {
+    const uri = (u) => rejects({ inputs: {}, uri: u }, /absolute https URI/);
+    return ['https://example.org:bogus/x', 'https://[::1/x', 'https://example.org:80:80/x', 'https://:80/x', 'http://example.org'].every(uri)
+      && ['https://example.org:8080/x', 'https://example.org/x', 'https://[::1]:80/x'].every((u) => !throws(() => lower({ inputs: {}, uri: u}))); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
   ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {

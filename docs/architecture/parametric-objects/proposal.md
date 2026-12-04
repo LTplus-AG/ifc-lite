@@ -215,7 +215,7 @@ Five trade-offs listed in earlier drafts are decided for v1.0:
 
 ## Questions for the IFCX group
 
-One question is asked now; the answer shapes the record schema before any formal submission. No
+One question is asked now; the answer decides, before any formal submission, whether the records map onto IFC5 geometry. The record schema does not wait on it. No
 review of the expression language is requested yet.
 
 1. **Procedural geometry.** Is procedural geometry (extrusion, revolution, boolean difference)

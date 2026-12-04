@@ -19,6 +19,7 @@ import type { Line2D, Point2D, SectionPlaneConfig } from '../types.js';
 import { projectTo2D, vec3 } from '../math.js';
 import { generateStairArrow } from './symbol-utils.js';
 import type { PlanSymbol } from './opening-symbols.js';
+import { groupByEntity } from './entity-groups.js';
 
 const STAIR_TYPES = new Set(['ifcstairflight', 'ifcstair']);
 
@@ -34,14 +35,7 @@ const CELL = 0.1;
 /** Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut. */
 export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig): PlanSymbol[] {
   if (plane.axis !== 'y' || plane.customPlane || !Number.isFinite(plane.position)) return [];
-  const groups = new Map<string, MeshData[]>();
-  for (const mesh of meshes) {
-    if (!STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase())) continue;
-    const key = `${mesh.modelIndex ?? 0}:${mesh.expressId}`;
-    const group = groups.get(key);
-    if (group) group.push(mesh);
-    else groups.set(key, [mesh]);
-  }
+  const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
   const symbols: PlanSymbol[] = [];
   for (const group of groups.values()) {
     const symbol = stairArrow(group, plane);
@@ -53,33 +47,34 @@ export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: Secti
 function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): PlanSymbol | null {
   // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
   // stringer undersides do not pull the fit down.
-  const cells = new Map<string, { x: number; y: number; h: number }>();
+  // Plan position of a world point, as `projectTo2D` gives it for a cardinal y cut.
+  const ex = projectTo2D(vec3(1, 0, 0), 'y', plane.flipped);
+  const ez = projectTo2D(vec3(0, 0, 1), 'y', plane.flipped);
+  const cells = new Map<number, { x: number; y: number; h: number }>();
   for (const mesh of group) {
     const o = mesh.origin ?? [0, 0, 0];
     const p = mesh.positions;
     for (let i = 0; i + 2 < p.length; i += 3) {
-      const world = vec3(p[i] + o[0], p[i + 1] + o[1], p[i + 2] + o[2]);
-      if (!Number.isFinite(world.x + world.y + world.z)) continue;
-      const q = projectTo2D(world, plane.axis, plane.flipped);
-      const key = `${Math.round(q.x / CELL)}:${Math.round(q.y / CELL)}`;
+      const wx = p[i] + o[0], h = p[i + 1] + o[1], wz = p[i + 2] + o[2];
+      if (!Number.isFinite(wx + h + wz)) continue;
+      const x = wx * ex.x + wz * ez.x, y = wx * ex.y + wz * ez.y;
+      const key = Math.round(x / CELL) * 2 ** 26 + Math.round(y / CELL);
       const cell = cells.get(key);
-      if (!cell) cells.set(key, { x: q.x, y: q.y, h: world.y });
-      else if (world.y > cell.h) { cell.x = q.x; cell.y = q.y; cell.h = world.y; }
+      if (!cell) cells.set(key, { x, y, h });
+      else if (h > cell.h) { cell.x = x; cell.y = y; cell.h = h; }
     }
   }
-  const points: Point2D[] = [];
-  const heights: number[] = [];
-  for (const { x, y, h } of cells.values()) { points.push({ x, y }); heights.push(h); }
+  const points = [...cells.values()];
   const n = points.length;
   if (n < 4) return null;
   let cx = 0, cy = 0, hm = 0;
-  for (let i = 0; i < n; i++) { cx += points[i].x; cy += points[i].y; hm += heights[i]; }
+  for (const q of points) { cx += q.x; cy += q.y; hm += q.h; }
   cx /= n; cy /= n; hm /= n;
   let sxx = 0, sxy = 0, syy = 0, sxh = 0, syh = 0, shh = 0, minH = Infinity;
-  for (let i = 0; i < n; i++) {
-    const x = points[i].x - cx, y = points[i].y - cy, h = heights[i] - hm;
+  for (const q of points) {
+    const x = q.x - cx, y = q.y - cy, h = q.h - hm;
     sxx += x * x; sxy += x * y; syy += y * y; sxh += x * h; syh += y * h; shh += h * h;
-    if (heights[i] < minH) minH = heights[i];
+    if (q.h < minH) minH = q.h;
   }
   if (minH >= plane.position) return null; // every tread is above the cut
   const det = sxx * syy - sxy * sxy;

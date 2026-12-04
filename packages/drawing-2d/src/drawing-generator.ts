@@ -31,7 +31,7 @@ import { GPUSectionCutter } from './gpu-section-cutter.js';
 import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.js';
 import { DrawingSession } from './drawing-session.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
-import { generateWithOpeningSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -260,7 +260,7 @@ export async function generateFloorPlan(
     const config = createSectionConfig('y', cutY, { projectionDepth: 3, scale: 100 });
     // Select the Model-view meshes first: dropping symbolized doors and windows
     // must not change which type-library geometry generate() keeps.
-    return await generateWithOpeningSymbols(selectModelMeshes(meshes), config, options, (drawn) => generator.generate(drawn, config, options));
+    return await generateWithPlanSymbols(selectModelMeshes(meshes), config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }

@@ -30,6 +30,7 @@ import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
+import { drawPlanSymbols2D } from './drawing/drawPlanSymbols2D';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
@@ -753,6 +754,7 @@ export function Drawing2DCanvas({
           ctx.setLineDash([]);
         }
 
+        drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), '#000000');
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
           ctx,
@@ -1138,6 +1140,7 @@ export function Drawing2DCanvas({
 
         ctx.setLineDash([]);
       }
+      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, paperTheme.ink);
 
       ctx.restore();
 

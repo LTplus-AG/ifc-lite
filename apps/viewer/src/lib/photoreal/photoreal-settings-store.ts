@@ -162,7 +162,9 @@ async function withHdriStore<T>(mode: IDBTransactionMode, run: (store: IDBObject
 }
 
 function persistHdri(key: string, value: PhotorealHdri | null): Promise<unknown> {
-  return withHdriStore('readwrite', (store) => value ? store.put(value, key) : store.delete(key));
+  return value
+    ? withHdriStore('readwrite', (store) => store.put(value, key))
+    : withHdriStore('readwrite', (store) => store.delete(key));
 }
 
 /** The HDRI to light with: in memory, else restored once from IndexedDB. */

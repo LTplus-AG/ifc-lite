@@ -271,8 +271,8 @@ export function verify(file) {
     // Use sites: generated children that carry their own pin.
     const uses = {}; const usePins = {};
     // An `element` child has no pin of its own; only a `use` child does.
-    const genOps = generatedOps(doc).ops;
-    const isUse = (name) => genOps.get(name.split(':')[0])?.op.op === 'use';
+    const { ops, nested } = generatedOps(doc);
+    const isUse = (name) => ops.get(name.split(':')[0])?.op.op === 'use';
     for (const [parent, name, p] of generated) {
       if (parent !== n || !isUse(name)) continue;
       const cref = nodes.get(p)?.attributes?.['ifcxparam::ref'];
@@ -303,7 +303,6 @@ export function verify(file) {
       // pinning the use's ref or the slot value.
       const usePin = (op) => { const sv = op.slot && (A[`ifcxparam::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
         return op.ref ?? (sv && { definition: sv.definition, digest: sv.digest }); };
-      const { ops, nested } = generatedOps(doc);
       // A non-shared use whose definition generates children, or is not embedded, is not expanded here.
       for (const u of nested) {
         const inner = docs.get(usePin(u)?.digest); const g = inner && generatedOps(inner);

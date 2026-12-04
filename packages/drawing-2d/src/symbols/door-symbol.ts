@@ -132,8 +132,9 @@ export class DoorSymbolGenerator {
       case 'DOUBLE_SWING_RIGHT':
         return this.generateSwingDoor(center, width, wallDirection, swingDirection, 'right', true);
       case 'DOUBLE_DOOR_SINGLE_SWING':
+        return this.generateDoubleDoor(center, width, wallDirection, swingDirection, false);
       case 'DOUBLE_DOOR_DOUBLE_SWING':
-        return this.generateDoubleDoor(center, width, wallDirection, swingDirection);
+        return this.generateDoubleDoor(center, width, wallDirection, swingDirection, true);
       case 'SLIDING_TO_LEFT':
         return this.generateSlidingDoor(center, width, wallDirection, 'left');
       case 'SLIDING_TO_RIGHT':
@@ -252,7 +253,8 @@ export class DoorSymbolGenerator {
     center: Point2D,
     width: number,
     wallDir: Point2D,
-    swingDir: Point2D
+    swingDir: Point2D,
+    bothWays: boolean
   ): DoorSymbolResult {
     const lines: Line2D[] = [];
     const halfWidth = width / 2;
@@ -296,6 +298,14 @@ export class DoorSymbolGenerator {
       });
     }
     lines.push(...generateArc(this.config.arcSegments, rightHinge, leafWidth, swingDir, -hand as 1 | -1, swingAngleRad));
+
+    // Each leaf also swings the other way: the mirror image across the wall line, drawn as
+    // an arc only, as for a single leaf that swings both ways.
+    if (bothWays) {
+      const opposite: Point2D = { x: -swingDir.x, y: -swingDir.y };
+      lines.push(...generateArc(this.config.arcSegments, leftHinge, leafWidth, opposite, -hand as 1 | -1, swingAngleRad));
+      lines.push(...generateArc(this.config.arcSegments, rightHinge, leafWidth, opposite, hand, swingAngleRad));
+    }
 
     const params: DoorSwingParameters = {
       width,

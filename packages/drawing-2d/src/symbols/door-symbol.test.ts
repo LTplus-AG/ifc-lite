@@ -154,3 +154,45 @@ describe('DoorSymbolGenerator.generateFromOpening with the door frame (#8232)', 
     expect((r.symbol.parameters as DoorSwingParameters).hingePoint.x).toBeCloseTo(11);
   });
 });
+
+// #12620: DOUBLE_DOOR_DOUBLE_SWING leaves swing both ways (IFC4.3 IfcDoorTypeOperationEnum), so
+// each one also gets an arc on the side opposite the swing direction.
+describe('DoorSymbolGenerator: DOUBLE_DOOR_DOUBLE_SWING (#12620)', () => {
+  const generator = new DoorSymbolGenerator();
+  const center = { x: 10, y: 0 };
+  const X = { x: 1, y: 0 };
+  const frames: Array<[string, Point2D, Point2D]> = [
+    ['right-handed', X, { x: 0, y: 1 }],
+    ['X reversed', { x: -1, y: 0 }, { x: 0, y: 1 }],
+    ['Y reversed', X, { x: 0, y: -1 }],
+  ];
+  const side = (p: Point2D, swing: Point2D) => (p.x - center.x) * swing.x + (p.y - center.y) * swing.y;
+
+  for (const [name, wall, swing] of frames) {
+    it(`${name}: each leaf gets an arc on the far side too, closing on its tip and on the closed leaf`, () => {
+      const lines = generator.generateSymbol(center, 2, 'DOUBLE_DOOR_DOUBLE_SWING', wall, swing).lines;
+      const single = generator.generateSymbol(center, 2, 'DOUBLE_DOOR_SINGLE_SWING', wall, swing).lines;
+      expect(single).toHaveLength(2 + 2 * 16);
+      expect(lines).toHaveLength(2 + 4 * 16);
+      expect(lines.slice(0, single.length)).toEqual(single);
+      const hinges = [-1, 1].map((s) => ({ x: center.x + wall.x * s, y: center.y + wall.y * s }));
+      const extra = lines.slice(single.length);
+      for (const l of extra) {
+        for (const p of [l.start, l.end]) {
+          expect(side(p, swing)).toBeLessThan(1e-9);
+          const r = hinges.map((h) => Math.hypot(p.x - h.x, p.y - h.y));
+          expect(Math.min(...r.map((v) => Math.abs(v - 1)))).toBeLessThan(1e-9);
+        }
+      }
+      hinges.forEach((h, i) => {
+        const tip = { x: h.x - swing.x, y: h.y - swing.y };
+        const own = extra.slice(i * 16, (i + 1) * 16);
+        for (const l of own) expect(Math.hypot(l.start.x - h.x, l.start.y - h.y)).toBeCloseTo(1, 9);
+        const ends = [own[0].start, own[own.length - 1].end];
+        expect(ends.some((p) => Math.hypot(p.x - tip.x, p.y - tip.y) < 1e-9)).toBe(true);
+        // the other end rests on the closed leaf, whose free edge is the centre of the opening
+        expect(ends.some((p) => Math.hypot(p.x - center.x, p.y - center.y) < 1e-9)).toBe(true);
+      });
+    });
+  }
+});

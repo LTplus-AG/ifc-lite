@@ -21,10 +21,10 @@ use super::refilter::detach_related_objects;
 /// Property name -> source member atom id, per regenerated set name.
 pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 
-/// Per regenerated set name, the source set it replaces and the relation the
+/// Per regenerated set name, the source set it replaces and the relations the
 /// element reached it through; `None` when two distinct source sets share the
 /// name (`SourceSetIds`, #12616).
-pub(crate) type SourceSets = HashMap<String, Option<(u32, Option<u32>)>>;
+pub(crate) type SourceSets = HashMap<String, Option<(u32, Vec<u32>)>>;
 
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
@@ -161,15 +161,15 @@ impl ReuseByName {
         if !regenerated.contains(name) {
             return;
         }
-        match self.sources.get(name) {
+        match self.sources.get_mut(name) {
             Some(None) => {}
-            Some(Some((seen, _))) if *seen == set => {}
+            Some(Some((seen, rels))) if *seen == set => rels.extend(rel),
             Some(Some(_)) => {
                 self.members.insert(name.to_string(), HashMap::new());
                 self.sources.insert(name.to_string(), None);
             }
             None => {
-                self.sources.insert(name.to_string(), Some((set, rel)));
+                self.sources.insert(name.to_string(), Some((set, rel.into_iter().collect())));
                 self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
             }
         }

@@ -136,17 +136,18 @@ export function collectPropertyAndQuantitySetMutations(
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number>>();
     // The same rule names the set the copy replaces, whose GlobalId it may keep (#12616); null once two do.
-    const sourceSets = new Map<string, { setId: number; relId?: number } | null>() satisfies SourceSetIds;
+    const sourceSets = new Map<string, { setId: number; relIds: number[] } | null>() satisfies SourceSetIds;
     const reuseSourceMembers = (psetName: string, psetId: number, relId?: number): void => {
       if (!regeneratedPsetNames.has(psetName)) return;
       const seen = sourceSets.get(psetName);
+      if (seen?.setId === psetId && relId !== undefined) seen.relIds.push(relId);
       if (seen === null || seen?.setId === psetId) return;
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
         sourceSets.set(psetName, null);
         return;
       }
-      sourceSets.set(psetName, { setId: psetId, relId });
+      sourceSets.set(psetName, { setId: psetId, relIds: relId === undefined ? [] : [relId] });
       sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
     };
 

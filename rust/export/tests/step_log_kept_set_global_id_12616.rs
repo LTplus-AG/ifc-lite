@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MPL-2.0
+
+//! #12616, the Rust twin of `edited-set-keeps-global-id.test.ts`: a regenerated
+//! set keeps the GlobalId of the source set it replaces, and its relation the
+//! GlobalId of a withheld source relation, never one still written.
+
+use std::collections::HashSet;
+
+use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
+
+const SOURCE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);\n\
+#9=IFCWALL('0OSuGGYUFyIf0LtE29OSuI',$,'Wall B',$,$,$,$,$,$);\n\
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);\n\
+#32=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30));\n\
+#33=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#32);\n\
+#60=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);\n\
+#61=IFCPROPERTYSET('4dupSetGlobalId0000001',$,'Pset_Dup',$,(#60));\n\
+#62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',$,$,$,(#8,#9),#61);\n\
+#63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',$,$,$,(#8),#61);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+fn export_edit(set: &str, prop: &str) -> String {
+    let log = MutationLog::from_json(&format!(
+        r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"{set}","propName":"{prop}","newValue":"x","valueType":0}}]}}"#
+    ))
+    .expect("log");
+    let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), &log).expect("export");
+    let guids: Vec<&str> = output.lines().filter_map(|l| l.split_once("('").map(|(_, rest)| &rest[..rest.find('\'').unwrap_or(0)])).filter(|g| g.len() == 22).collect();
+    assert_eq!(guids.iter().collect::<HashSet<_>>().len(), guids.len(), "a GlobalId written twice:\n{output}");
+    output
+}
+
+/// The first line of type `ty` containing `needle`.
+fn line_of<'a>(output: &'a str, ty: &str, needle: &str) -> &'a str {
+    output.lines().find(|l| l.contains(&format!("={ty}(")) && l.contains(needle)).unwrap_or_else(|| panic!("no {ty} with {needle}:\n{output}"))
+}
+
+#[test]
+fn an_edited_set_of_one_element_keeps_its_global_ids() {
+    let output = export_edit("Pset_Own", "A");
+    let set = line_of(&output, "IFCPROPERTYSET", "'Pset_Own'");
+    assert!(set.contains("('1ownSetGlobalId0000001'") && !set.starts_with("#32="), "{output}");
+    let set_ref = format!(",#{});", &set[1..set.find('=').unwrap()]);
+    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('1ownRelGlobalId0000001'"), "{output}");
+}
+
+#[test]
+fn of_two_relations_the_withheld_one_gives_its_global_id() {
+    let output = export_edit("Pset_Dup", "D");
+    // The TS twin also asserts #61 is still written; Rust withholds it (#12647).
+    let copy = output.lines().find(|l| l.contains("'Pset_Dup'") && !l.starts_with("#61=")).expect("copy");
+    let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
+    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('4dupRelOwnGlobalId0001'"), "{output}");
+}

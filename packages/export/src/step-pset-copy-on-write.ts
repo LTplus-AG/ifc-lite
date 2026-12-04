@@ -38,11 +38,21 @@ import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import { readLeadingGuid } from './merged-guid.js';
 
 /**
- * By set name, the source set a regenerated set replaces and the relation the
+ * By set name, the source set a regenerated set replaces and the relations the
  * element reached it through (none for a type object's own set); null when two
  * distinct source sets share the name, so neither is the one replaced (#12616).
  */
-export type SourceSetIds = ReadonlyMap<string, { setId: number; relId?: number } | null>;
+export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[] } | null>;
+
+/** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
+export interface KeptSetGlobalIdOptions {
+  /**
+   * Give every regenerated set and relation a new GlobalId, as before #12616.
+   * The merge bake sets it: there a kept GlobalId would unify the edited set
+   * onto another model's unedited copy, and the edit would be lost.
+   */
+  freshEditedSetGlobalIds?: boolean;
+}
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -172,8 +182,9 @@ export function unmodifiedSourceMembers(
  * the source record it replaces (#12616), so a tool tracking the set by
  * GlobalId still finds it. Only a record this export withholds qualifies: a
  * set or relation still shared with another element is written too, and must
- * not see its GlobalId twice. Only once, so two elements copying one withheld
- * set do not both claim it. `claimed` spans the whole export.
+ * not see its GlobalId twice. Only once, so when two elements copy one withheld
+ * set, the element edited first keeps it (both writers walk edits in that
+ * order). `claimed` spans the whole export.
  */
 export function keptSourceGlobalIds(
   pass: ExportPass,
@@ -183,9 +194,9 @@ export function keptSourceGlobalIds(
 ): (setName: string, part: 'set' | 'rel') => string | undefined {
   return (setName, part) => {
     const source = sourceSets?.get(setName);
-    const id = part === 'set' ? source?.setId : source?.relId;
     const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
-    if (id === undefined || !withheld.has(id) || claimed.has(id)) return undefined;
+    const id = (part === 'set' ? [source?.setId] : source?.relIds ?? []).find((c) => c !== undefined && withheld.has(c) && !claimed.has(c));
+    if (id === undefined) return undefined;
     const text = entityLineText(ctx, id);
     const guid = text === null ? null : readLeadingGuid(text);
     if (guid === null) return undefined;

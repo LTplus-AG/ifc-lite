@@ -101,7 +101,7 @@ export function generatePropertyAndQuantitySetEntities(
       options.guidRandom,
       sourceMembers,
       canReferenceSourceMember,
-      keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
+      options.freshEditedSetGlobalIds ? undefined : keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;

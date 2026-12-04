@@ -55,11 +55,12 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
 }
 
-/// `keptSourceGlobalIds`: the GlobalId of source record `id` when this export
-/// withholds it and no earlier copy kept it, so a set that wholly replaces one
-/// from the file keeps its identity and none is written twice (#12616).
-fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, id: Option<u32>) -> Option<String> {
-    let id = id.filter(|id| pass.skip.contains(id) && !claimed.contains(id))?;
+/// `keptSourceGlobalIds`: the GlobalId of the first source record of `ids`
+/// this export withholds and no earlier copy kept, so a set that wholly
+/// replaces one from the file keeps its identity and none is written twice;
+/// the element edited first keeps it (#12616).
+fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
+    let id = ids.iter().copied().find(|id| !pass.fresh_set_global_ids && pass.skip.contains(id) && !claimed.contains(id))?;
     let guid = source_global_id(pass, id).filter(|g| ifc_lite_core::guid::is_global_id_shaped(g))?;
     claimed.insert(id);
     Some(guid)
@@ -119,8 +120,9 @@ fn pset_lines(
             refs.push(format!("#{id}"));
         }
         let set_id = pass.allocate()?;
-        let source = source_sets.get(&pset.name).copied().flatten();
-        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| set)).unwrap_or_else(|| global_id(pass, host, set_id));
+        let source = source_sets.get(&pset.name).and_then(Option::as_ref);
+        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
+            .unwrap_or_else(|| global_id(pass, host, set_id));
         lines.push((
             set_id,
             format!("#{set_id}=IFCPROPERTYSET('{guid}',{owner},{},$,({}));", quoted(&pset.name), refs.join(",")),
@@ -132,7 +134,8 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = kept_global_id(pass, claimed, source.and_then(|(_, rel)| rel)).unwrap_or_else(|| global_id(pass, host, rel_id));
+            let guid = kept_global_id(pass, claimed, source.map(|(_, rels)| rels.as_slice()).unwrap_or_default())
+                .unwrap_or_else(|| global_id(pass, host, rel_id));
             lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
         }
     }

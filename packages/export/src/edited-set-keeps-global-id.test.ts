@@ -5,9 +5,10 @@
 /**
  * #12616: editing one value of a property set from the file regenerates the
  * set, and the copy keeps the GlobalId of the set it wholly replaces, and of
- * the relation when that related this element alone. A set or relation still
- * written for another element keeps its own GlobalId, and no GlobalId appears
- * twice.
+ * the relation when no element is left on it. A set or relation still written
+ * for another element keeps its own GlobalId, and no GlobalId appears twice.
+ * When two elements copy one set, the first copy keeps it. A merge bake keeps
+ * none, so the edited set cannot unify onto another model's copy.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
 
 const WALL = 8;
 const OTHER_WALL = 9;
@@ -42,16 +44,26 @@ DATA;
 #51=IFCPROPERTYSET('3twoRelSetGlobalId0001',$,'Pset_TwoRels',$,(#50));
 #52=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',$,$,$,(#8),#51);
 #53=IFCRELDEFINESBYPROPERTIES('3twoRelRelBGlobalId001',$,$,$,(#9),#51);
+#60=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);
+#61=IFCPROPERTYSET('4dupSetGlobalId0000001',$,'Pset_Dup',$,(#60));
+#62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',$,$,$,(#8,#9),#61);
+#63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',$,$,$,(#8),#61);
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function exportEdited(source: string, edit: (view: MutablePropertyView) => void): Promise<string> {
-  const store: IfcDataStore = await new IfcParser().parseColumnar(
-    new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+const parse = (source: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(
+  new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+function editedView(store: IfcDataStore, edit: (view: MutablePropertyView) => void): MutablePropertyView {
   const view = new MutablePropertyView(null, 'm');
   view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
   edit(view);
-  const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+  return view;
+}
+
+async function exportEdited(source: string, edit: (view: MutablePropertyView) => void): Promise<string> {
+  const store = await parse(source);
+  const { content } = new StepExporter(store, editedView(store, edit)).export({ schema: 'IFC4', applyMutations: true });
   return new TextDecoder().decode(content);
 }
 
@@ -117,6 +129,28 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(globalIdOf(copy)).not.toBe('3twoRelSetGlobalId0001');
     expect(globalIdOf(relationOf(text, copy, WALL))).toBe('3twoRelRelAGlobalId001');
     expectNoGlobalIdTwice(text);
+  });
+
+  it('of two relations naming the set, the one this element alone was on gives its GlobalId', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_Dup', 'D', 'x', PropertyValueType.Label));
+    expect(text).toContain("#61=IFCPROPERTYSET('4dupSetGlobalId0000001'");
+    const copy = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Dup').find((l) => !l.startsWith('#61='))!;
+    expect(globalIdOf(relationOf(text, copy, WALL))).toBe('4dupRelOwnGlobalId0001');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('merging the file with an edited copy of it keeps the edit', async () => {
+    const original = await parse(SOURCE);
+    const edited = await parse(SOURCE);
+    const view = editedView(edited, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    const { content } = await new MergedExporter([
+      { id: 'a', name: 'A', dataStore: original },
+      { id: 'b', name: 'B', dataStore: edited, mutationView: view },
+    ]).exportAsync({ schema: 'IFC4' });
+    const text = new TextDecoder().decode(content);
+    const value = /^#(\d+)=IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('changed'\)/m.exec(text)?.[1];
+    expect(value).toBeDefined();
+    expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own').some((l) => new RegExp(`[(,]#${value}[,)]`).test(l))).toBe(true);
   });
 
   // The model the issue was reported on. Fixtures are not committed (AGENTS.md): skipped when absent, fetched with `pnpm fixtures`.

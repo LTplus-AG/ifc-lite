@@ -125,7 +125,7 @@ export class SVGExporter {
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);
-    svg += this.createDefs(drawing, scale.factor);
+    svg += this.createDefs();
 
     // Layer: DXF reference underlays (bottom-most, issue #1782)
     for (const underlayOptions of underlays) {
@@ -194,7 +194,7 @@ export class SVGExporter {
     const transform = computeTransform(bounds, paperSize, scale, padding);
 
     let svg = this.createHeader(paperSize, backgroundColor);
-    svg += this.createPolygonDefs(scale.factor);
+    svg += this.createDefs();
     svg += this.createHatchingLayer(polygons, transform, scale.factor);
     svg += '</svg>';
 
@@ -216,18 +216,8 @@ export class SVGExporter {
 `;
   }
 
-  private createDefs(drawing: Drawing2D, scaleFactor: number): string {
-    let defs = '  <defs>\n';
-    defs += createHatchPatternDefs(scaleFactor);
-    defs += '  </defs>\n';
-    return defs;
-  }
-
-  private createPolygonDefs(scaleFactor: number): string {
-    let defs = '  <defs>\n';
-    defs += createHatchPatternDefs(scaleFactor);
-    defs += '  </defs>\n';
-    return defs;
+  private createDefs(): string {
+    return `  <defs>\n${createHatchPatternDefs()}  </defs>\n`;
   }
 
   private createLineLayer(

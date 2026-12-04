@@ -100,9 +100,10 @@ describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edi
   });
   it('a blank CRS Name beside a conversion set is named by its TargetCRS, as the reader says', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000)}\n${attach(100, 6)}`);
-    m.view().setProperty(6, 'ePSet_MapConversion', 'TargetCRS', 'EPSG:2056', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    // A name other than the set's own, so a stale read of the old Name cannot pass.
+    m.view().setProperty(6, 'ePSet_MapConversion', 'TargetCRS', 'EPSG:21781', PropertyValueType.Label, undefined, false, 'IfcLabel');
     m.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
-    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:21781');
     await trueOrUntrusted(m.bim);
   });
 });

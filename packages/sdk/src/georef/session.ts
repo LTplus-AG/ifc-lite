@@ -175,9 +175,8 @@ export class GeoreferencingSession {
   /**
    * An IFC2X3 write lives in ordinary property sets, which any later property
    * edit or deletion can change; read them back from the overlay so `get()`
-   * stays what the export will say. The reader takes `ePSet_ProjectedCRS`
-   * only alongside an operation set, so without one nothing is georeferenced
-   * (the IfcSite fallback aside). The IFC4X3 operation sets
+   * stays what the export will say. A named `ePSet_ProjectedCRS` with no
+   * operation set reads as that CRS with no placement (#12665). The IFC4X3 operation sets
    * (`ePSet_RigidOperation` & co) are not read back: while one is present the
    * result is the file's own reading (`source`, when the caller already has
    * it), untrusted.
@@ -212,8 +211,10 @@ export class GeoreferencingSession {
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
     // A named ePSet_ProjectedCRS with no operation set still declares its CRS, as the reader says (#12665).
-    if (!mc && crs?.Name === undefined) return none();
+    if (!mc && String(crs?.Name ?? '').trim() === '') return none();
     const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes | null);
+    // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.
+    state.pending = this.hasPendingChanges();
     // The unit's resolution is the source reading's while the label is the file's own; a label the session
     // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.
     const unit = state.ProjectedCRS?.MapUnit;

@@ -279,7 +279,9 @@ export function extractEPSetMapConversion(
   const crs: CrsPset | null = crsPset
     ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
     : null;
-  const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
+  // A blank name is no name, as in Rust: a CRS-only set without one declares nothing (#12665).
+  const named = (value: string | number | undefined) => { const s = asString(value); return s?.trim() ? s : undefined; };
+  const crsName = named(crs?.values['Name']) ?? named(values['TargetCRS']);
   const projectedCRS = crsFromPset(crs, crsName, idOwner.expressId);
 
   // The twin of the refusal in `georef-map-conversion.ts`: a placement

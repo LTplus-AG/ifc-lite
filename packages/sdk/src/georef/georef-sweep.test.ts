@@ -194,6 +194,8 @@ describe('sweep: the per-store index and the view answer correctly across a SEQU
     expect(b.bim.georef.get().untrusted).toBeUndefined();
     expect(b.bim.georef.get().hasGeoreference).toBe(true);
     // a keeps its ePSet_ProjectedCRS: a CRS with no placement (#12665).
+    expect(a.bim.georef.get().hasGeoreference).toBe(true);
+    expect(a.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
     expect(a.bim.georef.get().MapConversion).toBeNull();
     b.bim.mutate.setAttribute({ modelId: 'model', expressId: 106 }, 'Name', 'Zz');
     expect(isDeepStrictEqual(comparable(a.bim.georef.get()), comparable(await reparsed(a.bim)))).toBe(true);

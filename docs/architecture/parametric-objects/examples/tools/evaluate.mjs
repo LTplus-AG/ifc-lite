@@ -316,7 +316,11 @@ export function runFlex(doc, packages = {}) {
       }
       if ((c.expect.error ?? null) !== (raised ?? null)) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${raised ?? 'none'}`);
       if (c.expect.geometry !== undefined && c.expect.geometry !== 'none') problems.push(`geometry: expected "none" or absent, got ${JSON.stringify(c.expect.geometry)}`);
-      else if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected');
+      else if ((c.expect.geometry === 'none') === geometry) {
+        // Name the checks whose expressions raised, with their messages.
+        const raisedChecks = Object.entries(r.errors || {}).map(([id, m]) => `check ${id}: ${m}`).join('; ');
+        problems.push(geometry ? 'expected no geometry' : `evaluation ended in an error, but geometry is expected${raisedChecks ? ` (${raisedChecks})` : ''}`);
+      }
     });
     return { index: i + 1, problems: tool.length ? tool : problems, derived: r.derived, checks: r.checks };
   });

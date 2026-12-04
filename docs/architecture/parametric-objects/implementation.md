@@ -327,7 +327,7 @@ M1b adds tables, packages, ports and the baked-only port validation contract. M1
 draft [export mapping](export-ifc4.md), publishes an expected IFC4 export of the catalog example
 with its IDS, pins the validation rules version and checks the IFC4 export against the
 EN 17549-2 subset.
-M2 adds host cut fixtures, 2D, datums and view cuts; M3 paths, joins and `profileSet`; M4
+M2 adds host cut fixtures, 2D, datums, view cuts, the 1.1 ops and builtins; M3 paths, joins and `profileSet`; M4
 generative identity.
 
 ## Milestones

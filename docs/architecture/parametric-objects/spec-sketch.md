@@ -944,7 +944,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A missing context field or a read of an unbound optional context (1.1) | any | [Context](#context) |
 | A computed `ifc` enumeration value that is not a member | any | [Properties and IFC attributes](#properties-and-ifc-attributes) |
 | A string or list over its cap, and the other deterministic evaluation limits | any | [Resource limits](#resource-limits) |
-| A value outside its range or off its step | 4; 6 for a value a `use` binds | [step 4](#steps) |
+| A value outside its range or off its step | 4; 6 for a nested definition's resolved value | [step 4](#steps) |
 | A slot candidate over a limit that sums over the expanded tree; a cycle that closes through a slot value | 4 | [step 4](#steps) |
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
@@ -979,9 +979,9 @@ arguments, and an error that reaches only an envelope the effective profile leav
      nested definition, whether a `use` binds it or a slot value's `values` carries it, is tested
      against the nested input's range and step when step 6 expands the `use`; a failure is an
      evaluation error of the top-level instance, with the same codes.
-   * **Type-node values** are tested once, on the type node
-     ([Expanding a type node](#expanding-a-type-node) step 7); when that test fails, its occurrences
-     are not evaluable. An instance override of a type-scoped input is only a validation error of
+   * **Type-node values** are tested once, on the type node, and the nested `values` of a slot
+     value are not tested here but under Values; the occurrences of an invalid type node
+     ([Expanding a type node](#expanding-a-type-node) step 7) are not evaluable. An instance override of a type-scoped input is only a validation error of
      the instance's node; the instance is not evaluable.
    * **Slot candidates.** A candidate is a document: it loads or fails by itself, never depending
      on a node's values. An instance whose slot value resolves to a candidate that fails to load,
@@ -995,8 +995,9 @@ arguments, and an error that reaches only an envelope the effective profile leav
    evaluation error, so step 9 applies; a failed `warning` check is a lint warning. An error in a
    check's expression fails that check with severity `error`; the other checks are still evaluated.
 6. **Geometry** per representation in the effective profile. Expanding a `use` tests the nested
-   definition's resolved values as step 4 says and evaluates its checks as step 5 says. Only expanded uses are checked: those inside the effective
-   profile and in taken `when` and `switch` branches.
+   definition's resolved values as step 4 says and evaluates its checks as step 5 says. Only
+   expanded uses are checked: those inside the effective profile and in taken `when` and `switch`
+   branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error; with no boolean mesh
    rule yet, two kernels can disagree on it ([Annex C](#annex-c-open-items) item 57).
@@ -1014,7 +1015,7 @@ arguments, and an error that reaches only an envelope the effective profile leav
 | stale | `stale` | An instance whose stamps no longer match its inputs; its stored geometry stays until it is rebaked. |
 | failed | `failed`, or none | An instance whose evaluation ended in an evaluation error; it stores no new result. |
 | pending | none | An instance that a watchdog or a per-file limit stopped ([Resource limits](#resource-limits)), or that waits for evaluation; not an error. |
-| not evaluable | none | Never evaluated: its definition or a slot candidate fails to load, is unresolved or is not pinned, its type node fails the value test, its node overrides a type-scoped input, or its file exceeds an intake limit ([steps](#steps) 1 to 4). Its stored body is shown with a diagnostic unless the file is over an intake limit. |
+| not evaluable | none | Never evaluated: its definition or a slot candidate fails to load, is unresolved or is not pinned, its type node is invalid ([Expanding a type node](#expanding-a-type-node) step 7), its node overrides a type-scoped input, or its file exceeds an intake limit ([steps](#steps) 1 to 4). Its stored body is shown with a diagnostic unless the file is over an intake limit. |
 | current, unverified | none | `current` only after the reader evaluated the instance locally; `unverified` when it checked only stamps and digests, or skipped the digest check. |
 
 A reader computes every status; a marker is the value of `ifclite::param::stale`. Any party may set
@@ -1040,8 +1041,10 @@ evaluation ends in an evaluation error, a failed `error` check included; an abse
 expects that evaluation does not end in an evaluation error. `error` names the code the case must
 raise: `range` or `step` for a rejected value, or an error code ([Annex C](#annex-c-open-items)
 item 8); an absent `error` expects that no value is rejected and no error code is raised. A failed
-`error` check raises no code, so a case that expects one writes `checks: {<id>: "fail"}` and
-`geometry: "none"` without `error`. `derived`, `checks`, `ports` and `properties` are compared only
+`error` check, or an evaluation error that reaches a check and so fails it, raises no code, so a
+case that expects one writes `checks: {<id>: "fail"}` and `geometry: "none"` without `error`.
+`expect.checks` names the root definition's checks only; a failed check of a nested definition is
+expected with `geometry: "none"` alone. `derived`, `checks`, `ports` and `properties` are compared only
 when present, and a check or derived value not listed is not compared. After a value rejected in
 [step 4](#steps) no derived value or check is computed, so a non-empty `derived` or `checks`
 expectation fails the case; after a nested value rejected in step 6 the root's derived values and
@@ -1497,9 +1500,9 @@ Each item names the section it belongs to.
 1. Status: the normative text grammar, op catalogue with every field, hash byte vectors, record schemas and conformance vectors are M0 deliverables, not yet dated ([front matter](#ifcx-param-spec-sketch), [milestones](implementation.md#milestones)).
 2. The canonical record schema (M0) ([Glossary](#glossary)).
 3. Frame convention lint (M1b) is not written ([Frame convention](#frame-convention)).
-4. Remaining op member defaults and signatures beyond the closed lists; what `place`, `mirror` and `element` produce (the frame `place` composes, the plane through which origin `mirror` reflects, and an `element` child's record, values and identity); whether an op named in a `difference`, `union`, `place` or `mirror` `of` is also drawn on its own, and whether an `emit: false` operand takes part ([Ops](#ops), [Member kinds](#member-kinds)).
+4. Remaining op member defaults and the remaining v1.0 signatures beyond the closed lists (M0); what `place`, `mirror` and `element` produce (the frame `place` composes, the plane through which origin `mirror` reflects, and an `element` child's record, values and identity) (M2); whether an op named in a `difference`, `union`, `place` or `mirror` `of` is also drawn on its own, and whether an `emit: false` operand takes part ([Ops](#ops), [Member kinds](#member-kinds)).
 5. Full unit table, other catalog units, remaining base units and the compound-unit grammar (`kg/m3`, `W/(m2.K)`), an M0 deliverable ([Units](#units)).
-6. Signatures of `switch`, `len`, `at`, `sum`, `flatten` (M2) ([Builtins](#builtins)).
+6. Signatures of `switch`, `len`, `at`, `sum`, `flatten`, and the result of an empty `sum` (M2) ([Builtins](#builtins)).
 7. The closed per-class `ifc` attribute allowlist (M0) ([Properties and IFC attributes](#properties-and-ifc-attributes)).
 8. Error codes (M0), for flex `error`, limits and the error model ([Flex cases](#flex-cases), [Resource limits](#resource-limits)).
 9. How a definition names the packages of a split catalog: its `catalog` member names one package id, while a type node pins the package that holds its row ([Tables and data packages](#tables-and-data-packages)).

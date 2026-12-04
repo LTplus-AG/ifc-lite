@@ -90,7 +90,9 @@ length. `derived` expressions form a DAG; cycles are a load error.
 * **Cost.** The static cost bound and runtime counters are in
   [0017](0017-resource-limits.md).
 
-Signatures, golden vectors, the text grammar and the full unit table are M0 deliverables.
+The v1.0 builtin signatures, golden vectors, the text grammar and the full unit table are M0
+deliverables; the signatures of the five 1.1 builtins (`switch`, `len`, `at`, `sum`, `flatten`)
+are M2.
 
 ### Consequences
 

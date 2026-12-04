@@ -32,10 +32,10 @@ store meshes ([0006](0006-always-baked-geometry.md)). Ops address named anchors 
 outputs (from v1.1 also datums), never faces or edges.
 
 The ops (profiles, solids and structure), their common members and the members of each op
-are in the [spec sketch](../spec-sketch.md#ops). Later groups: `place`, `mirror` and `element`
-in v1.1; the 2D ops `line`, `arc` and `polyline` in v1.1
-([0016](0016-2d-symbols-and-representations.md)); `sweep`, `sweepLayers`, `polyline3` and
-`clips: list<plane>` on solids in v1.2 ([0015](0015-materials-and-layer-sets.md)). `fill`, `textAnchor` and an optional derived
+are in the [spec sketch](../spec-sketch.md#ops). Later groups: `place`, `mirror`, `element`
+and the 2D ops `line`, `arc` and `polyline` ([0016](0016-2d-symbols-and-representations.md))
+in v1.1; `sweep`, `sweepLayers`, `polyline3` and `clips: list<plane>` on solids in v1.2
+([0015](0015-materials-and-layer-sets.md)). `fill`, `textAnchor` and an optional derived
 `section` are named but pending: they have no members yet, so no release allows them. The v1.0
 worked examples are a wall-hung basin and a pipe elbow ([examples](../examples/README.md)).
 The member lists there are closed in every release; defaults and the remaining signatures are

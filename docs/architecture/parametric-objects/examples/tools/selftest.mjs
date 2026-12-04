@@ -461,7 +461,8 @@ const direct = [
       && throws(() => evaluator(check({ op: 'lookup', args: [ref('t'), { op: 'list', args: [] }, lit('v'), lit('nearest')] }), {}).run())
       && evaluator(unset, {}).run().errors.c === 'unset input u'
       && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'fail' }, geometry: 'none' } }] })[0].problems.join() === ''
-      && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'pass' }, geometry: 'none' } }] })[0].problems.join() === 'check c: expected pass, computed fail (unset input u)'; }],
+      && runFlex({ ...unset, flex: [{ values: {}, expect: { checks: { c: 'pass' }, geometry: 'none' } }] })[0].problems.join() === 'check c: expected pass, computed fail (unset input u)'
+      && runFlex({ ...unset, flex: [{ values: {}, expect: {} }] })[0].problems.join() === 'evaluation ended in an error, but geometry is expected (check c: unset input u)'; }],
   ['a flex values key that names no input fails the case', () => {
     const doc = { inputs: { w: { type: 'length', default: len('1') } }, flex: [{ values: { v: len('2') }, expect: {} }, { values: { w: len('2') }, expect: {} }] };
     const [bad, good] = runFlex(lowered(doc));

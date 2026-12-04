@@ -31,7 +31,7 @@ const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPa
 import { ChangesPanel } from '@/components/viewer/ChangesPanel';
 import { ChangeSetPanel } from '@/components/viewer/change-sets/ChangeSetPanel';
 import { CostPanel } from '@/components/viewer/CostPanel';
-import { EnvironmentPanel } from '@/components/viewer/EnvironmentPanel';
+const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
 import { MeasurementsPanel } from '@/components/viewer/MeasurementsPanel';
 import { PlacementPanel } from '@/components/viewer/placement/PlacementPanel';
 import { ModelInspectorPanel } from '@/components/viewer/model-inspector/ModelInspectorPanel';
@@ -205,7 +205,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'flow': return <FlowPanelBody />;
     case 'document': return <DocumentPanelBody />;
     case 'cost': return <CostPanel onClose={onClose} />;
-    case 'environment': return <EnvironmentPanel onClose={onClose} />;
+    case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;
     case 'pointclouds': return <PointCloudPanelBody onClose={onClose} />;

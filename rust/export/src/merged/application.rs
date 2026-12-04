@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::plan::{ModelIndex, ModelPlan};
 use ifc_lite_core::parser::StepRecord;
+use ifc_lite_core::slot::IfcApplication;
 
 /// Final ids of the applications written so far, by version + full name + identifier.
 pub(super) type WrittenApplications = HashMap<Vec<u8>, u32>;
@@ -21,7 +22,11 @@ pub(super) type WrittenApplications = HashMap<Vec<u8>, u32>;
 fn application_key(line: &[u8]) -> Option<Vec<u8>> {
     // An unreadable attribute is no basis for calling two records one application.
     let record = StepRecord::parse(line)?;
-    let attributes = [record.attr(1)?, record.attr(2)?, record.attr(3)?];
+    let attributes = [
+        record.attr(IfcApplication::VERSION.index())?,
+        record.attr(IfcApplication::APPLICATION_FULL_NAME.index())?,
+        record.attr(IfcApplication::APPLICATION_IDENTIFIER.index())?,
+    ];
     let capacity = attributes.iter().map(|attr| attr.len()).sum::<usize>()
         + 3 * std::mem::size_of::<usize>();
     let mut key = Vec::with_capacity(capacity);

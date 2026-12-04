@@ -45,7 +45,7 @@ sketch](../spec-sketch.md#tables-and-data-packages).
 * **Unset inputs.** A missing value key or a `null` cell leaves an input unset. Reading an
   unset input gives its declared default; without a default, reading it is an error except
   inside `isSet(name)` ([Unset](../spec-sketch.md#unset)).
-* **Allowed values.** A quantity or integer input takes `range` and `step`. A `length` input may
+* **Allowed values.** A quantity or integer input may take `range` and `step`, either or both. A `length` input may
   instead take an `allowed` list or segmented `steps`, such as 300 to 600 mm in steps of 50 mm, then 600 to 1200 mm in steps of
   100 mm ([Inputs](../spec-sketch.md#inputs)).
 * **Scope.** Values a type node supplies are tested once, on the type node: a value outside

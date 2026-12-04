@@ -979,9 +979,8 @@ and the value and slot keys of the pinned definition's `definitionKey` that name
 any other key with those prefixes is a validation error. Absent keys are omitted. A mismatch is a
 recheck trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged,
 the writer refreshes `inputsHash` without re-meshing; otherwise the object is stale. `A` does not
-cover the project's bake profile, so a writer that changes the bake profile MUST recheck the same
-way every object whose effective profile changes; a writer without an evaluator MUST mark each such
-object stale. How a reader without an evaluator detects a profile change that arrives in another
+cover the project's bake profile, and `sourceHash` does, so a writer that changes the bake profile
+MUST rebake, or mark stale, every object whose effective profile changes. How a reader without an evaluator detects a profile change that arrives in another
 layer is open ([Annex C](#annex-c-open-items) item 71).
 
 **`dependencies`.** The record lists the document digests evaluation read: `definition`, `uses` (use
@@ -1021,8 +1020,8 @@ any name, and only locally provisioned digest pins authorise evaluation
 ([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)).
 
 **Strings are data.** A reader, exporter or viewer MUST NOT interpret a string from a definition,
-package or layer as markup, a path, a formula or STEP syntax unless this document gives that
-member the meaning, such as an expression or the node path in a `ref`, and MUST encode every string
+package or layer as markup, a path, a formula or STEP syntax unless this document or the IFCX
+carrier gives that member the meaning, such as an expression or the node path in a `ref`, and MUST encode every string
 for its target. A URI member that is not an absolute `https` URI without user information is a load error. A
 loader MUST take fetch locations only from local policy, never from model data. A duplicate member
 name in a definition or a package is a load error, and in an extension attribute a validation

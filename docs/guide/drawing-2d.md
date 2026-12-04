@@ -22,7 +22,7 @@ Each drawing includes:
 | **Projection lines** | Visible geometry beyond the cut plane |
 | **Hidden lines** | Occluded geometry rendered as dashed lines |
 | **Hatching** | Material-based fill patterns (concrete, masonry, insulation, etc.) |
-| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; stair arrows from `generateStairArrow` |
+| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; walking-line UP arrows on stair flights with `stairArrows: true` |
 | **Annotations** | Dimensions and labels |
 
 IFC export includes the active model's Distance measurements, linear dimensions
@@ -189,6 +189,8 @@ console.log(`${drawing.stats.projectionLineCount} projection lines`);
 ```
 
 With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without them a door swings `SINGLE_SWING_LEFT` at its mesh width. A door whose operation has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
+
+With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP arrow (`kind: 'stair-arrow'`) for each `IfcStairFlight` and `IfcStair` with treads below the cut. The arrow starts at the lowest tread on the flight's centre line and points up the run; it stops at the cut for a flight that crosses it. The direction comes from the rise of the flight's own geometry, so a flight that does not rise along one straight run, such as a spiral stair, gets no arrow. The flight body is still drawn. `buildStairArrowSymbols(meshes, plane)` returns the same arrows for callers that cut their own meshes.
 
 ### Generating a Section
 

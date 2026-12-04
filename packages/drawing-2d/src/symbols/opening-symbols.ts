@@ -22,7 +22,7 @@ import { WindowSymbolGenerator } from './window-symbol.js';
 import { buildStairArrowSymbols } from './stair-arrow-symbols.js';
 import { parseDoorOperation, parseWindowPartitioning } from '../openings/operation-types.js';
 
-/** Symbolic plan linework standing in for a door or window. */
+/** Symbolic plan linework: a door or window standing in for its body, or a stair flight's walking-line arrow. */
 export interface PlanSymbol {
   kind: 'door' | 'window' | 'stair-arrow';
   entityId: number;

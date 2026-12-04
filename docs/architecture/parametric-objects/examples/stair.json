@@ -1,4 +1,5 @@
 {
+  "form": "source",
   "id": "example.org/stairs/straight-flight",
   "version": "0.1.0",
   "language": "ifcx-param/1.0",

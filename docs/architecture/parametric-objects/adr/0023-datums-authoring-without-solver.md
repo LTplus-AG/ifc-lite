@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Datums: reference planes without a solver
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review.
+**Release:** v1.1. Frame datums derived from expressions are v1.3.
+
+Decided in review rounds 1 to 3; awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -53,3 +55,5 @@ Chosen option: "named datums". Detail is in the [spec sketch](../spec-sketch.md#
 
 Round 2 (R2-8): datums live in named frames, which may be derived; frame use rule; scope
 limited to catalog products, openings and framed assemblies.
+
+Round 3 (R3-1): release marked. No change of substance.

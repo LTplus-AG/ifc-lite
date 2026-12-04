@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Parameter identity, labels and UI hints
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review.
+**Release:** v1.0.
+
+Decided in review rounds 1 to 3; awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -35,13 +37,16 @@ Chosen option: "stable id, labels, URI, `ui` block".
   not by id or label. A bSDD URI is preferred; when bSDD has no matching property, a
   publisher may mint its own URI with dimension and unit per ISO 23386. Distinct concepts
   get distinct URIs (a window's width is not a wall's thickness).
-* `ui` holds `group`, `order`, `tooltip`, `hidden`, `readOnly`, and `enabled` / `visible`
-  as expressions.
+* `ui` holds literal-only `group`, `order`, `tooltip`, `hidden` and `readOnly`, and
+  `enabled` and `visible`, which take expressions.
 * Two digests per definition ([spec sketch](../spec-sketch.md#hashes)). The **document
   digest** covers every canonical byte and is what pins verify. The **evaluation digest**
-  drops `version`, `licence`, `outputGrant`, `migrations`, `flex` and every `label`,
-  `description`, `ui` and `message`, and reduces nested pins to ids. `sourceHash` uses the
-  evaluation digest, so a metadata-only release does not make instances stale.
+  removes metadata only at locations the schema defines, never by key name elsewhere:
+  top-level `version`, `licence`, `outputGrant`, `migrations`, `flex`, `label`,
+  `description`, `manufacturer` and `uri`; `label`, `description` and `ui` of each input;
+  `message` of each check; `property` and `article` table columns. Nested pins reduce to
+  ids. `sourceHash` uses the evaluation digest, so a metadata-only release does not make
+  instances stale.
 
 ### Consequences
 
@@ -55,3 +60,6 @@ Chosen option: "stable id, labels, URI, `ui` block".
 Round 2 (R2-3, R2-8): document and evaluation digests named, with the full list of dropped
 members; publisher-minted URIs allowed under ISO 23386; distinct URIs for distinct
 concepts.
+
+Round 3 (R3-2, R3-6): metadata stripped only at schema-defined locations; `ui` fields
+split into literal and expression sets.

@@ -1,0 +1,81 @@
+{
+  "form": "source",
+  "id": "example.org/sanitary/wall-basin",
+  "version": "1.0.0",
+  "language": "ifcx-param/1.0",
+  "class": "IfcSanitaryTerminal",
+  "manufacturer": "Example Sanitary Ltd",
+  "uri": "https://example.org/ifcx-param/sanitary/wall-basin/1.0.0.json",
+  "licence": "Apache-2.0",
+  "outputGrant": "ifcx-param-output-1.0",
+
+  "inputs": {
+    "width": { "type": "length", "default": {"q": "600", "u": "mm"},
+               "range": [{"q": "400", "u": "mm"}, {"q": "900", "u": "mm"}], "step": {"q": "10", "u": "mm"},
+               "schedulable": true, "uri": "https://example.org/dict/prop/BasinWidth",
+               "label": {"en": "Width", "de": "Breite"}, "ui": {"group": "dimensions", "order": 1} },
+    "depth": { "type": "length", "default": {"q": "450", "u": "mm"},
+               "range": [{"q": "300", "u": "mm"}, {"q": "600", "u": "mm"}], "step": {"q": "10", "u": "mm"},
+               "schedulable": true, "uri": "https://example.org/dict/prop/BasinProjection",
+               "label": {"en": "Projection from the wall", "de": "Ausladung"}, "ui": {"group": "dimensions", "order": 2} },
+    "bowlHeight": { "type": "length", "default": {"q": "160", "u": "mm"},
+                    "range": [{"q": "100", "u": "mm"}, {"q": "250", "u": "mm"}], "label": {"en": "Bowl height"} },
+    "wasteDiameter": { "type": "length", "default": {"q": "32", "u": "mm"}, "label": {"en": "Waste outlet diameter"} },
+    "tailLength": { "type": "length", "default": {"q": "300", "u": "mm"},
+                    "range": [{"q": "100", "u": "mm"}, {"q": "500", "u": "mm"}], "label": {"en": "Waste tail length"} },
+    "material": { "type": "material",
+                  "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/CERAMIC"} }
+  },
+
+  "tables": {
+    "sizes": { "catalog": "example.org/sanitary/wall-basin-catalog", "mustMatchRow": true }
+  },
+
+  "derived": {
+    "wasteY": { "type": "length", "expr": "= depth / 2" },
+    "tailBottom": { "type": "length", "expr": "= -(bowlHeight + tailLength)" }
+  },
+
+  "checks": {
+    "wasteFits": { "expr": "= wasteDiameter <= depth / 4", "severity": "error",
+                   "message": {"en": "Waste outlet too large for the bowl"} }
+  },
+
+  "representations": [
+    { "identifier": "Body", "ops": [
+      { "id": "bowl", "op": "block", "material": "= material",
+        "x": ["= -width / 2", "= width / 2"], "y": [{"q": "0", "u": "m"}, "= depth"], "z": ["= -bowlHeight", {"q": "0", "u": "m"}] },
+      { "id": "tail", "op": "extrude", "material": "= material",
+        "profile": { "op": "circle", "radius": "= wasteDiameter / 2" },
+        "at": { "origin": [{"q": "0", "u": "m"}, "= wasteY", "= -bowlHeight"], "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+        "depth": "= tailLength" }
+    ] }
+  ],
+
+  "interface": {
+    "anchors": { "wallCentre": { "point": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}] } },
+    "ports": {
+      "waste": { "frame": { "origin": [{"q": "0", "u": "m"}, "= wasteY", "= tailBottom"],
+                            "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+                 "domain": "PIPE", "flow": "SOURCE", "system": "DRAINAGE", "connection": "compression", "size": "= wasteDiameter" },
+      "supply": { "frame": { "origin": [{"q": "0", "u": "m"}, {"q": "60", "u": "mm"}, "= -bowlHeight"],
+                             "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+                  "domain": "PIPE", "flow": "SINK", "system": "DOMESTICCOLDWATER", "connection": "G1/2", "size": {"q": "15", "u": "mm"} }
+    },
+    "envelopes": { "installation": { "kind": "installation", "op": "block",
+                                     "x": ["= -width / 2", "= width / 2"], "y": [{"q": "0", "u": "m"}, "= depth"],
+                                     "z": ["= tailBottom", {"q": "0", "u": "m"}] } }
+  },
+
+  "properties": { "bsi::ifc::prop::Width": "= width", "bsi::ifc::prop::Depth": "= depth" },
+
+  "ifc": { "type": { "PredefinedType": "WASHHANDBASIN" } },
+
+  "flex": [
+    { "values": { "width": {"q": "500", "u": "mm"}, "depth": {"q": "400", "u": "mm"} },
+      "expect": { "derived": { "wasteY": {"q": "200", "u": "mm"}, "tailBottom": {"q": "-460", "u": "mm"} },
+                  "checks": { "wasteFits": "pass" } } },
+    { "values": { "depth": {"q": "300", "u": "mm"}, "wasteDiameter": {"q": "90", "u": "mm"} },
+      "expect": { "checks": { "wasteFits": "fail" }, "geometry": "none" } }
+  ]
+}

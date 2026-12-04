@@ -6,14 +6,18 @@ decision-makers: Louis Trümpler
 
 # IFCX-native authoring in ifc-lite
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review.
+**Release:** v1.0. Lifting the IFC5 refusals for hosted edits and joins follows v1.1 and
+v1.2.
+
+Decided in review rounds 1 to 3; awaiting owner review.
 
 ## Context and Problem Statement
 
 Every ifc-lite authoring path writes IFC STEP into an overlay and re-meshes a STEP
 subgraph; IFC5 models are refused for parametric edits
 (`apps/viewer/src/store/slices/mutation-wall-joins.ts:42` and similar slices)
-([06](../research/06-ifclite-seams.md)). IFCX is ifc-lite's native standard.
+([06](../research/06-ifclite-seams.md)). The STEP re-mesh path also refuses IFCX stores
+(`apps/viewer/src/lib/remesh/remesh-service.ts:296`). IFCX is ifc-lite's native standard.
 `@ifc-lite/ifcx` is a light package that must not pull in the full wasm. IFCX content
 enters through three composition entry points, and the viewer commits a layer by reloading
 the whole stack through `loadFile`, not through `addIfcxOverlay`. The geometry worker pool
@@ -28,27 +32,34 @@ serves only streaming STEP loads.
 
 Chosen option: "IFCX-native", delivered as the modules in [plan.md](../plan.md#modules):
 
-* `rust/param`: reference evaluator. Interface: resolve, evaluate, migrate.
-* A STEP-free geometry entry in `rust/geometry`, scoped as three pieces of work: public
-  constructors that take metres and `nalgebra` types, a decoder-free boolean and clip
-  graph, a decoder-free mapped-item path. The first is one extrusion constructor in M0.5;
-  an M0.5 spike decides the other two, with a stated no-go path
-  ([plan](../plan.md#geometry-entry-spike)).
+* `rust/param`: reference evaluator and owner of every ifcx-param hash. Interface: resolve,
+  evaluate, migrate. Also published as a standalone crate, npm package and wheel.
+* Geometry through the decoder-free API `rust/geometry` already exports (`extrude_profile`,
+  `ClippingProcessor::subtract_mesh`, `clip_mesh`); the crate-private program constructors
+  stay closed. An M0 check runs that API on wasm32 and native. `rust/param` tessellates
+  `revolve` itself (unproven until M0). There is no STEP fallback; an op the API cannot
+  serve is deferred to the release that needs it
+  ([0007](0007-geometry-ops-emit-procedural-tier.md)).
 * `packages/ifcx` declares an async `Evaluator` interface. Loaders inject an
   implementation backed by an evaluator worker client in `packages/param-runtime`, built
   on the `RemeshClient` pattern (one long-lived worker, ordered replies, a deadline that
-  kills the worker). Without one, readers show baked geometry.
+  kills the worker). Without one, readers show baked geometry and compare `inputsHash`.
 * One evaluation seam in an async shared finalize step called by `parseIfcx`,
   `parseFederatedIfcx` and `addIfcxOverlay`, after composition and before scene
-  extraction. Evaluated meshes are appended as `MeshData`. The overlay rollback covers
-  evaluator failure.
+  extraction. Evaluated meshes are appended as `MeshData`; baked nodes of re-evaluated
+  instances are dropped before extraction so nothing renders twice. An evaluator failure
+  degrades to the stored baked body plus a diagnostic, with no rollback. The overlay path
+  uses `return await` so its existing rollback still sees composition errors.
 * `packages/param-runtime` owns bindings, order, cache and the worker client
   ([0029](0029-runtime-ownership-and-performance.md)); the IFCX adapter only maps keys. A
   thin version ships in M0.5.
 * Grip drags preview outside composition and commit one layer on release. Today that
-  commit reloads the model; M0.5 measures it, and M1c adds incremental IFCX recompose if
-  the cost misses the target set then.
-* Viewer edits on IFCX models write layers through that adapter; the IFC5 refusals are
+  commit reloads the model; M0 measures it, and M1c adds incremental IFCX recompose if the
+  cost misses the target set in M0.5.
+* M1a makes ifc-lite read v1.0 content: MEP type classes become types
+  (`packages/data/src/types.ts`), geometry on IFCX type nodes is suppressed, and parameter
+  values surface as properties (`packages/ifcx/src/property-extractor.ts:165`).
+* Viewer edits on IFCX models write layers through the adapter; the IFC5 refusals are
   lifted for parametric instances.
 * `packages/collab/src/geometry/parametric.ts` and `determinism.ts` are deleted with no
   replacement, with a changeset and an API snapshot update; there is one geometry kernel.
@@ -58,22 +69,22 @@ Chosen option: "IFCX-native", delivered as the modules in [plan.md](../plan.md#m
 * Good, because callers learn one data shape and never touch STEP.
 * Good, because `@ifc-lite/ifcx` stays light and sync-capable callers are not forced onto
   the full wasm.
-* Bad, because the geometry entry opens private, performance-sensitive code. Every PR there
-  needs the perf verdict and determinism re-pins AGENTS.md requires.
+* Good, because `rust/geometry` needs no new public surface for v1.0.
+* Bad, because `rust/param` joins the perf-sensitive paths and its PRs need the perf
+  verdict and determinism pins AGENTS.md requires.
 * Bad, because `parseIfcx` must be refactored to share the finalize step it duplicates
   today, and that step becomes async.
 * Bad, because until incremental recompose exists, each commit costs a full reload.
 
 ## Amendments
 
-Round 1 ([hillclimb](../hillclimb.md), R1-27): M0.5 vertical slice added and the geometry
-entry rescoped (R1-ARCH-1, R1-GEO-1); single hook replaced by one seam in a shared
-finalize step (R1-ARCH-2); `Evaluator` injected instead of called from `packages/ifcx`
-(R1-ARCH-3); param-runtime split out (R1-ARCH-6); "grip drags avoid the STEP detour"
-replaced by preview-then-commit (R1-ARCH-7); collab mesher reconciled (R1-ARCH-8).
+Round 1 (R1-27): M0.5 vertical slice; one seam in a shared finalize step; injected
+`Evaluator`; param-runtime split out; preview-then-commit; one kernel.
 
-Round 2 (R2-10): the viewer's reload-on-commit path stated and measured in M0.5
-(R2-DEL-1); evaluation runs in a worker client on the `RemeshClient` pattern, not the
-geometry worker pool (R2-DEL-2); meshes appended as `MeshData`, rollback covers evaluator
-failure, thin param-runtime in M0.5 (R2-DEL-3); constructors take metres (R2-DEL-4); collab
-files deleted with no replacement (R2-DEL-7).
+Round 2 (R2-10): reload-on-commit stated; worker client; meshes as `MeshData`; metres;
+collab files deleted.
+
+Round 3 (R3-1, R3-4, R3-6): the public decoder-free API replaces opening crate-private
+constructors, and the spike and STEP fallback are removed (R3-DEL-1, R3-DEL-3); failure
+degrades instead of rolling back, and stale baked nodes are dropped before extraction
+(R3-DEL-4, R3-DEL-5); M1a ifc-lite work items added (R3-VAL-5).

@@ -1,8 +1,11 @@
 {
+  "form": "source",
   "id": "example.org/pipe/copper-elbow",
   "version": "1.0.0",
   "language": "ifcx-param/1.0",
   "class": "IfcPipeFitting",
+  "manufacturer": "Example Pipe Systems Ltd",
+  "uri": "https://example.org/ifcx-param/pipe/copper-elbow/1.0.0.json",
   "licence": "Apache-2.0",
   "outputGrant": "ifcx-param-output-1.0",
 
@@ -20,8 +23,8 @@
   },
 
   "tables": {
-    "dims": { "mustMatchRow": false,
-              "columns": { "dn": {"role": "lookup", "key": true, "type": {"enum": "DN"}},
+    "dims": { "mustMatchRow": false, "keys": ["dn"],
+              "columns": { "dn": {"role": "lookup", "type": {"enum": "DN"}},
                            "nominal": {"role": "lookup", "type": "length"},
                            "od": {"role": "lookup", "type": "length"},
                            "wall": {"role": "lookup", "type": "length"},

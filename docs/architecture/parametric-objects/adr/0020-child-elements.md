@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Child elements through the `element` op
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review.
+**Release:** v1.0. `repeat` over `element` is v1.3.
+
+Decided in review rounds 1 to 3; awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -53,3 +55,5 @@ Chosen option: "`element` op".
 
 Round 2 (R2-3, R2-8): required `id`; nesting; `ifc` block replaces `predefinedType`;
 identity from the fixed namespace; child data is hashed like any element.
+
+Round 3 (R3-1): release marked. No change of substance.

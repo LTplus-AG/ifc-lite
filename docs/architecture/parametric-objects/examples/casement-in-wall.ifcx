@@ -9,34 +9,74 @@
   "imports": [
     {"uri": "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx"},
     {"uri": "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx"},
-    {"uri": "https://ifcx.dev/@openusd.org/usd@v1.ifcx"},
-    {
-      "uri": "https://ifclite.dev/schemas/param/core@1.ifcx",
-      "integrity": "sha256-aecad711df2d08643a460d6816a2bdb217708925431313fdb31e9d80f73de7d3"
-    },
-    {
-      "uri": "https://example.org/ifcx-param/windows/casement/2.0.0/schema.ifcx",
-      "integrity": "sha256-4c388d737f361cd57845d1318d480dc5b425186ffa9030333e93da10cccf1dba"
-    },
-    {
-      "uri": "https://example.org/ifcx-param/hardware/lever-handle/1.0.0/schema.ifcx",
-      "integrity": "sha256-345d1a85fe246d4eed373db7ede4673c79669764cd5f79937e86747a6d9790a4"
-    }
+    {"uri": "https://ifcx.dev/@openusd.org/usd@v1.ifcx"}
   ],
   "schemas": {
-    "ifclite::param::ref": {
+    "bsi::ifc::class": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {"values": {"code": {"dataType": "String"}, "uri": {"dataType": "String"}}}
+      }
+    },
+    "bsi::ifc::material": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {"values": {"code": {"dataType": "String"}, "uri": {"dataType": "String"}}}
+      }
+    },
+    "bsi::ifc::prop::Height": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "bsi::ifc::prop::TypeName": {"value": {"dataType": "String"}},
+    "bsi::ifc::prop::Width": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "usd::usdgeom::mesh": {
       "value": {
         "dataType": "Object",
         "objectRestrictions": {
           "values": {
-            "definition": {"dataType": "String"},
-            "digest": {"dataType": "String"}
+            "faceVertexIndices": {"dataType": "Array", "arrayRestrictions": {"value": {"dataType": "Integer"}}},
+            "points": {
+              "dataType": "Array",
+              "arrayRestrictions": {"value": {"dataType": "Array", "arrayRestrictions": {"value": {"dataType": "Real"}}}}
+            }
           }
         }
       }
     },
-    "ifclite::param::row": {
-      "value": {"dataType": "String"}
+    "usd::usdgeom::visibility": {
+      "value": {"dataType": "Object", "objectRestrictions": {"values": {"visibility": {"dataType": "String"}}}}
+    },
+    "usd::xformop": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "transform": {
+              "dataType": "Array",
+              "arrayRestrictions": {"value": {"dataType": "Array", "arrayRestrictions": {"value": {"dataType": "Real"}}}}
+            }
+          }
+        }
+      }
+    },
+    "ifclite::param::ref": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {"values": {"definition": {"dataType": "String"}, "digest": {"dataType": "String"}}}
+      }
+    },
+    "ifclite::param::row": {"value": {"dataType": "String"}},
+    "ifclite::param::catalog": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "manufacturer": {"dataType": "String"},
+            "uri": {"dataType": "String"},
+            "articleNumber": {"dataType": "String", "optional": true},
+            "package": {"dataType": "String", "optional": true},
+            "digest": {"dataType": "String", "optional": true}
+          }
+        }
+      }
     },
     "ifclite::param::derived": {
       "value": {
@@ -48,9 +88,9 @@
             "outputDigest": {"dataType": "Object"},
             "context": {"dataType": "Object", "optional": true},
             "outputs": {"dataType": "Object", "optional": true},
+            "ports": {"dataType": "Object", "optional": true},
             "cuts": {
               "dataType": "Array",
-              "optional": true,
               "arrayRestrictions": {
                 "value": {
                   "dataType": "Object",
@@ -62,23 +102,21 @@
                       "transform": {
                         "dataType": "Array",
                         "arrayRestrictions": {
-                          "min": 4,
-                          "max": 4,
                           "value": {
                             "dataType": "Array",
-                            "arrayRestrictions": {
-                              "min": 4,
-                              "max": 4,
-                              "value": {"dataType": "Real"}
-                            }
-                          }
+                            "arrayRestrictions": {"value": {"dataType": "Real"}, "min": 4, "max": 4}
+                          },
+                          "min": 4,
+                          "max": 4
                         }
                       }
                     }
                   }
                 }
-              }
+              },
+              "optional": true
             },
+            "baseKnown": {"dataType": "Boolean", "optional": true},
             "evaluator": {"dataType": "String"},
             "language": {"dataType": "String", "optional": true},
             "tolerance": {"dataType": "Real", "optional": true}
@@ -87,85 +125,31 @@
       }
     },
     "ifclite::param::baked": {
-      "value": {
-        "dataType": "Object",
-        "objectRestrictions": {
-          "values": {
-            "representation": {"dataType": "String"},
-            "outputDigest": {"dataType": "String"}
-          }
-        }
-      }
+      "value": {"dataType": "Object", "objectRestrictions": {"values": {"outputDigest": {"dataType": "String"}}}}
     },
     "ifclite::param::bakeProfile": {
       "value": {
         "dataType": "Object",
         "objectRestrictions": {
           "values": {
-            "representations": {
-              "dataType": "Array",
-              "arrayRestrictions": {
-                "value": {"dataType": "String"}
-              }
-            },
+            "representations": {"dataType": "Array", "arrayRestrictions": {"value": {"dataType": "String"}}},
             "cutHeight": {"dataType": "Real", "quantityKind": "Length", "optional": true}
           }
         }
       }
     },
-    "ifclite::param::definition": {
-      "value": {"dataType": "String"}
-    },
-    "ifclite::param::stale": {
-      "value": {
-        "dataType": "Object",
-        "objectRestrictions": {
-          "values": {
-            "status": {
-              "dataType": "Enum",
-              "enumRestrictions": {"options": ["stale", "failed"]}
-            },
-            "reason": {"dataType": "String"}
-          }
-        }
-      }
-    },
-    "ifclite::param::value::org.example::windows.casement::width": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::height": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::frameDepth": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::frameWidth": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::mullionWidth": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::sashBar": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::sashDepth": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::glazingThickness": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::windows.casement::opening": {
-      "value": {
-        "dataType": "Enum",
-        "enumRestrictions": {"options": ["left", "right", "fixed"]}
-      }
-    },
-    "ifclite::param::value::org.example::windows.casement::frameMaterial": {
-      "value": {"dataType": "Reference"}
-    },
-    "ifclite::param::value::org.example::windows.casement::glazingMaterial": {
-      "value": {"dataType": "Reference"}
-    },
+    "ifclite::param::definition": {"value": {"dataType": "String"}},
+    "ifclite::param::value::org.example::windows.casement::width": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::height": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::frameDepth": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::frameWidth": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::mullionWidth": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::sashBar": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::sashDepth": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::glazingThickness": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::windows.casement::opening": {"value": {"dataType": "Enum", "enumRestrictions": {"options": ["left", "right", "fixed"]}}},
+    "ifclite::param::value::org.example::windows.casement::frameMaterial": {"value": {"dataType": "Object", "objectRestrictions": {"values": {"ref": {"dataType": "String"}}}}},
+    "ifclite::param::value::org.example::windows.casement::glazingMaterial": {"value": {"dataType": "Object", "objectRestrictions": {"values": {"ref": {"dataType": "String"}}}}},
     "ifclite::param::slot::org.example::windows.casement::handleModel": {
       "value": {
         "dataType": "Object",
@@ -178,35 +162,70 @@
         }
       }
     },
-    "ifclite::param::value::org.example::hardware.lever-handle::projection": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::hardware.lever-handle::roseDiameter": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::hardware.lever-handle::leverLength": {
-      "value": {"dataType": "Real", "quantityKind": "Length"}
-    },
-    "ifclite::param::value::org.example::hardware.lever-handle::material": {
-      "value": {"dataType": "Reference"}
-    }
+    "ifclite::param::value::org.example::hardware.lever-handle::leverLength": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::hardware.lever-handle::material": {"value": {"dataType": "Object", "objectRestrictions": {"values": {"ref": {"dataType": "String"}}}}},
+    "ifclite::param::value::org.example::hardware.lever-handle::projection": {"value": {"dataType": "Real", "quantityKind": "Length"}},
+    "ifclite::param::value::org.example::hardware.lever-handle::roseDiameter": {"value": {"dataType": "Real", "quantityKind": "Length"}}
   },
   "data": [
     {
       "path": "5f2d1c0e-8a43-4b7e-9c61-2e0b7d9a4f13",
-      "children": {"Wall": "3e303896-3c3e-4f07-85b2-92b6df02df72"},
+      "children": {
+        "Wall": "3e303896-3c3e-4f07-85b2-92b6df02df72",
+        "definition:41e97dc8de3483d1c281aafe4a123a698a653f98f782d97b6482f18fab692794": "40ab8040-be6c-5727-a111-1d1ad92e3ed3",
+        "definition:c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad": "1225111d-d58d-5e34-9907-1574fc5a2c03"
+      },
       "attributes": {
         "bsi::ifc::class": {
           "code": "IfcProject",
           "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcProject"
         },
-        "ifclite::param::bakeProfile": {"representations": ["Body", "FootPrint"], "cutHeight": 1.5}
+        "ifclite::param::bakeProfile": {"representations": ["Body"]}
       }
     },
     {
-      "path": "51b3732c-d631-590d-bad2-8df27107924e",
+      "path": "3e303896-3c3e-4f07-85b2-92b6df02df72",
+      "inherits": {"material": "b678e2f0-c86a-41ba-83ab-239a3e78b735"},
+      "children": {
+        "BodyBase": "baf5b271-fe56-5aa5-bc04-eb5288da206d",
+        "Body": "190f2546-b03e-5f39-a266-aa29b3a1c370",
+        "Window_17": "aad3cf1a-bd58-4c55-825a-21ebfacaa264"
+      },
       "attributes": {
-        "ifclite::param::definition": "{\"class\":\"IfcDiscreteAccessory\",\"id\":\"example.org/hardware/lever-handle\",\"inputs\":{\"leverLength\":{\"default\":{\"q\":\"120\",\"u\":\"mm\"},\"label\":{\"en\":\"Lever length\"},\"type\":\"length\"},\"material\":{\"default\":{\"uri\":\"https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/STEEL\"},\"type\":\"material\"},\"projection\":{\"default\":{\"q\":\"65\",\"u\":\"mm\"},\"label\":{\"en\":\"Projection\"},\"range\":[{\"q\":\"40\",\"u\":\"mm\"},{\"q\":\"100\",\"u\":\"mm\"}],\"type\":\"length\"},\"roseDiameter\":{\"default\":{\"q\":\"52\",\"u\":\"mm\"},\"label\":{\"en\":\"Rose size\"},\"type\":\"length\"}},\"interface\":{\"anchors\":{\"spindle\":{\"point\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"}]}}},\"language\":\"ifcx-param/1.0\",\"licence\":\"Apache-2.0\",\"outputGrant\":\"ifcx-param-output-1.0\",\"representations\":[{\"identifier\":\"Body\",\"ops\":[{\"id\":\"rose\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"args\":[{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"}],\"op\":\"neg\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"y\":[{\"args\":[{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"}],\"op\":\"neg\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"z\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"10\",\"u\":\"mm\"}]},{\"id\":\"neck\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"q\":\"8\",\"u\":\"mm\"}],\"y\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"q\":\"8\",\"u\":\"mm\"}],\"z\":[{\"q\":\"10\",\"u\":\"mm\"},{\"args\":[{\"args\":[\"projection\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"20\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"}]},{\"id\":\"lever\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"q\":\"-10\",\"u\":\"mm\"},{\"q\":\"10\",\"u\":\"mm\"}],\"y\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"args\":[\"leverLength\"],\"op\":\"ref\"}],\"z\":[{\"args\":[{\"args\":[\"projection\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"20\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"},{\"args\":[\"projection\"],\"op\":\"ref\"}]}]}],\"version\":\"1.0.0\"}"
+        "bsi::ifc::class": {
+          "code": "IfcWall",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWall"
+        },
+        "bsi::ifc::prop::Width": 0.3,
+        "ifclite::param::derived": {
+          "sourceHash": "sha256-cadaa524c58bc0dfc81b3f697be1fdac49b26948a21ae48fc79abf7b193cbfce",
+          "outputDigest": {
+            "BodyBase": "sha256-10666a7534a61c82976dca81a3ec105f8222c740f2e54ddd9244477b380ed024",
+            "Body": "sha256-e149a59aba96a942eab0a85c11632f6a85cafa15e758482369bc9915d74bd0c3"
+          },
+          "cuts": [
+            {
+              "child": "aad3cf1a-bd58-4c55-825a-21ebfacaa264",
+              "void": "Void",
+              "digest": "sha256-2daf3ad7c35f04553a1498471d4853a3acb590502f9f53368c67e76a64284fec",
+              "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1, 1]]
+            }
+          ],
+          "baseKnown": true,
+          "evaluator": "ifc-lite-param/0.1.0"
+        }
+      }
+    },
+    {
+      "path": "40ab8040-be6c-5727-a111-1d1ad92e3ed3",
+      "attributes": {
+        "ifclite::param::definition": "{\"checks\":{\"fitsHost\":{\"expr\":{\"args\":[{\"args\":[\"frameDepth\"],\"op\":\"ref\"},{\"args\":[\"host\",\"thickness\"],\"op\":\"ref\"}],\"op\":\"<=\"},\"message\":{\"en\":\"Frame deeper than the wall\"},\"severity\":\"error\"},\"sashFits\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[\"sashDepth\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"+\"},{\"args\":[\"frameDepth\"],\"op\":\"ref\"}],\"op\":\"<=\"},\"message\":{\"en\":\"Sash deeper than the frame\"},\"severity\":\"error\"},\"sashMin\":{\"expr\":{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"300\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\">=\"},\"message\":{\"en\":\"Sash narrower than 300 mm\"},\"severity\":\"warning\"}},\"class\":\"IfcWindow\",\"context\":{\"cut\":{\"kind\":\"viewCut\",\"provides\":{\"height\":{\"type\":\"length\"}},\"required\":false},\"host\":{\"class\":[\"IfcWall\"],\"from\":\"parent\",\"provides\":{\"thickness\":{\"from\":{\"attribute\":\"bsi::ifc::prop::Width\",\"output\":\"thickness\"},\"type\":\"length\"}},\"required\":true}},\"datums\":{\"back\":{\"by\":{\"args\":[\"frameDepth\"],\"op\":\"ref\"},\"offset\":\"front\"},\"bottom\":{\"at\":{\"q\":\"0\",\"u\":\"m\"},\"plane\":\"z\"},\"face\":{\"at\":{\"q\":\"0\",\"u\":\"m\"},\"plane\":\"y\"},\"front\":{\"by\":{\"args\":[\"inset\"],\"op\":\"ref\"},\"offset\":\"face\"},\"inB\":{\"by\":{\"args\":[\"frameWidth\"],\"op\":\"ref\"},\"offset\":\"bottom\"},\"inL\":{\"by\":{\"args\":[\"frameWidth\"],\"op\":\"ref\"},\"offset\":\"left\"},\"inR\":{\"by\":{\"args\":[{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"neg\"},\"offset\":\"right\"},\"inT\":{\"by\":{\"args\":[{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"neg\"},\"offset\":\"top\"},\"left\":{\"at\":{\"q\":\"0\",\"u\":\"m\"},\"plane\":\"x\"},\"mid\":{\"midpoint\":[\"inL\",\"inR\"]},\"right\":{\"by\":{\"args\":[\"width\"],\"op\":\"ref\"},\"offset\":\"left\"},\"top\":{\"by\":{\"args\":[\"height\"],\"op\":\"ref\"},\"offset\":\"bottom\"}},\"derived\":{\"cutsGlass\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[\"isCut\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"cutsSill\"],\"op\":\"ref\"}],\"op\":\"!\"}],\"op\":\"&&\"},{\"args\":[{\"args\":[\"cutsSashBar\"],\"op\":\"ref\"}],\"op\":\"!\"}],\"op\":\"&&\"},\"type\":\"boolean\"},\"cutsSashBar\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[\"isCut\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"cutsSill\"],\"op\":\"ref\"}],\"op\":\"!\"}],\"op\":\"&&\"},{\"args\":[{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"frameWidth\"],\"op\":\"ref\"},{\"args\":[\"sashBar\"],\"op\":\"ref\"}],\"op\":\"+\"}],\"op\":\"<\"},{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[{\"args\":[{\"args\":[\"height\"],\"op\":\"ref\"},{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"-\"},{\"args\":[\"sashBar\"],\"op\":\"ref\"}],\"op\":\"-\"}],\"op\":\">\"}],\"op\":\"||\"}],\"op\":\"&&\"},\"type\":\"boolean\"},\"cutsSill\":{\"expr\":{\"args\":[{\"args\":[\"isCut\"],\"op\":\"ref\"},{\"args\":[{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"<\"},{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"height\"],\"op\":\"ref\"},{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"-\"}],\"op\":\">\"}],\"op\":\"||\"}],\"op\":\"&&\"},\"type\":\"boolean\"},\"glassMid\":{\"expr\":{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[{\"args\":[\"sashDepth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"+\"},\"type\":\"length\"},\"inset\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[\"host\",\"thickness\"],\"op\":\"ref\"},{\"args\":[\"frameDepth\"],\"op\":\"ref\"}],\"op\":\"-\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},\"type\":\"length\"},\"isCut\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[{\"args\":[\"cut\"],\"op\":\"ref\"}],\"op\":\"isBound\"},{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"0\",\"u\":\"m\"}],\"op\":\"lit\"}],\"op\":\">\"}],\"op\":\"&&\"},{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[\"height\"],\"op\":\"ref\"}],\"op\":\"<\"}],\"op\":\"&&\"},\"type\":\"boolean\"},\"sashHeight\":{\"expr\":{\"args\":[{\"args\":[\"height\"],\"op\":\"ref\"},{\"args\":[{\"args\":[2],\"op\":\"lit\"},{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"*\"}],\"op\":\"-\"},\"type\":\"length\"},\"sashWidth\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[{\"args\":[\"width\"],\"op\":\"ref\"},{\"args\":[{\"args\":[2],\"op\":\"lit\"},{\"args\":[\"frameWidth\"],\"op\":\"ref\"}],\"op\":\"*\"}],\"op\":\"-\"},{\"args\":[{\"args\":[{\"args\":[\"sashes\"],\"op\":\"ref\"},{\"args\":[1],\"op\":\"lit\"}],\"op\":\"-\"},{\"args\":[\"mullionWidth\"],\"op\":\"ref\"}],\"op\":\"*\"}],\"op\":\"-\"},{\"args\":[\"sashes\"],\"op\":\"ref\"}],\"op\":\"/\"},\"type\":\"length\"},\"sashes\":{\"expr\":{\"args\":[{\"args\":[{\"args\":[\"width\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"1200\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\">\"},{\"args\":[2],\"op\":\"lit\"},{\"args\":[1],\"op\":\"lit\"}],\"op\":\"if\"},\"type\":\"integer\"}},\"enums\":{\"Opening\":[\"left\",\"right\",\"fixed\"]},\"flex\":[{\"context\":{\"cut\":{\"height\":{\"q\":\"500\",\"u\":\"mm\"}},\"host\":{\"thickness\":{\"q\":\"300\",\"u\":\"mm\"}}},\"expect\":{\"checks\":{\"fitsHost\":\"pass\",\"sashFits\":\"pass\",\"sashMin\":\"pass\"},\"derived\":{\"cutsGlass\":true,\"cutsSashBar\":false,\"cutsSill\":false,\"inset\":{\"q\":\"115\",\"u\":\"mm\"},\"isCut\":true,\"sashWidth\":{\"q\":\"650\",\"u\":\"mm\"},\"sashes\":2}},\"values\":{\"width\":{\"q\":\"1500\",\"u\":\"mm\"}}},{\"context\":{\"cut\":{\"height\":{\"q\":\"1500\",\"u\":\"mm\"}},\"host\":{\"thickness\":{\"q\":\"300\",\"u\":\"mm\"}}},\"expect\":{\"checks\":{\"sashMin\":\"fail\"},\"derived\":{\"isCut\":false,\"sashWidth\":{\"q\":\"280\",\"u\":\"mm\"},\"sashes\":1}},\"values\":{\"width\":{\"q\":\"400\",\"u\":\"mm\"}}},{\"context\":{\"host\":{\"thickness\":{\"q\":\"300\",\"u\":\"mm\"}}},\"expect\":{\"checks\":{\"fitsHost\":\"fail\"},\"geometry\":\"none\"},\"values\":{\"frameDepth\":{\"q\":\"400\",\"u\":\"mm\"}}},{\"context\":{\"cut\":{\"height\":{\"q\":\"10\",\"u\":\"mm\"}},\"host\":{\"thickness\":{\"q\":\"300\",\"u\":\"mm\"}}},\"expect\":{\"derived\":{\"cutsGlass\":false,\"cutsSill\":true,\"isCut\":true}},\"values\":{\"width\":{\"q\":\"1500\",\"u\":\"mm\"}}},{\"context\":{\"cut\":{\"height\":{\"q\":\"80\",\"u\":\"mm\"}},\"host\":{\"thickness\":{\"q\":\"300\",\"u\":\"mm\"}}},\"expect\":{\"derived\":{\"cutsGlass\":false,\"cutsSashBar\":true,\"cutsSill\":false}},\"values\":{\"width\":{\"q\":\"1500\",\"u\":\"mm\"}}}],\"form\":\"canonical\",\"id\":\"example.org/windows/casement\",\"ifc\":{\"occurrence\":{\"OverallHeight\":{\"args\":[\"height\"],\"op\":\"ref\"},\"OverallWidth\":{\"args\":[\"width\"],\"op\":\"ref\"}},\"type\":{\"ConstructionType\":\"WOOD\",\"OperationType\":{\"args\":[{\"args\":[{\"args\":[\"sashes\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"==\"},{\"args\":[\"DOUBLE_PANEL_VERTICAL\"],\"op\":\"lit\"},{\"args\":[\"SINGLE_PANEL\"],\"op\":\"lit\"}],\"op\":\"if\"},\"ParameterTakesPrecedence\":false,\"PartitioningType\":{\"args\":[{\"args\":[{\"args\":[\"sashes\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"==\"},{\"args\":[\"DOUBLE_PANEL_VERTICAL\"],\"op\":\"lit\"},{\"args\":[\"SINGLE_PANEL\"],\"op\":\"lit\"}],\"op\":\"if\"},\"PredefinedType\":\"WINDOW\",\"Sizeable\":false}},\"inputs\":{\"frameDepth\":{\"default\":{\"q\":\"70\",\"u\":\"mm\"},\"label\":{\"en\":\"Frame depth\"},\"type\":\"length\"},\"frameMaterial\":{\"default\":{\"uri\":\"https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/WOOD\"},\"type\":\"material\"},\"frameWidth\":{\"default\":{\"q\":\"60\",\"u\":\"mm\"},\"label\":{\"en\":\"Frame width\"},\"type\":\"length\"},\"glazingMaterial\":{\"default\":{\"uri\":\"https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/GLASS\"},\"type\":\"material\"},\"glazingThickness\":{\"default\":{\"q\":\"24\",\"u\":\"mm\"},\"label\":{\"en\":\"Glazing thickness\"},\"type\":\"length\"},\"handleModel\":{\"default\":{\"definition\":\"example.org/hardware/lever-handle@1.0.0\",\"digest\":\"sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad\",\"values\":{}},\"label\":{\"en\":\"Handle\"},\"type\":{\"slot\":{\"class\":\"IfcDiscreteAccessory\",\"requires\":{\"inputs\":{\"projection\":\"length\"}}}}},\"height\":{\"default\":{\"q\":\"1200\",\"u\":\"mm\"},\"label\":{\"de\":\"Höhe\",\"en\":\"Height\"},\"range\":[{\"q\":\"400\",\"u\":\"mm\"},{\"q\":\"2400\",\"u\":\"mm\"}],\"schedulable\":true,\"step\":{\"q\":\"10\",\"u\":\"mm\"},\"type\":\"length\",\"ui\":{\"group\":\"dimensions\",\"order\":2},\"uri\":\"https://example.org/dict/prop/WindowOverallHeight\"},\"mullionWidth\":{\"default\":{\"q\":\"80\",\"u\":\"mm\"},\"label\":{\"en\":\"Mullion width\"},\"type\":\"length\",\"ui\":{\"visible\":{\"args\":[{\"args\":[\"width\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"1200\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\">\"}}},\"opening\":{\"default\":{\"enum\":\"Opening\",\"member\":\"left\"},\"label\":{\"en\":\"Hinge side, seen from the exterior\"},\"type\":{\"enum\":\"Opening\"}},\"sashBar\":{\"default\":{\"q\":\"50\",\"u\":\"mm\"},\"label\":{\"en\":\"Sash bar width\"},\"type\":\"length\"},\"sashDepth\":{\"default\":{\"q\":\"50\",\"u\":\"mm\"},\"label\":{\"en\":\"Sash depth\"},\"type\":\"length\"},\"width\":{\"default\":{\"q\":\"900\",\"u\":\"mm\"},\"label\":{\"de\":\"Breite\",\"en\":\"Width\"},\"range\":[{\"q\":\"400\",\"u\":\"mm\"},{\"q\":\"1800\",\"u\":\"mm\"}],\"schedulable\":true,\"step\":{\"q\":\"10\",\"u\":\"mm\"},\"type\":\"length\",\"ui\":{\"group\":\"dimensions\",\"order\":1},\"uri\":\"https://example.org/dict/prop/WindowOverallWidth\"}},\"interface\":{\"anchors\":{\"center\":{\"point\":[{\"args\":[{\"args\":[\"width\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[\"front\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"height\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}]}},\"envelopes\":{\"operation\":{\"kind\":\"operation\",\"op\":\"block\",\"when\":{\"args\":[{\"args\":[\"opening\"],\"op\":\"ref\"},{\"args\":[{\"enum\":\"Opening\",\"member\":\"fixed\"}],\"op\":\"lit\"}],\"op\":\"!=\"},\"x\":[{\"args\":[\"inL\"],\"op\":\"ref\"},{\"args\":[\"inR\"],\"op\":\"ref\"}],\"y\":[{\"args\":[\"back\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"back\"],\"op\":\"ref\"},{\"args\":[\"sashWidth\"],\"op\":\"ref\"}],\"op\":\"+\"}],\"z\":[{\"args\":[\"inB\"],\"op\":\"ref\"},{\"args\":[\"inT\"],\"op\":\"ref\"}]}},\"voids\":{\"wallOpening\":{\"op\":\"block\",\"x\":[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"right\"],\"op\":\"ref\"}],\"y\":[{\"args\":[{\"args\":[\"face\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"},{\"args\":[{\"args\":[{\"args\":[\"face\"],\"op\":\"ref\"},{\"args\":[\"host\",\"thickness\"],\"op\":\"ref\"}],\"op\":\"+\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"+\"}],\"z\":[{\"args\":[\"bottom\"],\"op\":\"ref\"},{\"args\":[\"top\"],\"op\":\"ref\"}]}}},\"language\":\"ifcx-param/1.0\",\"licence\":\"Apache-2.0\",\"manufacturer\":\"Example Windows Ltd\",\"migrations\":[{\"from\":\"1.2.0\",\"steps\":[{\"rename\":{\"FrameW\":\"frameWidth\",\"Height\":\"height\",\"Hinge\":\"opening\",\"Width\":\"width\"}},{\"mapValue\":{\"input\":\"opening\",\"map\":{\"L\":\"left\",\"R\":\"right\"}}},{\"drop\":\"SillHeight\"}]}],\"outputGrant\":\"ifcx-param-output-1.0\",\"properties\":{\"bsi::ifc::prop::Height\":{\"args\":[\"height\"],\"op\":\"ref\"}},\"representations\":[{\"identifier\":\"Body\",\"ops\":[{\"at\":{\"axis\":[0,-1,0],\"origin\":[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"},{\"args\":[\"bottom\"],\"op\":\"ref\"}],\"refDirection\":[1,0,0]},\"depth\":{\"args\":[\"frameDepth\"],\"op\":\"ref\"},\"id\":\"frame\",\"material\":{\"args\":[\"frameMaterial\"],\"op\":\"ref\"},\"op\":\"extrude\",\"profile\":{\"op\":\"rectangleHollow\",\"wall\":{\"args\":[\"frameWidth\"],\"op\":\"ref\"},\"x\":{\"args\":[\"width\"],\"op\":\"ref\"},\"y\":{\"args\":[\"height\"],\"op\":\"ref\"}}},{\"id\":\"mullion\",\"material\":{\"args\":[\"frameMaterial\"],\"op\":\"ref\"},\"op\":\"block\",\"when\":{\"args\":[{\"args\":[\"sashes\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"==\"},\"x\":[{\"args\":[{\"args\":[\"mid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"mullionWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"-\"},{\"args\":[{\"args\":[\"mid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"mullionWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"+\"}],\"y\":[{\"args\":[\"front\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}],\"z\":[{\"args\":[\"inB\"],\"op\":\"ref\"},{\"args\":[\"inT\"],\"op\":\"ref\"}]},{\"body\":{\"at\":{\"origin\":[{\"args\":[{\"args\":[\"inL\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"i\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[\"mullionWidth\"],\"op\":\"ref\"}],\"op\":\"+\"}],\"op\":\"*\"}],\"op\":\"+\"},{\"args\":[\"front\"],\"op\":\"ref\"},{\"args\":[\"inB\"],\"op\":\"ref\"}]},\"id\":\"sashGroup\",\"op\":\"group\",\"ops\":[{\"at\":{\"axis\":[0,-1,0],\"origin\":[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[\"sashDepth\"],\"op\":\"ref\"}],\"op\":\"+\"},{\"q\":\"0\",\"u\":\"m\"}],\"refDirection\":[1,0,0]},\"depth\":{\"args\":[\"sashDepth\"],\"op\":\"ref\"},\"id\":\"leaf\",\"material\":{\"args\":[\"frameMaterial\"],\"op\":\"ref\"},\"op\":\"extrude\",\"profile\":{\"op\":\"rectangleHollow\",\"wall\":{\"args\":[\"sashBar\"],\"op\":\"ref\"},\"x\":{\"args\":[\"sashWidth\"],\"op\":\"ref\"},\"y\":{\"args\":[\"sashHeight\"],\"op\":\"ref\"}}},{\"id\":\"glass\",\"material\":{\"args\":[\"glazingMaterial\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"args\":[\"sashBar\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[\"sashBar\"],\"op\":\"ref\"}],\"op\":\"-\"}],\"y\":[{\"args\":[{\"args\":[\"glassMid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"glazingThickness\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"-\"},{\"args\":[{\"args\":[\"glassMid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"glazingThickness\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"+\"}],\"z\":[{\"args\":[\"sashBar\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"sashHeight\"],\"op\":\"ref\"},{\"args\":[\"sashBar\"],\"op\":\"ref\"}],\"op\":\"-\"}]},{\"at\":{\"axis\":[0,1,0],\"origin\":[{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"40\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"},{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[\"sashDepth\"],\"op\":\"ref\"}],\"op\":\"+\"},{\"args\":[{\"args\":[\"sashHeight\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"refDirection\":[1,0,0]},\"emit\":false,\"id\":\"handle\",\"op\":\"use\",\"shared\":true,\"slot\":\"handleModel\",\"values\":{\"projection\":{\"q\":\"65\",\"u\":\"mm\"}}},{\"cases\":{\"left\":{\"of\":[\"handle\"],\"op\":\"place\"},\"right\":{\"of\":[\"handle\"],\"op\":\"mirror\",\"plane\":{\"x\":{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}}}},\"id\":\"hardware\",\"on\":{\"args\":[\"opening\"],\"op\":\"ref\"},\"op\":\"switch\"}]},\"count\":{\"args\":[\"sashes\"],\"op\":\"ref\"},\"id\":\"sash\",\"index\":\"i\",\"key\":{\"args\":[{\"args\":[\"sash\"],\"op\":\"lit\"},{\"args\":[{\"args\":[{\"args\":[\"i\"],\"op\":\"ref\"},{\"args\":[1],\"op\":\"lit\"}],\"op\":\"+\"},{\"args\":[\"0\"],\"op\":\"lit\"}],\"op\":\"format\"}],\"op\":\"concat\"},\"max\":2,\"op\":\"repeat\"}]},{\"identifier\":\"FootPrint\",\"ops\":[{\"class\":\"cut\",\"closed\":true,\"id\":\"sillCut\",\"op\":\"polyline\",\"points\":[[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[\"right\"],\"op\":\"ref\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[\"right\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}],[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}]],\"style\":\"frame\",\"when\":{\"args\":[\"cutsSill\"],\"op\":\"ref\"}},{\"class\":\"cut\",\"closed\":true,\"id\":\"jambL\",\"op\":\"polyline\",\"points\":[[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[\"inL\"],\"op\":\"ref\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[\"inL\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}],[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}]],\"style\":\"frame\",\"when\":{\"args\":[{\"args\":[\"cutsSill\"],\"op\":\"ref\"}],\"op\":\"!\"}},{\"id\":\"jambR\",\"of\":[\"jambL\"],\"op\":\"mirror\",\"plane\":{\"x\":{\"args\":[{\"args\":[\"width\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}}},{\"class\":\"cut\",\"closed\":true,\"id\":\"mullionCut\",\"op\":\"polyline\",\"points\":[[{\"args\":[{\"args\":[\"mid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"mullionWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"-\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[{\"args\":[\"mid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"mullionWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"+\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[{\"args\":[\"mid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"mullionWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"+\"},{\"args\":[\"back\"],\"op\":\"ref\"}],[{\"args\":[{\"args\":[\"mid\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"mullionWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"op\":\"-\"},{\"args\":[\"back\"],\"op\":\"ref\"}]],\"style\":\"frame\",\"when\":{\"args\":[{\"args\":[{\"args\":[\"sashes\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"==\"},{\"args\":[{\"args\":[\"cutsSill\"],\"op\":\"ref\"}],\"op\":\"!\"}],\"op\":\"&&\"}},{\"body\":{\"at\":{\"origin\":[{\"args\":[{\"args\":[\"inL\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"i\"],\"op\":\"ref\"},{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[\"mullionWidth\"],\"op\":\"ref\"}],\"op\":\"+\"}],\"op\":\"*\"}],\"op\":\"+\"},{\"args\":[\"front\"],\"op\":\"ref\"}]},\"id\":\"sashPlanGroup\",\"op\":\"group\",\"ops\":[{\"class\":\"cut\",\"closed\":true,\"id\":\"sashBarCut\",\"op\":\"polyline\",\"points\":[[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[\"sashDepth\"],\"op\":\"ref\"}],\"op\":\"+\"}],[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[\"sashDepth\"],\"op\":\"ref\"}],\"op\":\"+\"}]],\"style\":\"frame\",\"when\":{\"args\":[\"cutsSashBar\"],\"op\":\"ref\"}},{\"class\":\"cut\",\"closed\":true,\"id\":\"stileL\",\"op\":\"polyline\",\"points\":[[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],[{\"args\":[\"sashBar\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"}],[{\"args\":[\"sashBar\"],\"op\":\"ref\"},{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[\"sashDepth\"],\"op\":\"ref\"}],\"op\":\"+\"}],[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[{\"args\":[{\"q\":\"10\",\"u\":\"mm\"}],\"op\":\"lit\"},{\"args\":[\"sashDepth\"],\"op\":\"ref\"}],\"op\":\"+\"}]],\"style\":\"frame\",\"when\":{\"args\":[\"cutsGlass\"],\"op\":\"ref\"}},{\"id\":\"stileR\",\"of\":[\"stileL\"],\"op\":\"mirror\",\"plane\":{\"x\":{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}}},{\"class\":\"cut\",\"from\":[{\"args\":[\"sashBar\"],\"op\":\"ref\"},{\"args\":[\"glassMid\"],\"op\":\"ref\"}],\"id\":\"glassLine\",\"op\":\"line\",\"style\":\"glazing\",\"to\":[{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[\"sashBar\"],\"op\":\"ref\"}],\"op\":\"-\"},{\"args\":[\"glassMid\"],\"op\":\"ref\"}],\"when\":{\"args\":[\"cutsGlass\"],\"op\":\"ref\"}},{\"at\":{\"origin\":[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[\"frameDepth\"],\"op\":\"ref\"}]},\"emit\":false,\"id\":\"swingL\",\"op\":\"group\",\"ops\":[{\"class\":\"projection\",\"from\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"}],\"id\":\"openSash\",\"op\":\"line\",\"style\":\"window-swing\",\"to\":[{\"q\":\"0\",\"u\":\"m\"},{\"args\":[\"sashWidth\"],\"op\":\"ref\"}]},{\"center\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"}],\"class\":\"projection\",\"end\":{\"q\":\"90\",\"u\":\"deg\"},\"id\":\"arcPath\",\"op\":\"arc\",\"radius\":{\"args\":[\"sashWidth\"],\"op\":\"ref\"},\"start\":{\"q\":\"0\",\"u\":\"deg\"},\"style\":\"window-swing\"}]},{\"cases\":{\"left\":{\"of\":[\"swingL\"],\"op\":\"place\"},\"right\":{\"of\":[\"swingL\"],\"op\":\"mirror\",\"plane\":{\"x\":{\"args\":[{\"args\":[\"sashWidth\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}}}},\"id\":\"swingHanded\",\"on\":{\"args\":[\"opening\"],\"op\":\"ref\"},\"op\":\"switch\"}]},\"count\":{\"args\":[\"sashes\"],\"op\":\"ref\"},\"id\":\"sashPlan\",\"index\":\"i\",\"max\":2,\"op\":\"repeat\"}],\"targetView\":\"PLAN_VIEW\",\"when\":{\"args\":[\"isCut\"],\"op\":\"ref\"}},{\"identifier\":\"FootPrint\",\"ops\":[{\"class\":\"projection\",\"closed\":true,\"id\":\"outline\",\"op\":\"polyline\",\"points\":[[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[\"right\"],\"op\":\"ref\"},{\"args\":[\"front\"],\"op\":\"ref\"}],[{\"args\":[\"right\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}],[{\"args\":[\"left\"],\"op\":\"ref\"},{\"args\":[\"back\"],\"op\":\"ref\"}]],\"style\":{\"args\":[{\"args\":[{\"args\":[\"cut\",\"height\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"0\",\"u\":\"m\"}],\"op\":\"lit\"}],\"op\":\"<=\"},{\"args\":[\"overhead\"],\"op\":\"lit\"},{\"args\":[\"projection\"],\"op\":\"lit\"}],\"op\":\"if\"}}],\"targetView\":\"PLAN_VIEW\",\"when\":{\"args\":[{\"args\":[{\"args\":[\"cut\"],\"op\":\"ref\"}],\"op\":\"isBound\"},{\"args\":[{\"args\":[\"isCut\"],\"op\":\"ref\"}],\"op\":\"!\"}],\"op\":\"&&\"}}],\"tables\":{\"standard\":{\"columns\":{\"articleNumber\":{\"role\":\"article\"},\"height\":{\"role\":\"input\"},\"width\":{\"role\":\"input\"}},\"mustMatchRow\":false,\"rows\":{\"W09H12\":{\"articleNumber\":\"CW-0912\",\"height\":{\"q\":\"1200\",\"u\":\"mm\"},\"width\":{\"q\":\"900\",\"u\":\"mm\"}},\"W15H12\":{\"articleNumber\":\"CW-1512\",\"height\":{\"q\":\"1200\",\"u\":\"mm\"},\"width\":{\"q\":\"1500\",\"u\":\"mm\"}}}}},\"uri\":\"https://example.org/ifcx-param/windows/casement/2.0.0.json\",\"version\":\"2.0.0\"}"
+      }
+    },
+    {
+      "path": "1225111d-d58d-5e34-9907-1574fc5a2c03",
+      "attributes": {
+        "ifclite::param::definition": "{\"class\":\"IfcDiscreteAccessory\",\"form\":\"canonical\",\"id\":\"example.org/hardware/lever-handle\",\"inputs\":{\"leverLength\":{\"default\":{\"q\":\"120\",\"u\":\"mm\"},\"label\":{\"en\":\"Lever length\"},\"type\":\"length\"},\"material\":{\"default\":{\"uri\":\"https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/STEEL\"},\"type\":\"material\"},\"projection\":{\"default\":{\"q\":\"65\",\"u\":\"mm\"},\"label\":{\"en\":\"Projection\"},\"range\":[{\"q\":\"40\",\"u\":\"mm\"},{\"q\":\"100\",\"u\":\"mm\"}],\"type\":\"length\"},\"roseDiameter\":{\"default\":{\"q\":\"52\",\"u\":\"mm\"},\"label\":{\"en\":\"Rose size\"},\"type\":\"length\"}},\"interface\":{\"anchors\":{\"spindle\":{\"point\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"}]}}},\"language\":\"ifcx-param/1.0\",\"licence\":\"Apache-2.0\",\"manufacturer\":\"Example Hardware Ltd\",\"outputGrant\":\"ifcx-param-output-1.0\",\"representations\":[{\"identifier\":\"Body\",\"ops\":[{\"id\":\"rose\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"args\":[{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"}],\"op\":\"neg\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"y\":[{\"args\":[{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"}],\"op\":\"neg\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"z\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"10\",\"u\":\"mm\"}]},{\"id\":\"neck\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"q\":\"8\",\"u\":\"mm\"}],\"y\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"q\":\"8\",\"u\":\"mm\"}],\"z\":[{\"q\":\"10\",\"u\":\"mm\"},{\"args\":[{\"args\":[\"projection\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"20\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"}]},{\"id\":\"lever\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"q\":\"-10\",\"u\":\"mm\"},{\"q\":\"10\",\"u\":\"mm\"}],\"y\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"args\":[\"leverLength\"],\"op\":\"ref\"}],\"z\":[{\"args\":[{\"args\":[\"projection\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"20\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"},{\"args\":[\"projection\"],\"op\":\"ref\"}]}]}],\"uri\":\"https://example.org/ifcx-param/hardware/lever-handle/1.0.0.json\",\"version\":\"1.0.0\"}"
       }
     },
     {
@@ -255,84 +274,92 @@
         "bsi::ifc::prop::TypeName": "W15H12",
         "ifclite::param::ref": {
           "definition": "example.org/windows/casement@2.0.0",
-          "digest": "sha256-d8ffb9af1ee2fb769c42576aa46ddcb580d669892573dccfafb07c6a4f43337b"
+          "digest": "sha256-41e97dc8de3483d1c281aafe4a123a698a653f98f782d97b6482f18fab692794"
         },
         "ifclite::param::row": "W15H12",
+        "ifclite::param::catalog": {
+          "manufacturer": "Example Windows Ltd",
+          "uri": "https://example.org/ifcx-param/windows/casement/2.0.0.json",
+          "articleNumber": "CW-1512"
+        },
         "ifclite::param::value::org.example::windows.casement::width": 1.5,
         "ifclite::param::value::org.example::windows.casement::height": 1.2,
         "ifclite::param::value::org.example::windows.casement::frameMaterial": {"ref": "c8cf22ad-d60f-443d-b3cd-8d2b8a0db70f"},
         "ifclite::param::value::org.example::windows.casement::glazingMaterial": {"ref": "7cc2a594-811b-4804-b639-212d67d2252c"},
         "ifclite::param::slot::org.example::windows.casement::handleModel": {
           "definition": "example.org/hardware/lever-handle@1.0.0",
-          "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b",
+          "digest": "sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad",
           "values": {}
         }
       }
     },
     {
-      "path": "3e303896-3c3e-4f07-85b2-92b6df02df72",
-      "inherits": {"material": "b678e2f0-c86a-41ba-83ab-239a3e78b735"},
-      "children": {
-        "BodyBase": "fc7e04dd-cbd8-5747-ab1b-71d89ec7ed70",
-        "Body": "1fb07d1b-d648-50bf-b0a7-4f84e9c1f2d1",
-        "Window_17": "aad3cf1a-bd58-4c55-825a-21ebfacaa264"
-      },
+      "path": "c79d1f0d-8531-5a03-ac5b-b70f4e291478",
+      "children": {"Body": "3f91d6d4-a366-5d11-819e-3cc3293fee87"},
       "attributes": {
         "bsi::ifc::class": {
-          "code": "IfcWall",
-          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWall"
+          "code": "IfcDiscreteAccessory",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcDiscreteAccessory"
         },
-        "bsi::ifc::prop::Width": 0.3,
+        "ifclite::param::ref": {
+          "definition": "example.org/hardware/lever-handle@1.0.0",
+          "digest": "sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad"
+        },
+        "ifclite::param::value::org.example::hardware.lever-handle::projection": 0.065,
+        "ifclite::param::value::org.example::hardware.lever-handle::roseDiameter": 0.052,
+        "ifclite::param::value::org.example::hardware.lever-handle::leverLength": 0.12,
+        "ifclite::param::value::org.example::hardware.lever-handle::material": {"ref": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"},
+        "usd::xformop": {
+          "transform": [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0.6699999999999999, 0.175, 0.6000000000000001, 1]]
+        },
         "ifclite::param::derived": {
-          "sourceHash": "sha256-bc2aeb91d707e3610b1483378fe0c1aa3d2a65ad79654ec2d7cd4f7456e7e866",
-          "outputDigest": {
-            "BodyBase": "sha256-0263f9feb14a1d839ab2675d0c1ba4c4e18be4b2a9021e081838ee54947a8103",
-            "Body": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
-          },
-          "cuts": [
-            {
-              "child": "aad3cf1a-bd58-4c55-825a-21ebfacaa264",
-              "void": "Void",
-              "digest": "sha256-ed5c1c7a570a13cbec9b4fee57e909112466af20afc45470f85a1b11139ea8c2",
-              "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1.0, 1]]
-            }
-          ],
-          "evaluator": "ifc-lite-param/0.1.0"
+          "inputsHash": "sha256-720fe23b3d5423553253eb9cb92993bedb15c3792709b5a6f36f2ad7919df8a6",
+          "sourceHash": "sha256-4ada777a1a30b711b5672626208ccc9966e4c657c228e89025debfe7eaa0e31c",
+          "outputDigest": {"Body": "sha256-df219a9cf01de59581e65bfe7c85fac12bac6268ccffec1cec331fbc27b25c2f"},
+          "context": {"handedness": "normal"},
+          "evaluator": "ifc-lite-param/0.1.0",
+          "language": "ifcx-param/1.0",
+          "tolerance": 0.000001
         }
       }
     },
     {
-      "path": "fc7e04dd-cbd8-5747-ab1b-71d89ec7ed70",
+      "path": "2a29978f-6164-515a-b6b3-3e7645ac839f",
+      "children": {"Body": "3f91d6d4-a366-5d11-819e-3cc3293fee87"},
       "attributes": {
-        "usd::usdgeom::mesh": {
-          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
-          "points": [[0, 0, 0], [5, 0, 0], [5, 0.3, 0], [0, 0.3, 0], [0, 0, 3], [5, 0, 3], [5, 0.3, 3], [0, 0.3, 3]]
+        "bsi::ifc::class": {
+          "code": "IfcDiscreteAccessory",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcDiscreteAccessory"
         },
-        "ifclite::param::baked": {
-          "representation": "BodyBase",
-          "outputDigest": "sha256-0263f9feb14a1d839ab2675d0c1ba4c4e18be4b2a9021e081838ee54947a8103"
+        "ifclite::param::ref": {
+          "definition": "example.org/hardware/lever-handle@1.0.0",
+          "digest": "sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad"
         },
-        "usd::usdgeom::visibility": {"visibility": "invisible"}
-      }
-    },
-    {
-      "path": "1fb07d1b-d648-50bf-b0a7-4f84e9c1f2d1",
-      "attributes": {
-        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
-        "ifclite::param::baked": {
-          "representation": "Body",
-          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
+        "ifclite::param::value::org.example::hardware.lever-handle::projection": 0.065,
+        "ifclite::param::value::org.example::hardware.lever-handle::roseDiameter": 0.052,
+        "ifclite::param::value::org.example::hardware.lever-handle::leverLength": 0.12,
+        "ifclite::param::value::org.example::hardware.lever-handle::material": {"ref": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"},
+        "usd::xformop": {
+          "transform": [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [1.3999999999999997, 0.175, 0.6000000000000001, 1]]
+        },
+        "ifclite::param::derived": {
+          "inputsHash": "sha256-720fe23b3d5423553253eb9cb92993bedb15c3792709b5a6f36f2ad7919df8a6",
+          "sourceHash": "sha256-4ada777a1a30b711b5672626208ccc9966e4c657c228e89025debfe7eaa0e31c",
+          "outputDigest": {"Body": "sha256-df219a9cf01de59581e65bfe7c85fac12bac6268ccffec1cec331fbc27b25c2f"},
+          "context": {"handedness": "normal"},
+          "evaluator": "ifc-lite-param/0.1.0",
+          "language": "ifcx-param/1.0",
+          "tolerance": 0.000001
         }
       }
     },
     {
       "path": "aad3cf1a-bd58-4c55-825a-21ebfacaa264",
-      "inherits": {"type": "1ba1352c-f6a0-4b51-aebb-467acc43a45b"},
+      "inherits": {"windowType": "1ba1352c-f6a0-4b51-aebb-467acc43a45b"},
       "children": {
-        "Body.frameMaterial": "b291bb49-4f1a-52b8-9464-2dd6f32c15b6",
-        "Body.glazingMaterial": "2b882fe9-7b34-562e-b545-6b6cbbec738b",
-        "FootPrint@PLAN_VIEW": "68d9ee9e-b5ee-5200-80b1-fdaae40b776f",
-        "Void": "2fba17c9-4455-5fb0-82a6-34bf95ff799a",
+        "Body.frameMaterial": "ba2533f3-3fe2-5485-b3b4-898c63ab8045",
+        "Body.glazingMaterial": "1f367880-09ec-5e5a-ac7c-df1b55e0dd35",
+        "Void": "9a21395f-ea4e-5366-9824-b6f5c38fb4c7",
         "handle:sash1": "c79d1f0d-8531-5a03-ac5b-b70f4e291478",
         "handle:sash2": "2a29978f-6164-515a-b6b3-3e7645ac839f"
       },
@@ -341,142 +368,88 @@
           "code": "IfcWindow",
           "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWindow"
         },
-        "usd::xformop": {
-          "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1.0, 1]]
-        },
+        "usd::xformop": {"transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1, 1]]},
+        "bsi::ifc::prop::Height": 1.2,
         "ifclite::param::derived": {
-          "inputsHash": "sha256-4d84a699a3ae7747cc6ade1d2cf92d643df4d8fb6bdb50bbc754f81f3006f320",
-          "sourceHash": "sha256-821041f28361c27af690c4c5415be5472f552b74e693b45b14994c642c545dc2",
+          "inputsHash": "sha256-b5c4c3d820e433a55eaee790bc542f7c375ed2d2a13fa8f6d9a016ad5b0d6921",
+          "sourceHash": "sha256-2fa0d9e44ae286380f20211c6f8bbac2b4258466afd80c04012bd42a6db8b078",
           "outputDigest": {
-            "Body.frameMaterial": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd",
-            "Body.glazingMaterial": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd",
-            "FootPrint@PLAN_VIEW": "sha256-5925617b73cd21f5d17a37b9816ff1bece772a3ed07d93bc6338230cfc2e554b",
-            "Void": "sha256-ed5c1c7a570a13cbec9b4fee57e909112466af20afc45470f85a1b11139ea8c2"
+            "Body.frameMaterial": "sha256-546eb360575bd542da3f53ae97c2fb2e2e5cc18d6af08b1c9cd171e5b63b3165",
+            "Body.glazingMaterial": "sha256-c32e751dc8e6bbb4c25d49ba99375ba6ca4dabf4d2f13c34a20f2fa52a5455b1",
+            "Void": "sha256-2daf3ad7c35f04553a1498471d4853a3acb590502f9f53368c67e76a64284fec"
           },
-          "context": {
-            "cut": {"height": 0.5},
-            "handedness": "normal",
-            "host": {"thickness": 0.3}
-          },
+          "context": {"host": {"thickness": 0.3}},
           "outputs": {},
           "evaluator": "ifc-lite-param/0.1.0",
           "language": "ifcx-param/1.0",
-          "tolerance": 1e-06
+          "tolerance": 0.000001
         }
       }
     },
     {
-      "path": "b291bb49-4f1a-52b8-9464-2dd6f32c15b6",
+      "path": "ba2533f3-3fe2-5485-b3b4-898c63ab8045",
       "attributes": {
-        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
-        "ifclite::param::baked": {
-          "representation": "Body.frameMaterial",
-          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
-        }
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7, 8, 10, 9, 8, 11, 10, 12, 13, 14, 12, 14, 15, 8, 9, 13, 8, 13, 12, 9, 10, 14, 9, 14, 13, 10, 11, 15, 10, 15, 14, 11, 8, 12, 11, 12, 15, 16, 18, 17, 16, 19, 18, 20, 21, 22, 20, 22, 23, 16, 17, 21, 16, 21, 20, 17, 18, 22, 17, 22, 21, 18, 19, 23, 18, 23, 22, 19, 16, 20, 19, 20, 23, 24, 26, 25, 24, 27, 26, 28, 29, 30, 28, 30, 31, 24, 25, 29, 24, 29, 28, 25, 26, 30, 25, 30, 29, 26, 27, 31, 26, 31, 30, 27, 24, 28, 27, 28, 31, 32, 34, 33, 32, 35, 34, 36, 37, 38, 36, 38, 39, 32, 33, 37, 32, 37, 36, 33, 34, 38, 33, 38, 37, 34, 35, 39, 34, 39, 38, 35, 32, 36, 35, 36, 39, 40, 42, 41, 40, 43, 42, 44, 45, 46, 44, 46, 47, 40, 41, 45, 40, 45, 44, 41, 42, 46, 41, 46, 45, 42, 43, 47, 42, 47, 46, 43, 40, 44, 43, 44, 47, 48, 50, 49, 48, 51, 50, 52, 53, 54, 52, 54, 55, 48, 49, 53, 48, 53, 52, 49, 50, 54, 49, 54, 53, 50, 51, 55, 50, 55, 54, 51, 48, 52, 51, 52, 55, 56, 58, 57, 56, 59, 58, 60, 61, 62, 60, 62, 63, 56, 57, 61, 56, 61, 60, 57, 58, 62, 57, 62, 61, 58, 59, 63, 58, 63, 62, 59, 56, 60, 59, 60, 63, 64, 66, 65, 64, 67, 66, 68, 69, 70, 68, 70, 71, 64, 65, 69, 64, 69, 68, 65, 66, 70, 65, 70, 69, 66, 67, 71, 66, 71, 70, 67, 64, 68, 67, 68, 71, 72, 74, 73, 72, 75, 74, 76, 77, 78, 76, 78, 79, 72, 73, 77, 72, 77, 76, 73, 74, 78, 73, 78, 77, 74, 75, 79, 74, 79, 78, 75, 72, 76, 75, 76, 79, 80, 82, 81, 80, 83, 82, 84, 85, 86, 84, 86, 87, 80, 81, 85, 80, 85, 84, 81, 82, 86, 81, 86, 85, 82, 83, 87, 82, 87, 86, 83, 80, 84, 83, 84, 87, 88, 90, 89, 88, 91, 90, 92, 93, 94, 92, 94, 95, 88, 89, 93, 88, 93, 92, 89, 90, 94, 89, 94, 93, 90, 91, 95, 90, 95, 94, 91, 88, 92, 91, 92, 95, 96, 98, 97, 96, 99, 98, 100, 101, 102, 100, 102, 103, 96, 97, 101, 96, 101, 100, 97, 98, 102, 97, 102, 101, 98, 99, 103, 98, 103, 102, 99, 96, 100, 99, 100, 103],
+          "points": [[0, 0.115, 0], [1.5, 0.115, 0], [1.5, 0.185, 0], [0, 0.185, 0], [0, 0.115, 0.06], [1.5, 0.115, 0.06], [1.5, 0.185, 0.06], [0, 0.185, 0.06], [0, 0.115, 1.14], [1.5, 0.115, 1.14], [1.5, 0.185, 1.14], [0, 0.185, 1.14], [0, 0.115, 1.2], [1.5, 0.115, 1.2], [1.5, 0.185, 1.2], [0, 0.185, 1.2], [0, 0.115, 0.06], [0.06, 0.115, 0.06], [0.06, 0.185, 0.06], [0, 0.185, 0.06], [0, 0.115, 1.14], [0.06, 0.115, 1.14], [0.06, 0.185, 1.14], [0, 0.185, 1.14], [1.44, 0.115, 0.06], [1.5, 0.115, 0.06], [1.5, 0.185, 0.06], [1.44, 0.185, 0.06], [1.44, 0.115, 1.14], [1.5, 0.115, 1.14], [1.5, 0.185, 1.14], [1.44, 0.185, 1.14], [0.71, 0.115, 0.06], [0.79, 0.115, 0.06], [0.79, 0.185, 0.06], [0.71, 0.185, 0.06], [0.71, 0.115, 1.14], [0.79, 0.115, 1.14], [0.79, 0.185, 1.14], [0.71, 0.185, 1.14], [0.06, 0.125, 0.06], [0.71, 0.125, 0.06], [0.71, 0.175, 0.06], [0.06, 0.175, 0.06], [0.06, 0.125, 0.11], [0.71, 0.125, 0.11], [0.71, 0.175, 0.11], [0.06, 0.175, 0.11], [0.06, 0.125, 1.09], [0.71, 0.125, 1.09], [0.71, 0.175, 1.09], [0.06, 0.175, 1.09], [0.06, 0.125, 1.14], [0.71, 0.125, 1.14], [0.71, 0.175, 1.14], [0.06, 0.175, 1.14], [0.06, 0.125, 0.11], [0.11, 0.125, 0.11], [0.11, 0.175, 0.11], [0.06, 0.175, 0.11], [0.06, 0.125, 1.09], [0.11, 0.125, 1.09], [0.11, 0.175, 1.09], [0.06, 0.175, 1.09], [0.66, 0.125, 0.11], [0.71, 0.125, 0.11], [0.71, 0.175, 0.11], [0.66, 0.175, 0.11], [0.66, 0.125, 1.09], [0.71, 0.125, 1.09], [0.71, 0.175, 1.09], [0.66, 0.175, 1.09], [0.79, 0.125, 0.06], [1.44, 0.125, 0.06], [1.44, 0.175, 0.06], [0.79, 0.175, 0.06], [0.79, 0.125, 0.11], [1.44, 0.125, 0.11], [1.44, 0.175, 0.11], [0.79, 0.175, 0.11], [0.79, 0.125, 1.09], [1.44, 0.125, 1.09], [1.44, 0.175, 1.09], [0.79, 0.175, 1.09], [0.79, 0.125, 1.14], [1.44, 0.125, 1.14], [1.44, 0.175, 1.14], [0.79, 0.175, 1.14], [0.79, 0.125, 0.11], [0.84, 0.125, 0.11], [0.84, 0.175, 0.11], [0.79, 0.175, 0.11], [0.79, 0.125, 1.09], [0.84, 0.125, 1.09], [0.84, 0.175, 1.09], [0.79, 0.175, 1.09], [1.39, 0.125, 0.11], [1.44, 0.125, 0.11], [1.44, 0.175, 0.11], [1.39, 0.175, 0.11], [1.39, 0.125, 1.09], [1.44, 0.125, 1.09], [1.44, 0.175, 1.09], [1.39, 0.175, 1.09]]
+        },
+        "ifclite::param::baked": {"outputDigest": "sha256-546eb360575bd542da3f53ae97c2fb2e2e5cc18d6af08b1c9cd171e5b63b3165"}
       },
       "inherits": {"material": "c8cf22ad-d60f-443d-b3cd-8d2b8a0db70f"}
     },
     {
-      "path": "2b882fe9-7b34-562e-b545-6b6cbbec738b",
+      "path": "1f367880-09ec-5e5a-ac7c-df1b55e0dd35",
       "attributes": {
-        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
-        "ifclite::param::baked": {
-          "representation": "Body.glazingMaterial",
-          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
-        }
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7, 8, 10, 9, 8, 11, 10, 12, 13, 14, 12, 14, 15, 8, 9, 13, 8, 13, 12, 9, 10, 14, 9, 14, 13, 10, 11, 15, 10, 15, 14, 11, 8, 12, 11, 12, 15],
+          "points": [[0.11, 0.138, 0.11], [0.66, 0.138, 0.11], [0.66, 0.162, 0.11], [0.11, 0.162, 0.11], [0.11, 0.138, 1.09], [0.66, 0.138, 1.09], [0.66, 0.162, 1.09], [0.11, 0.162, 1.09], [0.84, 0.138, 0.11], [1.39, 0.138, 0.11], [1.39, 0.162, 0.11], [0.84, 0.162, 0.11], [0.84, 0.138, 1.09], [1.39, 0.138, 1.09], [1.39, 0.162, 1.09], [0.84, 0.162, 1.09]]
+        },
+        "ifclite::param::baked": {"outputDigest": "sha256-c32e751dc8e6bbb4c25d49ba99375ba6ca4dabf4d2f13c34a20f2fa52a5455b1"}
       },
       "inherits": {"material": "7cc2a594-811b-4804-b639-212d67d2252c"}
     },
     {
-      "path": "68d9ee9e-b5ee-5200-80b1-fdaae40b776f",
-      "attributes": {
-        "usd::usdgeom::basiscurves": {"points": []},
-        "ifclite::param::baked": {
-          "representation": "FootPrint@PLAN_VIEW",
-          "outputDigest": "sha256-5925617b73cd21f5d17a37b9816ff1bece772a3ed07d93bc6338230cfc2e554b"
-        }
-      }
-    },
-    {
-      "path": "2fba17c9-4455-5fb0-82a6-34bf95ff799a",
+      "path": "9a21395f-ea4e-5366-9824-b6f5c38fb4c7",
       "attributes": {
         "usd::usdgeom::mesh": {
           "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
           "points": [[0, -0.01, 0], [1.5, -0.01, 0], [1.5, 0.31, 0], [0, 0.31, 0], [0, -0.01, 1.2], [1.5, -0.01, 1.2], [1.5, 0.31, 1.2], [0, 0.31, 1.2]]
         },
-        "ifclite::param::baked": {
-          "representation": "Void",
-          "outputDigest": "sha256-ed5c1c7a570a13cbec9b4fee57e909112466af20afc45470f85a1b11139ea8c2"
-        },
-        "usd::usdgeom::visibility": {"visibility": "invisible"}
+        "usd::usdgeom::visibility": {"visibility": "invisible"},
+        "ifclite::param::baked": {"outputDigest": "sha256-2daf3ad7c35f04553a1498471d4853a3acb590502f9f53368c67e76a64284fec"}
       }
     },
     {
-      "path": "c79d1f0d-8531-5a03-ac5b-b70f4e291478",
-      "children": {"Body": "86d39e1f-6769-583d-815d-e0a83ebe734e"},
+      "path": "3f91d6d4-a366-5d11-819e-3cc3293fee87",
       "attributes": {
-        "bsi::ifc::class": {
-          "code": "IfcDiscreteAccessory",
-          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcDiscreteAccessory"
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7, 8, 10, 9, 8, 11, 10, 12, 13, 14, 12, 14, 15, 8, 9, 13, 8, 13, 12, 9, 10, 14, 9, 14, 13, 10, 11, 15, 10, 15, 14, 11, 8, 12, 11, 12, 15, 16, 18, 17, 16, 19, 18, 20, 21, 22, 20, 22, 23, 16, 17, 21, 16, 21, 20, 17, 18, 22, 17, 22, 21, 18, 19, 23, 18, 23, 22, 19, 16, 20, 19, 20, 23],
+          "points": [[-0.026, -0.026, 0], [0.026, -0.026, 0], [0.026, 0.026, 0], [-0.026, 0.026, 0], [-0.026, -0.026, 0.01], [0.026, -0.026, 0.01], [0.026, 0.026, 0.01], [-0.026, 0.026, 0.01], [-0.008, -0.008, 0.01], [0.008, -0.008, 0.01], [0.008, 0.008, 0.01], [-0.008, 0.008, 0.01], [-0.008, -0.008, 0.045], [0.008, -0.008, 0.045], [0.008, 0.008, 0.045], [-0.008, 0.008, 0.045], [-0.01, -0.008, 0.045], [0.01, -0.008, 0.045], [0.01, 0.12, 0.045], [-0.01, 0.12, 0.045], [-0.01, -0.008, 0.065], [0.01, -0.008, 0.065], [0.01, 0.12, 0.065], [-0.01, 0.12, 0.065]]
         },
-        "ifclite::param::ref": {
-          "definition": "example.org/hardware/lever-handle@1.0.0",
-          "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b"
-        },
-        "ifclite::param::value::org.example::hardware.lever-handle::projection": 0.065,
-        "ifclite::param::value::org.example::hardware.lever-handle::material": {"ref": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"},
-        "usd::xformop": {
-          "transform": [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0.6699999999999999, 0.175, 0.6000000000000001, 1]]
-        },
-        "ifclite::param::derived": {
-          "inputsHash": "sha256-b8e404bd527fdb8e562eebfad1665698c05aa5959a69cf3881d89a346248d5c8",
-          "sourceHash": "sha256-8163de9f1c1e2017233e26a2e647a1ed0c17d4055631629f2041b0b7959fb604",
-          "outputDigest": {"Body": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"},
-          "context": {"handedness": "normal"},
-          "evaluator": "ifc-lite-param/0.1.0",
-          "language": "ifcx-param/1.0",
-          "tolerance": 1e-06
-        }
-      }
-    },
-    {
-      "path": "2a29978f-6164-515a-b6b3-3e7645ac839f",
-      "children": {"Body": "86d39e1f-6769-583d-815d-e0a83ebe734e"},
-      "attributes": {
-        "bsi::ifc::class": {
-          "code": "IfcDiscreteAccessory",
-          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcDiscreteAccessory"
-        },
-        "ifclite::param::ref": {
-          "definition": "example.org/hardware/lever-handle@1.0.0",
-          "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b"
-        },
-        "ifclite::param::value::org.example::hardware.lever-handle::projection": 0.065,
-        "ifclite::param::value::org.example::hardware.lever-handle::material": {"ref": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"},
-        "usd::xformop": {
-          "transform": [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [1.3999999999999997, 0.175, 0.6000000000000001, 1]]
-        },
-        "ifclite::param::derived": {
-          "inputsHash": "sha256-b8e404bd527fdb8e562eebfad1665698c05aa5959a69cf3881d89a346248d5c8",
-          "sourceHash": "sha256-8163de9f1c1e2017233e26a2e647a1ed0c17d4055631629f2041b0b7959fb604",
-          "outputDigest": {"Body": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"},
-          "context": {"handedness": "normal"},
-          "evaluator": "ifc-lite-param/0.1.0",
-          "language": "ifcx-param/1.0",
-          "tolerance": 1e-06
-        }
-      }
-    },
-    {
-      "path": "86d39e1f-6769-583d-815d-e0a83ebe734e",
-      "attributes": {
-        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
-        "ifclite::param::baked": {
-          "representation": "Body",
-          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
-        }
+        "ifclite::param::baked": {"outputDigest": "sha256-df219a9cf01de59581e65bfe7c85fac12bac6268ccffec1cec331fbc27b25c2f"}
       },
       "inherits": {"material": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"}
+    },
+    {
+      "path": "baf5b271-fe56-5aa5-bc04-eb5288da206d",
+      "attributes": {
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
+          "points": [[0, 0, 0], [5, 0, 0], [5, 0.3, 0], [0, 0.3, 0], [0, 0, 3], [5, 0, 3], [5, 0.3, 3], [0, 0.3, 3]]
+        },
+        "usd::usdgeom::visibility": {"visibility": "invisible"},
+        "ifclite::param::baked": {"outputDigest": "sha256-10666a7534a61c82976dca81a3ec105f8222c740f2e54ddd9244477b380ed024"}
+      }
+    },
+    {
+      "path": "190f2546-b03e-5f39-a266-aa29b3a1c370",
+      "attributes": {
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7, 8, 10, 9, 8, 11, 10, 12, 13, 14, 12, 14, 15, 8, 9, 13, 8, 13, 12, 9, 10, 14, 9, 14, 13, 10, 11, 15, 10, 15, 14, 11, 8, 12, 11, 12, 15, 16, 18, 17, 16, 19, 18, 20, 21, 22, 20, 22, 23, 16, 17, 21, 16, 21, 20, 17, 18, 22, 17, 22, 21, 18, 19, 23, 18, 23, 22, 19, 16, 20, 19, 20, 23, 24, 26, 25, 24, 27, 26, 28, 29, 30, 28, 30, 31, 24, 25, 29, 24, 29, 28, 25, 26, 30, 25, 30, 29, 26, 27, 31, 26, 31, 30, 27, 24, 28, 27, 28, 31],
+          "points": [[0, 0, 0], [2.4, 0, 0], [2.4, 0.3, 0], [0, 0.3, 0], [0, 0, 3], [2.4, 0, 3], [2.4, 0.3, 3], [0, 0.3, 3], [3.9, 0, 0], [5, 0, 0], [5, 0.3, 0], [3.9, 0.3, 0], [3.9, 0, 3], [5, 0, 3], [5, 0.3, 3], [3.9, 0.3, 3], [2.4, 0, 0], [3.9, 0, 0], [3.9, 0.3, 0], [2.4, 0.3, 0], [2.4, 0, 1], [3.9, 0, 1], [3.9, 0.3, 1], [2.4, 0.3, 1], [2.4, 0, 2.2], [3.9, 0, 2.2], [3.9, 0.3, 2.2], [2.4, 0.3, 2.2], [2.4, 0, 3], [3.9, 0, 3], [3.9, 0.3, 3], [2.4, 0.3, 3]]
+        },
+        "ifclite::param::baked": {"outputDigest": "sha256-e149a59aba96a942eab0a85c11632f6a85cafa15e758482369bc9915d74bd0c3"}
+      }
     }
   ]
 }

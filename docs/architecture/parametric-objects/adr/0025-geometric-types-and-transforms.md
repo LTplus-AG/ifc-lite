@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Geometric types, rigid frames and mirror
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review.
+**Release:** v1.0. `path` and the path functions are v1.2.
+
+Decided in review rounds 1 to 3; awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -41,8 +43,9 @@ Chosen option: "geometric value types, rigid frames, `mirror` op".
   outward normals, and any placement it writes keeps determinant +1: the mirrored mesh is
   baked, the frame stays rigid.
 * Mirroring a `use` passes the reserved context `handedness: mirrored`; the child is
-  placed at the reflected frame with local x negated, and `handedness` enters its
-  `sourceHash`.
+  placed at the reflected frame with local x negated. `handedness` enters `sourceHash`
+  when an expression in the definition or a nested one names it, and always for an
+  element produced by a `use`.
 * Handedness for `left`/`right` options follows the object frame in
   [0011](0011-object-interface-anchors-ports-voids.md).
 * Angle is its own dimension in radians ([0005](0005-units-in-type-system.md)), so a pipe
@@ -61,3 +64,5 @@ Chosen option: "geometric value types, rigid frames, `mirror` op".
 Round 2 (R2-8): path encoding; arc length and `frameAt` axes defined; `offsetPath`;
 `mirror.of` is a list; reserved `handedness` and the reflected-frame rule; named bindings
 moved to [0010](0010-context-through-declared-inputs.md).
+
+Round 3 (R3-1, R3-2): `handedness` inclusion rule; paths marked v1.2.

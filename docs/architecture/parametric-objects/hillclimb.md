@@ -64,7 +64,7 @@ directly: `L4` is R1-LANG-4, `P2` R1-PRAC-2, `S5` R1-SEC-5, `G7` R1-GEO-7, `A6` 
 | R1-SEC-2, R1-ARCH-12, R1-STD-8 | Fetch-by-URI unspecified; carriage undefined | R1-23: offline-first by digest, policy-gated fetch | [0027](adr/0027-definition-resolution-and-trust.md) |
 | R1-SEC-3 | No v1 trust model | R1-24: publisher policy, baked-only default in server/CI (pulling signing into v1 rejected) | [0027](adr/0027-definition-resolution-and-trust.md) |
 | R1-SEC-7 | CC-BY output attribution; output licence undefined | R1-25: SPDX plus fixed output grant, legal review | [0028](adr/0028-licence-and-output-grant.md) |
-| R1-ARCH-1, R1-GEO-1 | M1 depends on an unproven STEP-free entry | R1-27: M0.5 slice and spike, M1 split, entry scoped as three pieces | [plan](plan.md#milestones), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
+| R1-ARCH-1, R1-GEO-1 | M1 depends on an unproven STEP-free entry | R1-27: M0.5 slice, M1 split, entry rescoped (replaced in round 3 by the public decoder-free API, R3-6) | [plan](plan.md#milestones), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
 | R1-ARCH-2, R1-ARCH-3 | One hook misses federation and overlays; `packages/ifcx` would pull in the full wasm | R1-27: one seam in a shared finalize step; injected `Evaluator` | [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md), [plan](plan.md#modules) |
 | R1-ARCH-6, R1-ARCH-7, R1-ARCH-11, R1-ARCH-14 | Bindings and scheduling in the IFCX adapter; no perf budget; diagnostics unrouted | R1-27: param-runtime module, budget, diagnostics routing | [0029](adr/0029-runtime-ownership-and-performance.md), [plan](plan.md#performance) |
 | R1-ARCH-8 | Collab has a second TS mesher | R1-27: one kernel | [plan](plan.md#modules) |
@@ -85,8 +85,9 @@ directly: `L4` is R1-LANG-4, `P2` R1-PRAC-2, `S5` R1-SEC-5, `G7` R1-GEO-7, `A6` 
 - **A writer that produces RFA or GDL files** (R1-PRAC-5, second half). Proprietary
   formats are never written or parsed. Native objects are created only through host public
   APIs by host add-ins that live outside this repository.
-- **Pull signing into v1** (R1-SEC-3, one option). The owner's decision to ship signing in
-  v1.1 stands. v1 states its trust model instead ([0027](adr/0027-definition-resolution-and-trust.md)).
+- **Pull signing into v1** (R1-SEC-3, one option). The owner's decision to ship signing
+  shortly after v1 stands; signing now ships with the distribution work (M5), after v1.0.
+  v1 states its trust model instead ([0027](adr/0027-definition-resolution-and-trust.md)).
 
 ### Deferred
 
@@ -138,14 +139,14 @@ rulings, unless listed under rejected or deferred.
 
 | Findings | Summary | Ruling | Applied in |
 |---|---|---|---|
-| R2-SEC-1, R2-CON-8, R2-DEL-5 | Baked mesh could be swapped while the layer id still verified | R2-3: derived record hashed, only the mesh payload excluded and bound by `outputDigest`, checked at registry ingest | [0008](adr/0008-always-baked-geometry.md), [sketch](spec-sketch.md#hashes) |
+| R2-SEC-1, R2-CON-8, R2-DEL-5 | Baked mesh could be swapped while the layer id still verified | R2-3: derived record hashed, mesh payload bound by `outputDigest` (the payload exclusion was withdrawn in round 3, R3-2) | [0008](adr/0008-always-baked-geometry.md), [sketch](spec-sketch.md#hashes) |
 | R2-SEC-2, R2-CON-7, R2-IMP-10 | Hashes read as proof of correctness; `outputDigest` coverage undefined; no record schema | R2-3: consistency only, "verified" is local, per-representation digest over stored bytes; record schema to M0 | [0006](adr/0006-numeric-determinism.md), [0008](adr/0008-always-baked-geometry.md), [0016](adr/0016-conformance-and-second-implementation.md), [plan](plan.md#m0-specification-deliverables) |
 | R2-CON-1, R2-CON-2, R2-IMP-9 | `inputsHash` domain inconsistent; hash exclusions differ between pins and caches; preimages not exact | R2-3: `inputsHash` allowlist; document and evaluation digests; field-by-field `sourceHash`; byte vectors to M0 | [sketch](spec-sketch.md#hashes), [0024](adr/0024-parameter-identity-labels-ui.md), [0013](adr/0013-versioning-and-distribution.md) |
 | R2-CON-11, R2-IMP-2 | Angle base, conversion rounding and signed zero undefined; numeric annex missing | R2-3: radians, `-0` normalised; annex to M0 | [0005](adr/0005-units-in-type-system.md), [0006](adr/0006-numeric-determinism.md), [plan](plan.md#m0-specification-deliverables) |
 | R2-SEC-3 | Embedded definitions can claim any publisher | R2-4: names are claims, policies pin digests (authenticated indexes rejected for v1) | [0027](adr/0027-definition-resolution-and-trust.md) |
 | R2-SEC-8 | Offline cache poisoning; result caches reuse a sender's bake | R2-4, R2-3: bytes apart from trust, verify on read; caches hold local output only | [0027](adr/0027-definition-resolution-and-trust.md), [0029](adr/0029-runtime-ownership-and-performance.md) |
-| R2-SEC-9, R2-CON-12, R2-CON-13, R2-STD-1, R2-STD-2, R2-STD-3 | Schema imports fetched or missing; slug collisions; fixed keys without schema | R2-4: `definitionKey` derived from the id; core schema; generated schemas inlined, imports kept with `integrity` | [0002](adr/0002-ifcx-extension-namespace.md), [sketch](spec-sketch.md#ifcx-carrier), [examples](examples/README.md) |
-| R2-SEC-10 | Offline mirror predating a yank | R2-4: limitation stated; revocation snapshots in v1.1 | [0013](adr/0013-versioning-and-distribution.md), [0027](adr/0027-definition-resolution-and-trust.md) |
+| R2-SEC-9, R2-CON-12, R2-CON-13, R2-STD-1, R2-STD-2, R2-STD-3 | Schema imports fetched or missing; slug collisions; fixed keys without schema | R2-4: `definitionKey` derived from the id; core schema; generated schemas inlined (round 3: every schema inlined, R3-4) | [0002](adr/0002-ifcx-extension-namespace.md), [sketch](spec-sketch.md#ifcx-carrier), [examples](examples/README.md) |
+| R2-SEC-10 | Offline mirror predating a yank | R2-4: limitation stated; revocation snapshots with signing (M5) | [0013](adr/0013-versioning-and-distribution.md), [0027](adr/0027-definition-resolution-and-trust.md) |
 | R2-CON-14 | Resolution order and offline arrangement disagree | R2-4: one order, by reference | [sketch](spec-sketch.md#evaluation-and-errors), [0027](adr/0027-definition-resolution-and-trust.md) |
 | R2-SEC-4, R2-SEC-5, R2-SEC-6, R2-SEC-7, R2-CON-21, R2-IMP-13, R2-DEL-9 | Kernel work, nested expansion, lookup scans, intake and per-file totals unbounded | R2-5: every expanded `use` charged, meters before allocation, cancellable worker, intake caps, per-file budgets; weights to M0 | [0026](adr/0026-resource-limits.md), [0019](adr/0019-nested-definitions-and-slots.md) |
 | R2-SEC-12, R2-CON-9 | Federated rebake denial; stale scope inconsistent | R2-6: owners rebake their own layers; pending or failed status | [0008](adr/0008-always-baked-geometry.md), [plan](plan.md#federation) |
@@ -166,17 +167,17 @@ rulings, unless listed under rejected or deferred.
 | R2-AUT-11, R2-AUT-12 | Path parameter, frames and list functions missing | R2-8: arc length, `frameAt` axes, `offsetPath`, `at`, `switch`, `sum`, `flatten`, `isBound` | [0025](adr/0025-geometric-types-and-transforms.md), [0004](adr/0004-expression-language.md) |
 | R2-AUT-13 | Datums axis-aligned only | R2-8: named derived frames; scope stated | [0023](adr/0023-datums-authoring-without-solver.md), [0003](adr/0003-declarative-core-no-solver.md) |
 | R2-STD-10 | One URI for unlike properties | R2-8: publisher-minted URIs under ISO 23386 | [0024](adr/0024-parameter-identity-labels-ui.md) |
-| R2-STD-14, R2-STD-15 | Material path as String; embedded definition bytes unspecified | R2-8: `Reference`; path from digest, hashed bytes stated | [sketch](spec-sketch.md#ifcx-carrier) |
+| R2-STD-14, R2-STD-15 | Material path as String; embedded definition bytes unspecified | R2-8: material links typed (round 3: `{ref}` Objects, R3-4); path from digest, hashed bytes stated | [sketch](spec-sketch.md#ifcx-carrier) |
 | R2-STD-4, R2-STD-6, R2-STD-7, R2-STD-16 | Typed occurrences without maps; IFC2x3 attribute names; units; IFC2x3 ports | R2-9: maps only for shared bodies, per-schema table, project units, stated losses | [0015](adr/0015-ifc4-export.md) |
 | R2-DEL-1, R2-DEL-2, R2-DEL-3, R2-DEL-4 | Seam trace wrong: viewer reloads, pool is STEP-only, mesh injection and rollback unspecified | R2-10: seam corrected, evaluator worker client, `MeshData`, metres | [plan](plan.md#modules), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
 | R2-DEL-6 | `IfcCreator` gaps and size budget | R2-10, R2-9: M1d sized L, sibling modules | [plan](plan.md#modules), [0015](adr/0015-ifc4-export.md) |
 | R2-DEL-7 | Collab mesher removal needs changeset and snapshot | R2-10: delete with no replacement | [plan](plan.md#modules), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
 | R2-DEL-8, R2-CON-10 | Performance numbers unfounded; mesh sharing read as evaluation dedup | R2-10: targets after M0.5; occurrence work and shared meshing apart | [plan](plan.md#performance), [0029](adr/0029-runtime-ownership-and-performance.md) |
-| R2-DEL-10, R2-CON-23, R2-CON-24 | Sequencing: second-author dependency, spike without fallback, gates missing prerequisites | R2-10: `param-ts` parity at M4, no-go path, gates per milestone | [plan](plan.md#milestones), [0016](adr/0016-conformance-and-second-implementation.md) |
+| R2-DEL-10, R2-CON-23, R2-CON-24 | Sequencing: second-author dependency, spike without fallback, gates missing prerequisites | R2-10: `param-ts` parity at M4, gates per milestone (the spike and its no-go path were replaced in round 3, R3-6) | [plan](plan.md#milestones), [0016](adr/0016-conformance-and-second-implementation.md) |
 | R2-DEL-11 | Cut owner-chosen scope; split M1a | R2-10: split accepted as M1a to M1d; cuts rejected | [plan](plan.md#milestones) |
-| R2-CON-25 | Authoring and import promises uneven | R2-10: v1 confirmation, v1.1 signing, grips from datums, table editor scope | [0017](adr/0017-authoring-surfaces.md) |
+| R2-CON-25 | Authoring and import promises uneven | R2-10: v1 confirmation, signing after v1.0, grips from datums, table editor scope | [0017](adr/0017-authoring-surfaces.md) |
 | R2-CON-26, R2-CON-27 | Closure claims vs proposed status; dangling evidence labels | R2-10: "ruled, awaiting owner review"; status vocabulary; stable ids | [plan](plan.md#ruled-awaiting-owner-review), [adr/README](adr/README.md), this file |
-| R2-STD-11 | ISO 16757 and ISO 23387 not cited | R2-10: prior art cited after checking public catalogue entries | [plan](plan.md#prior-art), [0018](adr/0018-importers.md) |
+| R2-STD-11 | ISO 16757 and ISO 23387 not cited | R2-10: prior art cited after checking public catalogue entries | [plan](plan.md#prior-art-and-incumbents), [0018](adr/0018-importers.md) |
 | R2-STD-12 | Proposals presented as IFCX features | R2-10: own record schema aligned with open, unmerged IFC5 proposals | [README](README.md), [0007](adr/0007-geometry-ops-emit-procedural-tier.md), [sketch](spec-sketch.md#ifcx-carrier) |
 | R2-SEC-14 | Plan exposes implementation paths | Rejected | below |
 
@@ -187,8 +188,8 @@ rulings, unless listed under rejected or deferred.
 - **Cut datums, the flow round trip, MCP tools, the host exchange contract and IFC2x3 from
   v1** (R2-DEL-11, first half). The owner chose these. They move off the critical path
   instead: datums to M2, the rest to M5.
-- **Authenticated indexes in v1** (R2-SEC-3, one option). Signing is v1.1 by owner
-  decision; [0027](adr/0027-definition-resolution-and-trust.md) states the v1 limits.
+- **Authenticated indexes in v1** (R2-SEC-3, one option). Signing ships with the
+  distribution work (M5), after v1.0, by owner decision; [0027](adr/0027-definition-resolution-and-trust.md) states the v1 limits.
 
 ### Deferred
 
@@ -199,3 +200,90 @@ rulings, unless listed under rejected or deferred.
 - **A second implementation at mesh level** (as in round 1).
 - **An ISO 16757 importer** (R2-STD-11, second half). Named as a candidate in
   [0018](adr/0018-importers.md), not scheduled.
+
+## Round 3 (2026-12-04)
+
+### Method
+
+Six lenses with fresh independent reviewers. Two lenses ran things; the others read this
+repository's code, the documents and public sources.
+
+| Lens | Id prefix | How | Blocker | Major | Minor |
+|---|---|---|---|---|---|
+| Security and supply chain | R3-SEC | reading; 2 round 2 findings closed | 5 | 7 | 1 |
+| Cross-document consistency | R3-CON | reading, plus a canonicalisation check of the IFCX example (101 comparisons) | 5 | 18 | 2 |
+| Second implementer | R3-IMP | a prototype written from the documents, run on the examples | 2 | 6 | 1 |
+| Validation | R3-VAL | ifc-lite's parser and the public bSI reference validator, run on the IFCX example | 2 | 1 | 4 |
+| Strategy and adoption | R3-STR | reading; market facts checked on public web pages | 2 | 9 | 3 |
+| Delivery and feasibility | R3-DEL | code reading | 2 | 10 | 5 |
+| **Total** | | | **18** | **51** | **16** |
+
+Finding ids are `R3-<LENS>-<n>`, `n` being the finding's number in its lens.
+
+### Rulings
+
+R3-1 release cut (proposed, awaiting owner review); R3-2 hashes simplified; R3-3 hosts
+(v1.1); R3-4 IFCX carrier and validation; R3-5 security remainder; R3-6 delivery; R3-7
+strategy. Every finding was accepted with its fix, adjusted by these rulings, unless listed
+under deferred. None was rejected.
+
+### Findings
+
+| Findings | Summary | Ruling | Applied in |
+|---|---|---|---|
+| R3-STR-2, R3-CON-21 | Nine milestones with no cut; exits depend on later features; signing mislabelled | R3-1: v1.0 catalog products (M0 to M1d) announced first; v1.1 to v1.3 per class; release line on every ADR and sketch section | [plan](plan.md#releases), [sketch](spec-sketch.md#releases), [adr/README](adr/README.md), [examples](examples/README.md) |
+| R3-SEC-1, R3-DEL-2, R3-DEL-6, R3-CON-2 | Payload excluded from layer hashing allowed substitution; one path could name several payloads | R3-2: payloads hashed as layer data; baked path from `outputDigest`; body key a cache key only | [0008](adr/0008-always-baked-geometry.md), [sketch](spec-sketch.md#hashes) |
+| R3-SEC-2, R3-SEC-15, R3-CON-1 | Hashes read as proof of freshness or origin | R3-2: three statements (byte consistency, input match, local output comparison); what a non-evaluating reader can and cannot detect | [0008](adr/0008-always-baked-geometry.md), [sketch](spec-sketch.md#hashes), [README](README.md), [0016](adr/0016-conformance-and-second-implementation.md) |
+| R3-CON-3, R3-SEC-8, R3-IMP-1, R3-IMP-2, R3-IMP-3, R3-IMP-7 | Preimages missed packages, use sites, profile and handedness; metadata stripped by key name | R3-2: `sourceHash` and body key widened; metadata stripped at schema locations | [sketch](spec-sketch.md#hashes), [0029](adr/0029-runtime-ownership-and-performance.md) |
+| R3-IMP-8, R3-DEL-7, R3-DEL-8, R3-CON-13, R3-IMP-5, R3-VAL-4 | Metadata repin fails validation; two verify sites of four; two hash forms; a wrong example hash | R3-2: recheck rule; one verifier at four sites; `rust/param` owns hashes, `sha256-<hex>` everywhere; examples regenerated by computing them | [0008](adr/0008-always-baked-geometry.md), [0013](adr/0013-versioning-and-distribution.md), [examples](examples/README.md) |
+| R3-CON-4, R3-CON-16, R3-CON-22, R3-SEC-12, R3-SEC-14 | Host writes need authority the opening owner lacks; split decisions between `Body` and `BodyBase`; legacy cut hosts | R3-3: cut pending; uses of `Body` and `BodyBase`; `baseKnown`; upright hosts; baked-only export | [sketch](spec-sketch.md#hosts-and-cutting), [0011](adr/0011-object-interface-anchors-ports-voids.md), [0015](adr/0015-ifc4-export.md), [plan](plan.md#hosted-openings-and-who-cuts-the-host) |
+| R3-VAL-1, R3-VAL-2, R3-VAL-3, R3-VAL-6, R3-VAL-7, R3-CON-5, R3-CON-12, R3-SEC-9, R3-IMP-9 | Validator errors on material links and missing schemas; non-serving imports; type edge key; root definition; empty meshes | R3-4: `{ref}` Objects; every schema inlined; class-named type edge; definition under the project; real meshes; validators regenerate schemas | [0002](adr/0002-ifcx-extension-namespace.md), [0009](adr/0009-types-instances-and-variant-tables.md), [sketch](spec-sketch.md#ifcx-carrier), [examples](examples/README.md) |
+| R3-VAL-5 | Parameter values never reach properties in ifc-lite | R3-4: M1a work item | [plan](plan.md#milestones), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
+| R3-SEC-3, R3-SEC-10, R3-CON-7 | Pins chosen by the file; denials lost on refresh; conflicting trust rules | R3-5: one trust policy, pins provisioned outside model data, sticky denials | [0027](adr/0027-definition-resolution-and-trust.md), [0013](adr/0013-versioning-and-distribution.md) |
+| R3-SEC-4, R3-SEC-6, R3-SEC-7, R3-CON-20 | Peak memory, key-cell work and aggregate intake unbounded; watchdogs read as conformance | R3-5: hard peak-memory limit, charged key cells, intake caps, semantic counters apart from watchdogs | [0026](adr/0026-resource-limits.md), [0016](adr/0016-conformance-and-second-implementation.md) |
+| R3-SEC-13, R3-STR-5 | Grant without rights evidence; nothing for the manufacturer | R3-5: rights evidence for actual dependencies; mandatory catalog fields that survive export | [0028](adr/0028-licence-and-output-grant.md), [0009](adr/0009-types-instances-and-variant-tables.md), [0015](adr/0015-ifc4-export.md), [plan](plan.md#adopters) |
+| R3-DEL-1, R3-DEL-3, R3-CON-18 | STEP fallback unreachable for IFCX; spike opens crate-private surface while a public API exists | R3-6: public decoder-free API; M0 wasm32 check; fallback deleted; revolve tessellated in `rust/param` | [plan](plan.md#modules), [0007](adr/0007-geometry-ops-emit-procedural-tier.md), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
+| R3-DEL-4, R3-DEL-5 | Rollback against "keep the stored body"; missing `await`; double render | R3-6: degrade to baked plus diagnostic; `return await`; stale nodes dropped before extraction | [plan](plan.md#modules), [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md) |
+| R3-DEL-9, R3-DEL-10 | Derived records conflict in merges; seed copies payloads | R3-6: merge marks stale; scope rule; seed strips payloads | [plan](plan.md#modules), [0008](adr/0008-always-baked-geometry.md), [sketch](spec-sketch.md#federation-and-merge) |
+| R3-DEL-11, R3-DEL-12 | No PR order or gates in M0.5; sizes off | R3-6: ordered PR list with gates; sizes re-estimated; risk reducers in M0 | [plan](plan.md#m05-pull-requests) |
+| R3-DEL-13 to R3-DEL-17, R3-CON-24 | Stale line references; orphaned type member; loaders without an evaluator; weekly pins; probe harness | R3-6: references corrected; listed in the plan | [plan](plan.md#modules) |
+| R3-CON-6, R3-CON-8, R3-CON-9, R3-CON-10, R3-CON-11, R3-IMP-4, R3-CON-14, R3-IMP-6, R3-CON-15 | Package pins, key order, source vs canonical form, slot scope, unkeyed repeats, door handing, window cut glazing | R3-6: catalog packages pinned by the type node; table `keys`; `form`; slot precedence; `key` optional without children; handing from one transform; glazing per sash | [sketch](spec-sketch.md#tables-and-data-packages), [0009](adr/0009-types-instances-and-variant-tables.md), [0019](adr/0019-nested-definitions-and-slots.md), [0012](adr/0012-bounded-iteration-and-generated-identity.md), [examples](examples/README.md) |
+| R3-CON-25 | Review workflow and "private" wording in design text | Writing rules: crate-private; review log kept in this file | [0014](adr/0014-ifcx-native-authoring-in-ifc-lite.md), [plan](plan.md#modules) |
+| R3-STR-1, R3-STR-3, R3-STR-9 | No adopter, no outcome measures, IfcOpenShell not asked | R3-7: Adopters section; five outcomes; IfcOpenShell review request at M0 | [plan](plan.md#adopters), [plan](plan.md#outcomes) |
+| R3-STR-4, R3-STR-6, R3-STR-11 | Incumbents missing; host add-ins unowned; "day one" content claim | R3-7: CADENAS and ISO 16757 / VDI 3805 positioned from public sources; add-ins an external dependency; contract schema draft at M1b | [plan](plan.md#prior-art-and-incumbents), [0018](adr/0018-importers.md) |
+| R3-STR-7, R3-STR-8, R3-STR-10 | PR #130 authorship undisclosed; bSI hears late; engineering risks only | R3-7: disclosure; IFC5 divergence risk; informal engagement at M0.5; evidence gate; ranked strategic risks | [plan](plan.md#buildingsmart-proposal-gate), [plan](plan.md#strategic-risks), [README](README.md) |
+| R3-STR-12, R3-STR-13, R3-STR-14 | Unsupported claims; proposed ADRs read as ratified; evaluator tied to ifc-lite's build | R3-7: claims narrowed or marked unverified; ratification before external circulation (Q7); standalone crate, npm package and wheel | [0003](adr/0003-declarative-core-no-solver.md), [plan](plan.md#open-questions-for-the-owner), [0016](adr/0016-conformance-and-second-implementation.md) |
+| R3-SEC-5, R3-SEC-11 | Nested expansion; host formula injection | Closed by the reviewer; a conformance case kept, literals and identifiers added to the no-interpolation rule | [0026](adr/0026-resource-limits.md), [0018](adr/0018-importers.md) |
+
+### Established by running
+
+- The reviewers ran ifc-lite's parser (built `packages/ifcx` dist) and the bSI reference
+  validator (buildingSMART/IFC5-development at 1a63082) on the IFCX example (R3-VAL), and a
+  prototype evaluator on every example definition (R3-IMP): scalar flex expectations of the
+  window, door, elbow and stair matched; hashes, child paths and digests were recomputed.
+- After editing, both IFCX example files were run again: reference validator single-file
+  load with zero errors each; ifc-lite parser entity, type link and mesh counts; and a
+  recomputation script over every digest, content path, stamp and generated child path
+  (`catalog-products.ifcx` 51 checks, `casement-in-wall.ifcx` 46 checks, 0 failures). The
+  exact commands and output are in [examples/README.md](examples/README.md#what-was-run).
+- Everything else, including all code references in the plan, was established by reading.
+  Incumbent facts come from public web pages cited in the [plan](plan.md#prior-art-and-incumbents).
+
+### Deferred
+
+- Detail findings against the v1.2 and v1.3 drafts (R3-CON-17, R3-CON-19 and similar):
+  open points in [examples/README.md](examples/README.md#open-points), specified when those
+  releases are planned. The railing's default gap (R3-CON-23) was fixed.
+- Performance targets: set from M0.5 measurements.
+
+### State after round 3
+
+Demonstrated by running: both example IFCX files pass the public reference validator with
+zero errors through single-file load; their hashes, content paths and generated child
+paths were recomputed by script from the files alone; the scalar flex cases of the window,
+door, elbow and stair were reproduced by an independent prototype written from the
+documents. Unproven: no evaluator exists, so no definition has been evaluated by
+`rust/param` and the example meshes are an illustrative bake; revolve tessellation and the
+wasm32 behaviour of the public geometry API wait for M0; the MEP type link
+(`catalog-products.ifcx`) does not resolve in ifc-lite until M1a; no performance has been
+measured. The release cut and every `proposed` ADR await owner review.

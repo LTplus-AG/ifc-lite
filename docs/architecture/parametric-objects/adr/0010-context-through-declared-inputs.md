@@ -6,8 +6,11 @@ decision-makers: Louis Trümpler
 
 # Context only through declared inputs bound to published references
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
-accepted on 2026-12-04; amendments are listed at the end.
+**Release:** v1.1. The reserved `handedness` context is v1.0; `path`, `level` and `joins`
+are v1.2.
+
+Decided in review rounds 1 to 3; awaiting owner review. The original decision was accepted
+on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -32,21 +35,23 @@ Binding cycles are a validation error.
 * **Host from the parent.** A hosted occurrence is a child of its host, as in hello-wall.
 * **Other context** binds through
   `ifclite::param::bind::<definitionKey>::<contextName>` to a node and an optional anchor
-  (`{node: Reference, anchor?}`). Several bindings of one kind are allowed by name
+  (`{node: {ref: <path>}, anchor?}`). Several bindings of one kind are allowed by name
   (`base: level`, `top: level`).
 * **Values come from interface outputs, anchors and parameters only.** A parametric host
   provides its `interface.outputs` (a wall's `thickness`), recorded in its derived record; a
   plain host provides a declared attribute (for example `bsi::ifc::prop::Width`). Never
   measured geometry.
-* **View cut** is fed by the project's bake profile; its `height` is in the object frame.
+* **View cut** is fed by the project's bake profile; its `height` is a local plane in the
+  object frame. Hosted placements are upright in v1.1.
 * **Joins** are a list of `{end, plane: {point, normal}, mode: butt | miter}`, applied as
   `clips` on solids ([0021](0021-materials-and-layer-sets.md)).
 * **`handedness`** (`normal` or `mirrored`) is a reserved context every definition may
   read ([0025](0025-geometric-types-and-transforms.md)).
 * `isBound(context)` tests an optional context; reading an unbound one is an error.
 
-Resolved context values, `handedness` included, enter `sourceHash`. Detail is in the
-[spec sketch](../spec-sketch.md#evaluation-and-errors).
+Resolved context values enter `sourceHash`. `handedness` enters it when an expression in the
+definition or a nested one names it, and always for an element produced by a `use`. Detail
+is in the [spec sketch](../spec-sketch.md#hashes).
 
 ### Consequences
 
@@ -58,9 +63,10 @@ Resolved context values, `handedness` included, enter `sourceHash`. Detail is in
 ## Amendments
 
 Round 1 (findings T4, G8, G14, A6, L12): host from the parent; named bindings; values from
-parameters and anchors only; view cut as context; joins as context and clips; param-runtime
-owns the binding graph.
+parameters and anchors only; view cut and joins as context.
 
-Round 2 (R2-7, R2-8): context reads `interface.outputs`; bind keys carry the
-`definitionKey`; the join record and `clips` replace the round 1 join tuple; reserved
-`handedness`; `isBound`; view cut height in the object frame.
+Round 2 (R2-7, R2-8): `interface.outputs`; `definitionKey` in bind keys; join record and
+`clips`; reserved `handedness`; `isBound`; view cut in the object frame.
+
+Round 3 (R3-1, R3-2, R3-3): release marked; `handedness` inclusion rule; upright hosts;
+binding node as `{ref}`.

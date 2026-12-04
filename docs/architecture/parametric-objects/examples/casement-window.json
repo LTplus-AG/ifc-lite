@@ -1,8 +1,11 @@
 {
+  "form": "source",
   "id": "example.org/windows/casement",
   "version": "2.0.0",
   "language": "ifcx-param/1.0",
   "class": "IfcWindow",
+  "manufacturer": "Example Windows Ltd",
+  "uri": "https://example.org/ifcx-param/windows/casement/2.0.0.json",
   "licence": "Apache-2.0",
   "outputGrant": "ifcx-param-output-1.0",
 
@@ -32,7 +35,7 @@
                          "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/GLASS"} },
     "handleModel": { "type": {"slot": {"class": "IfcDiscreteAccessory", "requires": {"inputs": {"projection": "length"}}}},
                      "default": {"definition": "example.org/hardware/lever-handle@1.0.0",
-                                 "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b",
+                                 "digest": "sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad",
                                  "values": {}},
                      "label": {"en": "Handle"} }
   },
@@ -46,9 +49,9 @@
 
   "tables": {
     "standard": { "mustMatchRow": false,
-                  "columns": { "width": {"role": "input"}, "height": {"role": "input"} },
-                  "rows": { "W09H12": { "width": {"q": "900", "u": "mm"}, "height": {"q": "1200", "u": "mm"} },
-                            "W15H12": { "width": {"q": "1500", "u": "mm"}, "height": {"q": "1200", "u": "mm"} } } }
+                  "columns": { "width": {"role": "input"}, "height": {"role": "input"}, "articleNumber": {"role": "article"} },
+                  "rows": { "W09H12": { "width": {"q": "900", "u": "mm"}, "height": {"q": "1200", "u": "mm"}, "articleNumber": "CW-0912" },
+                            "W15H12": { "width": {"q": "1500", "u": "mm"}, "height": {"q": "1200", "u": "mm"}, "articleNumber": "CW-1512" } } }
   },
 
   "derived": {
@@ -57,7 +60,11 @@
     "sashHeight": { "type": "length", "expr": "= height - 2 * frameWidth" },
     "inset": { "type": "length", "expr": "= (host.thickness - frameDepth) / 2" },
     "glassMid": { "type": "length", "expr": "= 10 mm + sashDepth / 2" },
-    "isCut": { "type": "boolean", "expr": "= isBound(cut) && cut.height > 0 m && cut.height < height" }
+    "isCut": { "type": "boolean", "expr": "= isBound(cut) && cut.height > 0 m && cut.height < height" },
+    "cutsSill": { "type": "boolean", "expr": "= isCut && (cut.height < frameWidth || cut.height > height - frameWidth)" },
+    "cutsSashBar": { "type": "boolean",
+                     "expr": "= isCut && !cutsSill && (cut.height < frameWidth + sashBar || cut.height > height - frameWidth - sashBar)" },
+    "cutsGlass": { "type": "boolean", "expr": "= isCut && !cutsSill && !cutsSashBar" }
   },
 
   "checks": {
@@ -110,19 +117,28 @@
         ] } }
     ] },
     { "identifier": "FootPrint", "targetView": "PLAN_VIEW", "when": "= isCut", "ops": [
-      { "id": "jambL", "op": "polyline", "class": "cut", "style": "frame", "closed": true,
+      { "id": "sillCut", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= cutsSill",
+        "points": [["= left", "= front"], ["= right", "= front"], ["= right", "= back"], ["= left", "= back"]] },
+      { "id": "jambL", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= !cutsSill",
         "points": [["= left", "= front"], ["= inL", "= front"], ["= inL", "= back"], ["= left", "= back"]] },
       { "id": "jambR", "op": "mirror", "plane": { "x": "= width / 2" }, "of": ["jambL"] },
-      { "id": "mullionCut", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= sashes == 2",
+      { "id": "mullionCut", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= sashes == 2 && !cutsSill",
         "points": [["= mid - mullionWidth / 2", "= front"], ["= mid + mullionWidth / 2", "= front"],
                    ["= mid + mullionWidth / 2", "= back"], ["= mid - mullionWidth / 2", "= back"]] },
-      { "id": "glassLine", "op": "line", "class": "cut", "style": "glazing",
-        "from": ["= inL", "= front + glassMid"], "to": ["= inR", "= front + glassMid"] },
-      { "id": "swing", "op": "repeat", "index": "i", "count": "= sashes", "max": 2,
-        "body": { "id": "swingGroup", "op": "group",
-                  "at": { "origin": ["= inL + i * (sashWidth + mullionWidth)", "= back"] },
+      { "id": "sashPlan", "op": "repeat", "index": "i", "count": "= sashes", "max": 2,
+        "body": { "id": "sashPlanGroup", "op": "group",
+                  "at": { "origin": ["= inL + i * (sashWidth + mullionWidth)", "= front"] },
                   "ops": [
-          { "id": "swingL", "op": "group", "emit": false, "ops": [
+          { "id": "sashBarCut", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= cutsSashBar",
+            "points": [[{"q": "0", "u": "m"}, "= 10 mm"], ["= sashWidth", "= 10 mm"],
+                       ["= sashWidth", "= 10 mm + sashDepth"], [{"q": "0", "u": "m"}, "= 10 mm + sashDepth"]] },
+          { "id": "stileL", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= cutsGlass",
+            "points": [[{"q": "0", "u": "m"}, "= 10 mm"], ["= sashBar", "= 10 mm"],
+                       ["= sashBar", "= 10 mm + sashDepth"], [{"q": "0", "u": "m"}, "= 10 mm + sashDepth"]] },
+          { "id": "stileR", "op": "mirror", "plane": { "x": "= sashWidth / 2" }, "of": ["stileL"] },
+          { "id": "glassLine", "op": "line", "class": "cut", "style": "glazing", "when": "= cutsGlass",
+            "from": ["= sashBar", "= glassMid"], "to": ["= sashWidth - sashBar", "= glassMid"] },
+          { "id": "swingL", "op": "group", "emit": false, "at": { "origin": [{"q": "0", "u": "m"}, "= frameDepth"] }, "ops": [
             { "id": "openSash", "op": "line", "class": "projection", "style": "window-swing",
               "from": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "to": [{"q": "0", "u": "m"}, "= sashWidth"] },
             { "id": "arcPath", "op": "arc", "class": "projection", "style": "window-swing",
@@ -167,7 +183,8 @@
   "flex": [
     { "values": { "width": {"q": "1500", "u": "mm"} },
       "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "500", "u": "mm"} } },
-      "expect": { "derived": { "sashes": 2, "sashWidth": {"q": "650", "u": "mm"}, "inset": {"q": "115", "u": "mm"}, "isCut": true },
+      "expect": { "derived": { "sashes": 2, "sashWidth": {"q": "650", "u": "mm"}, "inset": {"q": "115", "u": "mm"}, "isCut": true,
+                               "cutsSill": false, "cutsSashBar": false, "cutsGlass": true },
                   "checks": { "fitsHost": "pass", "sashFits": "pass", "sashMin": "pass" } } },
     { "values": { "width": {"q": "400", "u": "mm"} },
       "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "1500", "u": "mm"} } },
@@ -175,6 +192,12 @@
                   "checks": { "sashMin": "fail" } } },
     { "values": { "frameDepth": {"q": "400", "u": "mm"} },
       "context": { "host": { "thickness": {"q": "300", "u": "mm"} } },
-      "expect": { "checks": { "fitsHost": "fail" }, "geometry": "none" } }
+      "expect": { "checks": { "fitsHost": "fail" }, "geometry": "none" } },
+    { "values": { "width": {"q": "1500", "u": "mm"} },
+      "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "10", "u": "mm"} } },
+      "expect": { "derived": { "isCut": true, "cutsSill": true, "cutsGlass": false } } },
+    { "values": { "width": {"q": "1500", "u": "mm"} },
+      "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "80", "u": "mm"} } },
+      "expect": { "derived": { "cutsSill": false, "cutsSashBar": true, "cutsGlass": false } } }
   ]
 }

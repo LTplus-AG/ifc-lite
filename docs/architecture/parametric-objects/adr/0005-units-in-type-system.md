@@ -6,8 +6,10 @@ decision-makers: Louis Trümpler
 
 # Units are part of the type system
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
-accepted on 2026-12-04; amendments are listed at the end.
+**Release:** v1.0.
+
+Decided in review rounds 1 to 3; awaiting owner review. The original decision was accepted
+on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -62,3 +64,5 @@ Round 2 (R2-3): the angle base is the radian; the degree-native base is dropped.
 literals are correctly rounded radian doubles. Angle steps are validated by the writer on
 the declared-unit decimal. The round 1 open point on round-tripping `90 deg` is closed by
 storing and evaluating the same radian double.
+
+Round 3 (R3-1): release marked. No change of substance.

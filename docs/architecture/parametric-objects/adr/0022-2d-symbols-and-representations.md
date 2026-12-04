@@ -6,8 +6,10 @@ decision-makers: Louis Trümpler
 
 # Authored 2D symbols per view, `section` optional
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. Plan question O4: ruled,
-awaiting owner review.
+**Release:** v1.1.
+
+Decided in review rounds 1 to 3; awaiting owner review. Plan question O4: ruled, awaiting
+owner review.
 
 ## Context and Problem Statement
 
@@ -41,7 +43,8 @@ Chosen option: "authored 2D with a lint".
 * `section` is optional and derived from `Body`; authors use it where a cut is enough.
 * A lint compares authored 2D extents with the `Body` footprint and warns past tolerance.
 * Baked 2D uses `usd::usdgeom::basiscurves` for lines and meshes for fills, as hello-wall
-  does for `Axis`.
+  does for `Axis`. How one child carries several styled curve sets is open until v1.1;
+  the v1.1 preview file bakes `Body` only.
 
 ### Consequences
 
@@ -56,3 +59,5 @@ Chosen option: "authored 2D with a lint".
 Round 2 (R2-8, R2-10): one representation list shape; `targetView` in child names; swing
 in `FootPrint`; 3D curve ops for `Axis`; IFC2x3 identifier gaps stated; "closes O4"
 becomes "ruled, awaiting owner review".
+
+Round 3 (R3-1): marked v1.1; 2D bake carrier stated as open.

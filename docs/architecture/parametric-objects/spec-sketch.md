@@ -1,268 +1,199 @@
 # ifcx-param spec sketch
 
-**Altitude.** This is a design sketch, not the specification. It shows that the ADRs fit
-together on one worked example and fixes every name, key, hash preimage and rule the ADRs
-use. The normative text grammar, operator and unit tables, the op catalogue with every
-field, exact hash byte vectors, record schemas and conformance vectors are M0 deliverables
-(class-specific parts in M1 to M4), listed in the [plan](plan.md#milestones). Where this
-sketch and an ADR state the same rule, the ADR is the short form and this sketch has the
-detail. Full example objects are in [examples/](examples/README.md).
+**Altitude.** This is a design sketch, not the specification. It fixes every name, key, hash
+preimage and rule the ADRs use and shows them on worked examples. The normative text
+grammar, operator and unit tables, the op catalogue with every field, exact hash byte
+vectors, record schemas and conformance vectors are M0 deliverables, listed in the
+[plan](plan.md#milestones). Where this sketch and an ADR state the same rule, the ADR is the
+short form and this sketch has the detail. Full example files are in
+[examples/](examples/README.md).
 
-## Definition layers
+## Releases
 
-A definition is one JSON document. Its members fall into layers:
+One specification, released in stages. Every section below says the first release it
+applies to.
+
+| Release | Scope | Milestones | In this sketch |
+|---|---|---|---|
+| v1.0 | Catalog products: definitions, typed values, tables and data packages, `lookup`, ports, envelopes, materials, `use` and `element` without repeat keys, `when`/`switch`/`repeat` on geometry, geometric types, hashes, baked geometry, resolution and trust, resource profile, IFC4 and IFC4.3 export | M0, M0.5, M1a to M1d | Part 1, complete on its own |
+| v1.1 | Hosted openings: host context, voids, `BodyBase`/`Body` cutting, keyed `repeat` that produces children, view cut, authored 2D, datums | M2 | Part 2 |
+| v1.2 | Layered and linear systems: paths, layer sets, profile sets, joins | M3 | Part 3, design direction only |
+| v1.3 | Generative assemblies: nested `repeat` over `element`, stairs, railings, curtain walls | M4 | Part 3, design direction only |
+
+# Part 1. Catalog products
+
+## Definition documents
+
+*Release: v1.0.*
+
+A definition is one JSON document. It declares `form`: `"source"` (expressions as text,
+what authors write) or `"canonical"` (expressions as AST nodes, what is published, pinned
+and hashed). Its members fall into layers:
 
 | Layer | Members | In the evaluation digest |
 |---|---|---|
-| Identity | `id`, `version`, `language`, `class`, `licence`, `outputGrant` | `id`, `language`, `class` |
-| Parameters | `enums`, `inputs`, `tables` | yes, without `label`, `description`, `ui` |
+| Identity | `form`, `id`, `version`, `language`, `class`, `manufacturer`, `uri`, `licence`, `outputGrant` | `form`, `id`, `language`, `class` |
+| Parameters | `enums`, `inputs`, `tables` | yes, without the metadata listed under [Hashes](#hashes) |
 | Context | `context` | yes |
 | Logic | `derived`, `checks`, `datums` | yes, without check `message` |
 | Output | `representations`, `interface`, `properties`, `ifc` | yes |
-| Metadata | `migrations`, `flex`, and every `label`, `description`, `ui`, `message` | no |
+| Metadata | `migrations`, `flex` | no |
 
 The definition id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
-`[a-z0-9][a-z0-9-]*`). Input, enum member and op ids match `[a-z][A-Za-z0-9]*`. Inputs,
-derived values, datums, tables, enums and context names share one namespace; a duplicate is
-a load error. Op ids are unique within the definition and live in their own namespace.
+`[a-z0-9][a-z0-9-]*`). `manufacturer` names the publisher as it should appear on schedules.
+`uri` is the https URL at which an index serves this version. Both are required for
+publication and travel to every type node and export (see
+[Tables and data packages](#tables-and-data-packages)). Input, enum member and op ids match
+`[a-z][A-Za-z0-9]*`. Inputs, derived values, datums, tables, enums and context names share
+one namespace; a duplicate is a load error. Op ids are unique within the definition and live
+in their own namespace.
 
 ## Expression forms
 
-In a field that accepts expressions, a string that begins with `=` is expression text in
-the normative text grammar. Any other value is a typed literal. A literal string that must
-begin with `=` is written as an expression: `"= \"=x\""`. Fields that accept only literals:
-`default`, `range`, `step`, `max`, table cells, `flex`, `migrations`, `label`, `message`,
-`description`, `ui.group`, `ui.order`, `ui.tooltip`, `ui.hidden`, `ui.readOnly`. All other
-value fields accept expressions, including `ui.enabled` and `ui.visible`.
+*Release: v1.0.*
+
+**Source form.** In a field that accepts expressions, a string that begins with `=` is
+expression text in the normative text grammar; any other value is a typed literal. A
+literal string that must begin with `=` is written as an expression: `"= \"=x\""`.
+
+**Canonical form.** Text is not allowed. An expression position holds either an AST node,
+an object whose only members are `op` and `args`, or a typed literal. No typed literal has
+an `op` member, so the two never collide. A literal string beginning with `=` is stored as
+is.
+
+Fields that accept only literals: `default`, `range`, `step`, `max`, table cells, `flex`,
+`migrations`, `label`, `message`, `description`, and in `ui` the members `group`, `order`,
+`tooltip`, `hidden` and `readOnly`. In `ui`, only `enabled` and `visible` accept
+expressions. Every other value field accepts expressions.
 
 | Typed literal | Meaning |
 |---|---|
 | `{"q": "900", "u": "mm"}` | quantity; `q` is an exact decimal string, `u` a unit spelling ([ADR 0005](adr/0005-units-in-type-system.md)) |
 | `2`, `true`, `"text"` | integer, boolean, string (NFC, code-point semantics) |
-| `{"enum": "Opening", "member": "left"}` | enum member |
+| `{"enum": "DN", "member": "dn25"}` | enum member |
 | `{"uri": "…"}` | material reference by dictionary URI |
 | `[0, -1, 0]` | dimensionless vector; a point is a list of three lengths, each a literal or an expression |
 
-The canonical form, used for every digest, replaces each expression text by its AST. Every
-AST node has one shape, `{"op": <name>, "args": [...]}`. Leaves are `lit` (one typed
+Every AST node has one shape, `{"op": <name>, "args": [...]}`. Leaves are `lit` (one typed
 literal), `ref` (a name and optional field path) and, inside `get` and `lambda`, bare name
 strings. Operators use their symbol as `op` (`+ - * / < <= > >= == != && || !`, `neg` for
-unary minus); functions use their name. Authors may write documents by hand in text form;
-publishing tools canonicalise. `"= if(width > 1200 mm, 2, 1)"` is stored as:
+unary minus); functions use their name; a list is `list`. `"= wasteDiameter <= depth / 4"`
+is stored as:
 
 ```json
-{"op": "if", "args": [
-  {"op": ">", "args": [{"op": "ref", "args": ["width"]}, {"op": "lit", "args": [{"q": "1200", "u": "mm"}]}]},
-  {"op": "lit", "args": [2]},
-  {"op": "lit", "args": [1]}]}
+{"op": "<=", "args": [
+  {"op": "ref", "args": ["wasteDiameter"]},
+  {"op": "/", "args": [{"op": "ref", "args": ["depth"]}, {"op": "lit", "args": [4]}]}]}
 ```
 
-`host.thickness` lowers to `{"op": "ref", "args": ["host", "thickness"]}`,
-`Opening.fixed` to `{"op": "lit", "args": [{"enum": "Opening", "member": "fixed"}]}`,
-`at(xs, i).thickness` to `{"op": "get", "args": [<at node>, "thickness"]}` and
-`l => l.thickness` to `{"op": "lambda", "args": ["l", <body>]}`.
+`host.thickness` lowers to `{"op": "ref", "args": ["host", "thickness"]}`, `DN.dn25` to
+`{"op": "lit", "args": [{"enum": "DN", "member": "dn25"}]}`, `at(xs, i).thickness` to
+`{"op": "get", "args": [<at node>, "thickness"]}` and `l => l.thickness` to
+`{"op": "lambda", "args": ["l", <body>]}`.
 
 Typing in brief ([ADR 0004](adr/0004-expression-language.md)): an integer mixed with a
 quantity promotes to a dimensionless quantity; `integer / integer` is a dimensionless
 quantity; `floor`, `ceil` and `round` of a dimensionless quantity give an integer; `if` and
 `switch` branches unify the same way; comparisons need equal dimensions; `atan2` of two
 equal dimensions gives an angle; enums compare only with their own type. Every expression
-result normalises `-0` to `+0`. Paths: `s` in `pointAt`, `tangentAt` and `frameAt` is arc
-length in metres, clamped when within 1e-9 m of an end and an error beyond; `frameAt` has X
-along the tangent, Z the world up projected perpendicular to X (an error if the tangent is
-vertical), Y = Z × X; `offsetPath(path, dy, dz)` offsets along that Y and Z.
+result normalises `-0` to `+0`.
 
-## Worked example: a casement window
+## Worked example: a wall-hung basin
+
+*Release: v1.0.*
 
 Object frame ([ADR 0011](adr/0011-object-interface-anchors-ports-voids.md)): right-handed,
-Z up, X along the width, Y from the host's exterior face towards the interior, origin at
-the bottom-left of the opening on the exterior face. Seen from the exterior, +X is to the
-right. `opening: left` puts the hinges on the left seen from the exterior (own convention,
-to be checked against IFC handing and EN 12519). This is
-[examples/casement-window.json](examples/casement-window.json):
+Z up, origin on the wall face at the rim, centred on the basin; X along the width, Y from
+the wall into the room. The occurrence's placement sets the rim height. This is
+[examples/wall-basin.json](examples/wall-basin.json), in source form:
 
 ```json
 {
-  "id": "example.org/windows/casement",
-  "version": "2.0.0",
+  "form": "source",
+  "id": "example.org/sanitary/wall-basin",
+  "version": "1.0.0",
   "language": "ifcx-param/1.0",
-  "class": "IfcWindow",
+  "class": "IfcSanitaryTerminal",
+  "manufacturer": "Example Sanitary Ltd",
+  "uri": "https://example.org/ifcx-param/sanitary/wall-basin/1.0.0.json",
   "licence": "Apache-2.0",
   "outputGrant": "ifcx-param-output-1.0",
 
-  "enums": { "Opening": ["left", "right", "fixed"] },
-
   "inputs": {
-    "width": { "type": "length", "default": {"q": "900", "u": "mm"},
-               "range": [{"q": "400", "u": "mm"}, {"q": "1800", "u": "mm"}], "step": {"q": "10", "u": "mm"},
-               "schedulable": true, "uri": "https://example.org/dict/prop/WindowOverallWidth",
+    "width": { "type": "length", "default": {"q": "600", "u": "mm"},
+               "range": [{"q": "400", "u": "mm"}, {"q": "900", "u": "mm"}], "step": {"q": "10", "u": "mm"},
+               "schedulable": true, "uri": "https://example.org/dict/prop/BasinWidth",
                "label": {"en": "Width", "de": "Breite"}, "ui": {"group": "dimensions", "order": 1} },
-    "height": { "type": "length", "default": {"q": "1200", "u": "mm"},
-                "range": [{"q": "400", "u": "mm"}, {"q": "2400", "u": "mm"}], "step": {"q": "10", "u": "mm"},
-                "schedulable": true, "uri": "https://example.org/dict/prop/WindowOverallHeight",
-                "label": {"en": "Height", "de": "Höhe"}, "ui": {"group": "dimensions", "order": 2} },
-    "frameDepth": { "type": "length", "default": {"q": "70", "u": "mm"}, "label": {"en": "Frame depth"} },
-    "frameWidth": { "type": "length", "default": {"q": "60", "u": "mm"}, "label": {"en": "Frame width"} },
-    "mullionWidth": { "type": "length", "default": {"q": "80", "u": "mm"}, "label": {"en": "Mullion width"},
-                      "ui": {"visible": "= width > 1200 mm"} },
-    "sashBar": { "type": "length", "default": {"q": "50", "u": "mm"}, "label": {"en": "Sash bar width"} },
-    "sashDepth": { "type": "length", "default": {"q": "50", "u": "mm"}, "label": {"en": "Sash depth"} },
-    "glazingThickness": { "type": "length", "default": {"q": "24", "u": "mm"}, "label": {"en": "Glazing thickness"} },
-    "opening": { "type": {"enum": "Opening"}, "default": {"enum": "Opening", "member": "left"},
-                 "label": {"en": "Hinge side, seen from the exterior"} },
-    "frameMaterial": { "type": "material",
-                       "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/WOOD"} },
-    "glazingMaterial": { "type": "material",
-                         "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/GLASS"} },
-    "handleModel": { "type": {"slot": {"class": "IfcDiscreteAccessory", "requires": {"inputs": {"projection": "length"}}}},
-                     "default": {"definition": "example.org/hardware/lever-handle@1.0.0",
-                                 "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b",
-                                 "values": {}},
-                     "label": {"en": "Handle"} }
-  },
-
-  "context": {
-    "host": { "from": "parent", "class": ["IfcWall"], "required": true,
-              "provides": { "thickness": { "type": "length",
-                                           "from": { "output": "thickness", "attribute": "bsi::ifc::prop::Width" } } } },
-    "cut": { "kind": "viewCut", "required": false, "provides": { "height": { "type": "length" } } }
+    "depth": { "type": "length", "default": {"q": "450", "u": "mm"},
+               "range": [{"q": "300", "u": "mm"}, {"q": "600", "u": "mm"}], "step": {"q": "10", "u": "mm"},
+               "schedulable": true, "uri": "https://example.org/dict/prop/BasinProjection",
+               "label": {"en": "Projection from the wall", "de": "Ausladung"}, "ui": {"group": "dimensions", "order": 2} },
+    "bowlHeight": { "type": "length", "default": {"q": "160", "u": "mm"},
+                    "range": [{"q": "100", "u": "mm"}, {"q": "250", "u": "mm"}], "label": {"en": "Bowl height"} },
+    "wasteDiameter": { "type": "length", "default": {"q": "32", "u": "mm"}, "label": {"en": "Waste outlet diameter"} },
+    "tailLength": { "type": "length", "default": {"q": "300", "u": "mm"},
+                    "range": [{"q": "100", "u": "mm"}, {"q": "500", "u": "mm"}], "label": {"en": "Waste tail length"} },
+    "material": { "type": "material",
+                  "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/CERAMIC"} }
   },
 
   "tables": {
-    "standard": { "mustMatchRow": false,
-                  "columns": { "width": {"role": "input"}, "height": {"role": "input"} },
-                  "rows": { "W09H12": { "width": {"q": "900", "u": "mm"}, "height": {"q": "1200", "u": "mm"} },
-                            "W15H12": { "width": {"q": "1500", "u": "mm"}, "height": {"q": "1200", "u": "mm"} } } }
+    "sizes": { "catalog": "example.org/sanitary/wall-basin-catalog", "mustMatchRow": true }
   },
 
   "derived": {
-    "sashes": { "type": "integer", "expr": "= if(width > 1200 mm, 2, 1)" },
-    "sashWidth": { "type": "length", "expr": "= (width - 2 * frameWidth - (sashes - 1) * mullionWidth) / sashes" },
-    "sashHeight": { "type": "length", "expr": "= height - 2 * frameWidth" },
-    "inset": { "type": "length", "expr": "= (host.thickness - frameDepth) / 2" },
-    "glassMid": { "type": "length", "expr": "= 10 mm + sashDepth / 2" },
-    "isCut": { "type": "boolean", "expr": "= isBound(cut) && cut.height > 0 m && cut.height < height" }
+    "wasteY": { "type": "length", "expr": "= depth / 2" },
+    "tailBottom": { "type": "length", "expr": "= -(bowlHeight + tailLength)" }
   },
 
   "checks": {
-    "fitsHost": { "expr": "= frameDepth <= host.thickness", "severity": "error",
-                  "message": {"en": "Frame deeper than the wall"} },
-    "sashFits": { "expr": "= sashDepth + 10 mm <= frameDepth", "severity": "error",
-                  "message": {"en": "Sash deeper than the frame"} },
-    "sashMin": { "expr": "= sashWidth >= 300 mm", "severity": "warning",
-                 "message": {"en": "Sash narrower than 300 mm"} }
-  },
-
-  "datums": {
-    "left": { "plane": "x", "at": {"q": "0", "u": "m"} },  "right": { "offset": "left", "by": "= width" },
-    "bottom": { "plane": "z", "at": {"q": "0", "u": "m"} }, "top": { "offset": "bottom", "by": "= height" },
-    "face": { "plane": "y", "at": {"q": "0", "u": "m"} },  "front": { "offset": "face", "by": "= inset" },
-    "back": { "offset": "front", "by": "= frameDepth" },    "mid": { "midpoint": ["inL", "inR"] },
-    "inL": { "offset": "left", "by": "= frameWidth" },      "inR": { "offset": "right", "by": "= -frameWidth" },
-    "inB": { "offset": "bottom", "by": "= frameWidth" },    "inT": { "offset": "top", "by": "= -frameWidth" }
+    "wasteFits": { "expr": "= wasteDiameter <= depth / 4", "severity": "error",
+                   "message": {"en": "Waste outlet too large for the bowl"} }
   },
 
   "representations": [
     { "identifier": "Body", "ops": [
-      { "id": "frame", "op": "extrude", "material": "= frameMaterial",
-        "profile": { "op": "rectangleHollow", "x": "= width", "y": "= height", "wall": "= frameWidth" },
-        "at": { "origin": ["= left", "= back", "= bottom"], "axis": [0, -1, 0], "refDirection": [1, 0, 0] },
-        "depth": "= frameDepth" },
-      { "id": "mullion", "op": "block", "material": "= frameMaterial", "when": "= sashes == 2",
-        "x": ["= mid - mullionWidth / 2", "= mid + mullionWidth / 2"], "y": ["= front", "= back"], "z": ["= inB", "= inT"] },
-      { "id": "sash", "op": "repeat", "index": "i", "count": "= sashes", "max": 2,
-        "key": "= concat(\"sash\", format(i + 1, \"0\"))",
-        "body": { "id": "sashGroup", "op": "group",
-                  "at": { "origin": ["= inL + i * (sashWidth + mullionWidth)", "= front", "= inB"] },
-                  "ops": [
-          { "id": "leaf", "op": "extrude", "material": "= frameMaterial",
-            "profile": { "op": "rectangleHollow", "x": "= sashWidth", "y": "= sashHeight", "wall": "= sashBar" },
-            "at": { "origin": [{"q": "0", "u": "m"}, "= 10 mm + sashDepth", {"q": "0", "u": "m"}],
-                    "axis": [0, -1, 0], "refDirection": [1, 0, 0] },
-            "depth": "= sashDepth" },
-          { "id": "glass", "op": "block", "material": "= glazingMaterial",
-            "x": ["= sashBar", "= sashWidth - sashBar"],
-            "y": ["= glassMid - glazingThickness / 2", "= glassMid + glazingThickness / 2"],
-            "z": ["= sashBar", "= sashHeight - sashBar"] },
-          { "id": "handle", "op": "use", "slot": "handleModel", "shared": true, "emit": false,
-            "values": { "projection": {"q": "65", "u": "mm"} },
-            "at": { "origin": ["= sashWidth - 40 mm", "= 10 mm + sashDepth", "= sashHeight / 2"],
-                    "axis": [0, 1, 0], "refDirection": [1, 0, 0] } },
-          { "id": "hardware", "op": "switch", "on": "= opening",
-            "cases": { "left": { "op": "place", "of": ["handle"] },
-                       "right": { "op": "mirror", "plane": { "x": "= sashWidth / 2" }, "of": ["handle"] } } }
-        ] } }
-    ] },
-    { "identifier": "FootPrint", "targetView": "PLAN_VIEW", "when": "= isCut", "ops": [
-      { "id": "jambL", "op": "polyline", "class": "cut", "style": "frame", "closed": true,
-        "points": [["= left", "= front"], ["= inL", "= front"], ["= inL", "= back"], ["= left", "= back"]] },
-      { "id": "jambR", "op": "mirror", "plane": { "x": "= width / 2" }, "of": ["jambL"] },
-      { "id": "mullionCut", "op": "polyline", "class": "cut", "style": "frame", "closed": true, "when": "= sashes == 2",
-        "points": [["= mid - mullionWidth / 2", "= front"], ["= mid + mullionWidth / 2", "= front"],
-                   ["= mid + mullionWidth / 2", "= back"], ["= mid - mullionWidth / 2", "= back"]] },
-      { "id": "glassLine", "op": "line", "class": "cut", "style": "glazing",
-        "from": ["= inL", "= front + glassMid"], "to": ["= inR", "= front + glassMid"] },
-      { "id": "swing", "op": "repeat", "index": "i", "count": "= sashes", "max": 2,
-        "body": { "id": "swingGroup", "op": "group",
-                  "at": { "origin": ["= inL + i * (sashWidth + mullionWidth)", "= back"] },
-                  "ops": [
-          { "id": "swingL", "op": "group", "emit": false, "ops": [
-            { "id": "openSash", "op": "line", "class": "projection", "style": "window-swing",
-              "from": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "to": [{"q": "0", "u": "m"}, "= sashWidth"] },
-            { "id": "arcPath", "op": "arc", "class": "projection", "style": "window-swing",
-              "center": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "radius": "= sashWidth",
-              "start": {"q": "0", "u": "deg"}, "end": {"q": "90", "u": "deg"} } ] },
-          { "id": "swingHanded", "op": "switch", "on": "= opening",
-            "cases": { "left": { "op": "place", "of": ["swingL"] },
-                       "right": { "op": "mirror", "plane": { "x": "= sashWidth / 2" }, "of": ["swingL"] } } }
-        ] } }
-    ] },
-    { "identifier": "FootPrint", "targetView": "PLAN_VIEW", "when": "= isBound(cut) && !isCut", "ops": [
-      { "id": "outline", "op": "polyline", "class": "projection", "closed": true,
-        "style": "= if(cut.height <= 0 m, \"overhead\", \"projection\")",
-        "points": [["= left", "= front"], ["= right", "= front"], ["= right", "= back"], ["= left", "= back"]] }
+      { "id": "bowl", "op": "block", "material": "= material",
+        "x": ["= -width / 2", "= width / 2"], "y": [{"q": "0", "u": "m"}, "= depth"], "z": ["= -bowlHeight", {"q": "0", "u": "m"}] },
+      { "id": "tail", "op": "extrude", "material": "= material",
+        "profile": { "op": "circle", "radius": "= wasteDiameter / 2" },
+        "at": { "origin": [{"q": "0", "u": "m"}, "= wasteY", "= -bowlHeight"], "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+        "depth": "= tailLength" }
     ] }
   ],
 
   "interface": {
-    "anchors": { "center": { "point": ["= width / 2", "= front", "= height / 2"] } },
-    "voids": { "wallOpening": { "op": "block", "x": ["= left", "= right"], "z": ["= bottom", "= top"],
-                                "y": ["= face - 10 mm", "= face + host.thickness + 10 mm"] } },
-    "envelopes": { "operation": { "kind": "operation", "when": "= opening != Opening.fixed", "op": "block",
-                                  "x": ["= inL", "= inR"], "y": ["= back", "= back + sashWidth"], "z": ["= inB", "= inT"] } }
+    "anchors": { "wallCentre": { "point": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}] } },
+    "ports": {
+      "waste": { "frame": { "origin": [{"q": "0", "u": "m"}, "= wasteY", "= tailBottom"],
+                            "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+                 "domain": "PIPE", "flow": "SOURCE", "system": "DRAINAGE", "connection": "compression", "size": "= wasteDiameter" },
+      "supply": { "frame": { "origin": [{"q": "0", "u": "m"}, {"q": "60", "u": "mm"}, "= -bowlHeight"],
+                             "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+                  "domain": "PIPE", "flow": "SINK", "system": "DOMESTICCOLDWATER", "connection": "G1/2", "size": {"q": "15", "u": "mm"} }
+    },
+    "envelopes": { "installation": { "kind": "installation", "op": "block",
+                                     "x": ["= -width / 2", "= width / 2"], "y": [{"q": "0", "u": "m"}, "= depth"],
+                                     "z": ["= tailBottom", {"q": "0", "u": "m"}] } }
   },
 
-  "properties": { "bsi::ifc::prop::Height": "= height" },
+  "properties": { "bsi::ifc::prop::Width": "= width", "bsi::ifc::prop::Depth": "= depth" },
 
-  "ifc": {
-    "type": { "PredefinedType": "WINDOW",
-              "PartitioningType": "= if(sashes == 2, \"DOUBLE_PANEL_VERTICAL\", \"SINGLE_PANEL\")",
-              "ParameterTakesPrecedence": false,
-              "ConstructionType": "WOOD",
-              "OperationType": "= if(sashes == 2, \"DOUBLE_PANEL_VERTICAL\", \"SINGLE_PANEL\")",
-              "Sizeable": false },
-    "occurrence": { "OverallWidth": "= width", "OverallHeight": "= height" }
-  },
-
-  "migrations": [ { "from": "1.2.0", "steps": [
-    { "rename": { "Width": "width", "Height": "height", "FrameW": "frameWidth", "Hinge": "opening" } },
-    { "mapValue": { "input": "opening", "map": { "L": "left", "R": "right" } } }, { "drop": "SillHeight" } ] } ],
+  "ifc": { "type": { "PredefinedType": "WASHHANDBASIN" } },
 
   "flex": [
-    { "values": { "width": {"q": "1500", "u": "mm"} },
-      "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "500", "u": "mm"} } },
-      "expect": { "derived": { "sashes": 2, "sashWidth": {"q": "650", "u": "mm"}, "inset": {"q": "115", "u": "mm"}, "isCut": true },
-                  "checks": { "fitsHost": "pass", "sashFits": "pass", "sashMin": "pass" } } },
-    { "values": { "width": {"q": "400", "u": "mm"} },
-      "context": { "host": { "thickness": {"q": "300", "u": "mm"} }, "cut": { "height": {"q": "1500", "u": "mm"} } },
-      "expect": { "derived": { "sashes": 1, "sashWidth": {"q": "280", "u": "mm"}, "isCut": false },
-                  "checks": { "sashMin": "fail" } } },
-    { "values": { "frameDepth": {"q": "400", "u": "mm"} },
-      "context": { "host": { "thickness": {"q": "300", "u": "mm"} } },
-      "expect": { "checks": { "fitsHost": "fail" }, "geometry": "none" } }
+    { "values": { "width": {"q": "500", "u": "mm"}, "depth": {"q": "400", "u": "mm"} },
+      "expect": { "derived": { "wasteY": {"q": "200", "u": "mm"}, "tailBottom": {"q": "-460", "u": "mm"} },
+                  "checks": { "wasteFits": "pass" } } },
+    { "values": { "depth": {"q": "300", "u": "mm"}, "wasteDiameter": {"q": "90", "u": "mm"} },
+      "expect": { "checks": { "wasteFits": "fail" }, "geometry": "none" } }
   ]
 }
 ```
+
+Its catalog is a separate data package,
+[examples/wall-basin-catalog.json](examples/wall-basin-catalog.json) (canonical), with rows
+`B500`, `B600` and `B700`, two `input` columns (`width`, `depth`) and one `article` column.
 
 Conventions. `representations` is a list of `{identifier, targetView?, when?, ops}`;
 entries with the same identifier and view merge in list order. A profile lies in the local
@@ -270,64 +201,132 @@ xy plane of its op's `at`, lower-left corner (rectangles) or centre (circles) at
 profile `origin`, default 0. In `at`, local x is `refDirection`, local z is `axis`, local y
 is `axis × refDirection`; an `at` with only `origin` keeps the parent's axes. `emit: false`
 ops are drawn only where a `place` or `mirror` names them. A switch member with no case
-yields nothing. 2D points are object X and Y seen from above. `ifc.type` sets attributes
-of the exported IFC type entity and `ifc.occurrence` those of the occurrence; an attribute
-the target schema lacks is skipped.
+yields nothing. `ifc.type` sets attributes of the exported IFC type entity and
+`ifc.occurrence` those of the occurrence; an attribute the target schema lacks is skipped.
 
-Why it type-checks. `sashes` is `if(boolean, integer, integer)`. In `sashWidth`,
-`(sashes - 1) * mullionWidth` is a length and a length divided by an integer is a length.
-A datum in an expression is its signed offset, a length, in its own axis slot. The sash
-group's `at` reads datums in the object frame; ops inside it use plain lengths. `isCut`
-reads `cut.height` only after `isBound(cut)`, since `&&` short-circuits. `ifc.type` reads
-only type-scoped values.
+Why it type-checks. Every input is a length or a material. `wasteY` is a length divided by
+an integer; `tailBottom` negates a sum of lengths. `wasteFits` compares two lengths. Port
+origins are lists of three lengths, axes are dimensionless vectors, `size` is a length.
 
-By hand: `W15H12` on a 0.3 m host gives 2 sashes of 0.65 m, `inset` 0.115 m; the sash
-spans y 0.125 to 0.175 m inside the frame's 0.115 to 0.185 m and the glass fills exactly
-the sash's hole, so no solids overlap. A 0.4 m width gives one 0.28 m sash (`sashMin`
-warns); a 0.4 m frame depth fails `fitsHost`, so no geometry. Flex quantity expectations
-compare with `approx` at 1e-9 SI (`sashWidth` computes to 0.6499999999999999).
+By hand, row `B600`: the bowl is a 0.6 × 0.45 × 0.16 m block from z −0.16 to 0; the tail is
+a 32 mm cylinder from z −0.16 down to −0.46 at y 0.225; the waste port sits at
+(0, 0.225, −0.46) pointing down. Volume ≈ 0.0432 + 0.00024 m³. `wasteFits`:
+0.032 ≤ 0.1125, pass. The second flex case fails it (0.09 > 0.075), so nothing is baked.
+The baked mesh in [catalog-products.ifcx](examples/catalog-products.ifcx) has these
+extents and volume (examples README, "What was run").
+
+## Tables and data packages
+
+*Release: v1.0.*
+
+A table has typed `columns`, `rows` keyed by a row id, and optionally `keys`, the ordered
+list of lookup key column ids. A column's `role` is:
+
+| Role | Meaning |
+|---|---|
+| `input` | type from the input; writing a row sets that input's value key |
+| `property` | with `type`, target `property` key and `uri`; writing a row sets that property on the type node |
+| `article` | the row's article number; writing a row sets `articleNumber` in `ifclite::param::catalog` |
+| `lookup` | with `type`; read only by `lookup` |
+
+`lookup(table, keys, column, mode)` takes one key value per entry of the table's `keys`
+list, in that order. `exact` compares with `==`; `nearest` and `range` take one numeric key
+column. The result type is the column's type, known at load because `column` must be a
+string literal. Canonicalisation sorts object members, so column order never carries
+meaning; `keys` is a list for that reason.
+
+A table may live in a separate data package, a canonical document with `package`,
+`version`, `for`, `language`, `licence`, `outputGrant`, `columns` and `rows`. Who pins it
+depends on what reads it:
+
+* **Lookup package.** The definition declares `{"package": "<id>@<version>", "digest"}`.
+  Only packages whose `lookup` columns evaluation reads are pinned here.
+* **Catalog package.** The definition declares `{"catalog": "<package id>",
+  "mustMatchRow"?}`. The type node pins the exact version in `ifclite::param::catalog`
+  (`package`, `digest`). Evaluation never reads a catalog package: its `input` columns
+  arrive as value keys. With `mustMatchRow`, a validator checks that the type node's
+  values equal the named row of the pinned package.
+
+A price or article change is a new package version. The writer repins the type nodes that
+use it and rewrites the properties and `articleNumber` it copied. No definition pin,
+`inputsHash` or `sourceHash` changes. Package migrations add `renameRow` and
+`removeRow → mapTo`.
+
+**Catalog fields.** Every type node written from a definition carries
+`ifclite::param::catalog` with `manufacturer` and `uri` copied from the definition, and
+`articleNumber` when the row came from a table with an `article` column. These fields are
+attribution inside the data; nothing reports their use. Export keeps them
+([ADR 0015](adr/0015-ifc4-export.md)).
+
+## Ports
+
+*Release: v1.0.*
+
+`interface.ports` maps a port id to `{frame, domain, flow, system?, connection, size}`. The
+frame's `axis` points out of the object. `domain` maps to `IfcDistributionPort.PredefinedType`
+(`PIPE`, `DUCT`, `CABLE`, ...), `flow` to `FlowDirection`, `system` to `SystemType`;
+`connection` and `size` become port properties. The derived record repeats the evaluated
+ports in the object frame (`ports`, SI values), so a reader can connect objects without an
+evaluator ([ADR 0011](adr/0011-object-interface-anchors-ports-voids.md),
+[examples/pipe-elbow.json](examples/pipe-elbow.json),
+[examples/wall-basin.json](examples/wall-basin.json)).
 
 ## IFCX carrier
 
+*Release: v1.0.*
+
 Keys use the publisher prefix `ifclite::param::` until buildingSMART adopts the namespace
-([ADR 0002](adr/0002-ifcx-extension-namespace.md)). The `definitionKey` is derived from
-the definition id: reversed DNS labels joined by `.`, then `::`, then the path segments
-joined by `.`. `example.org/windows/casement` gives `org.example::windows.casement`. There
-is no self-assigned key.
+([ADR 0002](adr/0002-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
+definition id: reversed DNS labels joined by `.`, then `::`, then the path segments joined
+by `.`. `example.org/sanitary/wall-basin` gives `org.example::sanitary.wall-basin`.
 
 | Key | Schema | Meaning |
 |---|---|---|
 | `ifclite::param::value::<definitionKey>::<inputId>` | generated | one input value |
 | `ifclite::param::slot::<definitionKey>::<inputId>` | generated | one slot value |
-| `ifclite::param::bind::<definitionKey>::<contextName>` | generated | a non-parent context binding |
+| `ifclite::param::bind::<definitionKey>::<contextName>` | generated | a non-parent context binding (v1.1) |
 | `ifclite::param::ref` | core | the pin: `{definition: "<id>@<version>", digest}` |
-| `ifclite::param::row` | core | the row a writer expanded (information only) |
+| `ifclite::param::row` | core | the row a writer expanded |
+| `ifclite::param::catalog` | core | on a type node: `{manufacturer, uri, articleNumber?, package?, digest?}` |
 | `ifclite::param::derived` | core | the derived record |
-| `ifclite::param::baked` | core | marks a baked representation node: `{representation, outputDigest}` |
-| `ifclite::param::bakeProfile` | core | on the project node: `{representations, cutHeight}` |
-| `ifclite::param::definition` | core | an embedded definition: canonical JSON as one string |
+| `ifclite::param::baked` | core | marks a baked node: `{outputDigest}` |
+| `ifclite::param::bakeProfile` | core | on the project node: `{representations, cutHeight?}` |
+| `ifclite::param::definition` | core | an embedded canonical document (definition or data package) as one string |
 | `ifclite::param::stale` | core | `{status: stale \| failed, reason}` set by the owning writer |
 
-**Core schema.** Published once by ifcx-param, version 1. Exact JSON is in
-[casement-in-wall.ifcx](examples/casement-in-wall.ifcx). `derived` is an Object with
-`inputsHash` (String, optional), `sourceHash`, `outputDigest` (Object: child name to
-digest), `context` and `outputs` (Objects, optional), `cuts` (Array, optional),
-`evaluator`, `language` and `tolerance` (optional).
+**Types and occurrences.** A type node carries the class, `ref`, `catalog`, `row`, the value
+keys a writer set and the type-scoped `properties`. An occurrence inherits its type through
+the edge named after its class: drop `Ifc`, lower-case the first letter, append `Type`
+(`IfcWindow` gives `windowType`, `IfcSanitaryTerminal` gives `sanitaryTerminalType`), as
+in hello-wall. Materials are inherited through `material`. The derived record and the
+baked children sit on each occurrence; equal bakes share one baked node by content path
+(see [Hashes](#hashes)), so nothing is gained by putting them on the type.
 
-**Generated schema.** Produced locally from the pinned definition, inlined in the file's
-`schemas`, and listed in `imports` with an `integrity` digest; nothing fetches it during
-loading or evaluation. An input's type, including an enum's option list, is fixed for its
-id: changing it needs a new id and a `rename` migration. Complete for the window:
+**Core schema.** Published once by ifcx-param, version 1; exact JSON in
+[catalog-products.ifcx](examples/catalog-products.ifcx). `derived` is an Object with
+`inputsHash` (String, optional), `sourceHash`, `outputDigest` (Object: child name to
+digest), `context`, `outputs` and `ports` (Objects, optional), `cuts` (Array, optional),
+`baseKnown` (Boolean, optional), `evaluator`, `language` and `tolerance` (optional).
+
+**Generated schema.** Produced from the pinned definition: one entry per input. An input's
+type, including an enum's option list, is fixed for its id: changing it needs a new id and
+a `rename` migration. Complete for the basin:
 
 | Key suffix after `ifclite::param::` | dataType |
 |---|---|
-| `value::org.example::windows.casement::` + `width`, `height`, `frameDepth`, `frameWidth`, `mullionWidth`, `sashBar`, `sashDepth`, `glazingThickness` | Real, quantityKind Length |
-| `value::org.example::windows.casement::opening` | Enum `left`, `right`, `fixed` |
-| `value::org.example::windows.casement::frameMaterial`, `glazingMaterial` | Reference |
-| `slot::org.example::windows.casement::handleModel` | Object `{definition: String, digest: String, values?: Object}` |
+| `value::org.example::sanitary.wall-basin::` + `width`, `depth`, `bowlHeight`, `wasteDiameter`, `tailLength` | Real, quantityKind Length |
+| `value::org.example::sanitary.wall-basin::material` | Object `{ref: String}` |
 
-The window has no `bind` keys: the host comes from the parent and the view cut from the
-bake profile.
+An enum input is `Enum` with its options; an angle is `Real`, quantityKind `PlaneAngle`; a
+slot is Object `{definition: String, digest: String, values?: Object}`.
+
+**Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::`
+entries included, so it validates through a single-file load with nothing fetched. A file
+lists no import whose URL does not serve content. A validator that knows ifcx-param
+regenerates the core and generated schemas from the pinned definitions and rejects a file
+whose inline copy differs. Offline validation disables document-driven imports. With an
+unresolved definition, a reader treats the object as baked only and does not trust its
+inline generated schema.
 
 **Structured values** use alpha Object and Array schemas. Numbers are SI; angles are
 radians.
@@ -336,240 +335,190 @@ radians.
 |---|---|
 | point, vector | Array of 3 Real |
 | frame | Object `{origin: point, axis: vector, refDirection: vector}` |
-| path | Object `{start: point, segments: Array of {kind: line \| arc, mid?: point, end: point}}`; an arc passes through `mid` |
-| layerSet | Object `{layers: Array of {name: String, material: Reference, thickness: Real, function: Enum core \| finish \| insulation \| membrane}}` |
-| material | Reference `{"ref": "<material node path>"}` |
+| material | Object `{ref: "<material node path>"}` |
 | slot value | Object `{definition: "<id>@<version>", digest, values: {<inputId>: value}}` |
-| binding | Object `{node: Reference, anchor?: String}` |
+| binding (v1.1) | Object `{node: {ref: "<path>"}, anchor?: String}` |
+| path, layerSet (v1.2) | see [Part 3](#v12-layered-and-linear-systems) |
 
-**Nodes.** Abbreviated from the example file; digests are shortened here only.
+**Nodes.** Abbreviated from [catalog-products.ifcx](examples/catalog-products.ifcx); digests
+are shortened here only.
 
 ```jsonc
-{ "path": "1ba1352c-f6a0-4b51-aebb-467acc43a45b",              // authored type node
+{ "path": "f0a59a2d-77de-54d5-8145-ee357aaf21d8",               // type node, row B600
   "attributes": {
-    "bsi::ifc::class": { "code": "IfcWindow", "uri": "…/ifc/4.3/class/IfcWindow" },
-    "ifclite::param::ref": { "definition": "example.org/windows/casement@2.0.0", "digest": "sha256-d8ff…" },
-    "ifclite::param::row": "W15H12",
-    "ifclite::param::value::org.example::windows.casement::width": 1.5,
-    "ifclite::param::value::org.example::windows.casement::height": 1.2,
-    "ifclite::param::value::org.example::windows.casement::frameMaterial": { "ref": "c8cf22ad-…" },
-    "ifclite::param::slot::org.example::windows.casement::handleModel":
-      { "definition": "example.org/hardware/lever-handle@1.0.0", "digest": "sha256-d67a…", "values": {} } } },
+    "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
+    "bsi::ifc::prop::TypeName": "B600",
+    "ifclite::param::ref": { "definition": "example.org/sanitary/wall-basin@1.0.0", "digest": "sha256-d1ff…" },
+    "ifclite::param::row": "B600",
+    "ifclite::param::catalog": { "manufacturer": "Example Sanitary Ltd", "uri": "https://example.org/…/1.0.0.json",
+      "articleNumber": "WB-600-450", "package": "example.org/sanitary/wall-basin-catalog@2026.1.0", "digest": "sha256-436a…" },
+    "ifclite::param::value::org.example::sanitary.wall-basin::width": 0.6,
+    "ifclite::param::value::org.example::sanitary.wall-basin::depth": 0.45,
+    "ifclite::param::value::org.example::sanitary.wall-basin::material": { "ref": "a243b7a1-…" },
+    "bsi::ifc::prop::Width": 0.6, "bsi::ifc::prop::Depth": 0.45 } },
 
-{ "path": "3e303896-3c3e-4f07-85b2-92b6df02df72",              // plain host wall
-  "children": { "BodyBase": "fc7e04dd-…", "Body": "1fb07d1b-…", "Window_17": "aad3cf1a-…" },
-  "attributes": { "bsi::ifc::class": { "code": "IfcWall", "uri": "…" }, "bsi::ifc::prop::Width": 0.3,
-    "ifclite::param::derived": { "sourceHash": "sha256-bc2a…",
-      "outputDigest": { "BodyBase": "sha256-0263…", "Body": "sha256-92a2…" },
-      "cuts": [ { "child": "aad3cf1a-…", "void": "Void", "digest": "sha256-ed5c…",
-                  "transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[2.4,0,1.0,1]] } ],
-      "evaluator": "ifc-lite-param/0.1.0" } } },
+{ "path": "039e09fd-5c07-5fb4-887b-a3f57836d52d",               // occurrence
+  "inherits": { "sanitaryTerminalType": "f0a59a2d-77de-54d5-8145-ee357aaf21d8" },
+  "children": { "Body": "26b0b80a-852a-5dfc-a30c-56144eaf7433" },
+  "attributes": { "bsi::ifc::class": { "code": "IfcSanitaryTerminal", "uri": "…" },
+    "usd::xformop": { "transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,0,0.85,1]] },
+    "ifclite::param::derived": { "inputsHash": "sha256-8416…", "sourceHash": "sha256-bdd7…",
+      "outputDigest": { "Body": "sha256-df8d…" },
+      "ports": { "waste": { "frame": { "origin": [0, 0.225, -0.45999999999999996], "axis": [0,0,-1], "refDirection": [1,0,0] },
+                            "domain": "PIPE", "flow": "SOURCE", "system": "DRAINAGE", "connection": "compression", "size": 0.032 },
+                 "supply": { … } },
+      "evaluator": "ifc-lite-param/0.1.0", "language": "ifcx-param/1.0", "tolerance": 1e-06 } } },
 
-{ "path": "aad3cf1a-bd58-4c55-825a-21ebfacaa264",              // occurrence, child of its host
-  "inherits": { "type": "1ba1352c-f6a0-4b51-aebb-467acc43a45b" },
-  "children": { "Body.frameMaterial": "b291bb49-…", "Body.glazingMaterial": "2b882fe9-…",
-                "FootPrint@PLAN_VIEW": "68d9ee9e-…", "Void": "2fba17c9-…",
-                "handle:sash1": "c79d1f0d-8531-5a03-ac5b-b70f4e291478", "handle:sash2": "2a29978f-…" },
-  "attributes": { "bsi::ifc::class": { "code": "IfcWindow", "uri": "…" },
-    "usd::xformop": { "transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[2.4,0,1.0,1]] },
-    "ifclite::param::derived": {
-      "inputsHash": "sha256-4d84…", "sourceHash": "sha256-8210…",
-      "outputDigest": { "Body.frameMaterial": "sha256-…", "Body.glazingMaterial": "sha256-…",
-                        "FootPrint@PLAN_VIEW": "sha256-5925…", "Void": "sha256-ed5c…" },
-      "context": { "cut": { "height": 0.5 }, "handedness": "normal", "host": { "thickness": 0.3 } },
-      "outputs": {}, "evaluator": "ifc-lite-param/0.1.0", "language": "ifcx-param/1.0", "tolerance": 1e-6 } } },
-
-{ "path": "2fba17c9-4455-5fb0-82a6-34bf95ff799a",              // Void, baked from interface.voids
-  "attributes": { "usd::usdgeom::mesh": { "…": "box x 0..1.5, y -0.01..0.31, z 0..1.2" },
-                  "usd::usdgeom::visibility": { "visibility": "invisible" },
-                  "ifclite::param::baked": { "representation": "Void", "outputDigest": "sha256-ed5c…" } } }
+{ "path": "26b0b80a-852a-5dfc-a30c-56144eaf7433",               // baked Body, shared by both B600 occurrences
+  "inherits": { "material": "a243b7a1-…" },
+  "attributes": { "usd::usdgeom::mesh": { "faceVertexIndices": [ … ], "points": [ … ] },
+                  "ifclite::param::baked": { "outputDigest": "sha256-df8d…" } } }
 ```
 
-Representation child names are `<identifier>`, plus `@<targetView>` when the entry has one,
-plus `.<part>` when the representation is split (by material input for solids, by void id
-when a definition declares more than one void). Baked nodes are invisible when they are
-`Void` or `BodyBase`. The window's `Void` depends on `host.thickness`, an instance context
-value, so it is an occurrence child. A void that depends on no instance input or context is
-a child of the type node and reaches occurrences through `inherits`, as in hello-wall.
+Baked child names are `<identifier>`, plus `@<targetView>` when the entry has one, plus
+`.<part>` when the representation is split. Solids split by part: an op whose `material` is
+a bare reference to a material input belongs to the part named after that input; any other
+`material` expression needs an explicit `part` on the op. A representation whose solids
+resolve to one part is stored unsplit, as `Body`. Each part's node inherits its material
+node.
 
-**Rows.** Writing a row expands its `input` columns to explicit value keys on the type node
-and its `property` columns to the named property keys, and records `ifclite::param::row`.
-With `mustMatchRow` a validator checks the values equal the row.
+**Embedded documents.** A canonical definition or data package travels in a file as a node
+carrying `ifclite::param::definition`, a string holding the canonical JSON. The node is a
+child of the project named `definition:<hex digest>`; its path is UUIDv5(identity
+namespace, `"definition/" + document digest`). The digest is over the UTF-8 bytes of that
+string. Embedded documents are identified by digest only.
 
-**Reset to type.** Post-alpha a `DELETE` opinion (IFC5-development PR #105, unmerged);
-in alpha the authoring layer removes its own override.
+**Bake profile.** `{"representations": ["Axis", "Body"]}` on the project node. `Body` is
+always baked. The effective profile of a definition is `Body` plus the listed identifiers it
+declares, sorted, plus `cutHeight` when it declares a view cut (v1.1). The elbow's is
+`["Axis", "Body"]`, the basin's `["Body"]`.
 
-**Bake profile.** `{"representations": ["Body", "FootPrint"], "cutHeight": 1.5}` on the
-project node. `Body` is always baked. The `viewCut` context's `height` is `cutHeight`
-minus the elevation of the occurrence origin above its storey, so it is in the object frame
-(0.5 m for the example window at 1.0 m).
+**Rows.** Writing a row is described under [Tables and data packages](#tables-and-data-packages)
+and records `ifclite::param::row`.
 
-**Embedded definitions.** A node whose path is UUIDv5(identity namespace,
-`"definition/" + document digest`) carries `ifclite::param::definition`, a string holding
-the canonical JSON. The digest is over the UTF-8 bytes of that string. Embedded definitions
-are identified by digest only.
+**Reset to type.** Post-alpha a `DELETE` opinion (IFC5-development PR #105, unmerged); in
+alpha the authoring layer removes its own override.
 
 ## Hashes
 
-All hashes are SHA-256, written `sha256-<lowercase hex>`, over RFC 8785 bytes of the stated
-preimage. Numbers in preimages are binary64 with `-0` written as `0`.
+*Release: v1.0.*
+
+All ifcx-param hashes are SHA-256 over RFC 8785 bytes of the stated preimage, written
+`sha256-<lowercase hex>` everywhere, `integrity` fields included. Numbers in preimages are
+binary64 serialised as RFC 8785 does (ECMAScript form, so `1.0` is `1`). `rust/param`
+computes all of them; a small TypeScript module in `packages/ifcx` computes `inputsHash`
+for readers without an evaluator. ifc-lite's own layer ids keep their existing scheme and
+are not part of the standard.
 
 | Hash | Preimage | Used for |
 |---|---|---|
-| document digest | the canonical definition document, all bytes | pins (`ref`, slot `digest`, package `digest`) |
-| evaluation digest | the canonical document minus `version`, `licence`, `outputGrant`, `migrations`, `flex` and every `label`, `description`, `ui` and `message` member, with each nested pin reduced to the definition or package id | `sourceHash`, body keys |
-| `inputsHash` | `{"v": "ifcx-param-inputs/1", "attributes": A}` | stale check without an evaluator |
-| `sourceHash` | `{"v": "ifcx-param-source/1", "language", "definitions", "packages", "values", "context", "cuts"}` | stale check by an evaluator |
-| `outputDigest` | `{<payload key>: <payload value>}` of one baked node | integrity of stored geometry |
-| body key | `{"v": "ifcx-param-body/1", "definitions", "representation", "bakeProfile", "values", "context", "cuts"}` | body sharing and result caches |
+| document digest | the canonical document, all bytes | pins (`ref`, slot `digest`, package `digest`) |
+| evaluation digest | the canonical definition minus metadata (below) | `sourceHash` |
+| package evaluation digest | the canonical package minus `version`, `licence`, `outputGrant`, `migrations`, `label`, `description`, and its `property` and `article` columns and cells | `sourceHash` of definitions that look it up |
+| `inputsHash` | `{"v": "ifcx-param-inputs/1", "attributes": A}` | recheck trigger without an evaluator |
+| `sourceHash` | `{"v": "ifcx-param-source/1", "language", "definition", "uses", "packages", "bakeProfile", "values", "context", "cuts"}` | stale check by an evaluator |
+| `outputDigest` | `{"attributes", "inherits"}` of one baked node, without its `ifclite::param::baked` marker | byte consistency of stored geometry; baked node path |
+| body key | as `sourceHash`, restricted to what reaches one representation, plus `representation` | local result caches only; never stored, never an identity |
 
-`inputsHash`. `A` holds, from the composed node, every attribute whose key is
+**Evaluation digest.** Metadata is removed only at these locations, never by key name
+elsewhere: top-level `version`, `licence`, `outputGrant`, `migrations`, `flex`, `label`,
+`description`, `manufacturer`, `uri`; `label`, `description` and `ui` of each input;
+`message` of each check; `property` and `article` columns and their cells in inline tables.
+Pins reduce to ids: a `use` op's `ref` becomes `{definition: "<id>"}`, a slot default
+keeps `definition` as the id and drops `digest`, a lookup package keeps `package` as the id
+and drops `digest`. The resolved versions enter `sourceHash` through `uses` and `packages`.
+
+**`inputsHash`.** `A` holds, from the composed node, every attribute whose key is
 `ifclite::param::ref`, `ifclite::param::row`, or starts with `ifclite::param::value::`,
 `ifclite::param::bind::` or `ifclite::param::slot::`, keyed by full key. Absent keys are
-omitted. `derived`, `baked` and `stale` are never included. Any reader can recompute it.
+omitted. A reader without an evaluator can detect one thing with it: the raw inputs on this
+node changed since the bake. It cannot detect a change to the bake profile, a data package,
+a host or its cuts, or the content behind a pin. Those need an evaluator. A mismatch is a
+recheck trigger, not an error: an evaluating writer recomputes `sourceHash`; if it is
+unchanged (a metadata-only repin, for example), the writer refreshes `inputsHash` without
+re-meshing; otherwise the object is stale.
 
-`sourceHash`, field by field:
+**`sourceHash`**, field by field:
 
 - `language`: the root definition's language version.
-- `definitions`: evaluation digests, root first, then each nested definition resolved for
-  this evaluation in first-visit order of a depth-first walk over `use` ops in canonical
-  document order, each listed once.
-- `packages`: table name to package evaluation digest (the package without `property`
-  columns), for packages read by `lookup`; `{}` otherwise.
+- `definition`: the root's evaluation digest.
+- `uses`: one entry per expanded `use`, keyed by its use site, the generated-child name path
+  from the root (`handle:sash1`; nested sites joined by `/`), valued by the evaluation
+  digest of the definition resolved there. Not deduplicated. `{}` when there are none.
+- `packages`: one entry per lookup package that evaluation reads, keyed by table name
+  (prefixed by the use site for nested definitions), valued by its package evaluation
+  digest.
+- `bakeProfile`: the effective bake profile.
 - `values`: every declared input of the root, after defaults, normalised: quantities as SI
   doubles (angles in radians), integers, booleans, NFC strings, enums as member names,
   materials as node paths, slots as `{definition: "<id>", values}`, structured values in
   their IFCX encoding.
-- `context`: binding name to provided field to normalised value, plus `handedness`
-  (`normal` or `mirrored`). Values only, never node paths.
-- `cuts`: for a host, one entry per hosted void, sorted by `child` then `void`:
-  `{child: <occurrence path>, void: <Void child name>, digest: <Void outputDigest>,
-  transform: <occurrence-to-host 4×4>}`. Otherwise `[]`.
+- `context`: binding name to provided field to normalised value, never node paths. It holds
+  `handedness` when an expression in the root or a nested definition names it, and always
+  for an element produced by a `use`, whose mesh is baked mirrored when it is mirrored.
+- `cuts`: `[]` except on a cut host (v1.1, [Hosts and cutting](#hosts-and-cutting)).
 
-A plain (non-parametric) host's `sourceHash` is over
-`{"v": "ifcx-param-source/1", "base": <BodyBase outputDigest>, "cuts"}`.
+**`outputDigest` and baked node paths.** The derived record's `outputDigest` maps each
+stored representation child name to its digest; there is no aggregate. The baked node's
+path is UUIDv5(identity namespace, `"baked/" + outputDigest`), so equal content gives one
+node, and two writers with different bytes never meet at one path. The marker repeats the
+digest. A reader that uses baked geometry for analysis or export recomputes each composed
+baked child's digest and compares it with the path and the record; on a mismatch it
+withholds that geometry from analysis and export and shows it with a diagnostic. The check
+is bounded by the intake limits ([ADR 0026](adr/0026-resource-limits.md)).
 
-`outputDigest`. The payload keys are `usd::usdgeom::mesh` and `usd::usdgeom::basiscurves`.
-The digest covers the stored bytes projection: the payload values as stored, so it proves
-integrity, not geometric equivalence. The derived record's `outputDigest` maps each stored
-representation child name to its digest; there is no aggregate. The node's own
-`ifclite::param::baked.outputDigest` repeats it.
+**What a hash supports.** Three separate statements, and only these:
 
-Body key. `definitions` as in `sourceHash`; `representation` is the child name;
-`bakeProfile` the project's normalised profile; `values` and `context` only the inputs and
-context fields that reach that representation's ops, computed from the DAG. Baked node
-path = UUIDv5(identity namespace, `"baked/" + <body key hex>`). Equal body keys share one
-node. A plain host's `Body` and `BodyBase` paths are UUIDv5(identity namespace,
-`<host path> + "/" + <child name>`).
+1. *Byte consistency*: each digest matches the bytes it names.
+2. *Input match*: the stored stamps match the current inputs.
+3. *Local output comparison*: a reader re-evaluated and its result matched the stored
+   geometry within a tolerance that reader chose. This result is never stored; the stored
+   `tolerance` is informational.
 
-**What hashes prove.** Consistency, not correctness. A matching `sourceHash` says the
-record was made from these inputs; a matching `outputDigest` says the payload is the one
-the record names. Neither says the geometry is right. "Verified" is a local result: a
-reader re-evaluates and compares the meshes within a tolerance it chooses
-([ADR 0016](adr/0016-conformance-and-second-implementation.md)). It is never stored. The
-stored `tolerance` is informational. Result caches keyed by `sourceHash` or body key hold
-only output this evaluator computed.
+No hash says how geometry was made, who made it, that it is current, or that it may be
+reused. v1 is unsigned. Its only stronger claims are byte equality to a digest obtained
+independently of the file, and authorisation by a locally managed pin
+([ADR 0027](adr/0027-definition-resolution-and-trust.md)). Result caches keyed by body key
+hold only output this evaluator computed.
 
-**Layer hashing.** The derived record and the `baked` marker are ordinary hashed layer
-data. Canonical layer hashing omits only the payload attributes of nodes that carry
-`ifclite::param::baked`; `outputDigest` binds them, and a registry or store checks each
-payload against it when it accepts a layer. So a layer id covers geometry transitively
-([ADR 0008](adr/0008-always-baked-geometry.md) has the code changes).
+**Layer hashing.** Derived records, `baked` markers and mesh payloads are ordinary layer
+data, hashed like any other. A layer id therefore covers its geometry; no change to
+canonical layer hashing is needed. `bake.ts` keeps `inherits` for ifcx-param content
+([ADR 0008](adr/0008-always-baked-geometry.md)).
 
-## Hosts and cutting
+## `use` and slots
 
-Three stages, scheduled by param-runtime
-([ADR 0029](adr/0029-runtime-ownership-and-performance.md)), so no cycle arises:
-
-1. **Host evaluation** produces the uncut body, stored as `BodyBase`, and the host's
-   `interface.outputs` (a wall's `thickness`), recorded in its derived record's `outputs`.
-2. **Opening evaluation** reads the host's outputs through context and produces each
-   opening's `Void`.
-3. **Cutting** produces `Body` = `BodyBase` minus every hosted `Void` at its
-   occurrence-to-host transform, in sorted child-path order. The same list enters the
-   host's `sourceHash` as `cuts`.
-
-The writer that adds, moves or deletes an opening, or changes a host, cuts and writes the
-host's `Body` and derived record in the same write. Readers never cut on load. An
-evaluating reader may re-cut in memory when the stored `cuts` differ from the composed
-voids and transforms. Moving an opening changes its transform and so the host's
-`sourceHash`. A plain host has no `BodyBase` until its first cut, when the writer stores the
-uncut body. Adding a void to a plain host without `BodyBase` cuts its stored `Body`; moving
-or deleting one needs `BodyBase`, and without it the writer reports a diagnostic and leaves
-the host untouched. IFC export writes the uncut `BodyBase` with `IfcOpeningElement`,
-`IfcRelVoidsElement` and `IfcRelFillsElement`, the opening placed relative to the host and
-not spatially contained; with no `BodyBase`, the cut body is exported and the loss stated
-([ADR 0015](adr/0015-ifc4-export.md)).
-
-## Evaluation and errors
-
-1. **Intake.** Caps on embedded definition strings and baked meshes apply before
-   allocation.
-2. **Resolve** each pinned definition and package from the file bundle, then the
-   content-addressed cache; a network fetch only as an explicit policy-gated step
-   ([ADR 0027](adr/0027-definition-resolution-and-trust.md)). The trust policy lists exact
-   digests, transitive slot dependencies included. A missing or untrusted definition
-   leaves the baked geometry shown with a diagnostic.
-3. **Load.** Check the digest on the raw bytes, parse with a depth cap, reject bytes that
-   are not in canonical form, typecheck (dimensions included), reject cycles in `derived`,
-   `datums`, op references and bindings, and compute the static cost, charging every
-   expanded `use`.
-4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys,
-   then context: the parent host (its `interface.outputs` if parametric, else the declared
-   attribute), `bind` keys, the view cut from the bake profile, joins from the join seam,
-   `handedness`. An instance override of a type-scoped input is a validation error. Ranges
-   are checked; steps on lengths are checked on the shortest round-trip decimal of the
-   stored double in exact rationals; steps on angles are checked by the writer on the
-   declared-unit decimal before conversion.
-5. **Derived, datums, checks** in dependency order. A failed `error` check stops
-   evaluation; a failed `warning` check is a diagnostic.
-6. **Geometry** per representation in the bake profile, `Body` always. An op whose `when`
-   is false yields nothing and its arguments are not evaluated.
-7. **Mesh** in an isolatable, cancellable worker, metered by intermediate primitives and
-   kernel steps. Curves use the fixed segment-count rules.
-8. **Cut** hosts, as above.
-9. **Emit** atomically: baked nodes, derived record, properties, `ifc` attributes, generated
-   children, diagnostics. A fatal error writes nothing; the stored body stays and the owning
-   writer may set `ifclite::param::stale` to `failed`.
-
-**Error model** ([ADR 0004](adr/0004-expression-language.md)). An error value propagates
-strictly. `if`, `switch`, `&&` and `||` evaluate lazily left to right. Errors: a non-finite
-result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
-`count` outside `0..max`, a duplicate or malformed key, an exact `lookup` miss, `at` out of
-range, reading an unbound optional context, a string or list over its cap. An error that
-reaches a geometry argument, an `ifc` or property value, or an `error` check stops
-evaluation as in step 5.
-
-**Federation** ([ADR 0008](adr/0008-always-baked-geometry.md)). A party writes derived
-records and baked nodes only for nodes in its own layers. Instances another party's type
-edit stales stay stale in storage; evaluating readers re-evaluate them in memory under
-budget and show current, pending or failed; the owner rebakes at its next save.
-
-## Resource accounting
-
-Limits, phases and errors are in [ADR 0026](adr/0026-resource-limits.md): static cost
-charges every expanded `use`; lookup scans, text and list bytes are metered before
-allocation; kernel work is metered and cancellable; intake caps cover embedded definitions
-and baked meshes; per-file budgets sit beside per-instance ones.
-
-## Fragments
-
-### `use` and slots
+*Release: v1.0.*
 
 `use` inserts another definition. It has a required `id`, and either `ref`
 (`{definition: "<id>@<version>", digest}`) or `slot` (the name of a slot input). `values`
 binds the nested inputs with expressions in the parent scope; `context` passes bindings
 only when listed (`{"host": "= host"}`); `at` places it. `shared: true` makes the result a
 child element with its own class, pin, values and baked `Body`; otherwise its geometry
-merges into the parent's representations. A slot input declares an IFC class and the
-inputs and ports a candidate must have; its value is a slot value
-`{definition, digest, values}` in the definition and in IFCX. Mirroring a `use` passes
-`handedness: mirrored`; the child is placed at the reflected frame with local x negated,
-so its placement stays rigid, and its mesh is baked mirrored
+merges into the parent's representations. A slot input declares an IFC class and the inputs
+and ports a candidate must have; its value is `{definition, digest, values}` in the
+definition and in IFCX.
+
+**Scope.** A slot input is an ordinary input: type-scoped by default, per instance only
+with `"scope": "instance"`.
+
+**Nested value precedence**, highest first: the `use` op's `values`; the slot value's
+`values`; the nested definition's defaults. A slot value's `values` may set only inputs the
+`use` does not bind; setting a bound one is a validation error.
+
+**Generated children carry output, not overrides.** A shared child has no type node. The
+writer stores the resolved value of every input of its definition on the child, as
+evaluator output, so a reader sees them without evaluating. Scope rules do not apply to
+them, and they are not edited directly: edit the parent or its slot value.
+
+**Mirroring** a `use` passes `handedness: mirrored`; the child is placed at the reflected
+frame with local x negated, so its placement stays rigid, and its mesh is baked mirrored
 ([ADR 0019](adr/0019-nested-definitions-and-slots.md),
 [ADR 0025](adr/0025-geometric-types-and-transforms.md)).
 
-### Generated identity
+## Generated identity
+
+*Release: v1.0; keyed repeats that produce children from v1.1; nested generative repeats from v1.3.*
 
 Every `element` and `use` op has a required `id`. A generated child's path is
 UUIDv5(identity namespace, `<parent path> "/" <op id>` plus `"/" <key>` for each enclosing
@@ -579,72 +528,235 @@ UUIDv5(identity namespace, `<parent path> "/" <op id>` plus `"/" <key>` for each
 plus `:<key>` per enclosing repeat. Keys match `[A-Za-z0-9_.-]{1,64}`. `group`, `place`,
 `mirror` and `switch` add nothing to identity; placing one `use` twice is a duplicate-key
 error. Elements may nest; the parent path is then the enclosing element's path. The IFC
-GlobalId is the path's 128 bits in the IFC base-64 form: `handle:sash1` of the example has
-path `c79d1f0d-8531-5a03-ac5b-b70f4e291478` and GlobalId `37dHyDXJ5Q0wnRjmzEAHHu`. A key
-built from the index alone gets a lint warning unless the repeat says `"keyKind":
-"ordinal"` (stair steps, railing posts). When an evaluation no longer produces a key, the
-writer deletes that child in its own layer and reports it
+GlobalId is the path's 128 bits in the IFC base-64 form: `handle:sash1` in
+[casement-in-wall.ifcx](examples/casement-in-wall.ifcx) has path
+`c79d1f0d-8531-5a03-ac5b-b70f4e291478` and GlobalId `37dHyDXJ5Q0wnRjmzEAHHu`.
+
+`repeat` takes `count`, a literal `max` and an `index` binding. `key` is required when the
+repeat's body produces child elements (an `element` or a shared `use`) and optional
+otherwise. A key built from the index alone gets a lint warning unless the repeat says
+`"keyKind": "ordinal"`. When an evaluation no longer produces a key, the writer deletes
+that child in its own layer and reports it
 ([ADR 0012](adr/0012-bounded-iteration-and-generated-identity.md),
 [ADR 0020](adr/0020-child-elements.md)).
 
-[examples/railing.json](examples/railing.json) shows posts and nested balusters.
+## Evaluation and errors
+
+*Release: v1.0. Steps marked v1.1 apply from that release.*
+
+1. **Intake.** Aggregate caps on file bytes, embedded documents, mesh and curve elements and
+   structural complexity apply before parsing materialises anything; an over-limit payload
+   is not rendered ([ADR 0026](adr/0026-resource-limits.md)).
+2. **Resolve** each pinned definition and package from the file bundle, then the
+   content-addressed cache; a network fetch only as an explicit policy-gated step. A digest
+   not on the locally provisioned pin list, or whose document's id and version differ from
+   the reference, is not evaluated: the baked geometry is shown with a diagnostic
+   ([ADR 0027](adr/0027-definition-resolution-and-trust.md)).
+3. **Load.** Check the digest on the raw bytes, parse with a depth cap, reject bytes that are
+   not in canonical form, typecheck (dimensions included), reject cycles in `derived`,
+   `datums`, op references and bindings, and compute the static cost bound, charging every
+   expanded `use`.
+4. **Resolve values and context.** Composed value and slot keys, defaults for missing keys,
+   then context: `handedness`; from v1.1 the parent host (its `interface.outputs` if
+   parametric, else the declared attribute), `bind` keys and the view cut; from v1.2 joins.
+   An instance override of a type-scoped input is a validation error. Ranges are checked;
+   steps on lengths are checked on the shortest round-trip decimal of the stored double in
+   exact rationals; steps on angles are checked by the writer on the declared-unit decimal
+   before conversion.
+5. **Derived, datums, checks** in dependency order. A failed `error` check stops
+   evaluation; a failed `warning` check is a diagnostic.
+6. **Geometry** per representation in the effective bake profile. An op whose `when` is
+   false yields nothing and its arguments are not evaluated.
+7. **Mesh** in an isolatable, cancellable worker under a hard peak-memory limit that refuses
+   an allocation before it is made. Curves use the fixed segment-count rules.
+8. **Cut** hosts (v1.1).
+9. **Emit** atomically: baked nodes, derived record, properties, `ifc` attributes, generated
+   children, diagnostics. A fatal error writes nothing; the stored body stays, shown with a
+   diagnostic, and the owning writer may set `ifclite::param::stale` to `failed`.
+
+**Error model** ([ADR 0004](adr/0004-expression-language.md)). An error value propagates
+strictly. `if`, `switch`, `&&` and `||` evaluate lazily left to right. Errors: a non-finite
+result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
+`count` outside `0..max`, a duplicate or malformed key, an exact `lookup` miss, `at` out of
+range, reading an unbound optional context, a string or list over its cap. An error that
+reaches a geometry argument, an `ifc` or property value, or an `error` check stops
+evaluation as in step 5.
+
+## Federation and merge
+
+*Release: v1.0.*
+
+A party writes derived records and baked nodes only in its own layers
+([ADR 0008](adr/0008-always-baked-geometry.md)). Instances that another party's type edit
+makes stale stay stale in storage; evaluating readers re-evaluate them in memory under
+budget and show current, pending or failed; the owner rebakes at its next save.
+
+Derived records never conflict in a merge. A merge that changes a node's inputs drops that
+node's derived record and marks it stale; the next evaluating writer rebakes. Any layer may
+write a baked node, since equal content means an equal path and equal bytes. A writer
+deletes a baked node from its own layer when no child entry in that layer points at it.
+
+## Resource accounting
+
+*Release: v1.0.*
+
+Limits, phases and errors are in [ADR 0026](adr/0026-resource-limits.md): deterministic
+semantic counters (static cost, expansion, lookup key cells and string comparisons, text
+and list bytes) are conformance-tested and fail the same way in every implementation;
+peak memory, kernel work and wall time are implementation watchdogs that leave the object
+pending, not failed.
+
+# Part 2. Hosted openings
+
+## Worked example: a casement window
+
+*Release: v1.1 (preview).*
+
+[examples/casement-window.json](examples/casement-window.json) is the v1.1 worked example
+and [examples/casement-in-wall.ifcx](examples/casement-in-wall.ifcx) its carrier. Object
+frame: right-handed, Z up, X along the width, Y from the host's exterior face towards the
+interior, origin at the bottom-left of the opening on the exterior face. Seen from the
+exterior, +X is to the right. `opening: left` puts the hinges on the left seen from the
+exterior (own convention, to be checked against IFC handing and EN 12519).
+
+The window shows what v1.1 adds to Part 1: a `host` context from the parent with
+`thickness` read from `bsi::ifc::prop::Width`; an optional `viewCut` context; datums; a
+keyed `repeat` over a shared `use` of the [lever handle](examples/lever-handle.json)
+through a type-scoped slot; a `Void`; and authored plan symbols. The plan's cut classes
+follow the cut's actual height:
+
+```json
+"isCut": { "type": "boolean", "expr": "= isBound(cut) && cut.height > 0 m && cut.height < height" },
+"cutsSill": { "type": "boolean", "expr": "= isCut && (cut.height < frameWidth || cut.height > height - frameWidth)" },
+"cutsSashBar": { "type": "boolean",
+                 "expr": "= isCut && !cutsSill && (cut.height < frameWidth + sashBar || cut.height > height - frameWidth - sashBar)" },
+"cutsGlass": { "type": "boolean", "expr": "= isCut && !cutsSill && !cutsSashBar" }
+```
+
+A sill or head cut draws one frame section across the width. Otherwise the jambs and
+mullion are cut and, per sash, either the sash bar (one section) or two stiles and one
+glazing line between the inner bar faces. The plan's per-sash `repeat` has no `key`: it
+produces no children.
+
+By hand: `W15H12` on a 0.3 m host gives 2 sashes of 0.65 m, `inset` 0.115 m; the sash spans
+y 0.125 to 0.175 m inside the frame's 0.115 to 0.185 m and the glass (y 0.138 to 0.162 m)
+fills the sash's hole, so no solids overlap. Glazing is cut between 110 mm and 1090 mm; a
+10 mm cut is a sill cut and an 80 mm cut crosses the sash bars (flex cases 4 and 5). A
+0.4 m width gives one 0.28 m sash (`sashMin` warns); a 0.4 m frame depth fails `fitsHost`,
+so no geometry. Flex quantity expectations compare with `approx` at 1e-9 SI (`sashWidth`
+computes to 0.6499999999999999).
+
+In the carrier, the type node comes from row `W15H12` of the inline table, inherited through
+`windowType`. The occurrence is a child of a plain IFCX wall, carries the `Height` property
+the definition emits, and has `Body.frameMaterial`, `Body.glazingMaterial`, `Void` and two
+generated handles; both handles point at one shared baked `Body`. The window and handle
+definitions are embedded under the project, so the file evaluates offline. The bake profile
+there is `["Body"]`: the 2D carrier for several styled curves per child is an open v1.1
+point ([examples/README.md](examples/README.md)).
+
+## Hosts and cutting
+
+*Release: v1.1.*
+
+Three stages, scheduled by param-runtime
+([ADR 0029](adr/0029-runtime-ownership-and-performance.md)), so no cycle arises:
+
+1. **Host evaluation** produces the uncut body, stored as `BodyBase`, and the host's
+   `interface.outputs` (a wall's `thickness`), recorded in its derived record's `outputs`.
+2. **Opening evaluation** reads the host's outputs through context and produces each
+   opening's `Void`.
+3. **Cutting** produces `Body` = `BodyBase` minus every hosted `Void` at its
+   occurrence-to-host transform, in sorted child-path order.
+
+A cut host's `sourceHash` adds `base` (the `BodyBase` digest) and lists `cuts`, sorted by
+`child` then `void`: `{child: <occurrence path>, void: <Void child name>, digest: <Void
+outputDigest>, transform: <occurrence-to-host 4×4>}`. A plain (non-parametric) host's
+`sourceHash` is over `{"v": "ifcx-param-source/1", "base", "cuts"}`.
+
+**Who writes.** A writer with write authority over the host's layer cuts and writes the
+host's `Body` and record in the same write as the opening change. A writer without that
+authority writes only the opening. The host is then *cut pending*: its composed opening
+children have a `Void` (or a digest or transform) that its `cuts` stamp does not list, which
+any reader can check without evaluating. Evaluating readers cut in memory under budget;
+any party with write authority on the host's layer rebakes at its next save. A reparented
+opening makes both the old and the new host cut pending.
+
+**Uses.** `Body` is authoritative for display, clash and net quantities. `BodyBase` is used
+only for re-cutting, gross quantities and as the export base. `Void` and `BodyBase` are
+invisible and are not clash inputs. Tools check that a host is not cut pending before
+authoritative analysis or export.
+
+**Known base.** `BodyBase` is written only by an evaluator, or by a writer that knows the
+geometry is uncut. Otherwise the host's record carries `baseKnown: false`: its stored `Body`
+may already contain holes (hello-wall stores its wall cut), so removing or moving an
+opening is refused with a diagnostic, and export uses the documented baked-only route
+instead of cutting again ([ADR 0015](adr/0015-ifc4-export.md)).
+
+**Placement.** v1.1 restricts hosted placements to upright hosts and upright openings
+(rotation about Z only), so a storey's cut plane is a horizontal plane in every object frame.
+IFC export writes the uncut `BodyBase` with `IfcOpeningElement`, `IfcRelVoidsElement` and
+`IfcRelFillsElement`, the opening placed relative to the host and not spatially contained.
+
+## View cut and authored 2D
+
+*Release: v1.1.*
+
+The bake profile's `cutHeight` is measured from the occurrence's storey. The `viewCut`
+context's `height` is `cutHeight` minus the elevation of the occurrence origin above that
+storey, so it is a local plane in the object frame (0.5 m for a window at 1.0 m with a
+1.5 m cut). Authored 2D ops (`line`, `arc`, `polyline`, `fill`, `textAnchor`) carry
+`class: cut | projection` and a `style` role
+([ADR 0022](adr/0022-2d-symbols-and-representations.md)). 2D points are object X and Y seen
+from above.
+
+## Datums
+
+*Release: v1.1.*
+
+A datum is a plane normal to x, y or z, or an axis where two such planes meet, in a named
+frame: the object frame by default, or a frame datum given by `in`. Planes are defined by
+`plane` + `at`, `offset` + `by`, `midpoint` of two parallel planes, or `mirror` of one plane
+about another. An `offset` whose `by` is a single input reference is a labelled dimension
+the viewer draws with a grip. In an expression a datum is its signed offset, a length. A
+datum may be used only where coordinates are in its frame; elsewhere it is a load error
+([ADR 0023](adr/0023-datums-authoring-without-solver.md)). From the window:
+
+```json
+"left": { "plane": "x", "at": {"q": "0", "u": "m"} },  "right": { "offset": "left", "by": "= width" },
+"face": { "plane": "y", "at": {"q": "0", "u": "m"} },  "front": { "offset": "face", "by": "= inset" },
+"mid": { "midpoint": ["inL", "inR"] }
+```
+
+The door ([examples/interior-door.json](examples/interior-door.json)) derives its hinge
+anchor and operation envelope from the same handing choices that mirror its body
+(`hingeX`, `swingFace`, `swingReach`), and its outward-right flex case asserts them.
+
+# Part 3. Design direction
+
+These sections record direction only. They are not specified further until their release
+is planned; findings against their draft examples are open points in
+[examples/README.md](examples/README.md).
+
+## v1.2 layered and linear systems
+
+*Release: v1.2.*
+
+Path inputs (a start point and line or arc segments, `pointAt`, `tangentAt`, `frameAt`,
+`offsetPath`), `layerSet` and `profileSet` values, `sweepLayers` and join records applied as
+`clips` on solids. Draft: [examples/wall.json](examples/wall.json).
 
 ### Layer set and join clips
 
-A `layerSet` value lists layers exterior first, each with name, material, thickness and
-function. `sweepLayers` sweeps one rectangle per layer along `path`; layers stack from
-`offset` towards −Y of the path frame. A join is `{end: start | end, plane: {point,
-normal}, mode: butt | miter}`; the `joins` context provides a list of them, computed by the
-M3 join seam from both members' declared anchors. Solid ops take `clips: list<plane>`; a
-clip keeps the side the normal points away from. Layer-priority cleanup (core joins core,
-finishes wrap) is out of v1 ([ADR 0021](adr/0021-materials-and-layer-sets.md)). From
-[examples/wall.json](examples/wall.json):
+A `layerSet` lists layers exterior first, each with name, material, thickness and function.
+`sweepLayers` sweeps one rectangle per layer along a path; a join is `{end, plane: {point,
+normal}, mode: butt | miter}` and solids take `clips: list<plane>`
+([ADR 0021](adr/0021-materials-and-layer-sets.md)). The join seam, the material partition of
+a layered body and branch-to-interior joins are unresolved.
 
-```json
-{ "id": "layers", "op": "sweepLayers", "layers": "= buildUp", "path": "= axis", "height": "= height",
-  "offset": "= refOffset", "clips": "= map(joins, j => j.plane, 8)",
-  "at": { "origin": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, "= bottomZ"] } }
-```
+## v1.3 generative assemblies
 
-### Ports
+*Release: v1.3.*
 
-`interface.ports` maps a port id to `{frame, domain, flow, system?, connection, size}`. The
-frame's `axis` points out of the object. `domain` maps to `IfcDistributionPort.PredefinedType`
-(`PIPE`, `DUCT`, `CABLE`, ...), `flow` to `FlowDirection`, `system` to `SystemType`;
-`connection` and `size` become port properties
-([ADR 0011](adr/0011-object-interface-anchors-ports-voids.md),
-[examples/pipe-elbow.json](examples/pipe-elbow.json)).
-
-### Tables and data packages
-
-A table has typed `columns` and `rows` keyed by a row id. A column's `role` is `input`
-(type from the input; a row expands to that value key), `property` (with `type`, target
-`property` key and `uri`; a row writes it on the type node) or `lookup` (with `type`; read
-by `lookup`). Columns marked `"key": true` are the lookup keys: `lookup(table, keys,
-column, mode)` takes one key value per key column in declared order; `exact` compares with
-`==`, `nearest` and `range` take one numeric key column. The result type is the column's
-type, known at load because `column` must be a string literal. A table may instead be a
-separate data package, pinned as `{"package": "<id>@<version>", "digest"}`, whose document
-holds the columns and rows; package migrations add `renameRow` and `removeRow → mapTo`.
-Property columns in a package never change the definition digest or any `sourceHash`. See
-[examples/interior-door-catalog.json](examples/interior-door-catalog.json).
-
-### Datums
-
-A datum is a plane normal to x, y or z, or an axis where two such planes meet, in a named
-frame: the object frame by default, or a frame datum given by `in`. A frame datum is
-`{"frame": <frame>}` and may be derived from expressions, such as a stair's pitch frame.
-Planes are defined by `plane` + `at`, `offset` + `by`, `midpoint` of two parallel planes,
-or `mirror` of one plane about another. An `offset` whose `by` is a single input reference
-is a labelled dimension the viewer draws with a grip. A datum may be used only where
-coordinates are in its frame (an op's coordinates, or an `at` evaluated in that frame);
-elsewhere it is a load error. Datums target catalog products, openings and framed
-assemblies; path-driven systems use path functions instead
-([ADR 0023](adr/0023-datums-authoring-without-solver.md)). From
-[examples/stair.json](examples/stair.json):
-
-```json
-"pitchFrame": { "frame": { "origin": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}],
-                           "rotate": { "axis": [1, 0, 0], "angle": "= pitch" } } },
-"stringerTop": { "plane": "z", "in": "pitchFrame", "at": "= riser" }
-```
+Nested `repeat` over `element` with key-derived identity, frame datums derived from
+expressions (a stair's pitch frame), `range` and `map` at scale. Drafts:
+[examples/railing.json](examples/railing.json), [examples/stair.json](examples/stair.json).

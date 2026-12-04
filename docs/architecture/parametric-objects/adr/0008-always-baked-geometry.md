@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Every instance stores evaluated geometry with its hashes
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision ("always
+**Release:** v1.0.
+
+Decided in review rounds 1 to 3; awaiting owner review. The original decision ("always
 baked") was accepted on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
@@ -25,49 +27,56 @@ stores evaluated geometry next to the recipe: DWG dynamic blocks, PythonParts, N
 
 ## Decision Outcome
 
-Chosen option: "always baked". Each baked representation is a child node marked
-`ifclite::param::baked`. The occurrence carries an `ifclite::param::derived` record with
-`inputsHash`, `sourceHash`, a per-representation `outputDigest` map, evaluator id,
-language version, resolved context and an informational `tolerance`. Preimages are in the
-[spec sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785.
+Chosen option: "always baked". Each baked representation is a child node of the
+occurrence, marked `ifclite::param::baked: {outputDigest}`. The occurrence carries an
+`ifclite::param::derived` record with `inputsHash`, `sourceHash`, a per-representation
+`outputDigest` map, evaluator id, language version, resolved context, ports and an
+informational `tolerance`. Preimages are in the [spec sketch](../spec-sketch.md#hashes);
+all are SHA-256 over RFC 8785, written `sha256-<hex>`.
 
-* **Hashes prove consistency, not correctness.** "Verified" is a local result of
-  re-evaluating and comparing; it is never stored. Caches hold only local output.
-* **Layer hashing.** The derived record and `baked` marker are ordinary hashed data. Only
-  the payload (`usd::usdgeom::mesh`, `usd::usdgeom::basiscurves`) of a baked node is left
-  out of canonical layer hashing; `outputDigest` binds it, so a layer id covers geometry
-  transitively.
-* **Body sharing.** A baked node's path is UUIDv5 over its body key, which includes the
-  evaluation digests, representation and bake profile.
-* **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`.
-  Non-evaluating validators compare `inputsHash` and warn; evaluating validators error.
-* **Federation.** A party writes derived records and baked nodes only for nodes in its own
-  layer. Instances staled by another layer's type edit stay stale in storage; evaluating
-  readers re-evaluate in memory under budget and show pending or failed status when the
-  budget runs out; each owner rebakes at its next save.
+* **Content paths.** A baked node's path is UUIDv5 over `"baked/" + outputDigest`, so equal
+  geometry is one node and different bytes never share a path. The body key is a local
+  cache key only.
+* **Three claims**: byte consistency, input match, local output comparison. No hash says
+  how geometry was made, who made it, that it is current or that it may be reused. Result
+  caches hold only output this evaluator computed.
+* **Recheck rule.** An `inputsHash` mismatch is a recheck trigger, not an error. An
+  evaluating writer recomputes `sourceHash`; if it is unchanged it refreshes the stamp
+  without re-meshing. A reader without an evaluator detects only raw input changes on the
+  node.
+* **Layer hashing.** Derived records, markers and mesh payloads are ordinary hashed layer
+  data, so a layer id covers geometry. Canonical layer hashing is unchanged. ifc-lite layer
+  ids keep their own scheme and are not part of the standard.
+* **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. An
+  evaluator failure keeps the stored body and adds a diagnostic; nothing is rolled back.
+* **Federation and merge.** A party writes derived records and baked nodes only in its own
+  layers. Derived records never conflict; a merge that changes a node's inputs drops its
+  record and marks it stale. Evaluating readers re-evaluate stale instances in memory
+  under budget; the owner rebakes at its next save.
 
 Code changes:
 
-1. `packages/ifcx/src/canonical.ts`: today `:84` drops nodes with `ifclite::derived: true`
-   and `:116-132` strips `ifclite::derived*` keys. Add: on nodes carrying
-   `ifclite::param::baked`, omit the two payload keys.
-2. `bake.ts:28` (`BAKE_STRIPPED_PREFIXES`) is unchanged, since neither param key starts with
-   `ifclite::derived`; a test pins bake keeping both. `materializeNode` (`bake.ts:86`)
-   gets a param-aware path that writes `inherits` (kept on `ComposedNode`, `types.ts:113`)
-   and only own attributes.
-3. No change in `packages/merge/src/component-state.ts:257`,
-   `packages/mcp/src/tools/layer-ops.ts:137` or
-   `packages/cli/src/commands/layer-publish.ts:92`: they skip only `ifclite::derived*` and
-   already keep both keys.
-4. The layer store (`packages/cli/src/commands/layer-store.ts`) and the registry
-   (`assertPushableLayer`, `packages/collab-server/src/layer-registry.ts:140`) check every
-   baked payload against its `outputDigest` on accept.
+1. `rust/param` computes every ifcx-param hash. A small `packages/ifcx` module (proposed
+   `src/param/inputs-hash.ts`) computes `inputsHash` for readers without an evaluator.
+2. One `packages/ifcx` verifier (proposed `checkBakedNodes`) recomputes each baked child's
+   digest and compares it with the path, marker and record, within the intake limits
+   ([0026](0026-resource-limits.md)). It runs at `packages/collab-server/src/layer-registry.ts:141`,
+   `packages/collab-server/src/layer-registry-fs.ts:134`,
+   `packages/cli/src/commands/layer-store.ts:205` and
+   `apps/viewer/src/lib/layers/browser-store.ts:128`, and before baked geometry is used for
+   analysis or export.
+   A mismatch withholds that geometry from analysis and export.
+3. `bake.ts:28` (`BAKE_STRIPPED_PREFIXES`) is unchanged; a test pins bake keeping the param
+   keys. `materializeNode` (`bake.ts:86`) gets a param-aware path that keeps `inherits`
+   (on `ComposedNode`, `types.ts:113`) and writes only own attributes.
+4. The merge rule lands in `packages/merge/src/component-state.ts:257`; the collaboration
+   seed strips mesh payloads.
 
 ### Consequences
 
 * Good, because every IFCX reader works on day one.
-* Good, because a layer id, and later a signature, covers geometry through `outputDigest`.
-* Bad, because files are larger; body sharing limits that.
+* Good, because a layer id covers geometry with no special hashing rule.
+* Bad, because files are larger; content paths share equal bakes.
 * Bad, because federated edits leave other parties' instances stale until they save.
 
 ## Amendments
@@ -75,8 +84,8 @@ Code changes:
 Round 1 (findings A4, A5, A13, L12, S4, S5, T9, P11): three hashes; body sharing; bake
 profile; stale state as data.
 
-Round 2 (R2-3, R2-6): the derived record is hashed; only the mesh payload is excluded and
-bound by `outputDigest`, replacing the round 1 rule that excluded both keys. The round 1
-predicate switch in merge, mcp and cli is withdrawn. `outputDigest` is per representation,
-no aggregate. "Verified" is local. Federation reversed: no party writes bodies in another
-party's layer.
+Round 2 (R2-3, R2-6): derived record hashed; per-representation `outputDigest`;
+"verified" is local; no party writes in another party's layer.
+
+Round 3 (R3-2, R3-6): mesh payloads are hashed again (the round 2 exclusion is withdrawn);
+paths come from `outputDigest`; recheck rule; one verifier at four sites; merge rule.

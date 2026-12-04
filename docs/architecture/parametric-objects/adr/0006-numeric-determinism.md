@@ -6,8 +6,10 @@ decision-makers: Louis Trümpler
 
 # Bit-exact scalars, tolerant geometry
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
-accepted on 2026-12-04; amendments are listed at the end.
+**Release:** v1.0.
+
+Decided in review rounds 1 to 3; awaiting owner review. The original decision was accepted
+on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -42,15 +44,18 @@ Chosen option: "bit-exact scalars, tolerant geometry".
   Hausdorff distance within a tolerance the verifier chooses. The `tolerance` stored in a
   derived record is informational. Curves tessellate with fixed segment-count rules
   published with the spec (an integer function of sweep angle, clamped).
-* **Verified is local.** A reader that re-evaluates and compares calls the result
-  verified for itself; that status is never stored. Hashes prove consistency, not
-  correctness ([spec sketch](../spec-sketch.md#hashes)).
+* **Three claims, kept apart** ([spec sketch](../spec-sketch.md#hashes)): byte
+  consistency (digests match payloads), input match (stamps match current inputs) and local
+  output comparison (this reader re-evaluated and matched within its own tolerance). The
+  third is never stored. No hash says how geometry was made, who made it, that it is
+  current or that it may be reused.
 * **Booleans.** Voids overshoot the host by at least 1 mm per face that would otherwise be
   coplanar with a host face. The overshoot is checked against the host's declared
   thickness; arbitrary host shapes are not covered. A boolean failure is an evaluation
   error with a diagnostic; the stored body is kept. Whether the kernel's degraded fallbacks
   (`rust/geometry` diagnostics such as the polygonal half-space fallback) count as failure
-  is settled in the M0.5 spike.
+  is settled with the M0 wasm32 determinism check of the public geometry API
+  ([0007](0007-geometry-ops-emit-procedural-tier.md)).
 
 ### Consequences
 
@@ -67,3 +72,6 @@ Round 2 (R2-3): trig takes radians; the degree-native form is dropped. `-0` is n
 to `+0` for every result, replacing the `min`/`max` signed-zero order. Mesh tolerance is the
 verifier's choice; the stored value is informational; "verified" is never stored. The
 overshoot rule is limited to faces checkable against declared host values.
+
+Round 3 (R3-2, R3-6): the three claims replace "consistency, not correctness"; the
+M0.5 spike is replaced by an M0 wasm32 determinism check of the public geometry API.

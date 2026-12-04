@@ -6,7 +6,9 @@ decision-makers: Louis Trümpler
 
 # Nested definitions through `use` and typed slots
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review.
+**Release:** v1.0.
+
+Decided in review rounds 1 to 3; awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -39,16 +41,23 @@ Chosen option: "`use` op with typed slots". Detail is in the
 * A **slot input** declares an IFC class and the inputs and ports a candidate must have.
   Its value is `{definition, digest, values}` in the definition and in IFCX
   (`ifclite::param::slot::<definitionKey>::<inputId>`). A candidate that lacks a required
-  input or port is a load error.
+  input or port is a load error. A slot input is an ordinary input: type-scoped by
+  default, per instance only with `scope: instance`.
+* **Nested value precedence**, highest first: the `use` op's `values`, the slot value's
+  `values`, the nested definition's defaults. A slot value that sets an input the `use`
+  binds is a validation error.
 * `shared: true` makes the result a child element with class, pin, values and baked
   `Body`; its path follows [0012](0012-bounded-iteration-and-generated-identity.md).
-  Without it the geometry merges into the parent's representations.
+  It has no type node: the writer stores the resolved value of every nested input on it
+  as evaluator output, outside the scope rules. Without `shared` the geometry merges into
+  the parent's representations.
 * Mirroring a `use` passes `handedness: mirrored`; the child is placed at the reflected
   frame with local x negated and its mesh is baked mirrored
   ([0025](0025-geometric-types-and-transforms.md)).
 * Every expanded `use` is charged against the parent's resource limit during resolution
   ([0026](0026-resource-limits.md)). Nested evaluation digests enter the parent's
-  `sourceHash` in first-visit order. Cycles between definitions are a load error.
+  `sourceHash` keyed by use site (`handle:sash1`), not deduplicated, so switching a slot
+  between two versions always changes it. Cycles between definitions are a load error.
 * A trust policy pins slot candidates and their own dependencies by digest
   ([0027](0027-definition-resolution-and-trust.md)).
 
@@ -67,3 +76,6 @@ Chosen option: "`use` op with typed slots". Detail is in the
 Round 2 (R2-4, R2-5, R2-8): slot values are objects `{definition, digest, values}`, not
 strings; required `id` on `use`; `handedness` on mirroring; every expanded `use` charged;
 transitive slot pins.
+
+Round 3 (R3-2, R3-6): slot scope and value precedence; use-site digests replace
+first-visit order; generated children carry resolved values.

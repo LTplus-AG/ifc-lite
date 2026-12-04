@@ -6,8 +6,10 @@ decision-makers: Louis Trümpler
 
 # Typed, total expression language with a JSON AST
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
-accepted on 2026-12-04; amendments are listed at the end.
+**Release:** v1.0.
+
+Decided in review rounds 1 to 3; awaiting owner review. The original decision was accepted
+on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -20,7 +22,7 @@ reference implementations and drift between ports
 ## Decision Drivers
 
 * Specifiable precisely, implementable twice.
-* Always terminates with a cost known at load time.
+* Always terminates, with a cost bound known at load time.
 * Familiar to people who write Revit or Excel formulas; readable by LLMs.
 
 ## Considered Options
@@ -38,12 +40,14 @@ record, and the geometric types of [0025](0025-geometric-types-and-transforms.md
 user-defined functions, no recursion, no unbounded loops, no general fold; list operations
 take a declared maximum length. `derived` expressions form a DAG; cycles are a load error.
 
-**Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). In an expression-capable
-field, a string beginning with `=` is expression text in the normative text grammar;
-anything else is a typed literal. The canonical form, used for every digest, is the AST,
-and every node has one shape: `{"op": <name>, "args": [...]}`, with `lit` and `ref` as
-leaves. Authors may write text by hand; tools canonicalise. The text grammar is normative
-and is an M0 deliverable.
+**Two forms** ([spec sketch](../spec-sketch.md#expression-forms)). Every document declares
+`form: "source"` or `form: "canonical"`. In source form, a string beginning with `=` in an
+expression-capable field is expression text in the normative text grammar; anything else is
+a typed literal. In canonical form, used for publishing, pins and every digest, an
+expression position holds an AST node (an object whose only members are `op` and `args`) or
+a typed literal, never text. Literal-only fields are listed in the sketch; in `ui`, only
+`enabled` and `visible` take expressions. Tools lower source to canonical. The text grammar
+is an M0 deliverable.
 
 **Error model.** An error value propagates strictly. `if`, `switch`, `&&` and `||`
 evaluate lazily, left to right. The errors are listed in the
@@ -64,28 +68,26 @@ type.
 `tan`, `atan2`, `concat`, `format(integer | quantity, pattern)`, `len`, `at(list, i)`,
 `range(n, max)`, `map(list, x => expr, max)`, `sum`, `flatten`, `isBound(context)`,
 `approx`, `lookup(table, keys, column, mode)` with modes `exact`, `nearest`, `range`, and
-the path functions of [0025](0025-geometric-types-and-transforms.md). Signatures,
-overloads and golden vectors are M0 deliverables.
+the path functions of [0025](0025-geometric-types-and-transforms.md) (v1.2). `lookup` keys
+follow the table's ordered `keys` list. Signatures, overloads and golden vectors are M0
+deliverables.
 
-**Cost.** The static cost bound and the runtime meters are in
+**Cost.** The static cost bound and the runtime counters are in
 [0026](0026-resource-limits.md).
 
 ### Consequences
 
-* Good, because termination and cost are checked before evaluation.
-* Good, because the AST is what diffs, hashes and conformance cases use, while people and
-  tools can still write text.
+* Good, because termination and a cost bound are checked before evaluation.
+* Good, because diffs, hashes and conformance cases use the AST while people write text.
 * Bad, because it is a new language: we own its spec, parser and suite. CEL's spec is the
   starting text to keep that work bounded.
 
 ## Amendments
 
-Round 1 (R1-4, R1-14, R1-22): typed storage instead of bare strings; strict error model;
-53-bit integers and promotion; NFC strings; exact `==` plus `approx`; `concat`, `format`,
-`lookup`, `roundTo`, `range`, `map`, `sum`; `repeat` separates `index` from `key`; cost
-bound and caps.
+Round 1 (R1-4, R1-14, R1-22): typed storage; strict errors; 53-bit integers; NFC; `approx`.
 
-Round 2 (R2-2, R2-5, R2-8): `=`-prefixed text is the authoring form and the AST the
-canonical form, with one node shape and no `call` node; the text grammar is normative (M0).
-Added `at`, `switch`, `flatten`, `isBound`, `len`; `format` takes integers; `lookup` key
-form defined; no general fold; `-0` normalised. Resource metering moved to 0026.
+Round 2 (R2-2, R2-5, R2-8): text and AST forms, one node shape; `-0` normalised; metering
+moved to 0026.
+
+Round 3 (R3-6): documents declare `form`; canonical positions never hold text; `ui` fields
+split into expression and literal sets; `lookup` key order from `keys`.

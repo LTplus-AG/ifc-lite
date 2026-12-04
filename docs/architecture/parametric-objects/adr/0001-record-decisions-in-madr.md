@@ -6,6 +6,8 @@ decision-makers: Louis Trümpler
 
 # Record ifcx-param decisions as MADR 4
 
+**Release:** all releases (a process decision).
+
 ## Context and Problem Statement
 
 ifcx-param will be proposed to buildingSMART later. Reviewers there need to see why each

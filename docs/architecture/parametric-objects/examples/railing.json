@@ -1,4 +1,5 @@
 {
+  "form": "source",
   "id": "example.org/railings/post-baluster",
   "version": "0.1.0",
   "language": "ifcx-param/1.0",
@@ -24,12 +25,12 @@
     "len": { "type": "length", "expr": "= length(path)" },
     "bays": { "type": "integer", "expr": "= max(1, ceil(len / maxPostSpacing))" },
     "bayLen": { "type": "length", "expr": "= len / bays" },
-    "balPerBay": { "type": "integer", "expr": "= max(0, ceil((bayLen - postSize) / (maxBalusterGap + balusterDia)) - 1)" },
+    "balPerBay": { "type": "integer", "expr": "= max(0, ceil((bayLen - postSize) / (maxBalusterGap + balusterDia / 2)) - 1)" },
     "balPitch": { "type": "length", "expr": "= (bayLen - postSize) / (balPerBay + 1)" }
   },
 
   "checks": {
-    "gapOk": { "expr": "= balPitch - balusterDia <= maxBalusterGap", "severity": "error",
+    "gapOk": { "expr": "= if(balPerBay == 0, bayLen - postSize, balPitch - balusterDia / 2) <= maxBalusterGap", "severity": "error",
                "message": {"en": "Baluster gap exceeds the limit"} },
     "boundsOk": { "expr": "= bays <= 199 && balPerBay <= 20", "severity": "error",
                   "message": {"en": "Railing too long for this definition"} }
@@ -71,6 +72,6 @@
   "ifc": { "type": { "PredefinedType": "GUARDRAIL" } },
 
   "flex": [
-    { "values": {}, "expect": { "derived": { "bays": 4, "balPerBay": 7 }, "checks": { "gapOk": "pass", "boundsOk": "pass" } } }
+    { "values": {}, "expect": { "derived": { "bays": 4, "balPerBay": 8 }, "checks": { "gapOk": "pass", "boundsOk": "pass" } } }
   ]
 }

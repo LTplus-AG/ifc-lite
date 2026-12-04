@@ -1,8 +1,11 @@
 {
+  "form": "source",
   "id": "example.org/doors/single-leaf",
   "version": "1.0.0",
   "language": "ifcx-param/1.0",
   "class": "IfcDoor",
+  "manufacturer": "Example Doors Ltd",
+  "uri": "https://example.org/ifcx-param/doors/single-leaf/1.0.0.json",
   "licence": "Apache-2.0",
   "outputGrant": "ifcx-param-output-1.0",
 
@@ -35,7 +38,7 @@
                                        "requires": {"inputs": {"projection": "length", "roseDiameter": "length"}}}},
                      "scope": "instance",
                      "default": {"definition": "example.org/hardware/lever-handle@1.0.0",
-                                 "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b",
+                                 "digest": "sha256-c9337ed27ec69e49d3b4fc19d0e012a0a672b5397cb2b7a4fa714e2c154a50ad",
                                  "values": {}},
                      "label": {"en": "Handle"} }
   },
@@ -48,16 +51,17 @@
   },
 
   "tables": {
-    "sizes": { "package": "example.org/doors/single-leaf-catalog@2026.1.0",
-               "digest": "sha256-6214959bb2e716710ee17e58f296708301982c099e1feaf7cfb198380102c200",
-               "mustMatchRow": true }
+    "sizes": { "catalog": "example.org/doors/single-leaf-catalog", "mustMatchRow": true }
   },
 
   "derived": {
     "frameDepth": { "type": "length", "expr": "= max(host.thickness, frameDepthMin)" },
     "clearWidth": { "type": "length", "expr": "= width - 2 * frameWidth" },
     "leafHeight": { "type": "length", "expr": "= height - frameWidth - undercut" },
-    "isCut": { "type": "boolean", "expr": "= isBound(cut) && cut.height > 0 m && cut.height < height" }
+    "isCut": { "type": "boolean", "expr": "= isBound(cut) && cut.height > 0 m && cut.height < height" },
+    "hingeX": { "type": "length", "expr": "= if(hinge == Hinge.left, inL, inR)" },
+    "swingFace": { "type": "length", "expr": "= if(swing == Swing.inward, intFace, extFace)" },
+    "swingReach": { "type": "length", "expr": "= if(swing == Swing.inward, clearWidth, -clearWidth)" }
   },
 
   "checks": {
@@ -133,11 +137,13 @@
   ],
 
   "interface": {
-    "anchors": { "hinge": { "point": ["= inL", "= intFace", "= floor"] } },
+    "anchors": { "hinge": { "point": ["= hingeX", "= swingFace", "= floor"] } },
     "voids": { "wallOpening": { "op": "block", "x": ["= left", "= right"],
                                 "y": ["= extFace - 10 mm", "= intFace + 10 mm"], "z": ["= floor - 10 mm", "= top"] } },
     "envelopes": { "operation": { "kind": "operation", "op": "block",
-                                  "x": ["= inL", "= inR"], "y": ["= intFace", "= intFace + clearWidth"], "z": ["= floor", "= inT"] } }
+                                  "x": ["= inL", "= inR"],
+                                  "y": ["= min(swingFace, swingFace + swingReach)", "= max(swingFace, swingFace + swingReach)"],
+                                  "z": ["= floor", "= inT"] } }
   },
 
   "ifc": {
@@ -156,7 +162,10 @@
                   "checks": { "clearWidthMin": "pass", "handleInLeaf": "pass" } } },
     { "values": { "hinge": {"enum": "Hinge", "member": "right"}, "swing": {"enum": "Swing", "member": "outward"} },
       "context": { "host": { "thickness": {"q": "50", "u": "mm"} } },
-      "expect": { "derived": { "frameDepth": {"q": "60", "u": "mm"}, "isCut": false }, "checks": { "handleInLeaf": "pass" } } },
+      "expect": { "derived": { "frameDepth": {"q": "60", "u": "mm"}, "isCut": false,
+                               "hingeX": {"q": "935", "u": "mm"}, "swingFace": {"q": "0", "u": "m"},
+                               "swingReach": {"q": "-885", "u": "mm"} },
+                  "checks": { "handleInLeaf": "pass" } } },
     { "values": { "width": {"q": "735", "u": "mm"}, "handleHeight": {"q": "2000", "u": "mm"} },
       "context": { "host": { "thickness": {"q": "100", "u": "mm"} } },
       "expect": { "checks": { "clearWidthMin": "fail", "handleInLeaf": "fail" }, "geometry": "none" } }

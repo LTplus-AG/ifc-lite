@@ -6,8 +6,11 @@ decision-makers: Louis Trümpler
 
 # Bounded iteration and key-derived identity for generated children
 
-Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
-accepted on 2026-12-04; amendments are listed at the end.
+**Release:** v1.0. Keyed `repeat` that produces children from v1.1; nested generative
+`repeat` from v1.3.
+
+Decided in review rounds 1 to 3; awaiting owner review. The original decision was accepted
+on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -19,10 +22,12 @@ list position ([02](../research/02-gdl-pythonparts.md), [04](../research/04-cati
 ## Decision Outcome
 
 `repeat` takes a `count` expression, a literal `max`, an `index` binding and a `key`
-expression (grid coordinates, a stable label). `count` outside `0..max` or not an integer
-is an evaluation error; two iterations with the same key are an evaluation error. Its cost
-counts against the resource profile ([0026](0026-resource-limits.md)). `range(n, max)` and
-`map(list, x => expr, max)` are the expression-level counterparts.
+expression (grid coordinates, a stable label). `key` is required when the repeat's body
+produces child elements (an `element` or a shared `use`) and optional otherwise. `count`
+outside `0..max` or not an integer is an evaluation error; two iterations with the same key
+are an evaluation error. Its cost counts against the resource profile
+([0026](0026-resource-limits.md)). `range(n, max)` and `map(list, x => expr, max)` are the
+expression-level counterparts.
 
 **Identity** ([spec sketch](../spec-sketch.md#generated-identity)). Every `element` and
 `use` op has a required `id`. A generated child's path is UUIDv5(identity namespace,
@@ -47,3 +52,5 @@ bound; identity promise for `repeat` over `element`; UUIDv5 paths; `range` and `
 
 Round 2 (R2-8): required op ids on `element` and `use`; fixed identity namespace; path
 seed and child name defined; GlobalId is the compressed path; nesting; `keyKind: ordinal`.
+
+Round 3 (R3-1, R3-6): `key` optional on repeats that produce no children; release marked.

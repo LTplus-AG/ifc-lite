@@ -267,3 +267,24 @@ it('#11456 SVG, DXF and PDF exports print the square-foot space tag label', asyn
   drawElementTagsPdf(pdf, resolvedElementTags(drawing), (x, y) => ({ x: x*20+10, y: y*20+10 }));
   assert.ok(pdf.output().includes(`1076.39 ${unit}) Tj`), 'the PDF text run carries the same unit');
 });
+
+it('#12566 space tag reads NetFloorArea from an IFC2X3 BaseQuantities set', async () => {
+  const source = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#20=IFCSPACE('0Space0000000000000020',$,'00.03',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+#21=IFCQUANTITYAREA('NetFloorArea',$,$,92.8,$);
+#22=IFCELEMENTQUANTITY('0Quantity0000000000022',$,'BaseQuantities',$,$,(#21));
+#23=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000023',$,$,$,(#20),#22);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(store.properties, 'm');
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }), mutationViews: new Map([['m', view]]) });
+  assert.equal(resolveElementTagLabel(tag(20)), '00.03 · ≈ 92.8 m²');
+});

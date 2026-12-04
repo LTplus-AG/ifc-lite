@@ -76,45 +76,38 @@ describe('jcs unsupported values', () => {
     // PR #12778: a hole and an extra key would cancel out in a key count.
     // eslint-disable-next-line no-sparse-arrays
     rejects(Object.assign([1, , 3], { extra: 9 }), 'unsupported-type');
-    // PR #12778: an index removed while the array is walked.
-    const a = [0, 1, 2];
-    Object.defineProperty(a, 0, {
-      get() {
-        delete a[1];
-        return 0;
-      },
-      enumerable: true,
-      configurable: true,
-    });
-    rejects(a, 'unsupported-type');
-    // PR #12778: a getter that fills a hole would hide an extra key from a count.
-    // The hole is the input under test.
-    // eslint-disable-next-line no-sparse-arrays
-    const b = [0, , 2];
-    Object.assign(b, { x: 9 });
-    Object.defineProperty(b, 0, {
-      get() {
-        b[1] = 1;
-        return 0;
-      },
-      enumerable: true,
-      configurable: true,
-    });
-    rejects(b, 'unsupported-type');
   });
 
   it('rejects accessor properties, so no getter runs while serialising (PR #12778)', () => {
-    rejects(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }), 'unsupported-type');
-    const shrinking = [0, 1, 2];
-    Object.defineProperty(shrinking, 0, {
-      get() {
-        shrinking.length = 1;
-        return 0;
-      },
-      enumerable: true,
-      configurable: true,
-    });
-    rejects(shrinking, 'unsupported-type');
+    const accessor = (value: unknown) =>
+      assert.throws(
+        () => jcsCanonicalString(value),
+        (e: unknown) => e instanceof JcsError && e.code === 'unsupported-type' && /is an accessor/.test(e.message),
+      );
+    accessor(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }));
+    // Each getter below would mutate the array mid-walk (remove an index, fill a hole that
+    // hides an extra key from the count, shrink the length) if it were allowed to run.
+    const removes = [0, 1, 2];
+    // The hole is part of the input under test.
+    // eslint-disable-next-line no-sparse-arrays
+    const fills = Object.assign([0, , 2], { x: 9 });
+    const shrinks = [0, 1, 2];
+    const mutations: [unknown[], () => void][] = [
+      [removes, () => delete removes[1]],
+      [fills, () => (fills[1] = 1)],
+      [shrinks, () => (shrinks.length = 1)],
+    ];
+    for (const [arr, mutate] of mutations) {
+      Object.defineProperty(arr, 0, {
+        get() {
+          mutate();
+          return 0;
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      accessor(arr);
+    }
   });
 
   it('rejects symbol keys and extra array properties instead of dropping them', () => {

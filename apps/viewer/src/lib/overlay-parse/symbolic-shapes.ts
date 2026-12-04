@@ -106,6 +106,8 @@ export interface AnnotationFill2D {
     angle: number;
     angleSecondary: number | null;
     lineWidth: number;
+    /** The `IfcColour` beside the hatching: painted under the lines. Absent: unpainted. */
+    background?: [number, number, number, number];
   };
 }
 

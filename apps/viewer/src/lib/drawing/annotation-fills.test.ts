@@ -65,6 +65,14 @@ describe('annotationFillsToDrawing', () => {
 
 describe('withAnnotationFills', () => {
   const drawing = { lines: [] } as unknown as Drawing2D;
+  it('grows the bounds the export viewport is sized from to cover a region beyond the cut', () => {
+    const cut = { lines: [{}], cutPolygons: [], projectionPolygons: [], bounds: { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } } } as unknown as Drawing2D;
+    const out = withAnnotationFills(cut, [fill({ points: new Float32Array([14, 2, 20, 2, 20, 6, 14, 6]) })]);
+    assert.deepEqual(out?.bounds, { min: { x: 0, y: 0 }, max: { x: 20, y: 10 } });
+    // Inside the cut: the same bounds.
+    const inside = withAnnotationFills(cut, [fill({ points: new Float32Array([1, 1, 2, 1, 2, 2, 1, 2]) })]);
+    assert.deepEqual(inside?.bounds, cut.bounds);
+  });
   it('returns the same drawing when there is nothing to add', () => {
     assert.equal(withAnnotationFills(drawing, []), drawing);
     assert.equal(withAnnotationFills(null, [fill()]), null);

@@ -85,10 +85,10 @@ export function useDrawingLayers(vm: DrawingViewModel) {
 
   useEffect(() => { publishDrawingExportFrame({ drawing: vm.sourceDrawing, isPinned: vm.isPinned, cachedSheetTransformRef: vm.cachedSheetTransformRef }); }, [vm.sourceDrawing, vm.isPinned, vm.cachedSheetTransformRef]);
 
-  // The labels and fill areas the canvas paints go into the files too: SVG layers `annotation-text` / `annotation-fill`, DXF layers `IFC-ANNOTATION-TEXT` / `IFC-ANNOTATION-FILL`.
+  // The authored labels and fill areas the canvas paints go into the files too (grid tags stay out, #12776): SVG layers `annotation-text` / `annotation-fill`, DXF layers `IFC-ANNOTATION-TEXT` / `IFC-ANNOTATION-FILL`.
   const exportDrawing = useMemo(
-    () => withAnnotationFills(withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.texts), ifcAnnotationData.fills),
-    [vm.exportableDrawing, ifcAnnotationData.texts, ifcAnnotationData.fills],
+    () => withAnnotationFills(withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.exportTexts), ifcAnnotationData.exportFills),
+    [vm.exportableDrawing, ifcAnnotationData.exportTexts, ifcAnnotationData.exportFills],
   );
 
   const { handleExportSVG, handleExportDXF, handleExportPDF, handlePrint, getExportDimensionGraphics } = useDrawingExport({

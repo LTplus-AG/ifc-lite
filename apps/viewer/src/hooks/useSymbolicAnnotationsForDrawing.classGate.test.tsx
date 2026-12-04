@@ -151,7 +151,7 @@ async function runHarness(ifcAnnotationsClassVisible: boolean): Promise<{
   waitFor: (predicate: (data: DrawingAnnotationData) => boolean, timeoutMs?: number) => Promise<DrawingAnnotationData>;
   cleanup: () => Promise<void>;
 }> {
-  let latest: DrawingAnnotationData = { lines: [], texts: [], fills: [] };
+  let latest: DrawingAnnotationData = { lines: [], texts: [], fills: [], exportTexts: [], exportFills: [] };
 
   function Harness(): null {
     const data = useSymbolicAnnotationsForDrawing({
@@ -214,7 +214,7 @@ describe('useSymbolicAnnotationsForDrawing driven by symbolicAnnotationsOverlayE
     try {
       // There is nothing to "become true" here — wait out the same window the
       // positive control uses so a parse that would have landed had time to.
-      const data = await waitFor(() => false, 1000).catch(() => ({ lines: [], texts: [], fills: [] }));
+      const data = await waitFor(() => false, 1000).catch(() => ({ lines: [], texts: [], fills: [], exportTexts: [], exportFills: [] }));
       assert.equal(
         data.texts.length + data.lines.length + data.fills.length,
         0,

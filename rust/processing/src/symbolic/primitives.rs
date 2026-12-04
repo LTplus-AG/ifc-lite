@@ -213,9 +213,12 @@ pub struct SymbolicFillArea {
 ///
 /// Precedence inside one `IfcFillAreaStyle.FillStyles` set does not depend on
 /// entry order: a usable `IfcFillAreaStyleHatching` (the first, in list order)
-/// wins over a colour, and the colour is then only the fallback for the hatch
-/// line colour. IFC allows at most one `IfcColour` per set. A colour painted
-/// BEHIND hatch lines is not modelled.
+/// wins over a colour, and the colour is then the hatch's BACKGROUND. The
+/// `IfcFillAreaStyle` definition (IFC4 ADD2 TC1 and IFC4.3) says: "If an
+/// instance of IfcColour is assigned in addition to the set of FillStyles, it
+/// provides the background colour for the hatching." The hatch LINE colour
+/// comes only from `HatchLineAppearance` (`IfcCurveStyle.CurveColour`). IFC
+/// allows at most one `IfcColour` per set (`MaxOneColour`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SymbolicFillStyle {
@@ -231,8 +234,16 @@ pub enum SymbolicFillStyle {
     /// frame as the fill's `points` (the annotation's local X axis carried
     /// through its placement and the frame rebase, handedness flip included).
     /// The file's `PLANEANGLEUNIT` is already applied. `spacing` is the
-    /// perpendicular distance between adjacent lines, in metres. `line_rgba` is the line colour (`HatchLineAppearance`).
-    Hatch { angle: f32, spacing: f32, line_rgba: [f32; 4] },
+    /// perpendicular distance between adjacent lines, in metres. `line_rgba` is
+    /// the line colour (`HatchLineAppearance`; opaque black when it has none).
+    /// `background_rgba` is the `IfcColour` of the same style, painted as a
+    /// solid fill under the lines; `None` leaves the region unpainted.
+    Hatch {
+        angle: f32,
+        spacing: f32,
+        line_rgba: [f32; 4],
+        background_rgba: Option<[f32; 4]>,
+    },
 }
 
 /// A single `IfcGridAxis` tag + axis curve (server-friendly endpoint-pair

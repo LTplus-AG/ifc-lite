@@ -24,10 +24,24 @@ const DEGREE_PROJECT: &str = "#5=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);#8=IFC
 /// The single fill's style for `units` + the style entities in `styles`
 /// (a styled item `#25` on the fill is appended when `styled_by` is given).
 fn style_of(units: &str, styles: &str, styled_by: Option<&str>) -> SymbolicFillStyle {
+    style_of_placed(units, styles, styled_by, "")
+}
+
+/// [`style_of`] with the annotation placed by `placement`: entities that
+/// replace the identity `#32` placement (`""` keeps it).
+fn style_of_placed(
+    units: &str,
+    styles: &str,
+    styled_by: Option<&str>,
+    placement: &str,
+) -> SymbolicFillStyle {
     let styled = styled_by
         .map(|s| format!("#25=IFCSTYLEDITEM(#22,({s}),$);"))
         .unwrap_or_default();
-    let step = format!("{HEAD}{units}{styles}{styled}{TAIL}");
+    let mut step = format!("{HEAD}{units}{styles}{styled}{TAIL}");
+    if !placement.is_empty() {
+        step = step.replace("#32=IFCLOCALPLACEMENT($,#2);", placement);
+    }
     let data = extract_symbolic_data(&step.as_bytes()).expect("extraction completes");
     assert_eq!(data.fills.len(), 1, "one fill expected");
     let fill = &data.fills[0];
@@ -41,6 +55,7 @@ fn style_of(units: &str, styles: &str, styled_by: Option<&str>) -> SymbolicFillS
             angle,
             spacing,
             line_rgba,
+            ..
         } => {
             assert!(fill.has_hatching && fill.fill_color == line_rgba);
             assert!(fill.hatch_angle == angle && fill.hatch_spacing == spacing);
@@ -140,6 +155,7 @@ fn hatch_positive_length_radian_project() {
         angle,
         spacing,
         line_rgba,
+        ..
     } = style_of(RADIAN_PROJECT, &s, Some("#24"))
     else {
         panic!("hatch expected")
@@ -186,19 +202,142 @@ fn hatch_repeat_factor_is_the_perpendicular_distance() {
     assert!(approx(spacing, 0.2 / std::f32::consts::SQRT_2), "{spacing}");
 }
 
+/// IFC4 / IFC4.3 `IfcFillAreaStyle` (the definition shipped with the schema
+/// documentation): "If an instance of IfcColour is assigned in addition to the
+/// set of FillStyles, it provides the background colour for the hatching."
+/// So the colour never paints the lines.
 #[test]
-fn hatch_wins_over_a_colour_which_is_its_line_fallback() {
-    // Curve style with no colour: the FillStyles colour paints the lines.
+fn a_colour_beside_hatching_is_its_background_not_its_line() {
+    // Curve style WITHOUT a colour: the lines are black, the colour is behind them.
     let s = format!(
         "{}#23=IFCCOLOURRGB($,0.,0.,1.);#24=IFCFILLAREASTYLE('h',(#23,#69),.F.);",
         hatch_entities("IFCPOSITIVELENGTHMEASURE(100.)", "0.", "$")
             .replace("#24=IFCFILLAREASTYLE('h',(#69),.F.);", "")
     );
-    let SymbolicFillStyle::Hatch { line_rgba, .. } = style_of(RADIAN_PROJECT, &s, Some("#24"))
+    let SymbolicFillStyle::Hatch {
+        line_rgba,
+        background_rgba,
+        ..
+    } = style_of(RADIAN_PROJECT, &s, Some("#24"))
     else {
         panic!()
     };
-    assert_eq!(line_rgba, [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(line_rgba, [0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(background_rgba, Some([0.0, 0.0, 1.0, 1.0]));
+
+    // Curve style WITH a colour: each keeps its own, in either list order.
+    for list in ["(#23,#69)", "(#69,#23)"] {
+        let s = format!(
+            "{}#23=IFCCOLOURRGB($,0.,0.,1.);#24=IFCFILLAREASTYLE('h',{list},.F.);",
+            hatch_entities("IFCPOSITIVELENGTHMEASURE(100.)", "0.", "#60")
+                .replace("#24=IFCFILLAREASTYLE('h',(#69),.F.);", "")
+        );
+        let SymbolicFillStyle::Hatch {
+            line_rgba,
+            background_rgba,
+            ..
+        } = style_of(RADIAN_PROJECT, &s, Some("#24"))
+        else {
+            panic!()
+        };
+        assert_eq!(line_rgba, [1.0, 0.0, 0.0, 1.0], "{list}");
+        assert_eq!(background_rgba, Some([0.0, 0.0, 1.0, 1.0]), "{list}");
+    }
+
+    // No colour beside it: nothing behind the lines.
+    let s = hatch_entities("IFCPOSITIVELENGTHMEASURE(100.)", "0.", "#60");
+    let SymbolicFillStyle::Hatch {
+        background_rgba, ..
+    } = style_of(RADIAN_PROJECT, &s, Some("#24"))
+    else {
+        panic!()
+    };
+    assert_eq!(background_rgba, None);
+}
+
+/// A placement turning the annotation by `deg` about Z (the local X axis
+/// points along `(cos, sin, 0)`).
+fn rotated_placement(deg: f64) -> String {
+    let (s, c) = deg.to_radians().sin_cos();
+    format!(
+        "#90=IFCDIRECTION(({c:.12},{s:.12},0.));#91=IFCAXIS2PLACEMENT3D(#1,$,#90);#32=IFCLOCALPLACEMENT($,#91);"
+    )
+}
+
+/// The hatch angle is measured from the annotation's LOCAL X axis, so a
+/// rotated `IfcLocalPlacement` turns the lines in the plan frame: the IFC
+/// direction is `placement + local angle` and the plan frame flips Y. A bare
+/// `-angle` (the identity-placement answer) would ignore the placement.
+#[test]
+fn hatch_angle_follows_the_placement_rotation() {
+    for (placement_deg, local_deg) in [
+        (0.0, 20.0),
+        (90.0, 20.0),
+        (30.0, 20.0),
+        (30.0, 0.0),
+        (-45.0, 60.0),
+    ] {
+        let s = hatch_entities(
+            "IFCPOSITIVELENGTHMEASURE(100.)",
+            &format!("{:.12}", f64::to_radians(local_deg)),
+            "#60",
+        );
+        let SymbolicFillStyle::Hatch { angle, spacing, .. } = style_of_placed(
+            RADIAN_PROJECT,
+            &s,
+            Some("#24"),
+            &rotated_placement(placement_deg),
+        ) else {
+            panic!("hatch expected")
+        };
+        let expected = -f64::to_radians(placement_deg + local_deg);
+        assert!(
+            approx(angle, expected as f32),
+            "placement {placement_deg} + local {local_deg}: plan angle {angle}, expected {expected}"
+        );
+        assert!(
+            approx(spacing, 0.1),
+            "spacing is not turned by the placement: {spacing}"
+        );
+    }
+}
+
+/// An offset vector is in the annotation's local axes, like the angle, so a
+/// rotated placement must not change the perpendicular distance.
+#[test]
+fn hatch_repeat_factor_spacing_is_unchanged_by_the_placement() {
+    let s = hatch_entities("#68", "0.", "#61");
+    for deg in [0.0, 30.0, 90.0] {
+        let SymbolicFillStyle::Hatch { spacing, .. } =
+            style_of_placed(RADIAN_PROJECT, &s, Some("#24"), &rotated_placement(deg))
+        else {
+            panic!()
+        };
+        assert!(approx(spacing, 0.15), "{deg}: {spacing}");
+    }
+}
+
+/// IFC4 `IfcHatchLineDistanceSelect` takes an `IfcVector` directly; the
+/// repeat-factor wrapper is the older spelling.
+#[test]
+fn hatch_distance_accepts_an_ifc_vector_directly() {
+    let s = hatch_entities("#67", "0.", "#61"); // #67 = vector (0,1) x 150 mm
+    let SymbolicFillStyle::Hatch { spacing, .. } = style_of(RADIAN_PROJECT, &s, Some("#24")) else {
+        panic!("hatch expected")
+    };
+    assert!(approx(spacing, 0.15), "{spacing}");
+}
+
+/// A one-component direction is malformed, not `(x, 0)`: with lines along +Y
+/// it would read as a perpendicular offset and draw a hatch from bad data.
+#[test]
+fn hatch_distance_refuses_a_malformed_direction() {
+    let s = hatch_entities("#68", "1.5707963267948966", "#61")
+        .replace("#66=IFCDIRECTION((0.,1.));", "#66=IFCDIRECTION((1.));");
+    assert_eq!(
+        style_of(RADIAN_PROJECT, &s, Some("#24")),
+        SymbolicFillStyle::None
+    );
 }
 
 #[test]

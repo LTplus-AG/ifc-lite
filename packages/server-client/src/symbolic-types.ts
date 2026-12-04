@@ -117,7 +117,14 @@ export interface SymbolicFillArea {
   style?:
     | { kind: 'none' }
     | { kind: 'solid'; rgba: [number, number, number, number] }
-    | { kind: 'hatch'; angle: number; spacing: number; line_rgba: [number, number, number, number] };
+    | {
+        kind: 'hatch';
+        angle: number;
+        spacing: number;
+        line_rgba: [number, number, number, number];
+        /** The `IfcColour` beside the hatching (its background, painted under the lines); `null` when there is none. */
+        background_rgba: [number, number, number, number] | null;
+      };
   /** Derived from `style`: the solid or hatch-line colour; opaque black for `none`. */
   fill_color: [number, number, number, number];
   has_hatching: boolean;

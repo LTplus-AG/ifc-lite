@@ -33,6 +33,14 @@ export function writeAnnotationTexts(
   if (!texts?.length) return;
   const layer = writer.layer('IFC-ANNOTATION-TEXT', '#000000');
   for (const t of texts) {
-    if (t.value.trim()) writeText(writer, { position: t.at, text: t.value, height: t.height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
+    if (!t.value.trim()) continue;
+    // `DXFText.height` is in output units, like the mapped anchor: scale it by
+    // what `map` does across the baseline (1 for an identity-scale map).
+    const len = Math.hypot(t.direction.x, t.direction.y) || 1;
+    const from = map(t.at);
+    const across = map({ x: t.at.x - t.direction.y / len, y: t.at.y + t.direction.x / len });
+    const scale = Math.hypot(across.x - from.x, across.y - from.y);
+    const height = Number.isFinite(scale) && scale > 0 ? t.height * scale : t.height;
+    writeText(writer, { position: t.at, text: t.value, height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
   }
 }

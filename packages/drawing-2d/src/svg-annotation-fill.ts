@@ -8,6 +8,12 @@ import { entityIdAttr, escapeXml, svgNum } from './xml-escape.js';
 /** Fraction of the line spacing a hatch line is thick when the style gives no width. */
 const DEFAULT_HATCH_WIDTH = 0.06;
 
+/** A positive length with at least three significant digits, so a fine hatch does not round to zero. */
+const sigNum = (n: number): string => {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  return n.toFixed(Math.min(12, Math.max(3, 2 - Math.floor(Math.log10(n)))));
+};
+
 const ring = (points: readonly Point2D[], map: (p: Point2D) => Point2D): string => {
   const out: Point2D[] = [];
   for (const p of points) {
@@ -61,15 +67,26 @@ export function createAnnotationFillLayer(
       if (!(pitch > 1e-9) || !Number.isFinite(pitch) || !(unit > 0)) continue;
       const turn = (Math.atan2(tip.y - o.y, tip.x - o.x) * 180) / Math.PI;
       const width = style.lineWidth && style.lineWidth > 0 ? style.lineWidth * unit : pitch * DEFAULT_HATCH_WIDTH;
-      const key = `${svgNum(turn)}|${svgNum(pitch)}|${svgNum(width)}|${style.color}`;
+      // The lines run through the region's first boundary point, as on the
+      // canvas, so the screen and the file put them in the same places.
+      const phase = `${svgNum(o.x)} ${svgNum(o.y)}|${svgNum(turn)}`;
+      const bg = style.background;
+      const key = `${phase}|${sigNum(pitch)}|${sigNum(width)}|${style.color}|${bg ? `${bg.color}/${bg.opacity ?? 1}` : ''}`;
       let pid = patterns.get(key);
       if (!pid) {
         pid = `annotation-fill-hatch-${patterns.size + 1}`;
         patterns.set(key, pid);
-        defs += `    <pattern id="${pid}" patternUnits="userSpaceOnUse" width="${svgNum(pitch)}" height="${svgNum(pitch)}" patternTransform="rotate(${svgNum(turn)})">\n`
-          + `      <line x1="0" y1="${svgNum(pitch / 2)}" x2="${svgNum(pitch)}" y2="${svgNum(pitch / 2)}" stroke="${escapeXml(style.color)}" stroke-width="${svgNum(width)}"/>\n    </pattern>\n`;
+        const p = sigNum(pitch);
+        const backdrop = bg
+          ? `      <rect x="0" y="0" width="${p}" height="${p}" fill="${escapeXml(bg.color)}"${bg.opacity !== undefined && bg.opacity < 1 ? ` fill-opacity="${svgNum(Math.max(0, bg.opacity))}"` : ''} stroke="none"/>\n`
+          : '';
+        // Tile row `pitch/2` lies on the line through `o`.
+        defs += `    <pattern id="${pid}" patternUnits="userSpaceOnUse" width="${p}" height="${p}" patternTransform="translate(${svgNum(o.x)} ${svgNum(o.y)}) rotate(${svgNum(turn)}) translate(0 ${svgNum(-pitch / 2, 6)})">\n`
+          + backdrop
+          + `      <line x1="0" y1="${sigNum(pitch / 2)}" x2="${p}" y2="${sigNum(pitch / 2)}" stroke="${escapeXml(style.color)}" stroke-width="${sigNum(width)}"/>\n    </pattern>\n`;
       }
-      body += `    <path d="${path}" fill="url(#${pid})" fill-rule="evenodd" stroke="${escapeXml(style.color)}" stroke-width="${svgNum(outlineWidth)}"${id}/>\n`;
+      // No outline in the hatch colour: the canvas draws the lines alone.
+      body += `    <path d="${path}" fill="url(#${pid})" fill-rule="evenodd" stroke="none"${id}/>\n`;
     }
   }
   if (!body) return '';

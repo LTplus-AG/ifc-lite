@@ -68,4 +68,11 @@ describe('withAnnotationTexts', () => {
     assert.equal(out.lines, base.lines);
     assert.equal(base.annotationTexts, undefined);
   });
+
+  it('grows the bounds the export viewport is sized from to cover a label beyond the cut', () => {
+    const cut = { lines: [{}], cutPolygons: [], projectionPolygons: [], bounds: { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } } } as unknown as Drawing2D;
+    const out = withAnnotationTexts(cut, [text({ x: 15, y: 5 })]);
+    assert.ok(out && out.bounds.max.x >= 15, `max x ${out?.bounds.max.x} excludes the label at x=15`);
+    assert.equal(withAnnotationTexts(cut, [text({ x: 5, y: 5, content: 'a', height: 0.1 })])?.bounds.max.x, 10);
+  });
 });

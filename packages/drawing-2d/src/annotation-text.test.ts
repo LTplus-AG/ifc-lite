@@ -37,6 +37,17 @@ describe('annotation text channel', () => {
     expect(texts[1].rotationDeg).toBeCloseTo(-45, 9);
   });
 
+  it('DXF: the text height follows the output scale of coordinateTransform, like its position', () => {
+    const doubled = exportToDXF(drawing([label]), { coordinateTransform: (p) => ({ x: 2 * p.x, y: 2 * p.y }) });
+    const [t] = parseDxf(doubled).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(t.height).toBeCloseTo(0.35, 9);
+    expect([t.x, t.y]).toEqual([10, -10]);
+    // A rotated baseline scales across the baseline, not along the x axis.
+    const turned = exportToDXF(drawing([{ ...label, direction: { x: 0, y: 1 } }]), { coordinateTransform: (p) => ({ x: 3 * p.x, y: p.y }) });
+    const [u] = parseDxf(turned).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(u.height).toBeCloseTo(0.175 * 3, 9);
+  });
+
   it('DXF and SVG write nothing without texts', () => {
     expect(exportToDXF(drawing())).not.toContain('IFC-ANNOTATION-TEXT');
     expect(exportToSVG(drawing())).not.toContain('annotation-text');

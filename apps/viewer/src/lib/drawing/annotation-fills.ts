@@ -13,15 +13,16 @@
 
 import type { AnnotationFill, AnnotationFillStyle, Drawing2D, Point2D } from '@ifc-lite/drawing-2d';
 import type { AnnotationFill2D } from '@/lib/overlay-parse/symbolic-shapes';
+import { drawingCoveringPoints } from './annotation-bounds';
 
 const hex = (v: number): string => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
 
 /**
  * How a fill is painted: exactly what the extraction says the IFC authored.
  *
- * - `hatch`: parallel lines in the fill's colour. The wire angle is radians
- *   from +X towards +Y of the plan frame the ring is in; the drawing style
- *   takes degrees in the same frame.
+ * - `hatch`: parallel lines in the fill's colour, over the background colour
+ *   when the style has one. The wire angle is radians from +X towards +Y of the
+ *   plan frame the ring is in; the drawing style takes degrees in the same frame.
  * - `solid`: the authored flat colour, deliberate pure black included.
  * - `none`: no usable `IfcFillAreaStyle`, so the outline only; an unstyled
  *   area must not blot out the storey. (The colour it carries is a default.)
@@ -33,12 +34,16 @@ export function annotationFillStyle(
   const color = `#${hex(r)}${hex(g)}${hex(b)}`;
   const h = fill.hatching;
   if (fill.styleKind === 'hatch' && h && h.spacing > 0 && Number.isFinite(h.spacing) && Number.isFinite(h.angle)) {
+    const [br, bg, bb, ba] = h.background ?? [0, 0, 0, 0];
     return {
       kind: 'hatch',
       color,
       angle: (h.angle * 180) / Math.PI,
       spacing: h.spacing,
       lineWidth: h.lineWidth > 0 ? h.lineWidth : undefined,
+      ...(h.background && ba > 0
+        ? { background: ba < 1 ? { color: `#${hex(br)}${hex(bg)}${hex(bb)}`, opacity: ba } : { color: `#${hex(br)}${hex(bg)}${hex(bb)}` } }
+        : {}),
     };
   }
   if (fill.styleKind !== 'solid' || !(a > 0)) return { kind: 'none' };
@@ -69,5 +74,7 @@ export function annotationFillsToDrawing(fills: readonly AnnotationFill2D[]): An
 export function withAnnotationFills(drawing: Drawing2D | null, fills: readonly AnnotationFill2D[]): Drawing2D | null {
   if (!drawing || fills.length === 0) return drawing;
   const annotationFills = annotationFillsToDrawing(fills);
-  return annotationFills.length === 0 ? drawing : { ...drawing, annotationFills };
+  if (annotationFills.length === 0) return drawing;
+  // The exports' viewport comes from `bounds`: cover the regions too.
+  return drawingCoveringPoints({ ...drawing, annotationFills }, annotationFills.flatMap((f) => f.polygon.outer));
 }

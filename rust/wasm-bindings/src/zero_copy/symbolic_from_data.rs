@@ -102,6 +102,10 @@ impl SymbolicRepresentationCollection {
             // absent case back through `Option` rather than handing the
             // sentinel on as though it were a real angle.
             let fill = if matches!(f.style, ifc_lite_processing::SymbolicFillStyle::Solid { .. }) { fill.with_solid() } else { fill };
+            let fill = match f.style {
+                ifc_lite_processing::SymbolicFillStyle::Hatch { background_rgba: Some(bg), .. } => fill.with_background(bg),
+                _ => fill,
+            };
             collection.add_fill(if f.has_hatching {
                 fill.with_hatching(
                     f.hatch_spacing,

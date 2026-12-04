@@ -55,7 +55,7 @@ pub(super) fn extract_annotation_fill_area(
     let (fill_color, has_hatching, hatch_spacing, hatch_angle) = match style {
         SymbolicFillStyle::None => ([0.0, 0.0, 0.0, 1.0], false, 0.0, 0.0),
         SymbolicFillStyle::Solid { rgba } => (rgba, false, 0.0, 0.0),
-        SymbolicFillStyle::Hatch { angle, spacing, line_rgba } => (line_rgba, true, spacing, angle),
+        SymbolicFillStyle::Hatch { angle, spacing, line_rgba, .. } => (line_rgba, true, spacing, angle),
     };
     let world_y = rebase.elevation(sample_curve_world_y(
         outer_ref, decoder, unit_scale, transform,

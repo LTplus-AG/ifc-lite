@@ -70,10 +70,13 @@ fn from_fill_area_style(
         }
     }
     match (hatch, colour) {
-        (Some((angle, spacing, line)), fallback) => SymbolicFillStyle::Hatch {
+        // The colour beside a hatching is its BACKGROUND, never the line
+        // colour (the `IfcFillAreaStyle` definition, quoted in `SymbolicFillStyle`).
+        (Some((angle, spacing, line)), background) => SymbolicFillStyle::Hatch {
             angle,
             spacing,
-            line_rgba: line.or(fallback).unwrap_or([0.0, 0.0, 0.0, 1.0]),
+            line_rgba: line.unwrap_or([0.0, 0.0, 0.0, 1.0]),
+            background_rgba: background,
         },
         (None, Some(rgba)) => SymbolicFillStyle::Solid { rgba },
         (None, None) => SymbolicFillStyle::None,
@@ -112,25 +115,26 @@ fn read_hatching(
     // offset to the next line, whose perpendicular component is the distance.
     let start = hatching.get(1)?;
     let spacing = if let Some(id) = start.as_entity_ref() {
+        // IFC4 takes an IfcVector directly; IFC2x3 and older writers wrap it
+        // in a repeat factor.
         let factor = decoder.decode_by_id(id).ok()?;
-        if !matches!(
-            factor.ifc_type,
-            IfcType::IfcOneDirectionRepeatFactor | IfcType::IfcTwoDirectionRepeatFactor
-        ) {
-            return None;
-        }
-        let vector = decoder.decode_by_id(factor.get_ref(0)?).ok()?;
-        let direction = decoder.decode_by_id(vector.get_ref(0)?).ok()?;
-        let ratios = direction.get(0)?.as_list()?;
-        let (rx, ry) = (
-            ratios.first()?.as_float()?,
-            ratios.get(1).and_then(|v| v.as_float()).unwrap_or(0.0),
-        );
+        let vector = match factor.ifc_type {
+            IfcType::IfcVector => factor,
+            IfcType::IfcOneDirectionRepeatFactor | IfcType::IfcTwoDirectionRepeatFactor => {
+                decoder.decode_by_id(factor.get_ref(0)?).ok()?
+            }
+            _ => return None,
+        };
+        // The canonical direction read: 2 or 3 finite ratios, no defaulted component.
+        let [rx, ry, _] = decoder.direction3(vector.get_ref(0)?).ok()?;
         let rnorm = rx.hypot(ry);
         if !rnorm.is_finite() || rnorm <= 0.0 {
             return None;
         }
-        // |offset x hatch direction| with the offset in hatch-local axes.
+        // |offset x hatch direction|. The offset's ratios and the hatch
+        // direction `(dx, dy)` are both in the annotation's local X/Y axes (the
+        // frame `HatchLineAngle` is measured in), not in axes turned with the
+        // hatch, so the perpendicular component is their cross product.
         vector.get(1)?.as_float()?.abs() * unit_scale * ((rx * dy - ry * dx) / rnorm).abs()
     } else {
         start.as_float()?.abs() * unit_scale

@@ -12,8 +12,9 @@
  * on the screen and not in the file, or the other way round.
  */
 
-import type { AnnotationText, Drawing2D } from '@ifc-lite/drawing-2d';
+import type { AnnotationText, Drawing2D, Point2D } from '@ifc-lite/drawing-2d';
 import type { AnnotationText2D } from '@/lib/overlay-parse/symbolic-shapes';
+import { drawingCoveringPoints } from './annotation-bounds';
 
 /**
  * An IFC `BoxAlignment` ("bottom-left", "top-middle", "center", ...) as the
@@ -68,5 +69,16 @@ export function annotationTextsToDrawing(texts: readonly AnnotationText2D[]): An
 export function withAnnotationTexts(drawing: Drawing2D | null, texts: readonly AnnotationText2D[]): Drawing2D | null {
   if (!drawing || texts.length === 0) return drawing;
   const annotationTexts = annotationTextsToDrawing(texts);
-  return annotationTexts.length === 0 ? drawing : { ...drawing, annotationTexts };
+  if (annotationTexts.length === 0) return drawing;
+  // The exports' viewport comes from `bounds`: cover the labels too. The box is
+  // a generous envelope (one em per character along the baseline in both
+  // directions, one height across) because the glyph width is not known here.
+  const corners: Point2D[] = [];
+  for (const t of annotationTexts) {
+    const w = t.height * t.value.length;
+    for (const along of [-w, w]) for (const across of [-t.height, t.height]) {
+      corners.push({ x: t.at.x + t.direction.x * along - t.direction.y * across, y: t.at.y + t.direction.y * along + t.direction.x * across });
+    }
+  }
+  return drawingCoveringPoints({ ...drawing, annotationTexts }, corners);
 }

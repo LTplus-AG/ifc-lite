@@ -31,6 +31,7 @@ import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementProp
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
 import { paintAnnotationFills } from './drawing/annotation-fill-canvas';
+import { boxAlignment } from '@/lib/drawing/annotation-texts';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
@@ -44,20 +45,16 @@ function rgbaToCss(c: readonly [number, number, number, number]): string {
 }
 
 /**
- * Map IFC `BoxAlignment` to canvas2d `textAlign` + `textBaseline`. Mirrors
- * the renderer's `parseBoxAlignment` semantics so the 2D overlay anchors
- * text the same way the 3D pipeline does. Unknown / empty strings default
- * to bottom-left (IFC4 IfcTextLiteralWithExtent default).
+ * Map IFC `BoxAlignment` to canvas2d `textAlign` + `textBaseline` by the rule
+ * the SVG and DXF exports use (`boxAlignment`), so a label is anchored the same
+ * way on screen and in the file: "top-middle" and "bottom-middle" centre on the
+ * anchor, a bottom edge is the bottom of the text box and a lone "center" is
+ * centred both ways. An axis the string does not name keeps the default: left,
+ * on the baseline.
  */
 function alignmentToCanvas(s: string): { align: CanvasTextAlign; baseline: CanvasTextBaseline } {
-  const norm = (s ?? '').toLowerCase().trim();
-  let align: CanvasTextAlign = 'left';
-  let baseline: CanvasTextBaseline = 'alphabetic';
-  if (norm.includes('right')) align = 'right';
-  else if (norm.includes('center')) align = 'center';
-  if (norm.includes('top')) baseline = 'top';
-  else if (norm.includes('middle') || (norm.includes('center') && !norm.includes('center-'))) baseline = 'middle';
-  return { align, baseline };
+  const { hAlign, vAlign } = boxAlignment(s);
+  return { align: hAlign, baseline: vAlign === 'baseline' ? 'alphabetic' : vAlign };
 }
 
 /**

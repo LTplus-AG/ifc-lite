@@ -56,6 +56,13 @@ export function paintAnnotationFills(
       const pitch = Math.hypot(step.x - o.x, step.y - o.y);
       const diag = Math.hypot(maxX - minX, maxY - minY);
       ctx.save();
+      if (style.background) {
+        // The colour IFC puts behind the lines, under the (clipped) hatch.
+        ctx.fillStyle = style.background.color;
+        ctx.globalAlpha = style.background.opacity ?? 1;
+        ctx.fill('evenodd');
+        ctx.globalAlpha = 1;
+      }
       if (!(unit > 0) || !(pitch >= 2) || diag / pitch > MAX_HATCH_LINES) {
         ctx.fillStyle = style.color; // too fine to resolve: a tint of the hatch colour
         ctx.globalAlpha = 0.35;
@@ -67,12 +74,15 @@ export function paintAnnotationFills(
         const t0 = o.x * nx + o.y * ny;
         const corners = [[minX, minY], [minX, maxY], [maxX, minY], [maxX, maxY]].map(([x, y]) => x * nx + y * ny);
         const first = Math.ceil((Math.min(...corners) - t0) / pitch), last = Math.floor((Math.max(...corners) - t0) / pitch);
+        // Each line is centred on the region along the hatch direction, so it
+        // reaches the region wherever the view is panned.
+        const along = ((minX + maxX) / 2) * ux + ((minY + maxY) / 2) * uy;
         ctx.strokeStyle = style.color;
         ctx.lineWidth = Math.max(0.5, style.lineWidth ? style.lineWidth * unit : pitch * 0.06);
         ctx.beginPath();
         for (let k = first; k <= last; k++) {
           const t = t0 + k * pitch;
-          const cx = t * nx, cy = t * ny;
+          const cx = t * nx + along * ux, cy = t * ny + along * uy;
           ctx.moveTo(cx - ux * diag * 2, cy - uy * diag * 2);
           ctx.lineTo(cx + ux * diag * 2, cy + uy * diag * 2);
         }

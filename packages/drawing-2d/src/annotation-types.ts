@@ -13,9 +13,18 @@ export type AnnotationFillStyle =
    * measured in drawing space from +X towards +Y (the frame of the
    * coordinates); `spacing` is the distance between lines across them, in
    * drawing units; `lineWidth` is the line thickness in drawing units and
-   * defaults to a fraction of the spacing.
+   * defaults to a fraction of the spacing. `background` is the solid colour
+   * painted under the lines (the `IfcColour` beside the hatching, which IFC
+   * defines as its background); the DXF writer has no fill and ignores it.
    */
-  | { kind: 'hatch'; color: string; angle: number; spacing: number; lineWidth?: number }
+  | {
+      kind: 'hatch';
+      color: string;
+      angle: number;
+      spacing: number;
+      lineWidth?: number;
+      background?: { color: string; opacity?: number };
+    }
   /** No fill style: the boundary alone is drawn, so nothing underneath is covered. */
   | { kind: 'none' };
 

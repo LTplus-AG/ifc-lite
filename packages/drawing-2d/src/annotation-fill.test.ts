@@ -54,10 +54,12 @@ describe('annotation fill channel', () => {
     expect(Number(pattern.match(/width="([\d.]+)"/)?.[1])).toBeCloseTo(5, 6);
   });
 
-  it('SVG: equal hatch styles share one pattern', () => {
-    const body = layer(exportToSVG(drawing([hatched, { ...hatched, polygon: { outer: square(0, 0, 1), holes: [] } }])));
+  it('SVG: equal hatch styles from the same reference point share one pattern; another point has its own phase', () => {
+    const body = layer(exportToSVG(drawing([hatched, { ...hatched, polygon: { outer: square(6, 1, 1), holes: [] } }])));
     expect(body.match(/<pattern /g)).toHaveLength(1);
     expect(body.match(/<path /g)).toHaveLength(2);
+    const moved = layer(exportToSVG(drawing([hatched, { ...hatched, polygon: { outer: square(0, 0, 1), holes: [] } }])));
+    expect(moved.match(/<pattern /g)).toHaveLength(2);
   });
 
   it('SVG: the hatch angle keeps its sign, and a section that mirrors Y turns it the other way', () => {
@@ -85,5 +87,54 @@ describe('annotation fill channel', () => {
     expect(polys.map((p) => p.vertices.length)).toEqual([4, 4, 4, 4]);
     // The plan is written north-up, so drawing Y is negated.
     expect(polys[0].vertices[0]).toMatchObject({ x: 1, y: -1 });
+  });
+
+  it('SVG: the colour behind a hatch is a backdrop in the pattern; the lines keep their own colour', () => {
+    const withBg: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 30, spacing: 0.5, background: { color: '#0000ff' } } };
+    const body = layer(exportToSVG(drawing([withBg])));
+    const pattern = body.match(/<pattern[\s\S]*?<\/pattern>/)?.[0] ?? '';
+    expect(pattern).toMatch(/<rect [^>]*fill="#0000ff"/);
+    expect(pattern).toMatch(/<line [^>]*stroke="#aa0000"/);
+    // A hatch without one paints nothing behind its lines.
+    expect(layer(exportToSVG(drawing([hatched])))).not.toContain('<rect');
+    // A different background is a different pattern.
+    const other: AnnotationFill = { ...withBg, style: { ...(withBg.style as object), background: { color: '#00ff00' } } as AnnotationFill['style'] };
+    expect(layer(exportToSVG(drawing([withBg, other]))).match(/<pattern /g)).toHaveLength(2);
+  });
+
+  it('SVG: a hatched region has no outline in the hatch colour, as on the canvas', () => {
+    const path = layer(exportToSVG(drawing([hatched]))).match(/<path [^>]*>/)?.[0] ?? '';
+    expect(path).toContain('stroke="none"');
+  });
+
+  it('SVG: the lines run through the first boundary point, so screen and file share one phase', () => {
+    // Pattern space -> sheet: translate(o) rotate(turn) translate(0 -pitch/2); the tile's line sits at y = pitch/2.
+    const body = layer(exportToSVG(drawing([hatched])));
+    const pattern = body.match(/<pattern [^>]*>/)?.[0] ?? '';
+    const m = pattern.match(/translate\((-?[\d.]+) (-?[\d.]+)\) rotate\((-?[\d.]+)\) translate\(0 (-?[\d.]+)\)/);
+    expect(m).not.toBeNull();
+    const [ox, oy, turn, shift] = (m ?? []).slice(1).map(Number);
+    const pitch = Number(pattern.match(/height="([\d.]+)"/)?.[1]);
+    expect(shift).toBeCloseTo(-pitch / 2, 3);
+    // The first ring point of `hatched` is (6, 1) drawing units; at 1:100 that is the sheet point in mm.
+    const d = body.match(/<path d="M ([-\d.]+) ([-\d.]+)/);
+    expect([ox, oy]).toEqual([Number(d?.[1]), Number(d?.[2])]);
+    expect(turn).toBeCloseTo(30, 6);
+  });
+
+  it('SVG: a very fine hatch keeps a positive stroke width and pitch', () => {
+    const fine: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 0, spacing: 0.0005 } }; // 0.005 mm pitch (0.0003 mm stroke) at 1:100
+    const body = layer(exportToSVG(drawing([fine])));
+    const pattern = body.match(/<pattern [^>]*>/)?.[0] ?? '';
+    expect(Number(pattern.match(/width="([\d.]+)"/)?.[1])).toBeGreaterThan(0);
+    expect(Number(body.match(/<line [^>]*stroke-width="([\d.]+)"/)?.[1])).toBeGreaterThan(0);
+  });
+
+  it('DXF: the background of a hatch is not written (R12 has no fill); the boundary is, in the line colour', () => {
+    const withBg: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 30, spacing: 0.5, background: { color: '#0000ff' } } };
+    const dxf = exportToDXF(drawing([withBg]));
+    expect(dxf).not.toContain('0000ff');
+    const polys = parseDxf(dxf).entities.filter((e): e is DxfPolylineEntity => e.kind === 'polyline' && e.layer === 'IFC-ANNOTATION-FILL');
+    expect(polys).toHaveLength(1);
   });
 });

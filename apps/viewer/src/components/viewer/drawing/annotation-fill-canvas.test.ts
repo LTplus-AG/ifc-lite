@@ -51,4 +51,34 @@ describe('paintAnnotationFills', () => {
     // 4 m at 10 px per line spacing: the lines run across the region, one moveTo each.
     assert.ok(calls.filter((c) => c.startsWith('moveTo')).length > 8);
   });
+
+  // #12726 review: the lines were centred on the screen origin, so a region far
+  // from it (a panned view) lost every stroke to the clip.
+  for (const [name, dx, dy] of [['near the origin', 1, 1], ['far from the origin', 100, 80]] as const) {
+    it(`hatch strokes span a region ${name}`, () => {
+      const { ctx, calls } = recorder();
+      const points = new Float32Array(ring.map((v, i) => v + (i % 2 === 0 ? dx : dy)));
+      paintAnnotationFills(ctx, [fill({ points, styleKind: 'hatch', hatching: { spacing: 0.5, angle: 0, angleSecondary: null, lineWidth: 0 } })], (x, y) => ({ x: x * 20, y: y * 20 }), 1);
+      const xs = (op: string) => calls.filter((c) => c.startsWith(`${op}(`)).map((c) => Number(c.slice(op.length + 1, -1).split(',')[0]));
+      const [minX, maxX] = [(dx) * 20, (dx + 4) * 20];
+      const from = xs('moveTo').slice(1), to = xs('lineTo').slice(3); // after the region path (1 moveTo, 3 lineTo)
+      assert.ok(from.length > 8 && from.length === to.length, 'hatch lines were drawn');
+      for (let i = 0; i < from.length; i++) {
+        assert.ok(Math.min(from[i], to[i]) <= minX && Math.max(from[i], to[i]) >= maxX, `stroke ${from[i]}..${to[i]} misses ${minX}..${maxX}`);
+      }
+    });
+  }
+
+  it('paints the colour behind a hatch before the clip, and nothing when there is none', () => {
+    const hatching = { spacing: 0.5, angle: 0, angleSecondary: null, lineWidth: 0 };
+    const scale = (x: number, y: number) => ({ x: x * 20, y: y * 20 }); // 10 px between lines
+    const withBg = recorder();
+    paintAnnotationFills(withBg.ctx, [fill({ styleKind: 'hatch', hatching: { ...hatching, background: [0, 0, 1, 1] } })], scale, 1);
+    const bgAt = withBg.calls.indexOf('fill(evenodd)');
+    assert.ok(withBg.calls.includes('fillStyle=#0000ff'));
+    assert.ok(bgAt >= 0 && bgAt < withBg.calls.indexOf('clip(evenodd)'), 'the backdrop goes under the clipped lines');
+    const plain = recorder();
+    paintAnnotationFills(plain.ctx, [fill({ styleKind: 'hatch', hatching })], scale, 1);
+    assert.ok(!plain.calls.includes('fill(evenodd)'));
+  });
 });

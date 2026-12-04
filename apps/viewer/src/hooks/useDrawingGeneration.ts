@@ -83,14 +83,12 @@ const AXIS_MAP_REVERSE: Record<'x' | 'y' | 'z', 'down' | 'front' | 'side'> = {
 // live in is already in metres (WASM applies `unit_scale` upstream).
 export const ANNOTATION_VIEW_DEPTH = 1.2;
 
-// View depth BEHIND a vertical (front/side) section cut within which
-// construction projection is drawn, as a fraction of the model extent along the
-// cut axis (issue #979 follow-up). A vertical section has no "storey" to scope
-// to, so it projects a bounded slab behind the cut — near geometry solid,
-// occluded/far dashed (hidden-line pass) — and culls the cut-away front half
-// and anything past this depth. Half the model depth is a sensible default;
-// tune here if sections feel too deep or too shallow.
-export const SECTION_VIEW_DEPTH_FRACTION = 0.5;
+// A vertical (front/side) section has no "storey" to scope construction
+// projection to, so it projects a bounded slab behind the cut — near geometry
+// solid, occluded/far dashed (hidden-line pass) — and culls the cut-away front
+// half and anything past the slab. The slab runs from the cut to the far side
+// of the model along the cut axis (see `the branch below`), so an elevation (a
+// cut at the model edge) shows the whole building, not its near half (#12699).
 
 interface UseDrawingGenerationParams {
   geometryResult: GeometryResult | null | undefined;
@@ -461,7 +459,10 @@ export function useDrawingGeneration({
       }
 
       if (projectionOn && !sectionPlane.custom && sectionPlane.axis !== 'down') {
-        belowDepth = Math.max((axisMax - axisMin) * SECTION_VIEW_DEPTH_FRACTION, 1e-3);
+        // The kept half is the negative-depth side, so on a flipped cut it is
+        // the positive coordinate side. Reach its far end, not a fixed fraction
+        // of the extent that a cut near the model edge falls short of.
+        belowDepth = Math.max(sectionPlane.flipped ? axisMax - position : position - axisMin, 1e-3);
         aboveDepth = 1e-3;
       }
       if (boundedProjection) {

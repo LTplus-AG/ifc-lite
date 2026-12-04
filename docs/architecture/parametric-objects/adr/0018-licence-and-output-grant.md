@@ -30,21 +30,21 @@ and the reference code also need licences before the text goes to buildingSMART.
 ## Decision Outcome
 
 Chosen option: "SPDX licence per document, a recommended output grant tied to index
-listing".
+listing". The grant is recommended on a definition and required on a data package.
 
-* `licence` is an SPDX expression for the document itself. A data package must declare it
-  ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)); a definition may omit
-  it, and when present it is an identity member
+* `licence` is an SPDX expression for the document itself. A data package must declare it; a
+  definition may omit it, and when present it is an identity member
   ([Definition documents](../spec-sketch.md#definition-documents)).
 * `outputGrant` names a grant text. The string `"ifcx-param-output-1.0"` in the examples is
   illustrative until its terms are written and cleared. The proposed clause would let
   evaluated geometry and parameter values be embedded, modified and redistributed in
   project deliverables without attribution, provided as is. It would not cover commercial
   catalog columns such as article numbers, GTINs or texts.
-* A data package lists `outputGrant` among its required members
-  ([Tables and data packages](../spec-sketch.md#tables-and-data-packages)). For a definition the
-  grant is not a condition of format conformance: a definition without it is valid. A future reference index could adopt a listing policy that lists a definition only if it
-  and everything it reaches through `use`, slots and `lookup` carry the grant.
+* A data package without `licence` or `outputGrant` is a load error
+  ([Definition documents](../spec-sketch.md#definition-documents)). For a definition the grant is
+  not a condition of format conformance: a definition without it is valid. A future reference
+  index could adopt a listing policy that lists a definition only if it and everything it
+  reaches through `use`, slots and `lookup` carry the grant.
 * Declaring the grant is the publisher's statement that it holds the rights to give it.
   No v1.x release can check that. An index records the dependency pins and the publisher's rights
   evidence; a project team keeps the output and dependency pins of a deliverable.

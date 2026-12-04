@@ -74,14 +74,13 @@ implementation can skip them.
 
 ## Error kinds
 
-Every rule in Part 1 names one of these consequences:
+A failing rule in Part 1 has one of these consequences. A watchdog or a per-file limit is not an
+error; it leaves instances pending ([Resource limits](#resource-limits)).
 
 * A *load error* means the document cannot be used at all: a loader rejects it, and nothing that
   pins it is evaluated.
 * An *evaluation error* fails one instance, and none of its outputs is written ([step 9](#steps)). The
-  [Error model](#error-model) lists the evaluation errors raised while evaluating expressions,
-  checking stored values and expanding a `repeat`, points to the others, and says how errors
-  propagate.
+  [Error model](#error-model) lists the evaluation errors and says how errors propagate.
 * A *validation error* means a file or a node breaks a carrier rule, and a validator reports it
   against that file or node. What a reader or evaluator then does with a failed node is open
   ([Annex C](#annex-c-open-items) item 52).
@@ -113,8 +112,9 @@ evaluation digest leaves out.
 The id is `<dns-name>/<path>` (lowercase; DNS labels `[a-z0-9-]`, path segments
 `[a-z0-9][a-z0-9-]*`), and `version` follows Semantic Versioning 2.0.0; any other id or version is a
 load error. `licence` and `outputGrant` are optional on a definition and required on a data package
-([Data packages](#tables-and-data-packages)); a data package that lacks either is a load error. `manufacturer` names the publisher as it should
-appear on schedules. `uri` is a URL at which this version can be fetched. Both are expected for publication, and a definition without them
+([Data packages](#tables-and-data-packages)); a data package that lacks either is a load error.
+`manufacturer` names the publisher as it should appear on schedules. `uri` is a URL at which this
+version can be fetched. Both are expected for publication, and a definition without them
 gets a lint warning; they travel to every type node and export, and writing a type node from a
 definition that lacks either is a validation error. `classification` is a list of
 `{system, code, version?, uri?}`, copied to type nodes and exported with
@@ -937,15 +937,19 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 while evaluating expressions, checking stored values and expanding a `repeat`: a non-finite
 result, division or `mod` by zero, `sqrt` of a negative, integer overflow past ±(2^53 − 1),
 `roundTo` with a `step` that is not positive, a [`repeat`](#repeat) `count` outside `0..max`, a
-duplicate or malformed `repeat` key ([Generated identity](#generated-identity)), an exact
+duplicate `repeat` key ([`repeat`](#repeat)), a malformed key
+([Generated identity](#generated-identity)), an exact
 `lookup` miss, an index of the `at` builtin out of range, a value outside its range or off its
 step ([step 4](#steps)), reading an unset input that has no default outside `isSet`, arithmetic
 on an unset value, a string or list over its cap. The other evaluation errors are defined with
-their rules: a `range` lookup with no key at or below the value ([Tables](#tables-and-data-packages)), the geometry errors after the [Ops](#ops) table, a failed
+their rules: a `range` lookup with no key at or below the value
+([Tables](#tables-and-data-packages)), the geometry errors after the [Ops](#ops) table, a failed
 `error` check ([step 5](#steps)), a boolean the kernel rejects ([step 7](#steps)), a computed `ifc`
-enumeration value that is not a member ([Properties and IFC attributes](#properties-and-ifc-attributes)),
-placing one `use` twice ([Generated identity](#generated-identity)), a missing context field or a
-read of an unbound optional context ([Context](#context)), and the deterministic evaluation limits ([Resource limits](#resource-limits)). Derived
+enumeration value that is not a member
+([Properties and IFC attributes](#properties-and-ifc-attributes)), placing one `use` twice
+([Generated identity](#generated-identity)), a missing context field or a read of an unbound
+optional context ([Context](#context)), and the deterministic evaluation limits
+([Resource limits](#resource-limits)). Derived
 values are evaluated on demand: an error stops evaluation only when it reaches a geometry argument,
 a port, or an `ifc` or property value; one that reaches a check fails that check (step 5 below). An
 error in a derived value nothing reads has no effect. Which operands are geometry arguments, and an
@@ -1071,16 +1075,17 @@ from boxes, a hollow rectangle as four, and do not.
 
 ## Resource limits
 
-A *per-file limit* is a deterministic limit in a Per file row of the table below; the wall time in
-those rows is a watchdog, not one. Exceeding an intake limit is a validation error of the file,
-a resolution or load limit a load error, and any other deterministic limit but a per-file limit an
-evaluation error. Peak memory, kernel work and wall time are implementation watchdogs: exceeding
-one leaves the instance [pending](#instance-status), and they are not conformance-tested
-([ADR 0017](adr/0017-resource-limits.md)). When a per-file limit is reached the evaluator stops:
-instances already evaluated keep their results, the remaining instances are not evaluated, keep
-their stored geometry and are [pending](#instance-status), and the evaluator reports a diagnostic.
-The instance being evaluated when the limit is reached is pending like the remaining ones, and its
-partial results are discarded. Which instances remain depends on evaluation order, which is not fixed ([Annex C](#annex-c-open-items) item 64).
+A *per-file limit* is a deterministic limit in a Per file row of the table below. Exceeding an
+intake limit is a validation error of the file, a resolution or load limit a load error, and any
+other deterministic limit but a per-file limit an evaluation error. Peak memory, kernel work and
+wall time are implementation watchdogs: exceeding one leaves the instance
+[pending](#instance-status), and they are not conformance-tested
+([ADR 0017](adr/0017-resource-limits.md)). When a per-file limit or the per-file wall time is
+reached the evaluator stops: instances already evaluated keep their results, the remaining
+instances are not evaluated, keep their stored geometry and are [pending](#instance-status), and
+the evaluator reports a diagnostic. The instance being evaluated when it stops is pending like the
+remaining ones, and its partial results are discarded. Which instances remain depends on
+evaluation order, which is not fixed ([Annex C](#annex-c-open-items) item 64).
 
 | Phase | Limit | Placeholder |
 |---|---|---|

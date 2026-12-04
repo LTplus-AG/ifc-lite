@@ -37,10 +37,9 @@ error codes; limits, their precedence and test vectors remain open.
   Exceeding an intake limit is a validation error of the file, a resolution or load limit a
   load error, and any other but a per-file limit an evaluation error, which leaves the instance
   **failed**; each of these errors gets a specified error code. A *per-file limit* is defined
-  in [Resource limits](../spec-sketch.md#resource-limits). When one is reached the evaluator
-  stops: instances already evaluated keep their results, the rest are not evaluated, keep
-  their stored geometry and are **pending**, and the evaluator reports a diagnostic. The
-  instance being evaluated is pending too, and its partial results are discarded. The draft
+  in [Resource limits](../spec-sketch.md#resource-limits). When one is reached the
+  remaining instances, the one being evaluated included, are **pending**
+  ([Resource limits](../spec-sketch.md#resource-limits)). The draft
   proposes a conformance case for each semantic counter. Which instances are pending after a
   per-file limit depends on evaluation order, which is not fixed, so those limits are tested
   at file level only ([Annex C](../spec-sketch.md#annex-c-open-items) item 64).
@@ -58,8 +57,8 @@ its declared sizes before work starts (a semantic counter, with the outcome give
 **watchdog cancellation** stops work already running (pending). Implementations would need
 cancellable meshing and tested memory and time controls; none exists yet.
 Nested definition walks use a path-scoped visited set, the depth cap and an expansion
-charge for every `use` occurrence. When a per-file limit is reached during federated
-re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are pending as
+charge for every `use` occurrence. When a per-file limit or the per-file wall time is
+reached during federated re-evaluation ([0006](0006-always-baked-geometry.md)), the remaining instances are pending as
 above, never silently current. Per-op weights are published with the
 profile.
 

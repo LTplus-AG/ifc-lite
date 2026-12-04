@@ -125,10 +125,12 @@ and `body` included; typing: dimensions, operand and argument types, unified `if
 boolean checks, `when`, `ui.enabled` and `ui.visible`, and the dimensions and lengths of frame and
 profile lists, in untaken branches too; cycles among datums and through `use` value bindings or
 across documents; a `switch` case key that is not a member of the enum it switches on; `status`,
-`validFrom`, `validTo` and `successor` cells; that a data package has `licence` and `outputGrant`; the cap of 100,000 AST nodes per definition; an
-instance-scoped input that `ifc.type` reads through a datum; the lookup rules on a table held in a package the definition pins; byte rules,
-which belong to intake before `lower()` sees a parsed value: duplicate member names (see
-`verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or a `properties` keyed exactly
+`validFrom`, `validTo` and `successor` cells; that a data package has `licence` and
+`outputGrant`; the cap of 100,000 AST nodes per definition; an instance-scoped input that
+`ifc.type` reads through a datum; the lookup rules on a table held in a package the definition
+pins; byte rules, which belong to intake before `lower()` sees a parsed value: duplicate member
+names (see `verify.mjs`), canonical bytes and the document digest; that a `use` op's `values` or
+a `properties` keyed exactly
 `op` and `args` is an id map, which it reads as an AST node and rejects. The flex runner ignores a
 `values` entry that names no input. A flex case's `error`
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0

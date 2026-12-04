@@ -62,7 +62,10 @@ implementer can run it without ifc-lite's build.
 * Exceeding a deterministic limit in the [resource limits](0017-resource-limits.md) is a
   validation, load or evaluation error as the sketch's
   [Resource limits](../spec-sketch.md#resource-limits) says, with a specified error code, and
-  gets a case in the milestone that introduces the limited feature. An implementation watchdog (peak memory, kernel work, wall time) leaves
+  gets a case in the milestone that introduces the limited feature. A per-file limit is none of
+  these: it leaves instances pending and is tested at file level only
+  ([Resource limits](../spec-sketch.md#resource-limits), [0017](0017-resource-limits.md)). An
+  implementation watchdog (peak memory, kernel work, wall time) leaves
   the instance pending and is not conformance-tested.
 * The proposed runner would test each table row, range boundary and published flex case.
 

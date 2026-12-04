@@ -73,7 +73,7 @@ function serialiseString(s: string): string {
  */
 function dataValue(obj: object, key: string | number): unknown {
   const d = Object.getOwnPropertyDescriptor(obj, key);
-  if (!d) throw new JcsError('unsupported-type', 'array has holes or non-index properties');
+  if (!d) throw new JcsError('unsupported-type', `property ${key} is missing (a hole)`);
   if (!('value' in d)) throw new JcsError('unsupported-type', `property ${key} is an accessor`);
   if (!d.enumerable) throw new JcsError('unsupported-type', `property ${key} is not enumerable`);
   return d.value;
@@ -119,7 +119,7 @@ function serialise(value: unknown, path: Set<object>): string {
   path.add(obj);
   try {
     // Each property is read once, through its descriptor, so no getter runs and
-    // nothing can change mid-walk.
+    // nothing can change mid-walk. Proxies are not supported: their traps run code.
     const keys = Reflect.ownKeys(obj);
     if (isArray) {
       // With every index present (dataValue throws on a hole), a count of n + 1 leaves
@@ -132,14 +132,14 @@ function serialise(value: unknown, path: Set<object>): string {
       for (let i = 0; i < n; i++) items.push(serialise(dataValue(obj, i), path));
       return `[${items.join(',')}]`;
     }
-    const values = new Map<string, unknown>();
+    const entries: [string, unknown][] = [];
     for (const k of keys) {
       if (typeof k === 'symbol') throw new JcsError('unsupported-type', 'object has a symbol key');
-      values.set(k, dataValue(obj, k));
+      entries.push([k, dataValue(obj, k)]);
     }
-    const names = [...values.keys()];
-    // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.
-    return `{${names.sort().map((k) => `${serialiseString(k)}:${serialise(values.get(k), path)}`).join(',')}}`;
+    // String `<` compares UTF-16 code units, which is what RFC 8785 specifies.
+    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${serialiseString(k)}:${serialise(v, path)}`).join(',')}}`;
   } finally {
     path.delete(obj);
   }

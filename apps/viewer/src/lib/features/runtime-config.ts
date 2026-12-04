@@ -239,7 +239,7 @@ const SELECTOR_ALTERNATIVE = /^(?:\*|!?[A-Za-z][A-Za-z0-9_]*\*?)$/;
  * Empty alternatives are skipped, as the engine skips them.
  */
 const isSelector = (value: unknown): value is string => {
-  if (typeof value !== 'string' || value.length > 200) return false;
+  if (!isText(value, 200)) return false;
   const alternatives = value.split('|').map((alternative) => alternative.trim()).filter(Boolean);
   return alternatives.length > 0 && alternatives.every((alternative) => SELECTOR_ALTERNATIVE.test(alternative));
 };

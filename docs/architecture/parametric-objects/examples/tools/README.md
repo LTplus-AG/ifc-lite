@@ -59,8 +59,9 @@ Lowering rejects, besides the expression rules: an id outside the id grammar, a 
 not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown member
 of an input, port, envelope, check, derived value, anchor, interface output, enum member, inline
 table, flex case or classification entry (`label` and `description` are allowed on each but a
-classification entry), in a document that declares a `language` an unknown document member,
-reported by name before any other error, an AST node in `flex`, `migrations`, package `rows` and
+classification entry), in a document that declares a `language` a `language` this loader does
+not implement, reported first, then an unknown document member, reported by name before any other
+error, an AST node in `flex`, `migrations`, package `rows` and
 inline table row cells, an enum member, a table's `label` or `description` or a free-text document
 member (`label`, `description`, `disclaimer`, `manufacturer`, `classification`), an AST node or
 expression text in `form`, `kind`, `id`, `version`, `language`, `class`, `uri`,
@@ -71,7 +72,7 @@ structural member of any part and an AST node in a literal-only one, after the s
 objects, a `flex` that is not a list, a flex case that is not an object, lacks `values` or `expect`,
 or has a `context` that is not an object, a `context`, `inputs` or `tables` that is not a map, an
 input or an input's `ui` that is not an object, a `use` op's `values` or a `properties` that is not
-a map, a table that is not an object, a
+a map (keys `q` and `u`, or `enum` and `member`, are ids there), a table that is not an object, a
 context declaration that is not an object with exactly one of `from` and `kind`, a declared
 context named `handedness`, an unknown input type, a derived value, interface output, or `lookup` or `property` column whose
 `type` is not a value type, a `step` of zero or below, a `default`, `range` bound or `step` that is
@@ -80,7 +81,9 @@ than its second, a `default` outside its range or off its step, a `range` or `st
 that is neither a quantity nor an integer, an angle whose `range` and `step` mix `deg` with another
 unit, a schedulable input without `uri`, an enum member id outside the id grammar, a port without
 `size` outside `CABLE`, an envelope other than a `block`, a field read from a datum, a table, an
-enum, a derived value or an input of any type but `layerSet` and `profileSet` (pending), a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a
+enum, a derived value, `handedness`, a `repeat` index in its repeat's `key` and `body`, or an input
+of any type but `layerSet` and `profileSet` (pending; a lambda variable is pending and shadows these
+names), a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a
 document nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a
 literal enumeration value that is not an enumeration name. The allowlist covers the example classes
 only. Lowering writes every enum member as an object and rejects one without an `id`. It rejects a
@@ -106,8 +109,10 @@ Lowering does not check: the `default` of a material, slot or later-release inpu
 without a default is optional; the member list and `role` of a table or package column, or that
 `rows` and `columns` are maps; that `ifc.type` reads no instance-scoped input or context; that a
 derived value, check or interface output has `expr`, an anchor `point`, or a datum one of its
-defining pairs; a missing `language`. A flex case's `error` takes `range`, `step` or `evaluation` (an error reaching a port
-or property), stand-ins for the M0 error codes.
+defining pairs; a missing `language`; that a `use` op's `values` or a `properties` keyed exactly
+`op` and `args` is an id map, which it reads as an AST node and rejects. A flex case's `error`
+takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
+error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check.
 
 ### What `verify.mjs` checks
 

@@ -34,7 +34,7 @@ Chosen option: "authored 2D with a lint".
   `Annotation` with an IFC `targetView` (`PLAN_VIEW`, `ELEVATION_VIEW`, `SECTION_VIEW`).
   The baked child is named `FootPrint@PLAN_VIEW`. Window and door swings go in
   `FootPrint`. `Body` and `Clearance` stay 3D. The v1.0 bake profile holds only `Body` and
-  `Clearance`; the release of `Axis` is pending.
+  `Clearance`; `FootPrint` and `Annotation` come in 1.1, `Axis` in 1.2.
 * `targetView` maps to the IFC geometric representation subcontext; schema-specific
   export rules are in [0012](0012-ifc4-export.md).
 * The cut height is a context of kind `viewCut`, fed by the bake profile and expressed in the

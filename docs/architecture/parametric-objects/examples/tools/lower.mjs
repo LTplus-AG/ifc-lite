@@ -522,27 +522,32 @@ function loadChecks(d) {
     closed(c.expect, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
   }
   if (d.ifc) { closed(d.ifc, ['type', 'occurrence'], 'ifc'); checkIfc(d.ifc.type, 'type', d.class, 'ifc.type'); checkIfc(d.ifc.occurrence, 'occurrence', d.class, 'ifc.occurrence'); }
-  // Every AST: no field path on an input, a derived value, a table, an enum or a datum (field paths
-  // on a layerSet or profileSet input are pending); lookup only on a lookup table; element ifc attributes.
+  // Every AST: no field path on an input, a derived value, a table, an enum, a datum, `handedness`
+  // or a repeat index in its repeat's key and body (field paths on a layerSet or profileSet input
+  // and on a lambda variable are pending); lookup only on a lookup table; element ifc attributes.
   const pending = (t) => t === 'layerSet' || t === 'profileSet';
   const names = new Set([...Object.entries(d.inputs || {}).filter(([, x]) => !pending(x?.type)).map(([k]) => k),
-    ...Object.keys(d.derived || {}), ...Object.keys(d.tables || {}), ...Object.keys(enums), ...Object.keys(d.datums || {})]);
-  const visitAst = (n) => {
-    if (n.op === 'ref' && n.args.length > 1 && names.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
+    ...Object.keys(d.derived || {}), ...Object.keys(d.tables || {}), ...Object.keys(enums), ...Object.keys(d.datums || {}), 'handedness']);
+  // `indexes` holds the repeat indexes in scope, `lambdas` the lambda variables, which shadow any name.
+  const visitAst = (n, indexes, lambdas) => {
+    const field = n.op === 'ref' && n.args.length > 1 && !lambdas.has(n.args[0]);
+    if (field && (names.has(n.args[0]) || indexes.has(n.args[0]))) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
     if (n.op === 'lookup') {
       const t = own(d.tables, n.args[0].args[0]);
       if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
     }
-    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a);
+    if (n.op === 'lambda' && typeof n.args[0] === 'string') return visitAst(n.args[1], indexes, new Set([...lambdas, n.args[0]]));
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, indexes, lambdas);
   };
-  const walk = (x) => {
-    if (isAstNode(x)) return visitAst(x);
-    if (Array.isArray(x)) return x.forEach(walk);
+  const walk = (x, indexes) => {
+    if (isAstNode(x)) return visitAst(x, indexes, new Set());
+    if (Array.isArray(x)) return x.forEach((v) => walk(v, indexes));
     if (!isPlainObject(x)) return;
     if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
-    Object.values(x).forEach(walk);
+    const inner = x.op === 'repeat' && typeof x.index === 'string' ? new Set([...indexes, x.index]) : indexes;
+    for (const [k, v] of Object.entries(x)) walk(v, k === 'key' || k === 'body' ? inner : indexes);
   };
-  for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v);
+  for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, new Set());
   return releaseCheck(d);
 }
 export function lower(doc) {
@@ -578,10 +583,11 @@ export function lower(doc) {
     if (kind === 'L') return checkLiteral(x, where);
     if (kind === 'S') return checkStructural(x, where);
     if (kind === 'E') return expr(x, where);
-    // A use op's `values` and `properties` are id maps, never one expression for the whole map.
-    // A property is an expression, or {expr, displayUnit} when it states a display unit.
+    // A use op's `values` and `properties` are id maps, never one expression for the whole map, so
+    // keys `q` and `u`, or `enum` and `member`, are ids. A property is an expression, or
+    // {expr, displayUnit} when it states a display unit.
     if (kind === 'ids' || kind === 'props') {
-      if (!isMap(x)) throw new Error(`${where} is a map`);
+      if (!isPlainObject(x) || isAstNode(x)) throw new Error(`${where} is a map`);
       const prop = (v, w) => (isMap(v) ? shaped(closed(v, ['expr', 'displayUnit'], w), { expr: 'E', displayUnit: 'S' }, w) : expr(v, w));
       return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, (kind === 'props' ? prop : expr)(v, `${where}.${k}`)]));
     }
@@ -607,8 +613,9 @@ export function lower(doc) {
     return shaped(x, kind, where);
   };
   // In a document that declares a release, an unknown member is reported by name before any
-  // member-kind error.
+  // member-kind error, and an unsupported language before both.
   if (Object.hasOwn(doc, 'language')) {
+    if (!LANGUAGES.includes(doc.language)) throw new Error(`language ${JSON.stringify(doc.language)} is not a release this loader implements`);
     const listed = SINCE[docRows(doc)];
     for (const k of Object.keys(doc)) if (!Object.hasOwn(listed, k)) throw new Error(`document: member ${k} is in no release`);
   }

@@ -82,9 +82,9 @@ definition that lacks either is a validation error. `classification` is a list o
 `IfcRelAssociatesClassification`; ETIM product classes (EC) and modelling classes (MC) are different
 systems (`ETIM`, `ETIM MC`). `disclaimer` is a localised text shown with the product; a localised
 text is an object keyed by BCP 47 language tags. Input, enum member and op ids match
-`[a-z][A-Za-z0-9]*`; any other id is a load error. Inputs, derived values, tables and enums share
-one namespace; a duplicate is a load error. Op ids live in their own namespace; a duplicate op id is
-a load error.
+`[a-z][A-Za-z0-9]*`; any other id is a load error. Inputs, derived values, tables, enums, datum
+names (1.1) and context names (1.1) share one namespace, the shared namespace; a duplicate is a load
+error. Op ids live in their own namespace; a duplicate op id is a load error.
 
 **Release.** `language` names a release: `ifcx-param/1.0`, `ifcx-param/1.1`, `ifcx-param/1.2` or
 `ifcx-param/1.3`; a document without `language`, or with any other value, is a load error. A data
@@ -297,15 +297,16 @@ and so is an id or key that is not NFC.
    member or a bare enum name is a load error. Input, derived and table names, datum names (1.1),
    context names (1.1), `handedness`, and a `repeat` index name within that repeat's `key` and
    `body` lower to `ref` (`{"op": "ref", "args": ["depth"]}`); a name that is not declared or bound
-   there is a load error. A repeat index name joins the shared namespace: one equal to an input,
-   derived value, table, enum or context name, or to `handedness`, is a load error. Any other name
-   followed by `.` and a field is a field path, which lowers to one `ref` whose args are the name
-   and then each field, `{"op": "ref", "args": ["host", "thickness"]}` (the field-path row of
+   there is a load error. A repeat index name joins the [shared namespace](#definition-documents):
+   one equal to a name in it, `handedness` included, is a load error. Any other name followed by `.`
+   and a field is a field path, which lowers to one `ref` whose args are the name and then each
+   field, `{"op": "ref", "args": ["host", "thickness"]}` (the field-path row of
    [Builtins](#builtins)). A field path is allowed only on a context name; on a datum, a table, a
-   derived value or an input of any type other than `layerSet` and `profileSet` it is a load
-   error, and on other names (a `layerSet` or `profileSet` input, a lambda variable) it is pending
-   ([Annex C](#annex-c-open-items) item 37). A builtin name followed by `(` is a call and otherwise a name, so `floor`
-   and `len` are valid ids; `true` and `false` are literals and not valid ids.
+   derived value, `handedness`, a `repeat` index or an input of any type other than `layerSet` and
+   `profileSet` it is a load error, and on other names (a `layerSet` or `profileSet` input, a lambda
+   variable) it is pending ([Annex C](#annex-c-open-items) item 37). A builtin name followed by `(`
+   is a call and otherwise a name, so `floor` and `len` are valid ids; `true` and `false` are
+   literals and not valid ids.
 6. A unit name directly after a numeric literal is that literal's unit; anywhere else it is a name.
    Unit names are not reserved.
 7. `pow(x, n)` takes an integer literal `n` from 0 to the exponent limit
@@ -554,9 +555,9 @@ without evaluating. A writer MUST NOT edit them directly; it edits the parent or
 local x negated, so its placement stays rigid, and its mesh is baked mirrored with each triangle's
 winding reversed ([Meshes](#meshes),
 [ADR 0010](adr/0010-composition-iteration-and-generated-identity.md)). `handedness` is a reserved
-context, a string `normal` or `mirrored`, in the shared namespace; an input, derived value, table or
-enum named `handedness` is a load error. It reads as a bare name in any definition and is `normal`
-unless a mirroring `use` produced the element.
+context, a string `normal` or `mirrored`, in the [shared namespace](#definition-documents); any
+other name `handedness` there is a load error. It reads as a bare name in any definition and is
+`normal` unless a mirroring `use` produced the element.
 
 ## Interface and output
 
@@ -901,7 +902,7 @@ fails that check (step 5 below). An error in a derived value nothing reads has n
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). A boolean the kernel rejects is an evaluation error. A deterministic limit
    or a watchdog ends the instance [failed or pending](#instance-status).
-8. **Cut** hosts ([Hosts and cutting](#hosts-and-cutting)).
+8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifclite::param::ifc` and
    generated children, with their diagnostics. After an evaluation error a writer MUST write none
    of these outputs; it reports the error as a diagnostic, a stored body stays and is shown with
@@ -1402,8 +1403,8 @@ Each item names the section it belongs to.
 42. Closed value sets for port `domain`, `flow` and `system` and for `keyKind`, and the consequence of another value ([Ports](#ports), [`repeat`](#repeat)).
 43. The shape of a table's `columns` and how an `input` column names its input ([Tables and data packages](#tables-and-data-packages)).
 44. Values of `frameConvention` other than `etim-mc`, and their consequence ([Frame convention](#frame-convention)).
-45. Whether `label` and `description` outside the locations [Hashes](#hashes) lists (on ops, representation entries, envelopes, anchors, ports, derived values, checks, datums, context declarations, tables, `interface`, `ifc`, and an enum member's `description`) are metadata; today they enter the evaluation digest ([Member kinds](#member-kinds), [Hashes](#hashes)).
-46. Id patterns for derived values, tables, enums, checks, ports, envelopes, anchors, datums, contexts and table rows, which must keep the basin's `DN` enum and `B600` row valid, and whether a `repeat` index may equal an enclosing repeat's ([Definition documents](#definition-documents), [Lowering](#lowering)).
+45. Whether `label` and `description` outside the locations [Hashes](#hashes) lists (on ops, representation entries, envelopes, anchors, ports, derived values, checks, datums, context declarations, tables, `interface`, interface outputs, `ifc`, and an enum member's `description`) are metadata; today they enter the evaluation digest ([Member kinds](#member-kinds), [Hashes](#hashes)).
+46. Id patterns for derived values, tables, enums, checks, ports, envelopes, anchors, datums, contexts and table rows, which must keep the elbow's `DN` enum and the basin's `B600` row valid, and whether a `repeat` index may equal an enclosing repeat's ([Definition documents](#definition-documents), [Lowering](#lowering)).
 47. A solid whose `material` is not a bare input reference and whose op has no `part`, a solid without `material`, and a representation that mixes split and unsplit solids ([IFCX carrier](#ifcx-carrier)).
 48. The key of a nested lookup package in `dependencies.packages` and in `sourceHash` `packages`: how the use site prefixes the table name ([Hashes](#hashes)).
 49. What a file without `ifclite::param::bakeProfile` means; the example verifier rejects it ([IFCX carrier](#ifcx-carrier)).

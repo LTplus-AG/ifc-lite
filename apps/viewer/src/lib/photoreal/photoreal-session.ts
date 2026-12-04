@@ -36,6 +36,7 @@ export class PhotorealSession {
   private sun: Vec3 = DEFAULT_SUN;
   private skySun: Vec3 | null = null;
   private skyKey = '';
+  private lightingSunMapping: ReturnType<typeof mapSunToSky> = mapSunToSky(DEFAULT_SUN);
   private traceSettingsRevision = 0;
   private settings: PhotorealSettings = DEFAULT_PHOTOREAL_SETTINGS;
   private hdri: PhotorealHdri | null = null;
@@ -58,7 +59,12 @@ export class PhotorealSession {
 
   constructor(private readonly options: PhotorealSessionOptions) {}
 
-  getStats(): PhotorealStats { return { ...this.stats }; }
+  getStats(): PhotorealStats {
+    const sunClamped = this.settings.sunSource === 'lighting'
+      ? (!this.hdri || this.stats.hdriFailed) && this.lightingSunMapping.clampedElevation
+      : this.stats.sunClamped;
+    return { ...this.stats, sunClamped };
+  }
 
   async start(): Promise<void> {
     const { renderer } = this.options;
@@ -339,12 +345,20 @@ export class PhotorealSession {
     const sun = (frame.environment?.sunDirection as Vec3 | undefined) ?? DEFAULT_SUN;
     // Remember the latest direction for a future sky without invalidating HDRI lighting.
     const useViewerSun = this.settings.sunSource === 'lighting' && (!hdri || this.stats.hdriFailed);
-    if (sun[0] !== this.sun[0] || sun[1] !== this.sun[1] || sun[2] !== this.sun[2]) this.sun = [...sun];
+    const wasClamped = this.lightingSunMapping.clampedElevation;
+    if (sun[0] !== this.sun[0] || sun[1] !== this.sun[1] || sun[2] !== this.sun[2]) {
+      this.sun = [...sun];
+      this.lightingSunMapping = mapSunToSky(this.sun);
+    }
     if (!useViewerSun || this.skySun === this.sun) return;
     this.skySun = this.sun;
-    const mapping = mapSunToSky(this.sun);
+    const mapping = this.lightingSunMapping;
     const key = `${mapping.time.toFixed(6)},${mapping.rotationY.toFixed(6)}`;
-    if (key === this.skyKey) return;
+    if (key === this.skyKey) {
+      // A changed clamping warning can describe the same rendered sky.
+      if (wasClamped !== mapping.clampedElevation) this.emit();
+      return;
+    }
     this.skyKey = key;
     this.hideOverlay();
   }

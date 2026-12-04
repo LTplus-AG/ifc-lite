@@ -114,7 +114,6 @@ export function classifyEntityTypeConversion(
 
   const tessellated = tessellationClassification(upper, fromSchema, toSchema, srcAttrs); // #12565
   if (tessellated) return tessellated;
-
   const targetTable = attrNameTable(toSchema);
   const tgtAttrs = targetTable?.get(newType);
 
@@ -283,6 +282,7 @@ export function analyzeConversionLoss(
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
     try { tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
       console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
+      inventory = undefined; // the other record readers would fail the same way
     }
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();

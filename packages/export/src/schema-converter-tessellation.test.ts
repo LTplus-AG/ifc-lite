@@ -353,7 +353,8 @@ ${shape(12, '#11')}`;
     it('blocks the face set, rather than throw, when the source cannot be read record by record', async () => {
       // The wall's PredefinedType has no IFC2X3 slot: a lossy type whose records the report reads again later.
       const store = await parse(model('IFC4', `${cube('.T.')}\n#20=IFCWALL('2O2Fr$t4X7Zf8NOew3FLOH',$,'W',$,$,$,$,$,.SOLIDWALL.);`));
-      const read = vi.spyOn(store.entityIndex.byId, 'get').mockImplementation(() => { throw new Error('source record is unavailable'); });
+      // The index still lists the records; only their bytes cannot be read.
+      const read = vi.spyOn(store.source, 'decodeUtf8').mockImplementation(() => { throw new Error('source record is unavailable'); });
       const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       try {
         expect(analyzeConversionLoss(store, 'IFC4', 'IFC2X3').entries).toContainEqual(expect.objectContaining({ sourceType: 'IFCTRIANGULATEDFACESET', kind: 'blocked', expressIds: [11] }));

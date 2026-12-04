@@ -46,7 +46,7 @@ export async function analyzeDoorTopology(bytes: Uint8Array): Promise<DoorTopolo
   return JSON.parse(await topologyJson(bytes)) as DoorTopologyGraph;
 }
 
-/** Minimum-door route through eligible inferred connections in a STEP model. */
+/** Minimum-door route through eligible inferred connections in the known graph of a STEP model. When `work_limit_reached` is true, a shorter route may exist. */
 export async function findDoorTopologyRoute(
   bytes: Uint8Array, from: number, to: number,
 ): Promise<DoorTopologyRoute> {
@@ -84,7 +84,7 @@ export async function analyzeSpatialTopology(bytes: Uint8Array): Promise<Spatial
   return JSON.parse(await topologyJson(bytes, undefined, undefined, true)) as SpatialTopologyGraph;
 }
 
-/** Minimum-connector route through eligible doors, stairs and ramps. */
+/** Minimum-connector route through eligible doors, stairs and ramps in the known graph. When `work_limit_reached` is true, a shorter route may exist. */
 export async function findSpatialTopologyRoute(
   bytes: Uint8Array, from: number, to: number,
 ): Promise<SpatialTopologyRoute> {

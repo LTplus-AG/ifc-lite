@@ -20,7 +20,7 @@ export const doorTopologyTool: Tool = {
     type: 'object',
     properties: {
       spatial: { type: 'boolean', description: 'Include spatial evidence and vertical connectors.' },
-      model_id: { type: 'string', description: 'Loaded model ID. Defaults to the active model.' },
+      model_id: { type: 'string', description: 'Loaded model ID. Optional when only one model is loaded.' },
       from_space: { ...spaceId, description: 'Source IfcSpace EXPRESS ID.' },
       to_space: { ...spaceId, description: 'Destination IfcSpace EXPRESS ID.' },
       offset: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'Zero-based page offset.' },
@@ -42,6 +42,9 @@ export const doorTopologyTool: Tool = {
     if (input.spatial === true) {
       if (from !== undefined && to !== undefined) {
         const route = await withIfcBytes(model, (bytes) => findSpatialTopologyRoute(bytes, from, to));
+        if (route.status === 'no_known_route' && route.work_limit_reached) {
+          return okResult('No known route. Spatial analysis reached its work limit.', { ...route });
+        }
         if (route.status !== 'found') return okResult('No route returned.', { ...route });
         const workLimit = route.work_limit_reached
           ? ' Spatial analysis reached its work limit, so a shorter route may exist.'

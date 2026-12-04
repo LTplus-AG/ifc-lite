@@ -7,6 +7,8 @@ import type { NewEntity } from './types.js';
 import { observeEntityAttributes, withoutEntityExposure } from './entity-read-barrier.js';
 import { restoreEntityOrder } from './restore-entity-order.js';
 
+// Every `declare`d field of NewEntityMap. A field missing here is enumerable,
+// and Safari then fails to clone the map (see the constructor).
 const INDEX_FIELDS = ['positions', 'tailId', 'nextPosition', 'byReference', 'referencesById', 'byType',
   'exposed', 'exposureCallback', 'weakSelf', 'slots', 'exposureListeners'] as const;
 
@@ -24,7 +26,7 @@ const INDEX_FIELDS = ['positions', 'tailId', 'nextPosition', 'byReference', 'ref
 export class NewEntityMap extends Map<number, NewEntity> {
   // Lazy, and `declare`d so no runtime field is emitted: `Map`'s constructor
   // calls `set` before subclass fields initialise, and an emitted field would
-  // then reset whatever `super(entries)` had indexed.
+  // then reset whatever `super(entries)` had indexed. List each in INDEX_FIELDS.
   declare private positions?: Map<number, { position: number; previous: number | null; next: number | null }>;
   declare private tailId?: number;
   declare private nextPosition?: number;

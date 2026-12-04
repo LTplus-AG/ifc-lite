@@ -190,6 +190,8 @@ console.log(`${drawing.stats.projectionLineCount} projection lines`);
 
 With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without them a door swings `SINGLE_SWING_LEFT` at its mesh width. A door whose operation has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
 
+`drawing.annotationTexts` carries authored `IfcAnnotation` text, one entry per line: `at` (the anchor), `value`, `height` (drawing units), `direction` (baseline), and `hAlign`/`vAlign` (which edge of the text box sits on `at`). The generator does not fill it; the viewer does, from the labels it paints. `exportToSVG` writes the entries as the `annotation-text` layer and `exportToDXF` as TEXT on `IFC-ANNOTATION-TEXT`.
+
 ### Generating a Section
 
 ```typescript

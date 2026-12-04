@@ -81,7 +81,10 @@ export function verify(file) {
   const typeEdge = (n) => Object.entries(n.inherits || {}).find(([k]) => k.endsWith('Type'));
   const composed = (n) => { const e = typeEdge(n); return { ...(e ? nodes.get(e[1])?.attributes : {}), ...n.attributes }; };
   const pinned = (attrs) => docs.get(attrs?.['ifclite::param::ref']?.digest);
-  const typeNodes = new Set(data.map(typeEdge).filter(Boolean).map(([, p]) => p));
+  // Type nodes: targets of a `*Type` edge, and nodes marked as one by a `*Type` class, a row or
+  // catalog fields, so a type no occurrence inherits from is still checked as a type.
+  const ownTypeMark = (a) => /Type$/.test(a?.['bsi::ifc::class']?.code || '') || Object.hasOwn(a || {}, 'ifclite::param::row') || Object.hasOwn(a || {}, 'ifclite::param::catalog');
+  const typeNodes = new Set([...data.map(typeEdge).filter(Boolean).map(([, p]) => p), ...data.filter((n) => ownTypeMark(n.attributes)).map((n) => n.path)]);
   // Generated children are named after a `use` or `element` op of the parent's pinned definition.
   const generatedOps = (doc) => {
     const ids = new Set();
@@ -217,15 +220,17 @@ export function verify(file) {
   // Generated children: path = UUIDv5(<parent>/<op id>/<key>...), GlobalId shown.
   for (const [n, name, p] of generated) {
     const [op, ...keys] = name.split(':');
-    ok(p === uuidv5(ID_NS, [n.path, op, ...keys].join('/')), `generated child path ${name}`);
+    if (!ok(p === uuidv5(ID_NS, [n.path, op, ...keys].join('/')), `generated child path ${name}`)) continue;
     lines.push(`  generated child ${name} -> ${p}, GlobalId ${globalId(p)}`);
   }
   ok(generatedPaths.size === generated.length, 'each generated child path is used once');
   return { checks, fails, lines, expected };
 }
 
-// Compared as resolved paths, so the guard also holds under a symlinked or spaced path.
-if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
+// Compared as resolved paths, so the guard also holds under a symlinked or spaced path. An
+// argv[1] that is not a file (`node -`, an import from elsewhere) means this is not the entry.
+const isMain = () => { try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch { return false; } };
+if (isMain()) {
   const input = process.argv[2];
   if (!input) { console.error('usage: node verify.mjs <file.ifcx>'); process.exit(2); }
   let file;

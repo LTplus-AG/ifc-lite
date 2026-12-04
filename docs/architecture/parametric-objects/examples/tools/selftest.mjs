@@ -7,6 +7,7 @@
 // (verification fails) or correctly ignored (verification passes). Exits 1 if any case
 // disagrees. Usage: node selftest.mjs <examples dir>
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, lower, runFlex, bakedNode, si } from './lib.mjs';
 import { verify } from './verify.mjs';
 
@@ -53,6 +54,16 @@ function restamp(f, { source = false } = {}) {
   }
 }
 const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+// Remove the occurrences of one type row and the baked nodes only they listed.
+function dropRowOccurrences(f, row) {
+  const t = typeRow(f, row).path;
+  const gone = new Set(f.data.filter((n) => Object.entries(n.inherits || {}).some(([k, p]) => k.endsWith('Type') && p === t)).map((n) => n.path));
+  f.data = f.data.filter((n) => !gone.has(n.path));
+  for (const n of f.data) for (const [k, p] of Object.entries(n.children || {})) if (gone.has(p)) delete n.children[k];
+  const kept = new Set(f.data.flatMap((n) => (n.attributes?.[P + 'derived'] ? Object.values(n.children || {}) : [])));
+  f.data = f.data.filter((n) => !n.attributes?.[P + 'baked'] || kept.has(n.path));
+  return f;
+}
 
 const cases = [
   ['parameter: B600 width 0.60 to 0.61 m on the type node', 'caught', (f) => { typeRow(f, 'B600').attributes[P + 'value::org.example::sanitary.wall-basin::width'] = 0.61; }],
@@ -119,6 +130,9 @@ const cases = [
   ['embedded definition replaced by text that is not JSON', 'caught', (f) => {
     docNode(f, 'example.org/sanitary/wall-basin').attributes[P + 'definition'] = '{not json'; }],
   ['data list missing', 'caught', (f) => { delete f.data; }],
+  ['B500 occurrences removed: the type node is still a type node', 'ignored', (f) => { dropRowOccurrences(f, 'B500'); }],
+  ['B500 occurrences removed and its classification removed', 'caught', (f) => {
+    dropRowOccurrences(f, 'B500'); delete typeRow(f, 'B500').attributes[P + 'classification']; }],
 ];
 
 let bad = 0;
@@ -127,8 +141,10 @@ for (const [name, want, edit] of cases) {
   let r;
   try { r = verify(f); } catch (e) { bad++; console.log(`FAIL ${name}: verify crashed: ${e.message}`); continue; }
   const got = r.fails ? 'caught' : 'ignored';
-  if (got !== want) bad++;
-  console.log(`${got === want ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
+  // A pinned node reported as a failed first evaluation must be one: never a type node.
+  const misread = name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation'));
+  if (got !== want || misread) bad++;
+  console.log(`${got === want && !misread ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
 }
 
 // Evaluator rules, checked directly.
@@ -139,6 +155,8 @@ const rose = handle.representations[0].ops.find((o) => o.id === 'rose');
 const supply = structuredClone(basin.interface.ports.supply); delete supply.nominalSize;
 const source = (f) => lower(JSON.parse(readFileSync(`${EX}/${f}`, 'utf8'))).doc;
 const lowered = (doc) => lower({ inputs: {}, ...doc }).doc;
+const lit = (v) => ({ op: 'lit', args: [v] });
+const window = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const isLit = (n, dim) => n.op === 'lit' && (dim ? n.args.length === 2 : n.args.length === 1);
 const len = (q) => ({ q, u: 'm' });
 const direct = [
@@ -159,12 +177,48 @@ const direct = [
     const [use, sw] = d.representations[0].ops;
     return d.datums.index.offset === 'left' && isLit(d.datums.index.by, true) && isLit(use.values.offset) && isLit(use.values.code[1], true)
       && sw.cases.default.of[0] === 'h' && sw.cases.default.at.op === 'ref'; }],
-  ['expression text in an input default, range or step, a repeat max or a table cell is rejected', () => [
-    { inputs: { w: { type: 'length', default: '= 1 m' } } }, { inputs: { w: { type: 'length', range: [len('1'), '= x'] } } },
-    { inputs: { w: { type: 'length', step: { op: 'ref', args: ['x'] } } } },
-    { inputs: {}, representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: '= 3', index: 'i', body: [] }] }] },
-    { inputs: {}, tables: { t: { columns: { a: { role: 'lookup' } }, rows: { r: { a: '= 1 m' } } } } },
+  ['an AST node in an input default, range or step, a repeat max or a table cell is rejected', () => [
+    { inputs: { w: { type: 'length', default: ref('x') } } }, { inputs: { w: { type: 'length', range: [len('1'), ref('x')] } } },
+    { inputs: { w: { type: 'length', step: ref('x') } } },
+    { inputs: {}, representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: ref('x'), index: 'i', body: [] }] }] },
+    { inputs: {}, tables: { t: { columns: { a: { role: 'lookup' } }, rows: { r: { a: ref('x') } } } } },
   ].every((d) => throws(() => lower(d)))],
+  ['a string beginning with = in an input default or a table cell stays a string', () => {
+    const d = lower({ inputs: { n: { type: 'string', default: '=x' } }, tables: { t: { rows: { r: { a: '=y' } } } } }).doc;
+    return d.inputs.n.default === '=x' && d.tables.t.rows.r.a === '=y'; }],
+  ['label, description and message stay as written on a representation, the interface, an anchor, ifc and an op', () => {
+    const d = lowered({ checks: { c: { severity: 'error', expr: '= 1 < 2', message: 'm' } },
+      representations: [{ identifier: 'Body', label: 'r', ops: [{ op: 'block', id: 'b', description: 'o' }] }],
+      interface: { label: 'i', anchors: { a: { label: 'a', point: '= p' } } }, ifc: { type: { label: 't', PredefinedType: 'X' } } });
+    return d.checks.c.message === 'm' && d.representations[0].label === 'r' && d.representations[0].ops[0].description === 'o'
+      && d.interface.label === 'i' && d.interface.anchors.a.label === 'a' && d.interface.anchors.a.point.op === 'ref'
+      && d.ifc.type.label === 't' && isLit(d.ifc.type.PredefinedType); }],
+  ['an op under an unlisted member and a port keep their structural members', () => {
+    const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'subtract', id: 's', body: { op: 'block', id: 'b' },
+      tool: { op: 'block', id: 't', kind: 'k', type: 'y', name: 'n', function: 'f', domain: 'd', severity: 's', targetView: 'v', identifier: 'i', x: '= 1 m' } }] }],
+    interface: { ports: { p: { type: 'pipe', domain: 'PIPE', size: '= 1 m' } } } });
+    const t = d.representations[0].ops[0].tool; const port = d.interface.ports.p;
+    return ['op', 'id', 'kind', 'type', 'name', 'function', 'domain', 'severity', 'targetView', 'identifier'].every((k) => typeof t[k] === 'string')
+      && isLit(t.x, true) && port.type === 'pipe' && port.domain === 'PIPE' && isLit(port.size, true); }],
+  ['a switch case and a void or envelope may be one op or a list of ops', () => {
+    const ops = [{ op: 'block', id: 'b', x: '= 1 m' }];
+    const d = lowered({ representations: [{ identifier: 'Body', ops: [{ op: 'switch', id: 'w', on: '= x', cases: { a: ops, b: ops[0] } }] }],
+      interface: { voids: { v: ops }, envelopes: { e: ops } } });
+    const sw = d.representations[0].ops[0];
+    return isLit(sw.cases.a[0].x, true) && isLit(sw.cases.b.x, true) && isLit(d.interface.voids.v[0].x, true) && isLit(d.interface.envelopes.e[0].x, true); }],
+  ['max and min take two or more arguments', () => {
+    const ev = evaluator({ inputs: {} }, {}).ev;
+    return ev({ op: 'max', args: [lit(1), lit(3), lit(2)] }) === 3 && ev({ op: 'min', args: [lit(2), lit(1), lit(3)] }) === 1
+      && throws(() => ev({ op: 'max', args: [lit(1)] })) && throws(() => ev({ op: 'min', args: [] })); }],
+  ['a context bound to null is unbound; a bare name reads a scalar context', () => {
+    const doc = { inputs: {}, context: { host: {}, hand: {} } };
+    const ev = (ctx, n) => evaluator(doc, {}, {}, ctx).ev(n);
+    return ev({ host: null }, { op: 'isBound', args: [ref('host')] }) === false && throws(() => ev({ host: null }, { op: 'ref', args: ['host', 'thickness'] }))
+      && ev({ hand: 'normal' }, ref('hand')) === 'normal' && throws(() => ev({}, ref('hand'))); }],
+  ['a generated child edge that is not a path fails verification without a crash', () => [42, 'zz'].every((p) => {
+    const f = structuredClone(window); f.data.find((n) => n.children?.['handle:sash1']).children['handle:sash1'] = p; return verify(f).fails > 0; })],
+  ['importing verify.mjs from stdin (node -) does not run or crash it', () => spawnSync(process.execPath, ['-'],
+    { input: `import(${JSON.stringify(new URL('./verify.mjs', import.meta.url).href)}).then(() => console.log('imported'))`, encoding: 'utf8' }).stdout.trim() === 'imported'],
   ['quantity literals take only exact decimals and known units', () =>
     ['0x10', '', ' 5', '1.2.3', '+1', '1e3', '.5', 5].every((q) => throws(() => si({ q, u: 'm' })))
     && ['constructor', 'toString', '__proto__'].every((u) => throws(() => si({ q: '1', u }))) && si({ q: '-0.5', u: 'mm' }) === -0.0005],

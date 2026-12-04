@@ -153,28 +153,33 @@ class Parser {
 }
 
 // Lowering by position. Each member of a known shape is an expression (E), structural (S: kept
-// as written, though expression text there still lowers), literal only (L: typed literals,
-// expression text is an error) or text (T: kept as written). Unlisted members are expressions.
+// as written, though expression text there still lowers) or literal only (L: kept as written, an
+// AST node is an error). In every shape `label`, `description` and `message` are literal only and
+// other unlisted members are expressions; the sketch has no closed member list to reject against.
 // User-chosen ids (derived values, checks, datums, ports, switch cases, `use` value bindings)
-// are map keys, so they never decide how their value lowers.
-const TEXT = { label: 'T', description: 'T' };
-const ENTRY = { ...TEXT, type: 'S' }; // a derived value or an interface output
-const CHECK = { ...TEXT, severity: 'S', message: 'T' };
-const DATUM = { ...TEXT, plane: 'S', offset: 'S', midpoint: 'S', in: 'S' };
-const PORT = { ...TEXT, domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
-const OP = { ...TEXT, id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
-  index: 'S', closed: 'S', keyKind: 'S', part: 'S', max: 'L', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
+// are map keys, so they never decide how their value lowers. An op is one op or a list of ops.
+const TEXT = { label: 'L', description: 'L', message: 'L' };
+const ENTRY = { type: 'S' }; // a derived value or an interface output
+const CHECK = { severity: 'S' };
+const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', in: 'S' };
+const PORT = { type: 'S', domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
+const OP = { id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
+  index: 'S', closed: 'S', keyKind: 'S', part: 'S', type: 'S', name: 'S', function: 'S', domain: 'S', severity: 'S',
+  identifier: 'S', targetView: 'S', max: 'L', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
 const REPRESENTATION = { identifier: 'S', targetView: 'S', ops: 'ops' };
-const mapOf = (shape) => ({ map: shape });
+const mapOf = (kind) => ({ map: kind });
 const ROOT = {
-  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'E', ifc: 'E',
-  interface: { envelopes: 'opMap', voids: 'opMap', ports: mapOf(PORT), outputs: mapOf(ENTRY) },
+  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'E',
+  ifc: { type: {}, occurrence: {} },
+  interface: { envelopes: 'opMap', voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
 };
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
 const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isExpressionText = (x) => typeof x === 'string' && x.startsWith('=');
+// An op object: a string `op` naming an op, with members other than exactly `op` and `args`.
+const isOpObject = (x) => isPlainObject(x) && typeof x.op === 'string' && !isExpressionText(x.op) && !isAstNode(x);
 
 // Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
 // value or context by strings only; a lit holds one value and, for quantities, a dimension.
@@ -182,9 +187,10 @@ function checkAst(n) {
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
 }
-// A literal-only value holds no expression text and no AST node at any depth.
+// A literal-only value holds no AST node at any depth. A string there is a string, even one
+// beginning with `=`: that marks expression text only in fields that accept expressions.
 function checkLiteral(x, where) {
-  if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a literal-only field: ${where}`);
+  if (isAstNode(x)) throw new Error(`expression in a literal-only field: ${where}`);
   if (x && typeof x === 'object') for (const v of Object.values(x)) checkLiteral(v, where);
   return x;
 }
@@ -208,15 +214,15 @@ export function lower(doc) {
       return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a))) };
     }
     if (Array.isArray(x)) return x.map(expr);
+    if (isOpObject(x)) return shaped(x, OP, x.op);
     if (isPlainObject(x) && !isTypedLiteral(x)) return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v)]));
     return scalar(x);
   };
   const shaped = (x, shape, where) => {
     if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);
-    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, Object.hasOwn(shape, k) ? shape[k] : 'E', `${where}.${k}`)]));
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, Object.hasOwn(shape, k) ? shape[k] : Object.hasOwn(TEXT, k) ? TEXT[k] : 'E', `${where}.${k}`)]));
   };
   const at = (x, kind, where) => {
-    if (kind === 'T') return x;
     if (kind === 'L') return checkLiteral(x, where);
     if (kind === 'S') return isExpressionText(x) || isAstNode(x) ? expr(x) : x;
     if (kind === 'E') return expr(x);
@@ -225,10 +231,10 @@ export function lower(doc) {
       if (!Array.isArray(x)) throw new Error(`expected a list at ${where}`);
       return x.map((v, i) => shaped(v, kind === 'ops' ? OP : REPRESENTATION, `${where}[${i}]`));
     }
-    if (kind === 'opMap') return at(x, mapOf(OP), where);
+    if (kind === 'opMap') return at(x, mapOf('op'), where);
     if (kind.map) {
       if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);
-      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, shaped(v, kind.map, `${where}.${k}`)]));
+      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, kind.map, `${where}.${k}`)]));
     }
     return shaped(x, kind, where);
   };
@@ -352,7 +358,7 @@ export function effectiveProfile(doc, profile) {
 // default; without a default every read is an error except inside isSet().
 // packages maps a table name to the resolved data package of a lookup table pinned by
 // {package, digest}; inline tables are read from the definition. context maps a declared context
-// name to its bound fields in SI ({host: {thickness: 0.3}}); an unbound name is absent.
+// name to its bound fields in SI ({host: {thickness: 0.3}}); an unbound name is absent or null.
 const finite = (v) => { if (typeof v === 'number') { if (!Number.isFinite(v)) throw new Error('non-finite result'); return norm(v); } return v; };
 export function evaluator(doc, given, packages = {}, context = {}) {
   const values = {};
@@ -368,6 +374,7 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     if (has(derived, name)) return derived[name];
     if (has(doc.derived || {}, name)) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
     if (has(doc.datums || {}, name)) { if (!has(datums, name)) datums[name] = datum(doc.datums[name], name); return datums[name]; }
+    if (has(doc.context || {}, name)) return field([name]);
     throw new Error('unbound name ' + name);
   };
   // In an expression a datum is its signed offset. Only `plane` + `at` and `offset` + `by` in the object frame.
@@ -376,10 +383,11 @@ export function evaluator(doc, given, packages = {}, context = {}) {
     if (d.offset !== undefined && d.by !== undefined) return finite(get(d.offset) + ev(d.by));
     throw new Error('evaluator does not implement datum ' + name);
   };
-  // A field path reads a bound context: host.thickness.
+  // A field path reads a bound context: host.thickness; a bare name reads the whole binding.
+  // A context bound to null is unbound.
   const field = ([name, ...path]) => {
     if (!has(doc.context || {}, name)) throw new Error(`${name} is not a declared context`);
-    if (context[name] === undefined) throw new Error('unbound context ' + name);
+    if (context[name] == null) throw new Error('unbound context ' + name);
     return path.reduce((v, f) => { if (v === null || typeof v !== 'object' || !has(v, f)) throw new Error(`no field ${f} in ${name}`); return v[f]; }, context[name]);
   };
   const ev = (n) => {
@@ -403,7 +411,10 @@ export function evaluator(doc, given, packages = {}, context = {}) {
       case '||': return ev(a[0]) || ev(a[1]);
       case '!': return !ev(a[0]);
       case 'if': return ev(a[0]) ? ev(a[1]) : ev(a[2]);
-      case 'max': return finite(Math.max(ev(a[0]), ev(a[1])));
+      case 'max': case 'min': {
+        if (a.length < 2) throw new Error(`${n.op} takes at least two arguments`);
+        return finite(Math[n.op](...a.map(ev)));
+      }
       case 'sin': return finite(Math.sin(ev(a[0])));
       case 'cos': return finite(Math.cos(ev(a[0])));
       case 'tan': return finite(Math.tan(ev(a[0])));
@@ -415,7 +426,7 @@ export function evaluator(doc, given, packages = {}, context = {}) {
       case 'isBound': {
         const name = a[0].op === 'ref' && a[0].args.length === 1 ? a[0].args[0] : null;
         if (!name || !has(doc.context || {}, name)) throw new Error('isBound takes a context name');
-        return context[name] !== undefined;
+        return context[name] != null;
       }
       case 'list': return a.map(ev);
       case 'lookup': return lookup(a);

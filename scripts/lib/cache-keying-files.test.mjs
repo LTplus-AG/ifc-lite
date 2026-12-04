@@ -129,6 +129,20 @@ test('a pattern is matched against the real files, a directory counting for all 
   assert.deepEqual(withCache('pnpm'), []);
 });
 
+test('a main-only pnpm cache still tracks its implicit lockfile input', () => {
+  const nestedLock = '.github/actions/example/pnpm-lock.yaml';
+  const workflow = `jobs:
+  build:
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          cache: \${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+`;
+  const result = check({ [ROOT]: workflow }, { extra: [nestedLock] });
+  assert.deepEqual(result.errors, []);
+  assert.ok(result.required.includes(nestedLock));
+});
+
 test('what cannot be judged is an error, not a pass', () => {
   for (const [label, fixture, symlinks] of [
     ['non-literal hashFiles', { [ROOT]: 'env: { K: "${{ hashFiles(env.P) }}" }' }],

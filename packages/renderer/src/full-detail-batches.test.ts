@@ -111,6 +111,8 @@ describe('draw stream HLOD pins under a large selection', () => {
     }
     assert.equal(visits, 1, 'the selection part was marked once');
     // Sun shadows pass noProxies, and DrawStream.encode then selects with hlodPx 0: every region refines.
-    assert.equal(collectStreamItems(frame([]), nodes, h, links, 0, far).some((it) => it.proxy), false, 'hlodPx 0 draws no proxy');
+    const refined = collectStreamItems(frame([]), nodes, h, links, 0, far);
+    assert.equal(refined.some((it) => it.proxy), false, 'hlodPx 0 draws no proxy');
+    assert.deepEqual(refined.map((it) => it.leaf).sort((x, y) => nodes.indexOf(x!) - nodes.indexOf(y!)), nodes, 'every leaf draws itself instead');
   });
 });

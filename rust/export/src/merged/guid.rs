@@ -237,14 +237,23 @@ pub(super) struct KeptApart {
     count: usize,
     guids: BTreeSet<String>,
     copies: HashMap<String, Vec<String>>,
+    /// The copies' final ids, and each model's id offset and label, for [`duplicate_sets`].
+    ids: HashSet<u32>,
+    models: Vec<(u32, String)>,
 }
 
 impl KeptApart {
-    /// A record repeating `guid` was kept apart by content and re-stamped as `minted`.
-    pub(super) fn note(&mut self, guid: &str, minted: &str) {
+    /// The next model, in merge order, starts past `offset`.
+    pub(super) fn begin_model(&mut self, offset: u32, label: &str) {
+        self.models.push((offset, label.to_owned()));
+    }
+
+    /// A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `final_id`.
+    pub(super) fn note(&mut self, guid: &str, minted: &str, final_id: u32) {
         self.count += 1;
         self.guids.insert(guid.to_owned());
         self.copies.entry(guid.to_owned()).or_default().push(minted.to_owned());
+        self.ids.insert(final_id);
     }
 
     /// The record written under `guid`, then every copy re-stamped from it.
@@ -253,12 +262,17 @@ impl KeptApart {
         std::iter::once(guid).chain(copies).filter_map(move |g| records.get(g))
     }
 
-    pub(super) fn warning(&self) -> Option<String> {
+    /// The kept-apart warning, then [`duplicate_sets`] over the written `out`.
+    pub(super) fn warnings(&self, out: &str) -> Vec<String> {
+        if self.count == 0 {
+            return Vec::new();
+        }
         let named: Vec<&str> = self.guids.iter().take(NAMED_GUIDS).map(String::as_str).collect();
-        (self.count > 0).then(|| format!(
+        let kept = format!(
             "{} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
             self.count, named.join(", "),
-        ))
+        );
+        std::iter::once(kept).chain(duplicate_sets::duplicate_set_warning(out, &self.ids, &self.models)).collect()
     }
 }
 
@@ -374,6 +388,8 @@ impl GuidMinter {
 
 #[path = "content_key.rs"]
 mod content_key;
+#[path = "duplicate_sets.rs"]
+mod duplicate_sets;
 
 #[cfg(test)]
 #[path = "guid_tests.rs"]

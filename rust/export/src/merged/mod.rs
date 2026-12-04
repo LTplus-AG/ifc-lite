@@ -249,6 +249,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             drop_plan.as_ref().and_then(|p| p.per_model.get(i)).filter(|d| !d.is_empty());
 
         let salt = model_salt(model, i);
+        kept_apart.begin_model(offset, &salt);
         let source_schema = detect_schema(model.content);
         let plan = build_plan(&index, is_first, compatible, PlanCtx {
             canonical_project,
@@ -358,7 +359,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
                 // (Greptile P1 #2952).
                 if emitted_guids.contains(&emitted) {
                     let minted = minter.mint(&emitted, &salt, &emitted_guids, &HashSet::new());
-                    if plan.kept_apart.contains(&id) { kept_apart.note(&emitted, &minted); }
+                    if plan.kept_apart.contains(&id) { kept_apart.note(&emitted, &minted, id.saturating_add(offset)); }
                     final_text = replace_global_id(&final_text, &minted);
                     emitted = minted;
                 }
@@ -376,7 +377,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
         offset = next;
     }
-    warnings::push_merge_warnings(&mut stats, &kept_apart, refused_refs_total, unrepresented_types_kept, &schema);
+    warnings::push_merge_warnings(&mut stats, kept_apart.warnings(&out), refused_refs_total, unrepresented_types_kept, &schema);
     if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset) {
         return stats.refused(error);
     }

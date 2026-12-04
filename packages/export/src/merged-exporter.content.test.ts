@@ -129,7 +129,12 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const memberId = /\(#(\d+)\)\);$/.exec(edited)![1];
     expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
     expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
-    expect(keptApart(warnings)).toEqual([expect.stringContaining(`(#12648): ${guid('pset')}`)]);
+    // The one wall now carries both sets, each from its own model: kept, and said so.
+    expect(linesOf(content, 'IFCRELDEFINESBYPROPERTIES')).toHaveLength(2);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('pset')}`,
+      `1 element(s) now carry property sets of the same name from different models, all kept (#12648): ${WALL} now carries two Pset_Own: from model a and model b`,
+    ]);
   });
 
   it('still unifies a property set whose members are the same', async () => {

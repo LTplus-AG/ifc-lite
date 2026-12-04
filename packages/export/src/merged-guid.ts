@@ -16,6 +16,7 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes } from '@ifc-lite/parser';
 import type { ExportEntityRef } from './entity-iteration.js';
 import { stepContentKey } from './merged-content-key.js';
+import { duplicateSetWarnings } from './merged-duplicate-sets.js';
 import { unitScalesEqual } from './merged-context.js';
 import type { GuidShapeSource } from './merged-shared-shape.js';
 import { stepRecordHead } from './step-record-frame.js';
@@ -162,10 +163,12 @@ export class MergedGuids extends Map<string, GuidRecord> {
   private keptApart = 0;
   private readonly keptApartGuids = new Set<string>();
   private readonly copies = new Map<string, string[]>();
+  private readonly keptApartIds = new Set<number>();
 
-  /** A record repeating `guid` was kept apart by content and re-stamped as `minted`. */
-  noteKeptApart(guid: string, minted: string): void {
+  /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
+  noteKeptApart(guid: string, minted: string, finalId: number): void {
     this.keptApart++;
+    this.keptApartIds.add(finalId);
     this.keptApartGuids.add(guid);
     const copies = this.copies.get(guid);
     if (copies === undefined) this.copies.set(guid, [minted]);
@@ -178,10 +181,14 @@ export class MergedGuids extends Map<string, GuidRecord> {
     return matchCopy(copies, typeUpper, later, mayUnify);
   }
 
-  warnings(): string[] {
+  /** The kept-apart warning, then {@link duplicateSetWarnings} over the written `lines`. */
+  warnings(lines: readonly string[], modelOffsets: ReadonlyMap<string, number>): string[] {
     if (this.keptApart === 0) return [];
     const named = [...this.keptApartGuids].sort().slice(0, NAMED_GUIDS).join(', ');
-    return [`${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${named}`];
+    return [
+      `${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${named}`,
+      ...duplicateSetWarnings(lines, this.keptApartIds, modelOffsets, readLeadingGuid),
+    ];
   }
 }
 

@@ -169,8 +169,12 @@ fn a_property_set_is_kept_apart_when_only_a_members_value_was_edited() {
     let member = edited.rsplit("(#").next().unwrap().trim_end_matches("));");
     assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
     assert_eq!(lines_of(&out, "IFCWALL").len(), 1);
-    assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].ends_with(&format!("(#12648): {}", guid("pset"))), "{warnings:?}");
+    // The one wall now carries both sets, each from its own model: kept, and said so.
+    assert_eq!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES").len(), 2);
+    assert_eq!(warnings, vec![
+        format!("1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}", guid("pset")),
+        format!("1 element(s) now carry property sets of the same name from different models, all kept (#12648): {} now carries two Pset_Own: from model a and model b", guid("wall")),
+    ]);
 }
 
 #[test]

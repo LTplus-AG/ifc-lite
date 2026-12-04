@@ -71,6 +71,9 @@ function keyedKind(typeUpper: string): Keyed {
   return known;
 }
 
+/** IfcPropertySetDefinition and its subtypes. Rust: `IfcType::is_subtype_of(IfcPropertySetDefinition)`. */
+export const isPropertySetDefinition = (typeUpper: string): boolean => keyedKind(typeUpper) === 'members';
+
 /**
  * The end of the number at `i`, or -1. The shared literal reader, followed by
  * what may follow a list item, as core's `read_step_number` requires; never

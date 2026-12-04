@@ -32,7 +32,7 @@ import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
 import { formatArea, computePolygonCentroid } from '@/components/viewer/tools/computePolygonArea';
-import { generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
+import { cloudArcRadius, generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D } from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { GeometryResult } from '@ifc-lite/geometry';
@@ -397,9 +397,7 @@ export function createDrawingExport({
       svg += '  <g id="cloud-annotations">\n';
       for (const cloud of cloudAnnotations2D) {
         if (cloud.points.length < 2) continue;
-        const rectW = Math.abs(cloud.points[1].x - cloud.points[0].x);
-        const rectH = Math.abs(cloud.points[1].y - cloud.points[0].y);
-        const arcRadius = Math.min(rectW, rectH) * 0.15 || 0.2;
+        const arcRadius = cloudArcRadius(cloud.points[0], cloud.points[1]);
 
         const transformX = (x: number) => flipX ? -x : x;
         const transformY = (y: number) => flipY ? -y : y;

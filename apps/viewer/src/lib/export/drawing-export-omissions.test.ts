@@ -35,8 +35,9 @@ describe('drawing export omissions (#5850)', () => {
     for (const kind of ['measurements', 'areas', 'texts', 'clouds'] as const) {
       const content = { ...empty, markupCounts: { ...empty.markupCounts, [kind]: 1 } };
       assert.deepEqual(await omissions(content, 'pdf'), ['markups'], kind);
-      assert.deepEqual(await omissions(content, 'dxf'), kind === 'measurements' ? ['markups'] : [], kind);
-      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), kind === 'measurements' ? ['markups'] : [], `${kind} sheet`);
+      const dxf = kind === 'measurements' ? ['markups'] : [];
+      assert.deepEqual(await omissions(content, 'dxf'), dxf, kind);
+      assert.deepEqual(await omissions({ ...content, sheetScale: 50 }, 'dxf'), dxf, `${kind} sheet`);
     }
   });
 

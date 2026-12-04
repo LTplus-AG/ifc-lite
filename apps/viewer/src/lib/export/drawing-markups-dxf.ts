@@ -9,9 +9,9 @@
  * maps them with the cut. Fills (box background, area tint) are not written.
  */
 
-import { dxfSheetFlips, type Drawing2D, type DXFExportOptions, type DXFPolylineLayer, type DXFText, type DXFTextLayer, type Point2D } from '@ifc-lite/drawing-2d';
+import { dxfPaperAxes, type Drawing2D, type DXFExportOptions, type DXFPolylineLayer, type DXFText, type DXFTextLayer, type Point2D } from '@ifc-lite/drawing-2d';
 import { computePolygonCentroid, formatArea } from '@/components/viewer/tools/computePolygonArea';
-import { generateCloudArcs } from '@/components/viewer/tools/cloudPathGenerator';
+import { cloudArcRadius, generateCloudArcs } from '@/components/viewer/tools/cloudPathGenerator';
 import type { CloudAnnotation2D, PolygonArea2DResult, TextAnnotation2D } from '@/store/slices/drawing2DSlice';
 
 export interface DrawingMarkups {
@@ -34,7 +34,7 @@ export function markupsDxf(
   coordinateTransform: (p: Point2D) => Point2D,
 ): Required<Pick<DXFExportOptions, 'polylineLayers' | 'textLayers'>> {
   const mm = (paperMm: number) => paperMm * scale / 1000;
-  const { right, down } = paperAxes(drawing, coordinateTransform);
+  const { right, down } = dxfPaperAxes(drawing.config.plane, coordinateTransform);
   const at = (p: Point2D, r: number, d: number): Point2D => ({ x: p.x + right.x * r + down.x * d, y: p.y + right.y * r + down.y * d });
   const label = (position: Point2D, text: string, color: string): DXFText =>
     ({ position, text, height: mm(3), color, direction: right, keepUpright: true, hAlign: 'center', vAlign: 'middle' });
@@ -63,34 +63,15 @@ export function markupsDxf(
     { name: 'MARKUP-TEXT', color: '#000000', polylines: boxes.map(b => b.corners), colors: boxes.map(b => b.note.borderColor),
       texts: boxes.flatMap(b => b.lines) },
     { name: 'MARKUP-CLOUD', color: '#E53935', polylines: drawnClouds.map(cloudOutline), colors: drawnClouds.map(c => c.color),
-      texts: drawnClouds.filter(c => c.label).map(c => label(midpoint(c.points[0], c.points[1]), c.label, c.color)) },
+      texts: drawnClouds.filter(c => c.label).map(c => label({ x: (c.points[0].x + c.points[1].x) / 2, y: (c.points[0].y + c.points[1].y) / 2 }, c.label, c.color)) },
   ].filter(layer => layer.polylines.length > 0);
   return { polylineLayers: layers, textLayers: layers.filter(layer => layer.texts.length > 0) };
-}
-
-/**
- * Paper right and down in drawing space for the DXF's own flips. A
- * `coordinateTransform` that mirrors (a flipped plan written in world
- * coordinates) turns right back, so text still reads left to right.
- */
-function paperAxes(drawing: Drawing2D, transform: (p: Point2D) => Point2D): { right: Point2D; down: Point2D } {
-  const { flipX, flipY } = dxfSheetFlips(drawing.config.plane);
-  const o = transform({ x: 0, y: 0 });
-  const ex = transform({ x: 1, y: 0 });
-  const ey = transform({ x: 0, y: 1 });
-  const mirrored = (ex.x - o.x) * (ey.y - o.y) - (ex.y - o.y) * (ey.x - o.x) < 0;
-  return { right: { x: flipX !== mirrored ? -1 : 1, y: 0 }, down: { x: 0, y: flipY ? 1 : -1 } };
-}
-
-function midpoint(a: Point2D, b: Point2D): Point2D {
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
 /** The scalloped border the SVG draws, each half-circle sampled, bulging away from the rectangle. */
 function cloudOutline(cloud: CloudAnnotation2D): Point2D[] {
   const [a, b] = cloud.points;
-  const radius = Math.min(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) * 0.15 || 0.2;
-  return generateCloudArcs(a, b, radius).flatMap(arc => {
+  return generateCloudArcs(a, b, cloudArcRadius(a, b)).flatMap(arc => {
     const ux = (arc.end.x - arc.start.x) / (2 * arc.radius);
     const uy = (arc.end.y - arc.start.y) / (2 * arc.radius);
     // The corners run min-to-max, so (uy, -ux) points out of the rectangle.

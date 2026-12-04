@@ -29,7 +29,7 @@ describe('clash rules a host defines', () => {
   });
 
   it('accepts every selector form the clash engine reads, as given', () => {
-    for (const selector of ['*', 'IfcWall', 'IfcPipe*', '!IfcSpace', 'IfcWall | IfcSlab', '!IfcWall|!IfcSlab', 'IfcFlow*|!IfcFlowTerminal']) {
+    for (const selector of ['*', 'IfcWall', 'ifcwall', 'IfcPipe*', '!IfcSpace', ' IfcWall | IfcSlab ', '*|IfcWall', 'IfcBeam|IfcColumn|', '!IfcWall|!IfcSlab', 'IfcFlow*|!IfcFlowTerminal']) {
       const side = { slots: ['x'], selector };
       assert.equal(parseViewerRuntimeConfig(config({ name: 'M', rules: [{ ...rule, a: side }] })).clash?.rules[0]?.a.selector, selector);
     }
@@ -56,9 +56,8 @@ describe('clash rules a host defines', () => {
     refused(config({ name: 'M', rules: [{ ...rule, enabled: 'yes' }] }), 'clash.rules[0]');
     refused(config({ name: 'M', rules: [{ ...rule, b: undefined }] }), 'clash.rules[0].b');
     refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x\u0000'], selector: '*' } }] }), 'clash.rules[0].a');
-    refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x'], selector: ' ' } }] }), 'clash.rules[0].a');
-    for (const selector of ['IfcWall(', 'IfcWall|', 'Ifc Wall', '!', 'IfcWall|!*Slab'])
-      refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x'], selector } }] }), 'clash.rules[0].a');
+    for (const selector of [' ', ' | ', 'IfcWall(', 'Ifc Wall', '!', '!*', 'IfcWall|!*', 'IfcWall|!*Slab'])
+      refused(config({ name: 'M', rules: [{ ...rule, a: { slots: ['x'], selector } }] }), 'clash.rules[0].a.selector');
     refused(config({ name: 'M', rules: Array.from({ length: MAX_HOST_CLASH_RULES + 1 }, (_, i) => ({ ...rule, id: `r${i}` })) }), 'clash');
   });
 });

@@ -230,15 +230,23 @@ const isLength = (value: unknown, max: number): value is number => typeof value 
 
 /**
  * One `|` alternative of an IFC type selector as `matchesSelector` (packages/clash/src/selectors.ts) reads it:
- * `*`, or `!`, a type name and a trailing `*`, each optional. Keep in step with that grammar.
+ * `*`, or a type name with an optional leading `!` and trailing `*`. Keep in step with that grammar.
+ * `!*` is left out: it excludes every type.
  */
-const SELECTOR_ALTERNATIVE = /^!?(?:[A-Za-z][A-Za-z0-9_]*\*?|\*)$/;
-/** Anything else would match nothing, silently, so a rule naming it would run empty. */
-const isSelector = (value: unknown): value is string =>
-  isText(value, 200) && value.split('|').every((alternative) => SELECTOR_ALTERNATIVE.test(alternative.trim()));
+const SELECTOR_ALTERNATIVE = /^(?:\*|!?[A-Za-z][A-Za-z0-9_]*\*?)$/;
+/**
+ * Refuses malformed syntax, which would match nothing and leave the rule running empty without an error.
+ * Empty alternatives are skipped, as the engine skips them.
+ */
+const isSelector = (value: unknown): value is string => {
+  if (typeof value !== 'string' || value.length > 200) return false;
+  const alternatives = value.split('|').map((alternative) => alternative.trim()).filter(Boolean);
+  return alternatives.length > 0 && alternatives.every((alternative) => SELECTOR_ALTERNATIVE.test(alternative));
+};
 
 function parseClashSide(value: unknown, where: string): HostClashSide {
-  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS || !isSelector(value.selector)) invalid(where);
+  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS) invalid(where);
+  if (!isSelector(value.selector)) invalid(`${where}.selector`);
   // By index, so a hole in a sparse array is refused rather than skipped.
   const slots: string[] = [];
   for (let i = 0; i < value.slots.length; i++) {

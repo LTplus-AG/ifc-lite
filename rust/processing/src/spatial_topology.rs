@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use ifc_lite_core::IfcType;
 use ifc_lite_geometry::{
+    space_index::SpaceIndex,
     space_portal::{connected_rooms, probe_point, PortalRefusal, PortalSide},
     space_volume::{SpaceMembership, SpaceVolume},
     Mesh,
@@ -96,7 +97,7 @@ pub(crate) struct ProductEvidence {
     pub work_limit_reached: bool,
 }
 
-type Rooms<'a> = [(u32, SpaceVolume<'a>)];
+type Rooms<'a> = SpaceIndex<'a>;
 
 /// World bounds of space bodies that cannot classify points.
 pub(crate) type Region = [[f64; 3]; 2];

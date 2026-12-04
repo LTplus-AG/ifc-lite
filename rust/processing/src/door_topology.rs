@@ -6,6 +6,7 @@
 
 use std::{borrow::Cow, collections::BTreeMap};
 use ifc_lite_geometry::{
+    space_index::SpaceIndex,
     space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal},
     space_volume::SpaceVolume,
     Mesh,
@@ -105,6 +106,7 @@ pub(crate) fn analyze_topology(
             unavailable_spaces.push(id);
         }
     }
+    let rooms = SpaceIndex::new(rooms);
     let doors = inputs
         .doors
         .into_iter()
@@ -176,7 +178,7 @@ pub(crate) fn analyze_topology(
 fn evaluate(
     portal: SpacePortal,
     host: &[Mesh],
-    rooms: &[(u32, SpaceVolume<'_>)],
+    rooms: &SpaceIndex<'_>,
     budget: &mut usize,
     evidence: &mut DoorEvidence,
 ) -> DoorStatus {

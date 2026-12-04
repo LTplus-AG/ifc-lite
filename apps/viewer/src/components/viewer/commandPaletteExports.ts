@@ -18,8 +18,8 @@ import { paletteExportAvailability } from './palette-export-availability';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { TranslationKey } from '@/i18n';
-import { EXPORT_COMMANDS, type CsvExportType, type ExportCommandId } from './toolbar/export-commands';
-import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, FileText, Globe2, Mountain, Puzzle } from 'lucide-react';
+import { EXPORT_COMMANDS, isExportCommandAvailable, type CsvExportType, type ExportCommandId } from './toolbar/export-commands';
+import { Camera, Download, EyeOff, FileJson, FilePen, FileSpreadsheet, FileText, Globe2, ImageDown, Mountain, Puzzle } from 'lucide-react';
 import type { ExportIconSet } from './toolbar/export-commands';
 import type { ExportRequest } from './useExportRunner';
 import type { Command } from './commandPaletteSearch';
@@ -45,6 +45,7 @@ const PALETTE_EXPORT_ICONS: ExportIconSet = {
   json: FileJson,
   screenshot: Camera,
   pdf: FileText,
+  'render-still': ImageDown,
   extension: Puzzle,
 };
 
@@ -65,6 +66,7 @@ const EXPORT_KEYWORDS: Record<ExportCommandId, string> = {
   json: 'data entities all download',
   screenshot: 'capture png image viewport',
   pdf: 'pdf print drawing scale view download',
+  'render-still': 'render photoreal path trace raytrace still image png 1080p 4k transparent download',
 };
 
 /** The palette's flat "Export CSV: <table>" labels, one per CSV table. */
@@ -137,7 +139,9 @@ export function buildExportCommands(
     checkAvailability: exporter.checkAvailability,
     action: () => runExport({ id: 'extension', key: exporter.key }),
   }));
-  const registryRows = EXPORT_SURFACE_COMMANDS.map((command) => {
+  // A registry row whose feature is off (a Render still without Render mode) is not offered.
+  const hidden = new Set(EXPORT_COMMANDS.filter((entry) => !isExportCommandAvailable(entry)).map((entry) => `export:${entry.id}`));
+  const registryRows = EXPORT_SURFACE_COMMANDS.filter((command) => !hidden.has(command.id)).map((command) => {
     const row = commandRowFromDefinition(command, { surface, runExport });
     if (surface !== 'palette') return row;
     const sourceId = command.id.startsWith('export:csv-') ? 'csv' : command.id.slice(7);

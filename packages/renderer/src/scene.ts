@@ -2040,7 +2040,13 @@ export class Scene {
       return Promise.resolve();
     }
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) { trace?.end(span); return Promise.resolve(); }
+    if (!this.hasStreamingFragments()) {
+      // Every mesh on pages: no rebuild. The capture armed for this finalize ends here, not at a later finalize: a snapshot
+      // needs bucket pieces, so its owner hears `not-exact` (the mesh cache still reopens the pages).
+      if (this.compact?.meshCount) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span);
+      trace?.end(span);
+      return Promise.resolve();
+    }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.

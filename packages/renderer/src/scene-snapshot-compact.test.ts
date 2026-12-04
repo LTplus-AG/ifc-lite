@@ -188,6 +188,16 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.deepEqual(scene.getEntityBoundingBox(12), { min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 } });
   });
 
+  it('an all-compact load (nothing to rebuild) ends its capture with a drop, never leaving it armed for a later finalize', async () => {
+    const gpu = fakeGpu();
+    const grey = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }] as const satisfies readonly Box[];
+    const { scene, captured, dropped } = await coldLoad(compactBoxes(grey), gpu);
+    assert.equal(captured, null, 'a snapshot needs bucket pieces');
+    assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
+    assert.deepEqual(ids(pages(scene)), [11, 12]);
+    assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
+  });
+
   it('refuses a reopen whose compact meshes are not the ones the snapshot left out, and adopts nothing paged', async () => {
     const gpu = fakeGpu();
     const { captured } = await coldLoad(load(), gpu);

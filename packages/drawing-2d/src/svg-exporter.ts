@@ -261,8 +261,7 @@ export class SVGExporter {
       const pattern = getHatchPattern(polygon.ifcType);
       if (pattern.type === 'none' || !drawableRing(polygon.polygon.outer)) continue;
 
-      // Fill and hatch the same rings. A rejected hole must not clip the hatch
-      // after the fill has already left that hole out.
+      // Leave out a hole that does not map to finite paper points (#11467).
       const holes = polygon.polygon.holes.filter(drawableRing);
       const drawable = holes.length === polygon.polygon.holes.length
         ? polygon

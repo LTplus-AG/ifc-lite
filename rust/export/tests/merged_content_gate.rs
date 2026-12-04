@@ -8,6 +8,7 @@
 //! edit without a word. The twin of
 //! `packages/export/src/merged-exporter.content.test.ts`.
 
+use ifc_lite_core::EntityScanner;
 use ifc_lite_export::{export_merged_models, ContainerMergeStrategy, MergedModel, MergedOptions, UnitReconciliation};
 
 fn guid(label: &str) -> String {
@@ -93,14 +94,11 @@ fn dangling(out: &str) -> Vec<String> {
 
 /// The records of `ty`, however the head is spelled (`#6=IFCWALL(`, `#6 = ifcwall (`).
 fn lines_of<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
-    let is = |line: &str| -> Option<bool> {
-        let (id, rest) = line.trim_start().strip_prefix('#')?.split_once('=')?;
-        let rest = rest.trim_start();
-        let head = rest.get(..ty.len())?;
-        let ok = id.trim().chars().all(|c| c.is_ascii_digit()) && head.eq_ignore_ascii_case(ty);
-        Some(ok && rest[ty.len()..].trim_start().starts_with('('))
-    };
-    out.lines().filter(|l| is(l) == Some(true)).collect()
+    let mut scanner = EntityScanner::new(out);
+    std::iter::from_fn(|| scanner.next_entity())
+        .filter(|(_, keyword, _, _)| keyword.eq_ignore_ascii_case(ty))
+        .map(|(_, _, start, end)| &out[start..end])
+        .collect()
 }
 
 fn pair(a: Vec<String>, b: Vec<String>) -> Vec<(String, String)> {

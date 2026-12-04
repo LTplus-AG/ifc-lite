@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
+import { stepRecordHead } from './step-record-frame.js';
 
 const guid = (label: string): string => (label + '0'.repeat(22)).slice(0, 22);
 const WALL = guid('wall');
@@ -33,10 +34,10 @@ async function merge(models: MergeModelInput[], options: Partial<MergeExportOpti
 }
 
 /** The records of `type`, however the head is spelled (`#6=IFCWALL(`, `#6 = ifcwall (`). */
-const linesOf = (content: string, type: string) => {
-  const head = new RegExp(`^\\s*#\\d+\\s*=\\s*${type}\\s*\\(`, 'i');
-  return content.split('\n').filter(line => head.test(line));
-};
+const linesOf = (content: string, type: string) => content.split('\n').filter(line => {
+  const head = stepRecordHead(line);
+  return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === type.toUpperCase();
+});
 const keptApart = (warnings: string[]) => warnings.filter(warning => warning.includes('(#12648)'));
 /** References no line defines; string literals and comments left out. */
 const dangling = (content: string) => {

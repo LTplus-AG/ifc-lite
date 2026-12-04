@@ -73,6 +73,15 @@ describe('materializeShardOccurrences', () => {
     assert.throws(() => materializeShardOccurrences(shard(), 0, 'k', undefined, Number.NaN), RangeError, 'NaN is no budget');
   });
 
+  it('carries the occurrence placement as localToWorld, as getEntityTransform reads it (#12672)', () => {
+    const scene = new Scene();
+    scene.addInstancedShard(device(), shard(), 0);
+    const placed = scene.getEntityTransform(11)!;
+    const [piece] = materializeShardOccurrences(shard(), 0, 'k', (id) => id === 11);
+    for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 15]) assert.equal(piece.localToWorld![i], placed[i], `rotation entry ${i}`);
+    assert.deepEqual([3, 7, 11].map((i) => piece.localToWorld![i]), piece.origin, 'translation at the f64 anchor');
+  });
+
   it('limits work to the wanted entities', () => {
     assert.deepEqual(materializeShardOccurrences(shard(), 0, 'k', (id) => id === 12).map((m) => m.expressId), [12]);
   });

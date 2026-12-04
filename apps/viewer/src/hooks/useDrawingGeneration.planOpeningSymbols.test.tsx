@@ -4,7 +4,7 @@
 
 /**
  * A plan cut draws door swings, not door bodies, on screen and in the SVG and
- * DXF export. The headless `generateFloorPlan` did (behind `openingSymbols`);
+ * DXF export; the drawing keeps the bodies for tags, snapping and the 3D cap. The headless `generateFloorPlan` did (behind `openingSymbols`);
  * the viewer's own cut never did.
  *
  * Fixture (viewer Y-up, metres): a 6 m wall (id 100, z 0..0.2) holding three
@@ -18,7 +18,7 @@ import { afterEach, beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { exportToDXF, exportToSVG, parseDxf, type Drawing2D } from '@ifc-lite/drawing-2d';
+import { exportToDXF, exportToSVG, parseDxf, withoutSymbolizedBodies, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
@@ -153,13 +153,15 @@ it('a plan cut draws each door as its stated swing, the type swing when the occu
   assert.equal(hingeSide(drawing, RIGHT_DOOR), -hingeSide(drawing, LEFT_DOOR), 'left and right swings hinge at opposite ends');
   assert.equal(hingeSide(drawing, TYPED_RIGHT_DOOR), hingeSide(drawing, RIGHT_DOOR), 'the type\'s right swing is drawn as right');
   assert.ok(drawing.cutPolygons.some((p) => p.entityId === WALL), 'the wall is still cut');
-  const bodies = [...drawing.cutPolygons, ...drawing.lines].filter((p) => p.entityId === RIGHT_DOOR || p.entityId === TYPED_RIGHT_DOOR || p.entityId === LEFT_DOOR);
-  assert.equal(bodies.length, 0, 'a symbolized door is not drawn twice');
+  const doors = (d: Drawing2D) => [...d.cutPolygons, ...d.lines].filter((p) => [RIGHT_DOOR, TYPED_RIGHT_DOOR, LEFT_DOOR].includes(p.entityId));
+  assert.ok(doors(drawing).length > 0, 'the bodies stay for tags, snapping and the 3D cap');
+  assert.equal(doors(withoutSymbolizedBodies(drawing)).length, 0, 'a symbolized door is not drawn twice');
 });
 
 it('the SVG and DXF export of a plan carry the door swings', async () => {
   const drawing = await generate('down', 1.2, 2.5);
   assert.match(exportToSVG(drawing), /data-symbol="door"/);
+  assert.equal(exportToSVG(drawing), exportToSVG(withoutSymbolizedBodies(drawing)), 'the exporter leaves the bodies out itself');
   const dxf = parseDxf(exportToDXF(drawing));
   assert.ok(dxf.entities.some((e) => e.layer === 'IFC-SYMBOLS'), 'DXF has an IFC-SYMBOLS layer');
 });

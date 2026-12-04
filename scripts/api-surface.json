@@ -6088,6 +6088,7 @@
     "vec3Normalize: function",
     "vec3Scale: function",
     "vec3Sub: function",
+    "withoutSymbolizedBodies: function",
     "worldBoundsOfMeshes: function",
     "worldLengthToPdfMm: function",
     "worldPointToPdfMm: function"

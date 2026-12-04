@@ -4,12 +4,13 @@
 
 /**
  * #12672: the plan-symbol step rides the cut's own geometry pass (no second
- * read of the source), and a door with an authored plan symbol keeps it.
+ * read of the source), keeps the body for tags, snapping and caps, and a door
+ * with an authored plan symbol keeps it, matched in the store it came from.
  */
 
 import { beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSectionConfig, type Drawing2D, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
+import { createSectionConfig, withoutSymbolizedBodies, type Drawing2D, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import type { MeshData } from '@ifc-lite/geometry';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
@@ -59,18 +60,26 @@ async function cut(config: ReturnType<typeof createSectionConfig>): Promise<{ pl
   return { plan, reads };
 }
 
-it('collects the openings from the cut pass itself and swaps the door body for its swing (#12672)', async () => {
+const none = { store: null, entities: new Set<number>() };
+
+it('collects the openings from the cut pass itself and draws the door as its swing (#12672)', async () => {
   const config = createSectionConfig('y', 1.2);
   const { plan, reads } = await cut(config);
   assert.equal(reads, 1, 'the source is read once, by the cut');
-  const drawing = plan.attach(cutPlan(config), new Set());
+  const drawing = plan.attach(cutPlan(config), none);
   assert.deepEqual(drawing.planSymbols?.map((s) => s.entityId), [10]);
-  assert.equal(drawing.lines.length, 0, 'the symbolized door body is gone');
+  assert.equal(drawing.lines.length, 1, 'the body stays for tags, snapping and the 3D cap');
+  assert.equal(withoutSymbolizedBodies(drawing).lines.length, 0, 'renderers draw the swing instead of the body');
+  assert.ok(drawing.bounds.max.y - drawing.bounds.min.y > 0.5, 'the bounds hold the swing');
 });
 
-it('keeps an authored door symbol instead of generating one (#12672)', async () => {
+it('keeps an authored door symbol instead of generating one, matched in its own store (#12672)', async () => {
   const config = createSectionConfig('y', 1.2);
   const { plan } = await cut(config);
   const original = cutPlan(config);
-  assert.equal(plan.attach(original, new Set([10])), original);
+  const store = useViewerStore.getState().ifcDataStore;
+  assert.equal(plan.attach(original, { store, entities: new Set([10]) }), original);
+  // The same local id authored in another model's store says nothing about this door.
+  const elsewhere = plan.attach(original, { store: { ...store! }, entities: new Set([10]) });
+  assert.deepEqual(elsewhere.planSymbols?.map((s) => s.entityId), [10]);
 });

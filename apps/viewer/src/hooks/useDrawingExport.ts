@@ -15,13 +15,14 @@ import { toast } from '@/components/ui/toast';
 import { useTranslation, type UseTranslationResult } from '@/i18n';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
+import { drawPlanSymbolsPdf, planSymbolsSvg } from '@/lib/drawing/plan-symbol-export';
 import {
   GraphicOverrideEngine,
   renderFrame,
   renderTitleBlock,
   exportToDXF,
   formatScaleFactorLabel,
-  makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum,
+  makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum, withoutSymbolizedBodies,
   type Drawing2D,
   type PdfScaleLayout,
   type DrawingSheet,
@@ -201,6 +202,7 @@ export function createDrawingExport({
   // Generate SVG that matches the canvas rendering exactly
   const generateExportSVG = (): DrawingSvg | null => {
     if (!drawing) return null;
+    const shown = withoutSymbolizedBodies(drawing); // door swings stand in for their bodies (#12672)
 
     const { bounds } = drawing;
     assertValidSvgDrawingBounds(bounds);
@@ -249,7 +251,7 @@ export function createDrawingExport({
     );
 
     // 1. FILL CUT POLYGONS (with color from IFC materials or override engine)
-    const styledPolygons = styleCutPolygons(drawing.cutPolygons, styleContext, (p) => polygonToPath(p.polygon));
+    const styledPolygons = styleCutPolygons(shown.cutPolygons, styleContext, (p) => polygonToPath(p.polygon));
     svg += '  <g id="polygon-fills">\n';
     for (const { polygon, style: { fillColor, fillOpacity }, geometry: pathData } of styledPolygons) {
       if (!pathData) continue;
@@ -277,7 +279,7 @@ export function createDrawingExport({
     const lineMaxY = lineBounds.max.y + lineMargin;
 
     svg += '  <g id="drawing-lines">\n';
-    for (const line of drawing.lines) {
+    for (const line of shown.lines) {
       if (isPolygonCutLine(line)) continue;
 
       // Skip hidden lines if not showing
@@ -344,6 +346,7 @@ export function createDrawingExport({
       svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '  </g>\n';
+    svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25));
 
     // 5. DRAW POLYGON AREA MEASUREMENTS
     if (polygonArea2DResults.length > 0) {
@@ -438,6 +441,7 @@ export function createDrawingExport({
   // This generates coordinates directly in paper mm space (like the canvas rendering)
   const generateSheetSVG = (): DrawingSvg | null => {
     if (!drawing || !activeSheet) return null;
+    const shown = withoutSymbolizedBodies(drawing); // door swings stand in for their bodies (#12672)
 
     const { bounds } = drawing;
     const styleContext = cutPolygonStyleContext();
@@ -516,7 +520,7 @@ export function createDrawingExport({
     );
 
     // Render polygon fills
-    const styledPolygons = styleCutPolygons(drawing.cutPolygons, styleContext, (p) => polygonToPath(p.polygon));
+    const styledPolygons = styleCutPolygons(shown.cutPolygons, styleContext, (p) => polygonToPath(p.polygon));
     svg += '    <g id="polygon-fills">\n';
     for (const { polygon, style: { fillColor, fillOpacity }, geometry: pathData } of styledPolygons) {
       if (pathData) {
@@ -545,7 +549,7 @@ export function createDrawingExport({
     const lineMaxY = lineBounds.max.y + lineMargin;
 
     svg += '    <g id="drawing-lines">\n';
-    for (const line of drawing.lines) {
+    for (const line of shown.lines) {
       if (isPolygonCutLine(line)) continue;
       if (!displayOptions.showHiddenLines && line.visibility === 'hidden') continue;
 
@@ -583,7 +587,7 @@ export function createDrawingExport({
       svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '    </g>\n';
-
+    svg += planSymbolsSvg(drawing, modelToPaper, 0.25 * 0.3); // as projection lines
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, inside the clipped
     // drawing-content group like everything else. `modelToPaper` already
     // applies the same flip + scale/translate the rest of the sheet uses.
@@ -848,7 +852,8 @@ export function createDrawingExport({
 
     // Prepared before the reference snapshot is taken, so a throw here cannot
     // strand it.
-    const cutPolygons = prepareCutPolygonsPdf(drawing.cutPolygons, cutPolygonStyleContext(), mapPoint);
+    const shown = withoutSymbolizedBodies(drawing); // door swings stand in for their bodies (#12672)
+    const cutPolygons = prepareCutPolygonsPdf(shown.cutPolygons, cutPolygonStyleContext(), mapPoint);
     const referenceSnapshot = snapshotDrawingReferences(useViewerStore.getState(), drawing.config.plane);
     // Own mapped vectors at click time; model/reference edits during async export
     // cannot replace the geometry whose bounds/scale were used above.
@@ -891,7 +896,7 @@ export function createDrawingExport({
         const entitiesWithCutPolygon = new Set(cutPolygons.map(entityKey).filter((key) => !damaged.has(key)));
 
         // Drawing lines (projection/hidden/silhouette/crease/boundary).
-        for (const line of drawing.lines) {
+        for (const line of shown.lines) {
           if (
             isPolygonCutLine(line) &&
             entitiesWithCutPolygon.has(makeEntityKey(line.modelIndex, line.entityId))
@@ -913,6 +918,7 @@ export function createDrawingExport({
           doc.line(p0.x, p0.y, p1.x, p1.y);
         }
         doc.setLineDashPattern([], 0);
+        drawPlanSymbolsPdf(doc, drawing, mapPoint); // door swings (#12672)
         drawElementTagsPdf(doc, tagSnapshot, mapPoint);
         drawDimensionsPdf(doc, dimensionSnapshot, mapPoint);
         // v1 has no title block, so this filename is the SOLE record of the

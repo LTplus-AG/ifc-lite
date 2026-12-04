@@ -37,6 +37,7 @@ import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
+import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -157,7 +158,8 @@ const FILL_LAYER = 'IFC-FILL';
 
 /** Builds a DXF document from a `Drawing2D`, mirroring `SVGExporter`. */
 export class DXFExporter {
-  export(drawing: Drawing2D, options: DXFExportOptions = {}): string {
+  export(source: Drawing2D, options: DXFExportOptions = {}): string {
+    const drawing = withoutSymbolizedBodies(source); // a door symbol stands in for its body
     const {
       showHiddenLines = true,
       showHatching = true,

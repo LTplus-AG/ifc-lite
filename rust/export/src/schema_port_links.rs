@@ -98,10 +98,14 @@ impl PortLinks {
         let mut withheld: HashSet<u32> = HashSet::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, _)) = scanner.next_entity() {
+            // A discarded record (a duplicate id the writer overwrites) neither is withheld nor types its id.
+            if !kept(id, start) {
+                continue;
+            }
             if WITHHELD.iter().any(|w| ty.eq_ignore_ascii_case(w)) {
                 withheld.insert(id);
             }
-            if wanted.contains(&id) && kept(id, start) {
+            if wanted.contains(&id) {
                 types.insert(id, ty.to_ascii_uppercase());
             }
         }
@@ -120,15 +124,25 @@ impl PortLinks {
                     crate::step_text::ref_spans(a.as_bytes())
                         .any(|s| s.id.is_some_and(|i| withheld.contains(&i)))
                 });
+            let mut linked: Vec<u32> = Vec::new();
             for port in items.iter().flatten().copied() {
                 if taken.contains(&port) || !is(port, "IfcPort") {
                     continue;
                 }
                 taken.insert(port);
-                if names_withheld {
-                    continue;
+                if !names_withheld {
+                    linked.push(port);
                 }
-                let Some(new) = allocate() else { return result };
+            }
+            // All of a nesting's connections or none: an exhausted id space never leaves it half linked.
+            let Some(new_ids) = linked
+                .iter()
+                .map(|_| allocate())
+                .collect::<Option<Vec<u32>>>()
+            else {
+                return result;
+            };
+            for (port, new) in linked.into_iter().zip(new_ids) {
                 let guid = crate::merged::deterministic_global_id(&format!(
                     "ifc4-port-nest:{}:#{port}",
                     args[0].trim()
@@ -209,6 +223,23 @@ mod tests {
         assert_eq!(connections(&convert(&connected, "IFC4X3")).len(), 1);
     }
 
+    /// `planned` where the first record spelled `#id=` before `marker` is discarded, as the writer does for a duplicate id.
+    fn planned_discarding(data: &str, id: u32, marker: &str) -> usize {
+        let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
+        let cut = source.find(marker).unwrap();
+        let mut next = 100;
+        let mut links = super::PortLinks::scan(
+            source.as_bytes(),
+            &|i, start| !(i == id && start < cut),
+            &mut || {
+                next += 1;
+                Some(next)
+            },
+        );
+        (1..=20).for_each(|i| links.write(i));
+        links.added().len()
+    }
+
     /// The connections `scan` plans for `data`, written as each nesting is. Called on the scan itself: a
     /// withheld-type record cannot be converted whole, so no full export reaches this path with one.
     fn planned(data: &str) -> usize {
@@ -250,5 +281,28 @@ mod tests {
             IFC4.replace("(#3,#4));", "(#3,#4,#20));")
         );
         assert_eq!(planned(&claimed), 0);
+    }
+
+    /// A withheld-type record the writer discards (an earlier duplicate of a retained port's id) must not
+    /// suppress the nesting that names the port.
+    #[test]
+    fn a_discarded_withheld_duplicate_does_not_suppress_the_nesting() {
+        let data = format!("#3=IFCMATERIALPROFILE($,$,$,$,$,$);\n{IFC4}");
+        assert_eq!(planned_discarding(&data, 3, "#3=IFCDISTRIBUTIONPORT"), 2);
+        // Retained, the same record does suppress it.
+        assert_eq!(planned(&data), 0);
+    }
+
+    /// An id space with room for one more id cannot link a nesting of two ports: it gets neither.
+    #[test]
+    fn an_exhausted_id_space_leaves_no_nesting_half_linked() {
+        let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{IFC4}\nENDSEC;END-ISO-10303-21;");
+        let mut spent = 0u32;
+        let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &mut || {
+            spent += 1;
+            (spent <= 1).then_some(100 + spent)
+        });
+        (1..=20).for_each(|id| links.write(id));
+        assert!(links.added().is_empty());
     }
 }

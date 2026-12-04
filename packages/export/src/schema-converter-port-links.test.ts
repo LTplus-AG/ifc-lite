@@ -34,7 +34,12 @@ describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
   it('adds nothing for a port the source already connects, or for another target schema', async () => {
     const connected = IFC4.replace('#8=', "#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);\n#8=");
     const store = await parse(model('IFC4', connected));
-    expect(connections(exportToStep(store, { schema: 'IFC2X3' }))).toHaveLength(2);
+    const down = connections(exportToStep(store, { schema: 'IFC2X3' }));
+    expect(down).toHaveLength(2);
+    // The source connection survives untouched, port #3 has exactly that one, and only port #4 gains a connection.
+    expect(down).toContain("#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);");
+    expect(down.filter((l) => /,#3,#\d+\);$/.test(l))).toHaveLength(1);
+    expect(down.filter((l) => /,#4,#2\);$/.test(l))).toHaveLength(1);
     expect(connections(exportToStep(store, { schema: 'IFC4X3' }))).toHaveLength(1);
   });
 });

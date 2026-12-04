@@ -422,6 +422,15 @@ export function isPolygonCutLine(line: DrawingLine): boolean {
 }
 
 /**
+ * The category whose style an exporter draws a line in: a hidden line takes the
+ * hidden style whatever its category, e.g. overhead edges emitted as
+ * `projection` + `hidden` by the projection bands (#12617).
+ */
+export function styleCategoryOf(line: DrawingLine): LineCategory {
+  return line.visibility === 'hidden' ? 'hidden' : line.category;
+}
+
+/**
  * Parse entity key back to components
  */
 export function parseEntityKey(key: EntityKey): { modelIndex: number; entityId: number } {

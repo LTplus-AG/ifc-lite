@@ -15,12 +15,14 @@ validation:
 not_in_nav: |
   # Release-owner review inputs and draft opt-in deployment; not general installation guidance.
   architecture/retained-licensing.md
-  # Parametric objects: plan, ADRs and research are reached from the section README.
-  architecture/parametric-objects/*.md
-  !architecture/parametric-objects/README.md
-  architecture/parametric-objects/adr/
-  architecture/parametric-objects/research/
-  architecture/parametric-objects/examples/
+  # Parametric objects: proposal, ADRs and research are reached from the section README.
+  architecture/parametric-objects/proposal.md
+  architecture/parametric-objects/implementation.md
+  architecture/parametric-objects/spec-sketch.md
+  architecture/parametric-objects/review-log.md
+  architecture/parametric-objects/adr/**
+  architecture/parametric-objects/research/**
+  architecture/parametric-objects/examples/**
   guide/retained-release.md
   guide/retained-installation.md
 

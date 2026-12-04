@@ -213,7 +213,7 @@ property panel.
 ### Leverage
 
 The kernel's public decoder-free API; IFCX composition with `inherits`
-([`composition.ts`](../../../packages/ifcx/src/composition.ts)); the layer model; the
+(`packages/ifcx/src/composition.ts`); the layer model; the
 `RemeshClient` worker pattern; GPU instancing (`packages/renderer/src/gpu-instance-pool.ts`),
 which IFCX ingest does not use yet; the viewer's grip and property-card patterns; the flow
 node graph; the MCP tool surface; `IfcCreator` for STEP output.

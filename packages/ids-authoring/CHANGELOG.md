@@ -1,5 +1,12 @@
 # @ifc-lite/ids-authoring
 
+## 0.3.16
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102)]:
+  - @ifc-lite/ids@4.0.8
+
 ## 0.3.15
 
 ### Patch Changes

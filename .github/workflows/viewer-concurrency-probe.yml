@@ -116,7 +116,11 @@ jobs:
         continue-on-error: true
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
+        continue-on-error: true
       - id: install
         run: pnpm install --frozen-lockfile
         continue-on-error: true
@@ -132,7 +136,8 @@ jobs:
       - name: Cache test fixtures
         continue-on-error: true
         id: fixtures-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: hashFiles('.github/actions/main-cache/action.yml') != ''
+        uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}

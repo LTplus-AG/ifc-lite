@@ -28,6 +28,7 @@ import { useViewerStore } from '@/store';
 import { useEffectiveSkyEnabled } from '@/hooks/useEffectiveSkyEnabled';
 import { cn } from '@/lib/utils';
 import type { CesiumDataSource } from '@/store/slices/cesiumSlice';
+import { GroundXrayControls } from './GroundXrayControls';
 import { CustomBasemapEditor } from './CustomBasemapEditor';
 import { CustomTilesetEditor } from './CustomTilesetEditor';
 import type { SolarSweepMode } from '@/store/slices/solarSlice';
@@ -159,6 +160,7 @@ export function EnvironmentPanel({ onClose }: EnvironmentPanelProps) {
                 ))}
               </select>
             </label>
+            <GroundXrayControls source={dataSource} />
             {dataSource === 'custom' && <CustomBasemapEditor />}
             {dataSource === 'custom-3dtiles' && <CustomTilesetEditor />}
           </>

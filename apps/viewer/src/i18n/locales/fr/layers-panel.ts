@@ -108,11 +108,6 @@ export const layersPanelFr = {
   'layersPanel.merge.toastLoadedRef': 'Référence « {ref} » chargée ({count} couches).',
   // LayerProvenanceDetail
   'layersPanel.provenance.noManifest': 'Aucun manifeste de provenance — cette couche est de l’IFCX brut non signé (une importation ou un fichier externe).',
-  'layersPanel.provenance.malformedManifest': {
-    one: 'Manifeste de provenance présent mais mal formé ({count} problème) — cette couche est traitée comme non signée.',
-    many: 'Manifeste de provenance présent mais mal formé ({count} de problèmes) — cette couche est traitée comme non signée.',
-    other: 'Manifeste de provenance présent mais mal formé ({count} problèmes) — cette couche est traitée comme non signée.',
-  },
   'layersPanel.provenance.checksNoneAttached': 'aucun joint',
   'layersPanel.provenance.checkPassAriaLabel': 'réussi',
   'layersPanel.provenance.checkFailAriaLabel': 'échoué',
@@ -125,6 +120,7 @@ export const layersPanelFr = {
   'layersPanel.provenance.mergeField': 'Fusion',
   'layersPanel.provenance.identityField': 'Identité',
   'layersPanel.provenance.signedField': 'Signée',
+  'layersPanel.provenance.authorUnknown': 'inconnu',
   'layersPanel.provenance.authorLine': '{kind} · {principal}',
   'layersPanel.provenance.authorToolSuffix': ' · {tool}',
   'layersPanel.provenance.baseNone': 'aucune (couche de base/d’importation)',

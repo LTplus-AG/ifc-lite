@@ -365,7 +365,7 @@ fn convert_record(
                     Cow::Owned(args[..keep].join(","))
                 }
                 Adjust::Pad(n) if !args.is_empty() && n > args.len() => {
-                    Cow::Owned(format!("{attrs}{}", ",$".repeat(n - args.len())))
+                    Cow::Owned(format!("{attrs}{}", crate::schema_ifc4_slots::padded_slots(cto, new_type, args.len(), n)))
                 }
                 // `GridFrames` already wrote this one in the target's layout.
                 Adjust::ByName(_, tgt) if &*entity_type == crate::schema_grid_frames::GRID_PLACEMENT && args.len() == tgt.len() => Cow::Borrowed(attrs),

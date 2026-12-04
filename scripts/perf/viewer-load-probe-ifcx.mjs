@@ -52,12 +52,12 @@ export function interactiveProbeIfcx(count) {
   if (loads.length < count) return null;
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
   const published = loads.map((l) => end(l, 'finalize.publish'));
-  const models = [...(s.models?.values?.() ?? [])];
-  // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at
-  // the timeout. Only this load's model (trace loadId = model id): an earlier open's failed model may still be there.
-  const failed = loads.map((l) => s.models?.get?.(l.loadId)).find((m) => m?.loadState === 'error');
+  // Only this load's models (trace loadId = model id): an earlier open's failed model may still be in the store.
+  const mine = loads.map((l) => s.models?.get?.(l.loadId));
+  // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
+  const failed = mine.find((m) => m?.loadState === 'error');
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
-  const settled = !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
+  const settled = !s.loading && mine.every((m) => m && (m.loadState === 'complete' || m.loadState === undefined));
   if (published.some((v) => v === null) || !settled) return null;
   const now = performance.now();
   const fitted = loads.map((l) => end(l, 'camera.fit'));

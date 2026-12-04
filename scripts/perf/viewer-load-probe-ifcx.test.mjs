@@ -66,6 +66,16 @@ test('a model the IFCX branch marked as failed fails the sample at once; an earl
   assert.equal(interactiveProbeIfcx(1), null);
 });
 
+// #12758: the settled check also looked at every model, so an earlier failed open held a good sample until the timeout.
+test('a good IFCX load is ready even when an earlier open left a failed model in the store', () => {
+  page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
+  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ loading: false, models: new Map([
+    ['older-open', { loadState: 'error', loadError: 'bad json' }], ['m', { loadState: 'complete' }]]) }) };
+  const open = interactiveProbeIfcx(1);
+  assert.ok(open && !open.error, 'ready, not failed or held');
+  assert.equal(open.geometryMs, 345);
+});
+
 // #12753: several .ifcx files open as one composed load (useFileCommands.tsx routeOpenedFiles), not one per file.
 test('several IFCX files open as one composed stack: the clock and the rule wait for one load', async () => {
   const counts = [];

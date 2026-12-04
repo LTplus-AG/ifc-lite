@@ -47,6 +47,7 @@ import { ClashGroupHeaderWithActions } from '@/components/viewer/ClashGroupHeade
 import { ClashQualityGates } from './ClashQualityGates';
 import { ClashResultSummary, type ClashResultView } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
+import { ClashHostRules } from '@/components/viewer/clash/ClashHostRules';
 import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
 import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import {createNativeClashTopic,describeNativeClash as describeClash} from '@/lib/clash/clash-native-topic';
@@ -261,10 +262,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     setTolerance,
     setClearance,
     setGroupBy,
-    runAll,
-    runMatrix,
-    runPreset,
-    runDuplicates,
+    runAll, runMatrix, runHostRules, runPreset, runDuplicates,
     cancelRun,
     focusClash,
     focusClashes,
@@ -641,7 +639,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
   );
 
   const lastRun = runRequestOf(result);
-  const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runPreset, runDuplicates }); };
+  const rerunLast = (): void => { void rerunClashRequest(lastRun, { runAll, runMatrix, runHostRules, runPreset, runDuplicates }); };
   const progressState = running && progress
     ? progress.total > 0
       ? {
@@ -710,6 +708,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
         {controlsOpen && (
           <>
+            <ClashHostRules run={runHostRules} />
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
                 {(['hard', 'clearance'] as const).map((m) => (

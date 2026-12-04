@@ -219,6 +219,7 @@ const RESET = {
   clashSuppressedCount: 0,
   clashSelectedId: null,
   clashSolidStatus: 'none' as const,
+  clashHostRules: null,
   models: new Map(),
 } as Partial<ReturnType<typeof useViewerStore.getState>>;
 
@@ -262,6 +263,10 @@ const NOT_RENDERED_IN_THIS_STATE: ClashPanelKey[] = [
   // and asserts both.
   'clashPanel.rerunTooltipMatrix',
   'clashPanel.rerunTooltipDuplicates',
+  'clashPanel.rerunTooltipHost',
+  // Fills `{a}`/`{b}` of `clashPanel.hostRules.sides` for a side that names no loaded
+  // model; the host-rules test asserts the composed line.
+  'clashPanel.hostRules.noModel',
 ];
 
 /**
@@ -334,6 +339,38 @@ describe('ClashPanel localization (#4918)', { skip: !HAS_CATALOGUE && 'clash-pan
     act(() => setLocale(PSEUDO_LOCALE));
     const after = chromeStrings(container);
     assertStaticCoverage(english, after);
+  });
+
+  it('rules the host defines, one of whose sides names no loaded model', () => {
+    useViewerStore.setState({
+      models: new Map([['arc', { name: 'ARC' }]]) as never,
+      clashHostRules: {
+        name: 'Round matrix',
+        rules: [{
+          id: 'arc-str', name: 'ARC vs STR', a: { slots: ['arc'], selector: '*' }, b: { slots: [], selector: '*' },
+          mode: 'hard', tolerance: 0.01, clearance: null, reportTouch: false, severity: 'major', enabled: true,
+        }, {
+          // A slot id that is also an Object.prototype key, not loaded: named as given.
+          id: 'self', name: 'Self', a: { slots: ['constructor'], selector: '*' }, b: null,
+          mode: 'clearance', tolerance: 0.01, clearance: 0.05, reportTouch: false, severity: 'minor', enabled: false,
+        }, {
+          id: 'gap', name: 'Gap', a: { slots: ['arc'], selector: 'IfcDuct' }, b: null,
+          mode: 'clearance', tolerance: 0, clearance: 0.02, reportTouch: false, severity: 'info', enabled: false,
+        }],
+      },
+    });
+    const container = render(<ClashPanel />);
+    const english = chromeStrings(container);
+    assert.ok([...english].some((s) => s.includes('constructor')), 'an unloaded slot is named by its id');
+    assert.ok([...english].some((s) => s.includes('Clearance 50\u00a0mm') && s.includes('Tolerance 10\u00a0mm')),
+      'a clearance rule shows its touch band too');
+    assert.ok([...english].some((s) => s.includes('Clearance 20\u00a0mm') && !s.includes('Tolerance')),
+      'a clearance rule without a touch band shows only its clearance');
+    for (const text of ['Project rules: Round matrix', '1 of 3 selected', 'Run project rules']) assert.ok(english.has(text), `${text} is shown`);
+    assert.ok([...english].some((s) => s.includes('ARC vs no model') && s.includes('Tolerance 10\u00a0mm')), 'the rule names its models and tolerance');
+    registerLocale(PSEUDO_LOCALE, PSEUDO);
+    act(() => setLocale(PSEUDO_LOCALE));
+    assertStaticCoverage(english, chromeStrings(container));
   });
 
   it('running state: live progress and Detecting… label', () => {

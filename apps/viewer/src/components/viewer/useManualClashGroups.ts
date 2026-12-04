@@ -24,7 +24,7 @@ import { useTranslation } from '@/i18n';
 import { useResultSelection } from './result/useResultSelection';
 
 const SEVERITY_ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
-const SEVERITY_COLOR: Record<ClashSeverity, string> = {
+export const SEVERITY_COLOR: Record<ClashSeverity, string> = {
   critical: '#f7768e', major: '#ff9e64', minor: '#e0af68', info: '#7aa2f7',
 };
 

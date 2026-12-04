@@ -638,8 +638,8 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or draws
-  one at any depth, through any op that holds or draws other ops (`union`, `group`, `switch`,
-  `repeat`, a `use` that is not shared, and from 1.1 `place` and `mirror`), is a load error. A slot
+  one at any depth through `union`, `group`, `switch`, `repeat`, an unshared `use` and, from 1.1,
+  `place` and `mirror`, is a load error. A slot
   candidate that would do so is found in [step 4](#steps). In a
   `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
   result of the other operands.
@@ -1086,9 +1086,8 @@ arguments, and an error that reaches only an envelope the effective profile leav
      [Resource limits](#resource-limits) rows that point here) are charged with the candidates the
      instance's slot values select; exceeding one is an evaluation error of the instance. A cycle
      between definitions through `ref` is a load error; one that closes through a slot value is
-     found here and is an evaluation error of the instance. So is a slot candidate that puts a
-     `mesh` op in a `difference` operand ([Supplied meshes](#supplied-meshes)), whether or not step 6
-     expands that `use`.
+     found here and is an evaluation error of the instance, as is a slot candidate that breaks the
+     [union-only rule](#supplied-meshes), even if step 6 never expands that `use`.
 5. **Checks** of the root definition, reading derived values. A failed `error` check is an
    evaluation error, so step 9 applies; a failed `warning` check is a lint warning. An error in a
    check's expression fails that check with severity `error`; the other checks are still evaluated.

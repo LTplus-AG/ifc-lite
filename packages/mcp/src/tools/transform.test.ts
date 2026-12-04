@@ -242,6 +242,8 @@ describe('model_convert', () => {
     ctx.registry.add(await loadIfcModel(source, { modelId: 'c' }));
     const res = await call('model_convert', { model_id: 'c', schema: 'IFC2X3', file_path: join(tmp, 'curve-x3.ifc') });
     expect(res.content[0]).toMatchObject({ text: expect.stringContaining('1 × IFCINDEXEDPOLYCURVE (#91) will be written as IFCPOLYLINE, nothing lost.') });
+    expectMatchesOutputSchema('model_convert', res.structuredContent);
+    expect(res.structuredContent.lossReport).toEqual([{ type: 'IFCINDEXEDPOLYCURVE', targetType: 'IFCPOLYLINE', kind: 'renamed', count: 1, droppedAttributes: [] }]);
   });
 });
 

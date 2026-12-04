@@ -100,14 +100,25 @@ test('the committed plan names the two fixtures and only the cold lanes; other l
   assert.throws(() => ifcxPlan(template, { baseDist: 'd' }), /required/);
 });
 
-test('an IFCX comparison without --aa-reference is refused before any run, so it cannot print a verdict with no floor (#12758)', async () => {
+test('an IFCX comparison without --aa-reference is refused before anything is written, so it cannot print a verdict with no floor (#12758)', async () => {
   const { spawnSync } = await import('node:child_process');
-  const { mkdtempSync } = await import('node:fs');
+  const { existsSync, mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const script = new URL('./load-scoreboard-ifcx.mjs', import.meta.url).pathname;
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
   const out = mkdtempSync(join(tmpdir(), 'ifcx-plan-'));
-  const run = spawnSync(process.execPath, [script, 'run', '--out', out, '--base-dist', out, '--branch-dist', out], { encoding: 'utf8' });
-  assert.equal(run.status, 2);
-  assert.match(run.stderr, /needs --aa-reference/);
+  try {
+    const run = spawnSync(process.execPath, [script, 'run', '--out', out, '--base-dist', out, '--branch-dist', out], { encoding: 'utf8' });
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, /needs --aa-reference/);
+    assert.equal(existsSync(join(out, 'ifcx-plan.json')), false, 'a refused run leaves no plan behind');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the IFCX plan refuses warm reopens, which no IFCX lane uses', () => {
+  const template = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
+  assert.throws(() => ifcxPlan({ ...template, warmOpens: 2 }, { baseDist: 'a', branchDist: 'b' }), /warmOpens/);
 });

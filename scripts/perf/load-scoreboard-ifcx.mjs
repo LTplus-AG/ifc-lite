@@ -36,17 +36,23 @@ export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds } 
   for (const lane of lanes) if (!IFCX_LANES.includes(lane)) throw new Error(`lane ${lane} is not measurable for IFCX (allowed: ${IFCX_LANES.join(', ')})`);
   if (!Array.isArray(template.fixtures) || template.fixtures.length === 0) throw new Error('plan.fixtures is empty');
   for (const f of template.fixtures) if (!isIfcxPath(f.path)) throw new Error(`fixture ${f.name} is not an .ifcx file: ${f.path}`);
+  if (template.warmOpens) throw new Error('warmOpens has no IFCX lane to feed: the IFCX branch never writes the cache');
   if (!baseDist || !branchDist) throw new Error('--base-dist and --branch-dist are required (an A/A run passes the same dist twice)');
   const [base, branch] = aa ? ['main-A', 'main-B'] : ['base', 'branch'];
   return { ...template, kind: aa ? 'aa' : 'compare', lanes, rounds: rounds ?? template.rounds,
     sides: { base: { label: base, dist: resolve(baseDist) }, branch: { label: branch, dist: resolve(branchDist) } } };
 }
 
+const FLAGS = new Set(['resume', 'aa']);
+const OPTIONS = new Set(['out', 'base-dist', 'branch-dist', 'rounds', 'plan', 'fixtures', 'aa-reference']);
+
 function parseArgs(argv) {
   const opt = { command: argv[0] };
   for (let i = 1; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
-    opt[key] = key === 'resume' || key === 'aa' ? true : argv[++i];
+    if (FLAGS.has(key)) opt[key] = true;
+    else if (OPTIONS.has(key) && i + 1 < argv.length) opt[key] = argv[++i];
+    else throw new Error(`unknown or incomplete argument ${argv[i]}`);
   }
   return opt;
 }
@@ -55,19 +61,23 @@ function main(opt) {
   if (opt.command !== 'run' || !opt.out) throw new Error('usage: load-scoreboard-ifcx.mjs run --out DIR --base-dist DIST --branch-dist DIST [--aa] [--rounds N] [--plan FILE] [--resume] [--fixtures a,b] [--aa-reference FILE]');
   const out = resolve(opt.out);
   const planPath = join(out, 'ifcx-plan.json');
+  let plan;
   if (opt.resume && existsSync(planPath)) {
     // The run reuses its order.json and sides: resume exactly the plan it started with.
     const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
+    plan = JSON.parse(readFileSync(planPath, 'utf8'));
   } else {
+    if (existsSync(planPath)) throw new Error(`${planPath} exists; pass --resume or use a new --out`);
     const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
-    const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
+    plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true, rounds: opt.rounds ? Number(opt.rounds) : undefined });
+  }
+  // Without a floor, load-scoreboard keeps its own-floor verdict and could print PASS: refuse, before anything is written.
+  if (plan.kind === 'compare' && !(opt['aa-reference'] ?? plan.aaReference)) throw new Error('an IFCX comparison needs --aa-reference (an IFCX A/A report.json); without it the verdict has no noise floor');
+  if (!existsSync(planPath)) {
     mkdirSync(out, { recursive: true });
     writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
   }
-  // Without a floor, load-scoreboard keeps its own-floor verdict and could print PASS: refuse instead.
-  const { kind } = JSON.parse(readFileSync(planPath, 'utf8'));
-  if (kind === 'compare' && !opt['aa-reference']) throw new Error('an IFCX comparison needs --aa-reference (an IFCX A/A report.json); without it the verdict has no noise floor');
   const args = [join(HERE, 'load-scoreboard.mjs'), 'run', '--plan', planPath, '--out', out];
   if (opt.resume) args.push('--resume');
   if (opt.fixtures) args.push('--fixtures', opt.fixtures);

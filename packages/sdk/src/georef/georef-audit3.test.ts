@@ -108,6 +108,38 @@ describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edi
   });
 });
 
+describe('get() after an ordinary property edit agrees with the reparse where the ePSet rule decides (#12731)', () => {
+  const single = (id: number, name: string, value: string) => `#${id}=IFCPROPERTYSINGLEVALUE('${name}',$,${value},$);`;
+  const pset = (id: number, name: string, props: number[]) =>
+    `#${id}=IFCPROPERTYSET('0${id}dddddddddddddddddd',$,'${name}',$,(${props.map((p) => `#${p}`).join(',')}));\n` +
+    `#${id + 1}=IFCRELDEFINESBYPROPERTIES('0${id}eeeeeeeeeeeeeeeeee',$,$,$,(#6),#${id});`;
+  const zeros = ['Eastings', 'Northings', 'OrthogonalHeight'].map((n, i) => single(300 + i, n, 'IFCREAL(0.)')).join('\n');
+  const agrees = async (bim: BimContext) => {
+    const state = bim.georef.get();
+    expect(state.untrusted).toBeUndefined();
+    expect(comparable(state)).toEqual(comparable(await reparsed(bim)));
+  };
+
+  it.each([['no Name', ''], ['a blank Name', `\n${single(310, 'Name', "IFCLABEL('  ')")}`]])(
+    'a zero conversion with no TargetCRS beside a CRS set with %s declares nothing',
+    async (_, name) => {
+      const props = name ? [310, 311] : [311];
+      const crs = `${single(311, 'MapUnit', "IFCLABEL('METRE')")}${name}\n${pset(320, 'ePSet_ProjectedCRS', props)}`;
+      const m = await open('IFC2X3', `${BASE}\n${zeros}\n${pset(330, 'ePSet_MapConversion', [300, 301, 302])}\n${crs}`);
+      m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
+      expect((await reparsed(m.bim)).hasGeoreference).toBe(false);
+      await agrees(m.bim);
+    },
+  );
+  it('a conversion set with a TargetCRS and no CRS set is named by the TargetCRS', async () => {
+    const target = single(303, 'TargetCRS', "IFCLABEL('EPSG:2056')");
+    const m = await open('IFC2X3', `${BASE}\n${zeros}\n${target}\n${pset(330, 'ePSet_MapConversion', [300, 301, 302, 303])}`);
+    m.view().setProperty(6, 'ePSet_MapConversion', 'Eastings', 2600000, PropertyValueType.Real, undefined, false, 'IfcLengthMeasure');
+    expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('EPSG:2056');
+    await agrees(m.bim);
+  });
+});
+
 describe('locator: a set renamed from one convention name to the other', () => {
   it('ePSet_MapConversion becomes ePSet_ProjectedCRS: get() agrees with the file or says it is untrusted', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 1000000)}\n${attach(100, 6)}`);

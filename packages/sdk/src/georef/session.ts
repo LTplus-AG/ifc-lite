@@ -15,7 +15,7 @@
  * mutation, so `mutation_undo` takes it back whole.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { ePSetDeclaration, type IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
@@ -207,16 +207,14 @@ export class GeoreferencingSession {
       return n === 0 && FACTOR_FIELDS.has(field) ? undefined : n;
     };
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
-      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])])
-        // A blank Name is no name, as the reader says (#12665).
-        .filter(([f, value]) => value !== undefined && (f !== 'Name' || String(value).trim() !== ''))) : null;
+      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
-    const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    // With no usable Name of its own, the reader names the CRS by the operation's TargetCRS (#12665).
-    const target = text(facts.ePSetMapConversion?.values['TargetCRS']);
-    if (crs && mc && crs.Name === undefined && target?.trim()) crs.Name = target;
-    // A named ePSet_ProjectedCRS with no operation set still declares its CRS, as the reader says (#12665).
-    if (!mc && crs?.Name === undefined) return none();
+    // The reader's own rule decides whether the sets declare anything, and which name the CRS reads as (#12731).
+    const declared = ePSetDeclaration(facts.ePSetProjectedCRS?.values['Name'], facts.ePSetMapConversion?.values['TargetCRS'],
+      mc && [mc.Eastings, mc.Northings, mc.OrthogonalHeight]);
+    if (!declared) return none();
+    const fromSet = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
+    const crs = fromSet || declared.crsName ? { ...fromSet, Name: declared.crsName } : null;
     // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.
     const state = { ...stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes | null), pending };
     // The unit's resolution is the source reading's while the label is the file's own; a label the session

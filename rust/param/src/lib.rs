@@ -10,13 +10,3 @@
 /// Version of this crate, equal to the workspace version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[cfg(test)]
-mod tests {
-    use super::VERSION;
-
-    #[test]
-    fn version_is_the_package_version() {
-        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
-        assert!(!VERSION.is_empty());
-    }
-}

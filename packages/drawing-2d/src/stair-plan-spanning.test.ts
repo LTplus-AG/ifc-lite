@@ -6,7 +6,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
 import { box } from './drawing-stream.fixtures.test.js';
 import { projectTo2D } from './math.js';
-import type { MeshOutline2D, SectionAxis, SectionConfig } from './types.js';
+import type { DrawingLine, MeshOutline2D, SectionAxis, SectionConfig } from './types.js';
 
 /**
  * A straight stair flight tread surface: 1 m wide (x), 4 m of run (z), rising
@@ -50,12 +50,21 @@ const projectionLines = async (meshes: MeshData[], config: SectionConfig, outlin
 const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
 const useX = Math.abs(at(4).x - at(0).x) > Math.abs(at(4).y - at(0).y);
 const run = (q: { x: number; y: number }) => (useX ? q.x : q.y);
+const ends = (ls: DrawingLine[]) => ls.flatMap((l) => [run(l.line.start), run(l.line.end)]);
+const TOL = 1e-4;
+const near = (r: number, a: number) => Math.abs(r - a) < TOL;
+
+/** Run endpoints `rs` lie within a..b and reach both ends. */
+function expectSpan(rs: number[], a: number, b: number) {
+  expect(rs.length).toBeGreaterThan(0);
+  expect(rs.every((r) => r >= Math.min(a, b) - TOL && r <= Math.max(a, b) + TOL)).toBe(true);
+  expect(rs.some((r) => near(r, a)) && rs.some((r) => near(r, b))).toBe(true);
+}
 
 async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
   const lines = await projectionLines([flight()], { ...planConfig(cutY), ...config }, outlineOf);
   // The run reaches the cut height at z = cutY / 0.75 (1.6 for a cut at 1.2).
   const [a0, aCut, a4] = [run(at(0)), run(at(cutY / 0.75)), run(at(4))];
-  const ends = (ls: typeof lines) => ls.flatMap((l) => [run(l.line.start), run(l.line.end)]);
   const dashedLines = lines.filter((l) => l.visibility === 'hidden');
   return {
     solid: ends(lines.filter((l) => l.visibility === 'visible')),
@@ -71,21 +80,15 @@ describe('stair flight crossing the plan cut (#12652)', () => {
     [1.2, false], [1.3, false], [0.7, false], [1.2, true], [1.3, true], [0.7, true],
   ])('draws the run below a cut at %s solid and the run above it dashed (bounded %s)', async (cutY, clipProjectionBands) => {
     const { solid, dashed, start, cutRun, far } = await plan(cutY, { clipProjectionBands });
-    const tol = 1e-4;
-    const within = (r: number, a: number, b: number) => r >= Math.min(a, b) - tol && r <= Math.max(a, b) + tol;
-    const near = (r: number, a: number) => Math.abs(r - a) < tol;
     // Solid from the start of the run up to the cut, dashed from there to the far end.
-    expect(solid.every((r) => within(r, start, cutRun))).toBe(true);
-    expect(solid.some((r) => near(r, cutRun))).toBe(true);
-    expect(dashed.every((r) => within(r, cutRun, far))).toBe(true);
-    expect(dashed.some((r) => near(r, cutRun))).toBe(true);
-    expect(dashed.some((r) => near(r, far))).toBe(true);
+    expectSpan(solid, start, cutRun);
+    expectSpan(dashed, cutRun, far);
   });
 
   it('keeps the whole footprint below a shallow projection depth, as it did unsplit', async () => {
     // The run below the cut reaches 1.2 m down, past a 0.5 m depth; the default path never truncates.
     const { solid, start } = await plan(1.2, { projectionBelowDepth: 0.5 });
-    expect(solid.some((r) => Math.abs(r - start) < 1e-4)).toBe(true);
+    expect(solid.some((r) => near(r, start))).toBe(true);
   });
 
   it('keeps an element resting on the cut dashed, without a solid base face', async () => {
@@ -101,7 +104,7 @@ describe('stair flight crossing the plan cut (#12652)', () => {
   it('does not draw the shared cut boundary a second time as a dashed line', async () => {
     const { dashedSegs, cutRun } = await plan(1.2);
     expect(dashedSegs.length).toBeGreaterThan(0);
-    expect(dashedSegs.some(([a, b]) => Math.abs(a - cutRun) < 1e-4 && Math.abs(b - cutRun) < 1e-4)).toBe(false);
+    expect(dashedSegs.some(([a, b]) => near(a, cutRun) && near(b, cutRun))).toBe(false);
   });
 
   it('keeps a flight wholly below the cut solid and wholly above it dashed', async () => {
@@ -123,16 +126,11 @@ describe('stair flight crossing the plan cut (#12652)', () => {
     // sides over 1.6..2.6 lie on the second one's solid sides.
     const lines = (clipProjectionBands: boolean) =>
       projectionLines([flight(), flight(0.75)], { ...planConfig(1.2), clipProjectionBands }, outlineOf);
-    const sorted = async (clipProjectionBands: boolean) => (await lines(clipProjectionBands)).map((l) => JSON.stringify(l)).sort();
-    expect(await sorted(false)).toEqual(await sorted(true));
+    const sorted = (ls: DrawingLine[]) => ls.map((l) => JSON.stringify(l)).sort();
+    const unbounded = await lines(false);
+    expect(sorted(unbounded)).toEqual(sorted(await lines(true)));
     // Independent of the trim: dashed sides (lines along the run) cover only 2.6..4.
-    const sides = (await lines(false)).filter((l) => l.visibility === 'hidden'
-      && Math.abs(run(l.line.end) - run(l.line.start)) > 1e-4).flatMap((l) => [run(l.line.start), run(l.line.end)]);
-    const [a26, a4] = [run(at(2.6)), run(at(4))];
-    const tol = 1e-4;
-    expect(sides.length).toBeGreaterThan(0);
-    expect(sides.every((r) => r >= Math.min(a26, a4) - tol && r <= Math.max(a26, a4) + tol)).toBe(true);
-    expect(sides.some((r) => Math.abs(r - a26) < tol)).toBe(true);
-    expect(sides.some((r) => Math.abs(r - a4) < tol)).toBe(true);
+    const sides = unbounded.filter((l) => l.visibility === 'hidden' && !near(run(l.line.end), run(l.line.start)));
+    expectSpan(ends(sides), run(at(2.6)), run(at(4)));
   });
 });

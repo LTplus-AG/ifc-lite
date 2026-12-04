@@ -103,10 +103,24 @@ export async function mergeCommand(args: string[]): Promise<void> {
   }
 
   // Dynamic import to avoid loading the exporter unless needed
-  const { MergedExporter } = await import('@ifc-lite/export');
+  const { MergedExporter, analyzeConversionLoss } = await import('@ifc-lite/export');
+  const target = schema ?? 'IFC4';
+  // A model in another schema is converted on the way in: the pre-check MCP model_merge runs, so a type the
+  // merge cannot convert is refused by name before anything is written (#12710). MergedExporter runs no
+  // source pre-pass (#12692).
+  for (const m of models) {
+    const from = m.dataStore.schemaVersion;
+    if (from === target || (from !== 'IFC2X3' && from !== 'IFC4' && from !== 'IFC4X3')) continue;
+    const loss = analyzeConversionLoss(m.dataStore, from, target, { sourcePrePasses: false });
+    for (const line of loss.describe()) process.stderr.write(`  ${m.name} (${from} to ${target}): ${line}\n`);
+    if (loss.hasBlocking) {
+      fatal(`Cannot merge ${m.name} into ${target}: some of its entity types have no ${target} representation and can be ` +
+        'neither dropped nor replaced (see the entries logged above).');
+    }
+  }
   const exporter = new MergedExporter(models);
   const result = exporter.export({
-    schema: (schema ?? 'IFC4') as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
+    schema: target,
     unitReconciliation,
     mergeSites: mergeSitesFlag,
     mergeBuildings: mergeBuildingsFlag,

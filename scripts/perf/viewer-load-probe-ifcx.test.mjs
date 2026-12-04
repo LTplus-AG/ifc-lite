@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import committedPlan from './ifcx-load-plan.json' with { type: 'json' };
 import { IFCX_LANES, ifcxPlan } from './load-scoreboard-ifcx.mjs';
 import { interactiveProbeIfcx, isIfcxOpen } from './viewer-load-probe-ifcx.mjs';
 import { openAndWaitInteractive } from './viewer-load-probe.mjs';
@@ -171,6 +172,30 @@ test('the IFCX wrapper refuses a resume that would change or lack its saved plan
     assert.match(r.stderr, /not an A\/A report with floors/);
     r = run('--out', join(dir, 'aa'), '--out-of-place');
     assert.match(r.stderr, /unknown or incomplete argument/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an A/A over one fixture is a floor for a comparison over that fixture only (#12758)', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'ifcx-subset-'));
+  const run = (...args) => spawnSync(process.execPath, [script, 'run', ...args], { encoding: 'utf8' });
+  try {
+    const [dist, dist2] = ['dist', 'dist2'].map((name) => { const d = join(dir, name); mkdirSync(d); writeFileSync(join(d, 'index.html'), ''); return d; });
+    const [one] = committedPlan.fixtures.map((f) => f.name);
+    const floor = { interactiveMs: 0.05, frameMs: 0.05 };
+    const partial = join(dir, 'aa-one.json');
+    writeFileSync(partial, JSON.stringify({ kind: 'aa', host: { timedEvidence: true }, floors: { [one]: Object.fromEntries(committedPlan.lanes.map((l) => [l, floor])) } }));
+    const subset = run('--out', join(dir, 'cmp-one'), '--base-dist', dist, '--branch-dist', dist2, '--aa-reference', partial, '--fixtures', one);
+    assert.doesNotMatch(subset.stderr, /floor/, 'the selected fixture has its floors');
+    const all = run('--out', join(dir, 'cmp-all'), '--base-dist', dist, '--branch-dist', dist2, '--aa-reference', partial);
+    assert.match(all.stderr, /no \w+ floor for /, 'the other fixture has none');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -55,12 +55,14 @@ export function ifcxPlan(template, { baseDist, branchDist, aa = false, rounds, a
 }
 
 /** The floor must be an A/A report with a floor for every fixture and lane of the plan, or the verdicts would fall back to own floors. */
-function checkAaReference(plan) {
+function checkAaReference(plan, selected) {
   let ref;
   try { ref = JSON.parse(readFileSync(plan.aaReference, 'utf8')); } catch (err) { throw new Error(`--aa-reference is not a readable JSON report: ${plan.aaReference} (${err.message})`); }
   if (ref?.kind !== 'aa' || typeof ref.floors !== 'object' || ref.floors === null) throw new Error(`--aa-reference is not an A/A report with floors: ${plan.aaReference}`);
   if (ref.host?.timedEvidence !== true) throw new Error(`--aa-reference was a dry run, not timed evidence from the benchmark host: ${plan.aaReference}`);
-  for (const f of plan.fixtures) for (const lane of plan.lanes) for (const key of new Set(['interactiveMs', primaryKey(lane, plan.reopenVerdictMark)])) {
+  // Only the fixtures this run measures (--fixtures): an A/A run over a subset has no floors for the rest.
+  const fixtures = selected ? plan.fixtures.filter((f) => selected.includes(f.name)) : plan.fixtures;
+  for (const f of fixtures) for (const lane of plan.lanes) for (const key of new Set(['interactiveMs', primaryKey(lane, plan.reopenVerdictMark)])) {
     if (!Number.isFinite(ref.floors[f.name]?.[lane]?.[key])) throw new Error(`--aa-reference has no ${key} floor for ${f.name} / ${lane}`);
   }
 }
@@ -91,15 +93,15 @@ function main(opt) {
     const changed = ['plan', 'rounds', 'aa', 'base-dist', 'branch-dist', 'aa-reference'].filter((key) => opt[key] !== undefined);
     if (changed.length) throw new Error(`--resume takes the plan already in ${planPath}; drop ${changed.map((k) => `--${k}`).join(', ')}`);
     const saved = JSON.parse(readFileSync(planPath, 'utf8'));
-    if (saved.aaReference) checkAaReference(saved);
+    if (saved.aaReference) checkAaReference(saved, opt.fixtures?.split(','));
   } else {
     for (const f of ['ifcx-plan.json', 'samples.jsonl', 'order.json']) if (existsSync(join(out, f))) throw new Error(`${join(out, f)} exists; pass --resume or use a new --out`);
     const template = JSON.parse(readFileSync(resolve(opt.plan ?? join(HERE, 'ifcx-load-plan.json')), 'utf8'));
     const plan = ifcxPlan(template, { baseDist: opt['base-dist'], branchDist: opt['branch-dist'], aa: opt.aa === true,
       rounds: opt.rounds === undefined ? undefined : Number(opt.rounds), aaReference: opt['aa-reference'] });
     for (const side of Object.values(plan.sides)) if (!existsSync(join(side.dist, 'index.html'))) throw new Error(`dist has no index.html: ${side.dist}`);
-    if (plan.aaReference) checkAaReference(plan);
     for (const name of opt.fixtures?.split(',') ?? []) if (!plan.fixtures.some((f) => f.name === name)) throw new Error(`--fixtures: ${name} is not in the plan`);
+    if (plan.aaReference) checkAaReference(plan, opt.fixtures?.split(','));
     // Run load-scoreboard's own plan checks (fixture files, unique names) from the repo root before the plan lands,
     // so a plan the child would refuse never strands the out dir.
     mkdirSync(out, { recursive: true });

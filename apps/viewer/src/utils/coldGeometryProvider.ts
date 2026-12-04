@@ -15,6 +15,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { compactDecodedArrays } from '@ifc-lite/geometry/compact';
 import type { ColdGeometryProvider } from '@ifc-lite/renderer';
 import { decodeGeometryChunk, type GeometryChunkInfo } from '@ifc-lite/cache';
 
@@ -31,9 +32,11 @@ function heldBytes(lists: Iterable<readonly MeshData[]>): number {
   const buffers = new Set<ArrayBufferLike>();
   for (const meshes of lists) for (const mesh of meshes) {
     const source = mesh.appearanceSource;
-    // A compact mesh (cache v29) holds its payload (records, indices and the per-row arrays); its f32 arrays would decode it.
+    // A compact mesh (cache v29) holds its payload (records, indices, per-row arrays) and any decode a read left on its shell;
+    // reading its f32 arrays here would decode it.
     const p = mesh.compact?.payload;
-    const geometry = p ? [p.records, p.indices, p.table, p.windows, p.bounds, p.cells, p.anchors, p.lodNormals] : [mesh.positions, mesh.normals, mesh.indices];
+    const geometry = p ? [p.records, p.indices, p.table, p.windows, p.bounds, p.cells, p.anchors, p.lodNormals, ...compactDecodedArrays(mesh)]
+      : [mesh.positions, mesh.normals, mesh.indices];
     for (const view of [...geometry, mesh.entityIds,
       mesh.uvs, mesh.texture?.rgba, source?.indices, source?.sourceIndices, source?.cornerIndices]) {
       if (view) buffers.add(view.buffer);

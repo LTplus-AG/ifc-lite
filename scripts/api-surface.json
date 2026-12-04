@@ -7210,6 +7210,7 @@
     "CompactRef: interface",
     "adoptCompactMeshes: function",
     "compactBounds: function",
+    "compactDecodedArrays: function",
     "compactHydrationStats: function",
     "compactMeshBounds: function",
     "compactRow: function",

@@ -129,6 +129,10 @@ describe('v29 compact rows', () => {
     const [mesh] = compactMeshes(boxPayload(1, 600, { anchors: true }), 600, [10, 0, 0]);
     const adopted = [...mesh.positions];
     (mesh as { origin?: [number, number, number] }).origin = [110, 0, 0]; // e.g. a model moved before the delayed write
+    let order: readonly MeshData[] = [];
+    await buildGeometrySectionV13([mesh], coordInfo, { compress: false, onOrder: (meshes) => { order = meshes; } });
+    expect(order, 'the stored order names the live mesh, not its f32 copy (the snapshot matches by identity)').toEqual([mesh]);
+    expect(order[0]).toBe(mesh);
     const { byId } = await roundTrip([mesh], false);
     const read = byId.get(600)!;
     expect(read.compact, 'its records would reopen it in the adopted frame').toBeUndefined();

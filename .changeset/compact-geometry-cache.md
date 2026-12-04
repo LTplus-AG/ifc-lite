@@ -1,5 +1,6 @@
 ---
 "@ifc-lite/cache": minor
+"@ifc-lite/geometry": minor
 "@ifc-lite/renderer": patch
 "@ifc-lite/viewer": patch
 ---
@@ -10,3 +11,4 @@ Compact-geometry loads now write the warm-reopen cache and scene snapshot. A reo
 - `@ifc-lite/renderer`: a finished-scene snapshot can now be captured from a scene that draws compact pages. It holds the bucket batches only. A hydrating reopen queues its compact meshes for pages again, keeping the verdicts the cold load reached.
 - `@ifc-lite/viewer`: a compact load is cacheable and keyed apart (`-cg`), so a load with compact geometry off never reads its entry.
 - `@ifc-lite/viewer`: after a scene-snapshot reopen, Home frames the box the original load framed (type-hidden elements left out) instead of the full scene box, so it matches a fresh load.
+- `@ifc-lite/geometry/compact`: `compactDecodedArrays(mesh)` reports the f32 arrays a compact shell has decoded and keeps, without decoding it, so a memory budget can count them.

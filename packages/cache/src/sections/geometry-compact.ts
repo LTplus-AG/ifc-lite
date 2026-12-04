@@ -103,6 +103,7 @@ export function storableMeshes(meshes: MeshData[]): MeshData[] {
     if (!moved(mesh)) return mesh;
     const copy = copyMeshShell(mesh);
     materializeCompactMesh(copy);
+    delete copy.appearanceSource; // the decode is re-welded: no provenance maps onto it (the live mesh keeps its own)
     return copy;
   });
 }

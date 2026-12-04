@@ -198,6 +198,20 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
   });
 
+  it('an all-compact load whose meshes are still queued for pages (admission pending) also ends its capture', async () => {
+    const gpu = fakeGpu();
+    const scene = await newScene();
+    const out: { dropped: string | null } = { dropped: null };
+    scene.captureNextFinalize(() => assert.fail('captured a scene whose meshes never reached a page'), (reason) => { out.dropped = reason; });
+    scene.clearFlatGeometry();
+    scene['quantizedBatchesEnabled'] = false;
+    scene.beginQuantizedProbe();
+    scene.queueMeshes(compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }]));
+    await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+    assert.equal(out.dropped, 'not-exact');
+    assert.equal(scene['snapshots'].capturing, false);
+  });
+
   it('refuses a reopen whose compact meshes are not the ones the snapshot left out, and adopts nothing paged', async () => {
     const gpu = fakeGpu();
     const { captured } = await coldLoad(load(), gpu);

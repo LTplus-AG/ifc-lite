@@ -86,10 +86,13 @@ export async function buildGeometrySectionV13(
   options: { compress?: boolean; compressInWorker?: boolean; onOrder?: (meshes: readonly MeshData[]) => void } = {}
 ): Promise<ArrayBuffer> {
   const compress = options.compress ?? true;
-  const { validMeshes, actualTotalVertices, actualTotalTriangles } = validateMeshes(storableMeshes(meshes));
+  const stored = storableMeshes(meshes);
+  const { validMeshes, actualTotalVertices, actualTotalTriangles } = validateMeshes(stored);
   const pool = collectSourcePool(validMeshes);
   const groups = groupMeshesIntoChunks(validMeshes, undefined, pool);
-  options.onOrder?.(groups.flat());
+  // The order names the caller's meshes: a moved compact mesh's stored f32 copy reports as the live mesh it stands for.
+  const live = stored === meshes ? null : new Map(stored.map((mesh, i) => [mesh, meshes[i]]));
+  options.onOrder?.(live ? groups.flat().map((mesh) => live.get(mesh)!) : groups.flat());
 
   // Serialize (and optionally compress) every chunk record. Concurrency is
   // BOUNDED: a large model produces hundreds of chunks, and an unbounded

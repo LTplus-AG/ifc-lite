@@ -548,6 +548,7 @@ const direct = [
     const run = (c) => runFlex(lowered({ ...base, flex: [c] }))[0].problems.length === 0;
     return run({ values: { w: len('3.25') }, expect: { error: 'range', geometry: 'none' } }) && run({ values: { w: len('1.45') }, expect: { error: 'step', geometry: 'none' } })
       && run({ values: { w: len('1.4') }, expect: { properties: { 'x::W': len('1.4') } } }) && !run({ values: { w: len('3.25') }, expect: {} })
+      && !run({ values: { w: len('1.4') }, expect: { properties: { 'x::W': len('1.5') } } }) && !run({ values: { w: len('1.4') }, expect: { properties: { 'x::Q': len('1.4') } } })
       && run({ values: { w: len('1') }, expect: { ports: { p: { frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'PIPE', flow: 'SINK', size: 1 } } } })
       && !run({ values: { w: len('1') }, expect: { ports: {} } }); }],
   ['a rejected value or an error reaching a port or property means no geometry, whatever the case expects', () => {
@@ -558,6 +559,15 @@ const direct = [
       && run({ values: { w: len('1') }, expect: { error: 'evaluation', geometry: 'none' } }) && !run({ values: { w: len('1') }, expect: { error: 'evaluation' } })
       && run({ values: { w: len('2') }, expect: { error: 'evaluation', geometry: 'none' } }) && !run({ values: { w: len('2') }, expect: { error: 'evaluation' } })
       && run({ values: { w: len('1.5') }, expect: {} }) && !run({ values: { w: len('1.5') }, expect: { geometry: 'none' } }); }],
+  ['a failed error check skips ports and properties; a tool error there is a problem of the case; each property is compared on its own', () => {
+    const w = { w: { type: 'length', default: len('1') } };
+    const problems = (d) => runFlex(lowered(d))[0].problems.join('; ');
+    return problems({ inputs: w, checks: { nonZero: { expr: '= w > 0 m', severity: 'error' } }, properties: { 'x::R': '= 1 m / w' },
+      flex: [{ values: { w: len('0') }, expect: { checks: { nonZero: 'fail' }, geometry: 'none' } }] }) === ''
+      && problems({ inputs: { ...w, n: { type: 'string', default: 'ab' } }, derived: { d: { type: 'length', expr: '= w' } }, properties: { 'x::L': '= len(n)' },
+        flex: [{ values: {}, expect: { derived: { d: len('1') } } }] }) === 'property x::L: evaluator does not implement len'
+      && problems({ inputs: w, properties: { 'x::A': '= 1 m / (w - 1 m)', 'x::B': '= w' },
+        flex: [{ values: { w: len('1') }, expect: { error: 'evaluation', geometry: 'none', properties: { 'x::B': len('7') } } }] }) === 'property x::B: expected 7, computed 1'; }],
   ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [
     { inputs: {}, id: 'Example.org/x' }, { inputs: {}, classification: [{ system: 'ETIM', code: 'EC1', uri: 'file:///etc/passwd' }] },
     { inputs: {}, classification: [{ system: 'ETIM' }] }, { inputs: {}, uri: 'https://user@example.org/x' },
@@ -760,13 +770,18 @@ const direct = [
       v('= a.x', { datums: { a: { plane: 'x', at: '= 0 m' } } }),
       v('= q.x', { derived: { q: { type: 'length', expr: '= 1 m' } } }),
     ].every((d) => throws(() => lower(d))) && !throws(() => lower(v('= host.thickness', ctx))); }],
-  ['a field path on handedness, or on a repeat index in its key or body, is a load error; outside the repeat the index name is free', () => {
+  ['a field path on handedness, or on a repeat index in its key or body, is a load error; in its count and after the repeat the index name is free', () => {
     const rep = (index, x, y = '= 1 m') => ({ language: 'ifcx-param/1.1', representations: [{ identifier: 'Body',
       ops: [{ op: 'repeat', id: 'r', index, count: 2, max: 2, body: { op: 'block', id: 'b', x, y, z: '= 1 m' } }, { op: 'block', id: 'c', x: '= 1 m', y, z: '= 1 m' }] }] });
     const ctx = { context: { i: { from: 'parent', provides: { x: { type: 'length' } } } } };
+    // Repeat i with members replaced, then a sibling block whose y is given.
+    const at = (members, y = '= 1 m') => ({ language: 'ifcx-param/1.1', inputs: {}, representations: [{ identifier: 'Body', ops: [
+      { op: 'repeat', id: 'r', index: 'i', count: 2, max: 2, body: { op: 'block', id: 'b', x: '= 1 m', y: '= 1 m', z: '= 1 m' }, ...members },
+      { op: 'block', id: 'c', x: '= 1 m', y, z: '= 1 m' }] }] });
     return throws(() => lower({ language: 'ifcx-param/1.1', inputs: {}, properties: { 'x::P': '= handedness.x' } }))
       && throws(() => lower({ inputs: {}, ...rep('i', '= i.x') })) && !throws(() => lower({ inputs: {}, ...rep('i', '= 1 m') }))
-      && !throws(() => lower({ inputs: {}, ...ctx, ...rep('j', '= 1 m', '= i.x') })); }],
+      && !throws(() => lower({ inputs: {}, ...ctx, ...rep('j', '= 1 m', '= i.x') }))
+      && throws(() => lower(at({ key: '= i.x' }))) && !throws(() => lower(at({ count: '= i.x' }))) && !throws(() => lower(at({}, '= i.x'))); }],
   ['a field path on a lambda variable is pending and loads, whatever input it shadows; outside the lambda it is checked', () => {
     const d = (expr) => ({ language: 'ifcx-param/1.2', inputs: { w: { type: 'length', default: len('1') } }, derived: { r: { type: 'length', expr } } });
     return !throws(() => lower(d('= sum(map(range(3), w => w.x))'))) && !throws(() => lower(d('= sum(map(range(3), v => v.x))')))

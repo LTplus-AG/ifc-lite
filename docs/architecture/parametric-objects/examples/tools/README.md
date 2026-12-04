@@ -112,7 +112,9 @@ derived value, check or interface output has `expr`, an anchor `point`, or a dat
 defining pairs; a missing `language`; that a `use` op's `values` or a `properties` keyed exactly
 `op` and `args` is an id map, which it reads as an AST node and rejects. A flex case's `error`
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
-error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check.
+error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check,
+after which no port or property is evaluated. Each port and property is evaluated on its own; one
+the example evaluator cannot evaluate fails that case.
 
 ### What `verify.mjs` checks
 

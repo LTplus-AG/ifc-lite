@@ -405,7 +405,6 @@ function uses(d, see) {
 function releaseCheck(d) {
   if (!Object.hasOwn(d, 'language')) return [];
   const declared = LANGUAGES.indexOf(d.language);
-  if (declared < 0) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
   let needed = 0;
   uses(d, (since, kind, name, where) => {
     if (since === undefined) throw new Error(`${where}: ${kind} ${typeof name === 'string' ? name : JSON.stringify(name)} is in no release`);
@@ -528,26 +527,30 @@ function loadChecks(d) {
   const pending = (t) => t === 'layerSet' || t === 'profileSet';
   const names = new Set([...Object.entries(d.inputs || {}).filter(([, x]) => !pending(x?.type)).map(([k]) => k),
     ...Object.keys(d.derived || {}), ...Object.keys(d.tables || {}), ...Object.keys(enums), ...Object.keys(d.datums || {}), 'handedness']);
-  // `indexes` holds the repeat indexes in scope, `lambdas` the lambda variables, which shadow any name.
-  const visitAst = (n, indexes, lambdas) => {
-    const field = n.op === 'ref' && n.args.length > 1 && !lambdas.has(n.args[0]);
-    if (field && (names.has(n.args[0]) || indexes.has(n.args[0]))) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
+  // `fieldless` holds the names in scope that cannot take a field: a repeat index joins it in its
+  // repeat's key and body, and a lambda variable, which shadows any name, leaves it in its body.
+  const visitAst = (n, fieldless) => {
+    if (n.op === 'ref' && n.args.length > 1 && fieldless.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
     if (n.op === 'lookup') {
       const t = own(d.tables, n.args[0].args[0]);
       if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
     }
-    if (n.op === 'lambda' && typeof n.args[0] === 'string') return visitAst(n.args[1], indexes, new Set([...lambdas, n.args[0]]));
-    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, indexes, lambdas);
+    if (n.op === 'lambda' && typeof n.args[0] === 'string') {
+      const inner = new Set(fieldless); inner.delete(n.args[0]);
+      if (typeof n.args[1] !== 'string') visitAst(n.args[1], inner);
+      return;
+    }
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, fieldless);
   };
-  const walk = (x, indexes) => {
-    if (isAstNode(x)) return visitAst(x, indexes, new Set());
-    if (Array.isArray(x)) return x.forEach((v) => walk(v, indexes));
+  const walk = (x, fieldless) => {
+    if (isAstNode(x)) return visitAst(x, fieldless);
+    if (Array.isArray(x)) return x.forEach((v) => walk(v, fieldless));
     if (!isPlainObject(x)) return;
     if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
-    const inner = x.op === 'repeat' && typeof x.index === 'string' ? new Set([...indexes, x.index]) : indexes;
-    for (const [k, v] of Object.entries(x)) walk(v, k === 'key' || k === 'body' ? inner : indexes);
+    const inner = x.op === 'repeat' && typeof x.index === 'string' ? new Set([...fieldless, x.index]) : fieldless;
+    for (const [k, v] of Object.entries(x)) walk(v, k === 'key' || k === 'body' ? inner : fieldless);
   };
-  for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, new Set());
+  for (const [k, v] of Object.entries(d)) if (WALKED.includes(k)) walk(v, names);
   return releaseCheck(d);
 }
 export function lower(doc) {

@@ -257,10 +257,11 @@ export function runFlex(doc, packages = {}) {
   (doc.flex || []).forEach((c, i) => {
     const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
     const problems = [];
+    const geometryProblem = (geometry) => { if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected'); };
     const rejected = checkValues(doc, given);
     if (rejected || c.expect.error === 'range' || c.expect.error === 'step') {
       if (rejected !== c.expect.error) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${rejected ?? 'none'}`);
-      if ((c.expect.geometry === 'none') !== Boolean(rejected)) problems.push(rejected ? 'a value was rejected, but geometry is expected' : 'expected no geometry');
+      geometryProblem(!rejected);
       results.push({ index: i + 1, problems, derived: {}, checks: {} });
       return;
     }
@@ -274,21 +275,28 @@ export function runFlex(doc, packages = {}) {
     for (const [id, want] of Object.entries(c.expect.checks || {})) if (own(r.checks, id) !== want) problems.push(`check ${id}: expected ${want}, computed ${own(r.checks, id)}`);
     // A check that failed through an error fails the case: the expected result was not computed.
     for (const [id, message] of Object.entries(r.errors)) problems.push(`check ${id}: ${message}`);
-    // Ports and properties as the derived record and type node store them, all evaluated; an
-    // evaluation error there is what `error: "evaluation"` expects.
+    // Ports and properties as the derived record and type node store them, each evaluated on its
+    // own; an evaluation error there is what `error: "evaluation"` expects. After a failed `error`
+    // check evaluation ends: no port or property is written.
     let raised = null;
-    try {
-      const got = evalPorts(doc, e.ev);
-      if (c.expect.ports && jcs(got) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(got)}`);
-      for (const [k, p] of Object.entries(doc.properties || {})) {
+    const attempt = (what, fn) => {
+      try { fn(); } catch (err) {
+        if (err instanceof EvaluationError) raised = 'evaluation'; else problems.push(`${what}: ${err.message}`);
+      }
+    };
+    if (r.geometry) {
+      attempt('ports', () => {
+        const got = evalPorts(doc, e.ev);
+        if (c.expect.ports && jcs(got) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(got)}`);
+      });
+      for (const [k, p] of Object.entries(doc.properties || {})) attempt(`property ${k}`, () => {
         const got = e.ev(propExpr(p)); const want = own(c.expect.properties || {}, k);
         if (want !== undefined && !Object.is(si(want), got)) problems.push(`property ${k}: expected ${si(want)}, computed ${got}`);
-      }
-    } catch (err) { if (!(err instanceof EvaluationError)) throw err; raised = 'evaluation'; }
+      });
+    }
     for (const k of Object.keys(c.expect.properties || {})) if (!Object.hasOwn(doc.properties || {}, k)) problems.push(`property ${k}: not declared`);
     if ((c.expect.error ?? null) !== raised) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${raised ?? 'none'}`);
-    const geometry = r.geometry && !raised;
-    if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected');
+    geometryProblem(r.geometry && !raised);
     results.push({ index: i + 1, problems, derived: r.derived, checks: r.checks });
   });
   return results;

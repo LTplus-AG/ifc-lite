@@ -297,9 +297,11 @@ and so is an id or key that is not NFC.
    member or a bare enum name is a load error. Input, derived and table names, datum names (1.1),
    context names (1.1), `handedness`, and a `repeat` index name within that repeat's `key` and
    `body` lower to `ref` (`{"op": "ref", "args": ["depth"]}`); a name that is not declared or bound
-   there is a load error. A repeat index name joins the [shared namespace](#definition-documents):
-   one equal to a name in it, `handedness` included, is a load error. Any other name followed by `.`
-   and a field is a field path, which lowers to one `ref` whose args are the name and then each
+   there is a load error. A repeat index is in scope in that repeat's `key` and `body` only. One
+   equal to a name declared in the [shared namespace](#definition-documents), `handedness`
+   included, is a load error. Two repeats that are not nested may use the same index name; whether
+   a nested repeat may reuse an outer index is open ([Annex C](#annex-c-open-items) item 46). Any
+   other name followed by `.` and a field is a field path, which lowers to one `ref` whose args are the name and then each
    field, `{"op": "ref", "args": ["host", "thickness"]}` (the field-path row of
    [Builtins](#builtins)). A field path is allowed only on a context name; on a datum, a table, a
    derived value, `handedness`, a `repeat` index or an input of any type other than `layerSet` and

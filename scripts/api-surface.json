@@ -6151,6 +6151,7 @@
     "AnonymizeResult: interface",
     "ApplySimplifiedGeometryOptions: interface",
     "ConversionLossEntry: interface",
+    "ConversionLossOptions: interface",
     "ConversionLossReport: interface",
     "CsvCellOptions: interface",
     "DemeshApplyReport: interface",

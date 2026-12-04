@@ -261,7 +261,7 @@ function entryAfterRestoration(
   };
 }
 
-/** `sourcePrePasses: false`: the export runs no whole, unedited export's source pre-passes (a merged, partial or edited one, #12692). */
+/** `sourcePrePasses: false` for a merged, partial or edited export: the face set preview is skipped, as such an export converts none (#12692). */
 export interface ConversionLossOptions { sourcePrePasses?: boolean }
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.

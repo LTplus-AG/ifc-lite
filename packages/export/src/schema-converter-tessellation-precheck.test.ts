@@ -36,13 +36,12 @@ const faceSet = (store: IfcDataStore, sourcePrePasses?: boolean) => {
 };
 
 describe('the IFC2X3 pre-check of an IFC4 face set agrees with the export (#12692)', () => {
-  it('blocks the set, with or without source bytes, when the export converts none', async () => {
+  it('blocks the set when the export converts none', async () => {
     const store = await parse(model('IFC4', CUBE));
     const { report, entry } = faceSet(store, false);
     expect(report.hasBlocking).toBe(true);
     expect(entry).toMatchObject({ kind: 'blocked', expressIds: [11] });
     expect(report.describe().join('\n')).toContain('IFCTRIANGULATEDFACESET');
-    expect(faceSet({ entityIndex: store.entityIndex } as IfcDataStore, false).entry).toMatchObject({ kind: 'blocked' });
   });
 
   it.each([

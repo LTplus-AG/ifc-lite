@@ -53,6 +53,7 @@ export {
   analyzeConversionLoss,
   classifyEntityTypeConversion,
   type ConversionLossReport,
+  type ConversionLossOptions,
   type ConversionLossEntry,
   type EntityConversionInfo,
   type EntityConversionKind,

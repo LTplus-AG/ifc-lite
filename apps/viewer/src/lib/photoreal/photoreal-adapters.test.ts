@@ -171,6 +171,17 @@ describe('collectPhotorealScene', () => {
     assert.equal(collectPhotorealScene(sourceOf(meshes)).pieces, 1);
   });
 
+  it('uses the owner type for untyped flat meshes and keeps explicitly typed walls (#12386)', async () => {
+    const space = triangle(1, [20, 0, 0], grey);
+    const wall = triangle(2, [0, 0, 0], grey, { ifcType: 'IfcWall' });
+    const visibility = { ownerType: () => 'IfcSpace' };
+    const expected = collectPhotorealScene(sourceOf([wall]), visibility);
+    const source = sourceOf([space, wall]);
+    assert.equal(expected.triangles, 1);
+    assert.deepEqual(collectPhotorealScene(source, visibility), expected);
+    assert.equal(await collectPhotorealSceneAsync(source, visibility, { unchangedFrom: expected.signature }), null);
+  });
+
   it('skips pieces whose normals do not match their positions', () => {
     const scene = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey, { normals: new Float32Array(0) })]));
     assert.equal(scene.pieces, 0);

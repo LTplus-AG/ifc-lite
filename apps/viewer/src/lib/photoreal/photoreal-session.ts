@@ -8,7 +8,7 @@ import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal
 import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
-  PhotorealBlockedError, photorealBlocker, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
+  hasPhotorealEntity, PhotorealBlockedError, photorealBlocker, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
 } from './photoreal-watch.js';
 import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
@@ -258,7 +258,7 @@ export class PhotorealSession {
     const key = this.readContentKey(frame);
     if (key !== this.content.key) {
       const scene = this.options.renderer.getScene();
-      if (!this.content.update(frame, this.readContentRevision(), (id) => scene.hasMeshData(id) || scene.isInstancedEntity(id))) {
+      if (!this.content.update(frame, this.readContentRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType))) {
         this.pauseTracing();
         this.hideOverlay();
       }

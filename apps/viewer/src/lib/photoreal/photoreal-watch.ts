@@ -14,7 +14,9 @@
  *     put a different picture on screen than the one the user set up.
  */
 
-import type { RenderOptions } from '@ifc-lite/renderer';
+import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import { isPhotorealExcludedType } from './photoreal-merged-mesh.js';
+import type { PhotorealVisibility } from './photoreal-scene.js';
 
 /**
  * `empty`: nothing visible to trace (every model unloaded, or everything hidden).
@@ -59,6 +61,21 @@ function visibilityKey(ids: ReadonlySet<number> | null | undefined): number {
 /** Geometry revisions include paging events that the collector may filter out. */
 export function photorealContentKey(frame: WatchedOptions, geometryRevision: number): string {
   return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}`;
+}
+
+/** Check indexed geometry without expanding instances or extracting ordinary batches. */
+export function hasPhotorealEntity(
+  scene: Pick<ReturnType<Renderer['getScene']>, 'hasMeshData' | 'isInstancedEntity' | 'getMeshDataPieces'>,
+  id: number,
+  ownerType: NonNullable<PhotorealVisibility['ownerType']>,
+): boolean {
+  if (!scene.hasMeshData(id) && !scene.isInstancedEntity(id)) return false;
+  if (!isPhotorealExcludedType(ownerType(id))) return true;
+  // A typed flat piece takes precedence over its owner type. Extracted
+  // merged pieces and materialized instances carry no IFC type.
+  return scene.getMeshDataPieces(id)?.some(
+    (piece) => !!piece.ifcType && !isPhotorealExcludedType(piece.ifcType) && piece.geometryClass !== 2,
+  ) ?? false;
 }
 
 /** Compare a small visibility edit against the scene's indexed owner IDs. */

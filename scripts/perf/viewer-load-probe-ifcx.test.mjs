@@ -77,6 +77,15 @@ test('an IFCX sample on a page that still holds an earlier open\'s model fails w
   assert.equal(open.interactiveMs, undefined);
 });
 
+// #12758: an earlier load whose trace starts inside the clock's slack window is still a stale model.
+test('a model present when the clock was armed is stale even when its trace falls in the window', () => {
+  page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
+  globalThis.__benchSettle.before = ['m'];
+  assert.match(interactiveProbeIfcx(1).error, /needs a fresh page/);
+  globalThis.__benchSettle.before = [];
+  assert.ok(!interactiveProbeIfcx(1)?.error, 'an empty page accepts one composed load');
+});
+
 // #12753: several .ifcx files open as one composed load (useFileCommands.tsx routeOpenedFiles), not one per file.
 test('several IFCX files open as one composed stack: the clock and the rule wait for one load', async () => {
   const counts = [];
@@ -185,7 +194,10 @@ test('an A/A over one fixture is a floor for a comparison over that fixture only
   const { fileURLToPath } = await import('node:url');
   const script = fileURLToPath(new URL('./load-scoreboard-ifcx.mjs', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'ifcx-subset-'));
-  const run = (...args) => spawnSync(process.execPath, [script, 'run', ...args], { encoding: 'utf8' });
+  // No DISPLAY: the child stops before any browser launch, even on a benchmark host.
+  const env = { ...process.env };
+  delete env.DISPLAY;
+  const run = (...args) => spawnSync(process.execPath, [script, 'run', ...args], { encoding: 'utf8', env });
   try {
     const [dist, dist2] = ['dist', 'dist2'].map((name) => { const d = join(dir, name); mkdirSync(d); writeFileSync(join(d, 'index.html'), ''); return d; });
     const [one] = committedPlan.fixtures.map((f) => f.name);

@@ -156,7 +156,7 @@ function armLoadClock(count) {
   };
   const isPublished = (s) => { const models = modelsOf(s); return models.length >= count && models.every((m) => m.ifcDataStore); };
   const frame = (key) => requestAnimationFrame(() => { st[key] = performance.now(); });
-  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null };
+  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null, before: [...(store.getState().models?.keys?.() ?? [])] };
   st.unsub = store.subscribe((s) => {
     const ok = isSettled(s);
     if (ok && !st.prev) { st.at = performance.now(); st.settlePaint = null; frame('settlePaint'); }

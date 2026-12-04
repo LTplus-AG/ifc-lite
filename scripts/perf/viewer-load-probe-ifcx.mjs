@@ -57,7 +57,8 @@ export function interactiveProbeIfcx(count) {
   // armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an earlier open would
   // keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens each sample in a
   // fresh context; anything else is a failed sample, not a quietly worse mark.
-  const stale = [...(s.models?.keys?.() ?? [])].filter((id) => !loads.some((l) => l.loadId === id));
+  // Models present when the clock was armed (st.before) are stale even if their trace falls in the window.
+  const stale = [...(s.models?.keys?.() ?? [])].filter((id) => (st.before ?? []).includes(id) || !loads.some((l) => l.loadId === id));
   if (stale.length) return { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
   // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
   const failed = mine.find((m) => m?.loadState === 'error');

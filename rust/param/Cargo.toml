@@ -2,6 +2,9 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+# Workspace member only: not on crates.io yet. It joins CRATES in
+# scripts/lib/crates-io.mjs (and loses `publish = false`) in the PR that first
+# publishes it; enrolling earlier makes check:rust-semver report NO_BASELINE.
 [package]
 name = "ifc-lite-param"
 version.workspace = true
@@ -13,6 +16,7 @@ description = "Reference evaluator for ifcx-param parametric object definitions"
 keywords = ["ifc", "ifcx", "parametric", "bim", "aec"]
 categories = ["data-structures"]
 readme = "README.md"
+publish = false
 include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
 
 [lints]

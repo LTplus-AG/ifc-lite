@@ -109,8 +109,8 @@ These are review prompts grounded in the preserved texts, not compatibility ruli
 
 ## Distribution scope for this release
 
-* **crates.io:** the ten crates in `scripts/lib/crates-io.mjs` (core, clash,
-  geometry, processing, landxml, export, ffi, wasm, geometry-runtime, param) are
+* **crates.io:** the nine crates in `scripts/lib/crates-io.mjs` (core, clash,
+  geometry, processing, landxml, export, ffi, wasm, geometry-runtime) are
   source packages. `cargo package
   --list` is the archive selection check, not a build or publication. Their
   lists contain source, tests/fixtures, documentation and Cargo metadata, no SDK

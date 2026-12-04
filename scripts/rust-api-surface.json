@@ -826,8 +826,5 @@
     "WorkerCommand": "enum { Boolean { left: BrepHandle; operation: BooleanOperation; right: BrepHandle }; CreateBox { origin: [f64; 3]; size: [f64; 3] }; CreateCylinder { height: f64; origin: [f64; 3]; radius: f64 }; Incarnation; IsManifold { solid: BrepHandle }; Release { solid: BrepHandle }; Tessellate { angle_degrees: f64; chord_metres: f64; limits: MeshLimits; solid: BrepHandle }; Volume { relative_accuracy: f64; solid: BrepHandle } }",
     "WorkerError": "enum { InvalidArgument(&'static str); Io(std::io::Error); Kernel { message: String; status: i32 }; Protocol(&'static str); ResourceLimit(&'static str); Unqualified(&'static str); WrongWorker }",
     "WorkerResult": "enum { Incarnation(u64); Manifold(bool); Mesh(TessellatedMesh); Released; Solid(BrepHandle); Volume(f64) }"
-  },
-  "ifc-lite-param": {
-    "VERSION": "const"
   }
 }

@@ -20,7 +20,7 @@ On each release, the following are published automatically:
 
 **npm:** every non-private `@ifc-lite/*` package + `create-ifc-lite`
 
-**crates.io (10 crates, `scripts/lib/crates-io.mjs`):** `ifc-lite-core`, `ifc-lite-clash`, `ifc-lite-geometry`, `ifc-lite-processing`, `ifc-lite-landxml`, `ifc-lite-export`, `ifc-lite-ffi`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`, `ifc-lite-param`
+**crates.io (9 crates, `scripts/lib/crates-io.mjs`):** `ifc-lite-core`, `ifc-lite-clash`, `ifc-lite-geometry`, `ifc-lite-processing`, `ifc-lite-landxml`, `ifc-lite-export`, `ifc-lite-ffi`, `ifc-lite-wasm`, `ifc-lite-geometry-runtime`
 
 **GitHub Releases:** the root `v<version>` release, and a separate `server-v<server-bin version>` release for `@ifc-lite/server-bin` that carries the server binaries for 6 platforms (`.github/workflows/server-binaries.yml` builds them only for `server-v*` releases)
 

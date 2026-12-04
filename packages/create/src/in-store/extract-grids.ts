@@ -217,6 +217,14 @@ export function extractGridAxesForStorey(
   // The storey and every spatial ancestor (building, site, project), storey first.
   const hosts: number[] = [];
   for (let id: number | undefined = storeyId; id !== undefined && !hosts.includes(id); id = parentOf.get(id)) hosts.push(id);
+  // Architect convention: a grid shows on every storey plan. A grid contained
+  // in a sibling storey of the same building applies here too; its frame is
+  // converted through the same storey chain as any other grid.
+  for (const ancestor of hosts.slice(1)) {
+    for (const child of aggregated.get(ancestor) ?? []) {
+      if (!hosts.includes(child) && (effectiveMemberType(store, lookup, child) ?? '').toUpperCase() === 'IFCBUILDINGSTOREY') hosts.push(child);
+    }
+  }
   const gridIds = new Set<number>();
   for (const host of hosts) {
     for (const member of [...(contained.get(host) ?? []), ...(aggregated.get(host) ?? [])]) {

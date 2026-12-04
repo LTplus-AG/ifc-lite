@@ -308,13 +308,14 @@ describe('headless plans draw door and window symbols (#10932)', () => {
     const expected = symbolsOf(drawing, 'door').flatMap(symbol => symbol.lines);
     expect(expected.length).toBeGreaterThan(1);
     const coordinateTransform = ({ x, y }: { x: number; y: number }) => ({ x: 12 - 2 * y, y: -4 + 2 * x });
+    // A plan's drawing Y is negated before the transform: DXF is Y-up (#12563).
     const entities = parseDxf(exportToDXF(drawing, { coordinateTransform })).entities
       .filter(entity => entity.kind === 'line')
       .filter(entity => entity.layer === 'IFC-SYMBOLS');
     expect(entities).toHaveLength(expected.length);
     for (const [i, line] of entities.entries()) {
-      expectPoint({ x: line.x1, y: line.y1 }, 12 - 2 * expected[i].start.y, -4 + 2 * expected[i].start.x);
-      expectPoint({ x: line.x2, y: line.y2 }, 12 - 2 * expected[i].end.y, -4 + 2 * expected[i].end.x);
+      expectPoint({ x: line.x1, y: line.y1 }, 12 + 2 * expected[i].start.y, -4 + 2 * expected[i].start.x);
+      expectPoint({ x: line.x2, y: line.y2 }, 12 + 2 * expected[i].end.y, -4 + 2 * expected[i].end.x);
     }
   });
 

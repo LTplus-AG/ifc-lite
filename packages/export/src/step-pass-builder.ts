@@ -344,10 +344,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
   // The source pre-passes below read source types and references, so only an unedited full export arms them.
-  const uneditedFull = (): boolean => (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly
-    && !options.subsetEntityIds && !excludeGeometry;
-  // #12611: indexed poly curves written as polylines.
-  if (schema === 'IFC2X3' && uneditedFull()) pass.enums.curves.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
+  const uneditedFull = () => (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry;
+  if (schema === 'IFC2X3' && uneditedFull()) pass.enums.curves.fromSource(new SourceRecords(dataStore), sourceSchema, schema); // #12611
   // The schema pair is tested first (the document pairs include the structural ones): no other export reads the options here.
   if (documentLinksApply(sourceSchema, schema) && uneditedFull() && options.includeRelationships !== false) {
     const source = new SourceRecords(dataStore);

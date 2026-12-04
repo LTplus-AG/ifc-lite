@@ -257,16 +257,9 @@ function entryAfterRestoration(
   };
 }
 
-/** How the export that follows the preview will run. */
-export interface ConversionLossOptions {
-  /**
-   * False when that export does not run the source pre-passes of an unedited
-   * full `StepExporter` export (a `MergedExporter` merge): the records only
-   * they convert are then previewed as the export will refuse them. Read by
-   * the indexed-curve conversion (#12611).
-   */
-  sourcePrePasses?: boolean;
-}
+/** `sourcePrePasses: false` when the export that follows runs none of an unedited full `StepExporter` export's source
+ *  pre-passes (a `MergedExporter` merge), so the records only they convert preview as refused (#12611). */
+export interface ConversionLossOptions { sourcePrePasses?: boolean }
 
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.

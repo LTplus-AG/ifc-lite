@@ -17,7 +17,8 @@
  * could have written it, so it counts as typed too.
  */
 
-import type { TitleBlockConfig, TitleBlockField } from '@ifc-lite/drawing-2d';
+import { useMemo } from 'react';
+import type { DrawingSheet, TitleBlockConfig, TitleBlockField } from '@ifc-lite/drawing-2d';
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
 import { drawnSectionPlane } from '@/lib/drawing/drawn-section-plane';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -43,7 +44,7 @@ function autoValue(field: TitleBlockField, ctx: SheetTitleBlockContext): string 
     : field.autoPopulateSource === 'date.today' ? ctx.date
     : field.autoPopulateSource === 'drawing.title' ? ctx.drawingTitle
     : undefined;
-  return value ? value : undefined;
+  return value; // '' is a resolved value too: a model without a project name clears an earlier auto name
 }
 
 /** `titleBlock` with its auto-populated, not user-owned fields filled from `ctx`; itself when none changes. */
@@ -123,4 +124,17 @@ export function printedTitleBlock(
   const state = useViewerStore.getState();
   const filled = resolveSheetTitleBlock(titleBlock, sheetTitleBlockContext({ ...drawnSectionPlane(state), ...plane }, state));
   return titleBlockWithEffectiveScale(filled, requestedScaleFactor, effectiveScaleFactor);
+}
+
+/**
+ * The fields `sheet` prints, for the title block editor: re-resolved when the
+ * cut on screen or the loaded models change (`printedTitleBlock` reads both
+ * from the store, which a memo keyed on the sheet alone would not see).
+ */
+export function usePlacedTitleBlockFields(sheet: DrawingSheet | null): TitleBlockField[] {
+  const drawnPlane = useViewerStore((s) => s.drawing2DPlane);
+  const sectionPlane = useViewerStore((s) => s.sectionPlane);
+  const models = useViewerStore((s) => s.models);
+  // The store values are dependencies the callback reads through `printedTitleBlock`.
+  return useMemo(() => (sheet ? printedTitleBlock(sheet.titleBlock, sheet.scale.factor).fields : []), [sheet, drawnPlane, sectionPlane, models]);
 }

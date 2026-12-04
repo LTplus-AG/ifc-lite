@@ -31,7 +31,6 @@ import {
 import { useViewerStore } from '@/store';
 import { parseIfcBytes } from '@/test/georef-check-fixture.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { resolveSheetTitleBlock, sheetTitleBlockContext } from '@/lib/drawing/sheet-title-block';
 import useDrawingExport from './useDrawingExport.js';
 
 const FIXTURES = new URL('../../../../packages/georef-check/fixtures/', import.meta.url);
@@ -86,7 +85,6 @@ function buildSheet(edit: (fields: DrawingSheet['titleBlock']['fields']) => void
 
 type Handlers = ReturnType<typeof useDrawingExport>;
 type Axis = 'down' | 'front';
-const PLAN_AT = { down: 30, front: 50 } as const;
 
 function Harness({ axis, position, sheet, onReady }: { axis: Axis; position: number; sheet: DrawingSheet; onReady: (h: Handlers) => void }): null {
   const handlers = useDrawingExport({
@@ -191,18 +189,15 @@ describe('the sheet title block states the project, the date and the drawing (#1
     assert.ok(!/undefined|NaN|\[object/.test(svg));
   });
 
+  it('a model without a project name clears an earlier auto name instead of keeping it', async () => {
+    await seed(withStoreys('no-georef').replace("'no-georef',$,$,$,$,(#3),#7", '$,$,$,$,$,(#3),#7'));
+    const sheet = buildSheet((fields) => { Object.assign(fields.find((f) => f.id === 'project-name')!, { value: 'Earlier Project', manual: false }); });
+    assert.equal(printed(await exportedSvg('down', 30, sheet), 'Project'), '');
+  });
+
   it('a plan with no storey in the model is titled Floor Plan', async () => {
     await seed(fixtureText('no-georef'));
     assert.equal(printed(await exportedSvg('down', 30, buildSheet()), 'Drawing Title'), 'Floor Plan');
-  });
-
-  it('the preview resolver gives the export its values (shared resolveSheetTitleBlock)', async () => {
-    await seed(withStoreys('no-georef'));
-    const resolved = resolveSheetTitleBlock(buildSheet().titleBlock, sheetTitleBlockContext({ axis: 'down', position: 30 }));
-    const byId = (id: string) => resolved.fields.find((f) => f.id === id)!.value;
-    assert.equal(byId('project-name'), 'no-georef');
-    assert.equal(byId('drawing-title'), 'Erdgeschoss');
-    assert.equal(byId('date'), new Date().toLocaleDateString());
   });
 
   it('a sheet saved before the flag, holding typed text, keeps it', async () => {

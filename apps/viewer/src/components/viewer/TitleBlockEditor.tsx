@@ -26,7 +26,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { useViewerStore } from '@/store';
-import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
+import { usePlacedTitleBlockFields } from '@/lib/drawing/sheet-title-block';
 import { useTranslation } from '@/i18n';
 import type { TitleBlockField } from '@ifc-lite/drawing-2d';
 
@@ -84,12 +84,12 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
   });
   const [showRevisionForm, setShowRevisionForm] = useState(false);
 
+  const placed = usePlacedTitleBlockFields(activeSheet); // what the sheet prints (#12572)
   // Group fields by category
   const fieldGroups = useMemo(() => {
     if (!activeSheet) return { standard: [], custom: [] };
     const standard: TitleBlockField[] = [];
     const custom: TitleBlockField[] = [];
-    const placed = printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor).fields; // what the sheet prints (#12572)
     for (const [i, stored] of activeSheet.titleBlock.fields.entries()) {
       const field = stored.editable && !stored.autoPopulate ? stored : placed[i]; // a read-only Scale shows the sheet's own scale (#11581)
       if (STANDARD_FIELD_IDS.includes(field.id)) {
@@ -99,7 +99,7 @@ export function TitleBlockEditor({ open, onOpenChange }: TitleBlockEditorProps):
       }
     }
     return { standard, custom };
-  }, [activeSheet]);
+  }, [activeSheet, placed]);
 
   // Handle field value change
   const handleFieldChange = useCallback((fieldId: string, value: string) => {

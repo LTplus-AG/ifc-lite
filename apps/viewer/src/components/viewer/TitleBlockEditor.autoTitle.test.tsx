@@ -1,0 +1,38 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #12572: the title block editor shows the auto Drawing Title the preview and
+ * export print. With the editor open, changing the cut from a plan to a
+ * section must re-title the field, not leave the plan's title on screen.
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { cleanup, render } from '@/test/render.js';
+import { useViewerStore } from '@/store';
+import { createDefaultSheet } from '@/store/slices/sheetSlice';
+import { restoreSheet } from '@/store/slices/sheetSlice.validation';
+import { TitleBlockEditor } from './TitleBlockEditor.js';
+
+const initialPlane = useViewerStore.getState().sectionPlane;
+const plane = (axis: 'down' | 'front', enabled: boolean) => ({ ...initialPlane, axis, position: 50, enabled });
+
+afterEach(() => {
+  cleanup();
+  useViewerStore.setState({ activeSheet: null, sheetEnabled: false, drawing2DPlane: null, sectionPlane: plane('down', false) });
+});
+
+it('re-titles an auto Drawing Title when the cut changes while the editor stays open', () => {
+  const sheet = restoreSheet(createDefaultSheet());
+  assert.ok(sheet);
+  useViewerStore.setState({ activeSheet: sheet, sheetEnabled: true, drawing2DPlane: null, sectionPlane: plane('down', true) });
+  render(<TitleBlockEditor open onOpenChange={() => {}} />);
+  const title = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Drawing Title"]')?.value;
+  assert.equal(title(), 'Floor Plan');
+  act(() => { useViewerStore.setState({ sectionPlane: plane('front', true) }); });
+  assert.equal(title(), 'Section');
+});

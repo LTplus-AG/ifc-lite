@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_NORTH_ARROW } from './scale-bar-types.js';
-import { northArrowRotationFromTrueNorth, resolveNorthArrow } from './north-arrow-orientation.js';
+import { DEFAULT_NORTH_ARROW, northArrowRotationFromTrueNorth, resolveNorthArrow } from './scale-bar-types.js';
 
 describe('northArrowRotationFromTrueNorth (clockwise degrees from sheet-up = project +Y)', () => {
   it('TrueNorth (0, 1) is 0 degrees clockwise', () => {

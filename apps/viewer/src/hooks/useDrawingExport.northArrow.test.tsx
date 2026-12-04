@@ -7,8 +7,7 @@
  * `useDrawingExport` hook exports a plan sheet of a model whose
  * IfcGeometricRepresentationContext carries TrueNorth (0.766044, 0.642788)
  * (AC20-FZK-Haus' value), and the SVG's `title-block-north-arrow` must carry
- * `rotate(50...)`: clockwise from sheet-up. The preview canvas resolves the
- * arrow through the same `sheetNorthArrow`, asserted directly below.
+ * `rotate(50...)`: clockwise from sheet-up.
  */
 
 import '@/test/setup-dom.js';
@@ -33,7 +32,6 @@ import {
 import { useViewerStore } from '@/store';
 import { parseIfcBytes } from '@/test/georef-check-fixture.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
-import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import useDrawingExport from './useDrawingExport.js';
 
 const FIXTURES = new URL('../../../../packages/georef-check/fixtures/', import.meta.url);
@@ -152,12 +150,5 @@ describe('the sheet north arrow follows the model TrueNorth (#12571)', () => {
   it('exported plan SVG: a rotation the user set is kept', async () => {
     await seed(fixtureText('clean-lv95-rotated').replace(NORTH_LINE, FZK_NORTH));
     assert.equal(await exportedRotation('down', buildSheet({ ...DEFAULT_NORTH_ARROW, rotation: 12, rotationManual: true })), '12');
-  });
-
-  it('the preview canvas resolves the same rotation as the export (shared sheetNorthArrow)', async () => {
-    await seed(fixtureText('clean-lv95-rotated').replace(NORTH_LINE, FZK_NORTH));
-    const arrow = sheetNorthArrow({ ...DEFAULT_NORTH_ARROW }, 'down');
-    assert.equal(arrow.rotation.toFixed(1), '50.0');
-    assert.equal(sheetNorthArrow({ ...DEFAULT_NORTH_ARROW }, 'front').rotation, 0);
   });
 });

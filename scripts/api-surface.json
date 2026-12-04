@@ -6036,6 +6036,7 @@
     "makeEntityKey: function",
     "mergeCollinearLines: function",
     "mergeDrawingLines: function",
+    "northArrowRotationFromTrueNorth: function",
     "orCriteria: function",
     "outlineToProjectionLines: function",
     "parseDxf: function",
@@ -6062,6 +6063,7 @@
     "propertyCriterion: function",
     "renderFrame: function",
     "renderTitleBlock: function",
+    "resolveNorthArrow: function",
     "resolveObjectStyle: function",
     "reversePolygon: function",
     "signedAxisDepth: function",
@@ -7340,7 +7342,8 @@
     "collectGeorefFacts: function",
     "crsRequirements: function",
     "diagnoseGeoreference: function",
-    "georeferencingLevels: function"
+    "georeferencingLevels: function",
+    "readModelTrueNorth: function"
   ],
   "@ifc-lite/host-protocol": [
     "AbortSignalLike: interface",

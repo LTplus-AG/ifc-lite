@@ -57,6 +57,11 @@ export function rebuildSceneBatches<Bucket extends RebuildableBucket>(options: {
   options.pendingKeys.clear();
 }
 
+/** The model a bucket key belongs to: keys of model `n > 0` start with `model<n>~` (`Scene.bucketBaseKey`). */
+export function bucketModelIndex(key: string): number {
+  return Number(/^model(\d+)~/.exec(key)?.[1] ?? 0);
+}
+
 /**
  * A model (other than 0) left with no batches forgets its shared frame, so
  * geometry drawn for it later is framed where it is, not where its last batch
@@ -65,7 +70,7 @@ export function rebuildSceneBatches<Bucket extends RebuildableBucket>(options: {
  * keeps it: its pages draw in it (compact-frames.ts).
  */
 export function forgetEmptyModelFrames(buckets: ReadonlyMap<string, unknown>, frames: Map<number, unknown>, paged: Iterable<number | undefined> = []): void {
-  const live = new Set([...buckets.keys()].map((key) => /^model(\d+)~/.exec(key)?.[1]));
+  const live = new Set([...buckets.keys()].map((key) => String(bucketModelIndex(key))));
   for (const index of paged) live.add(String(index ?? 0));
   for (const index of frames.keys()) if (index !== 0 && !live.has(String(index))) frames.delete(index);
 }

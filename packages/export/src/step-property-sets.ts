@@ -84,7 +84,7 @@ export function generatePropertyAndQuantitySetEntities(
   // downgrade, or the copy would name a line the file does not have (#5794).
   const canReferenceSourceMember = (id: number): boolean =>
     pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && !pass.skipPropertySetIds.has(id);
-  for (const { entityId, psets, sourceMembers, sourceEnums } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -99,6 +99,7 @@ export function generatePropertyAndQuantitySetEntities(
       sourceMembers,
       canReferenceSourceMember,
       sourceEnums,
+      sourceUnits,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;

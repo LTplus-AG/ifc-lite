@@ -81,18 +81,25 @@ fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, va
     Some((source.reference, unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?))
 }
 
+/// The longest value `unique_split` reads, in UTF-16 units: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. Twin of `MAX_SPLIT_VALUE_LENGTH`.
+const MAX_SPLIT_VALUE_LENGTH: usize = 4096;
+
 /// `uniqueSplit`: the tokens of `segments` joined back into members in the one way that names only members, else `None`.
 fn unique_split(members: &HashMap<String, String>, segments: &[&str]) -> Option<Vec<String>> {
     let n = segments.len();
-    if n > 64 {
+    // UTF-16 units, as the TypeScript twin counts them.
+    let length: usize = segments.iter().map(|s| s.encode_utf16().count() + 2).sum();
+    if length > MAX_SPLIT_VALUE_LENGTH {
         return None;
     }
+    // A member spans as many segments as it has separators plus one: no span is tried beyond the widest member's.
+    let widest = members.keys().map(|key| key.split(", ").count()).max().unwrap_or(1).max(1);
     let member = |from: usize, to: usize| members.get(&segments[from..to].join(", "));
     // Splits are counted from the right, to two: more than one is already ambiguous.
     let mut ways = vec![0usize; n + 1];
     ways[n] = 1;
     for i in (0..n).rev() {
-        for j in i + 1..=n {
+        for j in i + 1..=n.min(i + widest) {
             if member(i, j).is_some() {
                 ways[i] = (ways[i] + ways[j]).min(2);
             }
@@ -120,6 +127,7 @@ fn pset_lines(
     type_owned: &[String],
     source_members: &SourceMembers,
     source_enums: &SourceEnums,
+    source_units: &SourceMembers,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
@@ -152,7 +160,18 @@ fn pset_lines(
             }
             let id = pass.allocate()?;
             let value = serialize_nominal_value(&prop.value, prop.ty, prop.data_type.as_deref());
-            let unit = unit_token(pass, prop.unit.as_deref());
+            // A unit the edit did not name stays the source member's own
+            // `Unit` reference; `unit_token` resolves length units only. The
+            // collector only records such members, whatever symbol the overlay carries.
+            let source_unit = source_units
+                .get(&pset.name)
+                .and_then(|m| m.get(&prop.name))
+                .copied()
+                .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
+            let unit = match source_unit {
+                Some(u) => format!("#{u}"),
+                None => unit_token(pass, prop.unit.as_deref()),
+            };
             // A list value is an `IfcPropertyListValue`; `()` is `$` (#5794).
             let (entity, value) = match value.as_str() {
                 "()" => ("IFCPROPERTYLISTVALUE", "$".to_string()),
@@ -247,13 +266,13 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    for (host, psets, source_members, source_enums) in &collected.new_psets {
+    for (host, psets, source_members, source_enums, source_units) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_enums)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_enums, source_units)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

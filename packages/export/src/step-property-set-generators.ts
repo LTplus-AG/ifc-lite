@@ -44,16 +44,22 @@ function enumeratedValueTokens(
   return tokens ? { ref: source.ref, tokens } : null;
 }
 
+/** The longest value `uniqueSplit` reads, in characters: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. */
+const MAX_SPLIT_VALUE_LENGTH = 4096;
+
 /** The tokens of `segments` joined back into members in the one way that names only members, else `null`. */
 function uniqueSplit(members: ReadonlyMap<string, string>, segments: readonly string[]): string[] | null {
   // Splits are counted from the right, to two: more than one is already ambiguous.
   const n = segments.length;
-  if (n > 64) return null;
+  if (segments.reduce((total, segment) => total + segment.length + 2, 0) > MAX_SPLIT_VALUE_LENGTH) return null;
+  // A member spans as many segments as it has separators plus one: no span is tried beyond the widest member's.
+  let widest = 1;
+  for (const key of members.keys()) widest = Math.max(widest, key.split(', ').length);
   const member = (from: number, to: number) => members.get(segments.slice(from, to).join(', '));
   const ways = new Array<number>(n + 1).fill(0);
   ways[n] = 1;
   for (let i = n - 1; i >= 0; i--) {
-    for (let j = i + 1; j <= n; j++) if (member(i, j) !== undefined) ways[i] = Math.min(2, ways[i] + ways[j]);
+    for (let j = i + 1; j <= Math.min(n, i + widest); j++) if (member(i, j) !== undefined) ways[i] = Math.min(2, ways[i] + ways[j]);
   }
   if (ways[0] !== 1) return null;
   const out: string[] = [];
@@ -79,6 +85,7 @@ export function generatePropertySetEntities(
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
+  sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
   let count = 0;
@@ -135,7 +142,15 @@ export function generatePropertySetEntities(
       // `IFCREAL`). See `declared-property-type.ts` for when the source token
       // is trusted (#2482).
       const valueStr = serializeNominalValue(prop.value, prop.type, prop.dataType);
-      const unitId = prop.unit ? findUnitId(ctx, prop.unit, effective) : null;
+      // A unit the edit did not name stays the source member's own `Unit`
+      // reference: `findUnitId` resolves length units only, so a mass, angle or
+      // derived unit would be re-emitted as `$` (the property would then read in
+      // the project unit). `sourceUnits` only holds members whose edit named no
+      // unit, so reuse does not depend on the overlay carrying a unit symbol.
+      const sourceUnitId = sourceUnits?.get(pset.name)?.get(prop.name);
+      const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
+        ? sourceUnitId
+        : prop.unit ? findUnitId(ctx, prop.unit, effective) : null;
       const unitStr = unitId !== null ? ref(unitId) : null;
 
       // A list value is an `IfcPropertyListValue`: `NominalValue` is a single

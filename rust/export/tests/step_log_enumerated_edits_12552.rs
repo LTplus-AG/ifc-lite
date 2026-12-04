@@ -73,3 +73,26 @@ fn a_member_pointed_at_another_enumeration_is_single() {
         assert!(enumerated(&out).is_none() && single(&out), "{edit}: {out}");
     }
 }
+
+#[test]
+fn a_member_the_session_retyped_to_a_single_value_stays_single() {
+    // Twin of `writes a single value when the session retyped the member`: an explicit retype is not undone by the value edit.
+    let members = "IFCLABEL('NEW'),IFCLABEL('EXISTING')";
+    let retype =
+        r##",{"type":"UPDATE_ENTITY_TYPE","entityId":21,"entityType":"IfcPropertySingleValue"}"##;
+    let out = export(members, "EXISTING", retype);
+    assert!(enumerated(&out).is_none() && single(&out), "{out}");
+}
+
+#[test]
+fn an_allowed_value_of_many_short_members_stays_enumerated() {
+    // 65 members joined by ', ' make one allowed IfcLabel: it names itself one way and must not hit a segment cap.
+    let joined: Vec<String> = (0..65).map(|i| format!("m{i}")).collect();
+    let value = joined.join(", ");
+    let members = format!("IFCLABEL('{value}'),IFCLABEL('other')");
+    let out = export(&members, &value, "");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains(&format!("(IFCLABEL('{value}'))"))),
+        "{out}"
+    );
+}

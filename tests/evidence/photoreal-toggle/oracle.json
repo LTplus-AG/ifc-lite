@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Leave a cancelled start pending, so the Render button stays pressed after it was turned off during loading and a re-enable is swallowed.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-host.ts",
+  "mutation": "tests/evidence/photoreal-toggle/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-host.test.ts"
+}

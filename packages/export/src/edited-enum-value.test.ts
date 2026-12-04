@@ -103,6 +103,23 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
     expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
   });
 
+  it('writes a single value when the session retyped the member itself to a single value', async () => {
+    const { store, view } = await setup();
+    view.setEntityType(21, 'IfcPropertySingleValue');
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
+  });
+
+  it('keeps an allowed value of 65 short segments enumerated: the split has no segment cap', async () => {
+    const value = Array.from({ length: 65 }, (_, i) => `m${i}`).join(', ');
+    const { store, view } = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(IFCLABEL('${value}'),IFCLABEL('other'))`));
+    view.setProperty(8, 'Pset_WallCommon', 'Status', value, PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).toContain(`IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('${value}')),`);
+  });
+
   describe('a value the enumeration cannot name unambiguously is a single value', () => {
     const withMembers = (members: string) => FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(${members})`);
     const edited = async (members: string, value: string) => {

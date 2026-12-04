@@ -210,6 +210,8 @@ export function editedSourceEnumerations(
     // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
     if (view.getPositionalMutationsForEntity(memberId)?.has(ENUMERATION_REFERENCE_SLOT)
       || view.getAttributeMutationsForEntity(memberId).some((edit) => edit.name === 'EnumerationReference')) continue;
+    // A member the session retyped or deleted is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
+    if (view.isDeleted(memberId) || (retypes ??= view.getTypeMutations()).has(memberId)) continue;
     // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
     if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
       || view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_VALUES_SLOT)
@@ -232,6 +234,45 @@ export function editedSourceEnumerations(
     if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens });
   }
   return found;
+}
+
+/**
+ * The `Unit` reference of each source member the session EDITED without
+ * naming a unit of its own, by property name. An edit changes the value, not
+ * the unit it is measured in, and the regenerated member can only name a
+ * length unit from the symbol the overlay carries, so a mass, angle or
+ * derived unit would otherwise come back as `$`. Members the session did not
+ * touch are referenced whole (see {@link unmodifiedSourceMembers}) and need
+ * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later.
+ */
+export function editedSourceMemberUnits(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  setName: string,
+  setId: number,
+): Map<string, number> {
+  const units = new Map<string, number>();
+  const extractor = ctx.entityExtractor;
+  if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
+  const seen = new Set<string>();
+  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
+    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
+    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
+    const entity = extractor.extractEntity(ref);
+    const name = entity?.attributes[0];
+    if (!entity || typeof name !== 'string' || seen.has(name)) continue;
+    seen.add(name);
+    const mutation = view.getPropertyMutation(entityId, setName, name);
+    if (mutation === undefined || mutation.unit !== undefined) continue;
+    const type = entity.type.toUpperCase();
+    const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
+      : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
+    const unitRef = slot >= 0 ? entity.attributes[slot] : undefined;
+    if (typeof unitRef === 'number') units.set(name, unitRef);
+  }
+  return units;
 }
 
 /**

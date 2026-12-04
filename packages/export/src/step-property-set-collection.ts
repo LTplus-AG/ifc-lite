@@ -28,6 +28,7 @@ import {
   unmodifiedSourceMembers,
   editedSourceEnumerations,
   type SourceEnumeration,
+  editedSourceMemberUnits,
 } from './step-pset-copy-on-write.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
@@ -137,6 +138,7 @@ export function collectPropertyAndQuantitySetMutations(
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number>>();
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
+    const sourceUnits = new Map<string, Map<string, number>>();
     const sourceSetByName = new Map<string, number>();
     const reuseSourceMembers = (psetName: string, psetId: number): void => {
       if (!regeneratedPsetNames.has(psetName)) return;
@@ -145,15 +147,17 @@ export function collectPropertyAndQuantitySetMutations(
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
         sourceEnums.set(psetName, new Map());
+        sourceUnits.set(psetName, new Map());
         return;
       }
       sourceSetByName.set(psetName, psetId);
       sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
       sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, psetId));
+      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId));
     };
 
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits });
     }
 
     // Find original property set IDs and relationship IDs to skip — look

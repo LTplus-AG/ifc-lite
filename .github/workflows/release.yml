@@ -332,6 +332,7 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Cache + fetch fixtures so cross-package tests that load
       # tests/models/ifc5/*.ifcx (pointcloud, export, ifcx) can run.

@@ -108,8 +108,7 @@ function prepareColdResidency(): Promise<void> {
     });
 }
 const coldResidencyDeps = {
-  // A cache entry stores a paged mesh compact (cache v29): a bucket member restored from it is an ordinary f32 mesh again.
-  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket,
+  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
   latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
 };
 
@@ -1797,16 +1796,10 @@ export class Scene {
     }
   }
 
-  /** scene-compact.ts: a decoded paged mesh joins the stream's buckets. Appended whole, it is a queued piece only if a reopen's hydration would not split it. */
-  private noteCapturedPieces(source: MeshData, pieces?: readonly MeshData[]): void {
-    if (!this.snapshots.capturing) return;
-    for (const piece of pieces ?? (this.splitMeshForStreaming(source).length === 1 ? [source] : [])) this.snapshots.notePiece(piece, source);
-  }
-
-  /** scene-snapshot-lifecycle.ts: a hydrating reopen's compact meshes go back to pages (scene-compact.ts `restore`); false without the page code or when a page refuses one. */
-  private restoreCompactMeshes(meshes: readonly MeshData[]): boolean {
-    return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.restore(meshes) ?? false;
-  }
+  /** @internal scene-compact.ts host: a decoded paged mesh's bucket pieces for an armed capture (whole only if hydration would not split it). */
+  noteCapturedPieces(source: MeshData, pieces?: readonly MeshData[]): void { if (this.snapshots.capturing) for (const piece of pieces ?? (this.splitMeshForStreaming(source).length === 1 ? [source] : [])) this.snapshots.notePiece(piece, source); }
+  /** @internal scene-snapshot-lifecycle.ts host: a hydrating reopen's compact meshes go back to pages; false when a page refuses one. */
+  restoreCompactMeshes(meshes: readonly MeshData[]): boolean { return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.restore(meshes) ?? false; }
 
   /** True if the mesh queue has pending work. */
   hasQueuedMeshes(): boolean {
@@ -2040,13 +2033,8 @@ export class Scene {
       return Promise.resolve();
     }
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) {
-      // Every mesh on pages: no rebuild. The capture armed for this finalize ends here, not at a later finalize: a snapshot
-      // needs bucket pieces, so its owner hears `not-exact` (the mesh cache still reopens the pages).
-      if (this.compact?.meshCount) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span);
-      trace?.end(span);
-      return Promise.resolve();
-    }
+    // All on pages: no rebuild, but this finalize's armed capture ends here (no bucket pieces: `not-exact`), not at a later one.
+    if (!this.hasStreamingFragments()) { if (this.compact?.meshCount) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.

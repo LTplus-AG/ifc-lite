@@ -137,6 +137,15 @@ describe('v29 compact rows', () => {
     expect(mesh.compact, 'the live mesh is not materialized by the write').toBeDefined();
   });
 
+  it('writes no appearance provenance for a compact mesh, whose record has no indices to map it onto', async () => {
+    const [mesh] = compactMeshes(boxPayload(1, 700, {}), 700);
+    // Adoption drops it; a caller attaching one afterwards must not make the entry unreadable.
+    mesh.appearanceSource = { kind: 'canonical-item', indices: new Uint32Array(36), sourceIndices: new Uint32Array(36) };
+    const { byId } = await roundTrip([mesh], false);
+    expect(byId.get(700)!.compact).toBeDefined();
+    expect(byId.get(700)!.appearanceSource).toBeUndefined();
+  });
+
   it('a chunk large enough to deflate keeps its compact rows flag beside DeflateRaw, and reads back compact', async () => {
     // 400 boxes in one place (one cell, one chunk): ~110 KiB uncompressed, past the 64 KiB deflate threshold.
     const meshes = compactMeshes(boxPayload(400, 1000, { lodNormals: true }, 0, 0), 1000);

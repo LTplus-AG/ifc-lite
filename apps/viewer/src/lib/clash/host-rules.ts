@@ -44,7 +44,10 @@ export interface HostClashRules {
 }
 
 /** A run of host rules that cannot report a result: its message says why, for the clash panel. */
-export class HostClashRuleRefusal extends Error {}
+export class HostClashRuleRefusal extends Error {
+  /** A model with no loaded geometry is something the viewer cannot run now, not a bad rule (clash-error-kind.ts). */
+  readonly kind = 'unavailable' as const;
+}
 
 /**
  * The engine rules for `rules` over the gathered `elements`. Each side becomes an

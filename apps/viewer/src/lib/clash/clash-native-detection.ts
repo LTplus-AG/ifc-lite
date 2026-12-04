@@ -141,8 +141,8 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
-      if (err instanceof HostClashRuleRefusal) { // A model not loaded is 'unavailable' (clash-error-kind.ts), not a bad rule.
-        state.setClashError(err.message, 'unavailable');
+      if (err instanceof HostClashRuleRefusal) {
+        state.setClashError(err.message, err.kind);
         return;
       }
       console.error('[clash] detection run failed', err);

@@ -26,6 +26,12 @@ const occurrence = (f, name) => f.data.find((n) => n.attributes?.['bsi::ifc::cla
 const node = (f, path) => f.data.find((n) => n.path === path);
 const casement = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const windowOcc = (f) => f.data.find((n) => n.inherits?.windowType);
+// Remove generated handle children of the window occurrence: edge, dependency pin and node.
+const dropHandles = (f, ...names) => {
+  const w = windowOcc(f); const gone = names.map((k) => w.children[k]);
+  for (const k of names) { delete w.children[k]; delete w.attributes[P + 'derived'].dependencies.uses[k]; }
+  f.data = f.data.filter((n) => !gone.includes(n.path));
+};
 const plainHost = (f) => f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown);
 // Replace a baked node's attributes and rewrite its digest and path wherever they appear.
 function rebake(f, n, attributes) {
@@ -224,15 +230,11 @@ const cases = [
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'e', op: 'element', class: 'IfcMember' }); });
     f.data.push({ path: p, attributes: { 'bsi::ifc::class': { code: 'IfcMember', uri: 'x' } } }); w.children.e = p; restamp(f, { source: true }); }],
   ['casement: a repeat whose key repeats, with one stored child, repinned and restamped', 'caught', (f) => {
-    const w = windowOcc(f); const gone = w.children['handle:sash2'];
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.find((o) => o.id === 'sash').key = { op: 'lit', args: ['sash1'] }; });
-    delete w.children['handle:sash2']; delete w.attributes[P + 'derived'].dependencies.uses['handle:sash2']; f.data = f.data.filter((n) => n.path !== gone);
-    restamp(f, { source: true }); }, /emits the generated child name .* twice/],
+    dropHandles(f, 'handle:sash2'); restamp(f, { source: true }); }, /emits the generated child name .* twice/],
   ['casement: a repeat whose when is false has no children, repinned and restamped', 'ignored', (f) => {
-    const w = windowOcc(f); const gone = ['handle:sash1', 'handle:sash2'].map((k) => w.children[k]);
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.find((o) => o.id === 'sash').when = { op: 'lit', args: [false] }; });
-    for (const k of ['handle:sash1', 'handle:sash2']) { delete w.children[k]; delete w.attributes[P + 'derived'].dependencies.uses[k]; }
-    f.data = f.data.filter((n) => !gone.includes(n.path)); restamp(f, { source: true }); }],
+    dropHandles(f, 'handle:sash1', 'handle:sash2'); restamp(f, { source: true }); }],
   ['casement: a null classification on a type node whose definition has none is not absence', 'caught', (f) => { typeRow(f, 'W15H12').attributes[P + 'classification'] = null; }],
   ['casement: the plain host record without cuts', 'caught', (f) => { delete plainHost(f).attributes[P + 'derived'].cuts; }],
   ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {

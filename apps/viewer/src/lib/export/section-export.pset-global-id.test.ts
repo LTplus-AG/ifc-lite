@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MergedExporter, type MergeModelInput } from '@ifc-lite/export';
+import { extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { configuredView, parseStep } from '@/test/agent-tools-fixture';
 import { sectionMergeInputs } from './section-export';
 
@@ -34,17 +35,12 @@ test('a cropped merge of a file and its edited copy keeps the edit (#12616)', as
   view.setProperty(8, 'Pset_Own', 'A', 'changed', PropertyValueType.Label);
   const edited: MergeModelInput = { id: 'b', name: 'B', dataStore: editedStore, mutationView: view };
   const prepared = await sectionMergeInputs([original, edited], none, 'IFC4', () => ({ planes: [] }));
-  const merged = new TextDecoder().decode((await new MergedExporter(prepared.inputs).exportAsync({ schema: 'IFC4' })).content);
-  const lines = merged.split('\n');
-  const value = /^#(\d+)=IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('changed'\)/m.exec(merged)?.[1];
-  assert.ok(value, merged);
-  const holds = new RegExp(`[(,]#${value}[,)]`);
-  const set = lines.find(line => line.includes("'Pset_Own'") && holds.test(line))?.match(/^#(\d+)=/)?.[1];
-  assert.ok(set, merged);
-  // The edited set is related to a wall, and A's unedited set still holds 'a'.
-  const walls = lines.flatMap(line => /^#(\d+)=IFCWALL\(/.exec(line)?.[1] ?? []);
-  const relatedTo = lines.find(line => line.includes('=IFCRELDEFINESBYPROPERTIES(') && line.endsWith(`,#${set});`));
-  assert.ok(walls.some(wall => new RegExp(`\\(([^)]*,)?#${wall}[,)]`).test(relatedTo ?? '')), merged);
-  const unedited = /^#(\d+)=IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('a'\)/m.exec(merged)?.[1];
-  assert.ok(unedited && lines.some(line => line.includes("'Pset_Own'") && new RegExp(`[(,]#${unedited}[,)]`).test(line)), merged);
+  const merged = await parseStep((await new MergedExporter(prepared.inputs).exportAsync({ schema: 'IFC4' })).content);
+  // The wall carries the edited set from B and the unedited one from A.
+  const wall = merged.entityIndex.byType.get('IFCWALL')?.[0];
+  assert.ok(wall !== undefined);
+  const values = extractPropertiesOnDemand(merged, wall)
+    .filter(pset => pset.name === 'Pset_Own')
+    .flatMap(pset => pset.properties.filter(p => p.name === 'A').map(p => p.value));
+  assert.deepEqual(values.sort(), ['a', 'changed']);
 });

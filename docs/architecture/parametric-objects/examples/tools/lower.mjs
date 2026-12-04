@@ -190,7 +190,7 @@ const TABLE_LITERAL = ['label', 'description'];
 const TABLE_MEMBERS = [...TABLE_STRUCTURAL, ...TABLE_LITERAL, 'rows'];
 // Document members that hold no expression: literal-only ones and structural ones. The expression
 // walks skip them and inline tables.
-const ROOT_LITERAL = ['flex', 'migrations', 'rows'];
+const ROOT_LITERAL = ['flex', 'migrations', 'rows', 'label', 'description'];
 const ROOT_STRUCTURAL = ['context', 'columns', 'keys', 'for'];
 const LITERAL_MEMBERS = [...ROOT_LITERAL, ...ROOT_STRUCTURAL, 'tables'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
@@ -215,18 +215,20 @@ export function checkAst(n) {
 }
 // The same checks on every node of a parsed tree; lit arguments and name strings are not nodes.
 const checkTree = (n) => { checkAst(n); if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') checkTree(a); };
+// The path of member or item k of x, in the form the other load errors use.
+const under = (x, where, k) => (Array.isArray(x) ? `${where}[${k}]` : `${where}.${k}`);
 // A literal-only value holds no AST node at any depth. A string there is a string, even one
 // beginning with `=`: that marks expression text only in fields that accept expressions.
 // Both checks return the value with its strings in NFC.
 function checkLiteral(x, where) {
   if (isAstNode(x)) throw new Error(`expression in a literal-only field: ${where}`);
-  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) checkLiteral(v, `${where}.${k}`);
+  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) checkLiteral(v, under(x, where, k));
   return nfcDeep(x);
 }
 // A structural value holds no expression text and no AST node at any depth.
 function checkStructural(x, where) {
   if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a structural member: ${where}`);
-  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) checkStructural(v, `${where}.${k}`);
+  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) checkStructural(v, under(x, where, k));
   return nfcDeep(x);
 }
 // A member list the sketch closes: any other member is a load error.
@@ -619,7 +621,7 @@ export function lower(doc) {
     // Lowering writes every enum member as an object, so a string member and {id} give one document.
     else if (k === 'enums' && isPlainObject(v)) {
       const member = (m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m));
-      out[k] = Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map(member) : nfcDeep(ms)]));
+      out[k] = checkLiteral(Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map(member) : ms])), k);
     }
     else out[k] = nfcDeep(v);
   }

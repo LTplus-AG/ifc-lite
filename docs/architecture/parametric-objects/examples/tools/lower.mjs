@@ -212,6 +212,8 @@ export function checkAst(n) {
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 ? typeof n.args[0] !== 'number' || Number.isSafeInteger(n.args[0])
     : n.args.length === 2 && Number.isFinite(n.args[0]) && isPlainObject(n.args[1]))) throw new Error('malformed lit ' + JSON.stringify(n));
+  // A lambda is a variable name and a body node.
+  if (n.op === 'lambda' && !(n.args.length === 2 && typeof n.args[0] === 'string' && isAstNode(n.args[1]))) throw new Error('malformed lambda ' + JSON.stringify(n));
   checkCall(n);
 }
 // The same checks on every node of a parsed tree; lit arguments and name strings are not nodes.
@@ -535,12 +537,8 @@ function loadChecks(d) {
       const t = own(d.tables, n.args[0].args[0]);
       if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
     }
-    if (n.op === 'lambda' && typeof n.args[0] === 'string') {
-      const inner = new Set(fieldless); inner.delete(n.args[0]);
-      if (typeof n.args[1] !== 'string') visitAst(n.args[1], inner);
-      return;
-    }
-    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, fieldless);
+    const inner = n.op === 'lambda' ? new Set([...fieldless].filter((x) => x !== n.args[0])) : fieldless;
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a, inner);
   };
   const walk = (x, fieldless) => {
     if (isAstNode(x)) return visitAst(x, fieldless);

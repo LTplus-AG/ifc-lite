@@ -559,15 +559,24 @@ const direct = [
       && run({ values: { w: len('1') }, expect: { error: 'evaluation', geometry: 'none' } }) && !run({ values: { w: len('1') }, expect: { error: 'evaluation' } })
       && run({ values: { w: len('2') }, expect: { error: 'evaluation', geometry: 'none' } }) && !run({ values: { w: len('2') }, expect: { error: 'evaluation' } })
       && run({ values: { w: len('1.5') }, expect: {} }) && !run({ values: { w: len('1.5') }, expect: { geometry: 'none' } }); }],
-  ['a failed error check skips ports and properties; a tool error there is a problem of the case; each property is compared on its own', () => {
-    const w = { w: { type: 'length', default: len('1') } };
-    const problems = (d) => runFlex(lowered(d))[0].problems.join('; ');
-    return problems({ inputs: w, checks: { nonZero: { expr: '= w > 0 m', severity: 'error' } }, properties: { 'x::R': '= 1 m / w' },
-      flex: [{ values: { w: len('0') }, expect: { checks: { nonZero: 'fail' }, geometry: 'none' } }] }) === ''
-      && problems({ inputs: { ...w, n: { type: 'string', default: 'ab' } }, derived: { d: { type: 'length', expr: '= w' } }, properties: { 'x::L': '= len(n)' },
+  ['after any evaluation error no port or property is written or compared; each one the example evaluator cannot evaluate is a problem of the case, in any order', () => {
+    const w = { w: { type: 'length', default: len('1'), range: [len('0'), len('3')] } };
+    const n = { n: { type: 'string', default: 'ab' } };
+    const problems = (d) => runFlex(lowered(d))[0].problems.sort().join('; ');
+    const written = 'evaluation ended in an error, so no ports or properties are written, but the case expects some';
+    const nonZero = { checks: { nonZero: { expr: '= w > 0 m', severity: 'error' } }, properties: { 'x::R': '= 1 m / w' } };
+    const port = (size) => ({ frame: { origin: [0, 0, 0], axis: [0, 0, 1], refDirection: [1, 0, 0] }, domain: 'PIPE', flow: 'SINK', size });
+    const ports = (order) => problems({ inputs: { ...w, ...n }, interface: { ports: Object.fromEntries(order.map((k) => [k, port({ u: '= len(n)', v: '= 1 m / (w - 1 m)' }[k])])) },
+      flex: [{ values: {}, expect: { error: 'evaluation', geometry: 'none' } }] });
+    return problems({ inputs: w, ...nonZero, flex: [{ values: { w: len('0') }, expect: { checks: { nonZero: 'fail' }, geometry: 'none' } }] }) === ''
+      && problems({ inputs: w, ...nonZero, flex: [{ values: { w: len('0') }, expect: { checks: { nonZero: 'fail' }, geometry: 'none', properties: { 'x::R': len('1') } } }] }) === written
+      && problems({ inputs: w, ...nonZero, flex: [{ values: { w: len('5') }, expect: { error: 'range', geometry: 'none', properties: { 'x::R': len('1') } } }] }) === written
+      && problems({ inputs: { ...w, ...n }, derived: { d: { type: 'length', expr: '= w' } }, properties: { 'x::L': '= len(n)' },
         flex: [{ values: {}, expect: { derived: { d: len('1') } } }] }) === 'property x::L: evaluator does not implement len'
       && problems({ inputs: w, properties: { 'x::A': '= 1 m / (w - 1 m)', 'x::B': '= w' },
-        flex: [{ values: { w: len('1') }, expect: { error: 'evaluation', geometry: 'none', properties: { 'x::B': len('7') } } }] }) === 'property x::B: expected 7, computed 1'; }],
+        flex: [{ values: { w: len('1') }, expect: { error: 'evaluation', geometry: 'none', properties: { 'x::B': len('7') } } }] }) === written
+      && ports(['u', 'v']) === 'port u: evaluator does not implement len' && ports(['v', 'u']) === ports(['u', 'v'])
+      && problems({ inputs: { ...w, ...n }, checks: { c: { expr: '= len(n) > 0', severity: 'error' } }, flex: [{ values: {}, expect: {} }] }) === 'checks: evaluator does not implement len'; }],
   ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [
     { inputs: {}, id: 'Example.org/x' }, { inputs: {}, classification: [{ system: 'ETIM', code: 'EC1', uri: 'file:///etc/passwd' }] },
     { inputs: {}, classification: [{ system: 'ETIM' }] }, { inputs: {}, uri: 'https://user@example.org/x' },
@@ -781,7 +790,12 @@ const direct = [
     return throws(() => lower({ language: 'ifcx-param/1.1', inputs: {}, properties: { 'x::P': '= handedness.x' } }))
       && throws(() => lower({ inputs: {}, ...rep('i', '= i.x') })) && !throws(() => lower({ inputs: {}, ...rep('i', '= 1 m') }))
       && !throws(() => lower({ inputs: {}, ...ctx, ...rep('j', '= 1 m', '= i.x') }))
-      && throws(() => lower(at({ key: '= i.x' }))) && !throws(() => lower(at({ count: '= i.x' }))) && !throws(() => lower(at({}, '= i.x'))); }],
+      && throws(() => lower(at({ key: '= i.x' })))
+      // These two load only because the tools do not check undeclared names; revisit when they do.
+      && !throws(() => lower(at({ count: '= i.x' }))) && !throws(() => lower(at({}, '= i.x'))); }],
+  ['a lambda whose body is not a node is a load error', () => {
+    const malformed = (body) => { try { lowered({ language: 'ifcx-param/1.2', derived: { r: { type: 'length', expr: { op: 'lambda', args: ['x', body] } } } }); return false; } catch (e) { return e.message.startsWith('malformed lambda'); } };
+    return malformed('y') && malformed(null); }],
   ['a field path on a lambda variable is pending and loads, whatever input it shadows; outside the lambda it is checked', () => {
     const d = (expr) => ({ language: 'ifcx-param/1.2', inputs: { w: { type: 'length', default: len('1') } }, derived: { r: { type: 'length', expr } } });
     return !throws(() => lower(d('= sum(map(range(3), w => w.x))'))) && !throws(() => lower(d('= sum(map(range(3), v => v.x))')))

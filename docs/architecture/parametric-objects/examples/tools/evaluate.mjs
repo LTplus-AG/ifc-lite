@@ -258,15 +258,24 @@ export function runFlex(doc, packages = {}) {
     const given = Object.fromEntries(Object.entries(c.values).map(([k, v]) => [k, si(v)]));
     const problems = [];
     const geometryProblem = (geometry) => { if ((c.expect.geometry === 'none') === geometry) problems.push(geometry ? 'expected no geometry' : 'evaluation ended in an error, but geometry is expected'); };
+    // After an evaluation error no port or property is written, so none can be expected.
+    const writtenProblem = () => { if (c.expect.ports || c.expect.properties) problems.push('evaluation ended in an error, so no ports or properties are written, but the case expects some'); };
     const rejected = checkValues(doc, given);
     if (rejected || c.expect.error === 'range' || c.expect.error === 'step') {
       if (rejected !== c.expect.error) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${rejected ?? 'none'}`);
+      if (rejected) writtenProblem();
       geometryProblem(!rejected);
       results.push({ index: i + 1, problems, derived: {}, checks: {} });
       return;
     }
     const e = evaluator(doc, given, packages, flexContext(c.context));
-    const r = e.run();
+    let r;
+    // A check the example evaluator cannot evaluate fails the case.
+    try { r = e.run(); } catch (err) {
+      problems.push(`checks: ${err.message}`);
+      results.push({ index: i + 1, problems, derived: {}, checks: {} });
+      return;
+    }
     for (const [id, want] of Object.entries(c.expect.derived || {})) {
       const w = si(want); let got;
       try { got = r.read(id); } catch (e) { problems.push(`${id}: ${e.message}`); continue; }
@@ -276,27 +285,33 @@ export function runFlex(doc, packages = {}) {
     // A check that failed through an error fails the case: the expected result was not computed.
     for (const [id, message] of Object.entries(r.errors)) problems.push(`check ${id}: ${message}`);
     // Ports and properties as the derived record and type node store them, each evaluated on its
-    // own; an evaluation error there is what `error: "evaluation"` expects. After a failed `error`
-    // check evaluation ends: no port or property is written.
+    // own, so their order does not matter; an evaluation error there is what `error: "evaluation"`
+    // expects, and one the example evaluator cannot evaluate fails the case. After a failed `error`
+    // check evaluation has ended and none is evaluated.
     let raised = null;
     const attempt = (what, fn) => {
       try { fn(); } catch (err) {
         if (err instanceof EvaluationError) raised = 'evaluation'; else problems.push(`${what}: ${err.message}`);
       }
     };
+    const ports = {}; const properties = {};
     if (r.geometry) {
-      attempt('ports', () => {
-        const got = evalPorts(doc, e.ev);
-        if (c.expect.ports && jcs(got) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(got)}`);
+      for (const [id, p] of Object.entries(doc.interface?.ports || {})) attempt(`port ${id}`, () => {
+        if (p.when === undefined || e.ev(p.when)) ports[id] = evalPort(p, e.ev);
       });
-      for (const [k, p] of Object.entries(doc.properties || {})) attempt(`property ${k}`, () => {
-        const got = e.ev(propExpr(p)); const want = own(c.expect.properties || {}, k);
-        if (want !== undefined && !Object.is(si(want), got)) problems.push(`property ${k}: expected ${si(want)}, computed ${got}`);
-      });
+      for (const [k, p] of Object.entries(doc.properties || {})) attempt(`property ${k}`, () => { properties[k] = e.ev(propExpr(p)); });
     }
     for (const k of Object.keys(c.expect.properties || {})) if (!Object.hasOwn(doc.properties || {}, k)) problems.push(`property ${k}: not declared`);
+    const geometry = r.geometry && !raised;
+    if (!geometry) writtenProblem();
+    else {
+      if (c.expect.ports && jcs(ports) !== jcs(c.expect.ports)) problems.push(`ports: expected ${jcs(c.expect.ports)}, computed ${jcs(ports)}`);
+      for (const [k, want] of Object.entries(c.expect.properties || {})) {
+        if (Object.hasOwn(properties, k) && !Object.is(si(want), properties[k])) problems.push(`property ${k}: expected ${si(want)}, computed ${properties[k]}`);
+      }
+    }
     if ((c.expect.error ?? null) !== raised) problems.push(`expected error ${c.expect.error ?? 'none'}, got ${raised ?? 'none'}`);
-    geometryProblem(r.geometry && !raised);
+    geometryProblem(geometry);
     results.push({ index: i + 1, problems, derived: r.derived, checks: r.checks });
   });
   return results;

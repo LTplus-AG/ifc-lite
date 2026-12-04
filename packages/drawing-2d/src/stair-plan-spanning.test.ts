@@ -33,12 +33,15 @@ function outlineOf(mesh: MeshData, axis: SectionAxis): MeshOutline2D | null {
   return { contours: [new Float32Array(ring)], axisMin: Math.min(...ys), axisMax: Math.max(...ys) };
 }
 
+const planConfig = (cutY: number) => ({
+  plane: { axis: 'y' as const, position: cutY, flipped: false },
+  projectionDepth: 5, projectionBelowDepth: 5, projectionAboveDepth: 5,
+  includeHiddenLines: false, creaseAngle: 30, scale: 100,
+});
+const planOptions = { useGPU: false, includeHiddenLines: false, includeProjection: true, includeEdges: true, mergeLines: false } as const;
+
 async function plan(cutY: number) {
-  const drawing = await new Drawing2DGenerator().generate([flight()], {
-    plane: { axis: 'y', position: cutY, flipped: false },
-    projectionDepth: 5, projectionBelowDepth: 5, projectionAboveDepth: 5,
-    includeHiddenLines: false, creaseAngle: 30, scale: 100,
-  }, { useGPU: false, includeHiddenLines: false, includeProjection: true, includeEdges: true, mergeLines: false, outlineProvider: outlineOf });
+  const drawing = await new Drawing2DGenerator().generate([flight()], planConfig(cutY), { ...planOptions, outlineProvider: outlineOf });
   const lines = drawing.lines.filter((l) => l.category === 'projection');
   // The run coordinate in drawing space: whichever axis of the 2D plane z maps to.
   const at = (z: number) => projectTo2D({ x: 0, y: 0, z }, 'y', false);
@@ -81,5 +84,13 @@ describe('stair flight crossing the plan cut', () => {
     const above = await plan(-1);
     expect(above.solid).toEqual([]);
     expect(above.dashed.length).toBeGreaterThan(0);
+  });
+
+  it('draws a flight the provider cannot outline as it did unsplit, from its own silhouette', async () => {
+    const generate = (outlineProvider?: () => null) =>
+      new Drawing2DGenerator().generate([flight()], planConfig(1.2), { ...planOptions, outlineProvider });
+    const projection = async (outlineProvider?: () => null) =>
+      (await generate(outlineProvider)).lines.filter((l) => l.category === 'projection');
+    expect(await projection(() => null)).toEqual(await projection());
   });
 });

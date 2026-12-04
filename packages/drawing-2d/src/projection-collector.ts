@@ -80,33 +80,50 @@ export class ProjectionCollector {
   /** Outline every eligible mesh of one batch; keeps no reference to it. */
   add(meshes: readonly MeshData[]): void {
     if (!this.options.includeEdges) return;
-    const { config, bands, outlineProvider } = this;
+    const { config, bands } = this;
     const viewDir = getViewDirectionForPlane(config.plane);
     for (const source of meshes) {
       if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(makeEntityKey(source.modelIndex ?? 0, source.expressId))) continue;
-      // An outline is banded as one piece, so without band clipping a mesh crossing the plan cut
-      // is still split at it: the part above (a stair or ramp flight) is dashed, not solid (#12652).
-      // The silhouette path bands each edge on its own and needs no split.
-      const split = !config.clipProjectionBands && config.plane.axis === 'y' && outlineProvider !== undefined
-        && meshSpansPlanCut(source, config.plane, bands);
-      const clipped = config.clipProjectionBands || split
+      if (!config.clipProjectionBands && this.addSplitAtCut(source)) continue;
+      const clipped = config.clipProjectionBands
         ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [source];
-      const first = this.lines.length;
       for (const mesh of clipped) {
-        const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
-        if (outline && outline.contours.length > 0) {
-          this.lines.push(...outlineToProjectionLines(outline,
-            { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
-            config.plane, bands));
+        const outlined = this.outlineLines(mesh);
+        if (outlined) {
+          this.lines.push(...outlined);
         } else {
           const edges = this.edgeExtractor.extractEdges(mesh);
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
           this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
         }
       }
-      // The two halves share the cut boundary: keep it once, as finish() does for clipped bands.
-      if (split) this.lines.push(...removeCoveredOverhead(this.lines.splice(first)));
     }
+  }
+
+  /**
+   * An outline is banded as one piece, so a mesh crossing the plan cut is outlined per band:
+   * the part above (a stair or ramp flight) is dashed, not solid (#12652). Only when every
+   * band outlines; otherwise the caller takes the unsplit path, where silhouettes band each
+   * edge on their own. Returns whether the mesh was drawn.
+   */
+  private addSplitAtCut(source: MeshData): boolean {
+    const { config, bands } = this;
+    if (config.plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, config.plane, bands)) return false;
+    const halves = projectionBandMeshes(source, config.plane, bands.below, bands.above).map((mesh) => this.outlineLines(mesh));
+    if (halves.length === 0 || halves.some((lines) => lines === null)) return false;
+    // The halves share the cut boundary: keep it once, as finish() does for clipped bands.
+    this.lines.push(...removeCoveredOverhead(halves.flatMap((lines) => lines ?? [])));
+    return true;
+  }
+
+  /** The mesh's provider outline as banded lines, or `null` when it has none. */
+  private outlineLines(mesh: MeshData): DrawingLine[] | null {
+    const { config, outlineProvider } = this;
+    const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
+    if (!outline || outline.contours.length === 0) return null;
+    return outlineToProjectionLines(outline,
+      { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
+      config.plane, this.bands);
   }
 
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */

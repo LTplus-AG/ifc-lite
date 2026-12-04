@@ -156,13 +156,50 @@ function effectiveStrokes(raw: string): Array<{ widthMm: number; lengthMm: numbe
   return out;
 }
 
+/**
+ * Every closed path the page FILLS (`f`, `f*`, `B`, `B*`, `b`, `b*`), with its extent
+ * ON PAPER in millimetres (the `cm` scales in force applied, as in `effectiveStrokes`).
+ * An outline-only polygon ends in `S`, and a page-background rectangle has a different
+ * extent, so neither can stand in for a drawing's cut fill.
+ */
+function filledPolygons(raw: string): Array<{ op: string; widthMm: number; heightMm: number }> {
+  const ptToMm = 25.4 / 72;
+  const out: Array<{ op: string; widthMm: number; heightMm: number }> = [];
+  const stack: number[] = [];
+  let scale = 1;
+  let points: Array<[number, number]> = [];
+  let closed = false;
+  for (const line of raw.split('\n')) {
+    const op = line.trim();
+    if (op === 'q') stack.push(scale);
+    else if (op === 'Q') scale = stack.pop() ?? scale;
+    else if (/ cm$/.test(op)) scale *= Math.hypot(...op.split(' ').slice(0, 2).map(Number));
+    else if (/ m$/.test(op)) { const [x, y] = op.split(' ').map(Number); points = [[x, y]]; closed = false; }
+    else if (/ l$/.test(op)) { const [x, y] = op.split(' ').map(Number); points.push([x, y]); }
+    else if (op === 'h') closed = true;
+    else if (/^(f|f\*|F|B|B\*|b|b\*)$/.test(op)) {
+      if (closed && points.length >= 3) {
+        const xs = points.map((p) => p[0]);
+        const ys = points.map((p) => p[1]);
+        out.push({ op, widthMm: (Math.max(...xs) - Math.min(...xs)) * scale * ptToMm, heightMm: (Math.max(...ys) - Math.min(...ys)) * scale * ptToMm });
+      }
+      points = []; closed = false;
+    } else if (/^(S|s|n)$/.test(op)) { points = []; closed = false; }
+  }
+  return out;
+}
+
 describe('Drawing Sheet PDF is vector, not a raster', () => {
   it('embeds no image and draws the drawing as path operators', async () => {
     const raw = await exportSheetPdf(buildSheet());
     assert.ok(!/\/Subtype\s*\/Image/.test(raw), 'no image XObject: a raster sheet would be exactly one');
     // A stroked line is `x y m x y l S`; the cut polygon is a closed, filled path.
     assert.ok(/[\d.]+ [\d.]+ m\s+[\d.]+ [\d.]+ l\s+S/.test(raw), 'a stroked line segment');
-    assert.ok(/\bh\b/.test(raw) && /\b(f|B|f\*|B\*)\b\s/.test(raw), 'a closed, filled polygon path');
+    // The 4 m x 0.3 m cut polygon at 1:100 is a 40 x 3 mm region PAINTED with a fill operator; its
+    // outline alone (a closed path ending in S) or the page background would not satisfy this.
+    const filled = filledPolygons(raw);
+    assert.ok(filled.some((f) => Math.abs(f.widthMm - 40) < 0.01 && Math.abs(f.heightMm - 3) < 0.01),
+      `a filled 40 x 3 mm cut polygon, got ${JSON.stringify(filled.map((f) => [f.op, +f.widthMm.toFixed(2), +f.heightMm.toFixed(2)]))}`);
   });
 
   it('prints strokes in print millimetres: the stated width, and a 4 m line 40 mm long at 1:100', async () => {

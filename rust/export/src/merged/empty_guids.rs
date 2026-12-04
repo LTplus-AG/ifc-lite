@@ -83,7 +83,8 @@ impl<'c> PlannerGuids<'c> {
         for (_, _, g) in &guids {
             *seen.entry(g.as_str()).or_default() += 1;
         }
-        // A set a repeating type names may be withheld with it (`type_sets`), so its GlobalId is unknown.
+        // A set a repeating type names may be withheld with it (`type_sets`): its GlobalId is unknown, and no copy of
+        // it is recorded.
         let type_sets: HashSet<u32> = guids.iter()
             .filter(|(_, ty, g)| self.records.contains_key(g) && IfcType::from_str(ty).is_subtype_of(IfcType::IfcTypeObject))
             .flat_map(|(id, ..)| type_set_ids(m.index.line_bytes(*id).unwrap_or_default()))
@@ -106,7 +107,8 @@ impl<'c> PlannerGuids<'c> {
                         Match::Onto(&(final_id, _, container, _)) if first_local && container == is_container_type(ty) => {
                             unified.insert(*id, final_id);
                         }
-                        Match::Apart if m.included.contains(id) && m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) => {
+                        Match::Apart if !type_sets.contains(id) && m.included.contains(id) && m.schemas.0 == m.schemas.1
+                            && can_unify_by_global_id(ty, None) => {
                             copies_made.push((g.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), later)));
                         }
                         _ => {}
@@ -130,3 +132,7 @@ impl<'c> PlannerGuids<'c> {
         unified
     }
 }
+
+#[cfg(test)]
+#[path = "empty_guids_tests.rs"]
+mod empty_guids_tests;

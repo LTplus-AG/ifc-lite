@@ -327,6 +327,43 @@ fn the_later_set_is_still_written_when_the_record_naming_it_has_an_apostrophe_in
 }
 
 #[test]
+fn a_third_models_set_is_written_apart_when_the_only_matching_copy_was_a_withheld_type_set() {
+    // B's type unifies; its set repeats A's p2 with other content, so it is kept apart, then withheld with the type.
+    // C's p2 set matches B's withheld one, which was never written, so it is kept apart too.
+    let sets = |tag: &str, extra: Vec<String>| {
+        let mut lines = building(tag, &Building::default());
+        lines.push("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);".into());
+        lines.extend(extra);
+        file("IFC4", &lines)
+    };
+    let a = sets("a", vec![
+        "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('y'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid("p1")),
+        format!("#32=IFCPROPERTYSET('{}',$,'Pset_T',$,(#21));", guid("p2")),
+        format!("#33=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#32);", guid("rdpa")),
+        format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")),
+    ]);
+    let b = sets("b", vec![
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid("p2")),
+        format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")),
+    ]);
+    let c = sets("c", vec![
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid("p2")),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdpc")),
+    ]);
+    let files: Vec<(String, String)> =
+        [("a", a), ("b", b), ("c", c)].into_iter().map(|(id, f)| (id.to_string(), f)).collect();
+    let (out, warnings) = merge(&files, &MergedOptions { drop_empty_containers: true, ..ifc4() });
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 3, "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    assert_eq!(warnings, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("p2"),
+    )]);
+}
+
+#[test]
 fn a_merge_whose_type_names_itself_among_its_property_sets_finishes() {
     let looped = |tag: &str| {
         let mut lines = building(tag, &Building::default());

@@ -245,6 +245,31 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
   });
 
+  it('writes a third model\'s set apart when the only matching copy was a withheld type set', async () => {
+    // B's type unifies; its set repeats A's p2 with other content, so it is kept apart, then withheld with the type.
+    // C's p2 set matches B's withheld one, which was never written, so it is kept apart too.
+    const x = "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);";
+    const sets = (tag: string, lines: string[]) => [...building(tag), x, ...lines];
+    const a = sets('a', [
+      "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('y'),$);",
+      `#30=IFCPROPERTYSET('${guid('p1')}',$,'Pset_T',$,(#20));`,
+      `#32=IFCPROPERTYSET('${guid('p2')}',$,'Pset_T',$,(#21));`,
+      `#33=IFCRELDEFINESBYPROPERTIES('${guid('rdpa')}',$,$,$,(#7),#32);`,
+      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ]);
+    const later = `#30=IFCPROPERTYSET('${guid('p2')}',$,'Pset_T',$,(#20));`;
+    const b = sets('b', [later, `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`]);
+    const c = sets('c', [later, `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpc')}',$,$,$,(#6),#30);`]);
+    const models = [await model('a', a), await model('b', b), await model('c', c)];
+    const { content, warnings } = await merge(models, { dropEmptyContainers: true });
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(3);
+    expect(dangling(content)).toEqual([]);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('p2')}`,
+    ]);
+  });
+
   it('finishes a merge whose type names itself among its property sets', async () => {
     const looped = (tag: string) => [...building(tag), `#40=IFCWALLTYPE('${guid('walltype')}',$,'T',$,$,(#40),$,$,$,.NOTDEFINED.);`];
     const { content } = await merge([await model('a', looped('a')), await model('b', looped('b'))]);

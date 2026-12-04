@@ -31,7 +31,8 @@
  * which then remembers that copy too. Both decide through the same
  * `matchCopy` (#12648). The planner records such a copy only when it knows the
  * emit pass made it. A set a repeating type names may be withheld with it
- * (`merged-type-sets.ts`), so its GlobalId is UNKNOWN too.
+ * (`merged-type-sets.ts`), so its GlobalId is UNKNOWN too, and no copy of it
+ * is recorded.
  *
  * Containers are the one thing written or not by the plan being made. A
  * container unifies here only onto a container (and anything else only onto
@@ -91,20 +92,20 @@ export class PlannerGuids {
     const unified = new Map<number, number>();
     const settled = new Set<number>();
     const copies: [string, KnownRecord][] = [];
-    const typeSets = new Set<number>();
+    const typeSets = this.typeSets(model);
     for (const [id, guid] of model.guids) {
       if (model.unifiedEarlier(id) || !this.records.has(guid)) continue;
       const type = model.typeOf(id);
       // An earlier record exists: the emit pass unifies or re-stamps, and never records this GlobalId again.
       settled.add(id);
-      if (isTypeObject(type)) for (const set of typeSetIds(textOf(model.origin.bytes, model.origin.index.get(id)!))) typeSets.add(set);
       const prior = this.records.get(guid)!;
       if (model.isFirst || !model.compatible || prior === null || !model.canUnify(type)) continue;
       const later = recordOrigin(model.origin, id);
       const onto = matchCopy([prior, ...this.copies.get(guid) ?? []], type, later, copy => this.isPrimaryUnit(copy.scale));
       // `isContainer` is the droppable set the plan decides on; `matchCopy` lets IfcProject and every spatial element unify without a content check.
       if (onto !== undefined && onto !== 'apart' && onto.container === this.isContainer(type)) unified.set(id, onto.finalId);
-      else if (onto === 'apart' && model.isIncluded(id) && model.keepsGuids && canUnifyByGlobalId(type)) {
+      else if (onto === 'apart' && !typeSets.has(id) && model.isIncluded(id) && model.keepsGuids
+        && canUnifyByGlobalId(type)) {
         copies.push([guid, { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...later }]);
       }
     }
@@ -118,5 +119,18 @@ export class PlannerGuids {
     }
     for (const [guid, record] of written) this.records.set(guid, record);
     return unified;
+  }
+
+  /**
+   * The sets a repeating type names. The emit pass may withhold them with it
+   * (`merged-type-sets.ts`), so none is recorded: neither written nor as a copy.
+   */
+  private typeSets(model: PlannerGuidModel): Set<number> {
+    const sets = new Set<number>();
+    for (const [id, guid] of model.guids) {
+      if (model.unifiedEarlier(id) || !this.records.has(guid) || !isTypeObject(model.typeOf(id))) continue;
+      for (const set of typeSetIds(textOf(model.origin.bytes, model.origin.index.get(id)!))) sets.add(set);
+    }
+    return sets;
   }
 }

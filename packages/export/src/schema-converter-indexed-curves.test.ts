@@ -48,6 +48,11 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     expect(ofType(step, 'IFCCARTESIANPOINT')).toHaveLength(5); // 4 used + the context origin
   });
 
+  it('reads a signed index as the same index', async () => {
+    const { step } = await convert(curve(SQUARE, '(IFCLINEINDEX((+1,+2,3)))'));
+    expect(through(step, 11)).toEqual(['0.,0.', '2.,0.', '2.,1.']);
+  });
+
   it('joins consecutive runs at their shared point and skips unused points', async () => {
     const { step } = await convert(curve(SQUARE, '(IFCLINEINDEX((3,4)),IFCLINEINDEX((4,1)))'));
     expect(through(step, 11)).toEqual(['2.,1.', '0.,1.', '0.,0.']);

@@ -83,7 +83,8 @@ fn index_list(token: &str) -> Option<Vec<usize>> {
     list_items(token)?
         .iter()
         .map(|t| {
-            let t = t.trim();
+            // STEP allows the sign on a positive integer.
+            let t = t.trim().strip_prefix('+').unwrap_or(t.trim());
             (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
                 .then(|| t.parse().ok())
                 .flatten()

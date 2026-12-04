@@ -178,3 +178,9 @@ fn a_dropped_self_intersect_flag_and_tag_list_are_reported() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn a_signed_index_is_the_same_index() {
+    let (out, _) = convert(&curve(SQUARE, "(IFCLINEINDEX((+1,+2,3)))")).unwrap();
+    assert_eq!(through(&out, 11), ["0.,0.", "2.,0.", "2.,1."]);
+}

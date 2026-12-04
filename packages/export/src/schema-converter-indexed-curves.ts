@@ -39,7 +39,7 @@ const CURVE = 'IFCINDEXEDPOLYCURVE';
 const POINT_LISTS: Readonly<Record<string, number>> = { IFCCARTESIANPOINTLIST2D: 2, IFCCARTESIANPOINTLIST3D: 3 };
 const SEGMENT = /^\s*(IFCLINEINDEX|IFCARCINDEX)\s*\(\s*(\(.*\))\s*\)\s*$/is;
 
-const isIndex = (s: string): boolean => /^\s*\d+\s*$/.test(s);
+const isIndex = (s: string): boolean => /^\s*\+?\d+\s*$/.test(s); // STEP allows the sign on a positive integer
 const indexList = (token: string): number[] | null => {
   const items = listItems(token);
   return items && items.every(isIndex) ? items.map(Number) : null;
@@ -74,7 +74,8 @@ function readSegments(id: number, token: string): { through: readonly number[] |
     const run = indexList(match[2]);
     if (!run || run.length < 2) return undefined;
     if (through.length > 0 && through[through.length - 1] !== run[0]) return undefined;
-    through.push(...(through.length > 0 ? run.slice(1) : run));
+    // A loop, not a spread: a run is LIST [2:?], so it can outgrow the argument limit.
+    for (let i = through.length > 0 ? 1 : 0; i < run.length; i++) through.push(run[i]);
   }
   return { through };
 }

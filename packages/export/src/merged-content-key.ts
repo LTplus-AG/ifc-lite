@@ -26,9 +26,12 @@
  *   `HasProperties` and `Quantities` are SETs; a property set definition's
  *   rare LIST attribute is therefore compared as a set too;
  * - a type object's own property sets (`HasPropertySets`) are part of its
- *   content: each is replaced by the set's full key, members included, and
- *   sorted. An edited type property set so keeps its type apart too, and the
- *   re-stamped type points at it rather than leaving it orphaned.
+ *   content: each is replaced by the set's key, members included, and sorted.
+ *   An edited type property set so keeps its type apart too, and the
+ *   re-stamped type points at it rather than leaving it orphaned. The set's
+ *   own GlobalId is left out, as some exporters mint a new one on every
+ *   export; anything in that list but a property set definition is a
+ *   position, so a type naming itself there cannot recurse.
  *
  * Known limitation: beyond those levels, references are positions only, so
  * an edit inside any other referenced record (a placement's point, a
@@ -97,7 +100,13 @@ export function stepContentKey(record: string, member: (id: number) => string | 
   return normalise(record, member, head === null ? 'none' : keyedKind(record.slice(head.typeStart, head.typeEnd).toUpperCase()));
 }
 
-function normalise(record: string, member: (id: number) => string | undefined, keyed: Keyed): string {
+/** A type's property set as its key, GlobalId left out, members included; undefined for anything else. */
+function typeSetKey(text: string, member: (id: number) => string | undefined): string | undefined {
+  const head = stepRecordHead(text);
+  return head !== null && keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase()) === 'members' ? normalise(text, member, 'members', true) : undefined;
+}
+
+function normalise(record: string, member: (id: number) => string | undefined, keyed: Keyed, withoutGlobalId = false): string {
   let out = '';
   let depth = 0;
   let set: string[] | undefined; // a keyed member list, sorted when it closes
@@ -111,7 +120,8 @@ function normalise(record: string, member: (id: number) => string | undefined, k
       i = past === -1 ? record.length : past;
     } else if (code === 0x27) { // a string literal, by its decoded text
       const end = stepStringLiteralEnd(record, i);
-      out += end === -1 ? record.slice(i) : `'${decodeStepStringLiteral(record.slice(i + 1, end - 1)).replaceAll("'", "''")}'`;
+      if (withoutGlobalId && depth === 1 && attribute === 0) out += PLACEHOLDER;
+      else out += end === -1 ? record.slice(i) : `'${decodeStepStringLiteral(record.slice(i + 1, end - 1)).replaceAll("'", "''")}'`;
       i = end === -1 ? record.length : end;
     } else if (code === 0x24) { // `$`
       out += PLACEHOLDER;
@@ -123,8 +133,9 @@ function normalise(record: string, member: (id: number) => string | undefined, k
         out += PLACEHOLDER;
       } else {
         const text = member(Number(record.slice(start, i)));
-        // A set's member is keyed positions only; a type's set is keyed whole, members included.
-        out += text === undefined ? MISSING_MEMBER : `#{${keyed === 'members' ? normalise(text, member, 'none') : stepContentKey(text, member)}}`;
+        // A set's member is keyed positions only; a type's set with its members, anything else a type names there a position.
+        const key = text === undefined ? undefined : keyed === 'members' ? normalise(text, member, 'none') : typeSetKey(text, member);
+        out += text === undefined ? MISSING_MEMBER : key === undefined ? PLACEHOLDER : `#{${key}}`;
       }
     } else {
       const end = numberAt(record, i);

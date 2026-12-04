@@ -72,16 +72,20 @@ fn keyed_kinds_are_the_property_set_definitions_and_the_types() {
 
 #[test]
 fn a_type_keys_its_property_sets_with_their_members() {
-    let lines: [(u32, &[u8]); 5] = [
+    let lines: [(u32, &[u8]); 7] = [
         (20, b"#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);"),
         (21, b"#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);"),
         (30, b"#30=IFCPROPERTYSET('s',$,'Pset_Type',$,(#20));"),
         (31, b"#31=IFCPROPERTYSET('s',$,'Pset_Type',$,(#21));"),
         (32, b"#32=IFCPROPERTYSET('t',$,'Pset_Other',$,(#20));"),
+        (33, b"#33=IFCPROPERTYSET('minted anew',$,'Pset_Type',$,(#20));"),
+        (40, b"#40=IFCWALLTYPE('g',$,'WT',$,$,(#40),$,$,$,.STANDARD.);"),
     ];
     let members = |id: u32| lines.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
     let ty = |sets: &str, maps: &str| content_key(format!("#40=IFCWALLTYPE('g',$,'WT',$,$,{sets},{maps},$,$,.STANDARD.);").as_bytes(), &members);
     assert_ne!(ty("(#30)", "$"), ty("(#31)", "$"), "a set member's edited value");
     assert_eq!(ty("(#30,#32)", "$"), ty("(#32,#30)", "$"), "HasPropertySets is a SET");
     assert_eq!(ty("(#30)", "(#20)"), ty("(#30)", "(#21)"), "RepresentationMaps stays positions only");
+    assert_eq!(ty("(#30)", "$"), ty("(#33)", "$"), "a set's own GlobalId is not its content");
+    assert_eq!(ty("(#40)", "$"), ty("(#99)", "$").replace("#?", "#"), "a type in its own set list is a position");
 }

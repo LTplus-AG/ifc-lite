@@ -24,9 +24,12 @@
 //!   `HasProperties` and `Quantities` are SETs; a property set definition's
 //!   rare LIST attribute is therefore compared as a set too;
 //! - a type object's own property sets (`HasPropertySets`) are part of its
-//!   content: each is replaced by the set's full key, members included, and
-//!   sorted. An edited type property set so keeps its type apart too, and the
-//!   re-stamped type points at it rather than leaving it orphaned.
+//!   content: each is replaced by the set's key, members included, and sorted.
+//!   An edited type property set so keeps its type apart too, and the
+//!   re-stamped type points at it rather than leaving it orphaned. The set's
+//!   own GlobalId is left out, as some exporters mint a new one on every
+//!   export; anything in that list but a property set definition is a
+//!   position, so a type naming itself there cannot recurse.
 //!
 //! Known limitation: beyond those levels, references are positions only, so
 //! an edit inside any other referenced record (a placement's point, a
@@ -89,11 +92,22 @@ pub(super) fn content_key(record: &[u8], members: Members<'_>) -> String {
     normalise(record, members, keyed)
 }
 
+/// A type's property set as its key, GlobalId left out, members included;
+/// `None` for anything else.
+fn type_set_key(record: &[u8], members: Members<'_>) -> Option<String> {
+    let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
+    (keyed == Keyed::Members).then(|| normalise_with(record, members, Keyed::Members, true))
+}
+
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn normalise(record: &[u8], members: Members<'_>, keyed: Keyed) -> String {
+    normalise_with(record, members, keyed, false)
+}
+
+fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_global_id: bool) -> String {
     // Lossy, as the TypeScript twin decodes the source as UTF-8.
     let text = String::from_utf8_lossy(record);
     let bytes = text.as_bytes();
@@ -108,6 +122,7 @@ fn normalise(record: &[u8], members: Members<'_>, keyed: Keyed) -> String {
         } else if byte == b'\'' {
             let stop = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
             match decode_step_literal(&bytes[i..stop]) {
+                _ if without_global_id && depth == 1 && attribute == 0 => out.push_str(PLACEHOLDER),
                 Some(decoded) => {
                     let _ = write!(out, "'{}'", decoded.replace('\'', "''"));
                 }
@@ -123,9 +138,14 @@ fn normalise(record: &[u8], members: Members<'_>, keyed: Keyed) -> String {
             if !keys(keyed, depth, attribute) {
                 out.push_str(PLACEHOLDER);
             } else if let Some(member) = text[start..i].parse::<u32>().ok().and_then(members) {
-                // A set's member is keyed positions only; a type's set is keyed whole, members included.
-                let key = if keyed == Keyed::Members { normalise(member, members, Keyed::None) } else { content_key(member, members) };
-                let _ = write!(out, "#{{{key}}}");
+                // A set's member is keyed positions only; a type's set with its members, anything else a type names there a position.
+                let key = if keyed == Keyed::Members { Some(normalise(member, members, Keyed::None)) } else { type_set_key(member, members) };
+                match key {
+                    Some(key) => {
+                        let _ = write!(out, "#{{{key}}}");
+                    }
+                    None => out.push_str(PLACEHOLDER),
+                }
             } else {
                 out.push_str(MISSING_MEMBER);
             }

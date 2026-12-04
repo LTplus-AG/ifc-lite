@@ -247,6 +247,31 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
 }
 
 #[test]
+fn a_type_whose_property_set_only_got_a_new_globalid_unifies() {
+    let typed = |tag: &str, set_guid: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.push("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);".into());
+        lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid(set_guid)));
+        lines.push(format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")));
+        lines
+    };
+    let (out, warnings) = merge(&pair(typed("a", "p1"), typed("b", "p2")), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_merge_whose_type_names_itself_among_its_property_sets_finishes() {
+    let looped = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.push(format!("#40=IFCWALLTYPE('{}',$,'T',$,$,(#40),$,$,$,.NOTDEFINED.);", guid("walltype")));
+        lines
+    };
+    let (out, _) = merge(&pair(looped("a"), looped("b")), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+}
+
+#[test]
 fn a_third_model_unifies_onto_the_second_models_matching_restamped_copy() {
     let edited = Building { wall_name: "Wall (edited)", ..Default::default() };
     let files: Vec<(String, String)> = [("a", building("a", &Building::default())), ("b", building("b", &edited)), ("c", building("c", &edited))]

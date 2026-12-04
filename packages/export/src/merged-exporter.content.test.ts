@@ -196,6 +196,24 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('unifies a type whose property set only got a new GlobalId on re-export', async () => {
+    const typed = (tag: string, setGuid: string) => [
+      ...building(tag),
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+      `#30=IFCPROPERTYSET('${guid(setGuid)}',$,'Pset_WallCommon',$,(#20));`,
+      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ];
+    const { content, warnings } = await merge([await model('a', typed('a', 'p1')), await model('b', typed('b', 'p2'))]);
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('finishes a merge whose type names itself among its property sets', async () => {
+    const looped = (tag: string) => [...building(tag), `#40=IFCWALLTYPE('${guid('walltype')}',$,'T',$,$,(#40),$,$,$,.NOTDEFINED.);`];
+    const { content } = await merge([await model('a', looped('a')), await model('b', looped('b'))]);
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+  });
+
   it('unifies a third model onto the second model\'s matching re-stamped copy', async () => {
     const edited = { wallName: 'Wall (edited)' };
     const models = [await model('a', building('a')), await model('b', building('b', '$', edited)), await model('c', building('c', '$', edited))];

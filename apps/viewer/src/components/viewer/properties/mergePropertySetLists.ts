@@ -18,16 +18,31 @@ export function mergePropertySetLists(base: DisplayPropertySet[], incoming: Disp
   const merged = base.map(pset => ({ ...pset, properties: [...pset.properties] }));
   // A predefined set and an ordinary one of the same name are two instances:
   // merging them would lock the ordinary properties or unlock the predefined ones.
-  const instanceKey = (pset: DisplayPropertySet) => `${pset.predefined ? 'predefined' : 'ordinary'}\0${pset.name}`;
-  const psetMap = new Map(merged.map(pset => [instanceKey(pset), pset]));
+  // Two predefined records sharing a name (a file that breaks the unique-name rule)
+  // are told apart by their position among that name's predefined records in their
+  // own list, so a record present in both lists still pairs with its counterpart.
+  // Ordinary sets of one name keep merging.
+  const keysOf = (list: DisplayPropertySet[]): string[] => {
+    const seen = new Map<string, number>();
+    return list.map(pset => {
+      if (!pset.predefined) return `ordinary\0${pset.name}`;
+      const ordinal = seen.get(pset.name) ?? 0;
+      seen.set(pset.name, ordinal + 1);
+      return `predefined\0${pset.name}\0${ordinal}`;
+    });
+  };
+  const baseKeys = keysOf(base);
+  const psetMap = new Map(merged.map((pset, i) => [baseKeys[i], pset] as const));
+  const incomingKeys = keysOf(incoming);
 
-  for (const incomingPset of incoming) {
-    const existing = psetMap.get(instanceKey(incomingPset));
+  incoming.forEach((incomingPset, i) => {
+    const key = incomingKeys[i];
+    const existing = psetMap.get(key);
     if (!existing) {
       const copy = { ...incomingPset, properties: [...incomingPset.properties] };
       merged.push(copy);
-      psetMap.set(instanceKey(copy), copy);
-      continue;
+      psetMap.set(key, copy);
+      return;
     }
 
     const existingPropMap = new Set(existing.properties.map(prop => prop.name));
@@ -36,7 +51,7 @@ export function mergePropertySetLists(base: DisplayPropertySet[], incoming: Disp
         existing.properties.push(prop);
       }
     }
-  }
+  });
 
   return merged;
 }

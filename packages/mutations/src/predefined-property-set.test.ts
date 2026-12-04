@@ -128,6 +128,16 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(view.getForEntity(60).map(s => s.name)).toEqual(['Other Set']);
   });
 
+  it('an atomic draft refuses a write into an empty predefined set as the live view does (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => []);
+    view.setPredefinedSetNames(() => ['Empty Lining']);
+    expect(() => view.runAtomic(draft => draft.setProperty(60, 'Empty Lining', 'LiningDepth', 0.2, PropertyValueType.Real))).toThrow(/predefined property set/);
+    expect(() => view.prepareAtomic(draft => draft.deletePropertySet(60, 'Empty Lining'))).toThrow(/predefined property set/);
+    expect(() => view.snapshotForInspection().setProperty(60, 'Empty Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(view.getForEntity(60)).toEqual([]);
+  });
+
   it('a predefined-only property still reads its own value', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setOnDemandExtractor(() => [

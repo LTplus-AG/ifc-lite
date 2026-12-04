@@ -84,6 +84,7 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.quantityExtractor = this.quantityExtractor;
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
     snapshot.attributeExtractor = this.attributeExtractor;
+    snapshot.predefinedSetNames = this.predefinedSetNames;
     snapshot.restoreOverlayState(state, this.getMutationRevision());
     return snapshot;
   }

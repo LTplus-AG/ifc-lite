@@ -30,3 +30,12 @@ test('control: two ordinary sets of one name still merge their properties', () =
   assert.equal(merged.length, 1);
   assert.deepEqual(merged[0].properties.map(p => p.name), ['A', 'B']);
 });
+
+test('two predefined records of one name stay two, and pair up with their counterparts across lists (#12375)', () => {
+  const merged = mergePropertySetLists([set('Twin', 'A', true)], [set('Twin', 'A', true), set('Twin', 'B', true)]);
+  assert.deepEqual(merged.map(m => m.properties.map(p => p.name)), [['A'], ['B']]);
+  const same = mergePropertySetLists([set('Twin', 'A', true), set('Twin', 'B', true)], [set('Twin', 'A', true), set('Twin', 'B', true)]);
+  assert.deepEqual(same.map(m => m.properties.map(p => p.name)), [['A'], ['B']]);
+  const shared = mergePropertySetLists([set('Twin', 'A', true), set('Twin', 'B', true)], [set('Twin', 'C', true), set('Twin', 'D', true)]);
+  assert.deepEqual(shared.map(m => m.properties.map(p => p.name)), [['A', 'C'], ['B', 'D']]);
+});

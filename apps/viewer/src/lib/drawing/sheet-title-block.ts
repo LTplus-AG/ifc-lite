@@ -101,8 +101,12 @@ function storeyNameAt(state: TitleBlockState, position: number): string {
   );
   if (!range || !Number.isFinite(position)) return '';
   const cut = percentToWorld(position, range);
+  // The range above spans the visible models only, so a hidden model's floors cannot name the cut either.
+  // With federated models loaded the legacy store is not consulted, hidden or not.
+  const visible = new Map([...state.models].filter(([, model]) => model.visible));
+  if (state.models.size > 0 && visible.size === 0) return '';
   // `collectStoreys` sorts top-down: the first floor at or below the cut is the storey cut through.
-  return collectStoreys(state.models, state.ifcDataStore, state.geometryResult, state.modelPlacement)
+  return collectStoreys(visible, state.ifcDataStore, state.geometryResult, state.modelPlacement)
     .find((storey) => storey.elevation <= cut + 1e-3)?.name.trim() ?? '';
 }
 

@@ -22,9 +22,20 @@ function choice<T extends string>(value: unknown, allowed: readonly T[], fallbac
   return typeof value === 'string' && allowed.includes(value as T) ? value as T : fallback;
 }
 
+/**
+ * The Drawing Title a sheet saved before the title block named the drawing (#12572) carries untouched:
+ * the old default, static "Section" with no auto-population and no `manual` flag. It is upgraded to the
+ * auto-populated field, so such a sheet names the storey of a plan instead of printing "Section" on it.
+ */
+function isOldDefaultDrawingTitle(f: Record<string, unknown>): boolean {
+  return f.id === 'drawing-title' && f.value === 'Section' && f.autoPopulate !== true
+    && f.manual === undefined && f.autoPopulateSource === undefined;
+}
+
 function field(value: unknown): TitleBlockField | null {
   const f = record(value);
   if (typeof f.id !== 'string' || !f.id || typeof f.value !== 'string') return null;
+  if (isOldDefaultDrawingTitle(f)) return field({ ...f, autoPopulate: true, autoPopulateSource: 'drawing.title', manual: false });
   return {
     id: f.id, value: f.value, label: text(f.label, ''),
     editable: bool(f.editable, true), autoPopulate: bool(f.autoPopulate, false),

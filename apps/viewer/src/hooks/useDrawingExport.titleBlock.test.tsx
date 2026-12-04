@@ -29,6 +29,7 @@ import {
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
+import { restoreSheet } from '@/store/slices/sheetSlice.validation';
 import { parseIfcBytes } from '@/test/georef-check-fixture.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import useDrawingExport from './useDrawingExport.js';
@@ -204,5 +205,39 @@ describe('the sheet title block states the project, the date and the drawing (#1
     await seed(withStoreys('no-georef'));
     const sheet = buildSheet((fields) => { Object.assign(fields.find((f) => f.id === 'project-name')!, { value: 'Legacy typed' }); });
     assert.equal(printed(await exportedSvg('down', 30, sheet), 'Project'), 'Legacy typed');
+  });
+
+  it('a sheet saved with the old default Drawing Title names the storey of a plan once restored', async () => {
+    await seed(withStoreys('no-georef'));
+    const saved = buildSheet((fields) => {
+      const title = fields.find((f) => f.id === 'drawing-title')!;
+      Object.assign(title, { value: 'Section', autoPopulate: false });
+      delete title.manual;
+      delete title.autoPopulateSource;
+    });
+    const restored = restoreSheet(JSON.parse(JSON.stringify(saved)))!;
+    assert.equal(printed(await exportedSvg('down', 30, restored), 'Drawing Title'), 'Erdgeschoss');
+    assert.equal(printed(await exportedSvg('front', 50, restored), 'Drawing Title'), 'Section');
+    // Text that is not the old default is the user's and survives the restore.
+    const typed = buildSheet((fields) => {
+      const title = fields.find((f) => f.id === 'drawing-title')!;
+      Object.assign(title, { value: 'Details', autoPopulate: false });
+      delete title.manual;
+      delete title.autoPopulateSource;
+    });
+    assert.equal(printed(await exportedSvg('down', 30, restoreSheet(JSON.parse(JSON.stringify(typed)))!), 'Drawing Title'), 'Details');
+  });
+
+  it('a hidden model\'s storeys do not title the cut', async () => {
+    const visible = await parseIfcBytes(new TextEncoder().encode(withStoreys('no-georef')));
+    const hiddenText = withStoreys('no-georef').replaceAll('Erdgeschoss', 'HiddenLow').replaceAll('Obergeschoss', 'HiddenHigh').replaceAll('3000', '4000');
+    const hidden = await parseIfcBytes(new TextEncoder().encode(hiddenText));
+    const frame = { geometryResult: { coordinateInfo: { shiftedBounds: BOUNDS } } };
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: visible, ...frame } as never, { ...fixtureModel('h'), ifcDataStore: hidden, visible: false, ...frame } as never),
+      anchorModelIdOverride: null,
+    });
+    // 85% of 0..6 m is 5.1 m: the hidden model's 4 m floor is nearest, the visible 3 m floor is the one on screen.
+    assert.equal(printed(await exportedSvg('down', 85, buildSheet()), 'Drawing Title'), 'Obergeschoss');
   });
 });

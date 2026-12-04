@@ -19,6 +19,7 @@ All crates live in one Cargo workspace (versioned together, MPL-2.0 licensed):
 | `ifc-lite-wasm` | `rust/wasm-bindings` | [docs.rs](https://docs.rs/ifc-lite-wasm) | WebAssembly bindings for IFC-Lite |
 | `ifc-lite-landxml` | `rust/landxml` | [docs.rs](https://docs.rs/ifc-lite-landxml) | Bounded pull-parser ingestion for LandXML terrain sources |
 | `ifc-lite-geometry-runtime` | `rust/geometry-runtime` | [docs.rs](https://docs.rs/ifc-lite-geometry-runtime) | Explicit isolated native geometry worker client (opt-in, source-only) |
+| `ifc-lite-param` | `rust/param` | [docs.rs](https://docs.rs/ifc-lite-param) | Reference evaluator for ifcx-param parametric object definitions (skeleton) |
 
 The crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native` and `ifc-lite-testkit`.
 

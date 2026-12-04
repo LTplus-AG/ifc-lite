@@ -139,7 +139,7 @@ test('every published crate comes after the crates it pins by version, and those
   );
 });
 
-test('ifc-lite-geometry-runtime is enrolled, after geometry, and published LAST', () => {
+test('ifc-lite-geometry-runtime is enrolled, after geometry, and published second to last', () => {
   const order = publishOrder();
   const runtime = order.indexOf('ifc-lite-geometry-runtime');
   assert.notEqual(runtime, -1, 'ifc-lite-geometry-runtime must be in CRATES (enrolled for OIDC releases, #7955)');
@@ -151,16 +151,19 @@ test('ifc-lite-geometry-runtime is enrolled, after geometry, and published LAST'
   // the runtime's Trusted Publisher is maintainer-attested and unexercised. A
   // first-release OIDC refusal must strand only the runtime, not every crate
   // after it. Relax this to "after geometry" once one release has proven it.
+  // ifc-lite-param (never yet published) sits after it for the same reason, so
+  // the runtime is second to last until param's first publish has landed.
   assert.equal(
     runtime,
-    order.length - 1,
-    `ifc-lite-geometry-runtime must be the last entry of CRATES, found at ${runtime} of ${order.length}`
+    order.length - 2,
+    `ifc-lite-geometry-runtime must be second to last in CRATES, found at ${runtime} of ${order.length}`
   );
+  assert.equal(order[order.length - 1], 'ifc-lite-param', 'ifc-lite-param is appended last until it is bootstrapped');
 });
 
-test('both crate-count floors match the enrolled list (nine, runtime included)', () => {
+test('both crate-count floors match the enrolled list (ten, runtime and param included)', () => {
   const order = publishOrder();
-  assert.equal(order.length, 9, `CRATES has ${order.length} entries: ${order.join(', ')}`);
+  assert.equal(order.length, 10, `CRATES has ${order.length} entries: ${order.join(', ')}`);
   assert.equal(semverFloor, order.length, 'check-rust-semver CRATE_FLOOR must equal the published crate count');
   assert.equal(apiSurfaceFloor, order.length, 'check-rust-api-surface CRATE_FLOOR must equal the published crate count');
 });

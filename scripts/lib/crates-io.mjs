@@ -67,6 +67,12 @@ export const CRATES = [
   // after it. It may move next to geometry once one release has proven the
   // OIDC setup.
   'ifc-lite-geometry-runtime',
+  // ifc-lite-param has no dependencies yet. Appended last because its FIRST
+  // publish cannot use trusted publishing (see ifc-lite-export above): a
+  // maintainer bootstraps it by hand, and a failed first publish must strand
+  // nothing after it. It moves ahead of ifc-lite-wasm when wasm-bindings
+  // starts depending on it.
+  'ifc-lite-param',
 ];
 
 /** Read the workspace version straight out of `Cargo.toml` (the source of

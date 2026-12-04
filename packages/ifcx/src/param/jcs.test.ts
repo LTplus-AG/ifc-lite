@@ -78,26 +78,29 @@ describe('jcs unsupported values', () => {
     rejects(Object.assign([1, , 3], { extra: 9 }), 'unsupported-type');
   });
 
-  it('rejects accessor properties, so no getter runs while serialising (PR #12778)', () => {
-    rejects(Object.defineProperty({}, 'a', { get: () => 1, enumerable: true }), 'unsupported-type', /is an accessor/);
-    // Each getter would mutate the array mid-walk if it were allowed to run.
-    const withGetter = (arr: unknown[], mutate: (arr: unknown[]) => void) =>
-      Object.defineProperty(arr, 0, {
-        get() {
-          mutate(arr);
-          return 0;
-        },
-        enumerable: true,
-        configurable: true,
-      });
-    // Removes an index.
-    rejects(withGetter([0, 1, 2], (a) => delete a[1]), 'unsupported-type', /is an accessor/);
-    // Fills a hole that hides an extra key from the count. The hole is part of the input.
+  it('rejects accessor properties without running the getter (PR #12778)', () => {
+    let calls = 0;
+    const getter = (mutate: () => void) => ({
+      get() {
+        calls++;
+        mutate();
+        return 0;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+    // If this getter ran, the output would be {"a":0} for an object that then has `b`.
+    const obj: Record<string, unknown> = {};
+    Object.defineProperty(obj, 'a', getter(() => (obj.b = 1)));
+    rejects(obj, 'unsupported-type', /is an accessor/);
+    // If this getter ran, it would fill the hole that keeps the key count at n + 1
+    // (0, 2, length, x) and `x` would be dropped from [0,1,2]. The getter sits before
+    // the hole so it is read first. The hole is part of the input.
     // eslint-disable-next-line no-sparse-arrays
-    const fills = Object.assign([0, , 2], { x: 9 });
-    rejects(withGetter(fills, (a) => (a[1] = 1)), 'unsupported-type', /is an accessor/);
-    // Shrinks the length.
-    rejects(withGetter([0, 1, 2], (a) => (a.length = 1)), 'unsupported-type', /is an accessor/);
+    const arr = Object.assign([0, , 2], { x: 9 });
+    Object.defineProperty(arr, 0, getter(() => (arr[1] = 1)));
+    rejects(arr, 'unsupported-type', /is an accessor/);
+    assert.strictEqual(calls, 0);
   });
 
   it('rejects symbol keys and extra array properties instead of dropping them', () => {

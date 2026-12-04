@@ -197,7 +197,7 @@ const WALKED = [...Object.keys(ROOT), 'inputs'];
 const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
 const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
   && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
-const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+export const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 export const isMap = (x) => isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x);
 // A property's expression: the value itself, or the expr of {expr, displayUnit}.
 export const propExpr = (p) => (isMap(p) ? p.expr : p);

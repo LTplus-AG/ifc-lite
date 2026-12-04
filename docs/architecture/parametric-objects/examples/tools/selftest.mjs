@@ -597,8 +597,10 @@ const direct = [
       && flex({ interface: { ports: proto(port('= w')) } }, { values: {}, expect: { ports: proto({ ...port(1), size: 1 }) } })[0] === ''
       && flex({ inputs: { ...w, n: { type: 'string', default: 'ab' } }, interface: { ports: { u: port('= len(n)') } } }, { values: {}, expect: { ports: { u: {} } } })[0] === 'port u: evaluator does not implement len'
       && flex({ checks: { c: { expr: '= w > 1 m', severity: 'error' } } }, { values: {}, expect: { checks: { c: 'fail' }, geometry: 'none', ports: {}, properties: {} } })[0] === ''
-      && [[], null, 5, true].every((m) => flex({ properties: { 'x::W': '= w' } }, { values: {}, expect: { properties: m } })[0] === 'properties: expected a map')
-      && flex({ derived: { d: { type: 'length', expr: '= w' } } }, { values: {}, expect: { derived: { q: len('1'), d: len('2') } } })[0] === 'derived q: not declared; d: expected 2, computed 1'
+      && [[], null, 5, true, [{ 'x::W': len('1') }], 'ab'].every((m) => flex({ properties: { 'x::W': '= w' } }, { values: {}, expect: { properties: m } })[0] === 'properties: expected a map')
+      && flex({ properties: { q: '= w', u: '= w' } }, { values: {}, expect: { properties: { q: len('1'), u: len('1') } } })[0] === ''
+      && flex({ derived: { d: { type: 'length', expr: '= w' } } }, { values: {}, expect: { derived: { q: len('1'), d: len('2') } } })[0] === 'd: expected 2, computed 1; derived q: not declared'
+      && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } } }, { values: { w: len('5') }, expect: { error: 'range', geometry: 'none', derived: { q: len('1') } } })[0] === 'derived q: not declared'
       && flex({ inputs: { w: { ...w.w, range: [len('0'), len('3')] } }, properties: { 'x::W': '= w' }, interface: { ports: { p: port('= w') } } },
         { values: { w: len('1') }, expect: { error: 'range', ports: { p: {} }, properties: { 'x::W': len('7') } } })[0] === 'expected error range, got none'; }],
   ['identity load rules: id grammar, https classification uri, classification needs system and code', () => [

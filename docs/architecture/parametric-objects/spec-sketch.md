@@ -638,12 +638,12 @@ choose the mesh through an `input` column.
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
 * **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or draws
-  one at any depth, through any op or `use`, is a load error. A slot value whose definition draws a
-  `mesh` op, for a slot used in such an operand, is a validation error of the node that holds it,
-  as for a slot value of another class ([`use` and slots](#use-and-slots)). A slot value that a
-  `use` op's `values` binds, and a v1.1 host cut of a body that holds a supplied mesh, are open
-  ([Annex C](#annex-c-open-items) item 51). In a `union` a supplied mesh skips the kernel's boolean: its triangles are
-  appended to the result of the other operands.
+  one at any depth, through any op or `use`, is a load error. A slot value that draws a `mesh` op,
+  in a slot used in such an operand, is a validation error of the node that holds it, as for a slot
+  value of another class ([`use` and slots](#use-and-slots)). A slot value that a `use` op's
+  `values` binds, and a v1.1 host cut of a body that holds a supplied mesh, are open
+  ([Annex C](#annex-c-open-items) item 51). In a `union` a supplied mesh skips the kernel's
+  boolean: its triangles are appended to the result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is
   SHA-256 over its RFC 8785 bytes. It travels in the file bundle as an embedded mesh node

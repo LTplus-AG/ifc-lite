@@ -268,6 +268,10 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     for (const [origin, refused] of cases) {
       for (const mesh of [triangle(2, origin), sliver(origin), tinyTriangle(2, origin)]) {
         assert.strictEqual(scene.refusesBucketPath(mesh), refused, `origin ${origin}`);
+        // Why the origin alone decides: a drawable one always has a topology-safe frame.
+        if (!refused) for (const shared of [undefined, [0, 0, 0], [1e30, 0, 0]] as Array<[number, number, number] | undefined>) {
+          assert.ok(topologySafeBatchOrigin([mesh], undefined, shared), `origin ${origin}, shared ${shared}: a frame exists`);
+        }
       }
     }
   });

@@ -1070,11 +1070,14 @@ export class Scene {
     return colorKey(color, material);
   }
 
-  /** Whether `appendToBatches` refuses `meshData` (placed): its origin cannot be drawn, or no topology-safe f32 frame holds it.
-   * Model bounds judge the same placed origin by the same rule (#12668). */
-  refusesBucketPath(meshData: MeshData, topology: TopologyMemo = new TopologyMemo()): boolean {
+  /**
+   * Whether `appendToBatches` skips `meshData` (placed): its placed origin cannot be drawn (#12668).
+   * The origin alone decides: for one mesh with a drawable origin the authored frame shifts by exactly
+   * 0, so `topologySafeBatchOrigin` always finds a frame. Model bounds apply the same rule.
+   */
+  refusesBucketPath(meshData: MeshData): boolean {
     const o = meshData.origin;
-    return !drawableOrigin(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0) || !this.bucketFrame(meshData, topology);
+    return !drawableOrigin(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0);
   }
 
   /**
@@ -1104,19 +1107,19 @@ export class Scene {
   appendToBatches(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean = false, sourceCounted: boolean = false): void {
     // Only `queueMeshes` admits a compact mesh to a page: one appended directly is an ordinary f32 mesh here.
     meshDataArray = materializeCompactMeshes(materializeCompactMeshes(meshDataArray).map((mesh) => this.modelTranslations.placeMesh(mesh))); // a placed copy made while the mesh was paged is compact too
-    // One verdict per (mesh, frame) for the whole append: the validation below
-    // and bucket routing ask the same question about the same placed mesh.
+    // One verdict per (mesh, frame) for the whole append: bucket routing and
+    // the batch build ask the same question about the same placed mesh.
     const topology = isStreaming && !this.ephemeralStreamingMode ? this.streamWork.streamTopology() : new TopologyMemo(); // ephemeral keeps no geometry alive
     // Judge every input before cancelling appearance work, publishing a
-    // bucket, or touching GPU state (#5010). A mesh no f32 frame holds (its
-    // placed origin is NaN, infinite or past f32 range) cannot be drawn at
-    // all. Skip it: throwing lost every other mesh of the append, and a
-    // streamed chunk whose queue had already advanced past it (#12668).
+    // bucket, or touching GPU state (#5010). A mesh whose placed origin is
+    // NaN, infinite or past f32 range cannot be drawn at all. Skip it:
+    // throwing lost every other mesh of the append, and a streamed chunk
+    // whose queue had already advanced past it (#12668).
     let refused: Set<MeshData> | undefined;
-    for (const meshData of meshDataArray) if (this.refusesBucketPath(meshData, topology)) (refused ??= new Set()).add(meshData);
+    for (const meshData of meshDataArray) if (this.refusesBucketPath(meshData)) (refused ??= new Set()).add(meshData);
     if (refused) {
       const ids = new Set(Array.from(refused, (mesh) => mesh.expressId)), [first] = ids;
-      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} cannot be drawn (origin past f32, or no topology-safe f32 frame); skipped`);
+      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have a placed origin past f32 range; skipped`);
       meshDataArray = meshDataArray.filter((meshData) => !refused.has(meshData));
       if (meshDataArray.length === 0) return;
     }

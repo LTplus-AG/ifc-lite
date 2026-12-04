@@ -647,11 +647,13 @@ function loadChecks(d) {
   const derivedReads = Object.fromEntries(Object.entries(d.derived || {}).map(([id, e]) => [id, [...refsOf(e?.expr)]]));
   acyclic(derivedReads, 'derived');
   acyclic(opOf, 'op');
-  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values.
+  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values and
+  // datums (a datum reads the names in its expressions and the datum its `offset` names).
+  const datumReads = Object.fromEntries(Object.entries(d.datums || {}).map(([id, x]) => [id, [...refsOf(x), ...(typeof x?.offset === 'string' ? [x.offset] : [])]]));
   const reads = new Set(); const pendingReads = [...refsOf(d.ifc?.type)];
   while (pendingReads.length) {
     const n = pendingReads.pop(); if (reads.has(n)) continue; reads.add(n);
-    if (Object.hasOwn(derivedReads, n)) pendingReads.push(...derivedReads[n]);
+    for (const graph of [derivedReads, datumReads]) if (Object.hasOwn(graph, n)) pendingReads.push(...graph[n]);
   }
   for (const n of reads) {
     if (n === 'handedness' || Object.hasOwn(d.context || {}, n) || own(d.inputs, n)?.scope === 'instance') throw new Error(`ifc.type reads ${n}, which is instance-scoped or a context`);

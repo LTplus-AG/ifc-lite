@@ -64,7 +64,7 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
   reference to a stale shared baked node. No per-layer operation removes a shared baked
   node; removal is a compaction over the composed stack.
 * **Federation and merge.** A party writes derived records and baked nodes only in its own
-  layers. A merge that changes a node's inputs drops its record and marks it stale.
+  layers. A merge that changes a node's inputs keeps its record and marks it stale.
   Evaluating readers re-evaluate stale instances in memory under budget; the owner rebakes
   at its next save. Detecting stale and cut pending instances is the extension reader's job:
   it compares composed inputs, voids, placements and stamps, and keeps the old host body

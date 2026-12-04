@@ -215,7 +215,7 @@ additions go in sibling `ctx.emit` modules. `@ifc-lite/create` depends on `@ifc-
 
 Parameter values are ordinary attributes in the per-entity `attributes` map
 (`packages/collab/src/doc/schema.ts:61`). Concurrent edits to different parameters merge;
-the same parameter is last-writer-wins. A merge that changes a node's inputs drops its
+the same parameter is last-writer-wins. A merge that changes a node's inputs keeps its
 derived record and marks it stale; the rule lands beside the skip of `ifclite::derived`
 (`packages/merge/src/component-state.ts:257`). Publish scopes come from the last key segment
 (`packages/cli/src/commands/layer-publish.ts:92-95`), so a rebake asks for

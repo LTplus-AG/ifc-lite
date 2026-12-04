@@ -273,7 +273,9 @@ one pinned reference math library ([Annex C](#annex-c-open-items)), `sqrt` and a
 An input has `type`, and optionally `default`, `range`, `step`, `optional`, `scope` (`type` or
 `instance`, default `type`), `schedulable`, `uri`, `portCode`, `displayUnit`, `label` (localised),
 `description` and `ui`. Values are stored in SI; `displayUnit` only sets how an editor shows them. A
-`step` is positive; zero or a negative step is a load error. An input without a default that is not
+`step` is positive; zero or a negative step is a load error. A `range` bound or `step` that is not a
+literal of the input's type is a load error, and so is an angle input that writes some of them in
+`deg` and others not. An input without a default that is not
 `"optional": true` is a load error. A schedulable input without `uri` is a load error; its identity
 on schedules is `(uri, portCode?)`: `portCode` tells apart two inputs with the same `uri`, such as
 the drain diameter of port 1 and port 2. v1.0 input types are the
@@ -382,8 +384,9 @@ A canonical document keeps the `block` op; evaluation turns it into an extrusion
 
 ### `repeat`
 
-A repeat whose body contains `use` or `element` and has no `key` is a load error; a keyless repeat
-is for plain geometry only. Two equal keys within one repeat are an evaluation error, so every
+In v1.0 a repeat body that contains a shared `use` or an `element` is a load error: a v1.0 repeat
+produces no child elements, and Parts 2 and 3 lift this. A repeat whose body contains `use` or
+`element` and has no `key` is a load error; a keyless repeat is for plain geometry only. Two equal keys within one repeat are an evaluation error, so every
 expanded use site and generated child has its own address. A verifier MUST identify generated
 children from the definition's `use` and `element` op ids, not from the form of the name. A key
 built from the index alone gets a lint warning unless the repeat says `"keyKind": "ordinal"`. When
@@ -462,7 +465,9 @@ A writer MUST store the evaluated attributes in `ifclite::param::ifc` with the v
 values) and `{"occurrence": {<attribute>: <value>}}` on an instance (`ifc.occurrence`, or for a
 child an `element` op produces, that op's `ifc`), leaving out `label` and `description`. The key is
 present exactly when the definition declares that member; a missing, extra or different key is a
-validation error. An exporter MUST read IFC attributes only from this key.
+validation error; on any other node the key is a validation error. An `ifc.type` expression that
+reads an instance-scoped input or a context is a load error. An exporter MUST read IFC attributes
+only from this key.
 
 ## Generated identity
 
@@ -773,7 +778,7 @@ node there is a load error, and a string beginning with `=` is a string). Map ke
 check, port, case and property ids) are names, never expressions. An object is allowed in an
 expression position only where a row below gives its members (a frame, a mirror plane); any other
 object there is a load error. Where this sketch lists a part's members (inputs, ports, envelopes,
-checks, flex cases, records, catalog fields), any other member is a load error.
+checks, flex cases), any other member is a load error.
 
 | Part | Expressions | Structural | Literal-only |
 |---|---|---|---|
@@ -1164,3 +1169,4 @@ Each item names the section it belongs to.
 30. What a v1.0 loader does with a v1.1 to v1.3 construct in a document that declares `ifcx-param/1.0` ([Definition documents](#definition-documents)).
 31. The join seam, the material partition of a layered body and branch-to-interior joins ([Part 3](#part-3-v12-and-v13-design-direction)).
 32. The rows marked draft in the [export mapping](export-ifc4.md), including GlobalIds for entities with no IFCX node ([Generated identity](#generated-identity)).
+33. Where a shared `use` child, which has no type node, stores its definition's `ifc.type` ([Properties and IFC attributes](#properties-and-ifc-attributes)).

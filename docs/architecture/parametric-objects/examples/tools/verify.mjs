@@ -189,6 +189,13 @@ export function verify(file) {
     plainHost: { label: 'plain host', members: [['sourceHash', 'outputDigest', 'cuts', 'baseKnown', 'evaluator'], []], check: checkPlainHost },
   };
 
+  // ifclite::param::ifc belongs on a type node or on a pinned instance with a record; anywhere
+  // else it is an extra key.
+  for (const n of data) {
+    if (n.attributes?.['ifclite::param::ifc'] === undefined || typeNodes.has(n.path)) continue;
+    ok(composed(n)['ifclite::param::ref'] && n.attributes['ifclite::param::derived'], `ifc attributes on ${n.path}, which is neither a type node nor an evaluated instance`);
+  }
+
   // Derived records on occurrences, generated children and cut hosts.
   const listedBaked = new Set();
   for (const n of data) {

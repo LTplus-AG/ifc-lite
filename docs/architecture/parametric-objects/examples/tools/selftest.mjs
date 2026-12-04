@@ -205,6 +205,8 @@ const cases = [
     restamp(f, { source: true }); }],
   ['casement: OverallWidth in the occurrence ifc key differs from the evaluated width', 'caught', (f) => {
     windowOcc(f).attributes[P + 'ifc'].occurrence.OverallWidth = 1.6; }],
+  ['casement: an ifc key on the plain host wall', 'caught', (f) => {
+    f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown).attributes[P + 'ifc'] = { occurrence: { PredefinedType: 'BOGUS' } }; }],
   ['casement: unchanged', 'ignored', () => {}],
 ].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
@@ -306,6 +308,12 @@ const direct = [
     { interface: { ports: { p: { domain: 'PIPE', size: '= 1 m', connectionTypes: ['= x'] } } } },
     { datums: { m: { mirror: 'a', about: ['= x'] } } },
   ].every((d) => throws(() => lowered(d)))],
+  ['a range or step literal of another type than its input, or deg mixed with rad, is a load error', () => [
+    { type: 'length', step: 0.1 }, { type: 'length', step: { q: '5', u: 'deg' } }, { type: 'integer', step: { q: '1', u: 'mm' } },
+    { type: 'length', range: [0, { q: '1', u: 'm' }] },
+    { type: 'angle', range: [{ q: '0', u: 'rad' }, { q: '2', u: 'rad' }], step: { q: '15', u: 'deg' } },
+  ].every((w) => throws(() => lower({ inputs: { w } })))
+    && !throws(() => lower({ inputs: { w: { type: 'length', range: [{ q: '0.4', u: 'm' }, { q: '900', u: 'mm' }], step: { q: '10', u: 'mm' } }, n: { type: 'integer', range: [1, 8], step: 1 } } }))],
   ['structural members of inputs and tables are checked; structural plain values pass', () => [
     { type: '= x' }, { type: 'length', optional: ref('b') }, { type: 'length', scope: '= s' }, { type: 'length', schedulable: ref('b') },
     { type: 'length', uri: '= u' }, { type: 'length', portCode: '= c' }, { type: 'length', displayUnit: ref('mm') },

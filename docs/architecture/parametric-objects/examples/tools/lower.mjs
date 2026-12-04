@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 // Expression text to canonical AST, lowering by position, and the load rules on a lowered document.
-import { own } from './canon.mjs';
+import { jcs, own } from './canon.mjs';
 import { UNITS, VALUE_TYPES, decimalToDouble, norm, quantity, si } from './units.mjs';
 
 const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach((ops, i) => ops.split(' ').forEach((o) => { PRIO[o] = i + 1; }));
@@ -293,6 +293,14 @@ function loadChecks(d) {
       : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
     if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
     if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
+    // Range and step literals have the input's type, and an angle's all use `deg` or none does.
+    const bounds = [...(Array.isArray(inp.range) ? inp.range : []), ...(Object.hasOwn(inp, 'step') ? [inp.step] : [])];
+    const dim = typeof t === 'string' ? VALUE_TYPES[t]?.dim : undefined;
+    for (const b of bounds) {
+      const fits = dim ? isPlainObject(b) && 'q' in b && jcs(quantity(b).dim) === jcs(dim) : t !== 'integer' || Number.isSafeInteger(b);
+      if (!fits) throw new Error(`inputs.${id}: a range or step literal does not have the input's type`);
+    }
+    if (new Set(bounds.map((b) => isPlainObject(b) && b.u === 'deg')).size > 1) throw new Error(`inputs.${id}: range and step mix deg with another angle unit`);
     if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
     if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);
     if (isPlainObject(inp.default) && Object.hasOwn(inp.default, 'uri')) https(inp.default.uri, `inputs.${id}.default.uri`);

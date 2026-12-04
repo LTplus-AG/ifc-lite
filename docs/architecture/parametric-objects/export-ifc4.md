@@ -63,10 +63,10 @@ row here.
 | Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`); IFC2x3 rules in ADR 0012 | settled |
 | Type `Name` | `bsi::ifc::prop::TypeName`, else `ifclite::param::row`, else the definition id | draft |
 | Type `Tag` | catalog `articleNumber`, else `$` | draft |
-| Type attributes | only from `ifclite::param::ifc` `type`; `PredefinedType` `NOTDEFINED` when absent; the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled ([sketch](spec-sketch.md#properties-and-ifc-attributes)) |
+| Type attributes | only from `ifclite::param::ifc` `type`; a mandatory enumeration attribute the key lacks (`PredefinedType`, `PartitioningType`, `OperationType`) is `NOTDEFINED`; the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled ([sketch](spec-sketch.md#properties-and-ifc-attributes)) |
 | `IfcWindowType`, `IfcDoorType` | `ParameterTakesPrecedence` FALSE | settled |
 | Type property sets | through `HasPropertySets` on the type | draft |
-| Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`, contained in the storey that is its parent | draft |
+| Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it, a hosted occurrence in its host's storey; an occurrence with no storey ancestor is written uncontained and reported | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |
 | Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent | settled |
 | Generated children | `IfcRelAggregates` from the parent element | settled ([ADR 0012](adr/0012-ifc4-export.md)) |
@@ -78,7 +78,7 @@ row here.
 | Values set | `IfcxParam_Values` (provisional name) on the type node holds every type-scoped input after defaults; each occurrence with instance-scoped inputs gets its own set through `IfcRelDefinesByProperties` | settled for the name ([ADR 0012](adr/0012-ifc4-export.md)); scope split draft |
 | Inputs after defaults | the stored value key, else the input's default from the pinned definition (embedded or cached); an unset input without a default is omitted | draft |
 | Property names | the input id | draft |
-| Unresolved definition | the stored value keys only, typed by `dataType` alone (`IfcReal`, `IfcInteger`, `IfcBoolean`, `IfcLabel`), and the loss reported | draft |
+| Unresolved definition | the stored value keys only, typed from the JSON value alone since the inline schema is not trusted (number `IfcReal`, boolean `IfcBoolean`, string `IfcLabel`, any other value omitted), and the loss reported | draft |
 | `properties` outputs, property cells, publisher keys | into the same set on the node that holds the key, named by the key's last segment (`bsi::ifc::prop::Width` gives `Width`, `org.example::prop::NominalDiameter` gives `NominalDiameter`); `bsi::ifc::prop::TypeName` is not repeated | draft |
 | Name clash | two properties with one name in one set is an export error | draft |
 
@@ -120,9 +120,9 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 | Item | Rule | Status |
 |---|---|---|
 | Matrix | `usd::xformop` `transform` is row-vector: rows 0 to 2 are the images of x, y, z, row 3 the translation | draft |
-| Placement | `IfcLocalPlacement` relative to the storey; `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
+| Placement | `IfcLocalPlacement` relative to the placement of the parent node's entity (storey, host or parent element), since `usd::xformop` is parent-relative; `Location` row 3, `RefDirection` row 0, `Axis` row 0 × row 1 | draft |
 | Non-rigid | rows 0 to 2 not orthonormal within 1e-9: export error for that occurrence | draft |
-| Mirrored | determinant −1: placement as above, and each mapped item's operator has `Axis1` (1,0,0), `Axis2` (0,1,0), `Axis3` (0,0,−1); without a map the points are written with z negated. Not exercised by the run | draft |
+| Mirrored | determinant −1: placement as above, no map (see Maps), points written with z negated and each triangle's index order reversed. Not exercised by the run | draft |
 | Digest check | each baked node checked before export; a failure withholds that geometry and is reported | settled ([ADR 0012](adr/0012-ifc4-export.md)) |
 | Body | each baked child `IfcTriangulatedFaceSet` (indices + 1, `Closed` `$`, no normals), representation type `Tessellation`; split parts (`Body.<part>`) are items of one representation, sorted by child name | settled for the face set; rest draft |
 | Maps | per identifier and view: one `IfcRepresentationMap` on the type when every occurrence uses the same baked node paths and none is mirrored, `MappingOrigin` the object origin, used through `IfcMappedItem` with an identity operator; otherwise per occurrence | settled for the criterion ([ADR 0012](adr/0012-ifc4-export.md)); origin draft |

@@ -12,14 +12,14 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import type { ArchitecturalSymbol, DoorOperationType, Drawing2D, Line2D, OpeningInfo, Point2D, SectionConfig, SectionPlaneConfig, Vec3 } from '../types.js';
+import type { ArchitecturalSymbol, Bounds2D, DoorOperationType, Drawing2D, Line2D, OpeningInfo, Point2D, SectionConfig, SectionPlaneConfig, Vec3 } from '../types.js';
 import { makeEntityKey, type EntityKey } from '../types.js';
 import { boundsExtendLine, point2DCross, projectTo2D, vec3 } from '../math.js';
 import { SectionCutter } from '../section-cutter.js';
 import { DoorSymbolGenerator } from './door-symbol.js';
 import { unit } from './door-arc.js';
 import { WindowSymbolGenerator } from './window-symbol.js';
-import { buildStairArrowSymbols } from './stair-arrow-symbols.js';
+import { buildStairArrowSymbols, type DrawnBox } from './stair-arrow-symbols.js';
 import { groupByEntity } from './entity-groups.js';
 import { parseDoorOperation, parseWindowPartitioning } from '../openings/operation-types.js';
 
@@ -149,7 +149,8 @@ export function buildOpeningSymbols(
 /**
  * Replace each symbolized opening's linework and include its symbol in the
  * drawing bounds. A doorway uses the extent of the whole element, including
- * a gap between its pieces. A window requires a section segment.
+ * a gap between its pieces. A window requires a section segment. Stair arrows
+ * are drawn over their flight, after generation, over the part the plan draws.
  */
 export async function generateWithPlanSymbols(
   meshes: MeshData[],
@@ -166,7 +167,7 @@ export async function generateWithPlanSymbols(
   const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
   const belowDepth = config.projectionBelowDepth ?? config.projectionDepth;
-  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, belowDepth, drawnPredicate(drawing)) : [];
+  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, belowDepth, drawnBoxes(drawing)) : [];
   const planSymbols = [...openingSymbols, ...arrows];
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
@@ -174,18 +175,27 @@ export async function generateWithPlanSymbols(
 }
 
 /**
- * Whether a symbol's element has visible linework in the drawing. A stair arrow shows with
- * its flight: not beyond the projection depth, under a slab, or below the cut without projection.
+ * The plan box of each element's visible linework and cut polygons. A stair arrow spans only
+ * this part of its flight: not under a slab, past the projection depth, or below the cut
+ * without projection.
  */
-function drawnPredicate(drawing: Drawing2D): (symbol: PlanSymbol) => boolean {
-  const drawn = new Map<number, Set<number>>(); // modelIndex -> entity ids
-  const add = (modelIndex: number, entityId: number) => {
-    const ids = drawn.get(modelIndex) ?? new Set<number>();
-    drawn.set(modelIndex, ids.add(entityId));
+function drawnBoxes(drawing: Drawing2D): DrawnBox {
+  const boxes = new Map<number, Map<number, Bounds2D>>(); // modelIndex -> entity id -> box
+  const add = (modelIndex: number, entityId: number, p: Point2D) => {
+    let byId = boxes.get(modelIndex);
+    if (!byId) boxes.set(modelIndex, byId = new Map());
+    const b = byId.get(entityId);
+    if (!b) { byId.set(entityId, { min: { x: p.x, y: p.y }, max: { x: p.x, y: p.y } }); return; }
+    b.min.x = Math.min(b.min.x, p.x); b.min.y = Math.min(b.min.y, p.y);
+    b.max.x = Math.max(b.max.x, p.x); b.max.y = Math.max(b.max.y, p.y);
   };
-  for (const line of drawing.lines) if (line.visibility !== 'hidden') add(line.modelIndex, line.entityId);
-  for (const polygon of drawing.cutPolygons) add(polygon.modelIndex, polygon.entityId);
-  return (symbol) => drawn.get(symbol.modelIndex)?.has(symbol.entityId) === true;
+  for (const { line, visibility, modelIndex, entityId } of drawing.lines) {
+    if (visibility === 'hidden') continue;
+    add(modelIndex, entityId, line.start);
+    add(modelIndex, entityId, line.end);
+  }
+  for (const { polygon, modelIndex, entityId } of drawing.cutPolygons) for (const p of polygon.outer) add(modelIndex, entityId, p);
+  return (modelIndex, entityId) => boxes.get(modelIndex)?.get(entityId);
 }
 
 /** The placement's axes in the plan, or `null` when they are singular there. */

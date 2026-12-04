@@ -46,29 +46,35 @@ function covers(stair: StairArrow, flight: StairArrow): boolean {
     && flight.minH < stair.maxH && stair.minH < flight.maxH;
 }
 
+/** Plan box of an element's drawn linework, `undefined` when the plan does not draw it. */
+export type DrawnBox = (modelIndex: number, entityId: number) => Bounds2D | undefined;
+
 /**
  * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut looking
- * down, for treads within `belowDepth` of it and bodies the plan draws (`isDrawn`). An
- * `IfcStair` that covers a drawn flight adds no second arrow.
+ * down. An arrow spans only treads within `belowDepth` of the cut and inside its body's
+ * `drawnBox`. An `IfcStair` that covers a drawn flight adds no second arrow.
  */
 export function buildStairArrowSymbols(
   meshes: readonly MeshData[],
   plane: SectionPlaneConfig,
   belowDepth: number,
-  isDrawn: (symbol: PlanSymbol) => boolean,
+  drawnBox: DrawnBox,
 ): PlanSymbol[] {
   if (plane.axis !== 'y' || plane.customPlane || plane.flipped || !Number.isFinite(plane.position)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
   const arrows: StairArrow[] = [];
   for (const group of groups.values()) {
-    const arrow = stairArrow(group, plane, belowDepth);
-    if (arrow && isDrawn(arrow.symbol)) arrows.push(arrow);
+    const arrow = stairArrow(group, plane, belowDepth, drawnBox);
+    if (arrow) arrows.push(arrow);
   }
   const flights = arrows.filter((a) => a.isFlight);
   return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a, f))).map((a) => a.symbol);
 }
 
-function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): StairArrow | null {
+function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number, drawnBox: DrawnBox): StairArrow | null {
+  const first = group[0];
+  const drawn = drawnBox(first.modelIndex ?? 0, first.expressId);
+  if (!drawn) return null;
   // Plan position of a world point, as `projectTo2D` gives it for an unflipped y cut.
   const ex = projectTo2D(vec3(1, 0, 0), 'y', false);
   const ez = projectTo2D(vec3(0, 0, 1), 'y', false);
@@ -123,9 +129,15 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     if (t < t0) t0 = t;
     if (t > t1) t1 = t;
   }
-  // Height along the run is hm + slope * s; the arrow spans the projected band below the cut.
-  const sStart = Math.max(s0, (plane.position - belowDepth - hm) / slope);
-  const sEnd = Math.min(s1, (plane.position - hm) / slope);
+  // The drawn linework's extent along the run.
+  let d0 = Infinity, d1 = -Infinity;
+  for (const x of [drawn.min.x, drawn.max.x]) for (const y of [drawn.min.y, drawn.max.y]) {
+    const s = (x - cx) * dir.x + (y - cy) * dir.y;
+    d0 = Math.min(d0, s); d1 = Math.max(d1, s);
+  }
+  // Height along the run is hm + slope * s; the arrow spans the drawn treads in the projected band.
+  const sStart = Math.max(s0, d0, (plane.position - belowDepth - hm) / slope);
+  const sEnd = Math.min(s1, d1, (plane.position - hm) / slope);
   const length = sEnd - sStart;
   if (!(length >= MIN_LENGTH)) return null;
   const tm = (t0 + t1) / 2;
@@ -138,7 +150,6 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     start: tip,
     end: { x: back.x + sign * side.x * head * 0.5, y: back.y + sign * side.y * head * 0.5 },
   });
-  const first = group[0];
   const ifcType = first.ifcType ?? 'IfcStairFlight';
   return {
     isFlight: ifcType.toLowerCase() === 'ifcstairflight',

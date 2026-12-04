@@ -7,6 +7,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { generateFloorPlan } from './drawing-generator.js';
 import { exportToSVG } from './svg-exporter.js';
 import { buildStairArrowSymbols } from './symbols/stair-arrow-symbols.js';
+
+const everywhere = { min: { x: -1e9, y: -1e9 }, max: { x: 1e9, y: 1e9 } };
 import { exportToDXF } from './dxf-exporter.js';
 import { box } from './drawing-stream.fixtures.test.js'; // a flat landing only
 import type { Drawing2D, StairArrowParameters } from './types.js';
@@ -101,10 +103,19 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
     expect(arrows(await generateFloorPlan(meshes, 1.2, { ...options, includeHiddenLines: true })).map((s) => s.entityId)).toEqual([6]);
   });
 
-  it('draws arrows only on flights crossing the cut without projection', async () => {
+  it('draws no arrow without projection, where no treads below the cut are drawn', async () => {
+    // Only the cut sections show: flight 6 is cut at its top two treads, too short for an arrow.
     const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(6, [0, 1, 5], 1, 0)];
-    const drawing = await generateFloorPlan(meshes, 2.5, { ...options, includeProjection: false });
-    expect(arrows(drawing).map((s) => s.entityId)).toEqual([6]);
+    expect(arrows(await generateFloorPlan(meshes, 2.5, { ...options, includeProjection: false }))).toEqual([]);
+  });
+
+  it('runs the arrow only over the part of a flight seen through the slab opening', async () => {
+    // The storey-below flight is hidden under the slab up to x = 2.2 and seen in the opening beyond.
+    const slab = box(7, [-1, -0.2, -1], [2.2, 0, 1], { ifcType: 'IfcSlab' });
+    const drawing = await generateFloorPlan([...flight(5, [0, -3, 0], 1, 0), slab], 1.2, { ...options, includeHiddenLines: true });
+    const [shaft] = arrows(drawing)[0].lines;
+    expect(shaft.start.x).toBeGreaterThan(2.0);
+    expect(shaft.end.x).toBeCloseTo(2.8, 1);
   });
 
   it('keeps an IfcStair arrow over a flight of the storey below', async () => {
@@ -128,12 +139,12 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
   it('keeps the IfcStair arrow when its covering flight is not drawn', () => {
     const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
     const plane = { axis: 'y' as const, position: 2.5, flipped: false };
-    const drawn = buildStairArrowSymbols(meshes, plane, 3, (s) => s.entityId !== 5);
+    const drawn = buildStairArrowSymbols(meshes, plane, 3, (_m, id) => (id === 5 ? undefined : everywhere));
     expect(drawn.map((s) => s.entityId)).toEqual([9]);
   });
 
   it('draws no arrows on a plan looking up', () => {
-    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, 3, () => true)).toEqual([]);
+    expect(buildStairArrowSymbols(flight(5, [0, 0, 0], 1, 0), { axis: 'y', position: 2.5, flipped: true }, 3, () => everywhere)).toEqual([]);
   });
 
   it('runs the arrow along the treads, not over a landing in the same mesh', async () => {

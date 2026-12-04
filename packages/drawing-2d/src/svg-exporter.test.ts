@@ -582,14 +582,15 @@ describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () 
   const lineTags = (svg: string): string[] =>
     (svg.match(/<line [^]*?\/>/g) ?? []).filter((el) => el.includes('data-entity-id'));
 
-  const exportWith = (category: DrawingLine['category'], visibility: DrawingLine['visibility'], ifcType = 'IfcBeam') => {
+  const drawingWith = (category: DrawingLine['category'], visibility: DrawingLine['visibility'], ifcType = 'IfcBeam') => {
     const drawing = emptyDrawing();
     drawing.lines = [{
       line: { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } },
       category, visibility, entityId: 9, ifcType, modelIndex: 0, depth: 0,
     }];
-    return lineTags(exportToSVG(drawing))[0] ?? '';
+    return drawing;
   };
+  const exportWith = (...args: Parameters<typeof drawingWith>) => lineTags(exportToSVG(drawingWith(...args)))[0] ?? '';
 
   it('draws an overhead projection line (visibility hidden) with the dashed hidden style, not the solid projection pen', () => {
     // The projection-band stage emits above-cut edges as category 'projection'
@@ -607,11 +608,7 @@ describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () 
   });
 
   it('draws a hidden cut line once, in the hidden layer, and not at all without hidden lines', () => {
-    const drawing = emptyDrawing();
-    drawing.lines = [{
-      line: { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } },
-      category: 'cut', visibility: 'hidden', entityId: 9, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
-    }];
+    const drawing = drawingWith('cut', 'hidden', 'IfcWall');
     const shown = lineTags(exportToSVG(drawing));
     expect(shown).toHaveLength(1);
     expect(shown[0]).toContain('stroke-dasharray="2 1"');

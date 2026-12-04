@@ -261,7 +261,8 @@ public **(unverified)**.
 
 **Determinism.** Onshape requires that a Part Studio regenerate identically for every user and
 every client, which is what makes real-time collaboration on a server-side model possible
-**(I did not find this stated in the docs, so unverified)**. Pinned language versions are the mechanism that makes this hold across time.
+**(I did not find this stated in the docs, so unverified)**. Pinned language versions are the
+mechanism that makes this hold across time.
 
 What FeatureScript does *not* solve: it is portable only within Onshape. The kernel is
 Parasolid, and the std library calls kernel operations (`opExtrude`, `opFillet`, etc.)
@@ -291,7 +292,8 @@ solved TNP.
 - **OpenSCAD** is pure CSG with no B-rep sub-element references at all, so it has no TNP.
   The price is no fillets on selected edges, no "this face" references. Its Customizer reads
   specially formatted comments on top-level variables to build a parameter UI
-  ([OpenSCAD manual: Customizer](https://en.wikibooks.org/wiki/OpenSCAD_User_Manual/Customizer)). This is a cheap, useful idea: parameter metadata (range,
+  ([OpenSCAD manual: Customizer](https://en.wikibooks.org/wiki/OpenSCAD_User_Manual/Customizer)).
+  This is a cheap, useful idea: parameter metadata (range,
   step, enum choices, groups) declared next to the parameter in source.
 - **CadQuery** selects topology with string selectors such as `faces(">Z")`; **build123d**,
   derived from CadQuery and restructured, prefers explicit Python sort/filter

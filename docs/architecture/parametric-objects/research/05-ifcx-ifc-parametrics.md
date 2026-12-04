@@ -198,8 +198,8 @@ marked as a draft. It says it "presents a set of not-use-cases", each with a pro
 an "IFCX Approach", success criteria, IFC/STEP limitations and business scenarios. An
 editor's note explains the name: "Use case is an extremely overloaded term", so "anyone can
 argue that these are not use cases", and "the focus moves to what these do, not what they're
-called". Each NUC describes a capability IFCX is meant to provide, with criteria for a prototype
-to pass. It is a draft, not a released feature list. These are the NUCs a parametric standard touches:
+called". Each NUC describes a capability IFCX is meant to provide; most success criteria are
+not written yet. These are the NUCs a parametric standard touches:
 
 - **NUC 9, "Formal assembly type instantiation"**: its IFCX Approach is a typed assembly defined
   once and referenced by every instance, so a type change reaches all instances, and

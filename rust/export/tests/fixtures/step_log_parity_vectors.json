@@ -7347,6 +7347,125 @@
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
+  },
+  {
+   "name": "set-withheld-once-the-other-element-is-deleted",
+   "why": "As set-still-named-by-an-untouched-relation, but the other wall is deleted in the same log (#12647): nothing written names the set any more, so it is withheld.",
+   "source": "still-named-sets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "Pset_TwoRels",
+      "propName": "T",
+      "oldValue": "t",
+      "newValue": "x",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 9
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'P',$,$,$,$,$,$);",
+    "#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',#5,'Wall A',$,$,$,$,$,$);",
+    "#60=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);",
+    "#61=IFCPROPERTYSET('4dupSetGlobalId0000001',#5,'Pset_Dup',$,(#60));",
+    "#62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',#5,$,$,(#8),#61);",
+    "#63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',#5,$,$,(#8),#61);",
+    "#70=IFCWALLTYPE('5wallTypeGlobalId00001',#5,'Type',$,$,(#81),$,$,$,.STANDARD.);",
+    "#80=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('y'),$);",
+    "#81=IFCPROPERTYSET('5typeSetGlobalId000001',#5,'Pset_Typed',$,(#80));",
+    "#82=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#81);",
+    "#83=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('x'),$);",
+    "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_TwoRels',$,(#83));",
+    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "set-withheld-once-the-type-object-is-deleted",
+   "why": "As set-still-named-by-a-type-object, but the type object is deleted in the same log (#12647): nothing written names the set any more, so it is withheld.",
+   "source": "still-named-sets",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 8,
+      "psetName": "Pset_Typed",
+      "propName": "Y",
+      "oldValue": "y",
+      "newValue": "x",
+      "valueType": 0
+     },
+     {
+      "id": "m2",
+      "type": "DELETE_ENTITY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 70
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'P',$,$,$,$,$,$);",
+    "#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',#5,'Wall A',$,$,$,$,$,$);",
+    "#9=IFCWALL('0OSuGGYUFyIf0LtE29OSuI',#5,'Wall B',$,$,$,$,$,$);",
+    "#50=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('t'),$);",
+    "#51=IFCPROPERTYSET('3twoRelSetGlobalId0001',#5,'Pset_TwoRels',$,(#50));",
+    "#52=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',#5,$,$,(#8),#51);",
+    "#53=IFCRELDEFINESBYPROPERTIES('3twoRelRelBGlobalId001',#5,$,$,(#9),#51);",
+    "#60=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);",
+    "#61=IFCPROPERTYSET('4dupSetGlobalId0000001',#5,'Pset_Dup',$,(#60));",
+    "#62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',#5,$,$,(#8,#9),#61);",
+    "#63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',#5,$,$,(#8),#61);",
+    "#83=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('x'),$);",
+    "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_Typed',$,(#83));",
+    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [

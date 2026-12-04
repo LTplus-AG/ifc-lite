@@ -74,7 +74,7 @@ impl SharedSetDetachments {
             }
             pass.skip.insert(rel);
         }
-        // A set a narrowed relation keeps needs no scan; usually that is all of them.
+        // A set a narrowed relation keeps needs no scan: the usual case for a shared set.
         candidates.retain(|set| !still_named.contains(set));
         if candidates.is_empty() {
             return;

@@ -2,8 +2,7 @@
 
 Author: Louis Trümpler, maintainer of ifc-lite (an open-source IFC toolkit). The decisions here
 are my current position and open to comment. Status: draft, December 2026. "ifcx-param" is a
-working title, not a buildingSMART name. The specification text is licensed CC BY 4.0; reference
-code is MPL-2.0.
+working title, not a buildingSMART name. [Licence](#licence).
 
 ## What is proposed
 
@@ -38,8 +37,8 @@ One question for the IFCX group: is procedural geometry (extrusion, revolution, 
 difference) planned for the IFC5 core schema? If yes, I would map ifcx-param's records onto it.
 If no, ifcx-param keeps its own optional record schema.
 
-Two former questions are settled; I confirmed both with the IFCX group, and there is no public
-source for either. When two files in a federation inline different schemas for one key, the last
+Two earlier questions are no longer asked. The answers below are my position as an IFCX
+contributor, not a decision of the IFCX group, and there is no public source for either. When two files in a federation inline different schemas for one key, the last
 layer wins; and a property that the stock schemas (those buildingSMART publishes, such as
 `prop@v5a`, with `bsi::` keys) lack takes a publisher key, such as
 `org.example::prop::NominalDiameter`. Every key uses the neutral prefix `ifcxparam::`; who
@@ -78,3 +77,9 @@ construct's release.
 | v1.1 hosted openings | direction; example files exist | Doors and windows that cut the wall they sit in, plan symbols, datums (named reference planes), child elements and mirrored copies |
 | v1.2 layered and linear systems | direction | Walls and runs along a path, layer and profile sets, joins |
 | v1.3 generative assemblies | direction | Railings, stairs and other products that repeat child elements |
+
+## Licence
+
+The specification text in this folder is licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The example tools and reference code are
+MPL-2.0, like the rest of the repository.

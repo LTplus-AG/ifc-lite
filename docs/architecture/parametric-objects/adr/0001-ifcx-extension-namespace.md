@@ -19,9 +19,9 @@ that parametrics fits best as an optional domain extension ([research
 05](../research/05-ifcx-ifc-parametrics.md)). By code reading at commit 1a63082, the reference
 validator rejects keys without a schema, keeps the last schema per key when it federates, and does
 not check integers, array bounds or references; the alpha reference viewer fetches import URLs
-without integrity checks. A successful load does not test conflicting schemas. I confirmed with the
-IFCX group that "the last layer wins" is the intended rule for two schemas of one key, and that a
-property the stock schemas lack takes a publisher key.
+without integrity checks. A successful load does not test conflicting schemas. As an IFCX contributor, my position is that
+"the last layer wins" for two schemas of one key, and that a property the stock schemas lack takes
+a publisher key. Neither is a decision of the IFCX group, and there is no public source for either.
 
 ## Decision Drivers
 

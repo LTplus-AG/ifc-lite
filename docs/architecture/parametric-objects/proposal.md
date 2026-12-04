@@ -224,8 +224,9 @@ language is requested yet.
    If yes, I would map ifcx-param's records onto it. If no, ifcx-param keeps its own optional
    record schema.
 
-Earlier drafts asked three more. I confirmed the first two answers with the IFCX group; there is
-no public source for them. The third I settled myself:
+Earlier drafts asked three more, and I no longer ask them. The first two answers are my position
+as an IFCX contributor, not a decision of the IFCX group, and there is no public source for them.
+The third I settled myself:
 
 * **Merge precedence.** When two files in a federation inline different schemas for one key, the
   last layer wins. This is the rule ([Schemas in files](spec-sketch.md#ifcx-carrier)).

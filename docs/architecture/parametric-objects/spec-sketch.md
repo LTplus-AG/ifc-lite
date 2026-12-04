@@ -420,7 +420,7 @@ id.
 
 ### Inputs
 
-An input has `type`, and optionally `default`, `range`, `step`, `optional`, `scope` (`type` or
+An input has `type`, and optionally `default`, `range`, `step`, `allowed`, `steps`, `optional`, `scope` (`type` or
 `instance`, default `type`), `schedulable`, `uri`, `portCode`, `displayUnit`, `label` (localised),
 `description` and `ui`. Values are stored in SI ([Stored values](#stored-values)); `displayUnit`
 only sets how an editor shows them. A
@@ -446,11 +446,11 @@ to stored values. With step 0.2 m and no range, 1.4 m is on its step: k is 7, an
 exactly is 1.4, which rounds to v, while 7 × 0.2 in binary64 is 1.4000000000000001.
 [Testing a step exactly](#testing-a-step-exactly) shows how a check can compare a step in integers.
 
-**Allowed values and segmented steps.** An input that may take `range` may instead declare
+**Allowed values and segmented steps.** A `length` input may instead declare
 `allowed`, a non-empty list of literals of its type, or `steps`, a non-empty list of segments
 `{range, step}`, each member as for the input. An input declares at most one constraint form:
 `range` and `step` (either or both), `allowed`, or `steps`. Any other combination is a load error,
-and so is `allowed` or `steps` on an input that may not take `range`, a duplicate in `allowed`, or
+and so is `allowed` or `steps` on an input of any other type, a duplicate in `allowed`, or
 a segment whose lower bound is below the previous segment's upper bound. A value is allowed when
 it equals a member of `allowed` in SI, or when it lies in a segment's range and is on that
 segment's step by the step test, with the segment's lower bound as base. Two segments may share a
@@ -871,8 +871,9 @@ are appended. Changing an input's type needs a new id and a `rename` migration.
 
 **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::` entries
 included, and its `imports` is empty; a non-empty `imports` is a validation error. When two layers
-inline different schemas for one key, the last layer wins; the author confirmed with the IFCX
-group that this is the intended rule. ifcx-param's own schemas are the same in every file, so only
+inline different schemas for one key, the last layer wins. This rule and the publisher-key rule
+below are the author's position as an IFCX contributor, not a decision of the IFCX group, and there
+is no public source for either. ifcx-param's own schemas are the same in every file, so only
 stock or publisher keys can differ. A loader that works offline or on pinned content MUST NOT
 follow an import URL. A writer MUST put a property the stock schemas lack under a publisher key,
 never under `bsi::`: the elbow's nominal diameter is `org.example::prop::NominalDiameter`. An inline
@@ -977,7 +978,9 @@ evaluation digest ([Annex C](#annex-c-open-items) item 45).
 and the value and slot keys of the pinned definition's `definitionKey` that name a declared input;
 any other key with those prefixes is a validation error. Absent keys are omitted. A mismatch is a
 recheck trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged,
-the writer refreshes `inputsHash` without re-meshing; otherwise the object is stale.
+the writer refreshes `inputsHash` without re-meshing; otherwise the object is stale. `A` does not
+cover the project's bake profile, so a writer that changes the bake profile MUST recheck every object
+the same way; a writer without an evaluator MUST mark each object stale.
 
 **`dependencies`.** The record lists the document digests evaluation read: `definition`, `uses` (use
 site to digest) and `packages` (table name, prefixed by the use site when nested, to digest; the
@@ -1016,8 +1019,9 @@ any name, and only locally provisioned digest pins authorise evaluation
 ([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)).
 
 **Strings are data.** A reader, exporter or viewer MUST NOT interpret a string from a definition,
-package or layer as markup, a path, a formula or STEP syntax, and MUST encode every string for its
-target. A URI member that is not an absolute `https` URI without user information is a load error. A
+package or layer as markup, a path, a formula or STEP syntax unless this document gives that
+member the meaning (an expression, the node path in a material `ref`), and MUST encode every string
+for its target. A URI member that is not an absolute `https` URI without user information is a load error. A
 loader MUST take fetch locations only from local policy, never from model data. A duplicate member
 name in a definition or a package is a load error, and in an extension attribute a validation
 error.
@@ -1333,9 +1337,9 @@ plain-host members of the [role table](#ifcx-carrier).
 
 **Who writes.** A writer with write authority over the host's layer cuts and writes the
 host's `Body` and record in the same write as the opening change. A writer without that
-authority writes only the opening. The host is then *cut pending*: its composed opening
-children have a `Void`, digest or transform that its `cuts` stamp does not list, which any
-reader can check without evaluating. Readers keep showing the stored `Body` until the party that
+authority writes only the opening. The host is then *cut pending*: its `cuts` stamp differs from
+the `Void`s, digests and transforms of its composed opening children (an opening added, changed or
+removed), which any reader can check without evaluating. Readers keep showing the stored `Body` until the party that
 wrote the host recuts.
 
 **Uses.** `Body` is authoritative for display, clash and net quantities. `BodyBase` serves

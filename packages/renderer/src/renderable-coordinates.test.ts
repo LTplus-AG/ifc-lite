@@ -12,8 +12,8 @@ it('accepts exactly the coordinates whose f32 rounding stays finite (#12668)', (
 });
 
 it('judges a mesh by its placed origin (#12668)', () => {
-  assert.strictEqual(drawableOrigin(undefined), true);
-  assert.strictEqual(drawableOrigin([3e38, 0, 0], [3e38, 0, 0]), false, 'two in-range parts can place it past f32');
-  assert.strictEqual(drawableOrigin([3.5e38, 0, 0], [-1e38, 0, 0]), true);
-  assert.strictEqual(drawableOrigin([Number.NaN, 0, 0]), false);
+  assert.strictEqual(drawableOrigin(0, 0, 0), true);
+  assert.strictEqual(drawableOrigin(3e38 + 3e38, 0, 0), false, 'two in-range parts can place it past f32');
+  assert.strictEqual(drawableOrigin(3.5e38 - 1e38, 0, 0), true);
+  assert.strictEqual(drawableOrigin(Number.NaN, 0, 0), false);
 });

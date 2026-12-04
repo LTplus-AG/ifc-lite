@@ -138,9 +138,9 @@ export class ModelBoundsTracker {
             // origin is absent/[0,0,0]. Mirrors coordinate-handler.ts.
             const o = mesh.origin;
             const delta = translationForModel?.(mesh.modelIndex ?? 0);
-            // The scene draws no mesh whose placed origin fails this rule (#12668).
-            if (!drawableOrigin(o, delta)) continue;
             const ox = (o?.[0] ?? 0) + (delta?.[0] ?? 0), oy = (o?.[1] ?? 0) + (delta?.[1] ?? 0), oz = (o?.[2] ?? 0) + (delta?.[2] ?? 0);
+            // The scene draws no mesh whose placed origin fails this rule (#12668).
+            if (!drawableOrigin(ox, oy, oz)) continue;
             for (let i = 0; i < positions.length; i += 3) {
                 const x = positions[i] + ox;
                 const y = positions[i + 1] + oy;

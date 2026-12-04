@@ -1070,9 +1070,11 @@ export class Scene {
     return colorKey(color, material);
   }
 
-  /** Whether `appendToBatches` refuses `meshData`: no topology-safe f32 frame holds it. */
+  /** Whether `appendToBatches` refuses `meshData` (placed): its origin cannot be drawn, or no topology-safe f32 frame holds it.
+   * Model bounds judge the same placed origin by the same rule (#12668). */
   refusesBucketPath(meshData: MeshData, topology: TopologyMemo = new TopologyMemo()): boolean {
-    return !this.bucketFrame(meshData, topology);
+    const o = meshData.origin;
+    return !drawableOrigin(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0) || !this.bucketFrame(meshData, topology);
   }
 
   /**
@@ -1089,8 +1091,6 @@ export class Scene {
 
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */
   private bucketFrame(meshData: MeshData, topology: TopologyMemo): [number, number, number] | undefined {
-    // `meshData` is placed: model bounds judge the same placed origin by the same rule (#12668).
-    if (!drawableOrigin(meshData.origin)) return undefined;
     const modelIndex = meshData.modelIndex ?? 0;
     return topologySafeBatchOrigin([meshData], undefined, this.sharedFrame(modelIndex, [meshData]), undefined, topology);
   }
@@ -1116,7 +1116,7 @@ export class Scene {
     for (const meshData of meshDataArray) if (this.refusesBucketPath(meshData, topology)) (refused ??= new Set()).add(meshData);
     if (refused) {
       const ids = new Set(Array.from(refused, (mesh) => mesh.expressId)), [first] = ids;
-      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have no topology-safe f32 frame; skipped`);
+      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} cannot be drawn (origin past f32, or no topology-safe f32 frame); skipped`);
       meshDataArray = meshDataArray.filter((meshData) => !refused.has(meshData));
       if (meshDataArray.length === 0) return;
     }

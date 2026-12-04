@@ -32,7 +32,7 @@ import { getLineStyle, getHatchPattern } from './styles.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
-import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { DxfWriter, dxfSegmentKey, type DxfLinetype } from './dxf/writer.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -176,8 +176,16 @@ export class DXFExporter {
 
     // Hatching first (bottom-most, like SVGExporter's hatching layer).
     if (showHatching) {
+      // A boundary ring whose every edge is already an IFC-CUT LINE would only
+      // lay a second copy of the outline over it (#12666).
+      const cutEdges = new Set<string>();
+      for (const line of drawing.lines) {
+        if (line.visibility !== 'hidden' && line.category === 'cut') {
+          cutEdges.add(dxfSegmentKey(map(line.line.start), map(line.line.end)));
+        }
+      }
       for (const polygon of drawing.cutPolygons) {
-        this.writePolygonBoundary(writer, polygon, fillLayer, map);
+        this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges);
       }
     }
 
@@ -257,13 +265,15 @@ export class DXFExporter {
     polygon: DrawingPolygon,
     layer: string,
     map: (p: Point2D) => Point2D,
+    cutEdges: ReadonlySet<string>,
   ): void {
     const pattern = getHatchPattern(polygon.ifcType);
     if (pattern.type === 'none') return;
-    const outer = polygon.polygon.outer.map(map);
-    writer.addPolyline(outer, layer, true, pattern.strokeColor);
-    for (const hole of polygon.polygon.holes) {
-      writer.addPolyline(hole.map(map), layer, true, pattern.strokeColor);
+    for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
+      const mapped = ring.map(map);
+      const covered = mapped.length > 1
+        && mapped.every((p, i) => cutEdges.has(dxfSegmentKey(p, mapped[(i + 1) % mapped.length])));
+      if (!covered) writer.addPolyline(mapped, layer, true, pattern.strokeColor);
     }
   }
 

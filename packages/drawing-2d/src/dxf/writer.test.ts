@@ -329,3 +329,19 @@ describe('DxfWriter layer names are case-insensitive (#11460)', () => {
     expect(z).toBe('0');
   });
 });
+
+describe('DxfWriter coincident lines (#12666)', () => {
+  const count = (w: DxfWriter) => parseDxf(w.toString()).entities.filter(e => e.kind === 'line').length;
+
+  it('writes a repeated LINE once, in either direction, but keeps one with another colour or layer', () => {
+    const w = new DxfWriter();
+    const a = w.layer('A', '#000000');
+    const b = w.layer('B', '#000000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, a, '#ff0000');
+    w.addLine({ x: 1, y: 0 }, { x: 0, y: 0 }, a, '#ff0000');
+    expect(count(w)).toBe(1);
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, a, '#0000ff');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, b, '#ff0000');
+    expect(count(w)).toBe(3);
+  });
+});

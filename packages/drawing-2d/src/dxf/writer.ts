@@ -128,6 +128,17 @@ function sanitizeDxfComment(text: string): string {
   return stripControlChars(text, ' ');
 }
 
+/**
+ * Identity of a straight segment at the precision the file stores: its two
+ * endpoints as written, in a fixed order, so a segment and its reverse agree.
+ * `dxf-exporter.ts` uses it to tell which polygon edges a LINE already draws.
+ */
+export function dxfSegmentKey(a: Point2D, b: Point2D): string {
+  const ka = fmt(a.x) + ',' + fmt(a.y);
+  const kb = fmt(b.x) + ',' + fmt(b.y);
+  return ka < kb ? ka + ';' + kb : kb + ';' + ka;
+}
+
 function fmt(n: number): string {
   // Non-finite input stays deterministic ('0.0'); the condition is surfaced
   // to the caller via DxfWriter.extend()'s once-per-document console.warn.
@@ -172,6 +183,8 @@ export class DxfWriter {
   private maxY = -Infinity;
   /** One warning per document for non-finite input coordinates — see extend(). */
   private warnedNonFinite = false;
+  /** Keys of the LINEs written so far (layer, colour override and undirected endpoints) — see addLine. */
+  private readonly lineKeys = new Set<string>();
 
   constructor(options: DxfWriterOptions = {}) {
     this.headerComment = sanitizeDxfComment(options.headerComment ?? DEFAULT_HEADER_COMMENT);
@@ -255,8 +268,16 @@ export class DxfWriter {
     });
   }
 
-  /** Add a single straight segment. `colorOverride`: see {@link addPolyline}. */
+  /**
+   * Add a single straight segment. `colorOverride`: see {@link addPolyline}.
+   * A segment identical to one already written on the same layer with the
+   * same colour (either direction, at the written precision) is not written
+   * again: coincident entities double CAD selection, snapping and take-offs.
+   */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
+    const key = layer + '|' + (colorOverride !== undefined ? cssToAci(colorOverride) : '') + '|' + dxfSegmentKey(start, end);
+    if (this.lineKeys.has(key)) return;
+    this.lineKeys.add(key);
     this.extend(start);
     this.extend(end);
     const colorGroup = this.colorOverrideGroup(colorOverride);

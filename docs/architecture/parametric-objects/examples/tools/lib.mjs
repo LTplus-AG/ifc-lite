@@ -157,7 +157,8 @@ class Parser {
 // AST node is an error). In every shape `label`, `description` and `message` are literal only and
 // other unlisted members are expressions; the sketch has no closed member list to reject against.
 // User-chosen ids (derived values, checks, datums, ports, switch cases, `use` value bindings)
-// are map keys, so they never decide how their value lowers. An op is one op or a list of ops.
+// are map keys, so they never decide how their value lowers: `values` and `properties` are id
+// maps (ids), where a key named `op` does not make the map an op. An op is one op or a list.
 const TEXT = { label: 'L', description: 'L', message: 'L' };
 const ENTRY = { type: 'S' }; // a derived value or an interface output
 const CHECK = { severity: 'S' };
@@ -165,11 +166,11 @@ const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', in: 'S' };
 const PORT = { type: 'S', domain: 'S', flow: 'S', system: 'S', code: 'S', connectionTypes: 'S' };
 const OP = { id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
   index: 'S', closed: 'S', keyKind: 'S', part: 'S', type: 'S', name: 'S', function: 'S', domain: 'S', severity: 'S',
-  identifier: 'S', targetView: 'S', max: 'L', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
+  identifier: 'S', targetView: 'S', max: 'L', values: 'ids', properties: 'ids', body: 'op', profile: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
 const REPRESENTATION = { identifier: 'S', targetView: 'S', ops: 'ops' };
 const mapOf = (kind) => ({ map: kind });
 const ROOT = {
-  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'E',
+  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'ids',
   ifc: { type: {}, occurrence: {} },
   interface: { envelopes: 'opMap', voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
 };
@@ -226,6 +227,8 @@ export function lower(doc) {
     if (kind === 'L') return checkLiteral(x, where);
     if (kind === 'S') return isExpressionText(x) || isAstNode(x) ? expr(x) : x;
     if (kind === 'E') return expr(x);
+    if (kind === 'ids') return isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x)
+      ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, 'ids', `${where}.${k}`)])) : expr(x);
     if (kind === 'op') return Array.isArray(x) ? at(x, 'ops', where) : shaped(x, OP, where);
     if (kind === 'ops' || kind === 'reps') {
       if (!Array.isArray(x)) throw new Error(`expected a list at ${where}`);

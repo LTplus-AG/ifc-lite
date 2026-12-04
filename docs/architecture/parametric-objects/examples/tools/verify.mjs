@@ -82,9 +82,10 @@ export function verify(file) {
   const composed = (n) => { const e = typeEdge(n); return { ...(e ? nodes.get(e[1])?.attributes : {}), ...n.attributes }; };
   const pinned = (attrs) => docs.get(attrs?.['ifclite::param::ref']?.digest);
   // Type nodes: targets of a `*Type` edge, and nodes marked as one by a `*Type` class, a row or
-  // catalog fields, so a type no occurrence inherits from is still checked as a type.
+  // catalog fields and having no type edge of its own, so a type no occurrence inherits from is
+  // still checked as a type and an occurrence carrying a row is not exempt from the record rule.
   const ownTypeMark = (a) => /Type$/.test(a?.['bsi::ifc::class']?.code || '') || Object.hasOwn(a || {}, 'ifclite::param::row') || Object.hasOwn(a || {}, 'ifclite::param::catalog');
-  const typeNodes = new Set([...data.map(typeEdge).filter(Boolean).map(([, p]) => p), ...data.filter((n) => ownTypeMark(n.attributes)).map((n) => n.path)]);
+  const typeNodes = new Set([...data.map(typeEdge).filter(Boolean).map(([, p]) => p), ...data.filter((n) => !typeEdge(n) && ownTypeMark(n.attributes)).map((n) => n.path)]);
   // Generated children are named after a `use` or `element` op of the parent's pinned definition.
   const generatedOps = (doc) => {
     const ids = new Set();

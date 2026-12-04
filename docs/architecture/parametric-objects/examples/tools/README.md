@@ -14,7 +14,7 @@ them.
 | `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering by position, evaluation projections, hashes, the scalar evaluator (with context and datums), flex cases, ports, mesh helpers. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Applies 29 mutations to `catalog-products.ifcx` and runs 23 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Applies 30 mutations to `catalog-products.ifcx` and runs 24 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |

@@ -130,6 +130,8 @@ const cases = [
   ['embedded definition replaced by text that is not JSON', 'caught', (f) => {
     docNode(f, 'example.org/sanitary/wall-basin').attributes[P + 'definition'] = '{not json'; }],
   ['data list missing', 'caught', (f) => { delete f.data; }],
+  ['an occurrence carrying its own row is not exempt: record removed', 'caught', (f) => {
+    const n = node(f, occurrence(f, 'Basin_2')); n.attributes[P + 'row'] = 'B600'; delete n.attributes[P + 'derived']; }],
   ['B500 occurrences removed: the type node is still a type node', 'ignored', (f) => { dropRowOccurrences(f, 'B500'); }],
   ['B500 occurrences removed and its classification removed', 'caught', (f) => {
     dropRowOccurrences(f, 'B500'); delete typeRow(f, 'B500').attributes[P + 'classification']; }],
@@ -183,6 +185,11 @@ const direct = [
     { inputs: {}, representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: ref('x'), index: 'i', body: [] }] }] },
     { inputs: {}, tables: { t: { columns: { a: { role: 'lookup' } }, rows: { r: { a: ref('x') } } } } },
   ].every((d) => throws(() => lower(d)))],
+  ['a use binding or property named op does not turn its map into an op', () => {
+    const d = lowered({ properties: { P: { op: '= 2' } }, representations: [{ identifier: 'Body', ops: [
+      { op: 'use', id: 'u', values: { op: 'left', name: 'x', max: '= 3' } }] }] });
+    const v = d.representations[0].ops[0].values;
+    return isLit(v.op) && isLit(v.name) && isLit(v.max) && isLit(d.properties.P.op); }],
   ['a string beginning with = in an input default or a table cell stays a string', () => {
     const d = lower({ inputs: { n: { type: 'string', default: '=x' } }, tables: { t: { rows: { r: { a: '=y' } } } } }).doc;
     return d.inputs.n.default === '=x' && d.tables.t.rows.r.a === '=y'; }],

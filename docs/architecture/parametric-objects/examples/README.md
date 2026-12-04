@@ -48,7 +48,7 @@ step 4 fetches them again.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/README.md#what-selftestmjs-mutates)): every case
-   is caught or correctly ignored as stated, `52 cases, 0 disagreements`, exit 0.
+   is caught or correctly ignored as stated, `54 cases, 0 disagreements`, exit 0.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`
    is identical to this branch:

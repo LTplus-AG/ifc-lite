@@ -129,13 +129,14 @@ pub(crate) fn omit_resources(
             maps.push((id, at, refs));
         }
     }
+    // Everything the scan counts, in one set so each reference is looked up once.
     let wanted: HashSet<u32> = maps
         .iter()
         .flat_map(|(id, _, refs)| refs.iter().copied().chain([*id]))
+        .chain(claims.keys().copied())
+        .chain(faces.keys().copied())
         .collect();
-    let uses = count_uses(content, kept, &|r| {
-        claims.contains_key(&r) || faces.contains_key(&r) || wanted.contains(&r)
-    });
+    let uses = count_uses(content, kept, &|r| wanted.contains(&r));
     // A map another record names stays, and the export refuses it, rather than leave that name dangling.
     for (id, at, refs) in maps.into_iter().filter(|(id, _, _)| !uses.contains_key(id)) {
         out.ids.insert(id);

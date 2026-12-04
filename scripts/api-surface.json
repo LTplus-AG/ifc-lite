@@ -5970,6 +5970,7 @@
     "buildCameraSectionPlane: function",
     "buildColorRaster: function",
     "buildOpeningRelationships: function",
+    "buildOpeningSymbols: function",
     "calculateDrawingTransform: function",
     "calculateDrawingTransformForAxis: function",
     "calculateOptimalDivisions: function",

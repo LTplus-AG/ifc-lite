@@ -9,8 +9,8 @@
  * gradient of height over plan position, which rises along the run whatever
  * the placement axes are. The arrow starts at the lowest tread on the flight's
  * centre line and points up the run; a flight that crosses the cut stops at the
- * cut height, a flight whose treads all lie above the cut, or below the
- * projection depth, gets none. A mesh whose height does not follow one run
+ * cut height, a flight whose treads all lie above the cut gets none. The plan
+ * keeps an arrow only where its flight body has visible linework. A mesh whose height does not follow one run
  * (landings only, a U or winding stair in one mesh) gets no arrow. A landing in
  * the same mesh as the flight is trimmed off the arrow. Not handled: an L flight
  * in one mesh whose height rises evenly along the diagonal reads as one run.
@@ -36,32 +36,32 @@ const CELL = 0.1;
 /** A cell further than this from the fitted rise, in metres, is off the run (a landing). */
 const ON_RUN = 0.25;
 
-interface StairArrow { symbol: PlanSymbol; isFlight: boolean; box: Bounds2D }
+interface StairArrow { symbol: PlanSymbol; isFlight: boolean; box: Bounds2D; minH: number; maxH: number }
 
-/** A stair body counts as covering a flight when the flight's plan box centre lies inside it. */
-function covers(stair: Bounds2D, flight: Bounds2D): boolean {
-  const c = boundsCenter(flight);
-  return c.x >= stair.min.x && c.x <= stair.max.x && c.y >= stair.min.y && c.y <= stair.max.y;
+/** A stair body covers a flight when the flight's plan box centre lies inside it and their heights overlap. */
+function covers(stair: StairArrow, flight: StairArrow): boolean {
+  const c = boundsCenter(flight.box);
+  return c.x >= stair.box.min.x && c.x <= stair.box.max.x && c.y >= stair.box.min.y && c.y <= stair.box.max.y
+    && flight.minH < stair.maxH && stair.minH < flight.maxH;
 }
 
 /**
- * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut, for
- * flights reaching within `belowDepth` of it. An `IfcStair` whose plan box covers a flight's
- * centre adds no second arrow.
+ * Plan UP arrows for the `IfcStairFlight` and `IfcStair` meshes at a cardinal cut. An
+ * `IfcStair` that covers one of its flights adds no second arrow.
  */
-export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): PlanSymbol[] {
+export function buildStairArrowSymbols(meshes: readonly MeshData[], plane: SectionPlaneConfig): PlanSymbol[] {
   if (plane.axis !== 'y' || plane.customPlane || !Number.isFinite(plane.position)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
   const arrows: StairArrow[] = [];
   for (const group of groups.values()) {
-    const arrow = stairArrow(group, plane, belowDepth);
+    const arrow = stairArrow(group, plane);
     if (arrow) arrows.push(arrow);
   }
   const flights = arrows.filter((a) => a.isFlight);
-  return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a.box, f.box))).map((a) => a.symbol);
+  return arrows.filter((a) => a.isFlight || !flights.some((f) => covers(a, f))).map((a) => a.symbol);
 }
 
-function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, belowDepth: number): StairArrow | null {
+function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig): StairArrow | null {
   // Walking surface: the highest vertex in each 10 cm plan cell, so soffits and
   // stringer undersides do not pull the fit down.
   // Plan position of a world point, as `projectTo2D` gives it for a cardinal y cut.
@@ -94,8 +94,7 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
     if (q.h < minH) minH = q.h;
     if (q.h > maxH) maxH = q.h;
   }
-  // Every tread above the cut, or the whole flight below the projected depth.
-  if (minH >= plane.position || maxH < plane.position - belowDepth) return null;
+  if (minH >= plane.position) return null; // every tread is above the cut
   const det = sxx * syy - sxy * sxy;
   if (!(det > 1e-12) || !(shh > 0)) return null;
   const gx = (sxh * syy - syh * sxy) / det;
@@ -137,6 +136,8 @@ function stairArrow(group: readonly MeshData[], plane: SectionPlaneConfig, below
   return {
     isFlight: ifcType.toLowerCase() === 'ifcstairflight',
     box: { min: { x: x0, y: y0 }, max: { x: x1, y: y1 } },
+    minH,
+    maxH,
     symbol: {
       kind: 'stair-arrow',
       entityId: first.expressId,

@@ -92,6 +92,25 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
     expect(arrows(await generateFloorPlan(flight(5, [0, -6, 0], 1, 0), 2.5, options))).toEqual([]);
   });
 
+  it('skips a flight hidden under the floor slab, as its body is', async () => {
+    // The flight from the storey below ends under a solid slab; only this storey's flight shows.
+    // Hidden-line removal runs with includeHiddenLines; without it the covered body is drawn too.
+    const slab = box(7, [-1, -0.2, -1], [4, 0, 1], { ifcType: 'IfcSlab' });
+    const meshes = [...flight(5, [0, -3, 0], 1, 0), slab, ...flight(6, [0, 0, 0], 1, 0)];
+    expect(arrows(await generateFloorPlan(meshes, 1.2, { ...options, includeHiddenLines: true })).map((s) => s.entityId)).toEqual([6]);
+  });
+
+  it('draws arrows only on flights crossing the cut without projection', async () => {
+    const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(6, [0, 1, 5], 1, 0)];
+    const drawing = await generateFloorPlan(meshes, 2.5, { ...options, includeProjection: false });
+    expect(arrows(drawing).map((s) => s.entityId)).toEqual([6]);
+  });
+
+  it('keeps an IfcStair arrow over a flight of the storey below', async () => {
+    const meshes = [...flight(5, [0, -2.5, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
+    expect(arrows(await generateFloorPlan(meshes, 1.2, options)).map((s) => s.entityId)).toEqual([5, 9]);
+  });
+
   it('draws one arrow when an IfcStair body covers its own flight', async () => {
     const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
     expect(arrows(await generateFloorPlan(meshes, 2.5, options)).map((s) => s.entityId)).toEqual([5]);

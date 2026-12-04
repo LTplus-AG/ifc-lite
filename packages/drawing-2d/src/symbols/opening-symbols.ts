@@ -162,13 +162,24 @@ export async function generateWithPlanSymbols(
   const wantArrows = planned && options?.stairArrows === true;
   if (!wantOpenings && !wantArrows) return generate(meshes);
   const openingSymbols = wantOpenings ? buildOpeningSymbols(meshes, config.plane, options?.openings) : [];
-  const planSymbols = wantArrows ? [...openingSymbols, ...buildStairArrowSymbols(meshes, config.plane, config.projectionBelowDepth ?? config.projectionDepth)] : openingSymbols;
   // Door and window symbols replace their element's body; a stair arrow is drawn over it.
   const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
+  const planSymbols = wantArrows ? [...openingSymbols, ...visibleArrows(buildStairArrowSymbols(meshes, config.plane), drawing)] : openingSymbols;
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
   return { ...drawing, planSymbols, bounds };
+}
+
+/**
+ * A stair arrow shows with its flight: only where the body has visible linework, not
+ * beyond the projection depth, under a slab, or below the cut without projection.
+ */
+function visibleArrows(arrows: PlanSymbol[], drawing: Drawing2D): PlanSymbol[] {
+  const shown = new Set<EntityKey>();
+  for (const line of drawing.lines) if (line.visibility !== 'hidden') shown.add(makeEntityKey(line.modelIndex, line.entityId));
+  for (const polygon of drawing.cutPolygons) shown.add(makeEntityKey(polygon.modelIndex, polygon.entityId));
+  return arrows.filter((a) => shown.has(makeEntityKey(a.modelIndex, a.entityId)));
 }
 
 /** The placement's axes in the plan, or `null` when they are singular there. */

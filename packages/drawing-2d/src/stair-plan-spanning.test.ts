@@ -112,12 +112,10 @@ describe('stair flight crossing the plan cut (#12652)', () => {
   });
 
   it('keeps a flight wholly below the cut solid and wholly above it dashed', async () => {
-    const below = await plan(4);
-    expect(below.dashed).toEqual([]);
-    expect(below.solid.length).toBeGreaterThan(0);
-    const above = await plan(-1);
-    expect(above.solid).toEqual([]);
-    expect(above.dashed.length).toBeGreaterThan(0);
+    const visibilities = async (cutY: number) =>
+      new Set((await projectionLines([flight()], planConfig(cutY), outlineOf)).map((l) => l.visibility));
+    expect(await visibilities(4)).toEqual(new Set(['visible']));
+    expect(await visibilities(-1)).toEqual(new Set(['hidden']));
   });
 
   it('draws a flight the provider cannot outline as it did unsplit, from its own silhouette', async () => {

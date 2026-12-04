@@ -49,10 +49,15 @@ describe('clash runners on a shape-only model (#12605)', () => {
     });
   }
 
-  it('control: a complete retained model is not refused as shape-only', async () => {
-    useViewerStore.setState({ models: new Map([['m', { retainedGeometry: { ...SHAPE_ONLY, published: 1, completeness: 'complete' } }]]) as never });
-    await newRunner().runAll();
-    // This fixture has no meshes, so the run gets past the gate and stops at the no-geometry refusal.
-    assert.match(useViewerStore.getState().clashError ?? '', /No model geometry/);
-  });
+  for (const kind of ['all', 'duplicates'] as const) {
+    it(`control: a ${kind} run on a complete retained model is not refused as shape-only`, async () => {
+      useViewerStore.setState({ models: new Map([['m', { retainedGeometry: { ...SHAPE_ONLY, published: 1, completeness: 'complete' } }]]) as never });
+      await rerunClashRequest({ kind }, newRunner());
+      // This fixture has no meshes, so the run gets past the gate and stops at the no-geometry refusal.
+      const state = useViewerStore.getState();
+      assert.match(state.clashError ?? '', /No model geometry/);
+      assert.equal(state.clashErrorKind, 'unavailable');
+      assert.equal(state.clashRunning, false);
+    });
+  }
 });

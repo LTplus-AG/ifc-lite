@@ -18,22 +18,17 @@ export function mergePropertySetLists(base: DisplayPropertySet[], incoming: Disp
   const merged = base.map(pset => ({ ...pset, properties: [...pset.properties] }));
   // A predefined set and an ordinary one of the same name are two instances:
   // merging them would lock the ordinary properties or unlock the predefined ones.
-  // Two predefined records sharing a name (a file that breaks the unique-name rule)
-  // are told apart by their position among that name's predefined records in their
-  // own list, so a record present in both lists still pairs with its counterpart.
-  // Ordinary sets of one name keep merging.
-  const keysOf = (list: DisplayPropertySet[]): string[] => {
-    const seen = new Map<string, number>();
-    return list.map(pset => {
-      if (!pset.predefined) return `ordinary\0${pset.name}`;
-      const ordinal = seen.get(pset.name) ?? 0;
-      seen.set(pset.name, ordinal + 1);
-      return `predefined\0${pset.name}\0${ordinal}`;
-    });
-  };
-  const baseKeys = keysOf(base);
+  // Predefined records are read-only attribute views, so two of them are the same
+  // record exactly when the name and every member (name and value) agree: distinct
+  // records sharing a name (a file that breaks the unique-name rule) stay distinct
+  // whichever list carries them, and a record both lists carry still merges once.
+  // Ordinary sets of one name keep merging their properties.
+  const keyOf = (pset: DisplayPropertySet): string => pset.predefined
+    ? `predefined\0${pset.name}\0${JSON.stringify(pset.properties.map(prop => [prop.name, String(prop.value)]))}`
+    : `ordinary\0${pset.name}`;
+  const baseKeys = base.map(keyOf);
   const psetMap = new Map(merged.map((pset, i) => [baseKeys[i], pset] as const));
-  const incomingKeys = keysOf(incoming);
+  const incomingKeys = incoming.map(keyOf);
 
   incoming.forEach((incomingPset, i) => {
     const key = incomingKeys[i];

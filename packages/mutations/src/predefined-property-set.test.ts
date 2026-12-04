@@ -138,6 +138,16 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(view.getForEntity(60)).toEqual([]);
   });
 
+  it('resolves predefined set names from the view being edited, so a draft is not judged by the live view (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => []);
+    // The live view knows 'Old'; a detached draft knows 'New' (as after an overlay rename).
+    view.setPredefinedSetNames((_base, _id, current) => (current === view ? ['Old'] : ['New']));
+    expect(() => view.setProperty(60, 'Old', 'LiningDepth', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(() => view.runAtomic(draft => draft.setProperty(60, 'New', 'LiningDepth', 1, PropertyValueType.Real))).toThrow(/predefined property set/);
+    expect(() => view.runAtomic(draft => draft.setProperty(60, 'Old', 'LiningDepth', 1, PropertyValueType.Real))).not.toThrow();
+  });
+
   it('a predefined-only property still reads its own value', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setOnDemandExtractor(() => [

@@ -104,7 +104,7 @@ export function configureMutationView(
   baseStoreByView.set(mutationView, dataStore);
   if (dataStore.source?.length > 0) {
     mutationView.setOnDemandExtractor((id, current = mutationView, occurrenceId = id) => extractPropertiesOnDemand(dataStore, id, current, occurrenceId));
-    mutationView.setPredefinedSetNames((id, occurrenceId) => extractPredefinedPropertySetNames(dataStore, id, mutationView, occurrenceId));
+    mutationView.setPredefinedSetNames((id, occurrenceId, current = mutationView) => extractPredefinedPropertySetNames(dataStore, id, current, occurrenceId));
   }
 
   if (dataStore.source?.length > 0) {

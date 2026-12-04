@@ -31,7 +31,7 @@ export function configureSourceMutationView(store: IfcDataStore, view: MutablePr
     return result;
   };
   view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
-  view.setPredefinedSetNames((id, occurrenceId) => extractPredefinedPropertySetNames(store, id, view, occurrenceId));
+  view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetNames(store, id, current, occurrenceId));
   configureAuthoredQuantityReader(store, view, id => isTypeObject(id)
     ? extractTypeEntityOwnQuantities(store, id)
     : extractQuantitiesOnDemand(store, id));

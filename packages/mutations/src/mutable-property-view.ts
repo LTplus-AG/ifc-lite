@@ -148,11 +148,13 @@ export class MutablePropertyView extends MutableOverlayState {
   /**
    * Names of the predefined property sets (`IfcDoorLiningProperties` and its
    * kin) an entity carries, empty ones included. Only the edit refusal reads it.
+   * The lookup receives the view it is evaluated for, so a detached draft resolves
+   * names from its own overlay, as the on-demand extractor does.
    */
-  setPredefinedSetNames(lookup: ((baseId: number, entityId: number) => readonly string[]) | null): void {
+  setPredefinedSetNames(lookup: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | null): void {
     this.predefinedSetNames = lookup ?? undefined;
   }
-  private predefinedSetNames: ((baseId: number, entityId: number) => readonly string[]) | undefined;
+  private predefinedSetNames: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | undefined;
 
   /**
    * Set an on-demand property extractor function
@@ -339,7 +341,7 @@ export class MutablePropertyView extends MutableOverlayState {
     const sets = this.getBasePropertiesForEntity(entityId);
     // A predefined record with no valued attribute is absent from the display read, but an edit would still
     // create an ordinary set beside it, so the guard asks for the record itself.
-    for (const name of this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId) ?? []) {
+    for (const name of this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this) ?? []) {
       if (!sets.some(set => set.name === name && set.predefined)) sets.push({ name, globalId: '', properties: [], predefined: true });
     }
     const refusal = predefinedSetRefusal(sets, psetName, action, propName);

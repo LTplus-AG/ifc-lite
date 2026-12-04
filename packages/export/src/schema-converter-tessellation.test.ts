@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /** #12565, as Rust `schema_tessellation_tests.rs`: tessellated face sets reach IFC2X3 as faceted breps or surface models. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter, exportToStep } from './step-exporter.js';
 import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
@@ -147,6 +147,18 @@ ${shape(12, '#11')}`;
     const { step, warnings } = await convert(data);
     expect(step).not.toMatch(/IFCINDEXEDCOLOURMAP|IFCCOLOURRGBLIST/);
     expect(warnings.join('\n')).toMatch(/1 IfcIndexedColourMap dropped/);
+  });
+
+  it('keeps a map another record names, and refuses it, rather than leave that name dangling', async () => {
+    const data = `${cube('.T.')}
+#30=IFCCOLOURRGBLIST(((1.,0.,0.)));
+#31=IFCINDEXEDCOLOURMAP(#11,$,#30,(1,1,1,1,1,1,1,1,1,1,1,1));
+#32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);`;
+    // The layer assignment is schema-invalid on purpose (no IFC4 attribute names a map): no name may dangle.
+    // The map and the colour list it names both stay; the first one written is refused.
+    await expect(convert(data)).rejects.toThrow(/Cannot convert #(30=IFCCOLOURRGBLIST|31=IFCINDEXEDCOLOURMAP)/);
+    const report = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3');
+    expect(report.entries.find((e) => e.sourceType === 'IFCINDEXEDCOLOURMAP')).toMatchObject({ kind: 'blocked', expressIds: [31] });
   });
 
   it('refuses an index outside the point list', async () => {
@@ -338,6 +350,21 @@ ${shape(12, '#11')}`;
       }
     });
 
+    it('blocks the face set, rather than throw, when the source cannot be read record by record', async () => {
+      // The wall's PredefinedType has no IFC2X3 slot: a lossy type whose records the report reads again later.
+      const store = await parse(model('IFC4', `${cube('.T.')}\n#20=IFCWALL('2O2Fr$t4X7Zf8NOew3FLOH',$,'W',$,$,$,$,$,.SOLIDWALL.);`));
+      // The index still lists the records; only their bytes cannot be read.
+      const read = vi.spyOn(store.source, 'decodeUtf8').mockImplementation(() => { throw new Error('source record is unavailable'); });
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        expect(analyzeConversionLoss(store, 'IFC4', 'IFC2X3').entries).toContainEqual(expect.objectContaining({ sourceType: 'IFCTRIANGULATEDFACESET', kind: 'blocked', expressIds: [11] }));
+        expect(warning).toHaveBeenCalledWith(expect.stringContaining('Could not read the tessellated records'), expect.any(Error));
+      } finally {
+        read.mockRestore();
+        warning.mockRestore();
+      }
+    });
+
     it('names the target each set is written as, and no other', async () => {
       const closed = await preview(cube('.T.', '(((0.,0.,1.)))'));
       expect(closed.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
@@ -413,6 +440,11 @@ ${shape(12, '#11')}`;
     expect(record(step, 10)).toBeUndefined();
     const noted = cube('.T.').replace('#12=IFCSHAPEREPRESENTATION', '/* note */ #12=IFCSHAPEREPRESENTATION');
     expect(record((await convert(noted)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
+  });
+
+  it('reads an escaped Tessellation label as Tessellation, and retypes it', async () => {
+    const escaped = cube('.T.').replace("'Tessellation'", "'\\X2\\0054\\X0\\essellation'");
+    expect(record((await convert(escaped)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
   });
 });
 

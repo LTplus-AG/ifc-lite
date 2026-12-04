@@ -354,9 +354,9 @@ export interface SdkEvent {
 export interface ModelBackendMethods {
   list(): ModelInfo[];
   activeId(): string | null;
+  bounds?(ref: EntityRef): Promise<AABB | null>;
   loadIfc(content: string, filename: string): void;
 }
-
 export interface QueryBackendMethods {
   entities(descriptor: QueryDescriptor): EntityData[];
   /** Host-specific: entities matching the active advanced filter, or `null` when none is active (not the same as zero matches). */
@@ -679,8 +679,9 @@ export interface BimBackend {
   readonly spaces?: SpacesBackendMethods;
   /** Persistent colouring and georeferencing read/write — present only on local backends with store access. */
   readonly style?: StyleBackendMethods;
+  /** Validate IDS XML against the active local model when supported. */
+  validateModelIds?(xml: string, signal?: AbortSignal): Promise<import('@ifc-lite/ids').IDSValidationReport>;
   readonly georef?: import('./georef/types.js').GeoreferencingBackendMethods;
-
   /** Subscribe to viewer events */
   subscribe(event: BimEventType, handler: (data: unknown) => void): () => void;
 }
@@ -719,7 +720,6 @@ export function dispatchToBackend(backend: BimBackend, namespace: string, method
 export interface BimContextOptions {
   /** Direct backend for local (embedded) mode */
   backend?: BimBackend;
-
   /** Transport for remote (connected) mode */
   transport?: Transport;
 }

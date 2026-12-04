@@ -17,12 +17,7 @@ import { describeEntry } from './schema-conversion-loss-description.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
 import { spaceBoundariesNotWritten, spaceBoundaryLoss } from './schema-converter-space-boundary.js';
 import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
-import {
-  convertEntityType,
-  attrNameTable,
-  shouldSkipEntity,
-  type IfcSchemaVersion,
-} from './schema-converter.js';
+import { convertEntityType, attrNameTable, shouldSkipEntity, type IfcSchemaVersion } from './schema-converter.js';
 import { BY_NAME_ATTR_REMAP_TYPES } from './schema-converter-attr-remap.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { previewTypedPropertyNames } from './schema-converter-typed-properties.js';
@@ -114,7 +109,6 @@ export function classifyEntityTypeConversion(
 
   const tessellated = tessellationClassification(upper, fromSchema, toSchema, srcAttrs); // #12565
   if (tessellated) return tessellated;
-
   const targetTable = attrNameTable(toSchema);
   const tgtAttrs = targetTable?.get(newType);
 
@@ -283,7 +277,11 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
-    const tessellated = options.sourcePrePasses !== false && inventory && previewTessellation(inventory, fromSchema, toSchema); // #12565: record by record, as the export reads them
+    let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
+    try { tessellated = options.sourcePrePasses !== false && inventory ? previewTessellation(inventory, fromSchema, toSchema) : undefined; } catch (error) {
+      console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
+      inventory = undefined; // the other record readers would fail the same way
+    }
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).

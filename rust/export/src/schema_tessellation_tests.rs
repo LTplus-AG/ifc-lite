@@ -83,6 +83,16 @@ fn a_closed_triangulated_set_is_a_faceted_brep_with_shared_points() {
 }
 
 #[test]
+fn an_escaped_tessellation_label_is_read_as_tessellation() {
+    let escaped = cube(".T.", "$").replace("'Tessellation'", r"'\X2\0054\X0\essellation'");
+    let (out, _) = convert("IFC4", &escaped).unwrap();
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));"
+    );
+}
+
+#[test]
 fn coord_index_is_one_based() {
     let (out, _) = convert("IFC4", &cube(".T.", "$")).unwrap();
     let loop_ = of_type(&out, "IFCPOLYLOOP").remove(0);
@@ -207,6 +217,16 @@ fn a_polygonal_set_with_voids_writes_inner_bounds() {
             && !out.contains("POINTLIST3D")
     );
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+}
+
+#[test]
+fn a_map_another_record_names_is_kept_and_refused() {
+    // Leaving it out would leave #32 naming a record the output does not have. The layer assignment is
+    // schema-invalid on purpose (no IFC4 attribute names a map); the point is that no name may dangle.
+    // The colour list comes after the map, so the refusal names the map itself.
+    let data = format!("{}\n#31=IFCINDEXEDCOLOURMAP(#11,$,#33,(1,1,1,1,1,1,1,1,1,1,1,1));\n#32=IFCPRESENTATIONLAYERASSIGNMENT('Colours',$,(#31),$);\n#33=IFCCOLOURRGBLIST(((1.,0.,0.)));", cube(".T.", "$"));
+    let refused = convert("IFC4", &data).expect_err("a kept map has no IFC2X3 form");
+    assert!(refused.contains("#31 (IFCINDEXEDCOLOURMAP)"), "{refused}");
 }
 
 #[test]

@@ -137,6 +137,16 @@ it('#9296 DXF exports real TEXT entities and scaled PDF writes the live labels',
   assert.equal(texts.length, 2);
   assert.ok(texts.some(entity => entity.text === 'Entrance'));
   assert.ok(texts.some(entity => /Office.*19\.2/.test(entity.text)));
+  // Each tag sits on its anchor, mapped like the drawing's own points, on a section and on a plan (#12563).
+  const anchors = resolvedElementTags(drawing).map(t => t.position);
+  for (const axis of ['z', 'y'] as const) {
+    const onPlane = { ...drawing, config: { ...drawing.config, plane: { axis, position: 1, flipped: false } } };
+    const entities = parseDxf(exportToDXF(onPlane, { underlays: [elementTagsDxf(onPlane, 0.175)],
+      polylineLayers: [{ name: 'ANCHORS', color: '#000', closed: false, polylines: [anchors] }] })).entities;
+    const at = entities.flatMap(e => e.kind === 'text' ? [[e.x, e.y]] : []);
+    const want = entities.flatMap(e => e.kind === 'polyline' ? e.vertices.map(v => [v.x, v.y]) : []);
+    assert.deepEqual(at, want, `tags on their anchors, plane ${axis}`);
+  }
   const pdf = new jsPDF();
   drawElementTagsPdf(pdf, resolvedElementTags(drawing), (x, y) => ({ x: x*20+10, y: y*20+10 }));
   const output = pdf.output();
@@ -266,4 +276,25 @@ it('#11456 SVG, DXF and PDF exports print the square-foot space tag label', asyn
   const pdf = new jsPDF();
   drawElementTagsPdf(pdf, resolvedElementTags(drawing), (x, y) => ({ x: x*20+10, y: y*20+10 }));
   assert.ok(pdf.output().includes(`1076.39 ${unit}) Tj`), 'the PDF text run carries the same unit');
+});
+
+it('#12566 space tag reads NetFloorArea from an IFC2X3 BaseQuantities set', async () => {
+  const source = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#20=IFCSPACE('0Space0000000000000020',$,'00.03',$,$,$,$,$,.ELEMENT.,.INTERNAL.,$);
+#21=IFCQUANTITYAREA('NetFloorArea',$,$,92.8,$);
+#22=IFCELEMENTQUANTITY('0Quantity0000000000022',$,'BaseQuantities',$,$,(#21));
+#23=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000023',$,$,$,(#20),#22);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(store.properties, 'm');
+  useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }), mutationViews: new Map([['m', view]]) });
+  assert.equal(resolveElementTagLabel(tag(20)), '00.03 · ≈ 92.8 m²');
 });

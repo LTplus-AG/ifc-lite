@@ -247,6 +247,7 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: export-conformance
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts

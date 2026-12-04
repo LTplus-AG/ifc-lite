@@ -128,8 +128,10 @@ describe('multi-line DXF text block attachment', () => {
         assert.deepEqual(texts.map(t => t.text), ['One', 'Two', 'Six']);
         texts.forEach((t, i) => {
           // Stacking in drawing metres follows the canvas: +offset is (-dirY, dirX).
+          // The facade takes world plan orientation, drawing Y negated (#12563).
           near(t.position.x, 2 - dir.dirY * offsets[i] / 10, `${label} ${dir.name} line ${i} x`);
-          near(t.position.y, 3 + dir.dirX * offsets[i] / 10, `${label} ${dir.name} line ${i} y`);
+          near(-t.position.y, 3 + dir.dirX * offsets[i] / 10, `${label} ${dir.name} line ${i} y`);
+          near(-t.dirY, dir.dirY / Math.hypot(dir.dirX, dir.dirY), `${label} ${dir.name} dirY`);
           assert.equal(t.valign, valign);
         });
       }

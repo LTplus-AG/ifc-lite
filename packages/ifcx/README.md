@@ -102,7 +102,7 @@ the parsed hierarchy.
 - `addIfcxOverlay(baseResult, overlayBuffer, overlayName)` adds one more layer to a `parseFederatedIfcx` result. `parseFederatedIfcx` also takes `maxInheritDepth` (default 10) and `retainOpinions`; with `retainOpinions` the result carries `attributeOpinions`, which `findDivergentAttributes` turns into a list of attributes where layers disagree.
 - `bakeLayers(layers)` composes an ordered layer stack (weakest first) into one flat IFCX document without tombstones.
 - `computeLayerId`, `computeStackHash`, `canonicalizeLayer` and `canonicalStringify` cover content ids. `canonicalStringify` produces canonical JSON text and `canonicalizeLayer` produces canonical layer bytes. `computeLayerId` hashes those bytes with BLAKE3. `computeStackHash` hashes the ordered layer ids joined by newlines.
-- `createProvenanceManifest`, `getProvenance`, `setProvenance` and `validateProvenance` read and write a layer's provenance manifest.
+- `createProvenanceManifest`, `setProvenance` and `validateProvenance` build, write and check a layer's provenance manifest. `readProvenance` reads it back as a `StoredProvenance`: the fields the v1 schema declares, as far as the stored manifest carries them, with an unreadable author as `undefined` kind and principal, `created` and `intent` optional, and `undefined` when the layer has no manifest. Keys the schema does not declare are not returned. `getProvenance` is deprecated: it returns the stored value unchecked, undeclared keys included.
 - Lower-level steps (`composeIfcx`, `extractEntities`, `extractProperties`, `extractGeometry`, `extractPointClouds`, `buildHierarchy`, `LayerStack`, `PathIndex`, `composeFederated`) are exported for callers that build their own pipeline.
 
 ## API

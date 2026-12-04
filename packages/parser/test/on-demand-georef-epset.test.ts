@@ -53,6 +53,19 @@ describe('extractGeoreferencingOnDemand — IFC2x3 ePset fallback', () => {
     expect(georef?.projectedCRS?.wellKnownText).toBe(fixture.expect.wellKnownText);
   });
 
+  it('reads a CRS-only ePSet_ProjectedCRS as that CRS with no placement (#12665)', async () => {
+    const fixturePath = new URL('../../../rust/core/tests/fixtures/georef_vectors.json', import.meta.url);
+    const { cases } = JSON.parse(readFileSync(fixturePath, 'utf8')) as { cases: Array<{ name: string; ifc: string }> };
+    const fixture = cases.find(({ name }) => name === 'epset_projected_crs_only_ifc2x3');
+    assert(fixture);
+    const georef = extractGeoreferencingOnDemand(await storeFromIfc(fixture.ifc));
+    expect(georef?.hasGeoreference).toBe(true);
+    expect(georef?.projectedCRS?.name).toBe('EPSG:2056');
+    expect(georef?.projectedCRS?.mapUnitScale).toBe(1);
+    expect(georef?.mapConversion).toBeUndefined();
+    expect(georef?.source).toBeUndefined();
+  });
+
   it('surfaces the EPSG code from lowercase ePset_ProjectedCRS (RD + NAP compound)', async () => {
     const ifc = `#6=IFCPROJECT('1mj5Hja8yfJfRTJSXP39EZ',$,'P',$,$,$,$,$,$);
 #30=IFCSITE('06pHC0eJnCHlVXWW2sVoPO',$,'Site',$,$,$,$,$,.ELEMENT.,(51,26,47,208626),(5,27,36,650968),$,$,$);

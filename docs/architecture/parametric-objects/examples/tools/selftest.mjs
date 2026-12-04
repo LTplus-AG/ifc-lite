@@ -255,7 +255,7 @@ for (const [name, want, edit, note, base] of cases) {
   const typeReadAsFailed = name.startsWith('B500') && r.lines.some((l) => l.includes('failed first evaluation'));
   const noteMissing = note && !r.lines.some((l) => note.test(l));
   const pass = got === want && !typeReadAsFailed && !noteMissing;
-  if (!pass) { bad++; if (process.env.DBG) console.log(r.lines.filter((l) => l.startsWith("FAIL")).slice(0, 6).join("\n")); }
+  if (!pass) bad++;
   console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}: expected ${want}, ${r.checks} checks, ${r.fails} failures`);
 }
 
@@ -991,7 +991,7 @@ const direct = [
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }
-  if (!pass) { bad++; if (process.env.DBG) console.log(r.lines.filter((l) => l.startsWith("FAIL")).slice(0, 6).join("\n")); }
+  if (!pass) bad++;
   console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}`);
 }
 console.log(`${cases.length + direct.length} cases, ${bad} disagreements`);

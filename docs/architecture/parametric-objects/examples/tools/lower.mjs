@@ -298,7 +298,8 @@ const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
 const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
 // An absolute https URI without userinfo or backslashes (a URL parser reads `\` as `/`), and one a
-// WHATWG URL parser accepts: that settles the host, an IP literal and the port.
+// WHATWG URL parser accepts: that settles the host, an IP literal and the port. The path, query and
+// fragment are not otherwise restricted.
 const HTTPS = /^https:\/\/[^\s/?#@\\"<>^`{|}]+([/?#][^\s\\]*)?$/;
 const parsesAsHttps = (u) => { try { return new URL(u).protocol === 'https:'; } catch { return false; } };
 const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u) || !parsesAsHttps(u)) throw new Error(`${where} is not an absolute https URI`); };

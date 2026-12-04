@@ -26,9 +26,6 @@ pub(crate) struct Collected {
     /// the source sets they replace (#12616).
     pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
     pub(crate) new_qsets: Vec<(u32, Vec<QSet>)>,
-    /// Sets a written relation still names, whose GlobalId no copy may take,
-    /// whatever `settle` withheld (#12616, #12647).
-    pub(crate) still_named: HashSet<u32>,
 }
 
 /// `isTypeClass`.
@@ -182,26 +179,6 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    // Only a withheld source set a copy replaces can have its GlobalId taken.
-    let candidates: HashSet<u32> = out
-        .new_psets
-        .iter()
-        .flat_map(|(_, _, reuse)| reuse.sources.values().flatten().map(|(set, _)| *set))
-        .filter(|set| !pass.fresh_set_global_ids && pass.skip.contains(set))
-        .collect();
-    if !candidates.is_empty() {
-        for (&entity, pairs) in &rels {
-            for &(rel, set) in pairs {
-                if candidates.contains(&set)
-                    && !pass.is_omitted(entity)
-                    && !pass.skip.contains(&rel)
-                    && !pass.detached.get(&rel).is_some_and(|d| d.contains(&entity))
-                {
-                    out.still_named.insert(set);
-                }
-            }
-        }
-    }
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| &reuse.members));
 
     for (entity, _) in &attributes {

@@ -42,6 +42,9 @@ test('a cropped merge of a file and its edited copy keeps the edit (#12616)', as
   const set = lines.find(line => line.includes("'Pset_Own'") && holds.test(line))?.match(/^#(\d+)=/)?.[1];
   assert.ok(set, merged);
   // The edited set is related to a wall, and A's unedited set still holds 'a'.
-  assert.ok(lines.some(line => line.includes('=IFCRELDEFINESBYPROPERTIES(') && line.endsWith(`,#${set});`)), merged);
-  assert.match(merged, /IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('a'\)/);
+  const walls = lines.flatMap(line => /^#(\d+)=IFCWALL\(/.exec(line)?.[1] ?? []);
+  const relatedTo = lines.find(line => line.includes('=IFCRELDEFINESBYPROPERTIES(') && line.endsWith(`,#${set});`));
+  assert.ok(walls.some(wall => new RegExp(`\\(([^)]*,)?#${wall}[,)]`).test(relatedTo ?? '')), merged);
+  const unedited = /^#(\d+)=IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('a'\)/m.exec(merged)?.[1];
+  assert.ok(unedited && lines.some(line => line.includes("'Pset_Own'") && new RegExp(`[(,]#${unedited}[,)]`).test(line)), merged);
 });

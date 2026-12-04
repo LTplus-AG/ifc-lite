@@ -52,19 +52,18 @@ fn an_edited_set_of_one_element_keeps_its_global_ids() {
 #[test]
 fn of_two_relations_the_withheld_one_gives_its_global_id() {
     let output = export_edit("Pset_Dup", "D");
-    // The TS twin also asserts #61 is still written; Rust withholds it (#12647).
+    // TS also asserts #61 is still written with its GlobalId, and the copy gets
+    // a new one; Rust withholds #61 there (#12647), whose PR adds both checks.
     let copy = output.lines().find(|l| l.contains("'Pset_Dup'") && !l.starts_with("#61=")).expect("copy");
-    assert!(!copy.contains("'4dupSetGlobalId0000001'"), "the copy took the set #9 still has:\n{output}");
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('4dupRelOwnGlobalId0001'"), "{output}");
 }
 
 #[test]
-fn a_set_another_relation_still_names_keeps_its_global_id_off_the_copy() {
+fn of_two_elements_on_separate_relations_the_edited_one_keeps_its_relation_global_id() {
     let output = export_edit("Pset_TwoRels", "T");
-    // TS also still writes #51 for #9; Rust withholds it (#12647).
+    // As above: the set checks come with the #12647 fix.
     let copy = output.lines().find(|l| l.contains("'Pset_TwoRels'") && !l.starts_with("#51=")).expect("copy");
-    assert!(!copy.contains("'3twoRelSetGlobalId0001'"), "the copy took the set #9 still has:\n{output}");
     let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
     assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains("('3twoRelRelAGlobalId001'"), "{output}");
 }

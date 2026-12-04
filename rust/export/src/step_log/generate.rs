@@ -209,9 +209,8 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    // Source sets and relations whose GlobalId a copy has already kept, or
-    // that a written relation still names (#12616).
-    let mut claimed: HashSet<u32> = collected.still_named;
+    // Source sets and relations whose GlobalId a copy has already kept (#12616).
+    let mut claimed: HashSet<u32> = HashSet::new();
     for (host, psets, reuse) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;

@@ -21,6 +21,7 @@ use crate::schema_georef_records::{unit_label, unquoted, Index, Records};
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_is, slot_ref, slot_unset};
 use crate::schema_structural_values::{bare_measure, step_string};
+use ifc_lite_core::step_encoding::decode_step_literal;
 use std::collections::HashSet;
 
 const CRS: &str = "IFCPROJECTEDCRS";
@@ -131,38 +132,29 @@ fn conversion_draft(
     })
 }
 
-/// Whether the IfcProject `host` already carries a property set of a name this would write: the reader keeps the first of a name.
-fn has_written_set(rec: &Records, host: u32) -> bool {
-    rec.ids("IFCRELDEFINESBYPROPERTIES").into_iter().any(|rel| {
-        let Some(slots) = rec.slots(rel).filter(|s| s.len() >= 6) else {
-            return false;
-        };
-        let defines_host = list_items(&slots[4])
-            .is_some_and(|members| members.iter().any(|m| slot_ref(m) == Some(host)));
-        // RelatingPropertyDefinition is one set, or in IFC4 a list of them.
-        let defined: Vec<u32> = match slot_ref(&slots[5]) {
-            Some(one) => vec![one],
-            None => list_items(&slots[5])
-                .map(|items| items.iter().filter_map(|i| slot_ref(i)).collect())
-                .unwrap_or_default(),
-        };
-        defines_host
-            && defined.into_iter().any(|set| {
-                rec.slots(set)
-                    .and_then(|set| {
-                        set.get(2)
-                            .and_then(|n| step_string(n).and_then(unquoted).map(str::to_string))
-                    })
-                    .is_some_and(|name| {
-                        [
-                            "ePSet_ProjectedCRS",
-                            "ePSet_MapConversion",
-                            "ePSet_MapConversionScaled",
-                        ]
+/// The property set names this writes.
+const WRITTEN_SETS: [&str; 3] = [
+    "ePSet_ProjectedCRS",
+    "ePSet_MapConversion",
+    "ePSet_MapConversionScaled",
+];
+
+/// Whether the source already has a property set of a name this would write, on any object or on
+/// none: the readers keep the first set of a georeferencing name anywhere in the file, by its decoded
+/// name, so two would leave them the older.
+fn has_written_set(rec: &Records) -> bool {
+    rec.ids("IFCPROPERTYSET").into_iter().any(|set| {
+        rec.slots(set).is_some_and(|slots| {
+            slots
+                .get(2)
+                .and_then(|name| step_string(name))
+                .and_then(|name| decode_step_literal(name.as_bytes()))
+                .is_some_and(|name| {
+                    WRITTEN_SETS
                         .iter()
                         .any(|written| written.eq_ignore_ascii_case(&name))
-                    })
-            })
+                })
+        })
     })
 }
 
@@ -319,9 +311,6 @@ impl GeorefPsets {
         else {
             return;
         };
-        if has_written_set(&rec, host) {
-            return;
-        }
         let mut drafts = Vec::new();
         let Some(draft) = crs_draft(&rec, from, *crs) else {
             return;
@@ -333,7 +322,7 @@ impl GeorefPsets {
             };
             drafts.push(draft);
         }
-        if !named_only_by_each_other(content, index, *crs, &conversions) {
+        if has_written_set(&rec) || !named_only_by_each_other(content, index, *crs, &conversions) {
             return;
         }
         let owner = match host_slots.as_ref().and_then(|s| s.get(1)) {

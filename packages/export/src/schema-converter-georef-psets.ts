@@ -14,7 +14,8 @@
  * Types come from the source, so only an unedited full export arms it. Twin of Rust
  * `schema_georef_psets.rs`.
  */
-import { SI_PREFIX_MULTIPLIERS, deterministicGlobalId, inferMapUnitScaleFromLabel } from '@ifc-lite/parser';
+import { decodeStepStringLiteral } from '@ifc-lite/encoding';
+import { SI_PREFIX_MULTIPLIERS, deterministicGlobalId, georefPsetKey, inferMapUnitScaleFromLabel, type GeorefPsetKey } from '@ifc-lite/parser';
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { bareMeasure, slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { listItems } from './schema-converter-structural-axes.js';
@@ -33,7 +34,8 @@ export const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CO
 /** The lengths of an IfcMapConversion; every other number on it is an IfcReal. */
 const LENGTHS = new Set(['Eastings', 'Northings', 'OrthogonalHeight']);
 /** The property sets this writes, which the reader takes the first of by name. */
-const WRITTEN_SETS = new Set(['EPSET_PROJECTEDCRS', 'EPSET_MAPCONVERSION', 'EPSET_MAPCONVERSIONSCALED']);
+/** The georeferencing property sets this writes, as the reader keys them. */
+const WRITTEN_SETS: ReadonlySet<GeorefPsetKey | undefined> = new Set(['projectedCRS', 'mapConversion', 'mapConversionScaled']);
 
 interface Property { name: string; value: string }
 interface PropertySetDraft { name: string; properties: Property[] }
@@ -108,7 +110,7 @@ export class GeorefPsets {
     const hosts = source.ids('IFCPROJECT');
     if (crsIds.length !== 1 || conversions.length > 1 || hosts.length === 0) return;
     const hostGuid = stepString(source.slots(hosts[0])?.[0]);
-    if (hostGuid === null || this.hasWrittenSet(source, hosts[0])) return;
+    if (hostGuid === null) return;
     const [crs] = crsIds;
     const names = (type: string) => attrNameTable(from as IfcSchemaVersion)?.get(type);
     const sets: PropertySetDraft[] = [];
@@ -157,6 +159,7 @@ export class GeorefPsets {
     const targets = new Set([crs, ...conversions]);
     const named = source.referrers(targets);
     if ((named.get(crs) ?? 0) !== conversions.length || conversions.some((id) => (named.get(id) ?? 0) !== 0)) return;
+    if (this.hasWrittenSet(source)) return;
 
     const ownerSlot = source.slots(hosts[0])?.[1];
     if (ownerSlot === undefined || !(slotUnset(ownerSlot) || slotRef(ownerSlot) !== null)) return;
@@ -167,17 +170,15 @@ export class GeorefPsets {
     this.omitted = targets;
   }
 
-  /** Whether the IfcProject already carries a property set of a name this would write: the reader keeps the first of a name, so two would leave it the older. */
-  private hasWrittenSet(source: SourceRecords, host: number): boolean {
-    return source.ids('IFCRELDEFINESBYPROPERTIES').some((rel) => {
-      const slots = source.slots(rel);
-      if (!slots || slots.length < 6 || !listItems(slots[4])?.some((member) => slotRef(member) === host)) return false;
-      // RelatingPropertyDefinition is one set, or in IFC4 a list of them.
-      const defined = slotRef(slots[5]) ?? listItems(slots[5])?.map(slotRef) ?? [];
-      return [defined].flat().some((set) => {
-        const name = stepString(source.slots(set ?? -1)?.[2]);
-        return name !== null && WRITTEN_SETS.has(name.toUpperCase());
-      });
+  /**
+   * Whether the source already has a property set of a name this would write, on any object or on none: the
+   * readers keep the first set of a georeferencing name anywhere in the file, by its decoded name, so two would
+   * leave them the older.
+   */
+  private hasWrittenSet(source: SourceRecords): boolean {
+    return source.ids('IFCPROPERTYSET').some((set) => {
+      const name = stepString(source.slots(set)?.[2]);
+      return name !== null && WRITTEN_SETS.has(georefPsetKey(decodeStepStringLiteral(name)));
     });
   }
 

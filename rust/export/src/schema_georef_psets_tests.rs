@@ -248,12 +248,24 @@ fn a_conversion_based_map_unit_the_readers_would_scale_differently_is_refused_12
 }
 
 #[test]
-fn an_ifc_project_that_already_carries_a_set_it_would_write_refuses_12564() {
-    let existing = |name: &str| {
-        format!("{}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'{name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);", ifc4())
+fn a_source_that_already_has_a_set_it_would_write_refuses_on_any_object_or_none_12564() {
+    let set = |name: &str| {
+        format!("{}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'{name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);", ifc4())
     };
-    for name in ["ePSet_MapConversion", "EPSET_PROJECTEDCRS"] {
-        let error = down(&model("IFC4", &existing(name))).unwrap_err();
+    let existing = |name: &str| {
+        format!(
+            "{}\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);",
+            set(name)
+        )
+    };
+    // The readers keep the first set of a name anywhere, by its decoded name: an escaped spelling or an unattached set would win.
+    for data in [
+        existing("ePSet_MapConversion"),
+        existing("EPSET_PROJECTEDCRS"),
+        existing("\\X2\\0065\\X0\\PSet_MapConversion"),
+        set("ePSet_MapConversion"),
+    ] {
+        let error = down(&model("IFC4", &data)).unwrap_err();
         assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
     }
     let (out, _) = down(&model("IFC4", &existing("Pset_Other"))).unwrap();

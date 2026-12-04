@@ -160,12 +160,14 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     });
   });
 
-  it('refuses an IfcProject that already carries a property set the export would write', async () => {
-    const existing = (name: string) => `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'${name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);`;
-    for (const name of ['ePSet_MapConversion', 'EPSET_PROJECTEDCRS']) {
-      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', existing(name)))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+  it('refuses a source that already has a property set the export would write, on any object or none', async () => {
+    const set = (name: string) => `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'${name}',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);`;
+    const existing = (name: string) => `${set(name)}\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),#20);`;
+    // The readers keep the first set of a name anywhere, by its decoded name: an escaped spelling or an unattached set would win.
+    for (const data of [existing('ePSet_MapConversion'), existing('EPSET_PROJECTEDCRS'), existing('\\X2\\0065\\X0\\PSet_MapConversion'), set('ePSet_MapConversion')]) {
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', data))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
     }
-    // A property set of another name, or on another object, is no conflict.
+    // A property set of another name is no conflict.
     expect(text(down(await parse(model('IFC4', existing('Pset_Other')))))).toContain("'ePSet_ProjectedCRS'");
   });
 

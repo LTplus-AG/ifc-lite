@@ -606,6 +606,18 @@ describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () 
     expect(tag).toContain('stroke-width="0.25"');
   });
 
+  it('draws a hidden cut line once, in the hidden layer, and not at all without hidden lines', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [{
+      line: { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } },
+      category: 'cut', visibility: 'hidden', entityId: 9, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
+    }];
+    const shown = lineTags(exportToSVG(drawing));
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toContain('stroke-dasharray="2 1"');
+    expect(lineTags(exportToSVG(drawing, { showHiddenLines: false }))).toEqual([]);
+  });
+
   it('keeps a visible per-type cut line at its cut weight', () => {
     expect(exportWith('cut', 'visible', 'IfcWall')).toContain('stroke-width="0.7"');
   });

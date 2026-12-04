@@ -164,7 +164,7 @@ export class SVGExporter {
     }
 
     // Layer: Cut lines (top)
-    const cutLines = drawing.lines.filter((l) => l.category === 'cut');
+    const cutLines = drawing.lines.filter((l) => l.category === 'cut' && l.visibility !== 'hidden');
     if (cutLines.length > 0) {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }

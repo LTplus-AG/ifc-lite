@@ -4,7 +4,7 @@ The production queue bot (`apps/queue-bot`) runs in report-only mode, with the `
 
 ## How it is measured
 
-[`scripts/queue/shadow-compare.mjs`](../../scripts/queue/shadow-compare.mjs) makes GET requests only. It reads two sides.
+[`scripts/queue/shadow-compare.mjs`](https://github.com/LTplus-AG/ifc-lite/blob/main/scripts/queue/shadow-compare.mjs) makes GET requests only. It reads two sides.
 
 - **Mergify.** The script reads every PR that carried a queue label in the window, is open with one now, or was merged in the window. Each queue entry comes from the JSON payload that Mergify keeps at the top of its status comment: `queued_at`, `left_at`, `state` and `dequeue_reason`.
 - **Queue bot.** By default the script reads the `Queue` check runs that the bot's App (`ltplus-queue-bot-prod`) posts on PR heads. The bot posts one even in report-only mode whenever a PR's display changes. With `--prod-d1`, the script instead reads the production D1 `decisions` rows of kind `queueCheck`. The bot posts only when the display changes, so the state at time *t* is the latest decision at or before *t*. That decision may have been posted days before the window opened.
@@ -87,7 +87,7 @@ The other rows behave as follows.
 
 - **Merges.** For the other 21 merges, the bot showed the PR queued at the moment Mergify merged it.
 - **Queue entries.** Of the 29 entries that matched, the bot was ready at the same time as Mergify or earlier. The bot needs no requeue after a removal for a CI failure, so it was often ready earlier. Its longest delay was 0 min.
-- **Removals.** All 10 removals that were not a match are `CHECKS_FAILED` or `CHECKS_TIMEOUT` from Mergify's speculative drafts. The bot cannot observe those in shadow mode. After cutover, it would test those PRs on its own CI and eject on its own classification. The [replay harness](../../apps/queue-bot/README.md) and the first ten merges after cutover cover that behaviour, not this comparison.
+- **Removals.** All 10 removals that were not a match are `CHECKS_FAILED` or `CHECKS_TIMEOUT` from Mergify's speculative drafts. The bot cannot observe those in shadow mode. After cutover, it would test those PRs on its own CI and eject on its own classification. The [replay harness](https://github.com/LTplus-AG/ifc-lite/blob/main/apps/queue-bot/README.md) and the first ten merges after cutover cover that behaviour, not this comparison.
 
 Rerun the comparison to get the full row list. It prints one row per event.
 

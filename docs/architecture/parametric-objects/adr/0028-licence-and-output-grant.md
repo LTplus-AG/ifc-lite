@@ -6,7 +6,8 @@ decision-makers: Louis Trümpler
 
 # SPDX licence plus a mandatory fixed output grant
 
-Decided in hillclimb round 1; awaiting owner review.
+Decided in hillclimb rounds 1 and 2; awaiting owner review. Plan question O5: ruled,
+awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -14,8 +15,8 @@ A definition carries a licence, but the licence of its evaluated output was unde
 CC-BY-4.0 on the definition, attribution would follow every baked mesh into every
 deliverable, and CC-BY's "no additional restrictions" clause conflicts with typical
 manufacturer terms. Designers need to embed, edit and hand over geometry without tracking
-licences per object. Formulas are fully visible, so manufacturers with confidential sizing
-logic may not publish.
+licences per object. A nested part under a share-alike or non-commercial licence could
+carry those terms into a commercial deliverable through the parent.
 
 ## Considered Options
 
@@ -26,27 +27,36 @@ logic may not publish.
 
 ## Decision Outcome
 
-Chosen option: "SPDX licence plus fixed output grant". Every published definition declares:
+Chosen option: "SPDX licence plus fixed output grant". Every published definition and data
+package declares two fields:
 
-* `licence`: an SPDX expression for the definition document itself.
-* The fixed output grant, which is mandatory and not editable: *evaluated output of this
-  definition (geometry, properties and records) may be embedded, modified and redistributed
-  in project deliverables, in any format, without attribution.*
+* `licence`: an SPDX expression for the document itself.
+* `outputGrant`: the fixed string `"ifcx-param-output-1.0"`, naming this grant text:
+  *evaluated output of this definition (geometry, properties and records) may be embedded,
+  modified and redistributed in project deliverables, in any format, without attribution.
+  The grant is irrevocable.*
 
-A definition without the grant is not conformant and is not listed in an index. Confidential
-logic is out of scope in v1: definitions are public by design, and an encrypted or baked-only
-mode is a non-goal.
+A definition or package without the grant is not conformant and is not listed in an index.
+The grant must hold across dependencies: every definition and package reachable through
+`use`, slots and `lookup` carries it, or the parent is not conformant. Declaring the grant
+is the publisher's statement that it holds the rights to give it; v1 cannot check that,
+and the spec says so. Both fields are metadata and stay out of the evaluation digest.
 
-The grant text needs legal review before M1b (plan Q4). The licence of the spec text itself
-and the IPR route for buildingSMART are separate owner questions (plan Q1).
+Confidential logic is out of scope in v1: definitions are public by design, and an
+encrypted or baked-only mode is a non-goal. The grant text needs legal review before M1b.
+The licence of the spec text and the IPR route for buildingSMART are separate owner
+questions in the [plan](../plan.md).
 
 ### Consequences
 
 * Good, because project teams can use output with no per-object licence tracking.
-* Good, because one fixed text is easy to check by machine.
+* Good, because one fixed string is easy to check by machine.
 * Bad, because manufacturers with confidential logic will ship tables only or stay out.
+* Bad, because anyone can copy the grant string; it is a declaration, not proof of rights.
 * Bad, because the grant is unproven until legal review.
 
-## More Information
+## Amendments
 
-Sources: security finding 7 in [hillclimb round 1](../hillclimb.md). Closes plan O5.
+Round 2 (R2-4, R2-10): field shape `licence` + `outputGrant`; grant required across
+dependencies and irrevocable; packages carry it too; "closes O5" becomes "ruled, awaiting
+owner review".

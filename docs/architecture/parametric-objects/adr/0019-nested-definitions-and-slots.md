@@ -6,15 +6,14 @@ decision-makers: Louis Trümpler
 
 # Nested definitions through `use` and typed slots
 
-Decided in hillclimb round 1; awaiting owner review.
+Decided in hillclimb rounds 1 and 2; awaiting owner review.
 
 ## Context and Problem Statement
 
 A door is a leaf, a handle and a closer. Content teams swap the handle per door type and
 schedule handles separately. Revit does this with nested shared families and Family Type
 parameters ([01](../research/01-revit-families.md)). The draft only had a "mapped
-instance" op with no target, so a window could not reuse a handle definition (findings
-P1, G3).
+instance" op with no target, so a window could not reuse a handle definition.
 
 ## Decision Drivers
 
@@ -30,29 +29,41 @@ P1, G3).
 
 ## Decision Outcome
 
-Chosen option: "`use` op with typed slots".
+Chosen option: "`use` op with typed slots". Detail is in the
+[spec sketch](../spec-sketch.md#use-and-slots).
 
-* `use` takes either `ref` (`definition@version` + digest) or `slot` (the name of a slot
-  input). It binds the nested definition's inputs with expressions in the parent's scope
-  (`values`), places it with a rigid frame (`at`), and passes context only when listed
-  (`context`).
+* `use` has a required `id` and either `ref` (`{definition: "<id>@<version>", digest}`) or
+  `slot` (the name of a slot input). It binds nested inputs with expressions in the
+  parent's scope (`values`), places the result with `at`, and passes context only when
+  listed (`context`).
 * A **slot input** declares an IFC class and the inputs and ports a candidate must have.
-  Its value is `id@version#digest`. A candidate that lacks a required input or port is a
-  load error.
-* `shared: true` makes the nested result its own child element with class, properties
-  and baked Body, scheduled independently; its path follows
-  [0012](0012-bounded-iteration-and-generated-identity.md). Without it the geometry merges
-  into the parent's representations.
-* The nested definition's cost counts against the parent's resource limit, and so does
-  the import depth.
-* Nested digests enter the parent's `sourceHash`. Cycles between definitions are a load
-  error.
+  Its value is `{definition, digest, values}` in the definition and in IFCX
+  (`ifclite::param::slot::<definitionKey>::<inputId>`). A candidate that lacks a required
+  input or port is a load error.
+* `shared: true` makes the result a child element with class, pin, values and baked
+  `Body`; its path follows [0012](0012-bounded-iteration-and-generated-identity.md).
+  Without it the geometry merges into the parent's representations.
+* Mirroring a `use` passes `handedness: mirrored`; the child is placed at the reflected
+  frame with local x negated and its mesh is baked mirrored
+  ([0025](0025-geometric-types-and-transforms.md)).
+* Every expanded `use` is charged against the parent's resource limit during resolution
+  ([0026](0026-resource-limits.md)). Nested evaluation digests enter the parent's
+  `sourceHash` in first-visit order. Cycles between definitions are a load error.
+* A trust policy pins slot candidates and their own dependencies by digest
+  ([0027](0027-definition-resolution-and-trust.md)).
 
 ### Consequences
 
 * Good, because manufacturers publish hardware once and many doors and windows use it.
 * Good, because swapping a slot is one value key, overridable per instance.
 * Bad, because a definition's evaluation now depends on others; resolution must be
-  offline-first and digest-checked ([spec sketch](../spec-sketch.md#evaluation)).
+  offline-first and digest-checked
+  ([spec sketch](../spec-sketch.md#evaluation-and-errors)).
 * Bad, because a shared child is a new element whose identity must survive edits, which
   needs the [0020](0020-child-elements.md) rules.
+
+## Amendments
+
+Round 2 (R2-4, R2-5, R2-8): slot values are objects `{definition, digest, values}`, not
+strings; required `id` on `use`; `handedness` on mirroring; every expanded `use` charged;
+transitive slot pins.

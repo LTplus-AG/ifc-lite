@@ -6,8 +6,8 @@ decision-makers: Louis Trümpler
 
 # Context only through declared inputs bound to published references
 
-Decided in hillclimb round 1; awaiting owner review. The original decision was accepted
-on 2026-12-04; round 1 amendments are listed at the end.
+Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
+accepted on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -25,33 +25,42 @@ skeleton geometry, not faces ([04](../research/04-catia-mcad-codecad.md)).
 ## Decision Outcome
 
 Chosen option: "declared context inputs". A definition lists its context inputs (`host`,
-`path`, `level`, `grid`, `anchor`, `viewCut`) with the values it reads from each. The
-host comes from the parent relation; other context binds with
-`ifclite::param::bind::<name>` to a node and, where needed, a named anchor on it. The
-evaluator receives resolved values only. Nothing else in the model is readable. Binding
-cycles are a validation error.
+`path`, `level`, `grid`, `anchor`, `viewCut`, `joins`) with the fields it reads from each.
+The evaluator receives resolved values only; nothing else in the model is readable.
+Binding cycles are a validation error.
+
+* **Host from the parent.** A hosted occurrence is a child of its host, as in hello-wall.
+* **Other context** binds through
+  `ifclite::param::bind::<definitionKey>::<contextName>` to a node and an optional anchor
+  (`{node: Reference, anchor?}`). Several bindings of one kind are allowed by name
+  (`base: level`, `top: level`).
+* **Values come from interface outputs, anchors and parameters only.** A parametric host
+  provides its `interface.outputs` (a wall's `thickness`), recorded in its derived record; a
+  plain host provides a declared attribute (for example `bsi::ifc::prop::Width`). Never
+  measured geometry.
+* **View cut** is fed by the project's bake profile; its `height` is in the object frame.
+* **Joins** are a list of `{end, plane: {point, normal}, mode: butt | miter}`, applied as
+  `clips` on solids ([0021](0021-materials-and-layer-sets.md)).
+* **`handedness`** (`normal` or `mirrored`) is a reserved context every definition may
+  read ([0025](0025-geometric-types-and-transforms.md)).
+* `isBound(context)` tests an optional context; reading an unbound one is an error.
+
+Resolved context values, `handedness` included, enter `sourceHash`. Detail is in the
+[spec sketch](../spec-sketch.md#evaluation-and-errors).
 
 ### Consequences
 
 * Good, because evaluation stays a pure function of its inputs and the `sourceHash`
   covers context.
-* Bad, because a host change requires re-evaluating dependents. A param-runtime module
-  tracks bindings to find them.
+* Bad, because a host change requires re-evaluating dependents. param-runtime tracks
+  bindings to find them ([0029](0029-runtime-ownership-and-performance.md)).
 
 ## Amendments
 
-Round 1 (findings T4, G8, G14, A6, L12):
+Round 1 (findings T4, G8, G14, A6, L12): host from the parent; named bindings; values from
+parameters and anchors only; view cut as context; joins as context and clips; param-runtime
+owns the binding graph.
 
-* **Host from the parent.** A hosted occurrence is a child of its host (IFCX hello-wall
-  convention, [0011](0011-object-interface-anchors-ports-voids.md#amendments)). `bind::`
-  keys remain for non-parent context: levels, paths, grids.
-* **Named bindings.** Several bindings of one kind are allowed by name (`base: level`,
-  `top: level`).
-* **Values come from parameters and anchors only.** A provided value reads the host's
-  published interface output if the host is parametric, else a declared attribute (for
-  example `bsi::ifc::prop::Width`). Never measured geometry.
-* **View cut** is a declared context input fed by the project's bake profile.
-* **Joins** enter as declared context (`joins: list<{anchor, neighbourThickness, angle}>`)
-  and are applied as half-space clips inside evaluation, so `sourceHash` covers them.
-* **Ownership.** A separate param-runtime module owns the binding graph, re-evaluation
-  order, the `sourceHash`-keyed cache and worker dispatch. The IFCX adapter only maps keys.
+Round 2 (R2-7, R2-8): context reads `interface.outputs`; bind keys carry the
+`definitionKey`; the join record and `clips` replace the round 1 join tuple; reserved
+`handedness`; `isBound`; view cut height in the object frame.

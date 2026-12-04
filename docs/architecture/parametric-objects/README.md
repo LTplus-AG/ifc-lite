@@ -14,24 +14,29 @@ and drops what failed.
 A definition declares typed, unit-aware inputs with stable ids, variant tables, a total
 expression language with a strict error model, datums for placing geometry without a solver,
 and a graph of geometry operations (including nested definitions, child elements, materials
-and authored 2D symbols) that emit IFCX procedural records. No constraint solver and no
-executable code are needed to evaluate it, and a normative resource profile bounds what
-evaluation may cost. Every placed instance also stores its evaluated geometry with an
-`inputsHash`, a `sourceHash` and an `outputDigest`, so any IFCX reader can display it and
-detect stale geometry without an evaluator. Types and instances use IFCX `inherits`; every
-parameter is its own attribute, typed by a schema generated per definition. Instances pin
-`definition@version + digest`; definitions resolve offline-first by digest and upgrades run
-declarative migrations. A Rust reference evaluator and an independent TypeScript evaluator
-are both checked against a shared suite, bit-exact down to procedural records.
+and authored 2D symbols). The operations emit procedural records in ifcx-param's own record
+schema, aligned with open, unmerged IFC5 proposals; those records are internal to the
+evaluator and are not an IFCX feature. No constraint solver and no executable code are
+needed to evaluate a definition, and a normative resource profile bounds what evaluation
+may cost. Every placed instance stores its evaluated geometry as meshes, with an
+`inputsHash`, a `sourceHash` and one `outputDigest` per representation, so any IFCX reader
+can display it and detect stale geometry without an evaluator. The hashes prove
+consistency, not correctness. Types and instances use IFCX `inherits`; every parameter is
+its own attribute, typed by a schema generated locally per definition and inlined in the
+file. Instances pin `definition@version` plus a document digest; definitions resolve
+offline-first by digest and upgrades run declarative migrations. A Rust reference
+evaluator and an independent TypeScript evaluator are checked against a shared suite,
+bit-exact down to procedural records.
 
 ## Documents
 
 | Document | Purpose |
 |---|---|
-| [plan.md](plan.md) | Goals, architecture (modules and seams), milestones M0 to M6, performance budget, risks, owner questions |
-| [spec-sketch.md](spec-sketch.md) | Draft data shapes with a worked window example |
+| [plan.md](plan.md) | Goals, prior art, architecture (modules and seams), milestones M0 to M6 with M0 specification deliverables, performance cases, risks, owner questions |
+| [spec-sketch.md](spec-sketch.md) | Names, keys, hash preimages and rules on a worked window example |
+| [examples/](examples/README.md) | Example definitions (window, door, catalog package, handle, pipe elbow; draft wall, railing, stair) and one IFCX file |
 | [adr/](adr/README.md) | 29 architecture decision records (MADR 4) |
-| [hillclimb.md](hillclimb.md) | Review rounds: charter, findings, rulings |
+| [hillclimb.md](hillclimb.md) | Review rounds: charter, findings with stable ids, rulings |
 | [research/](research/) | Seven source reports the decisions are based on |
 
 ## Research reports

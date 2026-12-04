@@ -1,0 +1,89 @@
+{
+  "id": "example.org/pipe/copper-elbow",
+  "version": "1.0.0",
+  "language": "ifcx-param/1.0",
+  "class": "IfcPipeFitting",
+  "licence": "Apache-2.0",
+  "outputGrant": "ifcx-param-output-1.0",
+
+  "enums": { "DN": ["dn15", "dn20", "dn25", "dn32", "dn40", "dn50"] },
+
+  "inputs": {
+    "dn": { "type": {"enum": "DN"}, "default": {"enum": "DN", "member": "dn25"},
+            "schedulable": true, "uri": "https://example.org/dict/prop/NominalSize",
+            "label": {"en": "Nominal size", "de": "Nennweite"} },
+    "angle": { "type": "angle", "default": {"q": "90", "u": "deg"},
+               "range": [{"q": "15", "u": "deg"}, {"q": "90", "u": "deg"}], "step": {"q": "15", "u": "deg"},
+               "label": {"en": "Bend angle"} },
+    "material": { "type": "material",
+                  "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/COPPER"} }
+  },
+
+  "tables": {
+    "dims": { "mustMatchRow": false,
+              "columns": { "dn": {"role": "lookup", "key": true, "type": {"enum": "DN"}},
+                           "nominal": {"role": "lookup", "type": "length"},
+                           "od": {"role": "lookup", "type": "length"},
+                           "wall": {"role": "lookup", "type": "length"},
+                           "radius": {"role": "lookup", "type": "length"} },
+              "rows": {
+                "dn15": { "dn": {"enum": "DN", "member": "dn15"}, "nominal": {"q": "15", "u": "mm"}, "od": {"q": "15", "u": "mm"}, "wall": {"q": "1", "u": "mm"}, "radius": {"q": "22.5", "u": "mm"} },
+                "dn20": { "dn": {"enum": "DN", "member": "dn20"}, "nominal": {"q": "20", "u": "mm"}, "od": {"q": "22", "u": "mm"}, "wall": {"q": "1", "u": "mm"}, "radius": {"q": "33", "u": "mm"} },
+                "dn25": { "dn": {"enum": "DN", "member": "dn25"}, "nominal": {"q": "25", "u": "mm"}, "od": {"q": "28", "u": "mm"}, "wall": {"q": "1.2", "u": "mm"}, "radius": {"q": "42", "u": "mm"} },
+                "dn32": { "dn": {"enum": "DN", "member": "dn32"}, "nominal": {"q": "32", "u": "mm"}, "od": {"q": "35", "u": "mm"}, "wall": {"q": "1.5", "u": "mm"}, "radius": {"q": "52.5", "u": "mm"} },
+                "dn40": { "dn": {"enum": "DN", "member": "dn40"}, "nominal": {"q": "40", "u": "mm"}, "od": {"q": "42", "u": "mm"}, "wall": {"q": "1.5", "u": "mm"}, "radius": {"q": "63", "u": "mm"} },
+                "dn50": { "dn": {"enum": "DN", "member": "dn50"}, "nominal": {"q": "50", "u": "mm"}, "od": {"q": "54", "u": "mm"}, "wall": {"q": "2", "u": "mm"}, "radius": {"q": "81", "u": "mm"} } } }
+  },
+
+  "derived": {
+    "nominal": { "type": "length", "expr": "= lookup(dims, [dn], \"nominal\", \"exact\")" },
+    "od": { "type": "length", "expr": "= lookup(dims, [dn], \"od\", \"exact\")" },
+    "wall": { "type": "length", "expr": "= lookup(dims, [dn], \"wall\", \"exact\")" },
+    "radius": { "type": "length", "expr": "= lookup(dims, [dn], \"radius\", \"exact\")" }
+  },
+
+  "checks": {
+    "wallOk": { "expr": "= wall < od / 2", "severity": "error", "message": {"en": "Wall too thick for the diameter"} },
+    "radiusOk": { "expr": "= radius > od / 2", "severity": "error", "message": {"en": "Bend radius below the outer radius"} }
+  },
+
+  "representations": [
+    { "identifier": "Body", "ops": [
+      { "id": "bend", "op": "revolve", "material": "= material",
+        "profile": { "op": "circleHollow", "radius": "= od / 2", "wall": "= wall", "origin": ["= radius", {"q": "0", "u": "m"}] },
+        "at": { "origin": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "axis": [0, -1, 0], "refDirection": [1, 0, 0] },
+        "angle": "= angle" }
+    ] },
+    { "identifier": "Axis", "ops": [
+      { "id": "centreline", "op": "arc3", "style": "axis",
+        "center": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}], "radius": "= radius",
+        "start": {"q": "0", "u": "deg"}, "end": "= angle" }
+    ] }
+  ],
+
+  "interface": {
+    "anchors": { "centre": { "point": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}] } },
+    "ports": {
+      "p1": { "frame": { "origin": ["= radius", {"q": "0", "u": "m"}, {"q": "0", "u": "m"}],
+                         "axis": [0, -1, 0], "refDirection": [0, 0, 1] },
+              "domain": "PIPE", "flow": "SOURCEANDSINK", "connection": "solder", "size": "= nominal" },
+      "p2": { "frame": { "origin": ["= radius * cos(angle)", "= radius * sin(angle)", {"q": "0", "u": "m"}],
+                         "axis": ["= -sin(angle)", "= cos(angle)", 0], "refDirection": [0, 0, 1] },
+              "domain": "PIPE", "flow": "SOURCEANDSINK", "connection": "solder", "size": "= nominal" }
+    },
+    "envelopes": { "installation": { "kind": "installation", "op": "block",
+                                     "x": ["= -od / 2", "= radius + od / 2"], "y": ["= -od / 2", "= radius + od / 2"],
+                                     "z": ["= -od / 2", "= od / 2"] } }
+  },
+
+  "properties": { "bsi::ifc::prop::NominalDiameter": "= nominal" },
+
+  "ifc": { "type": { "PredefinedType": "BEND" } },
+
+  "flex": [
+    { "values": { "dn": {"enum": "DN", "member": "dn50"} },
+      "expect": { "derived": { "od": {"q": "54", "u": "mm"}, "radius": {"q": "81", "u": "mm"} }, "checks": { "wallOk": "pass", "radiusOk": "pass" } } },
+    { "values": { "angle": {"q": "45", "u": "deg"} },
+      "expect": { "checks": { "wallOk": "pass" } } }
+  ]
+}

@@ -20,6 +20,7 @@ not_in_nav: |
   !architecture/parametric-objects/README.md
   architecture/parametric-objects/adr/
   architecture/parametric-objects/research/
+  architecture/parametric-objects/examples/
   guide/retained-release.md
   guide/retained-installation.md
 

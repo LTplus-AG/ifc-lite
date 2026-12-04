@@ -1,0 +1,482 @@
+{
+  "header": {
+    "id": "example-casement-in-wall",
+    "ifcxVersion": "ifcx_alpha",
+    "dataVersion": "1.0.0",
+    "author": "ifcx-param example",
+    "timestamp": "2026-12-04T00:00:00Z"
+  },
+  "imports": [
+    {"uri": "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx"},
+    {"uri": "https://ifcx.dev/@standards.buildingsmart.org/ifc/core/prop@v5a.ifcx"},
+    {"uri": "https://ifcx.dev/@openusd.org/usd@v1.ifcx"},
+    {
+      "uri": "https://ifclite.dev/schemas/param/core@1.ifcx",
+      "integrity": "sha256-aecad711df2d08643a460d6816a2bdb217708925431313fdb31e9d80f73de7d3"
+    },
+    {
+      "uri": "https://example.org/ifcx-param/windows/casement/2.0.0/schema.ifcx",
+      "integrity": "sha256-4c388d737f361cd57845d1318d480dc5b425186ffa9030333e93da10cccf1dba"
+    },
+    {
+      "uri": "https://example.org/ifcx-param/hardware/lever-handle/1.0.0/schema.ifcx",
+      "integrity": "sha256-345d1a85fe246d4eed373db7ede4673c79669764cd5f79937e86747a6d9790a4"
+    }
+  ],
+  "schemas": {
+    "ifclite::param::ref": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "definition": {"dataType": "String"},
+            "digest": {"dataType": "String"}
+          }
+        }
+      }
+    },
+    "ifclite::param::row": {
+      "value": {"dataType": "String"}
+    },
+    "ifclite::param::derived": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "inputsHash": {"dataType": "String", "optional": true},
+            "sourceHash": {"dataType": "String"},
+            "outputDigest": {"dataType": "Object"},
+            "context": {"dataType": "Object", "optional": true},
+            "outputs": {"dataType": "Object", "optional": true},
+            "cuts": {
+              "dataType": "Array",
+              "optional": true,
+              "arrayRestrictions": {
+                "value": {
+                  "dataType": "Object",
+                  "objectRestrictions": {
+                    "values": {
+                      "child": {"dataType": "String"},
+                      "void": {"dataType": "String"},
+                      "digest": {"dataType": "String"},
+                      "transform": {
+                        "dataType": "Array",
+                        "arrayRestrictions": {
+                          "min": 4,
+                          "max": 4,
+                          "value": {
+                            "dataType": "Array",
+                            "arrayRestrictions": {
+                              "min": 4,
+                              "max": 4,
+                              "value": {"dataType": "Real"}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "evaluator": {"dataType": "String"},
+            "language": {"dataType": "String", "optional": true},
+            "tolerance": {"dataType": "Real", "optional": true}
+          }
+        }
+      }
+    },
+    "ifclite::param::baked": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "representation": {"dataType": "String"},
+            "outputDigest": {"dataType": "String"}
+          }
+        }
+      }
+    },
+    "ifclite::param::bakeProfile": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "representations": {
+              "dataType": "Array",
+              "arrayRestrictions": {
+                "value": {"dataType": "String"}
+              }
+            },
+            "cutHeight": {"dataType": "Real", "quantityKind": "Length", "optional": true}
+          }
+        }
+      }
+    },
+    "ifclite::param::definition": {
+      "value": {"dataType": "String"}
+    },
+    "ifclite::param::stale": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "status": {
+              "dataType": "Enum",
+              "enumRestrictions": {"options": ["stale", "failed"]}
+            },
+            "reason": {"dataType": "String"}
+          }
+        }
+      }
+    },
+    "ifclite::param::value::org.example::windows.casement::width": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::height": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::frameDepth": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::frameWidth": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::mullionWidth": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::sashBar": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::sashDepth": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::glazingThickness": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::windows.casement::opening": {
+      "value": {
+        "dataType": "Enum",
+        "enumRestrictions": {"options": ["left", "right", "fixed"]}
+      }
+    },
+    "ifclite::param::value::org.example::windows.casement::frameMaterial": {
+      "value": {"dataType": "Reference"}
+    },
+    "ifclite::param::value::org.example::windows.casement::glazingMaterial": {
+      "value": {"dataType": "Reference"}
+    },
+    "ifclite::param::slot::org.example::windows.casement::handleModel": {
+      "value": {
+        "dataType": "Object",
+        "objectRestrictions": {
+          "values": {
+            "definition": {"dataType": "String"},
+            "digest": {"dataType": "String"},
+            "values": {"dataType": "Object", "optional": true}
+          }
+        }
+      }
+    },
+    "ifclite::param::value::org.example::hardware.lever-handle::projection": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::hardware.lever-handle::roseDiameter": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::hardware.lever-handle::leverLength": {
+      "value": {"dataType": "Real", "quantityKind": "Length"}
+    },
+    "ifclite::param::value::org.example::hardware.lever-handle::material": {
+      "value": {"dataType": "Reference"}
+    }
+  },
+  "data": [
+    {
+      "path": "5f2d1c0e-8a43-4b7e-9c61-2e0b7d9a4f13",
+      "children": {"Wall": "3e303896-3c3e-4f07-85b2-92b6df02df72"},
+      "attributes": {
+        "bsi::ifc::class": {
+          "code": "IfcProject",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcProject"
+        },
+        "ifclite::param::bakeProfile": {"representations": ["Body", "FootPrint"], "cutHeight": 1.5}
+      }
+    },
+    {
+      "path": "51b3732c-d631-590d-bad2-8df27107924e",
+      "attributes": {
+        "ifclite::param::definition": "{\"class\":\"IfcDiscreteAccessory\",\"id\":\"example.org/hardware/lever-handle\",\"inputs\":{\"leverLength\":{\"default\":{\"q\":\"120\",\"u\":\"mm\"},\"label\":{\"en\":\"Lever length\"},\"type\":\"length\"},\"material\":{\"default\":{\"uri\":\"https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/STEEL\"},\"type\":\"material\"},\"projection\":{\"default\":{\"q\":\"65\",\"u\":\"mm\"},\"label\":{\"en\":\"Projection\"},\"range\":[{\"q\":\"40\",\"u\":\"mm\"},{\"q\":\"100\",\"u\":\"mm\"}],\"type\":\"length\"},\"roseDiameter\":{\"default\":{\"q\":\"52\",\"u\":\"mm\"},\"label\":{\"en\":\"Rose size\"},\"type\":\"length\"}},\"interface\":{\"anchors\":{\"spindle\":{\"point\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"0\",\"u\":\"m\"}]}}},\"language\":\"ifcx-param/1.0\",\"licence\":\"Apache-2.0\",\"outputGrant\":\"ifcx-param-output-1.0\",\"representations\":[{\"identifier\":\"Body\",\"ops\":[{\"id\":\"rose\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"args\":[{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"}],\"op\":\"neg\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"y\":[{\"args\":[{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"}],\"op\":\"neg\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"},{\"args\":[{\"args\":[\"roseDiameter\"],\"op\":\"ref\"},{\"args\":[2],\"op\":\"lit\"}],\"op\":\"/\"}],\"z\":[{\"q\":\"0\",\"u\":\"m\"},{\"q\":\"10\",\"u\":\"mm\"}]},{\"id\":\"neck\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"q\":\"8\",\"u\":\"mm\"}],\"y\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"q\":\"8\",\"u\":\"mm\"}],\"z\":[{\"q\":\"10\",\"u\":\"mm\"},{\"args\":[{\"args\":[\"projection\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"20\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"}]},{\"id\":\"lever\",\"material\":{\"args\":[\"material\"],\"op\":\"ref\"},\"op\":\"block\",\"x\":[{\"q\":\"-10\",\"u\":\"mm\"},{\"q\":\"10\",\"u\":\"mm\"}],\"y\":[{\"q\":\"-8\",\"u\":\"mm\"},{\"args\":[\"leverLength\"],\"op\":\"ref\"}],\"z\":[{\"args\":[{\"args\":[\"projection\"],\"op\":\"ref\"},{\"args\":[{\"q\":\"20\",\"u\":\"mm\"}],\"op\":\"lit\"}],\"op\":\"-\"},{\"args\":[\"projection\"],\"op\":\"ref\"}]}]}],\"version\":\"1.0.0\"}"
+      }
+    },
+    {
+      "path": "c8cf22ad-d60f-443d-b3cd-8d2b8a0db70f",
+      "attributes": {
+        "bsi::ifc::material": {
+          "code": "WOOD",
+          "uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/WOOD"
+        }
+      }
+    },
+    {
+      "path": "7cc2a594-811b-4804-b639-212d67d2252c",
+      "attributes": {
+        "bsi::ifc::material": {
+          "code": "GLASS",
+          "uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/GLASS"
+        }
+      }
+    },
+    {
+      "path": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25",
+      "attributes": {
+        "bsi::ifc::material": {
+          "code": "STEEL",
+          "uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/STEEL"
+        }
+      }
+    },
+    {
+      "path": "b678e2f0-c86a-41ba-83ab-239a3e78b735",
+      "attributes": {
+        "bsi::ifc::material": {
+          "code": "CONCRETE",
+          "uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/CONCRETE"
+        }
+      }
+    },
+    {
+      "path": "1ba1352c-f6a0-4b51-aebb-467acc43a45b",
+      "attributes": {
+        "bsi::ifc::class": {
+          "code": "IfcWindow",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWindow"
+        },
+        "bsi::ifc::prop::TypeName": "W15H12",
+        "ifclite::param::ref": {
+          "definition": "example.org/windows/casement@2.0.0",
+          "digest": "sha256-d8ffb9af1ee2fb769c42576aa46ddcb580d669892573dccfafb07c6a4f43337b"
+        },
+        "ifclite::param::row": "W15H12",
+        "ifclite::param::value::org.example::windows.casement::width": 1.5,
+        "ifclite::param::value::org.example::windows.casement::height": 1.2,
+        "ifclite::param::value::org.example::windows.casement::frameMaterial": {"ref": "c8cf22ad-d60f-443d-b3cd-8d2b8a0db70f"},
+        "ifclite::param::value::org.example::windows.casement::glazingMaterial": {"ref": "7cc2a594-811b-4804-b639-212d67d2252c"},
+        "ifclite::param::slot::org.example::windows.casement::handleModel": {
+          "definition": "example.org/hardware/lever-handle@1.0.0",
+          "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b",
+          "values": {}
+        }
+      }
+    },
+    {
+      "path": "3e303896-3c3e-4f07-85b2-92b6df02df72",
+      "inherits": {"material": "b678e2f0-c86a-41ba-83ab-239a3e78b735"},
+      "children": {
+        "BodyBase": "fc7e04dd-cbd8-5747-ab1b-71d89ec7ed70",
+        "Body": "1fb07d1b-d648-50bf-b0a7-4f84e9c1f2d1",
+        "Window_17": "aad3cf1a-bd58-4c55-825a-21ebfacaa264"
+      },
+      "attributes": {
+        "bsi::ifc::class": {
+          "code": "IfcWall",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWall"
+        },
+        "bsi::ifc::prop::Width": 0.3,
+        "ifclite::param::derived": {
+          "sourceHash": "sha256-bc2aeb91d707e3610b1483378fe0c1aa3d2a65ad79654ec2d7cd4f7456e7e866",
+          "outputDigest": {
+            "BodyBase": "sha256-0263f9feb14a1d839ab2675d0c1ba4c4e18be4b2a9021e081838ee54947a8103",
+            "Body": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
+          },
+          "cuts": [
+            {
+              "child": "aad3cf1a-bd58-4c55-825a-21ebfacaa264",
+              "void": "Void",
+              "digest": "sha256-ed5c1c7a570a13cbec9b4fee57e909112466af20afc45470f85a1b11139ea8c2",
+              "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1.0, 1]]
+            }
+          ],
+          "evaluator": "ifc-lite-param/0.1.0"
+        }
+      }
+    },
+    {
+      "path": "fc7e04dd-cbd8-5747-ab1b-71d89ec7ed70",
+      "attributes": {
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
+          "points": [[0, 0, 0], [5, 0, 0], [5, 0.3, 0], [0, 0.3, 0], [0, 0, 3], [5, 0, 3], [5, 0.3, 3], [0, 0.3, 3]]
+        },
+        "ifclite::param::baked": {
+          "representation": "BodyBase",
+          "outputDigest": "sha256-0263f9feb14a1d839ab2675d0c1ba4c4e18be4b2a9021e081838ee54947a8103"
+        },
+        "usd::usdgeom::visibility": {"visibility": "invisible"}
+      }
+    },
+    {
+      "path": "1fb07d1b-d648-50bf-b0a7-4f84e9c1f2d1",
+      "attributes": {
+        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
+        "ifclite::param::baked": {
+          "representation": "Body",
+          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
+        }
+      }
+    },
+    {
+      "path": "aad3cf1a-bd58-4c55-825a-21ebfacaa264",
+      "inherits": {"type": "1ba1352c-f6a0-4b51-aebb-467acc43a45b"},
+      "children": {
+        "Body.frameMaterial": "b291bb49-4f1a-52b8-9464-2dd6f32c15b6",
+        "Body.glazingMaterial": "2b882fe9-7b34-562e-b545-6b6cbbec738b",
+        "FootPrint@PLAN_VIEW": "68d9ee9e-b5ee-5200-80b1-fdaae40b776f",
+        "Void": "2fba17c9-4455-5fb0-82a6-34bf95ff799a",
+        "handle:sash1": "c79d1f0d-8531-5a03-ac5b-b70f4e291478",
+        "handle:sash2": "2a29978f-6164-515a-b6b3-3e7645ac839f"
+      },
+      "attributes": {
+        "bsi::ifc::class": {
+          "code": "IfcWindow",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWindow"
+        },
+        "usd::xformop": {
+          "transform": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [2.4, 0, 1.0, 1]]
+        },
+        "ifclite::param::derived": {
+          "inputsHash": "sha256-4d84a699a3ae7747cc6ade1d2cf92d643df4d8fb6bdb50bbc754f81f3006f320",
+          "sourceHash": "sha256-821041f28361c27af690c4c5415be5472f552b74e693b45b14994c642c545dc2",
+          "outputDigest": {
+            "Body.frameMaterial": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd",
+            "Body.glazingMaterial": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd",
+            "FootPrint@PLAN_VIEW": "sha256-5925617b73cd21f5d17a37b9816ff1bece772a3ed07d93bc6338230cfc2e554b",
+            "Void": "sha256-ed5c1c7a570a13cbec9b4fee57e909112466af20afc45470f85a1b11139ea8c2"
+          },
+          "context": {
+            "cut": {"height": 0.5},
+            "handedness": "normal",
+            "host": {"thickness": 0.3}
+          },
+          "outputs": {},
+          "evaluator": "ifc-lite-param/0.1.0",
+          "language": "ifcx-param/1.0",
+          "tolerance": 1e-06
+        }
+      }
+    },
+    {
+      "path": "b291bb49-4f1a-52b8-9464-2dd6f32c15b6",
+      "attributes": {
+        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
+        "ifclite::param::baked": {
+          "representation": "Body.frameMaterial",
+          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
+        }
+      },
+      "inherits": {"material": "c8cf22ad-d60f-443d-b3cd-8d2b8a0db70f"}
+    },
+    {
+      "path": "2b882fe9-7b34-562e-b545-6b6cbbec738b",
+      "attributes": {
+        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
+        "ifclite::param::baked": {
+          "representation": "Body.glazingMaterial",
+          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
+        }
+      },
+      "inherits": {"material": "7cc2a594-811b-4804-b639-212d67d2252c"}
+    },
+    {
+      "path": "68d9ee9e-b5ee-5200-80b1-fdaae40b776f",
+      "attributes": {
+        "usd::usdgeom::basiscurves": {"points": []},
+        "ifclite::param::baked": {
+          "representation": "FootPrint@PLAN_VIEW",
+          "outputDigest": "sha256-5925617b73cd21f5d17a37b9816ff1bece772a3ed07d93bc6338230cfc2e554b"
+        }
+      }
+    },
+    {
+      "path": "2fba17c9-4455-5fb0-82a6-34bf95ff799a",
+      "attributes": {
+        "usd::usdgeom::mesh": {
+          "faceVertexIndices": [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
+          "points": [[0, -0.01, 0], [1.5, -0.01, 0], [1.5, 0.31, 0], [0, 0.31, 0], [0, -0.01, 1.2], [1.5, -0.01, 1.2], [1.5, 0.31, 1.2], [0, 0.31, 1.2]]
+        },
+        "ifclite::param::baked": {
+          "representation": "Void",
+          "outputDigest": "sha256-ed5c1c7a570a13cbec9b4fee57e909112466af20afc45470f85a1b11139ea8c2"
+        },
+        "usd::usdgeom::visibility": {"visibility": "invisible"}
+      }
+    },
+    {
+      "path": "c79d1f0d-8531-5a03-ac5b-b70f4e291478",
+      "children": {"Body": "86d39e1f-6769-583d-815d-e0a83ebe734e"},
+      "attributes": {
+        "bsi::ifc::class": {
+          "code": "IfcDiscreteAccessory",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcDiscreteAccessory"
+        },
+        "ifclite::param::ref": {
+          "definition": "example.org/hardware/lever-handle@1.0.0",
+          "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b"
+        },
+        "ifclite::param::value::org.example::hardware.lever-handle::projection": 0.065,
+        "ifclite::param::value::org.example::hardware.lever-handle::material": {"ref": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"},
+        "usd::xformop": {
+          "transform": [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0.6699999999999999, 0.175, 0.6000000000000001, 1]]
+        },
+        "ifclite::param::derived": {
+          "inputsHash": "sha256-b8e404bd527fdb8e562eebfad1665698c05aa5959a69cf3881d89a346248d5c8",
+          "sourceHash": "sha256-8163de9f1c1e2017233e26a2e647a1ed0c17d4055631629f2041b0b7959fb604",
+          "outputDigest": {"Body": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"},
+          "context": {"handedness": "normal"},
+          "evaluator": "ifc-lite-param/0.1.0",
+          "language": "ifcx-param/1.0",
+          "tolerance": 1e-06
+        }
+      }
+    },
+    {
+      "path": "2a29978f-6164-515a-b6b3-3e7645ac839f",
+      "children": {"Body": "86d39e1f-6769-583d-815d-e0a83ebe734e"},
+      "attributes": {
+        "bsi::ifc::class": {
+          "code": "IfcDiscreteAccessory",
+          "uri": "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcDiscreteAccessory"
+        },
+        "ifclite::param::ref": {
+          "definition": "example.org/hardware/lever-handle@1.0.0",
+          "digest": "sha256-d67af689208919945c938faba70b1438a4182db2e6a380f9ee3caf7b5a19f67b"
+        },
+        "ifclite::param::value::org.example::hardware.lever-handle::projection": 0.065,
+        "ifclite::param::value::org.example::hardware.lever-handle::material": {"ref": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"},
+        "usd::xformop": {
+          "transform": [[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [1.3999999999999997, 0.175, 0.6000000000000001, 1]]
+        },
+        "ifclite::param::derived": {
+          "inputsHash": "sha256-b8e404bd527fdb8e562eebfad1665698c05aa5959a69cf3881d89a346248d5c8",
+          "sourceHash": "sha256-8163de9f1c1e2017233e26a2e647a1ed0c17d4055631629f2041b0b7959fb604",
+          "outputDigest": {"Body": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"},
+          "context": {"handedness": "normal"},
+          "evaluator": "ifc-lite-param/0.1.0",
+          "language": "ifcx-param/1.0",
+          "tolerance": 1e-06
+        }
+      }
+    },
+    {
+      "path": "86d39e1f-6769-583d-815d-e0a83ebe734e",
+      "attributes": {
+        "usd::usdgeom::mesh": {"faceVertexIndices": [], "points": []},
+        "ifclite::param::baked": {
+          "representation": "Body",
+          "outputDigest": "sha256-92a298ed1f6a434b9ffb4f3fec2029df1a5b27b8f898e694ae830969636ebfdd"
+        }
+      },
+      "inherits": {"material": "0e9b6c4d-2f71-4a58-8d3e-6b1f0c7a9e25"}
+    }
+  ]
+}

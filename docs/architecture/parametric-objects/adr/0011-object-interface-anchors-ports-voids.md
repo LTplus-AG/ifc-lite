@@ -4,10 +4,10 @@ date: 2026-12-04
 decision-makers: Louis Trümpler
 ---
 
-# Object interface: anchors, ports, voids, envelopes, representations
+# Object interface: anchors, outputs, ports, voids, envelopes, representations
 
-Decided in hillclimb round 1; awaiting owner review. The original decision was accepted
-on 2026-12-04; round 1 amendments are listed at the end.
+Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
+accepted on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -23,46 +23,47 @@ A definition's `interface` declares:
 * **anchors**: named points, axes, planes and frames in the object frame (right-handed,
   Z up, ETIM MC origin rules where a class exists). Other objects bind to anchors, never
   to faces.
-* **ports**: typed connection points with position, direction, domain and flow direction.
-* **voids**: geometry the host loses, baked as the occurrence's invisible `Void` child.
+* **outputs**: named values published for dependents, such as a wall's `thickness`.
+* **ports**: `{frame, domain, flow, system?, connection, size}`, mapped to
+  `IfcDistributionPort`.
+* **voids**: geometry the host loses, baked as the `Void` child.
 * **envelopes**: kinds `installation`, `operation`, `maintenance`.
-* **representations** with IFC identifiers: `Body`, `Axis`, `FootPrint`, `Annotation`,
-  `Clearance`; detail levels as an open list.
+
+`representations` is a list of `{identifier, targetView?, when?, ops}`; entries with the
+same identifier and view merge. Identifiers follow IFC: `Body`, `Axis`, `FootPrint`,
+`Annotation`, `Clearance`. Child names are `<identifier>[@<targetView>][.<part>]`, for
+example `Body.frameMaterial` or `FootPrint@PLAN_VIEW`.
+
+**Voids.** The `Void` is a child of the type and reaches occurrences through `inherits`
+when it depends on no instance input or context, as in hello-wall; otherwise it is an
+occurrence child. Handedness: X along the width, Y from the host's exterior face inwards;
+`left`/`right` name the hinge side seen from the exterior.
+
+**Hosts and cutting** ([spec sketch](../spec-sketch.md#hosts-and-cutting)):
+
+1. Host evaluation produces the uncut `BodyBase` and `interface.outputs`.
+2. Openings read the host outputs and produce their `Void`.
+3. Cutting produces `Body` = `BodyBase` minus every hosted `Void` at its
+   occurrence-to-host transform, in sorted child-path order. The same list is the host's
+   `cuts` in `sourceHash`.
+
+The writer that adds, moves or deletes an opening cuts. Readers never cut on load; an
+evaluating reader may re-cut in memory when stale. A plain host stores `BodyBase` at its
+first cut; moving or deleting an opening without one reports a diagnostic and leaves the
+host untouched. hello-wall stores the wall already cut and ifc-lite never subtracts on
+load (`rust/imported-geometry/src/graph.rs:251-263`).
 
 ### Consequences
 
 * Good, because hosting, connection and clash become data other tools read without
   evaluating.
-* Bad, because the host's cut body must be rewritten on every opening change (below).
+* Bad, because the host's `Body` must be rewritten on every opening change.
 
 ## Amendments
 
-Round 1 (findings T4, T14, G2, G11, L14, P3). Representation identifiers follow IFC
-(`Plan` is gone; 2D is in [0022](0022-2d-symbols-and-representations.md)). Handedness:
-X along the width, Y from the host's exterior face inwards, so +X is right as seen from
-the exterior; `left`/`right` options name the hinge side seen from there (own convention,
-to check against EN 12519). Mirroring is in [0025](0025-geometric-types-and-transforms.md).
+Round 1 (findings T4, T14, G2, G11, L14, P3): IFC representation identifiers; handedness
+convention; voids follow hello-wall; host-cut rule as a write-time duty; overshoot.
 
-**Voids follow hello-wall.** In `apps/viewer/public/samples/hello-wall.ifcx` each window
-is a child of the wall and inherits a type whose children are `Void`, `Frame` and
-`Glazing`. The Void mesh spans y -0.6..0.6 against a 0.1 m wall and carries
-`usd::usdgeom::visibility: invisible`. The wall's Body is stored already cut (72 points,
-52 triangles; an uncut box has 8 and 12). ifc-lite never subtracts it: the visibility
-token is passed through (`packages/ifcx/src/imported-graph-source.ts:25-31`) and the
-imported graph program skips invisible frames' meshes
-(`rust/imported-geometry/src/graph.rs:251-263`). There is no boolean on IFCX load.
-
-**Host-cut rule.** The cut is a write-time duty.
-
-1. Readers never subtract a Void. They draw the host's stored Body and hide the Void.
-2. A write that changes a Void under a host (place, move, resize, delete) or changes the
-   host writes the host's re-cut Body in the same layer, marked `ifclite::param::baked`.
-3. A parametric host evaluates its Body, then subtracts its children's Void outputs. The
-   sorted (child path, Void `outputDigest`) list enters its `sourceHash`. Voids are
-   boolean operands, not context values.
-4. A non-parametric host: on its first cut the writer stores the uncut body once as an
-   invisible baked child `BodyBase` and re-cuts from it. Own proposal, unproven.
-5. An evaluating reader that finds the composed Void children differ from the host's cut
-   list (another party added a window) marks the host stale.
-6. Voids overshoot the host by at least 1 mm per touching face. IFC4 export writes
-   `IfcOpeningElement`, `IfcRelVoidsElement` and `IfcRelFillsElement`.
+Round 2 (R2-7, R2-8): `interface.outputs` added; Void placement on type or occurrence
+stated; two-step `BodyBase`/`Body` cutting replaces the round 1 rules; plain host deletes
+need `BodyBase`; port schema; one representation shape with `targetView` and child naming.

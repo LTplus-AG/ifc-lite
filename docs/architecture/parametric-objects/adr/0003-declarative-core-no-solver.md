@@ -6,7 +6,7 @@ decision-makers: Louis Trümpler
 
 # Declarative core, no constraint solver, Wasm reserved for v2
 
-Decided in hillclimb round 1; awaiting owner review.
+Decided in hillclimb rounds 1 and 2; awaiting owner review.
 
 ## Context and Problem Statement
 
@@ -41,8 +41,10 @@ expression language ([0004](0004-expression-language.md)), the geometry op graph
 ([0009](0009-types-instances-and-variant-tables.md)). No solver runs at evaluation time or in
 v1 authoring tools. Authors place geometry with datums: named reference planes and axes
 defined as an offset, midpoint or mirror of other datums, with labelled dimensions bound to
-inputs ([0023](0023-datums-authoring-without-solver.md)). Datums are sugar over the expression
-DAG.
+inputs, in the object frame or a named derived frame
+([0023](0023-datums-authoring-without-solver.md)). Datums are sugar over the expression DAG
+and target catalog products, openings and framed assemblies; path-driven systems use path
+functions ([0025](0025-geometric-types-and-transforms.md)).
 
 The v2 Wasm profile (core module, no imports, deterministic subset, own libm, memory and
 fuel limits, signed) is designed during M4 and shipped only if M4 shows cases the core
@@ -59,6 +61,9 @@ cannot express. A written threat model is an M4 exit criterion.
 
 ## Amendments
 
-Round 1 ([hillclimb](../hillclimb.md)): "none ships in v1 authoring tools either" now comes
-with datums as the authoring answer (practitioner finding 4); the Wasm threat model is an M4
-exit criterion (security finding 8).
+Round 1 ([hillclimb](../hillclimb.md), R1-13, R1-26): "none ships in v1 authoring tools
+either" now comes with datums as the authoring answer (R1-PRAC-4); the Wasm threat model is
+an M4 exit criterion (R1-SEC-8).
+
+Round 2 (R2-8, R2-10): datums may sit in named derived frames and their scope is stated
+(R2-AUT-13); path-driven systems use path functions. The Wasm v2 decision stays in M4.

@@ -6,14 +6,14 @@ decision-makers: Louis Trümpler
 
 # Datums: reference planes without a solver
 
-Decided in hillclimb round 1; awaiting owner review.
+Decided in hillclimb rounds 1 and 2; awaiting owner review.
 
 ## Context and Problem Statement
 
 [0003](0003-declarative-core-no-solver.md) rules out a solver. Revit and GDL content
 teams are not programmers; computing every coordinate by formula is a barrier. Most door,
 window and casework families are reference planes locked by offsets, equal spacing and
-labelled dimensions (finding P4).
+labelled dimensions.
 
 ## Considered Options
 
@@ -23,19 +23,23 @@ labelled dimensions (finding P4).
 
 ## Decision Outcome
 
-Chosen option: "named datums".
+Chosen option: "named datums". Detail is in the [spec sketch](../spec-sketch.md#datums).
 
-* A datum is a plane normal to `x`, `y` or `z` in the object frame, or an axis where two
-  non-parallel planes meet.
-* Definitions: `plane` + `at` (literal), `offset` of another datum `by` an expression,
-  `midpoint` of two parallel datums (the EQ case), `mirror` of a datum about another.
+* A datum is a plane normal to `x`, `y` or `z`, or an axis where two non-parallel planes
+  meet, in a named frame: the object frame by default, or a frame datum named by `in`. A
+  frame datum (`{"frame": <frame>}`) may be derived from expressions, such as a stair's
+  pitch frame.
+* Definitions: `plane` + `at`, `offset` of another datum `by` an expression, `midpoint` of
+  two parallel datums (the EQ case), `mirror` of a datum about another.
 * An `offset` whose `by` is a single input reference is a labelled dimension. The viewer
   draws it; a grip on it edits that input.
 * In an expression a datum is its signed offset, a length. Ops place geometry between
-  datums (`block` with `x: [left, right]`). A datum used in the wrong axis slot is a load
-  error.
-* Datums are sugar over the expression DAG. Each datum depends only on datums named in its
-  definition; cycles are a load error. Nothing is solved.
+  datums (`block` with `x: [left, right]`). A datum may be used only where coordinates are
+  in its frame; a datum in the wrong axis slot or frame is a load error.
+* Datums are sugar over the expression DAG; cycles are a load error. Nothing is solved.
+* Scope: datums target catalog products, openings and framed assemblies. Path-driven
+  systems (walls, railings, pipes) use path functions
+  ([0025](0025-geometric-types-and-transforms.md)).
 
 ### Consequences
 
@@ -44,3 +48,8 @@ Chosen option: "named datums".
 * Good, because grips come from the data, not from a separate handle declaration.
 * Bad, because dimensions are directional: `right` is `left + width`, not "the distance
   between them is width". Authors pick the direction; the editor can flip it.
+
+## Amendments
+
+Round 2 (R2-8): datums live in named frames, which may be derived; frame use rule; scope
+limited to catalog products, openings and framed assemblies.

@@ -6,8 +6,8 @@ decision-makers: Louis Trümpler
 
 # Types and instances via `inherits`; one attribute per parameter; variant tables
 
-Decided in hillclimb round 1; awaiting owner review. The original decision was accepted
-on 2026-12-04; round 1 amendments are listed at the end.
+Decided in hillclimb rounds 1 and 2; awaiting owner review. The original decision was
+accepted on 2026-12-04; amendments are listed at the end.
 
 ## Context and Problem Statement
 
@@ -26,37 +26,42 @@ would block single-value overrides.
 ## Decision Outcome
 
 Chosen option: "`inherits` + one key per parameter". A type node carries
-`ifclite::param::ref` and `ifclite::param::value::<definitionKey>::<inputId>` keys;
-occurrences inherit it and override single keys; other parties override through layers.
-Inputs declare `scope: type | instance` (default `type`); an instance override of a
-type-scoped input is a validation error. `mustMatchRow` restricts types to catalog rows.
+`ifclite::param::ref` and `ifclite::param::value::<definitionKey>::<inputId>` keys
+([0002](0002-ifcx-extension-namespace.md)); occurrences inherit it and override single
+keys; other parties override through layers. Inputs declare `scope: type | instance`
+(default `type`); an instance override of a type-scoped input is a validation error.
+`mustMatchRow` restricts types to catalog rows. Detail is in the
+[spec sketch](../spec-sketch.md#ifcx-carrier).
+
+* **Values** are typed by the generated schema: SI numbers, booleans, strings, enums,
+  materials as References `{"ref": <path>}`, slot values `{definition, digest, values}`,
+  and structured values (point, frame, path, layerSet) in alpha Object/Array encodings.
+* **Input types are fixed per id**, enum options included. A change needs a new id and a
+  `rename` migration.
+* **Rows are authoring sugar.** Writing a row expands `input` columns to value keys and
+  `property` columns to property keys on the type node, and records `ifclite::param::row`
+  for information.
+* **Tables** have typed columns with role `input`, `property` or `lookup`, rows keyed by
+  row id, and `key: true` on lookup key columns. A table may be a separate data package
+  pinned as `{package: "<id>@<version>", digest}`; property columns there never change the
+  definition digest or any `sourceHash`. Package migrations add `renameRow` and
+  `removeRow → mapTo`.
+* **Reset to type.** Post-alpha a `DELETE` opinion; in alpha the authoring layer removes
+  its own override.
 
 ### Consequences
 
 * Good, because no new composition machinery is needed.
 * Good, because tables are plain, diffable data, not sidecar text files.
 * Bad, because ifc-lite's `bake.ts` flattens `inherits` today and must keep it for
-  `ifclite::param` content ([0008](0008-always-baked-geometry.md#amendments)).
+  `ifclite::param` content ([0008](0008-always-baked-geometry.md)).
 
 ## Amendments
 
-Round 1 (findings T1, T3, T11, T12, L14, P10, P12):
+Round 1 (findings T1, T3, T11, T12, L14, P10, P12): value key shape and generated schema;
+typed SI values; rows as sugar; reset to type; catalog data packages; identity, labels and
+UI moved to [0024](0024-parameter-identity-labels-ui.md).
 
-* **Key shape.** Each definition declares a short stable `key` slug. Value keys are
-  `ifclite::param::value::<definitionKey>::<inputId>`. Each definition version publishes a
-  generated IFCX schema file listing its value keys, and files that use it import it, so
-  the bSI validator finds every key. An input id keeps its type across versions; a type
-  change needs a new id and a `rename` migration. Post-alpha follow-up: one component
-  attribute per definition once the JSON Schema form (`x-ifc5-id`) lands.
-* **Values** are plain SI numbers, booleans and strings typed by that schema. Materials are
-  paths to IFCX material nodes; slots are `id@version#digest` strings.
-* **Rows are authoring sugar.** Writing a row expands it to explicit value keys on the type
-  node and records `ifclite::param::row` for information. With `mustMatchRow` a validator
-  checks the values match the row. Without it a project may author its own type node.
-* **Reset to type.** Post-alpha: a `DELETE` opinion. In alpha, the authoring layer removes
-  its own override (a `null` on a Real key fails schema validation).
-* **Catalog data packages.** A table may be a separate data package with its own version
-  and digest. Non-geometric columns (article number, price) live only in packages, so they
-  never change the definition digest. Package migrations add `renameRow` and
-  `removeRow → mapTo`.
-* **Identity, labels, UI**: see [0024](0024-parameter-identity-labels-ui.md).
+Round 2 (R2-4, R2-8): `definitionKey` derived from the id, no slug; enum options belong to
+the input type; slot values are objects, materials are References, structured values get
+encodings; table columns get roles and keys; property columns reach the type node.

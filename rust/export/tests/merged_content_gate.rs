@@ -1,0 +1,206 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A later record that repeats an earlier model's GlobalId is unified onto it
+//! only when it is a container or its content matches (#12648). Before, any
+//! repeat was unified, so merging a file with an edited copy of itself lost the
+//! edit without a word. The twin of
+//! `packages/export/src/merged-exporter.content.test.ts`.
+
+use ifc_lite_export::{export_merged_models, ContainerMergeStrategy, MergedModel, MergedOptions, UnitReconciliation};
+
+fn guid(label: &str) -> String {
+    format!("{label:0<22}")
+}
+
+fn file(schema: &str, lines: &[String]) -> String {
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n",
+        lines.join("\n")
+    )
+}
+
+struct Building<'a> {
+    unit: &'a str,
+    wall_name: &'a str,
+    storey_name: &'a str,
+    door: String,
+}
+
+impl Default for Building<'_> {
+    fn default() -> Self {
+        Self { unit: "$", wall_name: "Wall", storey_name: "Level 1", door: door("2.1,0.9,.DOOR.,$,$") }
+    }
+}
+
+fn door(tail: &str) -> String {
+    format!("#7=IFCDOOR('{}',$,'Door',$,$,$,$,$,{tail});", guid("door"))
+}
+
+/// A project in `unit` with a storey, a wall and a door.
+fn building(tag: &str, b: &Building) -> Vec<String> {
+    vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("p{tag}"))),
+        format!("#2=IFCSIUNIT(*,.LENGTHUNIT.,{},.METRE.);", b.unit),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCBUILDINGSTOREY('{}',$,'{}',$,$,$,$,$,.ELEMENT.,0.);", guid("storey"), b.storey_name),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("ra{tag}"))),
+        format!("#6=IFCWALL('{}',$,'{}',$,$,$,$,'W-1',.STANDARD.);", guid("wall"), b.wall_name),
+        b.door.clone(),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6,#7),#4);", guid(&format!("rc{tag}"))),
+    ]
+}
+
+fn merge(files: &[(String, String)], opts: &MergedOptions) -> (String, Vec<String>) {
+    let models: Vec<MergedModel> =
+        files.iter().map(|(id, text)| MergedModel { content: text.as_bytes(), id: id.clone(), included: None }).collect();
+    let (out, stats) = export_merged_models(&models, opts);
+    (out, stats.warnings.into_iter().filter(|w| w.contains("(#12648)")).collect())
+}
+
+fn ifc4() -> MergedOptions {
+    MergedOptions { schema: Some("IFC4".into()), ..Default::default() }
+}
+
+fn lines_of<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
+    let needle = format!("={ty}(");
+    out.lines().filter(|l| l.contains(&needle)).collect()
+}
+
+fn pair(a: Vec<String>, b: Vec<String>) -> Vec<(String, String)> {
+    vec![("a".into(), file("IFC4", &a)), ("b".into(), file("IFC4", &b))]
+}
+
+#[test]
+fn an_edited_copy_of_a_wall_is_kept_apart_restamped_and_named() {
+    let edited = Building { wall_name: "Wall (edited)", ..Default::default() };
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &edited)), &ifc4());
+    let walls = lines_of(&out, "IFCWALL");
+    assert_eq!(walls.len(), 2, "{out}");
+    let wall = guid("wall");
+    let original: Vec<_> = walls.iter().filter(|l| l.contains(&format!("'{wall}'"))).collect();
+    assert_eq!(original.len(), 1);
+    assert!(original[0].contains("'Wall'"));
+    assert!(walls.iter().any(|l| !l.contains(&format!("'{wall}'")) && l.contains("'Wall (edited)'")));
+    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1, "unedited, so still unified");
+    assert_eq!(warnings, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {wall}"
+    )]);
+}
+
+#[test]
+fn an_unedited_copy_still_unifies_however_it_is_spelled() {
+    let mut respelled = building("b", &Building::default());
+    respelled[5] = format!("#6 = ifcwall( '{}' , $ ,'Wall',/* same wall */$,$,#99,$,'W-1',.standard.);", guid("wall"));
+    respelled[6] = door("2.10E0,0.900,.DOOR.,$,$");
+    respelled.push("#99=IFCLOCALPLACEMENT($,$);".into());
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), respelled), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_storey_whose_name_differs_unifies_containers_are_shared_on_purpose() {
+    let renamed = Building { storey_name: "L1 (structure)", ..Default::default() };
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &renamed)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCBUILDINGSTOREY").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 1);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn the_warning_names_the_three_lowest_globalids_and_counts_every_record() {
+    let extra = |tag: &str, name: &str| {
+        let mut lines: Vec<String> = (4..=6).map(|n| format!("#{}=IFCCOLUMN('{}',$,'{name}',$,$,$,$,$,$);", 10 + n, guid(&format!("col{n}")))).collect();
+        lines.extend(building(tag, &Building { wall_name: name, ..Default::default() }));
+        lines
+    };
+    let (_, warnings) = merge(&pair(extra("a", "A"), extra("b", "B")), &ifc4());
+    assert_eq!(warnings, vec![format!(
+        "4 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}, {}",
+        guid("col4"), guid("col5"), guid("col6"),
+    )]);
+}
+
+#[test]
+fn an_ifc2x3_file_unifies_with_its_ifc4_copy() {
+    let base = building("a", &Building::default());
+    let mut ifc2x3 = base[..5].to_vec();
+    ifc2x3.push(format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1');", guid("wall")));
+    ifc2x3.push(door("2.1,0.9"));
+    ifc2x3.push(base[7].clone());
+    let mut ifc4_copy = building("b", &Building::default());
+    ifc4_copy[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',.NOTDEFINED.);", guid("wall"));
+    let files = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_copy))];
+    let (out, warnings) = merge(&files, &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLSTANDARDCASE").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn a_metre_door_unifies_with_its_millimetre_copy_under_assume_shared() {
+    // Normalize federates a differing-unit model in Rust, so only assume-shared unifies across units here.
+    let mm = Building { unit: ".MILLI.", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
+    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, ..ifc4() };
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &mm)), &opts);
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+/// A wall with Pset_Own (A = `value`), its member at `member`, as a re-export would number it.
+fn with_pset(tag: &str, value: &str, member: u32) -> Vec<String> {
+    let mut lines = building(tag, &Building::default());
+    lines.push(format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('{value}'),$);"));
+    lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_Own',$,(#{member}));", guid("pset")));
+    lines.push(format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdp")));
+    lines
+}
+
+#[test]
+fn a_property_set_is_kept_apart_when_only_a_members_value_was_edited() {
+    let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "changed", 21)), &ifc4());
+    let sets = lines_of(&out, "IFCPROPERTYSET");
+    assert_eq!(sets.len(), 2, "{out}");
+    let edited = sets.iter().find(|l| !l.contains(&format!("'{}'", guid("pset")))).unwrap();
+    let member = edited.rsplit("(#").next().unwrap().trim_end_matches("));");
+    assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 1);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].ends_with(&format!("(#12648): {}", guid("pset"))), "{warnings:?}");
+}
+
+#[test]
+fn a_property_set_whose_members_are_the_same_still_unifies() {
+    let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "a", 21)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
+    // B's own site holds only an edited copy of A's wall. The emit loop keeps
+    // that wall apart and writes B's containment of it, so the planner must
+    // not resolve the wall onto A's (whose containment would then make B's
+    // edge redundant) and drop B's site as empty.
+    let site_b = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,$);", guid("pb")),
+        format!("#2=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb")),
+        format!("#3=IFCRELAGGREGATES('{}',$,$,$,#1,(#2));", guid("rab")),
+        format!("#4=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#4),#2);", guid("rcb")),
+    ];
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&pair(building("a", &Building::default()), site_b), &opts);
+    assert!(out.contains(&guid("siteb")), "{out}");
+    let edited = lines_of(&out, "IFCWALL").into_iter().find(|l| l.contains("'Wall (edited)'")).unwrap();
+    let id = &edited[1..edited.find('=').unwrap()];
+    let holders = lines_of(&out, "IFCRELCONTAINEDINSPATIALSTRUCTURE")
+        .into_iter()
+        .filter(|l| l.contains(&format!("(#{id},")) || l.contains(&format!("(#{id})")) || l.contains(&format!(",#{id},")) || l.contains(&format!(",#{id})")))
+        .count();
+    assert_eq!(holders, 1, "{out}");
+}

@@ -82,9 +82,8 @@ const drawing = await generator.generate(meshes, config, {
 
 // Hatching is a separate pass, for callers rendering the drawing themselves:
 // it returns the cut polygons' hatch as DrawingLine[]. `exportToSVG`'s
-// `showHatching` does NOT consume these — it derives its own hatching layer
-// from `drawing.cutPolygons` (svg-exporter.ts:136), so passing both just
-// draws the same hatch twice.
+// `showHatching` does NOT consume these — it hatches `drawing.cutPolygons`
+// with SVG patterns, so drawing these lines on top would hatch twice.
 const hatchLines = generator.generateHatching(drawing);
 console.log(`${hatchLines.length} hatch lines`);
 

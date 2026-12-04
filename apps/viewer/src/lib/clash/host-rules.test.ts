@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createClashEngine, type ClashElement } from '@ifc-lite/clash';
-import { hostClashRulesToEngine, hostRuleMemberships, type HostClashRule } from './host-rules.js';
+import { hostClashRulesToEngine, hostRuleMemberships, unloadedHostSlots, type HostClashRule } from './host-rules.js';
 
 let ref = 1;
 /** A 1 m cube in model `model`, its lower x face at `x`. */
@@ -59,5 +59,12 @@ describe('host clash rules', () => {
     assert.deepEqual(hostRuleMemberships([rule({ a: { slots: ['arc', 'z'], selector: 'IfcWall' }, b: null })]), [
       { id: 'arc-str', hostSlotsA: ['arc', 'z'], hostSelectorA: 'IfcWall', hostSlotsB: null, hostSelectorB: null },
     ]);
+  });
+
+  it('names each slot a rule needs that has no loaded model, once and sorted', () => {
+    const loaded = new Set(['arc']);
+    const rules = [rule({}), rule({ id: 'self', a: { slots: ['mep', 'str'], selector: '*' }, b: null })];
+    assert.deepEqual(unloadedHostSlots(rules, (slot) => loaded.has(slot)), ['mep', 'str']);
+    assert.deepEqual(unloadedHostSlots([rule({ b: { slots: [], selector: '*' } })], (slot) => loaded.has(slot)), []);
   });
 });

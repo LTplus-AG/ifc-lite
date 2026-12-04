@@ -39,7 +39,8 @@ export function ClashHostRules({ run, running, shapeOnlyReason }: {
   const nameOf = (slot: string) => nameBySlot.get(slot) ?? slot;
   const sideText = (side: HostClashSide) =>
     side.slots.length ? formatLocaleList(locale, side.slots.map(nameOf)) : t('clashPanel.hostRules.noModel');
-  const mm = (metres: number) => formatLocaleNumber(locale, metres * 1000, { maximumFractionDigits: 1 });
+  // Below 1 mm a second decimal, so a fine band (0.04 mm) does not read as 0 mm.
+  const mm = (metres: number) => formatLocaleNumber(locale, metres * 1000, { maximumFractionDigits: metres < 0.001 ? 2 : 1 });
   // A clearance rule's touch band is shown too when it has one, so the rule reads as it runs.
   const distances = ({ clearance, tolerance }: HostClashRule) => [
     clearance !== null && t('clashPanel.hostRules.clearance', { mm: mm(clearance) }),

@@ -89,6 +89,16 @@ export function hostClashRulesToEngine(rules: readonly HostClashRule[], elements
 }
 
 /**
+ * The slots `rules` name that `isLoaded` says contributed no elements, sorted and unique. A side over such a
+ * slot would build an empty member list and the rule would read as a clean pass (a typo, a model that failed
+ * to load or has no geometry), so the run is refused instead.
+ */
+export function unloadedHostSlots(rules: readonly HostClashRule[], isLoaded: (slot: string) => boolean): string[] {
+  const slots = new Set(rules.flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]));
+  return [...slots].filter((slot) => !isLoaded(slot)).sort();
+}
+
+/**
  * The membership each host rule's run document records (`ClashRunHostContext.presets`):
  * its slots and selectors, which are what its member lists were built from.
  */

@@ -50,6 +50,11 @@ function covers(stair: StairArrow, flight: StairArrow): boolean {
     && flight.minH < stair.maxH && stair.minH < flight.maxH;
 }
 
+/** Whether a plane gets stair arrows: a cardinal plan cut looking down. */
+export function isStairArrowPlane(plane: SectionPlaneConfig): boolean {
+  return plane.axis === 'y' && !plane.customPlane && !plane.flipped && Number.isFinite(plane.position);
+}
+
 /** Plan box of an element's drawn linework, `undefined` when the plan does not draw it. */
 export type DrawnBox = (modelIndex: number, entityId: number) => Bounds2D | undefined;
 
@@ -64,7 +69,7 @@ export function buildStairArrowSymbols(
   belowDepth: number,
   drawnBox: DrawnBox,
 ): PlanSymbol[] {
-  if (plane.axis !== 'y' || plane.customPlane || plane.flipped || !Number.isFinite(plane.position)) return [];
+  if (!isStairArrowPlane(plane)) return [];
   const groups = groupByEntity(meshes, (mesh) => STAIR_TYPES.has((mesh.ifcType ?? '').toLowerCase()));
   const arrows: StairArrow[] = [];
   for (const group of groups.values()) {

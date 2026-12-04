@@ -19,7 +19,7 @@ import { SectionCutter } from '../section-cutter.js';
 import { DoorSymbolGenerator } from './door-symbol.js';
 import { unit } from './door-arc.js';
 import { WindowSymbolGenerator } from './window-symbol.js';
-import { buildStairArrowSymbols, type DrawnBox } from './stair-arrow-symbols.js';
+import { buildStairArrowSymbols, isStairArrowPlane, type DrawnBox } from './stair-arrow-symbols.js';
 import { groupByEntity } from './entity-groups.js';
 import { parseDoorOperation, parseWindowPartitioning } from '../openings/operation-types.js';
 
@@ -160,7 +160,7 @@ export async function generateWithPlanSymbols(
 ): Promise<Drawing2D> {
   const planned = config.plane.axis === 'y' && !config.plane.customPlane;
   const wantOpenings = planned && options?.openingSymbols === true;
-  const wantArrows = planned && !config.plane.flipped && options?.stairArrows === true;
+  const wantArrows = isStairArrowPlane(config.plane) && options?.stairArrows === true;
   if (!wantOpenings && !wantArrows) return generate(meshes);
   const openingSymbols = wantOpenings ? buildOpeningSymbols(meshes, config.plane, options?.openings) : [];
   // Door and window symbols replace their element's body; a stair arrow is drawn over it.

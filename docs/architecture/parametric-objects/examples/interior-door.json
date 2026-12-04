@@ -3,7 +3,7 @@
   "kind": "definition",
   "id": "example.org/doors/single-leaf",
   "version": "1.0.0",
-  "language": "ifcx-param/1.0",
+  "language": "ifcx-param/1.1",
   "class": "IfcDoor",
   "manufacturer": "Example Doors Ltd",
   "uri": "https://example.org/ifcx-param/doors/single-leaf/1.0.0.json",
@@ -150,9 +150,7 @@
   "ifc": {
     "type": { "PredefinedType": "DOOR",
               "OperationType": "= if(hinge == Hinge.left, \"SINGLE_SWING_LEFT\", \"SINGLE_SWING_RIGHT\")",
-              "ParameterTakesPrecedence": false,
-              "ConstructionType": "WOOD",
-              "Sizeable": false },
+              "ParameterTakesPrecedence": false },
     "occurrence": { "OverallWidth": "= width", "OverallHeight": "= height" }
   },
 

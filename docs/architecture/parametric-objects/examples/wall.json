@@ -3,7 +3,7 @@
   "kind": "definition",
   "id": "example.org/walls/layered",
   "version": "0.1.0",
-  "language": "ifcx-param/1.0",
+  "language": "ifcx-param/1.2",
   "class": "IfcWall",
   "licence": "Apache-2.0",
   "outputGrant": "ifcx-param-output-1.0",

@@ -14,12 +14,11 @@ contribution terms.
 
 ## Context and Problem Statement
 
-A definition carries a licence, but the licence of its evaluated output was undefined.
-Whether a definition's licence terms reach the geometry evaluated from it is a legal
-question this draft does not answer. Designers need to embed, edit and hand over geometry without tracking
-licences per object. Manufacturers need to limit their liability for planning geometry.
-The specification text and the reference code also need licences before the text goes to
-buildingSMART.
+A definition carries a licence, but the licence of its evaluated output was undefined. Whether a
+definition's licence terms reach the geometry evaluated from it is a legal question this draft does
+not answer. Designers need to embed, edit and hand over geometry without tracking licences per
+object. Manufacturers need to limit their liability for planning geometry. The specification text
+and the reference code also need licences before the text goes to buildingSMART.
 
 ## Considered Options
 
@@ -53,13 +52,12 @@ listing".
   third party from stripping them.
 * `licence`, `outputGrant` and `disclaimer` are metadata and stay out of the evaluation
   digest.
-* The example tools are MPL-2.0, like the rest of the repository. The specification text
-  is not yet licensed for reuse. Proposed: a licence for specification prose, chosen by the
-  owner; MPL-2.0 for reference code subject to dependency review. The repository's
-  MPL-2.0 `LICENSE` does not decide future releases, third-party fixtures or dependencies. Rights to circulate this
-  packet, including examples and borrowed schema snapshots, and the contribution route
-  still need confirming. A formal submission would require the relevant buildingSMART IPR
-  participation arrangements.
+* The example tools are MPL-2.0, like the rest of the repository. The specification text is not yet
+  licensed for reuse. Proposed: a licence for specification prose, chosen by the owner; MPL-2.0 for
+  reference code subject to dependency review. The repository's MPL-2.0 `LICENSE` does not decide
+  future releases, third-party fixtures or dependencies. Rights to circulate this packet, including
+  examples and borrowed schema snapshots, and the contribution route still need confirming. A formal
+  submission would require the relevant buildingSMART IPR participation arrangements.
 
 We do not define an encrypted definition format. Reading stored geometry when evaluation
 is unavailable remains required.

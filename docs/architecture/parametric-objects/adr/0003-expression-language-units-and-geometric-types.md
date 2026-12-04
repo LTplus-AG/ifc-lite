@@ -50,8 +50,9 @@ are a load error.
   holds an AST node (`{op, args}`), never text or a typed literal; typed literals appear
   only in literal-only members. Tools lower source to canonical by fixed rules
   ([lowering](../spec-sketch.md#lowering)): a literal becomes `lit` with its SI double and
-  dimension, unary minus on a literal folds into it, enum members become typed `lit`, input
-  and context names become `ref`, a JSON array or `[a, b]` becomes one `list` node, and unit
+  dimension, unary minus on a literal folds into it, enum members become typed `lit`, input,
+  derived and table names and `handedness` become `ref` (context names too from v1.1), a JSON
+  array or `[a, b]` becomes one `list` node, and unit
   names follow [lowering rule 6](../spec-sketch.md#lowering).
 * **Units** ([unit table](../spec-sketch.md#units)). A quantity has integer exponents over
   the SI base units plus a separate angle base, the radian. `sqrt` needs even exponents.
@@ -67,13 +68,16 @@ are a load error.
   a length, `angle / 2` an angle), and a quotient whose exponents cancel is dimensionless.
   `div` floors. Every result normalises `-0` to `+0`. `==` is exact;
   `approx(a, b, tol)` is the tolerant form. Enum members are unordered
-  ([operators](../spec-sketch.md#operators)).
-* **Functions.** A fixed builtin set, listed with arity, types and release in the
-  [spec sketch](../spec-sketch.md#builtins); a call to any other name is a load error.
+  ([typing](../spec-sketch.md#typing)).
+* **Functions.** A fixed builtin set, listed with arity and types in the
+  [spec sketch](../spec-sketch.md#builtins), the later-release builtins in its Parts 2 and 3; a
+  call to any other name is a load error.
   `pow` takes an integer literal exponent within a load limit, with a fixed multiplication order;
   `format` has a pinned pattern grammar and rounds half to even.
 * **Frames** (v1.0 for `at` and `mirror`). `at` is a rigid frame: `origin` (three lengths), `axis` (local z) and `refDirection` (local x), each three dimensionless numbers,
-  or (v1.3, the stair draft's pitch frame) `origin` plus `rotate`. A non-orthogonal or zero-length axis is an evaluation error.
+  or (v1.3, the stair draft's pitch frame) `origin` plus `rotate`. A zero-length `axis` or
+  `refDirection`, or the two not orthogonal, is an evaluation error
+  ([representations](../spec-sketch.md#representations)).
   `mirror` is an op; its output keeps outward normals and placements keep determinant +1.
   Mirroring a `use` passes the reserved context `handedness: mirrored`.
 * **Cost.** The static cost bound and runtime counters are in

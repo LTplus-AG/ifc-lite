@@ -3,7 +3,7 @@
   "kind": "definition",
   "id": "example.org/windows/casement",
   "version": "2.0.0",
-  "language": "ifcx-param/1.0",
+  "language": "ifcx-param/1.1",
   "class": "IfcWindow",
   "manufacturer": "Example Windows Ltd",
   "uri": "https://example.org/ifcx-param/windows/casement/2.0.0.json",
@@ -171,10 +171,7 @@
   "ifc": {
     "type": { "PredefinedType": "WINDOW",
               "PartitioningType": "= if(sashes == 2, \"DOUBLE_PANEL_VERTICAL\", \"SINGLE_PANEL\")",
-              "ParameterTakesPrecedence": false,
-              "ConstructionType": "WOOD",
-              "OperationType": "= if(sashes == 2, \"DOUBLE_PANEL_VERTICAL\", \"SINGLE_PANEL\")",
-              "Sizeable": false },
+              "ParameterTakesPrecedence": false },
     "occurrence": { "OverallWidth": "= width", "OverallHeight": "= height" }
   },
 

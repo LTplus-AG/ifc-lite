@@ -6,8 +6,9 @@ evidence behind it. MADR 4 records considered options and consequences, so each 
 gets one file. Data shapes, hash preimages and limit tables are in the
 [spec sketch](../spec-sketch.md); terms are defined in its [glossary](../spec-sketch.md#glossary).
 
-ADRs 0001 to 0018 decide the standard. ADRs under [implementation/](#implementation-decisions-ifc-lite) decide
-how ifc-lite builds it and bind no other implementation.
+ADRs 0001 to 0018 decide the standard. ADRs under
+[implementation/](#implementation-decisions-ifc-lite) decide how ifc-lite builds it and bind no
+other implementation.
 
 Numbering is frozen from first publication. After that a decision is never renumbered: a
 replaced ADR keeps its file and gets `status: superseded by NNNN`.
@@ -31,8 +32,8 @@ Each ADR has a `**Release:**` line naming the first [release](../README.md#relea
 | [0008](0008-context-through-declared-inputs.md) | Context only through declared inputs bound to published references | v1.1; `handedness` v1.0; `level`, `joins` v1.2 | draft | named bindings, host outputs, join record, `handedness` |
 | [0009](0009-object-interface-anchors-ports-voids.md) | Object interface: anchors, outputs, ports, voids, envelopes, representations | v1.0; outputs, voids, hosts, anchor bindings v1.1 | draft | ETIM port fields, `Clearance` envelopes, `BodyBase`/`Body` cutting |
 | [0010](0010-composition-iteration-and-generated-identity.md) | Composition: nested definitions, child elements, bounded iteration and generated identity | v1.0; keyed shared use v1.1; repeat over element v1.3 | draft | `use` with slots, `element`, UUIDv5 identity, keys required around `use` and `element` |
-| [0011](0011-versioning-distribution-and-resolution.md) | Exact versions and digests, resolution without network by default, explicit upgrades | v1.0; index, yanks and signing M5 | draft | digest resolution, local pin lists, catalog packages pinned by the type node |
-| [0012](0012-ifc4-export.md) | IFC4/IFC4.3 export (IFC2x3 later): specific types, mapped items, parameters, library reference | v1.0; openings v1.1; IFC2x3 M5 | draft | per-schema library references, classification, baked-only hosts, type-level port rule, settable-attribute allowlist; mapping rules in [export-ifc4.md](../export-ifc4.md) |
+| [0011](0011-versioning-distribution-and-resolution.md) | Exact versions and digests, resolution without network by default, explicit upgrades | v1.0; index, yanks and signing M5 | draft | digest resolution, local pin lists, catalog packages pinned by the type node, a language string per release |
+| [0012](0012-ifc4-export.md) | IFC4/IFC4.3 export (IFC2x3 later): specific types, mapped items, parameters, library reference | v1.0; openings v1.1; IFC2x3 M5 | draft | per-schema library references, classification, baked-only hosts, type-level port rule, settable-attribute allowlist, catalog fields in their own set; mapping rules in [export-ifc4.md](../export-ifc4.md) |
 | [0013](0013-conformance-and-second-implementation.md) | Conformance suite; Rust reference plus a second TypeScript evaluator | v1.0 | draft | per-role pass criteria; `param-ts` parity at M4; shared math library |
 | [0014](0014-importers.md) | Host exchange contract and ETIM MC reference definitions | v1.0; final contract M5 | draft | ETIM MC importer in M1b; bounded formula parsing; CLI plans moved to the implementation plan |
 | [0015](0015-materials-and-layer-sets.md) | Materials, layer sets and profile sets | v1.0; layer and profile sets v1.2 | draft | new in this draft |

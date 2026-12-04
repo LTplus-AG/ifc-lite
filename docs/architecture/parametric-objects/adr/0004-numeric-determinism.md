@@ -18,7 +18,8 @@ find or prove a suitable library.
 
 ## Considered Options
 
-* float64 with one pinned reference math library that every implementation runs; scalars bit-exact, geometry within tolerance
+* float64 with one pinned reference math library that every implementation runs; scalars bit-exact,
+  geometry within tolerance
 * Correctly rounded elementary functions from any conforming library
 * ULP-bounded platform libm throughout
 
@@ -42,19 +43,20 @@ Chosen option: "one pinned reference math library, bit-identical scalars, tolera
   conversions, accumulation or record encoding; those rules and the record vectors are
   pending.
 * **Meshes are kernel-specific.** They are compared by volume, area, bounding box and
-  Hausdorff distance within a tolerance the verifier chooses. The stored `tolerance` is
-  informational. Curves tessellate under the
-  [segment-count rule](../spec-sketch.md#tessellation).
+  Hausdorff distance within a tolerance the verifier chooses. The meaning of the stored
+  `tolerance` is open ([Annex C](../spec-sketch.md#annex-c-open-items)). Curves tessellate
+  under the [segment-count rule](../spec-sketch.md#tessellation); until M0 fixes it, a `Body`
+  `outputDigest` verifies the stored mesh and is not a cross-implementation conformance value.
 * **Three claims, kept apart** ([hashes](../spec-sketch.md#hashes)): byte consistency
   (digests match payloads), input match (stamps match current inputs) and local output
   comparison (this reader re-evaluated and matched within its own tolerance). The third is
   never stored. No hash says how geometry was made, who made it, that it is current or that
   it may be reused.
-* **Booleans.** From v1.1, voids overshoot the host by at least 1 mm per face that would otherwise be
-  coplanar with a host face, checked against the host's declared thickness. A boolean
-  failure is an evaluation error with a diagnostic. Whether the kernel's degraded
-  fallbacks count as failure will be settled in M0 by the wasm32 determinism check of the
-  public geometry API ([0005](0005-geometry-ops-emit-procedural-tier.md)).
+* **Booleans.** From v1.1, voids overshoot the host by at least 1 mm per face that would otherwise
+  be coplanar with a host face, checked against the host's declared thickness. A boolean failure is
+  an evaluation error with a diagnostic. Whether the kernel's degraded fallbacks count as failure
+  will be settled in M0 by the wasm32 determinism check of the public geometry API
+  ([0005](0005-geometry-ops-emit-procedural-tier.md)).
 
 ### Consequences
 

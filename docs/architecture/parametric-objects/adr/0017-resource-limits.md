@@ -7,7 +7,7 @@ decision-makers: Louis Trümpler
 # Resource profile
 
 **Release:** v1.0. Expression and structure limits are an M0 deliverable; kernel weights
-and watchdog values follow in M1.
+and watchdog values follow in M1a.
 
 ## Context and Problem Statement
 
@@ -41,7 +41,7 @@ error codes; limits, their precedence and test vectors remain open.
   conformance-tested.
 
 All numbers are placeholders. Expression and structure limits will be calibrated on real
-content and frozen in M0; kernel weights and watchdog values in M1.
+content and frozen in M0; kernel weights and watchdog values in M1a.
 
 Intake caps apply before parsing, canonical hashing, composition or upload. An over-limit
 payload is not rendered, even as fallback. Exceeding a load limit is a load error and
@@ -59,7 +59,7 @@ profile.
 The other limits are in the sketch's [resource limits table](../spec-sketch.md#resource-limits);
 mesh validity is not a limit and is stated under [Hashes](../spec-sketch.md#hashes).
 
-A catalog that exceeds the table or embedded-document limits is split into several data
+A catalog larger than the table limits is split into several data
 packages for the same definition, each under the limits. The splitting rule is in the
 [spec sketch](../spec-sketch.md#tables-and-data-packages); its thresholds are placeholders
 like the rest of the profile.

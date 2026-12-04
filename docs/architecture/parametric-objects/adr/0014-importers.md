@@ -6,9 +6,9 @@ decision-makers: Louis Trümpler
 
 # Host exchange contract and ETIM MC reference definitions
 
-**Release:** v1.0 for ETIM MC reference definitions and the draft contract schema (M1b).
-The final host exchange contract ships in M5, after v1.0. Importer and command-line tools
-are implementation plans, listed in the [implementation plan](../implementation.md#importers-and-cli-m1b).
+**Release:** v1.0 for ETIM MC reference definitions and the draft contract schema (M1b). The final
+host exchange contract ships in M5, after v1.0. Importer and command-line tools are implementation
+plans, listed in the [implementation plan](../implementation.md#importers-and-cli-m1b).
 
 
 ## Context and Problem Statement
@@ -45,10 +45,10 @@ Chosen option: "open host exchange contract".
     formula text, literals and identifiers would never be interpolated into a host
     expression. These are requirements; no parser implements them yet.
 * **ETIM MC reference definitions** for MC classes in the bSDD dictionary
-  `https://identifier.buildingsmart.org/uri/etim/etim-mc/2025` (status Preview), three in
-  M1b. For a class with a reference definition that passes its flex cases, a proposed importer would map
-  manufacturer values into that template. Access to a real feed and the mapping of its port
-  codes, units and connection types remain open.
+  `https://identifier.buildingsmart.org/uri/etim/etim-mc/2025` (status Preview), three in M1b. For a
+  class with a reference definition that passes its flex cases, a proposed importer would map
+  manufacturer values into that template. Access to a real feed and the mapping of its port codes,
+  units and connection types remain open.
 * **ISO 16757** catalogue data is a candidate source; no mapping is scheduled.
 
 No proprietary host content file is parsed or written. Grasshopper and Hypar bridges are

@@ -37,15 +37,15 @@ A canonical document (`form: canonical`) holds the AST, and digests are over it
   compile-only.
 * **Viewer**: a flex panel (inputs, rows, checks) laid out by the `ui` block
   ([0007](../0007-types-instances-variant-tables-and-parameter-identity.md)). A table
-  editor edits the rows of a definition's tables and of data packages. From v1.1, datums
+  editor (M5) edits the rows of a definition's tables and of data packages. From v1.1, datums
   and labelled dimensions ([0002](../0002-declarative-core-and-datums.md)) give grips: a
   labelled dimension whose offset is a single input reference gets a grip that edits that
   input. There is no separate handle declaration.
-* **MCP tools**: create, flex and validate definitions. The proposed MCP publish call
-  requires human confirmation in the host application, with the definition id, version and
-  document digest shown, and an automated MCP client could not confirm its own request. The
-  runtime that would enforce this is unbuilt. Once signing ships with the distribution work (M5), the same publish also needs
-  the publisher's signature, like every other publish path. v1.0 has no signing
+* **MCP tools**: create, flex and validate definitions. The proposed MCP publish call requires human
+  confirmation in the host application, with the definition id, version and document digest shown,
+  and an automated MCP client could not confirm its own request. The runtime that would enforce this
+  is unbuilt. Once signing ships with the distribution work (M5), the same publish also needs the
+  publisher's signature, like every other publish path. v1.0 has no signing
   ([0011](../0011-versioning-distribution-and-resolution.md)).
 
 ### Consequences

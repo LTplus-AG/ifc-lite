@@ -16,7 +16,7 @@ them.
 | `lower.mjs` | Tokenizer and parser, lowering by position, the load rules below. |
 | `records.mjs` | Evaluation projections, hash preimages, baked nodes, the ifcx-param key table. |
 | `evaluate.mjs` | The scalar evaluator (with context, datums and the v1.0 builtins), flex cases, ports. |
-| `mesh.mjs` | Illustrative mesh helpers and envelope boxes. |
+| `mesh.mjs` | Illustrative mesh helpers and envelope boxes, as the sketch's [Meshes](../../spec-sketch.md#meshes) section describes them. |
 | `lib.mjs` | Re-exports the six files above; the scripts import from it. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
@@ -55,24 +55,32 @@ node tools/selftest.mjs .
 
 ### Load rules in `lower.mjs`
 
-Lowering rejects, besides the expression rules: an id outside the id grammar, a `version` that
-is not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an unknown
-member of an input, port, envelope, check, derived value, enum member, flex case or
-classification entry, an unknown input type, a derived value, interface output, or `lookup` or
-`property` column whose `type` is not a value type, a `step` of zero or below, a `default`,
-`range` bound or `step` that is not a literal of the input's type, a `range` that is not two
-bounds, a `range` or `step` on an input that is neither a quantity nor an integer, an angle
-whose `range` and `step` mix `deg` with another unit, a schedulable input without `uri`, an
-enum member id outside the id grammar, a port without `size` outside `CABLE`, an envelope other
-than a `block`, a field read from an input, derived value, table or enum, a `lookup` on a
-catalog or undeclared table, a `pow` exponent above 16, a document nested deeper than 600, and
-an `ifc` attribute outside a small per-class allowlist or a literal enumeration value that is
-not an enumeration name. The allowlist covers the example classes only. Lowering does not
-check: the `default` of a material, slot or later-release input; that an input without a
-default is optional; that a `range` is in order or holds the `default`; that `ifc.type` reads
-no instance-scoped input or context. It accepts a v1.0 `repeat` over a shared `use` or an
-`element`, which the later-release previews use. A flex case's `error` takes `range`, `step` or
-`evaluation` (an error reaching a port or property), stand-ins for the M0 error codes.
+Lowering rejects, besides the expression rules: a `language` other than `ifcx-param/1.0` to
+`ifcx-param/1.3`, an id outside the id grammar, a `version` that is not Semantic Versioning 2.0.0,
+a URI member that is not an absolute `https` URI, an unknown member of an input, port, envelope,
+check, derived value, enum member, flex case or classification entry, an unknown input type, a
+derived value, interface output, or `lookup` or `property` column whose `type` is not a value
+type, a `step` of zero or below, a `default`, `range` bound or `step` that is not a literal of the
+input's type, a `range` that is not two bounds or whose first bound is greater than its second, a
+`default` outside its range or off its step, a `range` or `step` on an input that is neither a
+quantity nor an integer, an angle whose `range` and `step` mix `deg` with another unit, a
+schedulable input without `uri`, an enum member id outside the id grammar, a port without `size`
+outside `CABLE`, an envelope other than a `block`, a field read from an input, derived value,
+table or enum, a `lookup` on a catalog or undeclared table, a `pow` exponent above 16, a document
+nested deeper than 600, and an `ifc` attribute outside a small per-class allowlist or a literal
+enumeration value that is not an enumeration name. The allowlist covers the example classes only.
+Lowering writes every enum member as an object.
+
+In a document that declares `ifcx-param/1.0` it also rejects: a top-level, `interface` or
+representation entry member outside the v1.0 lists, an op that is not a v1.0 op or a member that op
+does not list, a `context` member on the definition or on a `use` op, a field path, a builtin or
+input type of a later release, and a repeat body holding a shared `use` or an `element` at any
+depth. Documents that declare a later release get none of these checks.
+
+Lowering does not check: the `default` of a material, slot or later-release input; that an input
+without a default is optional; that `ifc.type` reads no instance-scoped input or context; a missing
+`language`. A flex case's `error` takes `range`, `step` or `evaluation` (an error reaching a port
+or property), stand-ins for the M0 error codes.
 
 ### What `verify.mjs` checks
 
@@ -88,7 +96,9 @@ target, or marked by a `*Type` class, a row or catalog fields) and failed first 
 record, no baked children); a baked node no record lists is reported as a note, not a
 failure, since it may await compaction;
 `inputsHash` and `sourceHash`; derived record members by role (occurrence or generated child,
-parametric host with both `cuts` and `baseKnown`, plain host); ranges and steps of the
+parametric host with both `cuts` and `baseKnown`, plain host), with `outputs` only in records of a
+definition after v1.0; a record `language` equal to its definition's and `ports` present exactly
+when the definition declares ports; ranges and steps of the
 values an instance is evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
 properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the
 record's `context`; classification and catalog fields present exactly when the source
@@ -122,8 +132,9 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
 - Load rules beyond those listed above: the input and op id grammar (including NFC and
   `true`/`false`), the shared namespace and its duplicates, op-id uniqueness, cycles,
   duplicate lookup key tuples, the AST depth cap, the arity of builtins whose signature is
-  pending, closed member lists of ops, and expression text left in an unevaluated member of a
-  canonical document.
+  pending, closed member lists of ops in documents after v1.0, undeclared names, the geometry
+  validity rules of the sketch's Representations section, and expression text left in an
+  unevaluated member of a canonical document.
 - Enumeration membership of `ifc` values against the IFC schema.
 - The document's literal-only `flex` and `migrations` and its structural identity members:
   lowering keeps an AST node or expression text there.
@@ -137,8 +148,8 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
   the name) fails with "cannot resolve nested child name", and a non-shared `use` whose
   definition is not embedded or generates children fails with "cannot check generated
   children". No example has one.
-- The values of record stamp fields `evaluator`, `language` and `tolerance`, and that the
-  `*Type` edge name matches the class.
+- The values of record stamp fields `evaluator` and `tolerance`, and that the `*Type` edge name
+  matches the class.
 - `Clearance` visibility, part material edges, and that generated children carry every
   resolved input.
 - Catalog field rules: `manufacturer` and `uri` absent on both sides pass; `status` values and

@@ -220,7 +220,9 @@ export function verify(file) {
     const A = composed(n);
     const role = ROLES[!A['ifclite::param::ref'] ? 'plainHost'
       : Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown') ? 'parametricHost' : 'instance'];
-    const [required, optional] = role.members;
+    const [required, optional0] = role.members;
+    // `outputs` (a host's interface outputs) is a v1.1 member: a record of a v1.0 definition has none.
+    const optional = pinned(A)?.language === 'ifcx-param/1.0' ? optional0.filter((k) => k !== 'outputs') : optional0;
     ok(required.every((k) => Object.hasOwn(rec, k)) && Object.keys(rec).every((k) => required.includes(k) || optional.includes(k)), `${role.label} record members ${n.path}`);
     // Every baked child edge has an outputDigest entry and every entry names a baked child edge.
     const bakedEdges = Object.entries(n.children || {}).filter(([, p]) => baked.has(p)).map(([k]) => k).sort();
@@ -245,6 +247,8 @@ export function verify(file) {
     if (!ok(doc?.kind === 'definition', `pinned definition embedded for ${n.path}`)) return;
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
+    ok(rec.language === doc.language, `record language is the definition's ${n.path}`);
+    ok(Object.hasOwn(rec, 'ports') === Object.hasOwn(doc.interface || {}, 'ports'), `record ports present exactly when the definition declares ports ${n.path}`);
     const key = definitionKey(doc.id);
     // Value, slot and bind keys name the pinned definition's declared inputs and contexts only; a
     // slot key names a slot input and a value key any other.

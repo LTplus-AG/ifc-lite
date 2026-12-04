@@ -4,8 +4,9 @@ No person or organisation outside the project has reviewed this work.
 
 Each round lists what was examined, what was run and what changed. Every changed decision
 is a draft for the owner ([ADRs](adr/README.md)). Runs are labelled run natively, compiled
-only for wasm32, or not run. A run marked "code not published" cannot be repeated from this folder; the
-example tools in [examples/tools/](examples/tools/README.md) are the only published code.
+only for wasm32, or not run. A run marked "code not published" cannot be repeated from this
+folder; the example tools in [examples/tools/](examples/tools/README.md) are the only
+published code.
 Current state: the [open points](examples/README.md#open-points) and
 [what was run](examples/README.md#what-was-run).
 
@@ -96,7 +97,7 @@ by 164 probes, of which the sketch left 56 open; consistency across all document
 Findings: 5 blocker, 21 major, 33 minor (expressions 4, 9, 7; documents 1, 12, 26).
 Run natively (code not published): a second program written from the sketch alone, using the
 platform math library. It matched every embedded document, pin, hash and baked path and all
-thirteen flex cases in both example files. Run natively: the steps in
+ten flex cases embedded in the two example files. Run natively: the steps in
 [what was run](examples/README.md#what-was-run).
 Changed: a token grammar, an operand-type table and one-line definitions of the rounding and
 lookup builtins; the `context` declaration shape and how context enters the hashes; one
@@ -121,10 +122,29 @@ policy; new resource bounds; port `when`; one value-type table.
 Examined: a structural edit of the sketch, which found 57 forward or undefined references and
 27 pending v1.0 rules; a third independent implementation from the sketch alone; an IFC4
 export written by hand from the documents alone.
-Findings: export 14 blocker, 11 major, 10 minor.
+Findings: structure 57 forward or undefined references and 27 pending rules; third
+implementation 8 gaps; export 14 blocker, 11 major, 10 minor.
 Run natively (code not published): the third implementation, which matched everything except
-one source hash, caused by a sketch sentence since corrected; the export of the catalog
-example under the new mapping, 0 schema and rule issues in IfcOpenShell 0.8.2, parsed in ifc-lite.
+one source hash, caused by a sketch sentence since corrected; an IFC4 export of the catalog
+example written before the mapping existed, 0 schema and rule issues in IfcOpenShell 0.8.2
+after one fix, parsed in ifc-lite.
 Changed: the sketch restructured into a v1.0 part in dependency order, later-release parts and
-annexes with one open-items list; one step rule for every stepped type; a stored key for
-evaluated IFC attributes; the [export mapping](export-ifc4.md).
+annexes with one open-items list; where an ADR and the sketch differ, the sketch governs; one
+step rule for every stepped type; a stored key for evaluated IFC attributes; the
+[export mapping](export-ifc4.md).
+
+## Round 10
+
+Examined: an IFC4 and IFC4.3 schema audit of the export page that built and validated files; a
+cold read of Part 1 by a reader who recomputed the basin and elbow hashes from the text;
+cross-document consistency; a fourth independent implementation from the sketch alone.
+Findings: consistency 33; implementer 5 blocker, 16 major, 9 minor; export 3 blocker,
+10 major, 12 minor.
+Run natively (code not published): the fourth implementation, which matched every hash and
+all 13 flex cases and, reading v1.0 literally, rejected the later-release previews; the
+catalog example exported as IFC4 and IFC4X3_ADD2, which failed validation until two export
+rows were fixed, then 0 issues in IfcOpenShell 0.8.2 ([what was run](export-ifc4.md)).
+Changed: a language string per release; context in v1.0 limited to `handedness`; a meshes
+paragraph marked placeholder; writer-chosen material node paths; a type-node step list;
+member kinds moved; a consequence for every rule that lacked one; ADRs aligned with the
+sketch; v1.0 export rows apart from hosted openings, catalog fields in their own set.

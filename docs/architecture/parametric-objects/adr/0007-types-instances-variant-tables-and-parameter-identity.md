@@ -20,24 +20,26 @@ cross-definition identity: `Width` from two manufacturers schedules as two colum
 
 ## Considered Options
 
-* `inherits` for type to instance, one key per stable input id, tables in the definition or in data packages, labels and dictionary URIs as metadata
+* `inherits` for type to instance, one key per stable input id, tables in the definition or in data
+  packages, labels and dictionary URIs as metadata
 * One object-valued parameters attribute per node
 * One IFCX node per table row
 * GUID per parameter, Revit style
 
 ## Decision Outcome
 
-Chosen option: "`inherits`, one key per stable input id". A type node carries
-`ifclite::param::ref`, `catalog`, `classification` and
-`ifclite::param::value::<definitionKey>::<inputId>` keys
-([0001](0001-ifcx-extension-namespace.md)). Occurrences inherit it through the edge named
-after their class (`windowType`, `sanitaryTerminalType`) and override single keys. Inputs
-declare `scope: type | instance` (default `type`). Detail is in the
-[spec sketch](../spec-sketch.md#tables-and-data-packages).
+Chosen option: "`inherits`, one key per stable input id". A type node carries its class,
+`ifclite::param::ref`, `catalog`, `classification`, `ifc` and `row`, the
+`ifclite::param::value::<definitionKey>::<inputId>` keys a writer set, and the type-scoped
+`properties` ([0001](0001-ifcx-extension-namespace.md)). Occurrences inherit it through the edge
+named after their class (`windowType`, `sanitaryTerminalType`) and override single keys. Inputs
+declare `scope: type | instance` (default `type`). Detail is in the [spec
+sketch](../spec-sketch.md#tables-and-data-packages).
 
 * **Identity.** Each input has a stable id (`[a-z][A-Za-z0-9]*`), part of the value key.
   Its type, enum included, is fixed for that id; a change needs a `rename` migration. An
-  enum may grow by appending members; a member is an id or `{id, code?, label?}`. In IFCX an
+  enum may grow by appending members; a member is an id or `{id, code?, label?}`, and
+  lowering writes every member as an object. In IFCX an
   enum value is its member id, typed `String`; validation checks membership against the
   pinned definition.
 * **Unset inputs.** A missing value key or a `null` cell leaves an input unset. Reading an
@@ -45,14 +47,14 @@ declare `scope: type | instance` (default `type`). Detail is in the
   inside `isSet(name)`, and arithmetic on it is an error.
 * **Labels and UI.** `label` maps BCP 47 language tags to text, for inputs, enum members
   and catalog text. `displayUnit`, on inputs, property columns and properties, keeps a
-  curated presentation unit over SI storage. `ui`
-  holds literal `group`, `order`, `tooltip`, `hidden`, `readOnly`, and expression-valued
-  `enabled` and `visible`. None of these affect evaluation.
+  curated presentation unit over SI storage. `ui` holds expression-valued `enabled` and
+  `visible`; literal `group`, `order`, `tooltip`, `hidden` and `readOnly` are proposed and
+  open ([Annex C](../spec-sketch.md#annex-c-open-items)). None of these affect evaluation.
 * **Schedule identity.** An input marked `schedulable: true` requires a `uri`; schedules
   group by `(uri, portCode?)`, where `portCode` names the port a per-connection feature
   belongs to. A bSDD URI is preferred; otherwise any https URL with dimension and unit per
   ISO 23386.
-* **Classification.** `classification: [{system, code, version, uri}]` on a definition is
+* **Classification.** `classification: [{system, code, version?, uri?}]` on a definition is
   copied to each of its type nodes; a type node carries it exactly when the definition does.
   It is exported with `IfcRelAssociatesClassification`. A definition may declare
   `frameConvention: "etim-mc"`; a lint then checks origin and axes against that convention.
@@ -89,6 +91,6 @@ declare `scope: type | instance` (default `type`). Detail is in the
 * No new composition machinery is needed, and edits to commercial catalog
   columns do not touch geometry hashes.
 * Two manufacturers' widths schedule together when they cite the same URI.
-* Publishers must pick URIs; a validator flags schedulable inputs without one.
-* Readers must keep `inherits` edges rather than flatten them, which ifc-lite
-  does not do today ([implementation plan](../implementation.md#type-nodes-and-properties-in-ifc-lite)).
+* Publishers must pick URIs; a schedulable input without one is a load error.
+* Readers must keep `inherits` edges rather than flatten them, which ifc-lite does not do today
+  ([implementation plan](../implementation.md#type-nodes-and-properties-in-ifc-lite)).

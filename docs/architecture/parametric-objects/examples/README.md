@@ -15,13 +15,19 @@ files embed the canonical form of every definition and package they use.
 | [pipe-elbow-dims.json](pipe-elbow-dims.json) | v1.0 | canonical | Lookup package with `keys` and `lookup` columns, read by the elbow. Document digest `sha256-4410dbcc6a276be625bfe9f7545c63bfef6a5582af5314f103a684a8a7c7b2f0`. |
 | [lever-handle.json](lever-handle.json) | v1.0 | canonical | Nested hardware. Document digest `sha256-304c23bed51decaec839fa4f6ed093d25c0988d8c412128d5155bf3a2bf9321b`, pinned by the window and the door. |
 | [catalog-products.ifcx](catalog-products.ifcx) | v1.0 | | Three basins (two rows, one shared baked `Body`) and one elbow, with type nodes, classification, catalog fields, ports, `Clearance` envelopes, embedded definitions and both packages. No imports. |
-| [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-b06937ffe3b68524c110382c42c8c7a9d734a17295c4857c1a939dd37fbd0511`. |
+| [casement-window.json](casement-window.json) | v1.1 preview | source | Hosted window: datums, slot, keyed handles, `Void`, plan symbols. Document digest `sha256-20f49241063f22fe7df7c60986be75a37c46c7fb8dcf4821ddabbbea8260919d`. |
 | [casement-in-wall.ifcx](casement-in-wall.ifcx) | v1.1 preview | | Window in a plain wall: `BodyBase`, cut `Body`, `Void`, generated handles, embedded window and handle definitions. No imports. |
-| [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-660ba71678c8efc6ff65d662634f9f83ba8da50fe53ee4975c8efde46bef9814`. |
+| [interior-door.json](interior-door.json) | v1.1 preview | source | Hosted door with handing, swing, two shared handles and a catalog package. Document digest `sha256-e7c3ad94227ca84e5a92c19cf7b116256574d4aeb355d72feb88a04f9d81b4f6`. |
 | [interior-door-catalog.json](interior-door-catalog.json) | v1.1 preview | canonical | Catalog package with `input` and `article` columns. Document digest `sha256-aed5b44622bb89ab75cf72c94e0745565ad8c647639a61f9219882b8e9871c20`. |
 | [wall.json](wall.json) | v1.2 draft | source | Path input, layer set, levels, join clips, interface output. |
 | [railing.json](railing.json) | v1.3 draft | source | Path functions, nested `repeat` over `element`. |
 | [stair.json](stair.json) | v1.3 draft | source | Derived pitch frame, nested elements. |
+
+Each document's `language` names the lowest release whose constructs it uses
+([Release](../spec-sketch.md#definition-documents)): the basin, elbow, handle and the three
+packages declare `ifcx-param/1.0`, the window and door `ifcx-param/1.1`, the wall
+`ifcx-param/1.2`, and the railing and stair `ifcx-param/1.3`. A derived record's `language` is its
+definition's.
 
 The scripts that generate and check these files are in [tools/](tools/README.md).
 
@@ -33,7 +39,7 @@ Every step ran natively on 2026-12-04 in a standalone copy of this folder, follo
 inline and the files carry no imports.
 
 1. **Generation.** `node tools/build.mjs . "$EXT/schemas" "$EXT/build.log"`. All 7 source
-   definitions lower without error (wall 22, railing 31, stair 47, window 157, door 86, basin
+   definitions lower without error (wall 22, railing 31, stair 47, window 156, door 86, basin
    29, elbow 25 expressions). The 13 flex cases of the basin, elbow, window and door pass
    bit-exact with the example tool's scalar evaluator, the window's and door's with the host
    context each case states. The tools do not run the flex cases of the v1.2 and v1.3 drafts.
@@ -42,17 +48,19 @@ inline and the files carry no imports.
    ([what it checks](tools/README.md#what-verifymjs-checks)):
 
    ```
-   catalog-products.ifcx: 277 checks, 0 failures
-   casement-in-wall.ifcx: 188 checks, 0 failures
+   catalog-products.ifcx: 285 checks, 0 failures
+   casement-in-wall.ifcx: 194 checks, 0 failures
      generated child handle:sash1 -> c79d1f0d-8531-5a03-ac5b-b70f4e291478, GlobalId 37dHyDXJ5Q0wnRjmzEAHHu
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `124 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `136 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from a `packages/ifcx/dist` built from a checkout whose `packages/ifcx/src`
-   is identical to this branch:
+   is identical to this branch. This step ran before the window and door moved to
+   `ifcx-param/1.1` and the window's `Height` moved to its type node, and has not been re-run on
+   the current casement file:
 
    ```
    catalog-products.ifcx
@@ -99,7 +107,8 @@ window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut,
 3. **Illustrative values.** Every value was computed with V8's `Math.sin`, `Math.cos` and
    `Math.tan`, not the pinned reference math library, and with a lowering that M0 will fix.
    Digests, the elbow's 45° setback and the meshes will change. Meshes are rounded to 1 µm
-   with 16 and 8 × 16 segment counts, not the normative segment-count rules.
+   with 16 and 8 × 16 segment counts, not the normative segment-count rules; the sketch's
+   [Meshes](../spec-sketch.md#meshes) section describes what the tools write.
 4. **2D bake carrier.** How one child carries several styled curve sets is open, so the
    v1.1 preview bakes `Body` only; `FootPrint@PLAN_VIEW` is not in the file.
 5. **Properties `prop@v5a` lacks.** The elbow's nominal diameter uses the publisher key

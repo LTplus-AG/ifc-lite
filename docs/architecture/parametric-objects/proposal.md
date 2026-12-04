@@ -99,8 +99,8 @@ bSDD's documentation says "There is no field in bSDD to define the exact equatio
 formula in a machine-interpretable form." A definition supplies that equation for one product.
 
 **IDS** 1.0 targets IFC2X3, IFC4 and IFC4X3_ADD2, not IFC5, so it applies to the planned IFC
-export: one IDS file would check the exported entity, classification and `IfcxParam_Values`.
-It cannot show that a formula was evaluated correctly.
+export: one IDS file would check the exported entity, classification, `IfcxParam_Values` and
+`IfcxParam_Catalog`. It cannot show that a formula was evaluated correctly.
 
 **ISO 23387:2025** describes machine-interpretable data templates linked to ISO 12006-3
 dictionaries; an input URI can point at a property defined through one.

@@ -25,21 +25,22 @@ NISTIR 7433; USD procedurals without baked fallbacks show nothing
 
 ## Decision Outcome
 
-Chosen option: "always baked": every successfully evaluated instance stores its geometry.
-Each baked representation is a child node of the occurrence, marked
-`ifclite::param::baked: {outputDigest}`. The occurrence carries an `ifclite::param::derived`
-record with `inputsHash`, `sourceHash`, a per-representation `outputDigest` map,
-`dependencies`, evaluator id, language version, resolved context, ports and an
-informational `tolerance`. Preimages are in the [spec sketch](../spec-sketch.md#hashes); all
-are SHA-256 over RFC 8785, written `sha256-<hex>`.
+Chosen option: "always baked": every successfully evaluated instance stores its geometry. Each baked
+representation is a child node of the occurrence, marked `ifclite::param::baked: {outputDigest}`.
+The occurrence carries an `ifclite::param::derived` record with `inputsHash`, `sourceHash`, a
+per-representation `outputDigest` map, `dependencies`, evaluator id, language version, resolved
+context, ports and a `tolerance` whose meaning is open ([Annex
+C](../spec-sketch.md#annex-c-open-items)). Preimages are in the [spec
+sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha256-<hex>`.
 
 * **Output digest.** Computed over the baked node's own attributes in layer-composed form,
   marker excluded, and its own `inherits` (`{}` when absent). Writing and verification use
   this one rule. A node that a baked node inherits from carries no geometry, visibility or
   transform attributes, which verification checks.
-* **Content paths.** A baked node's path is UUIDv5 over `"baked/" + outputDigest`, so
-  identical canonical node payloads, including inheritance references, share one path. Distinct projections get distinct paths only as far as SHA-256 and
-  UUIDv5 resist collisions; a reader compares the full digest, never the path alone.
+* **Content paths.** A baked node's path is UUIDv5 over `"baked/" + outputDigest`, so identical
+  canonical node payloads, including inheritance references, share one path. Distinct projections
+  get distinct paths only as far as SHA-256 and UUIDv5 resist collisions; a reader compares the full
+  digest, never the path alone.
 * **What is baked.** A v1.0 bake profile may list `Body` and `Clearance`. `Body` is required
   only when the definition's Body representation yields geometry; output made only of
   child elements is allowed. When the effective profile includes `Clearance`, each declared
@@ -58,7 +59,7 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
   [Hashes](../spec-sketch.md#hashes) section.
 * **Reader status.** A reader reports `current` only after evaluating locally against its
   pin list. A reader that only checks stamps and digests, or skips the digest check,
-  reports `unverified` ([glossary](../spec-sketch.md#instance-status)).
+  reports `unverified` ([instance status](../spec-sketch.md#instance-status)).
 * **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
   keeps the stored body and adds a diagnostic. Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked

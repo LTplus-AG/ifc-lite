@@ -3,7 +3,7 @@
   "kind": "definition",
   "id": "example.org/stairs/straight-flight",
   "version": "0.1.0",
-  "language": "ifcx-param/1.0",
+  "language": "ifcx-param/1.3",
   "class": "IfcStair",
   "licence": "Apache-2.0",
   "outputGrant": "ifcx-param-output-1.0",

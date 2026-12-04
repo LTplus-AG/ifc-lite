@@ -11,15 +11,15 @@ decision-makers: Louis Trümpler
 
 ## Context and Problem Statement
 
-What may a definition contain to compute its result? Research reports 03, 04 and 07 make
-the same point: constraint solvers do not give the same answer across implementations
-(multiple valid roots, initial-guess dependence), and STEP parametric exchange failed
-partly on this ([03](../research/03-bricscad-autocad.md), [04](../research/04-catia-mcad-codecad.md),
-[07](../research/07-ecosystem-runtime.md)). Script-based systems (GDL, PythonParts,
-Grasshopper) are expressive but tied to one interpreter and hard to specify or sandbox
-([02](../research/02-gdl-pythonparts.md)). Most door, window and casework families are
-reference planes locked by offsets, equal spacing and labelled dimensions; their authors are
-not programmers and should not have to compute every coordinate by formula.
+What may a definition contain to compute its result? Research reports 03, 04 and 07 make the same
+point: constraint solvers do not give the same answer across implementations (multiple valid roots,
+initial-guess dependence), and STEP parametric exchange failed partly on this
+([03](../research/03-bricscad-autocad.md), [04](../research/04-catia-mcad-codecad.md),
+[07](../research/07-ecosystem-runtime.md)). Script-based systems (GDL, PythonParts, Grasshopper) are
+expressive but tied to one interpreter and hard to specify or sandbox
+([02](../research/02-gdl-pythonparts.md)). Most door, window and casework families are reference
+planes locked by offsets, equal spacing and labelled dimensions; their authors are not programmers
+and should not have to compute every coordinate by formula.
 
 ## Decision Drivers
 

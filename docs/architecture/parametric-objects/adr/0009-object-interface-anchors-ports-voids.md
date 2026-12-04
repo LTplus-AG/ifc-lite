@@ -64,7 +64,7 @@ change. A writer without it writes only the opening; the host is then cut pendin
 reader sees because a composed `Void` is missing from `cuts`. `Body` is authoritative for
 display, clash and net quantities; `BodyBase` serves re-cutting, gross quantities and
 export. `BodyBase` is written only when the geometry is known to be uncut; otherwise the
-record says `baseKnown: false` and opening deletes are refused. The public hello-wall
+record says `baseKnown: false` and removing or moving an opening is refused. The public hello-wall
 sample stores its wall already cut.
 
 ### Consequences

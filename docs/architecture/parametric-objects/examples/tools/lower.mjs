@@ -4,7 +4,7 @@
 
 // Expression text to canonical AST, lowering by position, and the load rules on a lowered document.
 import { jcs, own } from './canon.mjs';
-import { UNITS, VALUE_TYPES, decimalToDouble, norm, quantity, si } from './units.mjs';
+import { UNITS, VALUE_TYPES, decimalToDouble, norm, onStep, quantity, si } from './units.mjs';
 
 const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach((ops, i) => ops.split(' ').forEach((o) => { PRIO[o] = i + 1; }));
 const ast = (op, ...args) => ({ op, args });
@@ -250,10 +250,9 @@ const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'
 const IFC_ATTRIBUTES = {
   type: {
     '*': { PredefinedType: 'enum', ElementType: 'text', Description: 'text' },
-    IfcWindow: { PartitioningType: 'enum', OperationType: 'enum', ParameterTakesPrecedence: 'bool', ConstructionType: 'enum',
-      Sizeable: 'bool', UserDefinedPartitioningType: 'text' },
-    IfcDoor: { OperationType: 'enum', ParameterTakesPrecedence: 'bool', ConstructionType: 'enum', Sizeable: 'bool',
-      UserDefinedOperationType: 'text' },
+    // The attributes IfcWindowType and IfcDoorType have in IFC4 and IFC4.3.
+    IfcWindow: { PartitioningType: 'enum', ParameterTakesPrecedence: 'bool', UserDefinedPartitioningType: 'text' },
+    IfcDoor: { OperationType: 'enum', ParameterTakesPrecedence: 'bool', UserDefinedOperationType: 'text' },
   },
   occurrence: {
     '*': { PredefinedType: 'enum', ObjectType: 'text', Description: 'text', Tag: 'text' },
@@ -271,8 +270,65 @@ function checkIfc(map, kind, cls, where) {
     if (allowed[k] !== 'text' && isLitOf(v, (x) => typeof x === 'string') && !ENUMERATION_NAME.test(v.args[0])) throw new Error(`${where}.${k} is not an enumeration value`);
   }
 }
+// Releases. A document declares the lowest release whose constructs it uses. This tool reads every
+// release up to v1.3, so any other language is a load error; the v1.0 rules below bind a document
+// that declares ifcx-param/1.0.
+export const LANGUAGES = ['ifcx-param/1.0', 'ifcx-param/1.1', 'ifcx-param/1.2', 'ifcx-param/1.3'];
+const V10_MEMBERS = {
+  definition: ['form', 'kind', 'id', 'version', 'language', 'class', 'manufacturer', 'uri', 'classification', 'frameConvention',
+    'licence', 'outputGrant', 'disclaimer', 'enums', 'inputs', 'tables', 'derived', 'checks', 'representations', 'interface',
+    'properties', 'ifc', 'migrations', 'flex', 'label', 'description'],
+  package: ['form', 'kind', 'id', 'version', 'for', 'language', 'licence', 'outputGrant', 'columns', 'rows', 'keys', 'migrations',
+    'label', 'description'],
+  interface: ['anchors', 'ports', 'envelopes', 'label', 'description'],
+  representation: ['identifier', 'targetView', 'when', 'ops', 'label', 'description'],
+};
+// The v1.0 ops and their members beyond the common ones (the Ops table of the sketch).
+const V10_COMMON = ['id', 'op', 'when', 'emit', 'at', 'label', 'description'];
+const SOLID = ['material', 'part'];
+const V10_OPS = {
+  rectangle: ['x', 'y', 'origin'], rectangleHollow: ['x', 'y', 'wall', 'origin'], circle: ['radius', 'origin'],
+  circleHollow: ['radius', 'wall', 'origin'], polygon: ['points'], block: ['x', 'y', 'z', ...SOLID],
+  extrude: ['profile', 'depth', ...SOLID], revolve: ['profile', 'angle', ...SOLID], difference: ['of', ...SOLID], union: ['of', ...SOLID],
+  group: ['ops'], place: ['of'], mirror: ['of', 'plane'], switch: ['on', 'cases'],
+  repeat: ['count', 'max', 'index', 'key', 'keyKind', 'body'], use: ['ref', 'slot', 'values', 'shared'],
+  element: ['class', 'material', 'ifc', 'representations', 'properties'],
+};
+const LATER_OPS = new Set(['get', 'lambda', 'isBound', 'range', 'map', 'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
+// The v1.0 rules: closed member lists, no context but the reserved handedness (so no `context`
+// member and no field path), no later builtin or input type, and no shared `use` or `element` in a
+// repeat body.
+function v10Checks(d) {
+  closed(d, V10_MEMBERS[d.kind === 'package' ? 'package' : 'definition'], 'a v1.0 document');
+  if (d.interface) closed(d.interface, V10_MEMBERS.interface, 'interface in v1.0');
+  for (const [id, inp] of Object.entries(d.inputs || {})) if (LATER_INPUT_TYPES.has(inp.type)) throw new Error(`inputs.${id}: ${inp.type} is not a v1.0 input type`);
+  const ops = (x, inRepeat, where) => {
+    if (Array.isArray(x)) return x.forEach((o, i) => ops(o, inRepeat, `${where}[${i}]`));
+    if (!isPlainObject(x)) return;
+    if (!Object.hasOwn(V10_OPS, x.op)) throw new Error(`${where}: ${x.op} is not a v1.0 op`);
+    closed(x, [...V10_COMMON, ...V10_OPS[x.op]], `${where} (${x.op} in v1.0)`);
+    if (inRepeat && ((x.op === 'use' && x.shared) || x.op === 'element')) throw new Error(`${where}: a v1.0 repeat body holds no shared use or element`);
+    const inner = inRepeat || x.op === 'repeat';
+    for (const k of ['profile', 'body', 'ops']) if (x[k] !== undefined) ops(x[k], inner, `${where}.${k}`);
+    for (const [c, v] of Object.entries(x.cases || {})) ops(v, inner, `${where}.cases.${c}`);
+    if (x.op === 'element') reps(x.representations || [], inner, `${where}.representations`);
+  };
+  const reps = (list, inRepeat, where) => list.forEach((r, i) => {
+    closed(r, V10_MEMBERS.representation, `${where}[${i}]`); ops(r.ops || [], inRepeat, `${where}[${i}].ops`);
+  });
+  reps(d.representations || [], false, 'representations');
+  const visit = (n) => {
+    if (LATER_OPS.has(n.op)) throw new Error(`${n.op} is not a v1.0 builtin`);
+    if (n.op === 'ref' && n.args.length > 1) throw new Error(`${n.args.join('.')}: no v1.0 name has fields`);
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visit(a);
+  };
+  const walk = (x) => { if (isAstNode(x)) return visit(x); if (x && typeof x === 'object') Object.values(x).forEach(walk); };
+  walk(d);
+}
 // Load rules on a lowered document that the lowering itself does not enforce.
 function loadChecks(d) {
+  if (Object.hasOwn(d, 'language') && !LANGUAGES.includes(d.language)) throw new Error(`language ${JSON.stringify(d.language)} is not a release this loader implements`);
+  if (d.language === LANGUAGES[0]) v10Checks(d);
   if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
   if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
   if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
@@ -311,6 +367,14 @@ function loadChecks(d) {
     }
     if (Object.hasOwn(inp, 'step') && !(si(inp.step) > 0)) throw new Error(`inputs.${id}: step must be positive`);
     if (new Set(bounds.map((b) => b?.u === 'deg')).size > 1) throw new Error(`inputs.${id}: range and step mix deg with another angle unit`);
+    // Range bounds are inclusive. A reversed range, or a default outside the range or off the step, is a load error.
+    const range = Array.isArray(inp.range) ? inp.range : null;
+    if (range && si(range[0]) > si(range[1])) throw new Error(`inputs.${id}: range is reversed`);
+    if (stepped && inp.default !== undefined && inp.default !== null) {
+      const v = si(inp.default);
+      if (range && (v < si(range[0]) || v > si(range[1]))) throw new Error(`inputs.${id}: default outside its range`);
+      if (Object.hasOwn(inp, 'step') && !onStep(v, inp.step, range ? range[0] : null)) throw new Error(`inputs.${id}: default off its step`);
+    }
     if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
     if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);
     if (isPlainObject(inp.default) && Object.hasOwn(inp.default, 'uri')) https(inp.default.uri, `inputs.${id}.default.uri`);
@@ -438,6 +502,10 @@ export function lower(doc) {
       }
       out[k] = nfcDeep(v);
     } else if (k === 'context') out[k] = checkStructural(v, k);
+    // Lowering writes every enum member as an object, so a string member and {id} give one document.
+    else if (k === 'enums' && isPlainObject(v)) {
+      out[k] = Object.fromEntries(Object.entries(v).map(([n, ms]) => [n, Array.isArray(ms) ? ms.map((m) => (typeof m === 'string' ? { id: nfc(m) } : nfcDeep(m))) : nfcDeep(ms)]));
+    }
     else out[k] = nfcDeep(v);
   }
   for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);

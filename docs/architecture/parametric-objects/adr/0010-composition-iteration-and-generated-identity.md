@@ -36,12 +36,11 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
 * **`use`** has a required `id` and either `ref` (`{definition: "<id>@<version>", digest}`)
   or `slot` (a slot input's name). It binds nested inputs with expressions in the parent's
   scope (`values`), places the result with `at`, and passes context only when listed.
-* A **slot input** declares an IFC class and the inputs and ports a candidate must have.
-  Its value is `{definition, digest, values}`, stored as
-  `ifclite::param::slot::<definitionKey>::<inputId>`. A candidate lacking a required input
-  or port is a load error. Precedence, highest first: the `use` op's `values`, the slot
-  value's `values`, the nested defaults; a slot value setting an input the `use` binds is a
-  validation error.
+* A **slot input** declares an IFC class and the inputs and ports a candidate must have. Its value
+  is `{definition, digest, values}`, stored as `ifclite::param::slot::<definitionKey>::<inputId>`. A
+  candidate that lacks one of those inputs with that type, or one of those ports, is a validation
+  error. Precedence, highest first: the `use` op's `values`, the slot value's `values`, the nested
+  defaults; a slot value setting an input the `use` binds is a validation error.
 * `shared: true` makes the result a child element carrying class, pin, resolved values and
   baked `Body`. Without it the geometry merges into the parent's representations. A shared
   `use` outside any repeat (v1.0) is one child named by its op id; inside a keyed repeat
@@ -51,15 +50,17 @@ Chosen option: "`use`, `element` and keyed `repeat`". Detail is in the spec sket
   `properties`, `material` and its own `representations`.
   Elements may nest.
 * **`repeat`** takes a `count` expression, a literal `max`, an `index` binding and a `key`
-  expression. `key` is required when the body contains a `use` or an `element`, shared or
-  not, so every expansion has its own use-site address; a keyless repeat holds plain
-  geometry only. `count` outside `0..max` or not an integer, and two iterations with the same
-  key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` (v1.2, since
-  `map` needs a lambda) are the expression-level counterparts. Every expansion counts against the
-  [resource limits](0017-resource-limits.md).
-* **Identity.** A generated child's path is UUIDv5(identity namespace,
-  `<parent path>/<op id>` plus `/<key>` per enclosing `repeat`); its child name is
-  `<op id>[:<key>...]`, never containing `/`. The preimage uses the full use-site path, so
+  expression. `key` is required when the body contains a `use` or an `element`, shared or not, so
+  every expansion has its own use-site address; a keyless repeat holds plain geometry only. A
+  `count` that is not typed integer is a load error; `count` outside `0..max`, and two iterations
+  with the same key, are evaluation errors. `range(n, max)` and `map(list, x => expr, max)` (v1.2,
+  since `map` needs a lambda) are the expression-level counterparts. Every expansion counts against
+  the [resource limits](0017-resource-limits.md).
+* **Identity.** A generated child's path is UUIDv5(identity namespace, `<parent path>` then,
+  for each enclosing non-shared `use` and the op itself, `/<op id>` plus `/<key>` per
+  enclosing `repeat`, outermost first). Its child name is its use site (`<op id>` plus
+  `:<key>` per enclosing repeat, nested use sites joined by `/`) with `/` replaced by `~`,
+  so it never contains `/`. The preimage uses the full use-site path, so
   shared `use` children nested under different use sites get distinct GlobalIds
   ([generated identity](../spec-sketch.md#generated-identity)). The IFC GlobalId is the path
   compressed to IFC base-64. The same

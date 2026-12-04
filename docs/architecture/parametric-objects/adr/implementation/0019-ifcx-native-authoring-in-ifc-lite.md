@@ -31,18 +31,19 @@ only streaming STEP loads.
 
 Chosen option: "IFCX-native".
 
-* `rust/param` is the reference evaluator and the source of truth for every ifcx-param
-  hash. Its interface is resolve, evaluate, migrate. One exception to Rust as the source of
-  truth: `@ifc-lite/ifcx` computes document digests and `inputsHash` in TypeScript so that
-  readers without the wasm can compare stamps. Both languages share one RFC 8785
-  canonicaliser test vector set ([implementation plan](../../implementation.md)). It will also be published as a standalone crate, npm
-  package and wheel.
+* `rust/param` is the reference evaluator and the source of truth for every ifcx-param hash. Its
+  interface is resolve, evaluate, migrate. One exception to Rust as the source of truth:
+  `@ifc-lite/ifcx` computes document digests, `inputsHash` and `outputDigest` in TypeScript so that
+  readers without the wasm can compare stamps and verify baked nodes. Both languages share one RFC
+  8785 canonicaliser test vector set ([implementation plan](../../implementation.md)). It will also
+  be published as a standalone crate, npm package and wheel.
 * Geometry goes through the decoder-free API `rust/geometry` already exports
-  (`extrude_profile`, `clip_mesh`, and `ClippingProcessor::subtract_mesh` for M2 openings
+  (`extrude_profile`, `ClippingProcessor::subtract_operand` for `difference`, `clip_mesh`,
+  `kernel::mesh_bridge::union`, and `ClippingProcessor::subtract_mesh` for M2 openings
   only). The crate-private program constructors stay closed. M0 will determine what the
   existing public API can support on wasm32 and native, including budget-failure
-  reporting, and publish one per-op mapping. `rust/param` will tessellate `revolve` itself, unproven
-  until M0. There is no STEP fallback; an op the API cannot serve moves to the release
+  reporting, and publish one per-op mapping. `rust/param` will tessellate `revolve` itself,
+  unproven until M0. There is no STEP fallback; an op the API cannot serve moves to the release
   that needs it ([0005](../0005-geometry-ops-emit-procedural-tier.md)).
 * `packages/ifcx` declares an async `Evaluator` interface. Loaders inject an
   implementation from `packages/param-runtime`
@@ -75,8 +76,9 @@ Chosen option: "IFCX-native".
 * If M0 shows the existing API is not enough, `rust/geometry` needs new public surface,
   with its own review.
 * Hashing lives in two languages, so the shared canonicaliser vectors gate both.
-* `rust/param` joins the perf-sensitive paths, and its PRs need the perf verdict and
-  determinism pins that `AGENTS.md` requires.
+* `rust/param` joins the perf-sensitive paths, and its PRs need the perf verdict and determinism
+  pins that the [repository guidelines](https://github.com/LTplus-AG/ifc-lite/blob/main/AGENTS.md)
+  require.
 * `parseIfcx` must be refactored to share the finalize step it duplicates today, and that
   step becomes async.
 * Each commit costs a full reload until incremental recompose exists.

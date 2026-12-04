@@ -208,6 +208,14 @@ const cases = [
     windowOcc(f).attributes[P + 'ifc'].occurrence.OverallWidth = 1.6; }],
   ['casement: an ifc key on the plain host wall', 'caught', (f) => {
     plainHost(f).attributes[P + 'ifc'] = { occurrence: { PredefinedType: 'BOGUS' } }; }],
+  ['casement: the window repinned as ifcx-param/1.0, restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => { d.language = 'ifcx-param/1.0'; }); restamp(f, { source: true }); }],
+  ['casement: a handle record whose language differs from its definition', 'caught', (f) => {
+    node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'].language = 'ifcx-param/1.1'; }],
+  ['casement: empty ports in a handle record, whose definition declares none', 'caught', (f) => {
+    node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'].ports = {}; }],
+  ['casement: outputs in the record of the v1.0 handle', 'caught', (f) => {
+    node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'].outputs = {}; }],
   ['casement: unchanged', 'ignored', () => {}],
 ].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
 
@@ -544,7 +552,7 @@ const direct = [
     const at = (inp, v) => checkValues(lowered({ inputs: { x: inp } }), { x: v });
     const deg = (q) => ({ q, u: 'deg' }); const elbow = { type: 'angle', default: deg('90'), range: [deg('15'), deg('90')], step: deg('15') };
     const mm = { type: 'length', default: len('1'), range: [len('0.4'), len('3')], step: { q: '5', u: 'mm' } };
-    const n = { type: 'integer', default: 2, range: [1, 9], step: 2 };
+    const n = { type: 'integer', default: 3, range: [1, 9], step: 2 };
     return at(elbow, si(deg('45'))) === null && at(elbow, si(deg('90'))) === null && at(elbow, si(deg('50'))) === 'step'
       && at(mm, 1.405) === null && at(mm, 1.4049) === 'step' && at(n, 5) === null && at(n, 4) === 'step'; }],
   ['a step of zero or below is a load error', () =>
@@ -569,6 +577,48 @@ const direct = [
     && lowered({ kind: 'package', columns: { k: { role: 'lookup', type: { enum: 'DN' } } }, rows: {} }).columns.k.type.enum === 'DN'],
   ['the window and door flex cases, which read host context, pass bit-exact', () =>
     ['casement-window.json', 'interior-door.json'].every((f) => runFlex(source(f)).every((r) => !r.problems.length))],
+  ['a language other than the four release strings is a load error; each release string loads', () =>
+    ['ifcx-param/1.4', 'ifcx-param/2.0', 'ifcx-param/1', 1].every((language) => throws(() => lowered({ language })))
+    && ['1.0', '1.1', '1.2', '1.3'].every((r) => lowered({ language: `ifcx-param/${r}` }).language === `ifcx-param/${r}`)],
+  ['in a v1.0 document a context member, on the definition or on a use op, and a field path are load errors; in v1.1 they load', () => {
+    const v10 = { language: 'ifcx-param/1.0' }; const v11 = { language: 'ifcx-param/1.1' };
+    const ctx = { context: { host: { from: 'parent' } } };
+    const use = { representations: [{ identifier: 'Body', ops: [{ op: 'use', id: 'u', slot: 's', context: ['host'] }] }] };
+    const field = { derived: { t: { type: 'length', expr: '= host.thickness' } } };
+    return [ctx, use, field].every((d) => throws(() => lowered({ ...v10, ...d })) && !throws(() => lowered({ ...v11, ...d })))
+      && lowered({ ...v10, derived: { m: { type: 'boolean', expr: '= handedness == "mirrored"' } } }).derived.m.expr.op === '=='; }],
+  ['in a v1.0 document a repeat body holding a shared use or an element, at any depth, is a load error; in v1.1 it loads', () => {
+    const rep = (body) => ({ representations: [{ identifier: 'Body', ops: [{ op: 'repeat', id: 'r', count: 2, max: 2, index: 'i', key: '= "k"', body }] }] });
+    const bodies = [{ op: 'use', id: 'u', slot: 's', shared: true }, { op: 'element', id: 'e', class: 'IfcMember' },
+      { op: 'group', id: 'g', ops: [{ op: 'element', id: 'e', class: 'IfcMember' }] }];
+    return bodies.every((b) => throws(() => lowered({ language: 'ifcx-param/1.0', ...rep(b) })) && !throws(() => lowered({ language: 'ifcx-param/1.1', ...rep(b) })))
+      && !throws(() => lowered({ language: 'ifcx-param/1.0', ...rep({ op: 'use', id: 'u', slot: 's' }) })); }],
+  ['in a v1.0 document a member, op, op member, input type or builtin outside the v1.0 lists is a load error', () => [
+    { datums: { a: { plane: 'x', at: '= 0 m' } } }, { interface: { voids: { v: { op: 'block', id: 'b' } } } },
+    { interface: { outputs: { t: { type: 'length', expr: '= 1 m' } } } },
+    { representations: [{ identifier: 'Body', ops: [{ op: 'line', id: 'l', from: '= [0 m, 0 m]', to: '= [1 m, 0 m]' }] }] },
+    { representations: [{ identifier: 'Body', ops: [{ op: 'block', id: 'b', x: '= [0 m, 1 m]', clips: '= []' }] }] },
+    { inputs: { p: { type: 'path', optional: true } } }, { derived: { n: { type: 'length', expr: '= length(1)' } } },
+  ].every((d) => throws(() => lowered({ language: 'ifcx-param/1.0', ...d })))],
+  ['the v1.0 examples load as v1.0; each later-release example fails to load when it declares ifcx-param/1.0', () =>
+    ['wall-basin.json', 'pipe-elbow.json', 'lever-handle.json'].every((f) => source(f).language === 'ifcx-param/1.0')
+    && ['casement-window.json', 'interior-door.json', 'wall.json', 'railing.json', 'stair.json'].every((f) => {
+      const d = JSON.parse(readFileSync(`${EX}/${f}`, 'utf8')); return d.language !== 'ifcx-param/1.0' && throws(() => lower({ ...d, language: 'ifcx-param/1.0' })); })],
+  ['a reversed range, or a default outside its range or off its step, is a load error; bounds are inclusive', () => {
+    const w = (extra) => ({ inputs: { w: { type: 'length', ...extra } } });
+    const deg = (q) => ({ q, u: 'deg' });
+    return [w({ default: len('1'), range: [len('2'), len('0.5')] }), w({ default: len('3'), range: [len('0.5'), len('2')] }),
+      w({ default: len('1.05'), range: [len('0.5'), len('2')], step: { q: '100', u: 'mm' } }), w({ default: len('1.05'), step: { q: '100', u: 'mm' } }),
+      { inputs: { a: { type: 'angle', default: deg('50'), range: [deg('15'), deg('90')], step: deg('15') } } },
+      { inputs: { n: { type: 'integer', default: 4, range: [1, 9], step: 2 } } }].every((d) => throws(() => lowered(d)))
+      && !throws(() => lowered(w({ default: len('2'), range: [len('0.5'), len('2')], step: { q: '100', u: 'mm' } })))
+      && !throws(() => lowered(w({ default: len('0.5'), range: [len('0.5'), len('0.5')] }))); }],
+  ['a window type takes PartitioningType but not Sizeable, ConstructionType or OperationType, which IfcWindowType lacks', () =>
+    ['Sizeable', 'ConstructionType', 'OperationType'].every((k) => throws(() => lowered({ class: 'IfcWindow', ifc: { type: { [k]: '= "X"' } } })))
+    && !throws(() => lowered({ class: 'IfcWindow', ifc: { type: { PartitioningType: '= "SINGLE_PANEL"' } } }))],
+  ['lowering writes every enum member as an object; a string member and {id} give one canonical document', () => {
+    const a = lowered({ enums: { E: ['x', { id: 'y', label: { en: 'Y' } }] } }); const b = lowered({ enums: { E: [{ id: 'x' }, { id: 'y', label: { en: 'Y' } }] } });
+    return jcs(a) === jcs(b) && jcs(a.enums.E[0]) === '{"id":"x"}' && jcs(lowered(a)) === jcs(a); }],
 ];
 for (const [name, fn] of direct) {
   let pass = false; try { pass = fn(); } catch { pass = false; }

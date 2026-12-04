@@ -36,9 +36,9 @@ per row, is in [export-ifc4.md](../export-ifc4.md). In summary:
 |---|---|---|
 | Type | Specific `*Type`, one per IFCX type node, attributes only from `ifclite::param::ifc` ([types](../export-ifc4.md#types-and-occurrences)) | `IfcWindowStyle`, `IfcDoorStyle`, other `*Type` |
 | Geometry | Type `RepresentationMaps` only when all occurrences share one body, used through `IfcMappedItem`; otherwise per occurrence. An evaluating exporter may write `IfcExtrudedAreaSolid` where a baked-only one writes `IfcTriangulatedFaceSet` ([geometry](../export-ifc4.md#placement-and-geometry)) | meshes as `IfcFacetedBrep` |
-| Values and catalog fields | `IfcxParam_Values` (provisional name), IFC measure types, SI units; catalog fields except the package pin ([values](../export-ifc4.md#values-and-properties), [catalog](../export-ifc4.md#catalog-fields)) | same; `DefinitionDigest` in `IfcxParam_Values` |
+| Values and catalog fields | `IfcxParam_Values` (provisional name), IFC measure types, SI units; catalog fields except the package pin in `IfcxParam_Catalog` (provisional name) ([values](../export-ifc4.md#values-and-properties), [catalog](../export-ifc4.md#catalog-fields)) | same; `DefinitionDigest` in `IfcxParam_Values` |
 | Classification, materials, library reference | `IfcRelAssociatesClassification`, `IfcRelAssociatesMaterial`, `IfcRelAssociatesLibrary` on the type ([rules](../export-ifc4.md#materials-classification-library-reference)); layer and profile sets in [0015](0015-materials-and-layer-sets.md) | `IfcMaterialList`; profile sets lost; `ItemReference` for `Identification` |
-| Openings (v1.1) | Host from its uncut `BodyBase`; `IfcOpeningElement`, `IfcRelVoidsElement`, `IfcRelFillsElement` | same |
+| Openings (v1.1) | Host from its uncut `BodyBase`; `IfcOpeningElement`, `IfcRelVoidsElement`, `IfcRelFillsElement` ([hosted openings](../export-ifc4.md#hosted-openings-v11-direction)) | same |
 | Ports | `IfcDistributionPort` via `IfcRelNests` ([ports](../export-ifc4.md#ports)) | occurrence ports only |
 | Identity | node paths and keyed role GlobalIds ([identity](../export-ifc4.md#identity), [0010](0010-composition-iteration-and-generated-identity.md)) | same |
 | Representations | Subcontexts per `targetView` ([0016](0016-2d-symbols-and-representations.md)); `Clearance` envelopes kept | the proposed profile drops `Clearance` and reports the loss |
@@ -69,11 +69,11 @@ Not evaluable today: there is no suite, no IDS, no pinned version of the validat
 `ifc-gherkin-rules` commit, with a statement of whether warnings count) and no written
 EN 17549-2 subset. All four are M1d items ([plan](../implementation.md#milestones)).
 
-The IDS, one specification set each for `IFC4` and `IFC4X3_ADD2`, checks per suite case: the
-entity and `PredefinedType` of every type and occurrence; containment through
-`IfcRelContainedInSpatialStructure`; each `IfcxParam_Values` property by name, data type and
-exact value, required or prohibited per type node; patterns for `GTIN` and `GLN` and an
-enumeration for `Status`; classification system, code and URI; material; ports nested through
+The IDS, one specification set each for `IFC4` and `IFC4X3_ADD2`, checks per suite case: the entity
+and `PredefinedType` of every type and occurrence; containment through
+`IfcRelContainedInSpatialStructure`; each `IfcxParam_Values` and `IfcxParam_Catalog` property by
+name, data type and exact value, required or prohibited per type node; patterns for `GTIN` and `GLN`
+and an enumeration for `Status`; classification system, code and URI; material; ports nested through
 `IfcRelNests` with their `PredefinedType` and `FlowDirection`.
 
 IDS 1.0 cannot express these, so a script published with the suite checks them: the library

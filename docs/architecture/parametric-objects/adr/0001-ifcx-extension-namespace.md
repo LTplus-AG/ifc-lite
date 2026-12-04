@@ -11,16 +11,15 @@ decision-makers: Louis Trümpler
 
 ## Context and Problem Statement
 
-Where does the standard live, who governs it, and what do its IFCX keys look like? IFCX is
-alpha and its public repository holds preliminary examples; its procedural geometry, units
-and override semantics are not settled; what IFC5 contributors have said and drafted is in
-the [proposal](../proposal.md#relation-to-existing-work).
-Our own position, not a buildingSMART
-one, is that parametrics fits best as an optional domain extension ([research 05](../research/05-ifcx-ifc-parametrics.md)). By code
-reading at commit 1a63082, the reference validator rejects keys without a schema, keeps the
-last schema per key when it federates, and does not check integers, array bounds or
-references; the alpha reference viewer fetches import URLs without integrity checks. A
-successful load does not test conflicting schemas.
+Where does the standard live, who governs it, and what do its IFCX keys look like? IFCX is alpha and
+its public repository holds preliminary examples; its procedural geometry, units and override
+semantics are not settled; what IFC5 contributors have said and drafted is in the
+[proposal](../proposal.md#relation-to-existing-work). Our own position, not a buildingSMART one, is
+that parametrics fits best as an optional domain extension ([research
+05](../research/05-ifcx-ifc-parametrics.md)). By code reading at commit 1a63082, the reference
+validator rejects keys without a schema, keeps the last schema per key when it federates, and does
+not check integers, array bounds or references; the alpha reference viewer fetches import URLs
+without integrity checks. A successful load does not test conflicting schemas.
 
 ## Decision Drivers
 
@@ -31,7 +30,8 @@ successful load does not test conflicting schemas.
 
 ## Considered Options
 
-* Extension published from ifc-lite under its own prefix, proposed to buildingSMART once the evidence gate is met
+* Extension published from ifc-lite under its own prefix, proposed to buildingSMART once the
+  evidence gate is met
 * The `ifcx::param` prefix from day one
 * Inside the buildingSMART IFC5 process from day one
 * Independent foundation and spec, IFCX as one carrier
@@ -57,24 +57,23 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
 * Per-definition key families: `ifclite::param::value::<definitionKey>::<inputId>`,
   `ifclite::param::slot::<definitionKey>::<inputId>` and
   `ifclite::param::bind::<definitionKey>::<contextName>`.
-* Fixed keys: `ifclite::param::ref`, `row`, `catalog`, `classification`, `derived`,
-  `baked`, `bakeProfile`, `definition`, `stale`. The **core schema**, published once by
-  ifcx-param, covers them; every file carries the same `derived` schema, with role-specific
-  members optional and per-role requirements checked by the extension. The **generated schema** covers one definition's value, slot
-  and bind keys. Enum values are member ids typed `String`; membership is checked against
-  the pinned definition. Since an input's type is fixed for its id, every version of a
-  definition generates the same schema for a key, and appending enum members changes
-  nothing in it.
-* **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::`
-  ones included, so a single-file load validates it with nothing fetched. The examples carry
-  empty `imports`; an offline or pinned loader never follows an import URL. A property the
-  stock schemas lack takes a publisher key, never `bsi::`. A validator that knows ifcx-param regenerates
-  the core and generated schemas from the pinned definitions and rejects a file whose
-  inline copy differs. Any `integrity` value is written `sha256-<hex>`.
+* Fixed keys: `ifclite::param::ref`, `row`, `catalog`, `classification`, `ifc`, `derived`, `baked`,
+  `bakeProfile`, `definition`, `stale`. The **core schema**, published once by ifcx-param, covers
+  them; every file carries the same `derived` schema, with role-specific members optional and
+  per-role requirements checked by the extension. The **generated schema** covers one definition's
+  value, slot and bind keys. Enum values are member ids typed `String`; membership is checked
+  against the pinned definition. Since an input's type is fixed for its id, every version of a
+  definition generates the same schema for a key, and appending enum members changes nothing in it.
+* **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::` ones
+  included, so a single-file load validates it with nothing fetched. The examples carry empty
+  `imports`; an offline or pinned loader never follows an import URL. A property the stock schemas
+  lack takes a publisher key, never `bsi::`. A validator that knows ifcx-param regenerates the core
+  and generated schemas from the pinned definitions and rejects a file whose inline copy differs.
+  Any `integrity` value is written `sha256-<hex>`.
 * **Extension validation** does its own shape checks (integers, array bounds, enum
   membership, reference resolution) and rejects duplicate JSON member names in definitions,
   packages and extension attributes
-  ([carrier](../spec-sketch.md#ifcx-carrier)).
+  ([trust and strings](../spec-sketch.md#trust-and-strings)).
 * Values are plain SI numbers, booleans, strings, and alpha Object/Array encodings (a
   material is `{ref: <node path>}`), typed by the generated schema. Unit literals exist only
   in expression text and definition documents.

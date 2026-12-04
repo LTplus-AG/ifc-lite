@@ -35,6 +35,11 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   reference is `id@version` plus the document digest, SHA-256 over the RFC 8785 bytes,
   written `sha256-<hex>`. An evaluator checks that the resolved document's `id` and
   `version` equal the reference; a mismatch is not evaluated.
+* **Language.** A document declares in `language` the lowest release whose constructs it
+  uses: `ifcx-param/1.0`, `1.1`, `1.2` or `1.3`. A loader that implements release N rejects a
+  document that declares a later language (a load error) and applies its own release's rules
+  to one that declares N or earlier
+  ([spec sketch](../spec-sketch.md#definition-documents)).
 * **Two digests.** `sourceHash` uses the evaluation digest, which leaves out labels, `ui`,
   messages, licence fields, migrations and flex cases
   ([spec sketch](../spec-sketch.md#hashes)). A metadata-only release changes the document
@@ -45,12 +50,12 @@ Chosen option: "pin, resolve offline, upgrade explicitly".
   `ifclite::param::catalog`. A change to its commercial cells only leaves the definition pin
   and `sourceHash` unchanged; the package gets a new document digest
   ([spec sketch](../spec-sketch.md#tables-and-data-packages)).
-* **Resolution.** The file bundle first, then a content-addressed cache. A loader fetches a
-  missing document only when the deployment's policy allows network access, as a separate
-  step, from a location built from local policy, never taken from model data: https only, no private or link-local ranges, no redirects off the origin, size cap
-  before hashing, digest checked on raw bytes before parsing, cycles rejected. A missing or
-  unpinned definition shows the stored geometry with a diagnostic. These are requirements
-  and security test targets, not tested properties.
+* **Resolution.** The file bundle first, then a content-addressed cache. A loader fetches a missing
+  document only when the deployment's policy allows network access, as a separate step, from a
+  location built from local policy, never taken from model data: https only, no private or
+  link-local ranges, no redirects off the origin, size cap before hashing, digest checked on raw
+  bytes before parsing, cycles rejected. A missing or unpinned definition shows the stored geometry
+  with a diagnostic. These are requirements and security test targets, not tested properties.
 * **Pins.** A deployment's pin list holds exact digests, covering every resolved dependency.
   An administrator provisions it by hand or from an index the administrator chose; nothing
   in a file selects it. Every evaluator defaults to stored geometry only for unpinned

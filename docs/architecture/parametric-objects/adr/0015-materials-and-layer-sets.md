@@ -29,12 +29,14 @@ Chosen option: "material inputs and set types".
 * An input of type `material` is stored in IFCX as an Object `{"ref": <path>}` (schema
   Object with a String `ref`) naming an IFCX material node, a node with
   `bsi::ifc::material`. Its default in the definition is a dictionary `uri` (bSDD or
-  another); the writer creates or reuses a matching material node.
+  another); the writer creates or reuses a matching material node. Its path is the writer's
+  choice, so `inputsHash` and `sourceHash`, which hold that path, compare within a file and
+  its layers, not across writers.
 * Every solid op and `element` takes `material`. Baked children are split per part: an op
   whose `material` is a bare reference to a material input belongs to the part named
   after that input (`Body.frameMaterial`); any other expression needs an explicit `part`.
-  A representation that resolves to one part is stored unsplit as `Body`. Each part
-  inherits its material node.
+  A representation that resolves to one part is stored unsplit under its own identifier.
+  Each part inherits its material node.
 * (v1.2) `layerSet` is a value type: layers listed exterior first, each with name, material,
   thickness and function (`core`, `finish`, `insulation`, `membrane`). `sweepLayers`
   sweeps one rectangle per layer along a path from a reference offset. The STEP layer
@@ -44,9 +46,10 @@ Chosen option: "material inputs and set types".
   wrap) is not part of any v1.x release.
 * (v1.2) `profileSet` is a value type: named profiles with materials, swept along a path, for
   mullions and members. Its encoding is an M3 deliverable.
-* IFC4 export uses `IfcRelAssociatesMaterial` with `IfcMaterial`,
-  `IfcMaterialLayerSetUsage` or `IfcMaterialProfileSetUsage`. Windows and doors use
-  `IfcMaterialConstituentSet`.
+* IFC4 export uses `IfcRelAssociatesMaterial`. A body with one material gives `IfcMaterial`,
+  one with several an `IfcMaterialConstituentSet`, whatever the class
+  ([export mapping](../export-ifc4.md#materials-classification-library-reference)). (v1.2)
+  Layer and profile sets give `IfcMaterialLayerSetUsage` or `IfcMaterialProfileSetUsage`.
 
 ### Consequences
 
@@ -59,5 +62,6 @@ Chosen option: "material inputs and set types".
 
 ### More Information
 
-The material input and its carrier are in the [spec sketch](../spec-sketch.md#ifcx-carrier).
+The material input is in the [spec sketch](../spec-sketch.md#inputs) and its carrier under
+[IFCX carrier](../spec-sketch.md#ifcx-carrier).
 Export rules are in [0012](0012-ifc4-export.md).

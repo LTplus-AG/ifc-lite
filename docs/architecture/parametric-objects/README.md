@@ -83,5 +83,3 @@ v1.0. The release cut is a draft for the owner.
     more input forms to specify and test.
 13. Electrical port fields beyond a free-text nominal size: connectable cable data against a
     larger port schema to agree with ETIM.
-14. Which language id preview examples of later releases declare: runnable previews against
-    files that claim a release not yet specified.

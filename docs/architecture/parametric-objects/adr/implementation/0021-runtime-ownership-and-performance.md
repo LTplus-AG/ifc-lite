@@ -32,7 +32,8 @@ Chosen option: "separate param-runtime module". It owns:
   interface outputs and the three host stages of
   [0009](../0009-object-interface-anchors-ports-voids.md), including cut pending hosts;
   from v1.2 joins;
-* re-evaluation order, with cycles reported as validation errors;
+* re-evaluation order; a cycle inside one definition is a load error and a cycle through `bind::`
+  keys across nodes a validation error ([0008](../0008-context-through-declared-inputs.md));
 * a result cache keyed by the body key: the `sourceHash` fields that reach one
   representation plus the representation ([hashes](../../spec-sketch.md#hashes)). The key
   is local and never an identity. The cache holds only output this evaluator computed,
@@ -53,8 +54,9 @@ Diagnostics go to the load diagnostics and the property panel.
 
 Performance rules:
 
-* `rust/param` joins the perf-sensitive paths in `AGENTS.md`. That line lands with PR m0a,
-  which creates the crate.
+* `rust/param` joins the perf-sensitive paths in the [repository
+  guidelines](https://github.com/LTplus-AG/ifc-lite/blob/main/AGENTS.md). That line lands with PR
+  m0a, which creates the crate.
 * Baked nodes with identical payloads are one node, since its path comes from `outputDigest`
   ([0006](../0006-always-baked-geometry.md)). Uploading it once as GPU instances needs
   IFCX instancing in ingest (M1c).

@@ -138,8 +138,9 @@ const cls = (code) => ({ code, uri: `https://identifier.buildingsmart.org/uri/bu
 const mat = (code) => ({ 'bsi::ifc::material': { code, uri: `https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/${code}` } });
 // Reads a named input or derived value through an evaluator.
 const refReader = (ev) => (n) => ev({ op: 'ref', args: [n] });
-// Evaluator, language and tolerance written into every derived record.
-const STAMP = { evaluator: 'ifcx-param-example-build/1', language: 'ifcx-param/1.0', tolerance: 1e-6 };
+// Evaluator, language and tolerance written into every derived record; the language is the definition's.
+const EVALUATOR = 'ifcx-param-example-build/1';
+const stamp = (c) => ({ evaluator: EVALUATOR, language: c.doc.language, tolerance: 1e-6 });
 const T = (x, y, z) => [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, y, z, 1]];
 const meshReport = (label, m) => { const s = stats(m); say(`  mesh ${label}: ${s.vertices} vertices, ${s.triangles} triangles, volume ${s.volume.toFixed(9)} m3, bbox ${JSON.stringify(s.bbox)}`); };
 const header = (id) => ({ id, ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'ifcx-param example', timestamp: '2026-12-04T00:00:00Z' });
@@ -217,7 +218,7 @@ say('\n== catalog-products.ifcx (v1.0)');
       sourceHash: sourceHash(c, { values: vals, profile, packages: pk.source }, tag),
       dependencies: dependencies(c, {}, pk.dependencies),
       outputDigest: Object.fromEntries(Object.entries(baked).map(([k, b]) => [k, b.outputDigest])),
-      ports, ...STAMP, language: c.doc.language,
+      ports, ...stamp(c),
     } };
   }
 
@@ -332,7 +333,8 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     [`ifclite::param::slot::${wk}::handleModel`]: slot,
   };
   const wGiven = { width: 1.5, height: 1.2 };
-  Object.assign(typeAttrs, ifcKey(window_, 'type', evaluator(window_.doc, wGiven).ev));
+  // Height reads only the type-scoped height, so it goes on the type node.
+  Object.assign(typeAttrs, ifcKey(window_, 'type', evaluator(window_.doc, wGiven).ev), evalProperties(window_, evaluator(window_.doc, wGiven).ev));
   data.push({ path: P.type, attributes: typeAttrs });
 
   // Window geometry at W15H12 in a 0.3 m wall (other values are the definition's defaults).
@@ -380,7 +382,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
       sourceHash: sourceHash(handle, { values: hVals, context: { handedness: 'normal' }, profile }, `handle:${keyName}`),
       dependencies: dependencies(handle),
       outputDigest: { Body: bHandle.outputDigest }, context: { handedness: 'normal' },
-      ...STAMP,
+      ...stamp(handle),
     };
     handles[`handle:${keyName}`] = path;
     say(`  handle:${keyName} path ${path} GlobalId ${globalId(path)} inputsHash ${attrs['ifclite::param::derived'].inputsHash}`);
@@ -389,7 +391,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
 
   // Occurrence: hosted child of the wall, type edge windowType.
   const occT = T(2.4, 0, 1.0);
-  const occAttrs = { 'bsi::ifc::class': cls('IfcWindow'), 'usd::xformop': { transform: occT }, 'bsi::ifc::prop::Height': 1.2,
+  const occAttrs = { 'bsi::ifc::class': cls('IfcWindow'), 'usd::xformop': { transform: occT },
     ...ifcKey(window_, 'occurrence', evaluator(window_.doc, wGiven, {}, { host: { thickness: th } }).ev) };
   const composedOcc = { ...typeAttrs, ...occAttrs };
   const uses = { 'handle:sash1': handle.evalDigest, 'handle:sash2': handle.evalDigest };
@@ -400,7 +402,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     dependencies: dependencies(window_, { 'handle:sash1': handle.digest, 'handle:sash2': handle.digest }),
     outputDigest: { 'Body.frameMaterial': bFrame.outputDigest, 'Body.glazingMaterial': bGlass.outputDigest, Void: bVoid.outputDigest },
     context: { host: { thickness: th } }, outputs: {},
-    ...STAMP,
+    ...stamp(window_),
   };
   say(`  window occurrence inputsHash ${occAttrs['ifclite::param::derived'].inputsHash}`);
   data.push({ path: P.occ, inherits: { windowType: P.type },
@@ -422,7 +424,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   data.splice(1, 0, { path: P.wall, inherits: { material: P.concrete },
     children: { BodyBase: bBase.path, Body: bCut.path, Window_17: P.occ },
     attributes: { 'bsi::ifc::class': cls('IfcWall'), 'bsi::ifc::prop::Width': th,
-      'ifclite::param::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: STAMP.evaluator } } });
+      'ifclite::param::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: EVALUATOR } } });
   data.push(bBase.node, bCut.node);
   const file = finishFile('example-casement-in-wall', data, { ...generatedSchemas(window_), ...generatedSchemas(handle) });
   write('casement-in-wall.ifcx', file);

@@ -178,14 +178,28 @@ function findGeorefPsets(
   return found;
 }
 
-function asString(value: string | number | undefined): string | undefined {
+function asString(value: unknown): string | undefined {
   if (typeof value === 'string') return value.length > 0 ? value : undefined;
   if (typeof value === 'number') return String(value);
   return undefined;
 }
 
 /** {@link asString}, with a blank name as no name, as in Rust (#12665). */
-const nonBlank = (value: string | number | undefined): string | undefined => asString(value)?.trim() ? asString(value) : undefined;
+const nonBlank = (value: unknown): string | undefined => asString(value)?.trim() ? asString(value) : undefined;
+
+/**
+ * Whether an ePSet reading declares a georeference, and the CRS name it resolves to: the CRS set's Name, else the
+ * operation's TargetCRS. A CRS name or a placement off the origin declares one; neither is null. Mirrors
+ * `has_georef()` in rust/core. The reader and `bim.georef` both decide by it (#12731).
+ */
+export function ePSetDeclaration(
+  crsSetName: unknown,
+  targetCRS: unknown,
+  offsets: readonly (number | undefined)[] | null,
+): { crsName: string | undefined } | null {
+  const crsName = nonBlank(crsSetName) ?? nonBlank(targetCRS);
+  return crsName || offsets?.some(Boolean) ? { crsName } : null;
+}
 
 /**
  * Delegates outright rather than short-circuiting an already-`number` value.
@@ -275,15 +289,9 @@ export function extractEPSetMapConversion(
   const copies = operationPsets.flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, nominal })));
   const values = scalarValues(copies.map(({ name, nominal }) => [name, nominal] as const));
 
-  // Resolve the CRS name from the CRS set's Name, falling back to the
-  // operation's TargetCRS (the ifc-georeferencer tool writes both as the
-  // same EPSG label). Without this the EPSG code in the file was never
-  // surfaced on the property-set path.
   const crs: CrsPset | null = crsPset
     ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
     : null;
-  const crsName = nonBlank(crs?.values['Name']) ?? nonBlank(values['TargetCRS']);
-  const projectedCRS = crsFromPset(crs, crsName, idOwner.expressId);
 
   // The twin of the refusal in `georef-map-conversion.ts`: a placement
   // component the double range cannot hold refuses the placement instead of
@@ -326,20 +334,12 @@ export function extractEPSetMapConversion(
         factorZ: asNumber(values['FactorZ']) || undefined,
       };
 
-  // Reject only when there is nothing to georeference by: no CRS name AND no
-  // placement off the local origin. Mirrors `has_georef()` in rust/core (a
-  // CRS name OR any non-zero offset is sufficient) so a valid zero-origin
-  // placement at a real projected CRS is kept rather than dropping to the
-  // legacy IfcSite/EPSG:4326 fallback.
-  //
-  // A refused placement takes this branch too when the file names no CRS —
-  // there is genuinely nothing left to report — and the caller then falls
-  // through to the legacy IfcSite/EPSG:4326 path. That fallback is no longer
-  // silent: the refusal has already said why the ePSet was discarded.
-  if (!crsName && (!mapConversion
-    || (mapConversion.eastings === 0 && mapConversion.northings === 0 && mapConversion.orthogonalHeight === 0))) {
-    return null;
-  }
+  // Nothing declared: the caller falls through to the IfcSite/EPSG:4326 path. A refused placement with no CRS name
+  // lands here too, and the refusal has already said why the ePSet was discarded.
+  const offsets = mapConversion && [mapConversion.eastings, mapConversion.northings, mapConversion.orthogonalHeight];
+  const declared = ePSetDeclaration(crs?.values['Name'], values['TargetCRS'], offsets);
+  if (!declared) return null;
+  const projectedCRS = crsFromPset(crs, declared.crsName, idOwner.expressId);
 
   if (!mapConversion) {
     // A CRS-only file (#12665), or parity with the native path, where a refused conversion leaves

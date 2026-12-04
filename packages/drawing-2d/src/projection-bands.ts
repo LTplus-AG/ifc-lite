@@ -218,18 +218,6 @@ export function bandVisibility(band: ProjectionBand): 'visible' | 'hidden' | nul
   }
 }
 
-/** True when an outline's axis extent straddles the cut (it would be classified `spanning`). */
-export function outlineSpansCut(
-  outline: MeshOutline2D,
-  plane: SectionPlaneConfig,
-  depths: ProjectionBandDepths,
-): boolean {
-  const pos = plane.customPlane ? plane.customPlane.distance : plane.position;
-  const dMin = signedAxisDepth(outline.axisMin, pos, plane.flipped);
-  const dMax = signedAxisDepth(outline.axisMax, pos, plane.flipped);
-  return classifyDepthRange(dMin, dMax, depths) === 'spanning';
-}
-
 /**
  * Convert a winding-robust mesh footprint outline (from the Rust
  * `meshOutline2d` binding) into band-classified construction-projection lines

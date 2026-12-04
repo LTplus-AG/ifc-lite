@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig } from './types.js';
-import { getViewDirectionForPlane } from './projection-bands.js';
+import { type ProjectionBandDepths, classifyDepthRange, getViewDirectionForPlane, signedAxisDepth } from './projection-bands.js';
 import { clipMeshToHalfSpace } from './half-space-clip.js';
 
 /** Clip in 3D BEFORE discarding depth in a projected footprint (#6615).
@@ -22,4 +22,18 @@ export function clipMeshToProjectionWindow(
 export function projectionBandMeshes(mesh: MeshData, plane: SectionPlaneConfig, below: number, above: number): MeshData[] {
   return [clipMeshToProjectionWindow(mesh, plane, 0, below),
     clipMeshToProjectionWindow(mesh, plane, -above, 0)].filter((m): m is MeshData => m !== null);
+}
+
+/** Whether a mesh's vertical extent straddles a plan cut, so one band would misclassify part of it (#12652). */
+export function meshSpansPlanCut(mesh: MeshData, plane: SectionPlaneConfig, depths: ProjectionBandDepths): boolean {
+  const { positions } = mesh;
+  const originY = mesh.origin?.[1] ?? 0;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 1; i < positions.length; i += 3) {
+    if (positions[i] < lo) lo = positions[i];
+    if (positions[i] > hi) hi = positions[i];
+  }
+  if (lo > hi) return false;
+  const depth = (y: number) => signedAxisDepth(y + originY, plane.position, plane.flipped);
+  return classifyDepthRange(depth(lo), depth(hi), depths) === 'spanning';
 }

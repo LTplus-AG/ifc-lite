@@ -219,6 +219,11 @@ ${shape(12, '#11')}`;
     expect(ofType(apart, 'IFCCONNECTEDFACESET').map((l) => l.split('((')[1].split(',').length).sort()).toEqual([1, 2]);
     const refs = /^#11=IFCFACEBASEDSURFACEMODEL\(\((.*)\)\);$/.exec(record(apart, 11)!)![1].split(',');
     expect(refs).toHaveLength(2);
+    // Each patch holds its own faces: the two that share an edge sit at x <= 1, the lone one at x >= 5.
+    const named = (id: number) => [...record(apart, id)!.split('=')[1].matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+    const xs = (face: number) => named(named(named(face)[0])[0]).map((p) => Number(/\(\(([^,]+),/.exec(record(apart, p)!)![1]));
+    const patches = named(11).map((set) => named(set).flatMap(xs).sort((a, b) => a - b)).sort((a, b) => a.length - b.length);
+    expect(patches).toEqual([[5, 5, 6], [0, 0, 0, 1, 1, 1]]);
     expect(ofType((await convert(data('(1,2,3),(2,4,3)'))).step, 'IFCCONNECTEDFACESET')).toHaveLength(1);
   });
 

@@ -35,7 +35,7 @@ import {
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
-import { readStepSlots } from './step-argument-parser.js';
+import { readLeadingGuid } from './merged-guid.js';
 
 /**
  * By set name, the source set a regenerated set replaces and the relation the
@@ -187,8 +187,9 @@ export function keptSourceGlobalIds(
     const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
     if (id === undefined || !withheld.has(id) || claimed.has(id)) return undefined;
     const text = entityLineText(ctx, id);
-    const guid = text === null ? undefined : /^'([0-9A-Za-z_$]{22})'$/.exec(readStepSlots(text)?.slots[0]?.trim() ?? '')?.[1];
-    if (guid !== undefined) claimed.add(id);
+    const guid = text === null ? null : readLeadingGuid(text);
+    if (guid === null) return undefined;
+    claimed.add(id);
     return guid;
   };
 }

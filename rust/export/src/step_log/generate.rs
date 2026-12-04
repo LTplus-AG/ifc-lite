@@ -51,11 +51,7 @@ fn quantity_entity(ty: u8) -> &'static str {
 
 /// A GlobalId for a record this export generates for `host`.
 fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
-    let host_guid = pass
-        .src
-        .entity(host)
-        .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
-        .unwrap_or_else(|| format!("#{host}"));
+    let host_guid = source_global_id(pass, host).unwrap_or_else(|| format!("#{host}"));
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
 }
 
@@ -64,12 +60,14 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
 /// from the file keeps its identity and none is written twice (#12616).
 fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, id: Option<u32>) -> Option<String> {
     let id = id.filter(|id| pass.skip.contains(id) && !claimed.contains(id))?;
-    let guid = pass.src.entity(id).and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))?;
-    if guid.len() != 22 || !guid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$') {
-        return None;
-    }
+    let guid = source_global_id(pass, id).filter(|g| ifc_lite_core::guid::is_global_id_shaped(g))?;
     claimed.insert(id);
     Some(guid)
+}
+
+/// The first attribute of source record `id`, as text.
+fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+    pass.src.entity(id).and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
 }
 
 /// `findUnitId`.

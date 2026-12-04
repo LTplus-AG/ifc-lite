@@ -152,8 +152,8 @@ pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_na
 #[derive(Default)]
 pub(crate) struct ReuseByName {
     pub(crate) members: SourceMembers,
+    /// Also the record of which set each name was seen on (`None` once two were).
     pub(crate) sources: SourceSets,
-    seen: HashMap<String, u32>,
 }
 
 impl ReuseByName {
@@ -161,14 +161,14 @@ impl ReuseByName {
         if !regenerated.contains(name) {
             return;
         }
-        match self.seen.get(name) {
-            Some(&seen) if seen == set => {}
-            Some(_) => {
+        match self.sources.get(name) {
+            Some(None) => {}
+            Some(Some((seen, _))) if *seen == set => {}
+            Some(Some(_)) => {
                 self.members.insert(name.to_string(), HashMap::new());
                 self.sources.insert(name.to_string(), None);
             }
             None => {
-                self.seen.insert(name.to_string(), set);
                 self.sources.insert(name.to_string(), Some((set, rel)));
                 self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
             }

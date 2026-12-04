@@ -55,7 +55,7 @@ inline and the files carry no imports.
    ```
 
    `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
-   is caught or correctly ignored as stated, `157 cases, 0 disagreements`, exit 0. This
+   is caught or correctly ignored as stated, `158 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering. `build.mjs` and `verify.mjs` share
    code, so a pass shows that the files are consistent with that code, not that the code follows
    the sketch. A separate program written from the sketch alone is the cross-check.

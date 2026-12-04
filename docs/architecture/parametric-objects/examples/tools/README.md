@@ -114,9 +114,10 @@ defining pairs; a missing `language`; that a `use` op's `values` or a `propertie
 takes `range`, `step` or `evaluation` (an error reaching a port or property), stand-ins for the M0
 error codes. Its `geometry: "none"` holds after any of them and after a failed `error` check.
 After any such error no port or property is written, so a case that states a non-empty `ports`
-or `properties` then fails, and none is compared. Each port and each property is evaluated on its
-own, so their order does not matter. A check, port or property the example evaluator cannot
-evaluate fails that case.
+or `properties` then fails, and none is compared. Anything else thrown while running a case (a
+builtin the example evaluator lacks, a malformed expected value or document) is a tool error: the
+case then reports only its tool errors, each with the check, port, property or derived value where
+it happened, and compares nothing else.
 
 ### What `verify.mjs` checks
 

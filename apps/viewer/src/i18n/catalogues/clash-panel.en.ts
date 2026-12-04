@@ -75,8 +75,8 @@ export const clashPanelEn = {
   'clashPanel.hostRules.sides': '{a} vs {b}',
   'clashPanel.hostRules.self': '{a} against itself',
   'clashPanel.hostRules.noModel': 'no model',
-  'clashPanel.hostRules.tolerance': 'Tolerance {mm} mm',
-  'clashPanel.hostRules.clearance': 'Clearance {mm} mm',
+  'clashPanel.hostRules.tolerance': 'Tolerance {mm}\u00a0mm',
+  'clashPanel.hostRules.clearance': 'Clearance {mm}\u00a0mm',
 
   // Result summary toolbar
   'clashPanel.clusterRadiusTooltip': 'Spatial cluster radius: {epsilon}m (Clash settings)',

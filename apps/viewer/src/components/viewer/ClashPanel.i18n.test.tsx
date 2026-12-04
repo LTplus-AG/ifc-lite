@@ -358,9 +358,9 @@ describe('ClashPanel localization (#4918)', { skip: !HAS_CATALOGUE && 'clash-pan
     });
     const container = render(<ClashPanel />);
     const english = chromeStrings(container);
-    assert.ok([...english].some((s) => s.includes('constructor') && s.includes('50 mm')), 'an unloaded slot is named by its id');
+    assert.ok([...english].some((s) => s.includes('constructor') && s.includes('50\u00a0mm')), 'an unloaded slot is named by its id');
     for (const text of ['Project rules: Round matrix', '1 of 2 selected', 'Run project rules']) assert.ok(english.has(text), `${text} is shown`);
-    assert.ok([...english].some((s) => s.includes('ARC vs no model') && s.includes('Tolerance 10 mm')), 'the rule names its models and tolerance');
+    assert.ok([...english].some((s) => s.includes('ARC vs no model') && s.includes('Tolerance 10\u00a0mm')), 'the rule names its models and tolerance');
     registerLocale(PSEUDO_LOCALE, PSEUDO);
     act(() => setLocale(PSEUDO_LOCALE));
     assertStaticCoverage(english, chromeStrings(container));

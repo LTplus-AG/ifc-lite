@@ -147,6 +147,6 @@ export const clashPanelIt = {
   'clashPanel.hostRules.sides': '{a} contro {b}',
   'clashPanel.hostRules.self': '{a} contro sé stesso',
   'clashPanel.hostRules.noModel': 'nessun modello',
-  'clashPanel.hostRules.tolerance': 'Tolleranza {mm} mm',
-  'clashPanel.hostRules.clearance': 'Distanza {mm} mm',
+  'clashPanel.hostRules.tolerance': 'Tolleranza {mm}\u00a0mm',
+  'clashPanel.hostRules.clearance': 'Distanza {mm}\u00a0mm',
 } satisfies Catalogue;

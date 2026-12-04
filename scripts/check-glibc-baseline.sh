@@ -40,7 +40,8 @@ if above "$highest" "$max"; then
   symbols="$(readelf --dyn-syms --wide "$bin")"
   for v in $needed; do
     if above "$v" "$max"; then
-      printf '%s\n' "$symbols" | grep -F "@GLIBC_$v " | sed 's/^/  /' >&2 || true
+      printf '%s\n' "$symbols" | grep -F "@GLIBC_$v " | sed 's/^/  /' >&2 \
+        || echo "  (no symbol matched GLIBC_$v; inspect readelf --dyn-syms $bin)" >&2
     fi
   done
   status=1

@@ -107,3 +107,17 @@ fn a_record_named_in_a_merged_header_is_not_rewritten() {
     assert!(output.contains(&format!("FILE_DESCRIPTION(('{record}'),")), "{output}");
     assert!(output.contains("#2=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#3),#1);"), "{output}");
 }
+
+/// A merged downgrade keeps a `DATA(...)` record it cannot convert, so the
+/// written project's time unit before it must still scale the durations.
+#[test]
+fn a_merged_downgrade_reads_the_time_unit_before_a_data_record() {
+    let minutes = ifc_lite_export::export_step(include_str!("fixtures/schema_duration_timeunit.ifc").as_bytes(),
+        &StepOptions { schema: Some("IFC4".into()), ..Default::default() }).unwrap();
+    let source = with_data_record(&minutes);
+    let (merged, stats) = ifc_lite_export::export_merged_models(&[MergedModel::new(source.as_bytes())],
+        &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+    assert!(merged.contains("#9999=DATA('x');"), "{merged}");
+    assert!(merged.lines().any(|line| line.contains("IFCWORKPLAN(") && line.contains(",10.,")), "{merged}");
+    assert!(!stats.warnings.iter().any(|warning| warning.contains("assumed seconds")), "{:?}", stats.warnings);
+}

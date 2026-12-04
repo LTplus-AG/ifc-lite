@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   jcs, sha, digestOf, uuidv5, URL_NS, ID_NS, lower, evaluationDigest, packageEvaluationProjection, inputsHash,
   bakedNode, definitionKey, si, box, merge, translate, cylinderZ, hollowBend, usdMesh, stats, globalId,
-  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, ROLE_FIELD, sourcePreimage, propExpr,
+  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, ROLE_FIELD, sourcePreimage, propExpr, VALUE_TYPES,
 } from './lib.mjs';
 
 const [EX, STOCK, LOG] = process.argv.slice(2);
@@ -109,14 +109,11 @@ const coreSchemas = {
   'ifclite::param::stale': { value: obj({ status: enumOf(['stale', 'failed']), reason: str }) },
 };
 // Generated schema: one entry per input, from the canonical definition, after the value-type table.
-const VALUE_SCHEMA = { length: ['Real', 'Length'], angle: ['Real', 'Plane angle'], area: ['Real', 'Area'], volume: ['Real', 'Volume'],
-  mass: ['Real', 'Mass'], power: ['Real', 'Power'], temperatureDifference: ['Real', 'Thermodynamic temperature'],
-  integer: ['Integer'], boolean: ['Boolean'], string: ['String'] };
 function generatedSchemas(c) {
   const key = definitionKey(c.doc.id); const out = {};
   for (const [id, inp] of Object.entries(c.doc.inputs)) {
     const t = inp.type;
-    if (Object.hasOwn(VALUE_SCHEMA, t)) { const [dataType, kind] = VALUE_SCHEMA[t]; out[`ifclite::param::value::${key}::${id}`] = S(dataType, kind ? { quantityKind: kind } : {}); }
+    if (Object.hasOwn(VALUE_TYPES, t)) { const { dataType, quantityKind } = VALUE_TYPES[t]; out[`ifclite::param::value::${key}::${id}`] = S(dataType, quantityKind ? { quantityKind } : {}); }
     else if (t === 'material') out[`ifclite::param::value::${key}::${id}`] = { value: obj({ ref: str }) };
     // Enum values are member ids typed String; membership is checked against the pinned definition,
     // so appending a member leaves this schema unchanged.

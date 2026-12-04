@@ -1,0 +1,411 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// Expression text to canonical AST, lowering by position, and the load rules on a lowered document.
+import { own } from './canon.mjs';
+import { UNITS, VALUE_TYPES, decimalToDouble, norm, quantity } from './units.mjs';
+
+const PRIO = {}; ['=>', '||', '&&', '== !=', '< > <= >=', '+ -', '* /'].forEach((ops, i) => ops.split(' ').forEach((o) => { PRIO[o] = i + 1; }));
+const ast = (op, ...args) => ({ op, args });
+const litQuantity = (lit) => { const { value, dim } = quantity(lit); return ast('lit', value, dim); };
+const memberIds = (members) => members.map((m) => (typeof m === 'string' ? m : m.id));
+// Every AST op name the sketch defines (operators, leaves, builtins); any other name is a load error.
+const KNOWN_OPS = new Set(['lit', 'ref', 'list', 'neg', 'get', 'lambda', '!', ...Object.keys(PRIO).filter((o) => o !== '=>'),
+  'if', 'switch', 'min', 'max', 'abs', 'floor', 'ceil', 'round', 'roundTo', 'sqrt', 'pow', 'div', 'mod', 'sin', 'cos', 'tan', 'atan2',
+  'approx', 'concat', 'format', 'len', 'at', 'range', 'map', 'sum', 'flatten', 'isBound', 'isSet', 'lookup',
+  'length', 'pointAt', 'tangentAt', 'frameAt', 'offsetPath']);
+const known = (name) => { if (!KNOWN_OPS.has(name)) throw new Error('unknown function ' + name); return name; };
+// Names callable in expression text: the builtins. Operators and the AST-only nodes are not.
+const BUILTINS = new Set([...KNOWN_OPS].filter((o) => /^[a-z]/i.test(o) && !['lit', 'ref', 'list', 'neg', 'get', 'lambda'].includes(o)));
+const builtin = (name) => { if (!BUILTINS.has(name)) throw new Error('not a builtin: ' + name); return name; };
+// Arity [min, max] of every operator and of the builtins whose signature the sketch gives; the
+// rest (signature pending) are not checked.
+const ARITY = {};
+for (const [range, names] of [
+  [[1, 1], ['neg', '!', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'sin', 'cos', 'tan', 'isSet', 'isBound']],
+  [[2, 2], ['roundTo', 'pow', 'div', 'mod', 'atan2', 'format', 'get', 'lambda', ...Object.keys(PRIO).filter((o) => o !== '=>')]],
+  [[3, 3], ['if', 'approx']],
+  [[4, 4], ['lookup']],
+  [[2, Infinity], ['min', 'max', 'concat']],
+]) for (const name of names) ARITY[name] = range;
+export const CMP = { '<': (x, y) => x < y, '<=': (x, y) => x <= y, '>': (x, y) => x > y, '>=': (x, y) => x >= y };
+const ORDERING = new Set(Object.keys(CMP));
+const isLitOf = (n, test) => n && n.op === 'lit' && n.args.length === 1 && test(n.args[0]);
+export const isName = (n) => n && n.op === 'ref' && n.args.length === 1;
+// Resource limit placeholders the lowering enforces: the pow exponent and the JSON nesting depth of a document.
+const POW_MAX = 16;
+const DOCUMENT_DEPTH = 600;
+// Builtins whose arguments must be literals or names: [test over the arguments, error].
+const ARG_RULES = {
+  pow: [(a) => isLitOf(a[1], (v) => Number.isSafeInteger(v) && v >= 0 && v <= POW_MAX), `pow takes an integer literal exponent from 0 to ${POW_MAX}`],
+  lookup: [(a) => isName(a[0]) && a[1].op === 'list' && isLitOf(a[2], (v) => typeof v === 'string')
+    && isLitOf(a[3], (v) => ['exact', 'nearest', 'range'].includes(v)), 'lookup takes a table name, a list, a column literal and a mode literal'],
+  format: [(a) => isLitOf(a[1], (v) => typeof v === 'string' && /^0+(\.0+)?$/.test(v)), 'format takes a pattern literal'],
+  isSet: [(a) => isName(a[0]), 'isSet takes a name'],
+  isBound: [(a) => isName(a[0]), 'isBound takes a name'],
+  get: [(a) => typeof a[1] === 'string', 'get takes a value and a field name'],
+};
+// Load-time call rules: arity, literal-only arguments, no ordering of enum members. Checked on
+// every node, so untaken branches too.
+function checkCall(n) {
+  const [lo, hi] = ARITY[n.op] || [0, Infinity];
+  if (n.args.length < lo || n.args.length > hi) throw new Error(`${n.op} takes ${lo === hi ? lo : `${lo} or more`} arguments, got ${n.args.length}`);
+  const a = n.args;
+  const rule = ARG_RULES[n.op];
+  if (rule && !rule[0](a)) throw new Error(rule[1]);
+  if (ORDERING.has(n.op) && a.some((x) => isLitOf(x, (v) => v !== null && typeof v === 'object' && 'enum' in v))) throw new Error('enum members are unordered');
+  return n;
+}
+// A name, field or lambda variable is an identifier. Unit names are not reserved; true and false are.
+const identifier = (t, what) => {
+  if (!/^[A-Za-z_]\w*$/.test(t || '') || t === 'true' || t === 'false') throw new Error(`expected ${what}, got ${t}`);
+  return t;
+};
+// Writers normalise strings to NFC; a lone surrogate is an error.
+const nfc = (s) => { if (!s.isWellFormed()) throw new Error('lone surrogate in a string'); return s.normalize('NFC'); };
+// Every string at any depth of a JSON value in NFC; object keys are left as written.
+const nfcDeep = (x) => {
+  if (typeof x === 'string') return nfc(x);
+  if (Array.isArray(x)) return x.map(nfcDeep);
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, nfcDeep(v)]));
+  return x;
+};
+// One token after optional whitespace (space, tab, LF, CR); any other character is an error.
+const TOKEN = /[ \t\n\r]*(?:("(?:[^"\\]|\\.)*"|[0-9]+(?:\.[0-9]+)?|[A-Za-z_]\w*|=>|&&|\|\||[!=<>]=|[-+*\/<>!()[\],.])|$)/y;
+function tokenize(text) {
+  const out = [];
+  for (TOKEN.lastIndex = 0; TOKEN.lastIndex < text.length;) {
+    const at = TOKEN.lastIndex; const m = TOKEN.exec(text);
+    if (!m) throw new Error('unexpected character ' + JSON.stringify(text.slice(at).replace(/^[ \t\n\r]*/, '')[0]));
+    if (m[1] === undefined) break;
+    out.push(m[1]);
+  }
+  return out;
+}
+class Parser {
+  constructor(text, enums) {
+    this.t = tokenize(text.slice(1));
+    this.i = 0; this.enums = enums;
+  }
+  enumOf(n) { return isName(n) && Object.hasOwn(this.enums, n.args[0]) ? this.enums[n.args[0]] : undefined; }
+  peek() { return this.t[this.i]; }
+  pop() { if (this.i >= this.t.length) throw new Error('unexpected end'); return this.t[this.i++]; }
+  expect(x) { const g = this.pop(); if (g !== x) throw new Error(`expected ${x}, got ${g}`); }
+  items(end) { const a = []; if (this.peek() !== end) { for (;;) { a.push(this.expr()); if (this.peek() !== ',') break; this.pop(); } } this.expect(end); return a; }
+  number(t, sign) {
+    // A numeric literal, with an optional unit; unary minus folds into it. Without a unit, the
+    // lexeme decides: a decimal point gives a dimensionless quantity, none an integer.
+    if (/^0[0-9]/.test(t)) throw new Error('leading zero in numeral ' + t);
+    const q = (sign < 0 ? '-' : '') + t;
+    // A unit name directly after a numeral is a unit; anywhere else it is a name.
+    if (UNITS.has(this.peek())) return litQuantity({ q, u: this.pop() });
+    if (t.includes('.')) return ast('lit', norm(decimalToDouble(q)), {});
+    const v = Number(q);
+    if (!Number.isSafeInteger(v)) throw new Error('integer literal out of range: ' + q);
+    return ast('lit', norm(v));
+  }
+  expr(min = 1) {
+    let n; const t = this.pop(); let paren = false;
+    // Unary minus whose next token is a numeral folds into it, whitespace or not.
+    if (t === '-' && /^[0-9]/.test(this.peek() || '')) n = this.number(this.pop(), -1);
+    else if (t === '-' || t === '!') n = ast(t === '-' ? 'neg' : '!', this.expr(8));
+    else if (t === '(') { n = this.expr(); this.expect(')'); paren = true; }
+    else if (t === '[') n = ast('list', ...this.items(']'));
+    else if (t.startsWith('"')) n = ast('lit', nfc(JSON.parse(t)));
+    else if (t === 'true' || t === 'false') n = ast('lit', t === 'true');
+    else if (/^[0-9]/.test(t)) n = this.number(t, 1);
+    else if (this.peek() === '(') { this.pop(); n = ast(builtin(t), ...this.items(')')); }
+    else n = ast('ref', identifier(t, 'a name'));
+    // A field after a name extends the ref path; after any other expression, a parenthesised one
+    // included, it is get(value, "field").
+    while (this.peek() === '.') {
+      this.pop(); const f = identifier(this.pop(), 'a field');
+      if (!paren && this.enumOf(n)) {
+        if (!memberIds(this.enumOf(n)).includes(f)) throw new Error('enum member ' + f);
+        n = ast('lit', { enum: n.args[0], member: f });
+      } else if (!paren && n.op === 'ref') n = ast('ref', ...n.args, f);
+      else n = ast('get', n, f);
+      paren = false;
+    }
+    if (this.enumOf(n)) throw new Error('a bare enum name is not a value: ' + n.args[0]);
+    for (;;) {
+      const p = Object.hasOwn(PRIO, this.peek() ?? '') ? PRIO[this.peek()] : 0; if (p < min) break;
+      // `=>` is right-associative and its left side is one variable.
+      const op = this.pop();
+      if (op === '=>' && !isName(n)) throw new Error('a lambda variable must be a name');
+      const rhs = this.expr(op === '=>' ? p : p + 1);
+      n = op === '=>' ? ast('lambda', n.args[0], rhs) : ast(op, n, rhs);
+    }
+    return n;
+  }
+  parse() { const n = this.expr(); if (this.i !== this.t.length) throw new Error('trailing ' + this.t.slice(this.i)); checkTree(n); return n; }
+}
+
+// Lowering by position, after the Member kinds table in the sketch. Each member of a known shape
+// is an expression (E), structural (S: kept as written; expression text or an AST node at any
+// depth is an error) or literal only (L: kept as written, an AST node is an error). In every
+// shape `label` and `description` are literal only and other unlisted members are expressions;
+// the sketch has no closed member list to reject against. A plain object is accepted only where
+// a shape says so: a frame, a mirror plane, an id map, or an op. Anywhere else in an expression
+// position it is an error. User-chosen ids (derived values, checks, datums, ports, switch cases,
+// `use` value bindings) are map keys, so they never decide how their value lowers: in an id map
+// (`values`, `properties`) a key named `op` does not make the map an op. `ifc.type`,
+// `ifc.occurrence` and an op's `ifc` are shapes with no listed members. A JSON array in
+// an expression position is a `list` node. A body or switch case is one op or a list; a profile
+// and an envelope are one op.
+const TEXT = { label: 'L', description: 'L' };
+const ENTRY = { type: 'S' }; // a derived value or an interface output
+const CHECK = { severity: 'S', message: 'L' };
+// A frame (`at`, port `frame`, frame datum) or a mirror plane: an object of that shape, or an expression.
+const objectOr = (shape) => ({ object: shape });
+const FRAME = objectOr({ origin: 'E', axis: 'E', refDirection: 'E', rotate: objectOr({ axis: 'E', angle: 'E' }) });
+const MIRROR_PLANE = objectOr({ x: 'E', y: 'E', z: 'E' });
+const DATUM = { plane: 'S', offset: 'S', midpoint: 'S', mirror: 'S', about: 'S', in: 'S', frame: FRAME };
+const PORT = { frame: FRAME, domain: 'S', flow: 'S', system: 'S' };
+const OP = { id: 'S', op: 'S', class: 'S', style: 'S', emit: 'S', of: 'S', kind: 'S', shared: 'S', slot: 'S', ref: 'S',
+  index: 'S', closed: 'S', keyKind: 'S', part: 'S', identifier: 'S', targetView: 'S', max: 'L',
+  at: FRAME, plane: MIRROR_PLANE, values: 'ids', properties: 'props', ifc: {},
+  body: 'op', cases: 'opMap', ops: 'ops', representations: 'reps' };
+OP.profile = OP;
+const REPRESENTATION = { identifier: 'S', targetView: 'S', ops: 'ops' };
+const mapOf = (kind) => ({ map: kind });
+const ROOT = {
+  representations: 'reps', derived: mapOf(ENTRY), checks: mapOf(CHECK), datums: mapOf(DATUM), properties: 'props',
+  ifc: { type: {}, occurrence: {} },
+  interface: { envelopes: mapOf(OP), voids: 'opMap', anchors: mapOf({}), ports: mapOf(PORT), outputs: mapOf(ENTRY) },
+};
+const INPUT_STRUCTURAL = ['type', 'optional', 'scope', 'schedulable', 'uri', 'portCode', 'displayUnit'];
+const INPUT_LITERAL = ['default', 'range', 'step', 'label', 'description'];
+const TABLE_STRUCTURAL = ['catalog', 'package', 'digest', 'mustMatchRow', 'keys', 'columns'];
+const isAstNode = (x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).sort().join() === 'args,op';
+const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
+  && (Object.keys(x).sort().join() === 'q,u' || Object.keys(x).sort().join() === 'enum,member');
+const isPlainObject = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+export const isMap = (x) => isPlainObject(x) && !isAstNode(x) && !isTypedLiteral(x);
+const isExpressionText = (x) => typeof x === 'string' && x.startsWith('=');
+
+// Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
+// value or context by strings only; a lit holds one value and, for quantities, a dimension.
+// A quantity lit holds a finite double (rule 1); a numeric lit without a dimension is a safe
+// integer (rule 3).
+export function checkAst(n) {
+  known(n.op);
+  if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
+  if (n.op === 'lit' && !(n.args.length === 1 ? typeof n.args[0] !== 'number' || Number.isSafeInteger(n.args[0])
+    : n.args.length === 2 && Number.isFinite(n.args[0]) && isPlainObject(n.args[1]))) throw new Error('malformed lit ' + JSON.stringify(n));
+  checkCall(n);
+}
+// The same checks on every node of a parsed tree; lit arguments and name strings are not nodes.
+const checkTree = (n) => { checkAst(n); if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') checkTree(a); };
+// A literal-only value holds no AST node at any depth. A string there is a string, even one
+// beginning with `=`: that marks expression text only in fields that accept expressions.
+// Both checks return the value with its strings in NFC.
+function checkLiteral(x, where) {
+  if (isAstNode(x)) throw new Error(`expression in a literal-only field: ${where}`);
+  if (x && typeof x === 'object') for (const v of Object.values(x)) checkLiteral(v, where);
+  return nfcDeep(x);
+}
+// A structural value holds no expression text and no AST node at any depth.
+function checkStructural(x, where) {
+  if (isExpressionText(x) || isAstNode(x)) throw new Error(`expression in a structural member: ${where}`);
+  if (x && typeof x === 'object') for (const v of Object.values(x)) checkStructural(v, where);
+  return nfcDeep(x);
+}
+// A member list the sketch closes: any other member is a load error.
+function closed(x, members, where) {
+  for (const k of Object.keys(x)) if (!members.includes(k)) throw new Error(`unknown member ${k} at ${where}`);
+  return x;
+}
+// JSON nesting depth, measured without recursion so a hostile document cannot overflow the stack.
+function jsonDepth(x) {
+  let max = 0; const stack = [[x, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (v === null || typeof v !== 'object') continue;
+    if (d > max) max = d;
+    if (max > DOCUMENT_DEPTH) return max;
+    for (const c of Object.values(v)) stack.push([c, d + 1]);
+  }
+  return max;
+}
+const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
+const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
+// An absolute https URI without userinfo.
+const HTTPS = /^https:\/\/[^\s/?#@]+([/?#][^\s]*)?$/;
+const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
+const INPUT_MEMBERS = [...INPUT_STRUCTURAL, ...INPUT_LITERAL, 'ui'];
+// Input types of later releases that the drafts use.
+const LATER_INPUT_TYPES = new Set(['path', 'layerSet', 'profileSet']);
+const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when'];
+const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];
+// IFC attributes a definition may set through `ifc.type`, `ifc.occurrence` and an element op's
+// `ifc`, per class ('*' for every class), each with its kind: an illustrative subset of the
+// per-class allowlist (M0). Identity, placement, representation and relationship attributes are
+// never settable.
+const IFC_ATTRIBUTES = {
+  type: {
+    '*': { PredefinedType: 'enum', ElementType: 'text', Description: 'text' },
+    IfcWindow: { PartitioningType: 'enum', OperationType: 'enum', ParameterTakesPrecedence: 'bool', ConstructionType: 'enum',
+      Sizeable: 'bool', UserDefinedPartitioningType: 'text' },
+    IfcDoor: { OperationType: 'enum', ParameterTakesPrecedence: 'bool', ConstructionType: 'enum', Sizeable: 'bool',
+      UserDefinedOperationType: 'text' },
+  },
+  occurrence: {
+    '*': { PredefinedType: 'enum', ObjectType: 'text', Description: 'text', Tag: 'text' },
+    IfcWindow: { OverallWidth: 'length', OverallHeight: 'length' }, IfcDoor: { OverallWidth: 'length', OverallHeight: 'length' },
+  },
+};
+const ENUMERATION_NAME = /^[A-Z][A-Z0-9_]*$/;
+function checkIfc(map, kind, cls, where) {
+  const allowed = { ...IFC_ATTRIBUTES[kind]['*'], ...own(IFC_ATTRIBUTES[kind], cls) };
+  for (const [k, v] of Object.entries(map || {})) {
+    if (k === 'label' || k === 'description') continue;
+    if (!Object.hasOwn(allowed, k)) throw new Error(`${where}.${k} is not settable on ${cls}`);
+    // A string literal outside a text attribute must be an enumeration name. Enumeration membership
+    // and the value types of bool and length attributes are checked against the schema at export.
+    if (allowed[k] !== 'text' && isLitOf(v, (x) => typeof x === 'string') && !ENUMERATION_NAME.test(v.args[0])) throw new Error(`${where}.${k} is not an enumeration value`);
+  }
+}
+// Load rules on a lowered document that the lowering itself does not enforce.
+function loadChecks(d) {
+  if (Object.hasOwn(d, 'id') && !DOC_ID.test(d.id)) throw new Error('id does not match the id grammar: ' + d.id);
+  if (Object.hasOwn(d, 'version') && !SEMVER.test(d.version)) throw new Error('version is not semantic versioning 2.0.0: ' + d.version);
+  if (Object.hasOwn(d, 'uri')) https(d.uri, 'uri');
+  for (const [i, c] of (d.classification || []).entries()) {
+    closed(c, ['system', 'code', 'version', 'uri'], `classification[${i}]`);
+    if (typeof c.system !== 'string' || typeof c.code !== 'string') throw new Error(`classification[${i}] needs system and code`);
+    if (Object.hasOwn(c, 'uri')) https(c.uri, `classification[${i}].uri`);
+  }
+  const enums = d.enums || {};
+  for (const [name, members] of Object.entries(enums)) for (const m of members) {
+    if (typeof m === 'object') closed(m, ['id', 'code', 'label'], `enums.${name}`);
+    if (!ID_GRAMMAR.test(typeof m === 'string' ? m : m.id)) throw new Error(`enum member id ${JSON.stringify(typeof m === 'string' ? m : m.id)} of ${name} does not match the id grammar`);
+  }
+  for (const [id, inp] of Object.entries(d.inputs || {})) {
+    closed(inp, INPUT_MEMBERS, `inputs.${id}`);
+    const t = inp.type;
+    const known = typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) || t === 'material' || LATER_INPUT_TYPES.has(t)
+      : isPlainObject(t) && ((Object.keys(t).join() === 'enum' && Object.hasOwn(enums, t.enum)) || Object.keys(t).join() === 'slot');
+    if (!known) throw new Error(`inputs.${id}: unknown input type ${JSON.stringify(t)}`);
+    if (inp.schedulable && !Object.hasOwn(inp, 'uri')) throw new Error(`inputs.${id}: a schedulable input needs a uri`);
+    if (Object.hasOwn(inp, 'uri')) https(inp.uri, `inputs.${id}.uri`);
+    if (isPlainObject(inp.default) && Object.hasOwn(inp.default, 'uri')) https(inp.default.uri, `inputs.${id}.default.uri`);
+  }
+  for (const [id, e] of Object.entries(d.derived || {})) closed(e, ['type', 'expr', 'label', 'description'], `derived.${id}`);
+  for (const [id, c] of Object.entries(d.checks || {})) closed(c, ['expr', 'severity', 'message', 'label', 'description'], `checks.${id}`);
+  for (const [id, p] of Object.entries(d.interface?.ports || {})) {
+    closed(p, PORT_MEMBERS, `interface.ports.${id}`);
+    for (const m of ['frame', 'domain', 'flow']) if (!Object.hasOwn(p, m)) throw new Error(`interface.ports.${id} needs ${m}`);
+    if (!Object.hasOwn(p, 'size') && p.domain !== 'CABLE') throw new Error(`interface.ports.${id} needs size unless its domain is CABLE`);
+    if (p.connectionTypes?.op === 'list') p.connectionTypes.args.forEach((a, i) => { if (isLitOf(a, (v) => typeof v === 'string')) https(a.args[0], `interface.ports.${id}.connectionTypes[${i}]`); });
+  }
+  for (const [id, e] of Object.entries(d.interface?.envelopes || {})) {
+    if (e.op !== 'block') throw new Error(`interface.envelopes.${id}: an envelope is a block op`);
+    closed(e, ['kind', 'op', 'id', 'x', 'y', 'z', 'when', 'at', 'label', 'description'], `interface.envelopes.${id}`);
+    if (!ENVELOPE_KINDS.includes(e.kind)) throw new Error(`interface.envelopes.${id}: unknown kind ${e.kind}`);
+  }
+  for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) {
+    closed(c, ['values', 'context', 'expect', 'label', 'description'], `flex[${i}]`);
+    closed(c.expect || {}, ['derived', 'checks', 'ports', 'properties', 'error', 'geometry'], `flex[${i}].expect`);
+  }
+  if (d.ifc) { closed(d.ifc, ['type', 'occurrence'], 'ifc'); checkIfc(d.ifc.type, 'type', d.class, 'ifc.type'); checkIfc(d.ifc.occurrence, 'occurrence', d.class, 'ifc.occurrence'); }
+  // Every AST: no field path on a scalar name, a table or an enum; lookup only on a lookup table;
+  // element ifc attributes.
+  const scalar = (t) => (typeof t === 'string' ? Object.hasOwn(VALUE_TYPES, t) : isPlainObject(t) && Object.hasOwn(t, 'enum'));
+  const names = new Set([...Object.entries({ ...d.inputs, ...d.derived }).filter(([, x]) => scalar(x?.type)).map(([k]) => k),
+    ...Object.keys(d.tables || {}), ...Object.keys(enums)]);
+  const visitAst = (n) => {
+    if (n.op === 'ref' && n.args.length > 1 && names.has(n.args[0])) throw new Error(`${n.args[0]} has no field ${n.args[1]}; only a context has fields`);
+    if (n.op === 'lookup') {
+      const t = own(d.tables, n.args[0].args[0]);
+      if (!t || t.catalog) throw new Error(`lookup on ${n.args[0].args[0]}, which is not a lookup table`);
+    }
+    if (n.op !== 'lit') for (const a of n.args) if (typeof a !== 'string') visitAst(a);
+  };
+  const walk = (x) => {
+    if (isAstNode(x)) return visitAst(x);
+    if (Array.isArray(x)) return x.forEach(walk);
+    if (!isPlainObject(x)) return;
+    if (x.op === 'element' && x.ifc) checkIfc(x.ifc, 'occurrence', x.class, `element ${x.id} ifc`);
+    Object.values(x).forEach(walk);
+  };
+  for (const [k, v] of Object.entries(d)) if (!['flex', 'migrations', 'rows', 'tables', 'columns'].includes(k)) walk(v);
+}
+export function lower(doc) {
+  if (jsonDepth(doc) > DOCUMENT_DEPTH) throw new Error(`document nesting deeper than ${DOCUMENT_DEPTH}`);
+  const enums = doc.enums || {};
+  let count = 0;
+  // A JSON number is an integer literal when it is a safe integer, otherwise a dimensionless quantity.
+  const scalar = (v) => {
+    if (isExpressionText(v)) { count++; return new Parser(v, enums).parse(); }
+    if (isTypedLiteral(v)) return 'q' in v ? litQuantity(v) : ast('lit', v);
+    if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('a JSON number that is not a finite binary64');
+    if (typeof v === 'number') return Number.isSafeInteger(v) ? ast('lit', norm(v)) : ast('lit', norm(v), {});
+    return ast('lit', typeof v === 'string' ? nfc(v) : v);
+  };
+  // An expression position. Canonical input keeps its AST nodes, except a quantity literal still
+  // in {q, u} form, which is lowered. A bare string argument of an AST node is a name, never a literal.
+  const expr = (x, where) => {
+    if (x === null) return x;
+    if (isAstNode(x)) {
+      checkAst(x);
+      if (x.op === 'lit') return x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0] ? litQuantity(x.args[0]) : nfcDeep(x);
+      return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a, where))) };
+    }
+    if (Array.isArray(x)) return ast('list', ...x.map((v) => expr(v, where)));
+    if (isMap(x)) throw new Error(`an object in an expression position: ${where}`);
+    return scalar(x);
+  };
+  const shaped = (x, shape, where) => {
+    if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, Object.hasOwn(shape, k) ? shape[k] : Object.hasOwn(TEXT, k) ? TEXT[k] : 'E', `${where}.${k}`)]));
+  };
+  const at = (x, kind, where) => {
+    if (kind === 'L') return checkLiteral(x, where);
+    if (kind === 'S') return checkStructural(x, where);
+    if (kind === 'E') return expr(x, where);
+    if (kind === 'ids') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, expr(v, `${where}.${k}`)])) : expr(x, where);
+    // A property is an expression, or {expr, displayUnit} when it states a display unit.
+    if (kind === 'props') return isMap(x) ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k,
+      isMap(v) ? closed(shaped(v, { expr: 'E', displayUnit: 'S' }, `${where}.${k}`), ['expr', 'displayUnit'], `${where}.${k}`) : expr(v, `${where}.${k}`)])) : expr(x, where);
+    if (kind.object) return isMap(x) ? shaped(x, kind.object, where) : expr(x, where);
+    if (kind === 'op') return Array.isArray(x) ? at(x, 'ops', where) : shaped(x, OP, where);
+    if (kind === 'ops' || kind === 'reps') {
+      if (!Array.isArray(x)) throw new Error(`expected a list at ${where}`);
+      return x.map((v, i) => shaped(v, kind === 'ops' ? OP : REPRESENTATION, `${where}[${i}]`));
+    }
+    if (kind === 'opMap') return at(x, mapOf('op'), where);
+    if (kind.map) {
+      if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);
+      return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, at(v, kind.map, `${where}.${k}`)]));
+    }
+    return shaped(x, kind, where);
+  };
+  const out = {};
+  for (const [k, v] of Object.entries(doc)) {
+    if (Object.hasOwn(ROOT, k)) out[k] = at(v, ROOT[k], k);
+    else if (k === 'inputs') {
+      out[k] = Object.fromEntries(Object.entries(v).map(([id, inp]) => {
+        const copy = nfcDeep(inp);
+        for (const f of INPUT_STRUCTURAL) if (Object.hasOwn(inp, f)) copy[f] = checkStructural(inp[f], `inputs.${id}.${f}`);
+        for (const f of INPUT_LITERAL) if (Object.hasOwn(inp, f)) copy[f] = checkLiteral(inp[f], `inputs.${id}.${f}`);
+        if (inp.ui) copy.ui = Object.fromEntries(Object.entries(inp.ui).map(([uk, uv]) => [uk,
+          ['enabled', 'visible'].includes(uk) ? expr(uv, `inputs.${id}.ui.${uk}`) : checkLiteral(uv, `inputs.${id}.ui.${uk}`)]));
+        return [id, copy];
+      }));
+    } else if (k === 'tables') {
+      for (const [name, t] of Object.entries(v)) {
+        for (const f of TABLE_STRUCTURAL) if (Object.hasOwn(t, f)) checkStructural(t[f], `tables.${name}.${f}`);
+        for (const [rid, row] of Object.entries(t.rows || {})) checkLiteral(row, `tables.${name}.rows.${rid}`);
+      }
+      out[k] = nfcDeep(v);
+    } else if (k === 'context') out[k] = checkStructural(v, k);
+    else out[k] = nfcDeep(v);
+  }
+  for (const [id, c] of Object.entries(out.checks || {})) if (!['error', 'warning'].includes(c.severity)) throw new Error(`check ${id}: severity must be error or warning`);
+  loadChecks(out);
+  out.form = 'canonical';
+  return { doc: out, count };
+}

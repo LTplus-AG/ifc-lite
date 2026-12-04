@@ -529,8 +529,7 @@ property on the type node. Conformant exporters keep every field through the map
 *Release: v1.0.*
 
 `interface.ports` maps a port id to `{frame, domain, flow, system?, code?,
-connectionTypes?, nominalSize?, size?, when?}`. A port whose `when` is false is absent, and
-`code` and `connectionTypes` are expressions, so a variant can change its ports. The frame's
+connectionTypes?, nominalSize?, size?, when?}`. A port whose `when` is false is absent. The frame's
 `axis` points out of the object.
 `domain` maps to `IfcDistributionPort.PredefinedType` (`PIPE`, `DUCT`, `CABLE`, ...), `flow`
 to `FlowDirection`, `system` to `SystemType`. `code` is the manufacturer's port code (ETIM
@@ -588,8 +587,17 @@ as `Clearance.<id>` ([What is stored](#ifcx-carrier)).
 
 This carrier targets the IFCX alpha encoding and will be redone for the post-alpha IFCX
 encoding. Files use the header of the TypeSpec model (`ifcxVersion`, `dataVersion`) and UUID
-paths, which the reference loader at commit 1a63082 accepts, although the generated OpenAPI
-file of that commit still requires `version` and a path pattern that rejects UUIDs.
+paths.
+
+> **Observed in the alpha reference code (non-normative).** At commit 1a63082 of the IFCX
+> development repository: the loader accepts the TypeSpec header and UUID paths, although the
+> generated OpenAPI file still requires `version` and a path pattern that rejects UUIDs. The
+> order of `imports` does not give the layer order. Several `inherits` edges apply in member
+> order, later edges winning. The composer turns the children of a removed node into roots,
+> rejects `null` in a typed attribute, and carries an old derived record and old geometry over
+> a changed input unchanged. The validator checks only that a number is a number and an
+> array's items. The viewer fetches every import URL without an integrity check, and shows
+> baked nodes that no record lists. The rules below do not depend on any of this.
 
 Keys use the provisional publisher prefix `ifclite::param::`; schema authority, version
 collisions and migration ownership are open ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). The `definitionKey` is derived from the
@@ -622,15 +630,13 @@ has a `*Type` class, `ifclite::param::row` or `ifclite::param::catalog`. It carr
 derived record and no baked children. The composed node reads the type node's attributes
 first and the occurrence's over them.
 
-**Layering**, as the alpha reference code behaves. The writer states the layer order
-explicitly, since the order of `imports` does not give it. A later opinion replaces an
+**Layering.** The writer states the layer order explicitly. A later opinion replaces an
 attribute value whole, never merging its members. Child names never contain `/`, which
-addresses a path. With several `inherits` edges the alpha code applies them in member order,
-later edges winning, so a writer never lets two edges of one node supply the same attribute.
-An opinion addressed through a child path (`<occurrence>/Body`) changes that use of a baked
-node only, so `outputDigest` is checked on the composed node at each use. The alpha composer
-turns the children of a removed node into roots; an ifcx-param reader does not show them. A
-writer never writes `null` into a typed attribute, which the alpha composer rejects.
+addresses a path. A writer never lets two `inherits` edges of one node supply the same
+attribute. An opinion addressed through a child path (`<occurrence>/Body`) changes that use
+of a baked node only, so `outputDigest` is checked on the composed node at each use. An
+ifcx-param reader does not show the children of a removed node. A writer never writes `null`
+into a typed attribute.
 
 **Core schema.** Published once by ifcx-param, version 1; exact JSON in
 [catalog-products.ifcx](examples/catalog-products.ifcx). Every file carries the same
@@ -646,8 +652,7 @@ record must have depend on its role, an ifcx-param check:
 
 An `ifclite::param::` key the key table above does not list is a validation error.
 ifcx-param validation does its own shape checks (integers, array bounds, enum membership,
-references that resolve), since the alpha validator checks only that a number is a number
-and an array's items.
+references that resolve) and does not rely on the IFCX validator for them.
 
 **Generated schema.** Produced from the pinned definition: one entry per input, typed after
 the [value-type table](#definition-documents); a material Object `{ref: String}`; a slot
@@ -656,9 +661,8 @@ enum membership against the pinned definition, so a key's generated schema stays
 when members are appended. Changing an input's type needs a new id and a `rename` migration.
 
 **Schemas in files.** A file inlines every schema it uses, the stock `bsi::` and `usd::`
-entries included, and its `imports` is empty. The alpha reference viewer fetches every
-import URL without an integrity check, so a loader that works offline or on pinned content
-never follows one. A property the stock schemas lack goes under a publisher key, never under
+entries included, and its `imports` is empty. A loader that works offline or on pinned
+content never follows an import URL. A property the stock schemas lack goes under a publisher key, never under
 `bsi::`: the elbow's nominal diameter is `org.example::prop::NominalDiameter`. A validator
 that knows ifcx-param regenerates the core and generated schemas from the pinned definitions
 and rejects a file whose inline copy differs. With an unresolved definition, a reader treats
@@ -809,15 +813,13 @@ compare its result with the stored geometry within a tolerance it chooses; that 
 never stored. No hash says how geometry was made, who made it, or that it may be reused.
 v1.0 is unsigned: a publisher name in a document is a claim, anyone can publish a definition
 under any name, and only locally provisioned digest pins authorise evaluation
-([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)). A reader reports an
-instance `current` only after evaluating it locally; one that checks only stamps and digests,
-or skips the digest check, reports it `unverified`.
+([ADR 0011](adr/0011-versioning-distribution-and-resolution.md)). Reader status is defined
+in the [glossary](#glossary).
 
 **Strings are data.** No string from a definition, package or layer is interpreted as
 markup, a path, a formula or STEP syntax; exporters and viewers encode every string for their
 target. URI members are absolute `https` URIs without user information. A loader takes fetch
-locations only from local policy, never from model data. Ids follow the id grammar and
-`version` follows Semantic Versioning 2.0.0. A duplicate member name in a definition, a
+locations only from local policy, never from model data. A duplicate member name in a definition, a
 package or an extension attribute is a load error.
 
 ## `use` and slots
@@ -935,9 +937,9 @@ digests. The rule itself is pending ([M0 deliverable 8](implementation.md#m0-spe
 
 A party writes derived records and baked nodes only in its own layers
 ([ADR 0006](adr/0006-always-baked-geometry.md)), composed by the [layering](#ifcx-carrier)
-rules. Detecting stale and cut-pending instances is the ifcx-param reader's job, since the
-alpha composer carries an old record and old geometry over a changed input unchanged: it
-compares the composed inputs, `Void`, placement and stamps. Instances that another party's
+rules. Detecting stale and cut-pending instances is the ifcx-param reader's job, since
+composition does not invalidate a record: it compares the composed inputs, `Void`, placement
+and stamps. Instances that another party's
 type edit makes stale stay stale in storage; evaluating readers re-evaluate them in memory
 under budget and show current, pending or failed, other readers show them unverified; the
 owner rebakes at its next save.
@@ -950,7 +952,7 @@ the writer's layer; it never removes the old node, which other occurrences may s
 per-layer operation removes a baked node: zero references in one layer do not show that no
 other layer uses it. Removal is a compaction over the composed stack, which sees every
 reference. Before compaction a file may hold baked nodes that no record lists; ifcx-param
-readers ignore them, but a generic alpha viewer may show them.
+readers ignore them.
 
 ## Resource limits
 

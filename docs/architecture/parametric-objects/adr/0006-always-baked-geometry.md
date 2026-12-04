@@ -54,10 +54,11 @@ are SHA-256 over RFC 8785, written `sha256-<hex>`.
   that the bake is correct.
 * **Recheck rule.** An `inputsHash` mismatch is a recheck trigger, not an error. An
   evaluating writer recomputes `sourceHash`; if it is unchanged it refreshes the stamp
-  without re-meshing. `inputsHash` covers only value keys of the pinned definition.
+  without re-meshing. What `inputsHash` covers is stated in the sketch's
+  [Hashes](../spec-sketch.md#hashes) section.
 * **Reader status.** A reader reports `current` only after evaluating locally against its
   pin list. A reader that only checks stamps and digests, or skips the digest check,
-  reports `unverified` ([hashes](../spec-sketch.md#hashes)).
+  reports `unverified` ([glossary](../spec-sketch.md#glossary)).
 * **Stale state** is `ifclite::param::stale: {status: stale | failed, reason}`. A failure
   keeps the stored body and adds a diagnostic. Re-evaluation masks the occurrence's
   reference to a stale shared baked node. No per-layer operation removes a shared baked

@@ -11,10 +11,16 @@ them.
 
 | File | Purpose |
 |---|---|
-| `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering by position with the load rules below, evaluation projections, hashes, the scalar evaluator (with context, datums and the v1.0 builtins), flex cases, ports, mesh helpers. |
+| `canon.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, `definitionKey`, IFC GlobalId. |
+| `units.mjs` | Unit table, value-type table (dimension, IFCX dataType and quantity kind), exact decimal and quantity conversion. |
+| `lower.mjs` | Tokenizer and parser, lowering by position, the load rules below. |
+| `records.mjs` | Evaluation projections, hash preimages, baked nodes, the ifcx-param key table. |
+| `evaluate.mjs` | The scalar evaluator (with context, datums and the v1.0 builtins), flex cases, ports. |
+| `mesh.mjs` | Illustrative mesh helpers and envelope boxes. |
+| `lib.mjs` | Re-exports the six files above; the scripts import from it. |
 | `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
-| `selftest.mjs` | Applies 44 mutations to `catalog-products.ifcx` and 5 to `casement-in-wall.ifcx` and runs 59 direct lowering, evaluator and verifier cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
+| `selftest.mjs` | Mutation cases on both IFCX files and direct lowering, evaluator and verifier cases, each named in the file; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-federate.mts` | Reference `Federate` of two files in both orders, each loaded with schema validation on. Exits 1 if either order fails. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
@@ -47,7 +53,7 @@ node tools/verify.mjs casement-in-wall.ifcx
 node tools/selftest.mjs .
 ```
 
-### Load rules in `lib.mjs`
+### Load rules in `lower.mjs`
 
 Lowering rejects, besides the expression rules: an id outside the id grammar, a `version`
 that is not Semantic Versioning 2.0.0, a URI member that is not an absolute `https` URI, an
@@ -126,45 +132,6 @@ paths. A malformed file gives failed checks and exit 1, not a crash.
   resolved input.
 - Catalog field rules: `manufacturer` and `uri` absent on both sides pass; `status` values and
   `successor` rows are not checked.
-
-### What `selftest.mjs` mutates
-
-Mutations of `catalog-products.ifcx`: edited cells, repins, a stale copied field, removed
-digests and documents, invented or removed classification, `mustMatchRow` on and off, a bake
-profile without `Clearance`, removed derived records, a baked node no record lists (a note,
-not a failure), a failed
-first evaluation (ignored), a type row with no occurrences (still checked as a type),
-malformed files (no bake profile, no project node, an embedded document that is not JSON, no
-`data`), a `TypeName` other than the row, an extra catalog field, an unknown
-`ifclite::param::` key, an extra record member, an unpinned node posing as a plain host, a
-non-`https` `uri`, a version outside Semantic Versioning, `GlobalId` in `ifc.occurrence`, STEP
-syntax in an enumeration value, usd attributes on an inherited material node, invalid mesh
-indices and points (rebaked), and value keys for undeclared inputs and foreign definitions
-(restamped). Mutations of `casement-in-wall.ifcx`, restamped: a key with `/`, a third handle,
-a handle pinned to the window, a plain host without `cuts`, and the unchanged file. Direct
-cases: the builtins `mod`, `div`, `roundTo`, `approx`, `sqrt`, `pow`, `atan2`, `concat` and
-`format`, an exact step test, `nearest` and `range` lookups, the load rules above, the
-document depth cap, the units `kW`, `K`, `bar` and `l/s`, port `when`, `code` and cable
-`size`, bare `handedness`, a property's `displayUnit`, flex `error`, `ports` and
-`properties`, duplicate member names, and unset reads, `isSet`, defaults, an optional port field, the handle's
-references, lowering by position rather than member name, literal-only fields (AST nodes
-rejected, strings kept), text fields kept as written, structural members of a nested op and a
-port, expression text in a structural member at any depth and in input and table members
-(rejected), op members outside the structural list lowered as expressions, objects in an
-expression position (rejected except frames, `rotate` and a mirror plane), cases and voids as
-op lists and an envelope and a profile as one op, identifiers for names, fields and lambda
-variables, right-associative `=>`, a JSON array and `[a, b]` as one `list` node, unknown function names
-(rejected), the numeral grammar and minus folding, unit and builtin names as names, arity and
-literal-only arguments at load, unordered enums, integer overflow, an erroring check, NFC
-strings and `get` after parentheses, derived values evaluated on demand, variadic `max` and `min`, null and scalar context,
-a generated child edge that is not a path, importing `verify.mjs` from stdin, the quantity
-literal grammar and unit names, JSON numbers, context field paths, `geometry: none` in both
-directions, `Object.prototype` member names as names, inputs, tables, context and rows, only
-evaluation errors failing a check (tool limits propagate, an error fails a flex case),
-integer results of `min`, `max`, `abs`, `if`, `floor`, `ceil` and `round`, NFC in
-literal-only, structural and canonical strings, context declarations as structural,
-canonical `lit` shapes, calls limited to builtins, the whitespace set, and the window and
-door flex cases.
 
 ### Reference validator
 

@@ -4,14 +4,14 @@
 
 // Recomputes every digest, path and hash in an example IFCX file from the file alone, using the
 // preimages in ../../spec-sketch.md, and re-evaluates the scalar parts it can (flex cases, ports,
-// properties, envelopes) with the small evaluator in lib.mjs. Scope: one layer, composition over
+// properties, envelopes) with the small evaluator in evaluate.mjs. Scope: one layer, composition over
 // one `*Type` edge. Usage: node verify.mjs <file.ifcx>; exits 1 on any failure.
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
   globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage, own,
-  lower, propExpr,
+  lower, propExpr, CORE_KEYS, INPUT_KEY_PREFIXES, CATALOG_MEMBERS,
 } from './lib.mjs';
 
 // Duplicate member names in a JSON text: the first duplicate's member name, or null. Different
@@ -35,16 +35,17 @@ export function duplicateKey(text) {
   }
   return null;
 }
-// ifcx-param keys a node may carry: the core keys and the value, slot and bind prefixes.
-const CORE_KEYS = ['ref', 'row', 'catalog', 'classification', 'derived', 'baked', 'bakeProfile', 'definition', 'stale'].map((k) => 'ifclite::param::' + k);
-const INPUT_PREFIXES = ['value', 'slot', 'bind'].map((k) => `ifclite::param::${k}::`);
-const CATALOG_MEMBERS = ['manufacturer', 'uri', 'disclaimer', 'articleNumber', 'gtin', 'gln', 'status', 'successor', 'validFrom', 'validTo', 'text', 'package', 'digest'];
-// Derived record members per role: [required, optional]. A parametric host adds cuts and baseKnown.
-const RECORD = {
-  instance: [['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance'], ['context', 'outputs', 'ports', 'cuts', 'baseKnown']],
-  plainHost: [['sourceHash', 'outputDigest', 'cuts', 'baseKnown', 'evaluator'], []],
-};
 const KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+const isInputKey = (k) => INPUT_KEY_PREFIXES.some((p) => k.startsWith(p));
+// A value, slot or bind key split into its kind and id; `named` says whether it names a declared
+// input of `doc`, or with `allowBind` a declared context for a bind key.
+function inputKey(k, doc, allowBind) {
+  const [, , kind, ...rest] = k.split('::'); const id = rest.pop();
+  const declared = kind === 'bind' ? allowBind && Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id);
+  return { kind, id, named: rest.join('::') === definitionKey(doc.id) && declared };
+}
+const INSTANCE_REQUIRED = ['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance'];
+const INSTANCE_OPTIONAL = ['context', 'outputs', 'ports'];
 
 export function verify(file) {
   const lines = []; let checks = 0; let fails = 0;
@@ -101,7 +102,7 @@ export function verify(file) {
 
   // ifcx-param keys: only the core keys and the input prefixes; catalog fields a closed list.
   for (const n of data) {
-    for (const k of Object.keys(n.attributes || {})) if (k.startsWith('ifclite::param::')) ok(CORE_KEYS.includes(k) || INPUT_PREFIXES.some((p) => k.startsWith(p)), `known ifcx-param key ${k} on ${n.path}`);
+    for (const k of Object.keys(n.attributes || {})) if (k.startsWith('ifclite::param::')) ok(CORE_KEYS.includes(k) || isInputKey(k), `known ifcx-param key ${k} on ${n.path}`);
     const cat = n.attributes?.['ifclite::param::catalog'];
     if (cat) ok(Object.keys(cat).every((k) => CATALOG_MEMBERS.includes(k)), `catalog fields are the listed ones ${n.path}`);
   }
@@ -155,6 +156,15 @@ export function verify(file) {
   }
   const generatedPaths = new Set(generated.map(([, , p]) => p));
 
+  // Derived record roles: members [required, optional] and the checks particular to the role. An
+  // instance is an occurrence or a generated child; a parametric host is an instance whose record
+  // has cuts or baseKnown; a plain host is an unpinned node with a record.
+  const ROLES = {
+    instance: { label: 'instance', members: [INSTANCE_REQUIRED, INSTANCE_OPTIONAL], check: checkInstance },
+    parametricHost: { label: 'parametric host', members: [INSTANCE_REQUIRED, [...INSTANCE_OPTIONAL, 'cuts', 'baseKnown']], check: checkInstance },
+    plainHost: { label: 'plain host', members: [['sourceHash', 'outputDigest', 'cuts', 'baseKnown', 'evaluator'], []], check: checkPlainHost },
+  };
+
   // Derived records on occurrences, generated children and cut hosts.
   const listedBaked = new Set();
   for (const n of data) {
@@ -177,25 +187,27 @@ export function verify(file) {
 
   function checkRecord(n, rec) {
     const A = composed(n);
-    // Record members by role: an instance (occurrence or generated child) or a plain host.
-    const [required, optional] = RECORD[A['ifclite::param::ref'] ? 'instance' : 'plainHost'];
-    const role = A['ifclite::param::ref'] ? 'instance' : 'plain host';
-    ok(required.every((k) => Object.hasOwn(rec, k)) && Object.keys(rec).every((k) => required.includes(k) || optional.includes(k)), `${role} record members ${n.path}`);
+    const role = ROLES[!A['ifclite::param::ref'] ? 'plainHost'
+      : Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown') ? 'parametricHost' : 'instance'];
+    const [required, optional] = role.members;
+    ok(required.every((k) => Object.hasOwn(rec, k)) && Object.keys(rec).every((k) => required.includes(k) || optional.includes(k)), `${role.label} record members ${n.path}`);
     // Every baked child edge has an outputDigest entry and every entry names a baked child edge.
     const bakedEdges = Object.entries(n.children || {}).filter(([, p]) => baked.has(p)).map(([k]) => k).sort();
     ok(same(bakedEdges, Object.keys(rec.outputDigest || {}).sort()), `${n.path} outputDigest lists exactly its baked children`);
     for (const [child, d] of Object.entries(rec.outputDigest || {})) ok(baked.get(n.children?.[child]) === d, `${n.path} outputDigest.${child}`);
-    if (!A['ifclite::param::ref']) {
-      // Plain host: {v, base, cuts}; each cut matches the composed opening's Void and transform.
-      ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `plain host cuts, baseKnown and BodyBase ${n.path}`);
-      for (const c of rec.cuts || []) {
-        const occ = nodes.get(c.child);
-        ok(baked.get(occ?.children?.[c.void]) === c.digest, `cut digest ${c.child}`);
-        ok(same(occ?.attributes?.['usd::xformop']?.transform, c.transform), `cut transform ${c.child}`);
-      }
-      ok(rec.sourceHash === digestOf({ v: 'ifcx-param-source/1', base: rec.outputDigest?.BodyBase, cuts: rec.cuts }), `plain host sourceHash ${n.path}`);
-      return;
+    role.check(n, rec, A);
+  }
+  // Plain host: {v, base, cuts}; each cut matches the composed opening's Void and transform.
+  function checkPlainHost(n, rec) {
+    ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `plain host cuts, baseKnown and BodyBase ${n.path}`);
+    for (const c of rec.cuts || []) {
+      const occ = nodes.get(c.child);
+      ok(baked.get(occ?.children?.[c.void]) === c.digest, `cut digest ${c.child}`);
+      ok(same(occ?.attributes?.['usd::xformop']?.transform, c.transform), `cut transform ${c.child}`);
     }
+    ok(rec.sourceHash === digestOf({ v: 'ifcx-param-source/1', base: rec.outputDigest?.BodyBase, cuts: rec.cuts }), `plain host sourceHash ${n.path}`);
+  }
+  function checkInstance(n, rec, A) {
     ok(rec.inputsHash === inputsHash(A), `inputsHash ${n.path}`);
     const pin = A['ifclite::param::ref'];
     const doc = docs.get(pin.digest);
@@ -203,11 +215,11 @@ export function verify(file) {
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
     const key = definitionKey(doc.id);
-    // Value, slot and bind keys name the pinned definition's declared inputs and contexts only.
-    for (const k of Object.keys(A).filter((x) => INPUT_PREFIXES.some((p) => x.startsWith(p)))) {
-      const [, , kind, ...rest] = k.split('::'); const id = rest.pop();
-      const declared = kind === 'bind' ? Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id) && (kind === 'slot') === !!doc.inputs[id].type?.slot;
-      ok(rest.join('::') === key && declared, `${k} names a declared ${kind === 'bind' ? 'context' : 'input'} of ${doc.id} on ${n.path}`);
+    // Value, slot and bind keys name the pinned definition's declared inputs and contexts only; a
+    // slot key names a slot input and a value key any other.
+    for (const k of Object.keys(A).filter(isInputKey)) {
+      const { kind, id, named } = inputKey(k, doc, true);
+      ok(named && (kind === 'bind' || (kind === 'slot') === !!doc.inputs[id].type?.slot), `${k} names a declared ${kind === 'bind' ? 'context' : 'input'} of ${doc.id} on ${n.path}`);
     }
     // Values as written on the node; the evaluator gets the scalar ones.
     const values = {}; const given = {};
@@ -275,10 +287,7 @@ export function verify(file) {
     if (!ok(doc?.kind === 'definition', `type node ${p} pins an embedded definition`)) return;
     const key = definitionKey(doc.id);
     if (A['ifclite::param::row'] !== undefined) ok(A['bsi::ifc::prop::TypeName'] === A['ifclite::param::row'], `TypeName is the row id ${p}`);
-    for (const k of Object.keys(A).filter((x) => INPUT_PREFIXES.some((q) => x.startsWith(q)))) {
-      const [, , kind, ...rest] = k.split('::'); const id = rest.pop();
-      ok(kind !== 'bind' && rest.join('::') === key && Object.hasOwn(doc.inputs, id), `${k} names a declared input of ${doc.id} on ${p}`);
-    }
+    for (const k of Object.keys(A).filter(isInputKey)) ok(inputKey(k, doc, false).named, `${k} names a declared input of ${doc.id} on ${p}`);
     const cat = A['ifclite::param::catalog'] || {};
     ok(cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);
     ok(same(cat.disclaimer, doc.disclaimer), `catalog disclaimer present exactly when the definition has one ${p}`);

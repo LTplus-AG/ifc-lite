@@ -47,7 +47,7 @@ inline and the files carry no imports.
      generated child handle:sash1 -> c79d1f0d-8531-5a03-ac5b-b70f4e291478, GlobalId 37dHyDXJ5Q0wnRjmzEAHHu
    ```
 
-   `node tools/selftest.mjs .` ([cases](tools/README.md#what-selftestmjs-mutates)): every case
+   `node tools/selftest.mjs .` ([cases](tools/selftest.mjs)): every case
    is caught or correctly ignored as stated, `108 cases, 0 disagreements`, exit 0. This
    selftest is the only check of the example tool's lowering.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with

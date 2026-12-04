@@ -386,7 +386,7 @@ production file, `mutation`, `test`; `discoverOracles` in `scripts/revert-oracle
 | # | PR | Size | Gates |
 |---|---|---|---|
 | m0a | `ifc-lite-param` skeleton and publish plumbing above | ~250 lines | workspace `members`; `CRATES` appended last; both `CRATE_FLOOR` constants at 10; `pnpm check:rust-api-surface`; `cargo clippy --workspace --all-targets -- -D warnings` (`rust-tests` job in `.github/workflows/test.yml`); `cargo machete` (same job), so each dependency is declared in the PR that first uses it; `scripts/check-agents-md-size.mjs` (AGENTS.md is near its byte budget; the 14-byte line fits) |
-| m0b | Lexer, parser, lowering, printer; starts from `examples/tools/lib.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a; oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
+| m0b | Lexer, parser, lowering, printer; starts from `examples/tools/lower.mjs` as the reference and is gated on M0 deliverable 3 | m0b to m0e: 4,000 to 6,000 lines together | as m0a; oracle manifest keyed on an added file such as `rust/param/src/lower.rs` |
 | m0c | Units, type rules, error model | | as m0b |
 | m0d | Math library; waits for the deliverable 1 decision and its ADR 0004 record | | as m0b |
 | m0e | Conformance runner | | as m0b |
@@ -412,7 +412,7 @@ Owner actions before M0.5 starts: open the tracking issue with the `ready` label
 PRs close (AGENTS.md, Work selection), and decide the stacking plan for about 9,000 to 11,000 lines over thirteen PRs.
 
 The example tools under `examples/tools/` exceed the repository's file length guidance
-(`build.mjs` and `lib.mjs` are over 400 lines). No gate scans `docs/`, so nothing trips.
+(`build.mjs`, `lower.mjs` and `selftest.mjs` are over 400 lines). No gate scans `docs/`, so nothing trips.
 
 ## Performance
 

@@ -84,8 +84,7 @@ draft pull requests and one open proposal touch this area: draft
 profiles as supplementary data, without extrusion; draft
 [#105](https://github.com/buildingSMART/IFC5-development/pull/105) moves component types to
 JSON Schema; open [#130](https://github.com/buildingSMART/IFC5-development/pull/130) proposes
-a minimal JSON triangle-mesh tier. The alpha reference viewer fetches import URLs without
-integrity checks, so the example files carry no imports
+a minimal JSON triangle-mesh tier. The example files carry no imports
 ([ADR 0001](adr/0001-ifcx-extension-namespace.md)). A comment on
 [issue #5](https://github.com/buildingSMART/IFC5-development/issues/5) (2024-12-16, personal,
 not a group decision) describes IFCX as explicit geometry first, with room for secondary

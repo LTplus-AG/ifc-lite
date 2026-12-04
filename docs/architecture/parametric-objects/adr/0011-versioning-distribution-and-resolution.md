@@ -29,9 +29,9 @@ and parse-before-verify bugs.
 
 Chosen option: "pin, resolve offline, upgrade explicitly".
 
-* **Identity.** Every document kind, definition or data package, is identified by `id`
-  (`<dns-name>/<path>`, [0001](0001-ifcx-extension-namespace.md)) and `version`, which
-  follows semantic versioning 2.0.0. URI members are absolute `https` URIs. A
+* **Identity.** Every document kind, definition or data package, is identified by `id` and
+  `version`, with the grammar the [spec sketch](../spec-sketch.md#definition-documents)
+  states. URI members are absolute `https` URIs. A
   reference is `id@version` plus the document digest, SHA-256 over the RFC 8785 bytes,
   written `sha256-<hex>`. An evaluator checks that the resolved document's `id` and
   `version` equal the reference; a mismatch is not evaluated.

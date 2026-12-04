@@ -28,6 +28,11 @@ function rebake(f, n, attributes) {
   const text = JSON.stringify(f).split(before).join(outputDigest).split(n.path).join(next.path);
   Object.assign(f, JSON.parse(text));
 }
+// Edit a copy of the shared B600 Body mesh and rebake it.
+function editMesh(f, fn) {
+  const n = f.data.find((x) => x.attributes?.[P + 'baked'] && x.inherits?.material); const mesh = structuredClone(n.attributes['usd::usdgeom::mesh']);
+  fn(mesh); rebake(f, n, { 'usd::usdgeom::mesh': mesh });
+}
 const elbowType = (f) => f.data.find((n) => n.attributes?.[P + 'ref']?.definition?.startsWith('example.org/pipe/copper-elbow@') && !n.attributes[P + 'derived']);
 
 // Replace an embedded document and repin every reference to it: type and use pins, catalog pins,
@@ -55,6 +60,8 @@ function repin(f, node, next) {
 }
 // Rewrite one embedded document in place and repin it.
 const editDoc = (f, id, fn) => { const n = docNode(f, id); const d = getDoc(n); fn(d); repin(f, n, d); };
+// Edit the wall-basin definition, repin it and restamp both hashes.
+const editBasin = (f, fn) => { editDoc(f, 'example.org/sanitary/wall-basin', fn); restamp(f, { source: true }); };
 // Write the recomputed inputsHash (and, when asked, sourceHash) into every record.
 function restamp(f, { source = false } = {}) {
   const { expected } = verify(f);
@@ -84,24 +91,20 @@ const cases = [
     const n = docNode(f, 'example.org/sanitary/wall-basin-catalog'); const d = getDoc(n); d.rows.B600.articleNumber = 'WB-600-451';
     n.attributes[P + 'definition'] = jcs(d); }],
   ['article change released as a new package version, repinned, field copied', 'ignored', (f) => {
-    const n = docNode(f, 'example.org/sanitary/wall-basin-catalog'); const d = getDoc(n);
-    d.rows.B600.articleNumber = 'WB-600-451'; d.version = '2026.1.1'; repin(f, n, d);
+    editDoc(f, 'example.org/sanitary/wall-basin-catalog', (d) => { d.rows.B600.articleNumber = 'WB-600-451'; d.version = '2026.1.1'; });
     typeRow(f, 'B600').attributes[P + 'catalog'].articleNumber = 'WB-600-451'; }],
   ['article change repinned but the copied field left stale', 'caught', (f) => {
-    const n = docNode(f, 'example.org/sanitary/wall-basin-catalog'); const d = getDoc(n);
-    d.rows.B600.articleNumber = 'WB-600-451'; d.version = '2026.1.1'; repin(f, n, d); }],
+    editDoc(f, 'example.org/sanitary/wall-basin-catalog', (d) => { d.rows.B600.articleNumber = 'WB-600-451'; d.version = '2026.1.1'; }); }],
   ['label edited in the embedded definition, no repin', 'caught', (f) => {
     const n = docNode(f, 'example.org/sanitary/wall-basin'); const d = getDoc(n); d.inputs.width.label.en = 'Overall width';
     n.attributes[P + 'definition'] = jcs(d); }],
   ['label change repinned, inputsHash refreshed, sourceHash untouched', 'ignored', (f) => {
-    const n = docNode(f, 'example.org/sanitary/wall-basin'); const d = getDoc(n); d.inputs.width.label.en = 'Overall width';
-    repin(f, n, d); restamp(f); }],
+    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.inputs.width.label.en = 'Overall width'; }); restamp(f); }],
   ['lookup cell edited in the embedded package, no repin', 'caught', (f) => {
     const n = docNode(f, 'example.org/pipe/copper-elbow-dims'); const d = getDoc(n); d.rows.dn25.od.q = '29';
     n.attributes[P + 'definition'] = jcs(d); }],
   ['lookup cell change repinned through the definition, sourceHash untouched', 'caught', (f) => {
-    const n = docNode(f, 'example.org/pipe/copper-elbow-dims'); const d = getDoc(n); d.rows.dn25.od.q = '29'; d.version = '1.0.1';
-    repin(f, n, d); restamp(f); }],
+    editDoc(f, 'example.org/pipe/copper-elbow-dims', (d) => { d.rows.dn25.od.q = '29'; d.version = '1.0.1'; }); restamp(f); }],
   ['bogus digest in dependencies.packages', 'caught', (f) => {
     for (const n of f.data) { const r = n.attributes?.[P + 'derived']; if (r?.dependencies) r.dependencies.packages.dims = 'sha256-' + '0'.repeat(64); } }],
   ['lookup package removed from the file', 'caught', (f) => {
@@ -117,13 +120,10 @@ const cases = [
   ['classification removed from the B600 type', 'caught', (f) => { delete typeRow(f, 'B600').attributes[P + 'classification']; }],
   ['property column value changed on the B600 type', 'caught', (f) => { typeRow(f, 'B600').attributes['bsi::ifc::prop::Description'] = 'other'; }],
   ['package width cell differs from the type value, mustMatchRow true', 'caught', (f) => {
-    const n = docNode(f, 'example.org/sanitary/wall-basin-catalog'); const d = getDoc(n);
-    d.rows.B600.width.q = '610'; d.version = '2026.1.1'; repin(f, n, d); }],
+    editDoc(f, 'example.org/sanitary/wall-basin-catalog', (d) => { d.rows.B600.width.q = '610'; d.version = '2026.1.1'; }); }],
   ['package width cell differs from the type value, mustMatchRow false', 'ignored', (f) => {
-    const b = docNode(f, 'example.org/sanitary/wall-basin'); const bd = getDoc(b); bd.tables.sizes.mustMatchRow = false;
-    repin(f, b, bd); restamp(f, { source: true });
-    const n = docNode(f, 'example.org/sanitary/wall-basin-catalog'); const d = getDoc(n);
-    d.rows.B600.width.q = '610'; d.version = '2026.1.1'; repin(f, n, d); }],
+    editBasin(f, (d) => { d.tables.sizes.mustMatchRow = false; });
+    editDoc(f, 'example.org/sanitary/wall-basin-catalog', (d) => { d.rows.B600.width.q = '610'; d.version = '2026.1.1'; }); }],
   ['bake profile without Clearance while envelopes stay baked', 'caught', (f) => {
     f.data.find((n) => n.attributes?.[P + 'bakeProfile']).attributes[P + 'bakeProfile'] = { representations: ['Body'] }; }],
   ['derived record removed from Basin_2, baked children kept', 'caught', (f) => { delete node(f, occurrence(f, 'Basin_2')).attributes[P + 'derived']; }],
@@ -156,23 +156,20 @@ const cases = [
       [P + 'derived']: { inputsHash: 'sha256-00', sourceHash: 'sha256-' + sha(jcs({ v: 'ifcx-param-source/1' })).slice(7),
         outputDigest: { Body: occ.attributes[P + 'derived'].outputDigest.Body }, evaluator: 'x' } } }); }],
   ['a definition uri that is not https, repinned', 'caught', (f) => {
-    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.uri = 'javascript:alert(1)'; });
-    for (const r of ['B500', 'B600']) typeRow(f, r).attributes[P + 'catalog'].uri = 'javascript:alert(1)'; restamp(f, { source: true }); }],
+    editBasin(f, (d) => { d.uri = 'javascript:alert(1)'; });
+    for (const r of ['B500', 'B600']) typeRow(f, r).attributes[P + 'catalog'].uri = 'javascript:alert(1)'; }],
   ['a version that is not semantic versioning, repinned', 'caught', (f) => {
-    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.version = '../x'; }); restamp(f, { source: true }); }],
+    editBasin(f, (d) => { d.version = '../x'; }); }],
   ['ifc.occurrence sets GlobalId and an enumeration value carries STEP syntax, repinned', 'caught', (f) => {
-    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.ifc.occurrence = { GlobalId: { op: 'lit', args: ['37dHyDXJ5Q0wnRjmzEAHHu'] } }; }); restamp(f, { source: true }); }],
+    editBasin(f, (d) => { d.ifc.occurrence = { GlobalId: { op: 'lit', args: ['37dHyDXJ5Q0wnRjmzEAHHu'] } }; }); }],
   ['an enumeration value with STEP syntax in ifc.type, repinned', 'caught', (f) => {
-    editDoc(f, 'example.org/sanitary/wall-basin', (d) => { d.ifc.type.PredefinedType = { op: 'lit', args: ['WASHHANDBASIN.,#999,.X'] }; }); restamp(f, { source: true }); }],
+    editBasin(f, (d) => { d.ifc.type.PredefinedType = { op: 'lit', args: ['WASHHANDBASIN.,#999,.X'] }; }); }],
   ['transform and visibility on the material node a baked Body inherits', 'caught', (f) => {
     const m = node(f, f.data.find((n) => n.attributes?.[P + 'baked'] && n.inherits?.material).inherits.material);
     m.attributes['usd::xformop'] = { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [100, 0, 0, 1]] }; }],
   ['a baked mesh with out-of-range, negative and fractional indices, rebaked', 'caught', (f) => {
-    const n = f.data.find((x) => x.attributes?.[P + 'baked'] && x.inherits?.material); const mesh = structuredClone(n.attributes['usd::usdgeom::mesh']);
-    mesh.faceVertexIndices.splice(-3, 3, 4294967295, -1, 0.5); rebake(f, n, { 'usd::usdgeom::mesh': mesh }); }],
-  ['a baked mesh with a two-coordinate point, rebaked', 'caught', (f) => {
-    const n = f.data.find((x) => x.attributes?.[P + 'baked'] && x.inherits?.material); const mesh = structuredClone(n.attributes['usd::usdgeom::mesh']);
-    mesh.points[0] = [1, 2]; rebake(f, n, { 'usd::usdgeom::mesh': mesh }); }],
+    editMesh(f, (mesh) => { mesh.faceVertexIndices.splice(-3, 3, 4294967295, -1, 0.5); }); }],
+  ['a baked mesh with a two-coordinate point, rebaked', 'caught', (f) => { editMesh(f, (mesh) => { mesh.points[0] = [1, 2]; }); }],
   ['a value key for an undeclared input and one for a foreign definition, restamped', 'caught', (f) => {
     const a = typeRow(f, 'B600').attributes; a[P + 'value::org.example::sanitary.wall-basin::notDeclared'] = 'x'; a[P + 'value::com.evil::x::y'] = 1;
     restamp(f); }],

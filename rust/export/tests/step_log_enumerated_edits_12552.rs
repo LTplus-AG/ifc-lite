@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MPL-2.0
+//! #12552, as `edited-enum-value.test.ts`: an edited `IfcPropertyEnumeratedValue` stays enumerated only when the value names the source enumeration's members one way.
+
+use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
+
+fn export(members: &str, value: &str, extra_log: &str) -> String {
+    let source = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'P',$,$,$,$,$,$);\n\
+#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,.STANDARD.);\n\
+#20=IFCPROPERTYENUMERATION('PEnum_Status',({members}),$);\n\
+#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);\n\
+#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);\n\
+#23=IFCPROPERTYSET('18KOgExr53LPlg5lwhO6kc',$,'Pset_WallCommon',$,(#21,#22));\n\
+#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
+#26=IFCPROPERTYENUMERATION('PEnum_Other',(IFCLABEL('EXISTING')),$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let log = MutationLog::from_json(&format!(
+        r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"{value}","valueType":0}}{extra_log}]}}"#
+    ))
+    .expect("log");
+    export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+        .expect("export")
+        .0
+}
+
+fn enumerated(out: &str) -> Option<&str> {
+    out.lines()
+        .find(|l| l.contains("=IFCPROPERTYENUMERATEDVALUE('Status'"))
+}
+fn single(out: &str) -> bool {
+    out.lines()
+        .any(|l| l.contains("=IFCPROPERTYSINGLEVALUE('Status'"))
+}
+
+#[test]
+fn two_wrappers_for_one_string_leave_the_value_single() {
+    let out = export("IFCLABEL('ON'),IFCTEXT('ON')", "ON", "");
+    assert!(enumerated(&out).is_none() && single(&out), "{out}");
+}
+
+#[test]
+fn a_value_that_is_one_member_or_two_is_single() {
+    let out = export("IFCLABEL('A'),IFCLABEL('B'),IFCLABEL('A, B')", "A, B", "");
+    assert!(enumerated(&out).is_none() && single(&out), "{out}");
+}
+
+#[test]
+fn a_member_containing_the_separator_splits_the_one_way_it_can() {
+    let out = export("IFCLABEL('A'),IFCLABEL('B, C')", "A, B, C", "");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCLABEL('A'),IFCLABEL('B, C'))")),
+        "{out}"
+    );
+    let out = export("IFCLABEL('A, B'),IFCLABEL('C')", "A, B", "");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCLABEL('A, B'))")),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_member_pointed_at_another_enumeration_is_single() {
+    let members = "IFCLABEL('NEW'),IFCLABEL('EXISTING')";
+    let out = export(members, "EXISTING", "");
+    assert!(enumerated(&out).is_some(), "{out}");
+    for edit in [
+        r##",{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"EnumerationReference","newValue":"#26"}"##,
+        r##",{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@3","newValue":"#26"}"##,
+    ] {
+        let out = export(members, "EXISTING", edit);
+        assert!(enumerated(&out).is_none() && single(&out), "{edit}: {out}");
+    }
+}

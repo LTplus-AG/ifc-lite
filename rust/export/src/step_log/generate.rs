@@ -9,7 +9,7 @@
 //! minted here from the host and the new record's id with
 //! [`crate::deterministic_global_id`], so a re-export is byte-reproducible.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
@@ -68,22 +68,47 @@ fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
 /// `enumeratedValueTokens`: the reference and tokens an edited enumerated
 /// value is written with, or `None` when it must be a single value. The value
 /// is one member of the enumeration, or the display form of several
-/// (`"A, B"`) with every part one; a whole-value match wins.
+/// (`"A, B"`) with every part one. A member may itself contain the separator,
+/// so the value is split at its separators in every way that names only
+/// members: it is written as members when exactly one way does, and as a
+/// single value when none does or several do.
 fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, value: &serde_json::Value) -> Option<(u32, Vec<String>)> {
     let source = source?;
     let value = value.as_str()?;
     if !pass.will_be_emitted(source.reference) || pass.skip.contains(&source.reference) {
         return None;
     }
-    if let Some(token) = source.tokens.get(value) {
-        return Some((source.reference, vec![token.clone()]));
-    }
-    let parts: Vec<&str> = value.split(", ").collect();
-    if parts.len() < 2 {
+    Some((source.reference, unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?))
+}
+
+/// `uniqueSplit`: the tokens of `segments` joined back into members in the one way that names only members, else `None`.
+fn unique_split(members: &HashMap<String, String>, segments: &[&str]) -> Option<Vec<String>> {
+    let n = segments.len();
+    if n > 64 {
         return None;
     }
-    let tokens: Option<Vec<String>> = parts.iter().map(|p| source.tokens.get(*p).cloned()).collect();
-    Some((source.reference, tokens?))
+    let member = |from: usize, to: usize| members.get(&segments[from..to].join(", "));
+    // Splits are counted from the right, to two: more than one is already ambiguous.
+    let mut ways = vec![0usize; n + 1];
+    ways[n] = 1;
+    for i in (0..n).rev() {
+        for j in i + 1..=n {
+            if member(i, j).is_some() {
+                ways[i] = (ways[i] + ways[j]).min(2);
+            }
+        }
+    }
+    if ways[0] != 1 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let j = (i + 1..=n).find(|&end| member(i, end).is_some() && ways[end] > 0)?;
+        out.push(member(i, j)?.clone());
+        i = j;
+    }
+    Some(out)
 }
 
 /// `generatePropertySetEntities`: the lines, and the ids of the sets written

@@ -28,8 +28,11 @@ import {
 /**
  * The tokens an edited enumerated value is written with, or `null` when it
  * must be written as a single value. The value is one member of the
- * enumeration, or the display form of several (`'A, B'`) with every part one;
- * a whole-value match wins so a member containing the separator stays one.
+ * enumeration, or the display form of several (`'A, B'`) with every part one.
+ * A member may itself contain the separator, so the value is split at its
+ * separators in every way that names only members: it is written as members
+ * when exactly one way does, and as a single value when none does or several
+ * do (`'A, B'` over `A`, `B` and `A, B` is two selections or one).
  */
 function enumeratedValueTokens(
   source: SourceEnumeration | undefined,
@@ -37,11 +40,29 @@ function enumeratedValueTokens(
   canReference: (id: number) => boolean,
 ): { ref: number; tokens: string[] } | null {
   if (!source || typeof value !== 'string' || !canReference(source.ref)) return null;
-  const whole = source.tokens.get(value);
-  if (whole) return { ref: source.ref, tokens: [whole] };
-  const parts = value.split(', ').map((part) => source.tokens.get(part));
-  if (parts.length < 2 || parts.some((token) => token === undefined)) return null;
-  return { ref: source.ref, tokens: parts as string[] };
+  const tokens = uniqueSplit(source.tokens, value.split(', '));
+  return tokens ? { ref: source.ref, tokens } : null;
+}
+
+/** The tokens of `segments` joined back into members in the one way that names only members, else `null`. */
+function uniqueSplit(members: ReadonlyMap<string, string>, segments: readonly string[]): string[] | null {
+  // Splits are counted from the right, to two: more than one is already ambiguous.
+  const n = segments.length;
+  if (n > 64) return null;
+  const member = (from: number, to: number) => members.get(segments.slice(from, to).join(', '));
+  const ways = new Array<number>(n + 1).fill(0);
+  ways[n] = 1;
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = i + 1; j <= n; j++) if (member(i, j) !== undefined) ways[i] = Math.min(2, ways[i] + ways[j]);
+  }
+  if (ways[0] !== 1) return null;
+  const out: string[] = [];
+  for (let i = 0; i < n;) {
+    const j = Array.from({ length: n - i }, (_, k) => i + 1 + k).find((end) => member(i, end) !== undefined && ways[end] > 0)!;
+    out.push(member(i, j)!);
+    i = j;
+  }
+  return out;
 }
 
 /**

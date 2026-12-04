@@ -33,8 +33,8 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function setup() {
-  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(FIXTURE).buffer as ArrayBuffer);
+async function setup(fixture = FIXTURE) {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(fixture).buffer as ArrayBuffer);
   const view = new MutablePropertyView(null, 'test-model');
   view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
   return { store, view };
@@ -91,6 +91,42 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
     view.setProperty(8, 'Pset_WallCommon', 'Status', 'NEW, DEMOLISH', PropertyValueType.String);
     const out = exportOf(store, view);
     expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('NEW'\),IFCLABEL\('DEMOLISH'\)\),#\d+\);/);
+  });
+
+  it('writes a single value when the same session pointed the member at another enumeration', async () => {
+    const other = FIXTURE.replace('#22=', "#26=IFCPROPERTYENUMERATION('PEnum_Other',(IFCLABEL('EXISTING')),$);\n#22=");
+    const { store, view } = await setup(other);
+    view.setPositionalAttribute(21, 3, '#26');
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
+  });
+
+  describe('a value the enumeration cannot name unambiguously is a single value', () => {
+    const withMembers = (members: string) => FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(${members})`);
+    const edited = async (members: string, value: string) => {
+      const { store, view } = await setup(withMembers(members));
+      view.setProperty(8, 'Pset_WallCommon', 'Status', value, PropertyValueType.String);
+      return exportOf(store, view);
+    };
+
+    it('when two members of the enumeration spell the value with different wrappers', async () => {
+      const out = await edited("IFCLABEL('ON'),IFCTEXT('ON')", 'ON');
+      expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+      expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('ON'\),\$\);/);
+    });
+
+    it('when the value is one member or two (A, B over A, B and A, B)', async () => {
+      const out = await edited("IFCLABEL('A'),IFCLABEL('B'),IFCLABEL('A, B')", 'A, B');
+      expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+      expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('A, B'\),\$\);/);
+    });
+
+    it('but a member containing the separator still splits the one way it can', async () => {
+      expect(await edited("IFCLABEL('A'),IFCLABEL('B, C')", 'A, B, C')).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('A'\),IFCLABEL\('B, C'\)\),#\d+\);/);
+      expect(await edited("IFCLABEL('A, B'),IFCLABEL('C')", 'A, B')).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('A, B'\)\),#\d+\);/);
+    });
   });
 
   it('snapshots the retype map once per set, not once per edited enumerated property', async () => {

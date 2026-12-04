@@ -167,6 +167,8 @@ export interface SourceEnumeration {
 
 /** `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot changes what the enumeration allows. */
 const ENUMERATION_VALUES_SLOT = 1;
+/** `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema. */
+const ENUMERATION_REFERENCE_SLOT = 3;
 
 /** The string-valued `IfcValue` wrappers an enumeration of labels uses. */
 const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER']);
@@ -205,6 +207,9 @@ export function editedSourceEnumerations(
     if (view.getPropertyMutation(entityId, setName, name) === undefined) continue;
     const enumRef = entity.attributes[3];
     if (typeof enumRef !== 'number') continue;
+    // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
+    if (view.getPositionalMutationsForEntity(memberId)?.has(ENUMERATION_REFERENCE_SLOT)
+      || view.getAttributeMutationsForEntity(memberId).some((edit) => edit.name === 'EnumerationReference')) continue;
     // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
     if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
       || view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_VALUES_SLOT)
@@ -219,7 +224,10 @@ export function editedSourceEnumerations(
     for (const m of members) {
       if (!Array.isArray(m) || m.length !== 2 || typeof m[1] !== 'string'
         || !STRING_ENUM_MEMBER.has(String(m[0]).toUpperCase())) { writable = false; break; }
-      tokens.set(m[1], `${String(m[0]).toUpperCase()}('${escapeStepString(m[1])}')`);
+      const token = `${String(m[0]).toUpperCase()}('${escapeStepString(m[1])}')`;
+      // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is.
+      if (tokens.get(m[1]) !== undefined && tokens.get(m[1]) !== token) { writable = false; break; }
+      tokens.set(m[1], token);
     }
     if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens });
   }

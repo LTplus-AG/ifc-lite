@@ -27,6 +27,8 @@ pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
 /// changes what the enumeration allows.
 const ENUMERATION_VALUES_SLOT: usize = 1;
+/// `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema.
+const ENUMERATION_REFERENCE_SLOT: usize = 3;
 
 /// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference and the
 /// STEP token each allowed value is written with.
@@ -182,6 +184,12 @@ pub(crate) fn edited_source_enumerations(
             continue;
         }
         let Some(reference) = attrs.get(3).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
+        // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
+        if pass.overlay.positional.get(&member).is_some_and(|edits| edits.iter().any(|(slot, _)| *slot == ENUMERATION_REFERENCE_SLOT))
+            || pass.overlay.attributes.get(&member).is_some_and(|edits| edits.iter().any(|(name, _)| name == "EnumerationReference"))
+        {
+            continue;
+        }
         // An enumeration whose values the same session edited, retyped or deleted is not the one in the source.
         if pass.overlay.tombstones.contains(&reference)
             || pass.overlay.retypes.contains_key(&reference)
@@ -201,7 +209,13 @@ pub(crate) fn edited_source_enumerations(
             });
             match typed {
                 Some((t, v)) if matches!(t.to_ascii_uppercase().as_str(), "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER") => {
-                    tokens.insert(v.to_string(), format!("{}({})", t.to_ascii_uppercase(), quoted(v)));
+                    let token = format!("{}({})", t.to_ascii_uppercase(), quoted(v));
+                    // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is.
+                    if tokens.get(v).is_some_and(|seen| *seen != token) {
+                        writable = false;
+                        break;
+                    }
+                    tokens.insert(v.to_string(), token);
                 }
                 _ => {
                     writable = false;

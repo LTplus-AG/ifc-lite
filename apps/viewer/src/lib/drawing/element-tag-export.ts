@@ -8,11 +8,12 @@ import type { Point2D, TextAnnotation2D } from '@/store/slices/drawing2DSlice';
 import { resolvedElementTags } from './element-tags';
 import { toStandardFontText } from '@/lib/document/standard-font-text';
 
-/** Existing DXF underlay text writer applies the same world/map transform as the cut. */
+/** Existing DXF underlay text writer applies the same world/map transform as the cut. Its
+ *  underlay frame is world plan orientation (drawing Y negated), so tag positions are negated. */
 export function elementTagsDxf(drawing: Drawing2D, height: number): DXFUnderlayOptions {
   return { underlay: { name: 'Element tags', bounds: drawing.bounds, unitScale: 1, skipped: {}, warnings: [],
     layers: [{ name: 'IFC-TAGS', color: '#000000', visible: true, paths: [], fills: [],
-      texts: resolvedElementTags(drawing).map(tag => ({ position: tag.position, text: tag.text, height,
+      texts: resolvedElementTags(drawing).map(tag => ({ position: { x: tag.position.x, y: -tag.position.y }, text: tag.text, height,
         dirX: 1, dirY: 0, align: 'left', valign: 'baseline' })) }] } };
 }
 

@@ -61,14 +61,15 @@ describe('buildDxfExportTransform', () => {
   });
 
   it('re-derives true IFC world coordinates for an un-flipped plan section', () => {
-    // world_x = drawing_x + shift.x; world_y = shift.y - drawing_y.
+    // The input is the exporter's Y-up sheet point (a plan's drawing Y negated):
+    // world_x = sheet_x + shift.x; world_y = shift.y + sheet_y.
     const transform = buildDxfExportTransform({
       coordinateInfo,
       sectionAxis: 'down',
       isCustomPlane: false,
       flipped: false,
     });
-    const world = transform({ x: 4, y: 6 });
+    const world = transform({ x: 4, y: -6 });
     close(world.x, 4 + 1003);
     close(world.y, 2007 - 6);
   });
@@ -77,15 +78,15 @@ describe('buildDxfExportTransform', () => {
     // Drawing2D arrives PRE-MIRRORED on a flipped section: both cutters
     // (CPU projectTo2D, GPU flipU) already write `drawing_x = -u` for a
     // true render-frame X of `u`. So a flipped section's drawing point
-    // { x: -4, y: 6 } represents the SAME physical point as an unflipped
-    // section's { x: 4, y: 6 } — both must un-mirror to the same world X.
+    // { x: -4, y: -6 } represents the SAME physical point as an unflipped
+    // section's { x: 4, y: -6 } — both must un-mirror to the same world X.
     const transform = buildDxfExportTransform({
       coordinateInfo,
       sectionAxis: 'down',
       isCustomPlane: false,
       flipped: true,
     });
-    const world = transform({ x: -4, y: 6 });
+    const world = transform({ x: -4, y: -6 });
     close(world.x, 4 + 1003);
     close(world.y, 2007 - 6);
   });
@@ -146,7 +147,7 @@ describe('buildDxfExportTransform', () => {
     // With a 90deg rotation (abscissa=0, ordinate=1), scale=1:
     // easting  = 500000 + (0*1007 - 1*2001) = 500000 - 2001
     // northing = 6000000 + (1*1007 + 0*2001) = 6000000 + 1007
-    const out = transform({ x: 4, y: 6 });
+    const out = transform({ x: 4, y: -6 });
     close(out.x, 500_000 - 2001);
     close(out.y, 6_000_000 + 1007);
   });
@@ -182,7 +183,7 @@ describe('buildDxfExportTransform', () => {
     });
     // world point (after un-shift) is (1007, 2001); effective horizontal
     // scale = (1/FT_US) * FT_US / 1 = 1, offsets bridge ftUS -> metres.
-    const out = transform({ x: 4, y: 6 });
+    const out = transform({ x: 4, y: -6 });
     close(out.x, 500_000 * FT_US + 1007);
     close(out.y, 6_000_000 * FT_US + 2001);
   });
@@ -219,8 +220,8 @@ describe('buildDxfExportTransform', () => {
         },
       });
 
-    const unit = buildTransform(unitCos, unitSin)({ x: 4, y: 6 });
-    const nonUnit = buildTransform(2 * unitCos, 2 * unitSin)({ x: 4, y: 6 });
+    const unit = buildTransform(unitCos, unitSin)({ x: 4, y: -6 });
+    const nonUnit = buildTransform(2 * unitCos, 2 * unitSin)({ x: 4, y: -6 });
     close(nonUnit.x, unit.x);
     close(nonUnit.y, unit.y);
   });
@@ -267,7 +268,8 @@ describe('buildDxfExportTransform', () => {
         isCustomPlane: false,
         flipped,
       });
-      const back = transform(drawingPoint);
+      // `exportToDXF` negates a plan's Y before the transform (Y-up sheet).
+      const back = transform({ x: drawingPoint.x, y: -drawingPoint.y });
       close(back.x, world.x, 1e-9);
       close(back.y, world.y, 1e-9);
     }
@@ -298,12 +300,12 @@ describe('buildDxfExportTransform', () => {
       });
     const zeroed = buildTransform(0);
     const unit = buildTransform(1);
-    const a = zeroed({ x: 4, y: 6 });
-    const b = zeroed({ x: 40, y: 60 });
+    const a = zeroed({ x: 4, y: -6 });
+    const b = zeroed({ x: 40, y: -60 });
     // Distinct drawing points must stay distinct (no collapse to the origin)…
     assert.ok(Math.abs(a.x - b.x) > 1, 'points collapsed under Scale=0');
     // …and behave exactly like Scale=1.
-    const u = unit({ x: 4, y: 6 });
+    const u = unit({ x: 4, y: -6 });
     close(a.x, u.x);
     close(a.y, u.y);
   });
@@ -331,7 +333,7 @@ describe('buildDxfExportTransform', () => {
       },
     });
     // world point is (1007, 2001); with the (1, 0) fallback, easting=world.x, northing=world.y.
-    const out = transform({ x: 4, y: 6 });
+    const out = transform({ x: 4, y: -6 });
     close(out.x, 1007);
     close(out.y, 2001);
   });
@@ -385,6 +387,25 @@ describe('DXF export georeference round trip (through the real writer + parser)'
     assert.ok(line && line.kind === 'line');
     close(line.x1, 4 + 1003);
     close(line.y1, 2007 - 6);
+  });
+
+  it('flips a plan exactly once: the point south of another stays south in the exported DXF', () => {
+    // Plan drawing Y is render z (IFC south), so the north wall has the
+    // smaller drawing Y. `exportToDXF` flips it to Y-up and the viewer
+    // transform must not flip it back (#12563).
+    const drawing = emptyDrawing();
+    const wall = (y: number, entityId: number) => ({
+      line: { start: { x: 0, y }, end: { x: 4, y } },
+      category: 'cut' as const, visibility: 'visible' as const, entityId, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
+    });
+    drawing.lines = [wall(0, 1) /* south */, wall(-10, 2) /* north */];
+    const transform = buildDxfExportTransform({ coordinateInfo, sectionAxis: 'down', isCustomPlane: false, flipped: false });
+    const lines = parseDxf(exportToDXF(drawing, { coordinateTransform: transform })).entities.filter((e) => e.kind === 'line');
+    assert.strictEqual(lines.length, 2);
+    const [south, north] = lines;
+    assert.ok(south.kind === 'line' && north.kind === 'line');
+    close(south.y1, 2007);
+    close(north.y1, 2007 + 10);
   });
 });
 
@@ -633,12 +654,9 @@ describe('buildDxfMapToWorldTransform', () => {
     };
     const toWorld = buildDxfMapToWorldTransform(georeference);
     // buildDxfExportTransform's georeferenced branch needs a section/coordinateInfo
-    // context; drive it with no render-frame shift, but its `toWorld` step
-    // ALSO y-flips its drawing-space input (`y: shift.y - p.y`, matching a
-    // plan section's drawing convention — see the module docstring). With
-    // shift = (0, 0) that reduces to `world = (p.x, -p.y)`, so a drawing
-    // input of `(worldX, -worldY)` reproduces a given world point exactly —
-    // undo that same flip on both sides to compare pure world<->map values.
+    // context; drive it with no render-frame shift. Its input is the exporter's
+    // Y-up sheet point (a plan's drawing Y already negated by `exportToDXF`),
+    // so with shift = (0, 0) its `toWorld` step is the identity.
     const toMap = buildDxfExportTransform({
       coordinateInfo: undefined,
       sectionAxis: 'down',
@@ -647,14 +665,14 @@ describe('buildDxfMapToWorldTransform', () => {
       georeference,
     });
     const worldPoint = { x: 1234.5, y: -678.25 };
-    const mapPoint = toMap({ x: worldPoint.x, y: -worldPoint.y });
+    const mapPoint = toMap(worldPoint);
     const backToWorld = toWorld(mapPoint);
     close(backToWorld.x, worldPoint.x, 1e-6);
     close(backToWorld.y, worldPoint.y, 1e-6);
 
     const mapPoint2 = { x: 2_600_500.75, y: 1_199_800.25 };
     const worldFromMap = toWorld(mapPoint2);
-    const backToMap = toMap({ x: worldFromMap.x, y: -worldFromMap.y });
+    const backToMap = toMap(worldFromMap);
     close(backToMap.x, mapPoint2.x, 1e-6);
     close(backToMap.y, mapPoint2.y, 1e-6);
   });
@@ -749,7 +767,7 @@ describe('buildDxfMapToWorldTransform', () => {
       flipped: false,
       georeference,
     });
-    const mapPoint = forward({ x: 1007, y: -2001 });
+    const mapPoint = forward({ x: 1007, y: 2001 });
     assert.ok(Number.isFinite(mapPoint.x), `expected finite x, got ${mapPoint.x}`);
     assert.ok(Number.isFinite(mapPoint.y), `expected finite y, got ${mapPoint.y}`);
   });
@@ -791,7 +809,7 @@ describe('buildDxfMapToWorldTransform', () => {
         flipped: false,
         georeference,
       });
-      const mapPoint = forward({ x: 1007, y: -2001 });
+      const mapPoint = forward({ x: 1007, y: 2001 });
       assert.ok(Number.isFinite(mapPoint.x), `expected finite x, got ${mapPoint.x}`);
       assert.ok(Number.isFinite(mapPoint.y), `expected finite y, got ${mapPoint.y}`);
       close(mapPoint.x, 500_000 + 1007);
@@ -838,7 +856,7 @@ describe('buildDxfMapToWorldTransform', () => {
       flipped: false,
       georeference,
     });
-    const mapPoint = forward({ x: 1007, y: -2001 });
+    const mapPoint = forward({ x: 1007, y: 2001 });
     assert.ok(Number.isFinite(mapPoint.x), `expected finite x, got ${mapPoint.x}`);
     assert.ok(Number.isFinite(mapPoint.y), `expected finite y, got ${mapPoint.y}`);
     close(mapPoint.x, 500_000 + 1007);
@@ -885,8 +903,9 @@ describe('DXF georeference with map-absolute geometry (#2526)', () => {
       georeference: mapAbsGeoreference(mapAbsInfo),
     });
     // dxfWorldShift = (rtc.x, rtc.y) = (312000, 5996150); drawing (10, 10)
-    // is the absolute world/map point (312010, 5996140).
-    const out = transform({ x: 10, y: 10 });
+    // is the absolute world/map point (312010, 5996140); the transform takes the
+    // exporter's Y-up sheet point, so drawing Y 10 arrives as -10.
+    const out = transform({ x: 10, y: -10 });
     close(out.x, 312010);
     close(out.y, 5996140);
   });
@@ -913,7 +932,7 @@ describe('DXF georeference with map-absolute geometry (#2526)', () => {
     });
     // world (3, -4) under the authored 90-degree rotation:
     // x = 312000 + (0*3 - 1*(-4)) = 312004; y = 5996150 + (1*3 + 0) = 5996153.
-    const out = transform({ x: 3, y: 4 });
+    const out = transform({ x: 3, y: -4 });
     close(out.x, 312004);
     close(out.y, 5996153);
     const roundTrip = buildDxfMapToWorldTransform(georeference)(out);
@@ -929,7 +948,7 @@ describe('DXF georeference with map-absolute geometry (#2526)', () => {
       flipped: false,
       georeference: mapAbsGeoreference(undefined),
     });
-    const out = transform({ x: 3, y: 4 });
+    const out = transform({ x: 3, y: -4 });
     close(out.x, 312004);
     close(out.y, 5996153);
   });

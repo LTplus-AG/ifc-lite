@@ -616,7 +616,9 @@ host IDs, inferred spaces, and any authored `IfcRelSpaceBoundary` record IDs.
 `routing_eligible` marks the inferred pairs available to route queries.
 A valid authored association outside the inferred pair makes the door
 ineligible, including an association to an `IfcExternalSpatialElement`.
-Clearance is sampled at three widths and three heights, and room contact is
+The opening is fitted as the minimum-area plan rectangle of its body.
+Clearance is sampled at seven widths and three heights, and at least five
+neighbouring widths must be clear at every height. Room contact is
 sampled just beyond the host faces. A recess or an obstruction in the host
 mesh gives `blocked_aperture`. Missing host face evidence gives
 `unavailable_host_geometry`. Both statuses exclude routing.

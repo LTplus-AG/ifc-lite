@@ -155,9 +155,12 @@ fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
     assert_eq!(connected_rooms(sides), None);
 }
 
+// #12540: contact bounds the clear opening. A coplanar sliver on one offset
+// lane leaves enough contiguous clear width; the same sliver on the centre
+// lane splits the opening into two runs too narrow to pass.
 #[test]
-fn a_coplanar_hit_on_one_offset_lane_blocks_the_portal_12430() {
-    use crate::space_portal::{PortalRefusal, SpacePortal};
+fn a_coplanar_hit_blocks_the_portal_only_when_it_splits_the_clear_width_12540() {
+    use crate::space_portal::{PortalRefusal, PortalSide, SpacePortal};
 
     let origin = [5_000_000., 500_000., 20.];
     let portal = SpacePortal {
@@ -167,24 +170,30 @@ fn a_coplanar_hit_on_one_offset_lane_blocks_the_portal_12430() {
         depth: 0.2,
         height: 1.,
     };
-    let host = [Mesh {
+    // A face in the centre plane of one lane. Its third vertex is beyond the
+    // aperture. A separate triangle at the jamb supplies the host faces.
+    let host = |lane: f32| [Mesh {
         origin,
-        // A face in the centre plane of the positive outer lane only. Its
-        // third vertex is beyond the aperture. A separate triangle at the
-        // jamb supplies the negative face.
         positions: vec![
-            0.75, 0.05, 0., 0.75, 0.05, 1., 0.75, 0.5, 0.5,
+            lane, 0.05, 0., lane, 0.05, 1., lane, 0.5, 0.5,
             1., -0.05, 0., 1., -0.05, 1., 1., 0.05, 0.,
         ],
         indices: vec![0, 1, 2, 3, 4, 5],
         ..Mesh::default()
     }];
     assert_eq!(
-        portal.probe_through_host(&host, &[], &mut 16),
+        portal.probe_through_host(&host(0.75), &[], &mut 10_000),
+        Ok([PortalSide::NoRoom; 2])
+    );
+    // Six vertex visits, three clear lanes of twelve triangle tests and three
+    // tests to the hit on the centre lane. The three lanes left cannot make
+    // a clear run, so they are not tested.
+    assert_eq!(
+        portal.probe_through_host(&host(0.5), &[], &mut 44),
         Err(PortalRefusal::WorkLimit)
     );
     assert_eq!(
-        portal.probe_through_host(&host, &[], &mut 17),
+        portal.probe_through_host(&host(0.5), &[], &mut 45),
         Err(PortalRefusal::BlockedAperture)
     );
 }

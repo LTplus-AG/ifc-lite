@@ -5,9 +5,9 @@
 //! The edited element gets its own regenerated set and relation (the
 //! generation phase writes both), it leaves the shared relation's
 //! `RelatedObjects`, and every other element keeps the original set. A
-//! relation and its set are withheld only when no element this export writes
-//! is left on them; a type-owned set likewise stays while another type object
-//! or surviving relation names it. The regenerated copy references the source
+//! relation is withheld only when no element this export writes is left on
+//! it, and a set only when no surviving relation or type object names it
+//! (#12647). The regenerated copy references the source
 //! member atom of every property the session did not edit, so list,
 //! enumerated, bounded, table, reference and complex members keep their class.
 
@@ -58,30 +58,32 @@ impl SharedSetDetachments {
         related_by_rel: &HashMap<u32, Vec<u32>>,
         rels_by_entity: &HashMap<u32, Vec<(u32, u32)>>,
     ) {
-        let mut kept_by_relation: HashSet<u32> = HashSet::new();
+        // Every touched set is a candidate; it is withheld only once no
+        // surviving relation or type object names it (#9296, #12647).
+        let mut candidates: HashSet<u32> = self.type_owned.iter().map(|(set, _)| *set).collect();
+        let mut still_named: HashSet<u32> = HashSet::new();
         let mut touched_rels: HashSet<u32> = HashSet::new();
         for (rel, set, detached) in self.by_rel {
             touched_rels.insert(rel);
+            candidates.insert(set);
             let related = related_by_rel.get(&rel).map(Vec::as_slice).unwrap_or(&[]);
             if related.iter().any(|id| !detached.contains(id) && !pass.is_omitted(*id)) {
                 pass.detached.insert(rel, detached);
-                kept_by_relation.insert(set);
+                still_named.insert(set);
                 continue;
             }
             pass.skip.insert(rel);
-            withhold(pass, set);
         }
-        if self.type_owned.is_empty() {
+        if candidates.is_empty() {
             return;
         }
         let owners_of = |set: u32| self.type_owned.iter().find(|(s, _)| *s == set).map(|(_, o)| o);
-        let mut still_named = kept_by_relation;
         for (&entity, rels) in rels_by_entity {
             if pass.is_omitted(entity) {
                 continue;
             }
             for &(rel, set) in rels {
-                if touched_rels.contains(&rel) || owners_of(set).is_none() {
+                if touched_rels.contains(&rel) || !candidates.contains(&set) {
                     continue;
                 }
                 if !pass.skip.contains(&rel) {
@@ -101,14 +103,14 @@ impl SharedSetDetachments {
                 continue;
             }
             for set in super::collect::type_owned_ids(pass, ty) {
-                if owners_of(set).is_some_and(|o| !o.contains(&ty)) {
+                if candidates.contains(&set) && !owners_of(set).is_some_and(|o| o.contains(&ty)) {
                     still_named.insert(set);
                 }
             }
         }
-        for (set, _) in &self.type_owned {
-            if !still_named.contains(set) {
-                withhold(pass, *set);
+        for set in candidates {
+            if !still_named.contains(&set) {
+                withhold(pass, set);
             }
         }
     }

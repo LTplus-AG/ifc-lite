@@ -7,7 +7,9 @@
     "RFC 8785 section 3.2.2 rule, authored here": "Cases written for this suite from the section 3.2.2 serialisation rules; not copied from the RFC",
     "RFC 8785 section 3.2.3 rule, authored here": "Cases written for this suite from the stated rules; not copied from the RFC",
     "ES Number::toString rules, authored here": "Number cases written for this suite from ECMAScript Number::toString; not RFC table rows",
-    "IEEE 754 sum 0.1 + 0.2": "The binary64 result of 0.1 + 0.2 is 0.30000000000000004"
+    "IEEE 754 sum 0.1 + 0.2": "The binary64 result of 0.1 + 0.2 is 0.30000000000000004",
+    "RFC 8785 section 3.2.1 rule, authored here": "Case written for this suite from the section 3.2.1 whitespace rule; not copied from the RFC",
+    "IEEE 754 overflow, authored here": "A number literal beyond binary64 range reads as infinity, which has no JSON form"
   },
   "cases": [
     {
@@ -502,7 +504,7 @@
     },
     {
       "name": "whitespace removed",
-      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "source": "RFC 8785 section 3.2.1 rule, authored here",
       "input": " {\n \"a\" : [ 1 , 2 ] ,\t\"b\" : { } \r\n} ",
       "expected": "{\"a\":[1,2],\"b\":{}}",
       "expectedUtf8Hex": "7b2261223a5b312c325d2c2262223a7b7d7d"
@@ -588,41 +590,49 @@
   "errors": [
     {
       "name": "number overflows to infinity",
+      "source": "IEEE 754 overflow, authored here",
       "input": "1e999",
       "code": "non-finite-number"
     },
     {
       "name": "negative overflow to infinity",
+      "source": "IEEE 754 overflow, authored here",
       "input": "-1e999",
       "code": "non-finite-number"
     },
     {
       "name": "nested overflow",
+      "source": "IEEE 754 overflow, authored here",
       "input": "{\"a\":[1e999]}",
       "code": "non-finite-number"
     },
     {
       "name": "lone high surrogate in string",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\ud800\"",
       "code": "lone-surrogate"
     },
     {
       "name": "lone low surrogate in string",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\udc00\"",
       "code": "lone-surrogate"
     },
     {
       "name": "high surrogate then non-surrogate",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\ud800a\"",
       "code": "lone-surrogate"
     },
     {
       "name": "reversed surrogate pair",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\udc00\\ud800\"",
       "code": "lone-surrogate"
     },
     {
       "name": "lone surrogate in key",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "{\"\\ud800\":1}",
       "code": "lone-surrogate"
     }

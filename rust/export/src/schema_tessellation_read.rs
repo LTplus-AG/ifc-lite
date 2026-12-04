@@ -31,7 +31,7 @@ pub(crate) struct Span {
 pub(crate) struct Set {
     pub(crate) id: u32,
     pub(crate) closed: bool,
-    /// Marked closed, but a face with area was left out: written as a surface model.
+    /// Marked closed, but a face or hole that may have had area was left out: written as a surface model.
     pub(crate) opened: bool,
     pub(crate) unset: bool,
     pub(crate) demoted: bool,

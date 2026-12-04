@@ -413,7 +413,7 @@ fn a_closed_set_that_loses_a_face_with_area_is_a_surface_model() {
     assert!(
         warnings
             .join("\n")
-            .contains("1 closed face set(s) lost a face that may have had area"),
+            .contains("1 closed face set(s) lost a face or hole that may have had area"),
         "{warnings:?}"
     );
     // A triangle left out for naming a point twice had no area: the shell stays closed.
@@ -450,5 +450,24 @@ fn a_comment_before_a_records_id_keeps_the_retype() {
     assert_eq!(
         record(&out, 12),
         "#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));"
+    );
+}
+
+#[test]
+fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
+    // (5,6,7,6) names three points with 6 apart from itself: the filled hole leaves the faces that met it open.
+    let (out, warnings) = convert("IFC4", &voided("(5,6,7,6)").replace(",.F.,", ",.T.,")).unwrap();
+    assert!(
+        record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
+        "{out}"
+    );
+    assert!(warnings
+        .join("\n")
+        .contains("1 closed face set(s) lost a face or hole that may have had area"));
+    // (5,6,5) names two points: no area, so the shell stays closed.
+    let (kept, _) = convert("IFC4", &voided("(5,6,5)").replace(",.F.,", ",.T.,")).unwrap();
+    assert!(
+        record(&kept, 11).starts_with("#11=IFCFACETEDBREP("),
+        "{kept}"
     );
 }

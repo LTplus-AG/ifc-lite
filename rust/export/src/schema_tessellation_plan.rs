@@ -23,7 +23,7 @@ pub(crate) struct Plan {
     pub(crate) faces: Vec<Face>,
     /// Faces left out for want of a valid outer loop.
     pub(crate) left: usize,
-    /// Whether one of those named three or more distinct points: it may have had area, so the shell is open.
+    /// Whether a loop left out, outer or inner, named three or more distinct points: it may have had area, so the shell is open.
     pub(crate) opened: bool,
     /// Inner loops of the faces kept that were left out for want of three distinct points: the hole is filled.
     pub(crate) inner_left: usize,
@@ -108,13 +108,24 @@ pub(crate) fn plan_faces(points: usize, pn_index: &str, faces: &[Face]) -> Optio
     }
     let (mut inner_left, mut opened) = (0, false);
     let mut kept: Vec<Face> = Vec::with_capacity(resolved.len());
+    // A loop left out over three or more distinct points may have had area: a dropped face leaves a gap, a filled hole
+    // leaves the faces that met it with an edge of their own.
+    let spans = |at: &[usize]| at.iter().copied().collect::<HashSet<usize>>().len() >= 3;
     for (outer, voids) in &resolved {
         let Some(outer) = simple(outer) else {
-            opened |= outer.iter().copied().collect::<HashSet<usize>>().len() >= 3;
+            opened |= spans(outer);
             continue;
         };
-        let holes: Vec<Vec<usize>> = voids.iter().filter_map(|v| simple(v)).collect();
-        inner_left += voids.len() - holes.len();
+        let mut holes: Vec<Vec<usize>> = Vec::with_capacity(voids.len());
+        for void in voids {
+            match simple(void) {
+                Some(hole) => holes.push(hole),
+                None => {
+                    inner_left += 1;
+                    opened |= spans(void);
+                }
+            }
+        }
         kept.push((outer, holes));
     }
     (!kept.is_empty()).then(|| Plan {

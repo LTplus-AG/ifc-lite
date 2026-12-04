@@ -87,6 +87,7 @@ describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edi
     const state = m.bim.georef.get();
     expect(state.hasGeoreference).toBe(true);
     expect(state.ProjectedCRS?.GeodeticDatum).toBe('CH1903+');
+    expect(state.MapConversion).toBeNull();
     expect(state.pending).toBeFalsy();
     await trueOrUntrusted(m.bim);
   });

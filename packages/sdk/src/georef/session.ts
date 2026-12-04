@@ -210,8 +210,10 @@ export class GeoreferencingSession {
       loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
+    // A blank Name is no name, as the reader says (#12665).
+    if (crs && String(crs.Name ?? '').trim() === '') delete crs.Name;
     // A named ePSet_ProjectedCRS with no operation set still declares its CRS, as the reader says (#12665).
-    if (!mc && String(crs?.Name ?? '').trim() === '') return none();
+    if (!mc && crs?.Name === undefined) return none();
     const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes | null);
     // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.
     state.pending = this.hasPendingChanges();

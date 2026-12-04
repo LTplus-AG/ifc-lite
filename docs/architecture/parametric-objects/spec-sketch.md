@@ -637,16 +637,15 @@ choose the mesh through an `input` column.
 
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
-* **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or
-  contains one is a load error ([step 3](#steps)). Containment looks at the ops an operand holds
-  or names in `of`, at any depth, in every representation of the definition being loaded, and
-  counts every `switch` case, every `repeat` body and every op regardless of `when`; it does not
-  follow a `use`. A supplied mesh that still reaches a `difference` operand during evaluation,
-  such as through a `use` step 6 expands, is an evaluation error of the instance
-  ([step 7](#steps)). Whether some of those cases should be load errors, and a v1.1 host cut of a
-  body that holds a supplied mesh, are open ([Annex C](#annex-c-open-items) item 51). In a `union`
-  a supplied mesh skips the kernel's boolean: its triangles are appended to the result of the
-  other operands.
+* **Union only.** A `difference` operand, in any position of `of`, that is a `mesh` op or contains
+  one is a load error ([step 3](#steps)). Containment looks at the ops an operand holds or names in
+  `of`, at any depth, in every representation of the definition being loaded, and counts every
+  `switch` case, every `repeat` body and every op regardless of `when`; it does not follow a `use`.
+  A supplied mesh that still reaches a `difference` operand through a `use` step 6 expands is an
+  evaluation error of the instance ([step 7](#steps)). Whether some of those cases should be load
+  errors, and a v1.1 host cut of a body that holds a supplied mesh, are open
+  ([Annex C](#annex-c-open-items) item 51). In a `union` a supplied mesh skips the kernel's
+  boolean: its triangles are appended to the result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
   points in metres in the op's local frame and three indices per triangle. Its mesh digest is
   SHA-256 over its RFC 8785 bytes. It travels in the file bundle as an embedded mesh node
@@ -1045,7 +1044,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
 | The geometry errors | 6 | after the [Ops](#ops) table |
-| A boolean the kernel rejects; a supplied mesh in a `difference` operand that step 3 did not reject | 7 | [step 7](#steps), [Supplied meshes](#supplied-meshes) |
+| A boolean the kernel rejects; a supplied mesh in a `difference` operand of a procedural record from step 6 | 7 | [step 7](#steps), [Supplied meshes](#supplied-meshes) |
 
 Derived values are evaluated on demand: an error stops evaluation only when it reaches a geometry
 argument, a port, or an `ifc` or property value; one that reaches a check fails that check (step 5
@@ -1100,10 +1099,10 @@ arguments, and an error that reaches only an envelope the effective profile leav
    branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
    [mesh rules](#meshes). Before kernel work on any representation, a supplied mesh in a
-   `difference` operand of a step 6 record is an evaluation error ([union only](#supplied-meshes);
-   order against a limit: [Annex C](#annex-c-open-items) item 64). A boolean the kernel rejects is
-   an evaluation error; with no boolean mesh rule yet, two kernels can disagree on it
-   ([Annex C](#annex-c-open-items) item 57).
+   `difference` operand of a procedural record from step 6 is an evaluation error
+   ([union only](#supplied-meshes); order against a limit: [Annex C](#annex-c-open-items) item 64).
+   A boolean the kernel rejects is an evaluation error; with no boolean mesh rule yet, two kernels
+   can disagree on it ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).
 9. **Emit** atomically: baked nodes, derived record, properties, `ifcxparam::ifc` and
    generated children, for the top-level instance and all its generated children or for none.
@@ -1669,7 +1668,7 @@ Each item names the section it belongs to.
 61. Whether `sourceHash` `context` holds the contexts and fields evaluation reads, or every one an expression names, untaken branches included ([Hashes](#hashes)).
 62. Void overshoot: [ADR 0004](adr/0004-numeric-determinism.md) and [ADR 0013](adr/0013-conformance-and-second-implementation.md) propose that from v1.1 a void overshoots its host by at least 1 mm per face that would otherwise be coplanar with a host face; the rule and its consequence are not in this sketch ([Hosts and cutting](#hosts-and-cutting)).
 63. Whether `ifc.type` may read an instance-scoped input through a datum; the rule names only direct reads and reads through derived values ([Properties and IFC attributes](#properties-and-ifc-attributes), [Datums](#datums)).
-64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; whether generated children count towards the per-file instance limit; what a flex case interrupted by a per-file limit reports; and whether the step 7 supplied-mesh scan must finish before a memory, wall-time or per-file limit can stop step 6 and leave the instance pending ([Resource limits](#resource-limits), [Flex cases](#flex-cases), [Steps](#steps), [Supplied meshes](#supplied-meshes)).
+64. Instance evaluation order is not fixed, so which instances are pending after a per-file limit is not fixed either; whether generated children count towards the per-file instance limit; what a flex case interrupted by a per-file limit reports; and whether an instance that would raise an evaluation error, such as a kernel-rejected boolean or a supplied mesh in a `difference` operand, is failed or left pending when a watchdog or per-file limit stops evaluation before the error is found ([Resource limits](#resource-limits), [Flex cases](#flex-cases), [Steps](#steps), [Supplied meshes](#supplied-meshes)).
 65. Value types for a dimensionless number and for the dimensions the unit table offers beyond the declarable types (`Pa`, `bar`, `s`, `l/s`), and a typed literal for a dimensionless value; today none can be declared or written in `expect.derived` ([Values, types and units](#values-types-and-units), [Units](#units)).
 66. The `<parent path>` text form and the order of op ids and keys in the identity preimage when repeats and non-shared uses nest more than one level; the example tools handle one level only ([Generated identity](#generated-identity)).
 67. Whether a hollow profile's `wall` of zero or below is an evaluation error; only its upper bound is stated ([Ops](#ops)).

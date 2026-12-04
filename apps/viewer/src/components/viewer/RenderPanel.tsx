@@ -99,7 +99,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           samples: stats?.samples ?? 0,
           total: samples,
         }) : t(available ? 'renderPanel.status.off' : 'renderPanel.status.unavailable')}
-        {active && stats?.sunClamped && settings.environment === 'sky' && (
+        {active && stats?.sunClamped && (
           <span className="block text-warning">{t('renderPanel.light.sunClamped')}</span>
         )}
         {active && stats?.hdriFailed && (

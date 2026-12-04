@@ -157,7 +157,7 @@ describe('collectFlatSymbolic', () => {
   // the section cut of every entity that has a symbolic line for that line, so
   // a wall carrying an Axis representation (every Bonsai / Revit wall) would
   // lose its outline and hatch. IfcGridAxis is Axis-identified too and stays.
-  it('drops a product Axis polyline and arc under mode "all", keeps plan symbols and grid axes', () => {
+  it('drops a product Axis item of every kind under mode "all", keeps plan symbols and grid axes', () => {
     const axisArc = tracked({
       ifcType: 'IfcWall', repIdentifier: 'Axis', expressId: 55, worldY: 3,
       centerX: 0, centerY: 0, radius: 1, startAngle: 0, endAngle: 1, isFullCircle: false,
@@ -175,11 +175,15 @@ describe('collectFlatSymbolic', () => {
           poly('IfcDoor', 54, 3, [0, 0, 1, 1]),
         ],
         circles: [axisArc, gridArc],
+        texts: [{ ...text('IfcWall', 57, 3, 'axis'), repIdentifier: 'Axis' }, text('IfcWall', 58, 3, 'tag')],
+        fills: [{ ...fill('IfcWall', 59, 3, 0), repIdentifier: 'Axis' }, fill('IfcWall', 60, 3, 0)],
       }),
       'all',
     );
     assert.deepStrictEqual([...flat.polyOwner], [52, 53, 54]);
     assert.deepStrictEqual([...flat.circleOwner], [56]);
+    assert.deepStrictEqual([...flat.textOwner], [58]);
+    assert.deepStrictEqual([...flat.fillOwner], [60]);
     assert.strictEqual(axisArc.freed, true);
   });
 

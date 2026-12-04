@@ -5,9 +5,10 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { exportToDXF, parseDxf, DEFAULT_SECTION_CONFIG, type Drawing2D, type DxfEntity, type Point2D, type SectionPlaneConfig } from '@ifc-lite/drawing-2d';
-import { markupsDxf } from './drawing-markups-dxf';
-
-function exportNote(plane: SectionPlaneConfig, coordinateTransform: (p: Point2D) => Point2D): DxfEntity[] {
+async function exportNote(plane: SectionPlaneConfig, coordinateTransform: (p: Point2D) => Point2D): Promise<DxfEntity[]> {
+  // Loaded here so a revert fails an assertion instead of the file failing to load.
+  const { markupsDxf } = await import('./drawing-markups-dxf.js').catch(() => ({ markupsDxf: undefined }));
+  assert.ok(markupsDxf, 'the markup DXF layout must exist');
   const drawing = {
     config: { ...DEFAULT_SECTION_CONFIG, plane }, lines: [], cutPolygons: [], projectionPolygons: [],
     bounds: { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } },
@@ -28,16 +29,17 @@ function assertReadsOnPaper(entities: DxfEntity[], anchor: Point2D, label: strin
   assert.ok(Math.abs(a.height - height) < 1e-9, `${label}: height`);
 }
 
-it('a text box reads on paper whatever the output transform mirrors, rotates or scales (#12678)', () => {
+it('a text box reads on paper whatever the output transform mirrors, rotates or scales (#12678)', async () => {
   const section: SectionPlaneConfig = { axis: 'z', position: 0, flipped: false };
   const plan: SectionPlaneConfig = { axis: 'y', position: 0, flipped: false };
   // A front section: drawing Y is height and the DXF keeps it.
-  assertReadsOnPaper(exportNote(section, p => p), { x: 3, y: 4 }, 'section');
+  assertReadsOnPaper(await exportNote(section, p => p), { x: 3, y: 4 }, 'section');
   // A flipped plan written in world coordinates mirrors X; the box still grows to the right.
-  assertReadsOnPaper(exportNote({ ...plan, flipped: true }, p => ({ x: -p.x, y: p.y })), { x: -3, y: -4 }, 'flipped plan');
-  assertReadsOnPaper(exportNote(section, p => ({ x: p.x, y: -p.y })), { x: 3, y: -4 }, 'Y mirror');
+  assertReadsOnPaper(await exportNote({ ...plan, flipped: true }, p => ({ x: -p.x, y: p.y })), { x: -3, y: -4 }, 'flipped plan');
+  assertReadsOnPaper(await exportNote(section, p => ({ x: p.x, y: -p.y })), { x: 3, y: -4 }, 'Y mirror');
   // A map grid turned half a turn (XAxisAbscissa -1).
-  assertReadsOnPaper(exportNote(plan, p => ({ x: -p.x, y: -p.y })), { x: -3, y: 4 }, 'half turn');
-  // A map scale: the glyphs grow with the box.
-  assertReadsOnPaper(exportNote(section, p => ({ x: 3 * p.x, y: 3 * p.y })), { x: 9, y: 12 }, 'scaled', 0.75);
+  assertReadsOnPaper(await exportNote(plan, p => ({ x: -p.x, y: -p.y })), { x: -3, y: 4 }, 'half turn');
+  // A map scale: the glyphs grow with the box, across the text when the axes differ.
+  assertReadsOnPaper(await exportNote(section, p => ({ x: 3 * p.x, y: 3 * p.y })), { x: 9, y: 12 }, 'scaled', 0.75);
+  assertReadsOnPaper(await exportNote(section, p => ({ x: p.x, y: 0.5 * p.y })), { x: 3, y: 2 }, 'anisotropic', 0.125);
 });

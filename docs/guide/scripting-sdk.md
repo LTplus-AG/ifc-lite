@@ -25,6 +25,11 @@ The `bim` object (a `BimContext`) groups its capabilities into namespaces, plus 
 | `bim.style` | Persistent colour: writes `IfcSurfaceStyle` / `IfcStyledItem` into the model so the exported file opens coloured. Headless contexts (CLI, MCP) only; a backend without store access, including the browser viewer's, throws |
 | `bim.files`, `bim.schedule`, `bim.spatial`, `bim.spaces`, `bim.drawing`, `bim.list`, `bim.bsdd`, `bim.events`, `bim.sandbox` | Supporting namespaces (file access, scheduling, spatial ops, space program, 2D drawings, entity tables, bSDD lookups, events, sandboxed sub-scripts) |
 
+With a viewer backend, `await bim.model.bounds(ref)` reads an element's
+axis-aligned world bounds in IFC Z-up metres. The reference identifies the
+owning model and local EXPRESS ID. The method returns `null` when no
+bounds are available.
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js

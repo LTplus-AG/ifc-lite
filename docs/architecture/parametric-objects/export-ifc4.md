@@ -12,7 +12,7 @@ published in this folder.
 
 Status `settled` means another document in this folder already decided the rule; `draft` means
 this page adopts it and it awaits the owner. "Type node" and "occurrence" are as in the
-[glossary](spec-sketch.md#glossary). "Role GlobalId" is defined in [Identity](#identity).
+[glossary](spec-sketch.md#glossary).
 
 ## Identity
 
@@ -20,7 +20,7 @@ this page adopts it and it awaits the owner. "Type node" and "occurrence" are as
 |---|---|---|
 | Any entity written from an IFCX node (project, storey, type, occurrence, generated child) | the node path's 128 bits in IFC base-64 | settled for generated children ([sketch](spec-sketch.md#generated-identity)); draft for other nodes |
 | Any rooted entity with no IFCX node | role GlobalId: UUIDv5(identity namespace, `"<anchor path>/<role>"`) over UTF-8, in IFC base-64, with anchor and role from the table below | draft |
-| Two exports of one file, IFC4 or IFC4.3, baked-only or evaluating | identical GlobalIds | settled for two exports by one exporter ([plan](implementation.md#export-acceptance-bar)); across schemas and exporters draft |
+| Two exports of one file, IFC4 or IFC4.3 | identical GlobalIds; baked-only against evaluating in [Evaluating exporters](#evaluating-exporters) | settled for two exports by one exporter ([plan](implementation.md#export-acceptance-bar)); across schemas and exporters draft |
 
 Every role starts with `#`, which no op id or repeat key contains, so a role preimage never equals
 a generated child's. The role list is closed; an exporter that needs another entity waits for a

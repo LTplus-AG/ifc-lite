@@ -46,17 +46,17 @@ function inputKey(k, doc, allowBind) {
   const declared = kind === 'bind' ? allowBind && Object.hasOwn(doc.context || {}, id) : Object.hasOwn(doc.inputs, id);
   return { kind, id, named: rest.join('::') === definitionKey(doc.id) && declared };
 }
-// ifclite::param::ifc as a writer stores it: the evaluated `ifc.type` on a type node, the evaluated
-// `ifc.occurrence` on an instance, each absent when the definition declares no such member.
-const ifcValue = (doc, member, ev) => { const m = evalIfc(doc.ifc?.[member], ev); return m && { [member]: m }; };
-// Scalar input values written on a node: material and slot values do not reach the evaluator.
-const scalarValues = (doc, A) => {
-  const key = definitionKey(doc.id); const out = {};
+// Input values as written on a node (`values`) and the scalar ones the evaluator gets (`given`):
+// material and slot values do not reach it.
+const nodeValues = (doc, A) => {
+  const key = definitionKey(doc.id); const values = {}; const given = {};
   for (const [id, inp] of Object.entries(doc.inputs)) {
-    const v = A[`ifclite::param::value::${key}::${id}`];
-    if (v !== undefined && inp.type !== 'material') out[id] = v;
+    const v = A[`ifclite::param::value::${key}::${id}`] ?? A[`ifclite::param::slot::${key}::${id}`];
+    if (v === undefined) continue;
+    values[id] = v;
+    if (inp.type !== 'material' && !inp.type.slot) given[id] = v;
   }
-  return out;
+  return { values, given };
 };
 const INSTANCE_REQUIRED = ['inputsHash', 'sourceHash', 'dependencies', 'outputDigest', 'evaluator', 'language', 'tolerance'];
 const INSTANCE_OPTIONAL = ['context', 'outputs', 'ports'];
@@ -98,12 +98,14 @@ export function verify(file) {
   for (const [name, p] of listed) ok(docs.get('sha256-' + name.slice(11)) && nodes.get(p)?.attributes?.['ifclite::param::definition'], `project child ${name} names an embedded document with that digest`);
 
   // Lookup packages a definition pins, resolved from the embedded documents.
+  const packageSource = new Map(); // package document -> evaluation digest, hashed once
+  const sourceOf = (pkg) => { if (!packageSource.has(pkg)) packageSource.set(pkg, digestOf(packageEvaluationProjection(pkg))); return packageSource.get(pkg); };
   const resolvePackages = (doc, where) => {
     const packages = {}; const deps = {}; const source = {};
     for (const [name, pin] of Object.entries(lookupPins(doc))) {
       const pkg = docs.get(pin.digest);
       if (!ok(pkg?.kind === 'package' && `${pkg.id}@${pkg.version}` === pin.package && pkg.for === doc.id, `lookup package ${name} of ${doc.id} embedded and matching its pin${where}`)) continue;
-      packages[name] = pkg; deps[name] = pin.digest; source[name] = digestOf(packageEvaluationProjection(pkg));
+      packages[name] = pkg; deps[name] = pin.digest; source[name] = sourceOf(pkg);
     }
     return { packages, deps, source };
   };
@@ -243,14 +245,7 @@ export function verify(file) {
       const { kind, id, named } = inputKey(k, doc, true);
       ok(named && (kind === 'bind' || (kind === 'slot') === !!doc.inputs[id].type?.slot), `${k} names a declared ${kind === 'bind' ? 'context' : 'input'} of ${doc.id} on ${n.path}`);
     }
-    // Values as written on the node; the evaluator gets the scalar ones.
-    const values = {}; const given = {};
-    for (const [id, inp] of Object.entries(doc.inputs)) {
-      const v = A[`ifclite::param::value::${key}::${id}`] ?? A[`ifclite::param::slot::${key}::${id}`];
-      if (v === undefined) continue;
-      values[id] = v;
-      if (inp.type !== 'material' && !inp.type.slot) given[id] = v;
-    }
+    const { values, given } = nodeValues(doc, A);
     // Use sites: generated children that carry their own pin.
     const uses = {}; const usePins = {};
     for (const [parent, name, p] of generated) {
@@ -276,7 +271,7 @@ export function verify(file) {
       const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
       for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
-      ok(same(n.attributes['ifclite::param::ifc'], ifcValue(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
+      ok(same(n.attributes['ifclite::param::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
       const usePin = (op) => { const sv = op.slot && (A[`ifclite::param::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
@@ -323,8 +318,8 @@ export function verify(file) {
     if (A['ifclite::param::row'] !== undefined) ok(A['bsi::ifc::prop::TypeName'] === A['ifclite::param::row'], `TypeName is the row id ${p}`);
     for (const k of Object.keys(A).filter(isInputKey)) ok(inputKey(k, doc, false).named, `${k} names a declared input of ${doc.id} on ${p}`);
     attempt(`ifc attributes of type node ${p}`, () => {
-      const { ev } = evaluator(doc, scalarValues(doc, A), resolvePackages(doc, ` for ${p}`).packages);
-      ok(same(A['ifclite::param::ifc'], ifcValue(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+      const { ev } = evaluator(doc, nodeValues(doc, A).given, resolvePackages(doc, ` for ${p}`).packages);
+      ok(same(A['ifclite::param::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
     });
     const cat = A['ifclite::param::catalog'] || {};
     ok(cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);

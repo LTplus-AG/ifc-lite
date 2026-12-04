@@ -70,12 +70,11 @@ export const norm = (v) => (v === 0 ? 0 : v);
 export function onStep(v, step, base) {
   if (typeof step === 'number') { const b = base ?? 0; return b + Math.round((v - b) / step) * step === v; }
   const s = UNITS.get(step.u);
-  if (!s) throw new Error('unknown unit ' + step.u);
   const k = BigInt(Math.round((v - (base ? quantity(base).value : 0)) / quantity(step).value));
   let [bn, bd] = base ? decimalRational(base.q) : [0n, 1n];
   if (base && base.u !== step.u) {
     const b = UNITS.get(base.u);
-    if (!b || base.u === 'deg' || step.u === 'deg') throw new Error(`a step in ${step.u} with a base in ${base.u} has no exact decimal`);
+    if (base.u === 'deg' || step.u === 'deg') throw new Error(`a step in ${step.u} with a base in ${base.u} has no exact decimal`);
     bn *= b[0] * s[1]; bd *= b[1] * s[0];
   }
   const [sn, sd] = decimalRational(step.q);

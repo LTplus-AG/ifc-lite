@@ -911,8 +911,6 @@ and the effective profile adds `cutHeight` when the definition declares a view c
 These sections record direction only. Findings against their draft examples are open
 points in [examples/README.md](examples/README.md).
 
-## v1.2 and v1.3
-
 v1.2 adds path inputs (a start point and line or arc segments, `pointAt`, `tangentAt`,
 `frameAt`, `offsetPath`), `layerSet` and `profileSet` values, `sweepLayers`, and join records
 `{end, plane: {point, normal}, mode: butt | miter}` applied as `clips` on solids
@@ -1164,5 +1162,5 @@ Each item names the section it belongs to.
 28. The 2D carrier for several styled curves per child ([View cut and authored 2D](#view-cut-and-authored-2d)).
 29. Enumeration membership tables for `ifc` values per target schema ([Properties and IFC attributes](#properties-and-ifc-attributes)).
 30. What a v1.0 loader does with a v1.1 to v1.3 construct in a document that declares `ifcx-param/1.0` ([Definition documents](#definition-documents)).
-31. The join seam, the material partition of a layered body and branch-to-interior joins ([Part 3](#v12-and-v13)).
+31. The join seam, the material partition of a layered body and branch-to-interior joins ([Part 3](#part-3-v12-and-v13-design-direction)).
 32. The rows marked draft in the [export mapping](export-ifc4.md), including GlobalIds for entities with no IFCX node ([Generated identity](#generated-identity)).

@@ -183,7 +183,7 @@ function bakeEnvelopes(c, ev, label, profile) {
 const evalProperties = (c, ev) => Object.fromEntries(Object.entries(c.doc.properties || {}).map(([k, n]) => [k, ev(propExpr(n))]));
 // ifclite::param::ifc for a type node (`type`) or an occurrence (`occurrence`): absent when the
 // definition declares no such member.
-const ifcKey = (c, member, ev) => { const m = evalIfc(c.doc.ifc?.[member], ev); return m ? { 'ifclite::param::ifc': { [member]: m } } : {}; };
+const ifcKey = (c, member, ev) => { const v = evalIfc(c.doc, member, ev); return v ? { 'ifclite::param::ifc': v } : {}; };
 const dependencies = (c, uses = {}, packages = {}) => ({ definition: c.digest, uses, packages });
 // A lookup package's stamp entries: document digest in dependencies, evaluation digest in sourceHash.
 const pkgDeps = (p) => ({ dependencies: { dims: p.digest }, source: { dims: digestOf(packageEvaluationProjection(p.doc)) } });
@@ -285,8 +285,8 @@ say('\n== catalog-products.ifcx (v1.0)');
   }
 
   // Occurrences: class, placement, the type edge, the record and the baked children.
-  // Neither definition declares ifc.occurrence, so no occurrence carries ifclite::param::ifc.
-  if (basin.doc.ifc?.occurrence || elbow.doc.ifc?.occurrence) throw new Error('occurrence ifc attributes are not written here');
+  // Neither definition declares ifc.occurrence, so no occurrence carries ifclite::param::ifc
+  // (the verifier fails an occurrence whose definition declares one and stores none).
   const occ = (path, typeEdge, type, cl, t) => data.push({ path, inherits: { [typeEdge]: type }, children: records[type].children,
     attributes: { 'bsi::ifc::class': cls(cl), 'usd::xformop': { transform: t }, 'ifclite::param::derived': records[type].derived } });
   occ(P.basin1, 'sanitaryTerminalType', P.b600, 'IfcSanitaryTerminal', T(1, 0, 0.85));
@@ -331,11 +331,12 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     [`ifclite::param::value::${wk}::glazingMaterial`]: { ref: P.glass },
     [`ifclite::param::slot::${wk}::handleModel`]: slot,
   };
-  Object.assign(typeAttrs, ifcKey(window_, 'type', evaluator(window_.doc, { width: 1.5, height: 1.2 }).ev));
+  const wGiven = { width: 1.5, height: 1.2 };
+  Object.assign(typeAttrs, ifcKey(window_, 'type', evaluator(window_.doc, wGiven).ev));
   data.push({ path: P.type, attributes: typeAttrs });
 
   // Window geometry at W15H12 in a 0.3 m wall (other values are the definition's defaults).
-  const W = 1.5, H = 1.2, fw = 0.06, fd = 0.07, mw = 0.08, sb = 0.05, sd = 0.05, gt = 0.024, th = 0.3;
+  const W = wGiven.width, H = wGiven.height, fw = 0.06, fd = 0.07, mw = 0.08, sb = 0.05, sd = 0.05, gt = 0.024, th = 0.3;
   const inset = (th - fd) / 2, front = inset, back = inset + fd;
   const sashW = (W - 2 * fw - mw) / 2, sashH = H - 2 * fw, glassMid = 0.01 + sd / 2;
   const hollow = (x0, z0, w, h, t, y0, y1) => [box(x0, x0 + w, y0, y1, z0, z0 + t), box(x0, x0 + w, y0, y1, z0 + h - t, z0 + h),
@@ -389,10 +390,10 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   // Occurrence: hosted child of the wall, type edge windowType.
   const occT = T(2.4, 0, 1.0);
   const occAttrs = { 'bsi::ifc::class': cls('IfcWindow'), 'usd::xformop': { transform: occT }, 'bsi::ifc::prop::Height': 1.2,
-    ...ifcKey(window_, 'occurrence', evaluator(window_.doc, { width: 1.5, height: 1.2 }, {}, { host: { thickness: th } }).ev) };
+    ...ifcKey(window_, 'occurrence', evaluator(window_.doc, wGiven, {}, { host: { thickness: th } }).ev) };
   const composedOcc = { ...typeAttrs, ...occAttrs };
   const uses = { 'handle:sash1': handle.evalDigest, 'handle:sash2': handle.evalDigest };
-  const wVals = { width: 1.5, height: 1.2, frameMaterial: { ref: P.wood }, glazingMaterial: { ref: P.glass }, handleModel: slot };
+  const wVals = { ...wGiven, frameMaterial: { ref: P.wood }, glazingMaterial: { ref: P.glass }, handleModel: slot };
   occAttrs['ifclite::param::derived'] = {
     inputsHash: inputsHash(composedOcc),
     sourceHash: sourceHash(window_, { values: wVals, context: { host: { thickness: th } }, uses, profile }, 'window occurrence'),

@@ -243,9 +243,9 @@ export function checkValues(doc, given) {
   for (const [id, inp] of Object.entries(doc.inputs || {})) {
     const v = own(given, id);
     if (typeof v !== 'number') continue;
-    const [lo, hi] = Array.isArray(inp.range) ? inp.range.map(si) : [];
-    if (lo !== undefined && (v < lo || v > hi)) return 'range';
-    if (inp.step !== undefined && !onStep(v, inp.step, Array.isArray(inp.range) ? inp.range[0] : null)) return 'step';
+    const range = Array.isArray(inp.range) ? inp.range : null;
+    if (range && (v < si(range[0]) || v > si(range[1]))) return 'range';
+    if (inp.step !== undefined && !onStep(v, inp.step, range ? range[0] : null)) return 'step';
   }
   return null;
 }
@@ -300,7 +300,8 @@ export function evalPort(p, ev) {
 // A port whose `when` is false is absent.
 export const evalPorts = (doc, ev) => Object.fromEntries(Object.entries(doc.interface?.ports || {})
   .filter(([, p]) => p.when === undefined || ev(p.when)).map(([id, p]) => [id, evalPort(p, ev)]));
-// The evaluated `ifc` attributes stored in ifclite::param::ifc: `label` and `description` are
-// metadata, not IFC attributes, and are left out. Undefined when the definition declares none.
-export const evalIfc = (map, ev) => (map === undefined ? undefined
-  : Object.fromEntries(Object.entries(map).filter(([k]) => k !== 'label' && k !== 'description').map(([k, x]) => [k, ev(x)])));
+// The value of ifclite::param::ifc for `member` (`type` on a type node, `occurrence` on an
+// instance): the evaluated attributes without the `label` and `description` metadata. Undefined
+// when the definition declares no such member.
+export const evalIfc = (doc, member, ev) => (doc.ifc?.[member] === undefined ? undefined
+  : { [member]: Object.fromEntries(Object.entries(doc.ifc[member]).filter(([k]) => k !== 'label' && k !== 'description').map(([k, x]) => [k, ev(x)])) });

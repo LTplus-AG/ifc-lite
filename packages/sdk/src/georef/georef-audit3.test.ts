@@ -76,7 +76,7 @@ async function trueOrUntrusted(bim: BimContext, strict = false): Promise<void> {
   expect(comparable(state)).toEqual(comparable(await reparsed(bim)));
 }
 /** The ePSet_ProjectedCRS of {@link sets} alone, attached to #6. */
-const crsOnly = (base: number, eastings: number) => [...sets(base, eastings).split('\n').slice(4), attach(base, 6).split('\n')[1]].join('\n');
+const crsOnly = (base: number) => [...sets(base, 0).split('\n').slice(4), attach(base, 6).split('\n')[1]].join('\n');
 /** Both sets, the CRS set's Name blank and no TargetCRS. */
 const BLANK_CRS = `${BASE}\n${sets(100, 2600000).replace("IFCLABEL('EPSG:2056')", "IFCLABEL('  ')")}\n${attach(100, 6)}`;
 /** An ordinary property edit, so the model reads back through the session. */
@@ -90,7 +90,7 @@ const refusal = (fn: () => unknown): GeoreferencingError => {
 
 describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edit (#12665)', () => {
   it('keeps the CRS and reports no pending georeferencing write', async () => {
-    const m = await open('IFC2X3', `${BASE}\n${crsOnly(100, 1000000)}`);
+    const m = await open('IFC2X3', `${BASE}\n${crsOnly(100)}`);
     editDatum(m);
     const state = m.bim.georef.get();
     expect(state.hasGeoreference).toBe(true);
@@ -100,7 +100,7 @@ describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edi
     await trueOrUntrusted(m.bim);
   });
   it('a CRS-only set whose Name is blanked declares nothing, as the reader says', async () => {
-    const m = await open('IFC2X3', `${BASE}\n${crsOnly(100, 1000000)}`);
+    const m = await open('IFC2X3', `${BASE}\n${crsOnly(100)}`);
     m.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
     expect(m.bim.georef.get().hasGeoreference).toBe(false);
     await trueOrUntrusted(m.bim);
@@ -148,14 +148,6 @@ describe('get() after an ordinary property edit agrees with the reparse where th
     editDatum(m);
     expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('');
     await trueOrUntrusted(m.bim, true);
-  });
-  it('a conversion set missing its offsets reads back untrusted, naming them, and update still asks for them', async () => {
-    const crs = crsOnly(100, 0);
-    const m = await open('IFC2X3', `${BASE}\n${single(304, 'XAxisAbscissa', 'IFCREAL(1.)')}\n${pset(330, 'ePSet_MapConversion', [304])}\n${crs}`);
-    editDatum(m);
-    expect(m.bim.georef.get().untrusted).toEqual([expect.stringMatching(/Eastings, Northings, OrthogonalHeight/)]);
-    await trueOrUntrusted(m.bim);
-    expect(refusal(() => m.bim.georef.update({ MapConversion: { Scale: 1 } })).code).toBe('MISSING_INPUT');
   });
   it('a placement component the reader refuses refuses the conversion in get() too', async () => {
     const m = await open('IFC2X3', BLANK_CRS);

@@ -329,3 +329,16 @@ describe('DxfWriter layer names are case-insensitive (#11460)', () => {
     expect(z).toBe('0');
   });
 });
+
+describe('DxfWriter %% control codes (#12704)', () => {
+  it('writes text that reads back as typed, %% sequences included', () => {
+    const typed = ['Rev %%u2, 50%%c', '100%', '%%%', 'a%%', '45%%d'];
+    const w = new DxfWriter();
+    const layer = w.layer('T', '#000000');
+    typed.forEach((text, i) => w.addText({ x: 0, y: i }, text, 0.25, layer));
+    const dxf = w.toString();
+    const read = parseDxf(dxf).entities.filter((e): e is DxfTextEntity => e.kind === 'text').map((e) => e.text);
+    expect(read).toEqual(typed);
+    expect(dxf).toContain('\n1\n100%\n'); // a lone percent is literal already
+  });
+});

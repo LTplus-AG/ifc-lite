@@ -12,13 +12,12 @@ import type { DxfPair, DxfTextEntity } from './types.js';
 // TEXT DECODING
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Decode DXF special sequences (%%d, %%p, %%c, \U+XXXX). */
+const PERCENT_CODES: Record<string, string> = { d: '°', p: '±', c: 'Ø', u: '', o: '', '%': '%' }; // u/o: underline/overline toggles
+
+/** Decode DXF special sequences (%%d, %%p, %%c, %%% for a literal %, \U+XXXX), left to right. */
 export function decodeDxfText(raw: string): string {
   return raw
-    .replace(/%%[dD]/g, '°')
-    .replace(/%%[pP]/g, '±')
-    .replace(/%%[cC]/g, 'Ø')
-    .replace(/%%[uUoO]/g, '') // underline/overline toggles
+    .replace(/%%([dpcuo%])/gi, (_, code: string) => PERCENT_CODES[code.toLowerCase()])
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 

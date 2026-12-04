@@ -669,6 +669,11 @@ describe('text decoding', () => {
     expect(decodeDxfText('45%%d %%p0.5 %%c20 \\U+00E9')).toBe('45° ±0.5 Ø20 é');
   });
 
+  it('decodes %%% as a literal percent sign, left to right (#12704)', () => {
+    expect(decodeDxfText('50%%%')).toBe('50%');
+    expect(decodeDxfText('%%%%%%c')).toBe('%%c');
+  });
+
   it('strips MTEXT formatting while preserving escaped backslashes', () => {
     expect(stripMtextFormatting('{\\fArial|b1;Bold} \\\\server\\share \\Pnext')).toBe('Bold \\server\\share \nnext');
   });

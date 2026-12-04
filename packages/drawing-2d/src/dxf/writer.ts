@@ -118,9 +118,9 @@ export function sanitizeDxfLayerName(name: string): string {
   return safe.slice(0, MAX_LAYER_NAME_LENGTH);
 }
 
-/** Sanitize a single line of DXF TEXT content: strip control characters (no raw newlines). */
+/** One line of DXF TEXT: no control characters, and `%%` kept literal (`%%%` is one `%`, #12704) rather than read as a code. */
 function sanitizeDxfText(text: string): string {
-  return stripControlChars(text, ' ');
+  return stripControlChars(text, ' ').replace(/%{2,}/g, (run) => '%%%'.repeat(run.length));
 }
 
 /** Sanitize a `999` comment line: no raw newlines/control characters. */

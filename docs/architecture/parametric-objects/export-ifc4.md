@@ -22,12 +22,14 @@ anchored on the building. The
 service was not run. Neither the script nor its output is published ([what was run](review-log.md)).
 
 Status: settled: another document in this folder states the rule; draft: proposed here. "Type
-node", "occurrence" and "instance" are as in the [glossary](spec-sketch.md#glossary). An *export error* belongs to this mapping
-only and is not one of the sketch's [error kinds](spec-sketch.md#error-kinds): the exporter
-writes nothing for the entity or occurrence named and reports it. Schema facts stated here were
+node", "occurrence" and "instance" are as in the [glossary](spec-sketch.md#glossary). An
+*export error* belongs to this mapping only and is not one of the sketch's
+[error kinds](spec-sketch.md#error-kinds): the exporter writes nothing for the entity or
+occurrence named and reports it. An export error on a type also drops and reports its
+occurrences. Schema facts stated here were
 read in `IFC4_ADD2_TC1.exp` and, for IFC4.3, in `IFC4X3.exp` (the development snapshot
 `IFC4X3_DEV_923b0514`, not ADD2), both in `packages/codegen/schemas`. *Unconfirmed* marks a
-schema reading not yet checked against the schema documentation.
+schema or property-set fact not yet checked against the published documentation.
 
 ## Identity
 
@@ -74,7 +76,7 @@ no occurrence has no `IfcRelDefinesByType`, no `RepresentationMaps`, no ports, a
 | Contexts | one `IfcGeometricRepresentationContext` (`Model`, dimension 3, precision 1e-5, world origin); one subcontext per identifier and view, `ContextIdentifier` the identifier, `TargetView` the baked name's `@<view>` or `MODEL_VIEW`; a view not in `IfcGeometricProjectionEnum` is `USERDEFINED` with `UserDefinedTargetView` the view name (rule `UserTargetProvided`) | draft |
 | Project | `IfcProject` from the node with class `IfcProject`; `Name` the IFCX header `id` | draft |
 | Spatial nodes | a node of class `IfcSite`, `IfcBuilding` or `IfcBuildingStorey` that is a child of the project or of a written spatial node is written, `Name` its child name; each project or spatial node aggregates its spatial children | draft |
-| Missing levels | of project, site, building and storey, only the levels missing above a written spatial node are synthesized, with role GlobalIds, `Name` `$`, identity placements, `CompositionType` `ELEMENT`; each written or synthesized building without a storey gets one (role `#storey`, anchored on the building); an occurrence with no storey ancestor goes into the synthesized storey of its building, or, when its building has storeys of its own, into the first of them in file order; one under a site or the project uses the first building | draft |
+| Missing levels | of project, site, building and storey, only the levels missing above a written spatial node are synthesized, with role GlobalIds, `Name` `$`, identity placements, `CompositionType` `ELEMENT`; each written or synthesized building without a storey gets one (role `#storey`, anchored on the building); an occurrence with no storey ancestor and no element parent goes into the synthesized storey of its building, or, when its building has storeys of its own, into the first of them in file order; one under a site or the project uses the first building | draft |
 | Spatial placement | a written spatial node is placed from its `usd::xformop` like an element; a storey's `Elevation` is the z of that translation, `$` without one | draft |
 | Types | `IfcRelDeclares` from the project to every exported type | draft |
 | Strings | NFC, then ISO 10303-21 encoding (`''`, `\\`, `\X2\`, `\X4\`); never read as STEP syntax | settled ([sketch](spec-sketch.md#trust-and-strings)) |
@@ -85,7 +87,7 @@ no occurrence has no `IfcRelDefinesByType`, no `RepresentationMaps`, no ports, a
 
 | Item | Rule | Status |
 |---|---|---|
-| Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`), with a `StandardCase` suffix dropped (`IfcWallStandardCase` gives `IfcWallType`); a class absent from the target schema (`IfcBuiltElement` in IFC4), or with no `*Type`, is an export error, and then its occurrences are not written either and are reported; IFC2x3 rules in ADR 0012 | settled for the specific type ([ADR 0012](adr/0012-ifc4-export.md)); the rest draft |
+| Type entity | the specific `*Type` of the type node's `bsi::ifc::class` (`IfcSanitaryTerminal` gives `IfcSanitaryTerminalType`), with a `StandardCase` suffix dropped (`IfcWallStandardCase` gives `IfcWallType`); a class absent from the target schema (`IfcBuiltElement` in IFC4), or with no `*Type`, is an export error; IFC2x3 rules in ADR 0012 | settled for the specific type ([ADR 0012](adr/0012-ifc4-export.md)); the rest draft |
 | Type `Name` | `bsi::ifc::prop::TypeName`, else `ifclite::param::row`, else the definition id | draft |
 | Type `Tag` | catalog `articleNumber`, else `$` | draft |
 | Type attributes | only from `ifclite::param::ifc` `type`; an attribute the target entity lacks is skipped and reported; a mandatory enumeration attribute the key lacks is `NOTDEFINED` (read from the target schema, such as `OperationType` on `IfcDoorType`); the allowlist is [Annex C item 7](spec-sketch.md#annex-c-open-items) | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); the rest draft |
@@ -94,7 +96,7 @@ no occurrence has no `IfcRelDefinesByType`, no `RepresentationMaps`, no ports, a
 | Occurrence entity | the occurrence's `bsi::ifc::class`, linked by `IfcRelDefinesByType`; a child of a storey is contained in it; one with no storey ancestor as in Missing levels | draft |
 | Occurrence `Name` | its child name in the parent's `children` | draft |
 | Occurrence attributes | only from `ifclite::param::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
-| Enumeration values | a value not in the target schema's enumeration (`LIFTING_*` door operations are IFC4.3 only) is an export error, and so is `USERDEFINED` without `ElementType` on a type or without `ObjectType` on an occurrence (rule `CorrectPredefinedType`) | draft |
+| Enumeration values | a value not in the target schema's enumeration (`LIFTING_*` door operations and `WIRELESS` ports are IFC4.3 only) is an export error, and so is `USERDEFINED` without `ElementType` on a type or without `ObjectType` on an occurrence (rule `CorrectPredefinedType`) | draft |
 | Instance status | an instance whose `ifclite::param::stale` is `stale` or `failed`, or that has no derived record, is an export error, since its stored geometry and its current values can disagree | draft |
 | Generated child | a child of an instance whose name, with `~` read as `/`, is a key of the parent's `derived.dependencies.uses`, or is the id of an `element` op of the parent's pinned definition with any `:<key>` suffix | draft |
 | Generated children | `IfcRelAggregates` from the parent element; never contained | draft |
@@ -175,7 +177,7 @@ sorted, `DefinedValues` the texts as `IfcText` (draft).
 
 | Item | Rule | Status |
 |---|---|---|
-| Entity | `IfcDistributionPort` nested by `IfcRelNests`, `RelatedObjects` ordered by port id; `Name` the port id; `PredefinedType` `domain`, `FlowDirection` `flow`, `SystemType` `system` or `$`; a `domain`, `flow` or `system` value not in the target schema's enumeration (`WIRELESS` is IFC4.3 only) is an export error for that port, and its owner is still written | settled for the attributes ([sketch](spec-sketch.md#ports)); order and `$` draft |
+| Entity | `IfcDistributionPort` nested by `IfcRelNests`, `RelatedObjects` ordered by port id; `Name` the port id; `PredefinedType` `domain`, `FlowDirection` `flow`, `SystemType` `system` or `$`; an enumeration error ([Enumeration values](#types-and-occurrences)) in `domain`, `flow` or `system` drops that port only | settled for the attributes ([sketch](spec-sketch.md#ports)); order and `$` draft |
 | Source | the derived record's evaluated ports, object frame, SI | settled |
 | On the type | when every occurrence of the type has the same evaluated ports and none is mirrored; `PlacementRelTo` `$`, frame in the object frame (the map origin) | settled for the same-ports condition ([sketch](spec-sketch.md#ifcx-carrier)); the mirrored exclusion and the rest draft |
 | On each instance | always, so instances can be connected; `PlacementRelTo` the instance placement | draft |
@@ -221,4 +223,4 @@ draft, and none was exported.
 | Roles | on the hosted occurrence: `#opening` (`IfcOpeningElement`), `#voids` (`IfcRelVoidsElement`), `#fills` (`IfcRelFillsElement`); never the `Void` node path, which equal windows share |
 | Host with `baseKnown: true` | its `BodyBase` written under identifier `Body`; each filling's `Void` written as the `Body` of its `IfcOpeningElement`; neither `BodyBase` nor `Void` written under its own identifier |
 | Host with `baseKnown: false` | its stored `Body`, no `IfcOpeningElement`, fillings without `IfcRelFillsElement`, the loss reported per host ([ADR 0012](adr/0012-ifc4-export.md)) |
-| Model view | an IFC4 file with openings declares the Design Transfer View (unconfirmed); what an IFC4.3 export declares is open. A Reference View export writes bodies already cut and no `IfcRelVoidsElement`; that mode is not mapped here |
+| Model view | declared as in the Header row; a Reference View export, which writes bodies already cut and no `IfcRelVoidsElement`, is not mapped here |

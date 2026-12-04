@@ -128,9 +128,9 @@ by `imported-kernel.ts`). It must not pull in the
 full `@ifc-lite/wasm`. So `packages/ifcx` declares an async `Evaluator` interface in its parse
 options. The implementing module is `packages/param-runtime/src/ifcx-evaluator.ts` (proposed), which
 depends on `@ifc-lite/ifcx` types and wraps the worker client. Loaders (viewer ingest, CLI) inject
-it. PR c keeps the evaluator behind an internal options type; PR d, which exports `Evaluator`
-with its first consumer, adds the `evaluator` option to `IfcxParseOptions`
-(`packages/ifcx/src/parse-result.ts`, re-exported from `index.ts`) so it reaches all three entries. With none injected, a reader shows baked geometry and compares
+it. The `evaluator` option goes on `IfcxParseOptions` (`packages/ifcx/src/parse-result.ts`) so it
+reaches all three entries; PRs c and d below stage its export. With none injected, a reader shows
+baked geometry and compares
 `inputsHash`, computed by `packages/ifcx/src/param/inputs-hash.ts` (proposed). These loaders inject
 none: `loadIfcModelFromBytes` in `packages/mcp/src/loader.ts`, `elementsFromIfcx` in
 `packages/clash/src/adapters/ifcx.ts`, and the two `parseIfcxViewerModel` calls in `startCollab`

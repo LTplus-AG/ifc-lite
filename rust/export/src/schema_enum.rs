@@ -290,6 +290,7 @@ impl ConversionChecks {
         }
         // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
         checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
+        checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
         checks
     }
 

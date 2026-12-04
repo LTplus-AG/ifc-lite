@@ -177,6 +177,10 @@ fn a_dropped_self_intersect_flag_and_tag_list_are_reported() {
         warnings.join("\n").contains("1 SelfIntersect flag(s) and 1 point-list TagList(s) were dropped"),
         "{warnings:?}"
     );
+    // Both count as dropped values, as every other pre-pass's losses do.
+    let plain = curve("IFCCARTESIANPOINTLIST2D(((0.,0.),(2.,0.)))", "$");
+    let dropped = |data: &str| export_step_with_diagnostics(model("IFC4X3", data).as_bytes(), &to("IFC2X3")).unwrap().1.attribute_values_dropped;
+    assert_eq!(dropped(&data), dropped(&plain) + 2);
 }
 
 #[test]

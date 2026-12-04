@@ -279,6 +279,11 @@ impl IndexedCurves {
         std::mem::take(&mut self.added)
     }
 
+    /// The SelfIntersect flags and TagLists the conversion has no slot for, one per value.
+    pub(crate) fn dropped_values(&self) -> usize {
+        self.dropped_flags + self.dropped_tags
+    }
+
     pub(crate) fn warnings(&self) -> Vec<String> {
         if self.written.is_empty() {
             return Vec::new();

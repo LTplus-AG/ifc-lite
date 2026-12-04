@@ -5,11 +5,11 @@
 /** Smallest magnitude `Math.fround` rounds to Infinity: the midpoint above the largest f32. */
 const F32_OVERFLOW = 2 ** 128 - 2 ** 103;
 
-/** Coordinates accepted by the finite float32 GPU translation boundary, i.e.
- * `Number.isFinite(Math.fround(v))`, without rounding: frame resolution asks
- * this on paths whose scans are counted by `Math.fround` calls. */
+/** Coordinates accepted by the finite float32 GPU translation boundary:
+ * `Number.isFinite(Math.fround(v))` for each, decided without rounding. */
 export function renderableCoordinates(values: readonly number[]): boolean {
-  return values.length === 3 && values.every((v) => Math.abs(v) < F32_OVERFLOW);
+  return values.length === 3 && Math.abs(values[0]) < F32_OVERFLOW
+    && Math.abs(values[1]) < F32_OVERFLOW && Math.abs(values[2]) < F32_OVERFLOW;
 }
 
 /** Whether an inline cloud renders: it has points (a streamed scan's

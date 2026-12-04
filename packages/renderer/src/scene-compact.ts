@@ -263,7 +263,7 @@ export class SceneCompact {
    * Decoded queued meshes onto the bucket path. During a stream they join its queue; outside one they are
    * appended at once, since a streaming fragment would wait for a finalize that never comes (a device
    * recovery whose pipelines did not come back, an edit right after one). One the bucket path refuses
-   * keeps the queue, as any f32 mesh would.
+   * goes to the queue like any f32 mesh, whose flush skips it with a warning.
    */
   private toBuckets(meshes: MeshData[], edit = false): void {
     if (meshes.length === 0) return;

@@ -1109,11 +1109,12 @@ export class Scene {
     // placed origin is NaN, infinite or past f32 range) cannot be drawn at
     // all. Skip it: throwing lost every other mesh of the append, and a
     // streamed chunk whose queue had already advanced past it (#12668).
-    const refused = meshDataArray.filter((meshData) => this.refusesBucketPath(meshData, topology));
-    if (refused.length > 0) {
-      console.warn(`[Scene] ${refused.length} mesh(es) of entity #${refused[0].expressId}${refused.length > 1 ? ' and others' : ''} have no topology-safe f32 frame; skipped`);
-      const skipped = new Set(refused);
-      meshDataArray = meshDataArray.filter((meshData) => !skipped.has(meshData));
+    let refused: Set<MeshData> | undefined;
+    for (const meshData of meshDataArray) if (this.refusesBucketPath(meshData, topology)) (refused ??= new Set()).add(meshData);
+    if (refused) {
+      const [first] = refused;
+      console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first.expressId}${refused.size > 1 ? ' and others' : ''} have no topology-safe f32 frame; skipped`);
+      meshDataArray = meshDataArray.filter((meshData) => !refused.has(meshData));
       if (meshDataArray.length === 0) return;
     }
     if (this.appearanceController) for (const part of meshDataArray) this.appearanceController.cancelFor(part.expressId);

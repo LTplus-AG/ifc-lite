@@ -21,7 +21,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DxfWriter, sanitizeDxfLayerName } from './writer.js';
 import { cssToAci, aciToCss } from './aci-colors.js';
 import { parseDxf } from './parser.js';
-import { dxfSegmentKey } from './coincident.js';
+import { dxfSegmentKey, ringIsDrawn } from './coincident.js';
 import type { DxfLineEntity, DxfPolylineEntity, DxfTextEntity } from './types.js';
 
 describe('DxfWriter structure', () => {
@@ -350,5 +350,21 @@ describe('DxfWriter coincident lines (#12666)', () => {
 describe('DXF segment key (#12666)', () => {
   it('keys a coordinate that rounds to -0 the same as 0', () => {
     expect(dxfSegmentKey({ x: 0, y: -4e-7 }, { x: 1, y: 0 })).toBe(dxfSegmentKey({ x: 1, y: 0 }, { x: 0, y: 0 }));
+  });
+
+  it('keys a non-finite coordinate as the 0 the file writes for it', () => {
+    expect(dxfSegmentKey({ x: NaN, y: 0 }, { x: 1, y: 0 })).toBe(dxfSegmentKey({ x: 0, y: 0 }, { x: 1, y: 0 }));
+  });
+
+  it('treats an explicitly closed ring as drawn when its real edges are', () => {
+    const square = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+    const keys = new Set(square.map((p, i) => dxfSegmentKey(p, square[(i + 1) % square.length])));
+    expect(ringIsDrawn([...square, square[0]], keys)).toBe(true);
+    keys.delete(dxfSegmentKey(square[3], square[0]));
+    expect(ringIsDrawn([...square, square[0]], keys)).toBe(false);
+  });
+
+  it('never treats a ring that collapses to one written point as drawn', () => {
+    expect(ringIsDrawn([{ x: 0, y: 0 }, { x: 1e-8, y: 0 }, { x: 0, y: 1e-8 }], new Set())).toBe(false);
   });
 });

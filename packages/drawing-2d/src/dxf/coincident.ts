@@ -19,20 +19,17 @@ export function fmt(n: number): string {
   return n.toFixed(6);
 }
 
-/** `fmt`, with a coordinate that rounds to -0 keyed as 0 (CAD reads them as one). */
-const keyCoord = (n: number): string => {
-  const s = fmt(n);
-  return s === '-0.000000' ? '0.000000' : s;
-};
+/** A coordinate as the file reads it back: -0 and the non-finite `'0.0'` fallback key as 0. */
+const keyCoord = (n: number): string => fmt(Number(fmt(n)) + 0);
 
-/**
- * Identity of a straight segment at the precision the file stores: its two
- * endpoints as written, in a fixed order, so a segment and its reverse agree.
- */
+const keyPoint = (p: Point2D): string => keyCoord(p.x) + ',' + keyCoord(p.y);
+
+/** Two point keys in a fixed order, so a segment and its reverse agree. */
+const joinKeys = (ka: string, kb: string): string => (ka < kb ? ka + ';' + kb : kb + ';' + ka);
+
+/** Identity of a straight segment at the precision the file stores. */
 export function dxfSegmentKey(a: Point2D, b: Point2D): string {
-  const ka = keyCoord(a.x) + ',' + keyCoord(a.y);
-  const kb = keyCoord(b.x) + ',' + keyCoord(b.y);
-  return ka < kb ? ka + ';' + kb : kb + ';' + ka;
+  return joinKeys(keyPoint(a), keyPoint(b));
 }
 
 /** Keys of the segments the exporter writes as `IFC-CUT` LINEs. */
@@ -46,7 +43,19 @@ export function cutLineKeys(lines: readonly DrawingLine[], map: (p: Point2D) => 
   return keys;
 }
 
-/** Whether every edge of the closed `ring` is already one of `keys`. */
+/**
+ * Whether every edge of the closed `ring` is already one of `keys`. A
+ * zero-length edge (a repeated closing vertex) draws nothing, so it needs no
+ * matching LINE; a ring with no real edge is never drawn.
+ */
 export function ringIsDrawn(ring: readonly Point2D[], keys: ReadonlySet<string>): boolean {
-  return ring.length > 1 && ring.every((p, i) => keys.has(dxfSegmentKey(p, ring[(i + 1) % ring.length])));
+  const ks = ring.map(keyPoint);
+  let edges = 0;
+  for (let i = 0; i < ks.length; i++) {
+    const next = ks[(i + 1) % ks.length];
+    if (ks[i] === next) continue;
+    if (!keys.has(joinKeys(ks[i], next))) return false;
+    edges++;
+  }
+  return edges > 0;
 }

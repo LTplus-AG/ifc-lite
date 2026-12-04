@@ -36,14 +36,6 @@ const faceSet = (store: IfcDataStore, sourcePrePasses?: boolean) => {
 };
 
 describe('the IFC2X3 pre-check of an IFC4 face set agrees with the export (#12692)', () => {
-  it('blocks the set when the export converts none', async () => {
-    const store = await parse(model('IFC4', CUBE));
-    const { report, entry } = faceSet(store, false);
-    expect(report.hasBlocking).toBe(true);
-    expect(entry).toMatchObject({ kind: 'blocked', expressIds: [11] });
-    expect(report.describe().join('\n')).toContain('IFCTRIANGULATEDFACESET');
-  });
-
   it.each([
     ['a merge', async (store: IfcDataStore) => {
       const merge = new MergedExporter([
@@ -52,25 +44,28 @@ describe('the IFC2X3 pre-check of an IFC4 face set agrees with the export (#1269
       ]);
       return () => merge.export({ schema: 'IFC2X3' });
     }],
-    ['a partial export', async (store: IfcDataStore) =>
+    ['a partial export', (store: IfcDataStore) =>
       () => new StepExporter(store).export({ schema: 'IFC2X3', subsetEntityIds: new Set(store.entityIndex.byId.keys()) })],
     ['an edited export', async (store: IfcDataStore) => {
       const view = new MutablePropertyView(store.properties, 'm');
       new StoreEditor(store, view).setAttribute(1, 'Name', 'Edited');
       return () => new StepExporter(store, view).export({ schema: 'IFC2X3' });
     }],
-  ])('%s converts no face set and refuses it, as the blocking preview says', async (_, exporter) => {
+  ])('%s converts no face set: the preview blocks it and the export refuses it', async (_, exporter) => {
     const store = await parse(model('IFC4', CUBE));
+    const { report, entry } = faceSet(store, false);
+    expect(report.hasBlocking).toBe(true);
+    expect(entry).toMatchObject({ kind: 'blocked', expressIds: [11] });
+    expect(report.describe().join('\n')).toContain('IFCTRIANGULATEDFACESET');
     expect(await exporter(store)).toThrow(REFUSED);
   });
 
-  it('control: a whole, unedited export converts the set, and the default preview says so', async () => {
+  // The whole, unedited export that converts the set is pinned in schema-converter-tessellation.test.ts.
+  it('control: the default and sourcePrePasses: true preview the conversion', async () => {
     const store = await parse(model('IFC4', CUBE));
     for (const preview of [faceSet(store), faceSet(store, true)]) {
       expect(preview.report.hasBlocking).toBe(false);
       expect(preview.entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACETEDBREP', droppedAttributes: ['Normals'], expressIds: [11] });
     }
-    const step = new TextDecoder().decode(new StepExporter(store).export({ schema: 'IFC2X3' }).content);
-    expect(step).toMatch(/#11=IFCFACETEDBREP\(#\d+\);/);
   });
 });

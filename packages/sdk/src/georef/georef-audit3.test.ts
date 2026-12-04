@@ -68,11 +68,16 @@ async function reparsed(bim: BimContext): Promise<GeoreferencingState> {
   const { store } = await parseModel(new TextEncoder().encode(String(bim.export.ifc())), { disableWorkerScan: true });
   return readGeoreferencing(store);
 }
-async function trueOrUntrusted(bim: BimContext): Promise<void> {
+/** `get()` equals the reparse, or says it is untrusted; `strict` rules the second out. */
+async function trueOrUntrusted(bim: BimContext, strict = false): Promise<void> {
   const state = bim.georef.get();
-  if (state.untrusted) return;
+  if (strict) expect(state.untrusted).toBeUndefined();
+  else if (state.untrusted) return;
   expect(comparable(state)).toEqual(comparable(await reparsed(bim)));
 }
+/** An ordinary property edit, so the model reads back through the session. */
+const editDatum = (m: Awaited<ReturnType<typeof open>>) =>
+  m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
 const refusal = (fn: () => unknown): GeoreferencingError => {
   try { fn(); } catch (err) { if (err instanceof GeoreferencingError) return err; throw err; }
   throw new Error('expected a GeoreferencingError');
@@ -83,7 +88,7 @@ describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edi
   it('keeps the CRS and reports no pending georeferencing write', async () => {
     const crsOnly = [...sets(100, 1000000).split('\n').slice(4), attach(100, 6).split('\n')[1]].join('\n');
     const m = await open('IFC2X3', `${BASE}\n${crsOnly}`);
-    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    editDatum(m);
     const state = m.bim.georef.get();
     expect(state.hasGeoreference).toBe(true);
     expect(state.ProjectedCRS?.GeodeticDatum).toBe('CH1903+');
@@ -114,11 +119,6 @@ describe('get() after an ordinary property edit agrees with the reparse where th
     `#${id}=IFCPROPERTYSET('0${id}dddddddddddddddddd',$,'${name}',$,(${props.map((p) => `#${p}`).join(',')}));\n` +
     `#${id + 1}=IFCRELDEFINESBYPROPERTIES('0${id}eeeeeeeeeeeeeeeeee',$,$,$,(#6),#${id});`;
   const zeros = ['Eastings', 'Northings', 'OrthogonalHeight'].map((n, i) => single(300 + i, n, 'IFCREAL(0.)')).join('\n');
-  const agrees = async (bim: BimContext) => {
-    const state = bim.georef.get();
-    expect(state.untrusted).toBeUndefined();
-    expect(comparable(state)).toEqual(comparable(await reparsed(bim)));
-  };
 
   it.each([['no Name', ''], ['a blank Name', `\n${single(310, 'Name', "IFCLABEL('  ')")}`]])(
     'a zero conversion with no TargetCRS beside a CRS set with %s declares nothing',
@@ -126,9 +126,9 @@ describe('get() after an ordinary property edit agrees with the reparse where th
       const props = name ? [310, 311] : [311];
       const crs = `${single(311, 'MapUnit', "IFCLABEL('METRE')")}${name}\n${pset(320, 'ePSet_ProjectedCRS', props)}`;
       const m = await open('IFC2X3', `${BASE}\n${zeros}\n${pset(330, 'ePSet_MapConversion', [300, 301, 302])}\n${crs}`);
-      m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
+      editDatum(m);
       expect((await reparsed(m.bim)).hasGeoreference).toBe(false);
-      await agrees(m.bim);
+      await trueOrUntrusted(m.bim, true);
     },
   );
   it('a conversion set with a TargetCRS and no CRS set is named by the TargetCRS', async () => {
@@ -136,13 +136,13 @@ describe('get() after an ordinary property edit agrees with the reparse where th
     const m = await open('IFC2X3', `${BASE}\n${zeros}\n${target}\n${pset(330, 'ePSet_MapConversion', [300, 301, 302, 303])}`);
     m.view().setProperty(6, 'ePSet_MapConversion', 'Eastings', 2600000, PropertyValueType.Real, undefined, false, 'IfcLengthMeasure');
     expect((await reparsed(m.bim)).ProjectedCRS?.Name).toBe('EPSG:2056');
-    await agrees(m.bim);
+    await trueOrUntrusted(m.bim, true);
   });
   it('a blank CRS Name with no TargetCRS beside a placing conversion leaves the CRS unnamed', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000).replace("IFCLABEL('EPSG:2056')", "IFCLABEL('  ')")}\n${attach(100, 6)}`);
-    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    editDatum(m);
     expect((await reparsed(m.bim)).ProjectedCRS?.GeodeticDatum).toBe('CH1903+');
-    await agrees(m.bim);
+    await trueOrUntrusted(m.bim, true);
   });
 });
 

@@ -185,7 +185,7 @@ function asString(value: unknown): string | undefined {
 }
 
 /** {@link asString}, with a blank name as no name, as in Rust (#12665). */
-const nonBlank = (value: unknown): string | undefined => asString(value)?.trim() ? asString(value) : undefined;
+const nonBlank = (value: unknown): string | undefined => { const s = asString(value); return s?.trim() ? s : undefined; };
 
 /**
  * Whether an ePSet reading declares a georeference, and the CRS name it resolves to: the CRS set's Name, else the

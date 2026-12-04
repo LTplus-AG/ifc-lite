@@ -5,7 +5,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
-import { drawAnnotationTexts } from './drawAnnotationTexts';
+import * as underlays from './drawing-underlays';
+
+// Entered through the module that exists on main (a namespace import, so a build
+// without `drawAnnotationTexts` fails the assertions below instead of the import).
+const drawAnnotationTexts: typeof import('./drawing-underlays').drawAnnotationTexts =
+  (underlays as Partial<typeof underlays>).drawAnnotationTexts ?? (() => {});
 
 /** A recording 2D context: the screen position of every fillText, through the translate/rotate stack. */
 function recorder() {
@@ -36,6 +41,7 @@ describe('drawAnnotationTexts', () => {
   it('paints the second line of a literal BELOW the first on screen', () => {
     const { ctx, calls } = recorder();
     drawAnnotationTexts(ctx, [line('first', 0), line('second', 1)], plan, px);
+    assert.equal(calls.length, 2, 'both lines are painted');
     assert.equal(calls[0].y, 1000);
     assert.ok(calls[1].y > calls[0].y, `second (${calls[1].y}) must be below first (${calls[0].y})`);
     assert.ok(Math.abs(calls[1].x - calls[0].x) < 1e-9);
@@ -46,6 +52,7 @@ describe('drawAnnotationTexts', () => {
     // turn and its own down is up the screen.
     const { ctx, calls } = recorder();
     drawAnnotationTexts(ctx, [line('first', 0, { dirX: -1 }), line('second', 1, { dirX: -1 })], plan, px);
+    assert.equal(calls.length, 2, 'both lines are painted');
     assert.ok(calls[1].y < calls[0].y, 'in the turned frame the next line lies on the screen-up side');
   });
 });

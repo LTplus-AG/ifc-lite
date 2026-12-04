@@ -7,7 +7,7 @@
  * style so the two exporters are exercised against comparable input.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import {
@@ -459,6 +459,20 @@ describe('DXFExporter coincident geometry (#12666)', () => {
     const dxf = exportToDXF(drawing);
     expect(lineCount(dxf)).toBe(4);
     expect(polyCount(dxf)).toBe(0);
+  });
+
+  it('still warns about a covered ring it leaves out when a vertex is non-finite', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const drawing = emptyDrawing();
+      drawing.cutPolygons = [makePolygon({ polygon: { outer: [{ x: NaN, y: 0 }, ...square.slice(1)], holes: [] } })];
+      drawing.lines = edgeLines(square);
+      const dxf = exportToDXF(drawing);
+      expect(polyCount(dxf)).toBe(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('keeps a ring that is only partly covered by IFC-CUT lines', () => {

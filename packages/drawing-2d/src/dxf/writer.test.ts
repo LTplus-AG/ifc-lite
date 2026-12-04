@@ -364,6 +364,19 @@ describe('DXF segment key (#12666)', () => {
     expect(ringIsDrawn([...square, square[0]], keys)).toBe(false);
   });
 
+  it('still warns about a non-finite LINE it skips as a duplicate', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const w = new DxfWriter();
+      const layer = w.layer('L', '#000000');
+      w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+      w.addLine({ x: NaN, y: 0 }, { x: 1, y: 0 }, layer);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('never treats a ring that collapses to one written point as drawn', () => {
     expect(ringIsDrawn([{ x: 0, y: 0 }, { x: 1e-8, y: 0 }, { x: 0, y: 1e-8 }], new Set())).toBe(false);
   });

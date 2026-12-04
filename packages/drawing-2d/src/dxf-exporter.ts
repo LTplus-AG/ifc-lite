@@ -267,7 +267,8 @@ export class DXFExporter {
     if (pattern.type === 'none') return;
     for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
       const mapped = ring.map(map);
-      if (!ringIsDrawn(mapped, cutEdges)) writer.addPolyline(mapped, layer, true, pattern.strokeColor);
+      if (ringIsDrawn(mapped, cutEdges)) writer.notePoints(mapped);
+      else writer.addPolyline(mapped, layer, true, pattern.strokeColor);
     }
   }
 

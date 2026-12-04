@@ -25,12 +25,10 @@ use std::collections::{HashMap, HashSet};
 
 use ifc_lite_core::{parser::StepRecord, IfcType};
 
+use super::guid::content_key::HAS_PROPERTY_SETS;
 use super::line_edit::arg_refs;
 use super::plan::ModelIndex;
 use crate::step_text::ref_spans;
-
-/// `HasPropertySets`, IfcTypeObject's sixth attribute in every schema.
-pub(super) const HAS_PROPERTY_SETS: usize = 5;
 
 /// What a type object's source record names in `HasPropertySets`.
 pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {

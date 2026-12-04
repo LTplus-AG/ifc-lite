@@ -387,7 +387,7 @@ impl GuidMinter {
 }
 
 #[path = "content_key.rs"]
-mod content_key;
+pub(super) mod content_key;
 #[path = "duplicate_sets.rs"]
 mod duplicate_sets;
 

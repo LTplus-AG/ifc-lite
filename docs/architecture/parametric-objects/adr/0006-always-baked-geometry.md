@@ -45,8 +45,8 @@ sketch](../spec-sketch.md#hashes); all are SHA-256 over RFC 8785, written `sha25
   only when the definition's Body representation yields geometry; output made only of
   child elements is allowed. When the effective profile includes `Clearance`, each declared
   envelope is baked as `Clearance.<id>`, invisible, with kind `installation`, `operation`,
-  `maintenance`, `functional` or `cutOut`, mapped to the ISO 16757-2 space types in
-  [Envelopes](../spec-sketch.md#envelopes) (M0 confirms the mapping);
+  `maintenance`, `functional` or `cutOut`; the first four are mapped to the ISO 16757-2 space
+  types in [Envelopes](../spec-sketch.md#envelopes) (M0 confirms the mapping) and `cutOut` is not;
   otherwise no envelope is baked. A failed first evaluation stores no body and is reported as a
   diagnostic.
 * **Dependencies.** The stamp lists the document digests of the definition, of every data

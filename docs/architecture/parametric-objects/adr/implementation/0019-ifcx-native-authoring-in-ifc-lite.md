@@ -62,8 +62,9 @@ Chosen option: "IFCX-native".
   the cost misses the target set in M0.5.
 * M1a makes ifc-lite read v1.0 content: MEP type classes become types
   (`packages/data/src/types.ts`), geometry on IFCX type nodes is suppressed, and
-  parameter values surface as properties (`packages/ifcx/src/property-extractor.ts:165` skips
-  every `ifclite::` key except `ifclite::classifications`).
+  parameter values surface as properties while the other `ifcxparam::` keys do not
+  (`packages/ifcx/src/property-extractor.ts:165` skips `ifclite::` keys but turns every
+  `ifcxparam::` key, the derived record included, into a property set).
   M1a does not depend on M1b.
 * Viewer edits on IFCX models write layers through the adapter; the IFC5 refusals are
   lifted for parametric instances.

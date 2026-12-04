@@ -448,14 +448,15 @@ exactly is 1.4, which rounds to v, while 7 × 0.2 in binary64 is 1.4000000000000
 
 **Allowed values and segmented steps.** An input that may take `range` may instead declare
 `allowed`, a non-empty list of literals of its type, or `steps`, a non-empty list of segments
-`{range, step}`, each member as for the input. An input that declares more than one of
-`allowed`, `steps` and the pair `range` and `step` is a load error, and so is either on another
+`{range, step}`, each member as for the input. An input with `allowed` or `steps` that declares
+the other, `range` or `step` is a load error, and so is either on another
 input, a duplicate in `allowed`, or a segment whose lower bound is below the previous segment's
 upper bound. A value is allowed when it equals a member of `allowed` in SI, or when it lies in a
 segment's range and is on that segment's step by the step test, with the segment's lower bound as
 base. Two segments may share a bound. With the segments below, 550 mm and 700 mm are allowed and
 650 mm is not. A `default` that is not allowed is a load error, and [step 4](#steps) tests stored
-values.
+values. Wherever this document tests a value against its range and step, a value that `allowed` or
+`steps` does not allow fails that test, with the codes step 4 gives.
 
 ```json
 "steps": [ { "range": [{"q": "300", "u": "mm"}, {"q": "600", "u": "mm"}], "step": {"q": "50", "u": "mm"} },
@@ -529,7 +530,7 @@ number and GTIN. A catalog package may declare `accessories`, a map from an acce
 `{input, article, gtin?, text?}`: `input` names a boolean, type-scoped input of the `for`
 definition that selects the accessory, `article` is its article number, `gtin` its GS1 trade item
 number and `text` a localised description. An `input` that names no such input is a load error.
-A writer that expands a type node whose value for that input is true writes the accessory into
+A writer that expands a type node whose value for that input, its default included, is true writes the accessory into
 `ifcxparam::catalog` `accessories`, a map from accessory id to `{articleNumber, gtin?, text?}`.
 Evaluation never reads `accessories`; the accessory's geometry, if it has any, comes from ops whose
 `when` reads the same input.
@@ -635,8 +636,8 @@ choose the mesh through an `input` column.
 
 * **Not deformed.** No input reshapes a supplied mesh. The op has no size member and its `at` is
   rigid, so inputs can only choose the mesh, place it and switch it with `when`.
-* **Union only.** A `mesh` op named in a `difference`'s `of`, in any position, is a load error, and
-  so is a `union` named there that contains a `mesh` op, directly or through another `union`. In a
+* **Union only.** A `difference` operand that contains a `mesh` op at any depth, through `union`,
+  `group`, `switch` or `repeat`, is a load error, in any position of `of`. In a
   `union` a supplied mesh does not go to the kernel's boolean: its triangles are appended to the
   result of the other operands.
 * **Bytes.** A supplied mesh is the object `{"points": [[x, y, z], …], "faceVertexIndices": […]}`,
@@ -735,8 +736,7 @@ whose `profile` is a `circle`, extruded along local z. Any other op, profile or 
 error. Besides `kind` and the op's own members (a block's `x`, `y` and `z`; an extrude's `profile`
 and `depth`), an envelope takes the common op members `id`, `when`, `at`, `label` and
 `description`, and no other. Each is baked as `Clearance.<id>` ([Bake profile](#ifcx-carrier)).
-v1.0 cuts no host: a `cutOut` is stored and exported like the other envelopes, and the host is
-unchanged. From v1.1 a void cuts the host ([Hosts and cutting](#hosts-and-cutting)). Proposed
+v1.0 cuts no host: a `cutOut` is stored like the other envelopes, and the host is unchanged. From v1.1 a void cuts the host ([Hosts and cutting](#hosts-and-cutting)). Proposed
 mapping to the ISO 16757-2 space types: `installation` to installation, `functional` to minimum
 operation, `operation` and `maintenance` to access; placement and transportation has no kind;
 overall is the union of the others; `cutOut` is not mapped.

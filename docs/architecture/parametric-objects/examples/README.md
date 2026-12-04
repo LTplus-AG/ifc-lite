@@ -146,3 +146,6 @@ has a date.
 10. **Hash cases no example covers.** The `sourceHash` rules for non-empty slot `values`, a
     mirrored child (`handedness: mirrored`), a context read by a bare name and a context read
     only by `isBound` have no example and no hash vector.
+11. **Core schema behind the sketch.** The inline core schema has no `ifcxparam::mesh` entry and
+    no `accessories` member in `ifcxparam::catalog`, which the sketch's key table now lists. The
+    tools implement neither.

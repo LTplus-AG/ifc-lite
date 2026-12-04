@@ -59,7 +59,7 @@ Keys ([spec sketch](../spec-sketch.md#ifcx-carrier)):
   `ifcxparam::slot::<definitionKey>::<inputId>` and, from v1.1,
   `ifcxparam::bind::<definitionKey>::<contextName>`.
 * Fixed keys: `ifcxparam::ref`, `row`, `catalog`, `classification`, `ifc`, `derived`, `baked`,
-  `bakeProfile`, `definition`, `stale`. The **core schema**, published once by ifcx-param, covers
+  `bakeProfile`, `definition`, `mesh`, `stale`. The **core schema**, published once by ifcx-param, covers
   them; every file carries the same `derived` schema, with role-specific members optional and
   per-role requirements checked by the extension. The **generated schema** covers one definition's
   value, slot and bind keys. Enum values are member ids typed `String`; membership is checked

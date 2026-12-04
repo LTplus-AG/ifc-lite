@@ -2,7 +2,7 @@
 
 Status: draft, December 2026. This plan says what is built, in which order, and how each
 piece is checked. The scope of each milestone is in the [implementation plan](implementation.md#milestones);
-this file does not repeat it. W0.1 is done; nothing else has started.
+this file does not repeat it. W0.1 is written and awaits merge with W0.2; nothing else has started.
 
 ## How work is done
 
@@ -40,7 +40,7 @@ A wave starts when the WPs it depends on are merged. WPs in one wave run in para
 
 | WP | What | Kind or owner | Depends on |
 |---|---|---|---|
-| W0.1 | Write the 2026-12-04 decisions into the docs (done) | core | none |
+| W0.1 | Write the 2026-12-04 decisions into the docs (written) | core | none |
 | W0.2 | Docs PR 12625 out of draft and merged | maintainer | W0.1 |
 | W0.3 | Ask the IFCX group the procedural-geometry question | author | W0.1 |
 
@@ -54,7 +54,7 @@ A wave starts when the WPs it depends on are merged. WPs in one wave run in para
 | W1.4 | Grammar and lowering (3) | core | W0.2 |
 | W1.5 | Type and numeric annex, builtin catalogue (4, 5) | core | W1.4 |
 | W1.6 | Value resolution, evaluation order and diagnostics (6, 7) | core | W1.3 |
-| W1.7 | Op catalogue with the mesh op, transforms, identity fixtures (8, 9) | core | W1.3 |
+| W1.7 | Op catalogue with the mesh op, transforms, identity fixtures (8, 9) | core | W1.3, W0.3 answered |
 | W1.8 | Hash preimages, worked vectors, limits (10, 11, 12) | core | W1.6, W1.7 |
 | W1.9 | RFC 8785 canonicaliser in Rust and TypeScript (13) | routine | none |
 | W1.10 | Kernel `union` budget trip test (14) | routine | none |
@@ -105,5 +105,5 @@ M5 (index, signing, IFC2x3, node graph) is outside this plan.
 
 ## Size
 
-The implementation plan estimates 9,000 to 11,000 lines for M0.5 alone. M0 to M4 is on the order
+The implementation plan estimates 9,000 to 11,000 lines for its thirteen M0.5-list PRs (m0a to m0e, f, a, b0, b, c, d, e, h). M0 to M4 is on the order
 of 70 PRs. There is no calendar.

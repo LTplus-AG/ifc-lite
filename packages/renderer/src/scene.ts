@@ -49,6 +49,7 @@ import {
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, TopologyMemo } from './scene-precision.js';
+import { drawableOrigin } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -1088,6 +1089,8 @@ export class Scene {
 
   /** The f32 frame a new bucket would give `meshData`, or undefined when none holds it. */
   private bucketFrame(meshData: MeshData, topology: TopologyMemo): [number, number, number] | undefined {
+    // `meshData` is placed: model bounds judge the same placed origin by the same rule (#12668).
+    if (!drawableOrigin(meshData.origin)) return undefined;
     const modelIndex = meshData.modelIndex ?? 0;
     return topologySafeBatchOrigin([meshData], undefined, this.sharedFrame(modelIndex, [meshData]), undefined, topology);
   }

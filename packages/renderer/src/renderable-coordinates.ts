@@ -12,6 +12,13 @@ export function renderableCoordinates(values: readonly number[]): boolean {
     && Math.abs(values[1]) < F32_OVERFLOW && Math.abs(values[2]) < F32_OVERFLOW;
 }
 
+/** Whether a mesh at `origin`, placed by `offset`, can be drawn at all: its placed
+ * origin crosses the f32 boundary. The scene's frame resolution and the model
+ * bounds both apply this one rule, so bounds never disagree with what is drawn (#12668). */
+export function drawableOrigin(origin: ArrayLike<number> | null | undefined, offset?: ArrayLike<number>): boolean {
+  return renderableCoordinates([0, 1, 2].map((axis) => (origin?.[axis] ?? 0) + (offset?.[axis] ?? 0)));
+}
+
 /** Whether an inline cloud renders: it has points (a streamed scan's
  * descriptor has none) and its optional origin can cross the GPU boundary.
  * Dependency-free, so the core entry's pick key uses it without loading a

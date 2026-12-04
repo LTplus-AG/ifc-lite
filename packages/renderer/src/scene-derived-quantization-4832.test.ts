@@ -25,6 +25,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
+import { ModelBoundsTracker } from './model-bounds-tracker.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import type { BatchedMesh } from './types.js';
 import { MAX_QUANT_EXTENT } from './quantize.js';
@@ -236,6 +237,21 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
       assert.deepStrictEqual(streamed.getBatchedMeshes().flatMap((batch) => batch.expressIds).sort(), [4, 6], `origin ${bad[0]}: as drawn fragments`);
       assert.strictEqual(streamed.hasQueuedMeshes(), false);
     }
+  });
+
+  it('draws and bounds a mesh by one rule when its vertices cancel an out-of-range origin (#12668)', () => {
+    // World x is about 1e37, inside f32, but the placed origin 3.5e38 is not.
+    const far = Math.fround(-3.4e38), less = Math.fround(-3.39e38);
+    const mesh: MeshData = { ...triangle(8, [3.5e38, 0, 0]), positions: new Float32Array([far, 0, 0, less, 0, 0, far, 1e36, 0]) };
+    const scene = new Scene();
+    const { device } = fakeDevice();
+    scene.appendToBatches([mesh, triangle(1, [0, 0, 0])], device, fakePipeline);
+    const tracker = new ModelBoundsTracker({ meshBounds: () => null, pointCloudBounds: () => null });
+    tracker.updateFromMeshes([mesh]);
+    const drawn = scene.getBatchedMeshes().some((batch) => batch.expressIds.includes(8));
+    const bounded = Number.isFinite(tracker.get()!.min.x);
+    assert.strictEqual(drawn, bounded, 'the scene and model bounds agree on the mesh');
+    assert.strictEqual(drawn, false, 'an origin past f32 is not drawn, whatever its vertices');
   });
 
   it('uploads a wide mesh in its authored frame when recentering collapses a valid sliver (#6515)', () => {

@@ -148,8 +148,11 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
   it('a withheld relation with a malformed GlobalId gives way to the next one', async () => {
     const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_BadRel', 'M', 'x', PropertyValueType.Label));
     const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_BadRel');
+    expect(set.startsWith('#71=')).toBe(false); // the regenerated copy
+    expect(text).toContain("IFCLABEL('x')");
     expect(globalIdOf(set)).toBe('6badRelSetGlobalId0001');
     expect(globalIdOf(relationOf(text, set, WALL))).toBe('6badRelRelGoodGlobalId');
+    expectNoGlobalIdTwice(text);
   });
 
   it('merging the file with an edited copy of it keeps the edit', async () => {

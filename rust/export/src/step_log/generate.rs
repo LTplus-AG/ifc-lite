@@ -68,7 +68,11 @@ fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) 
         .iter()
         .copied()
         .filter(|id| pass.skip.contains(id) && !claimed.contains(id))
-        .find_map(|id| source_global_id(pass, id).filter(|g| ifc_lite_core::guid::is_global_id_shaped(g)).map(|g| (id, g)))?;
+        .find_map(|id| {
+            let guid = source_global_id(pass, id)
+                .filter(|g| ifc_lite_core::guid::is_global_id_shaped(g))?;
+            Some((id, guid))
+        })?;
     claimed.insert(id);
     Some(guid)
 }

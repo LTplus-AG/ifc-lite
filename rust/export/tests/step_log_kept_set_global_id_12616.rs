@@ -106,6 +106,7 @@ fn a_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
 fn a_withheld_relation_with_a_malformed_global_id_gives_way_to_the_next_one() {
     let output = export_edit("Pset_BadRel", "M");
     let set = line_of(&output, "IFCPROPERTYSET", "'Pset_BadRel'");
+    assert!(!set.starts_with("#71=") && output.contains("IFCLABEL('x')"), "{output}");
     assert!(set.contains("('6badRelSetGlobalId0001'"), "{output}");
     assert!(rel_of(&output, set).contains("('6badRelRelGoodGlobalId'"), "{output}");
 }

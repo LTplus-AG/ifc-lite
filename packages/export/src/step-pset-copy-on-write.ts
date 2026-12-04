@@ -184,7 +184,8 @@ export function unmodifiedSourceMembers(
  * the source record it replaces (#12616), so a tool tracking the set by
  * GlobalId still finds it. Only a record this export withholds qualifies: a
  * set or relation still shared with another element is written too, and must
- * not see its GlobalId twice. Only once, so when two elements copy one withheld
+ * not see its GlobalId twice. A malformed one gives way to the next withheld
+ * candidate. Only once, so when two elements copy one withheld
  * set, the element edited first keeps it (both writers walk edits in that
  * order). `claimed` spans the whole export.
  */

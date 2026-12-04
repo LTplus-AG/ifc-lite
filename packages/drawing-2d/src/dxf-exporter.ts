@@ -31,6 +31,7 @@
 import type { Drawing2D, DrawingLine, DrawingPolygon, LineCategory, Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+export { dxfSheetFlips };
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -106,6 +107,8 @@ export interface DXFText {
   keepUpright?: boolean;
   hAlign?: 'left' | 'center' | 'right';
   vAlign?: 'baseline' | 'bottom' | 'middle' | 'top';
+  /** CSS colour of this entity when it differs from its layer's. */
+  color?: string;
 }
 
 /** One named layer of TEXT entities to embed. */
@@ -126,6 +129,8 @@ export interface DXFPolylineLayer {
   polylines: readonly (readonly Point2D[])[];
   /** Close every polyline back to its first point. Default true. */
   closed?: boolean;
+  /** Per-polyline CSS colour (by index) overriding the layer's. */
+  colors?: readonly (string | undefined)[];
 }
 
 /** One DXF reference underlay to embed (mirrors `SVGUnderlayOptions`). */
@@ -207,9 +212,7 @@ export class DXFExporter {
 
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color);
-      for (const polyline of extra.polylines) {
-        writer.addPolyline(polyline.map(map), layer, extra.closed ?? true);
-      }
+      extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
     }
 
     for (const extra of textLayers) {
@@ -367,7 +370,7 @@ export class DXFExporter {
 
 function writeText(writer: DxfWriter, text: DXFText, layer: ReturnType<DxfWriter['layer']>, map: (p: Point2D) => Point2D): void {
   writer.addText(map(text.position), text.text, text.height, layer, {
-    rotationDeg: outputTextAngle(text, map), hAlign: text.hAlign, vAlign: text.vAlign,
+    rotationDeg: outputTextAngle(text, map), hAlign: text.hAlign, vAlign: text.vAlign, colorOverride: text.color,
   });
 }
 

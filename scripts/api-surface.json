@@ -5986,6 +5986,7 @@
     "currentFloorBands: function",
     "cutMeshesStreaming: function",
     "deduplicateLines: function",
+    "dxfSheetFlips: function",
     "dxfTextLineOffset: function",
     "encodeDxfCp1252: function",
     "ensureCCW: function",

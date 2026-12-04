@@ -41,7 +41,7 @@ function refusedPath(value: unknown, path: string, seen: Set<object>): string {
 /** Own properties first: WebKit also clones those on Maps, Sets and arrays. */
 function* children(value: object): Generator<[() => string, unknown]> {
   for (const key of Object.keys(value)) yield [() => Array.isArray(value) ? `[${key}]` : `.${key}`, Reflect.get(value, key)];
-  if (value instanceof Map) for (const [key, child] of value) yield [() => `.get(${String(key)})`, child];
+  if (value instanceof Map) for (const [key, child] of value) yield [() => `.get(${JSON.stringify(key) ?? String(key)})`, child];
   else if (value instanceof Set) {
     let i = 0;
     for (const child of value) { const at = i++; yield [() => `.values()[${at}]`, child]; }

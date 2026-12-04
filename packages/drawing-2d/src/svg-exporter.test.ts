@@ -578,7 +578,7 @@ describe('SVG exporter: non-finite coordinates', () => {
   });
 });
 
-describe('SVGExporter hidden lines are dashed (overhead band, #979)', () => {
+describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () => {
   const lineTags = (svg: string): string[] =>
     (svg.match(/<line [^]*?\/>/g) ?? []).filter((el) => el.includes('data-entity-id'));
 

@@ -241,7 +241,7 @@ describe('model_convert', () => {
     await writeFile(source, model('C', 'Level 1', '#90= IFCCARTESIANPOINTLIST2D(((0.,0.),(1.,0.)));\n#91= IFCINDEXEDPOLYCURVE(#90,$,$);\n'), 'utf-8');
     ctx.registry.add(await loadIfcModel(source, { modelId: 'c' }));
     const res = await call('model_convert', { model_id: 'c', schema: 'IFC2X3', file_path: join(tmp, 'curve-x3.ifc') });
-    expect(res.content[0]).toMatchObject({ text: expect.stringContaining('1 × IFCINDEXEDPOLYCURVE → IFCPOLYLINE (#91).') });
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining('1 × IFCINDEXEDPOLYCURVE (#91) will be written as IFCPOLYLINE, nothing lost.') });
   });
 });
 

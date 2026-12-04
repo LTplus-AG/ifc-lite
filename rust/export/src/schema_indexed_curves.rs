@@ -93,7 +93,7 @@ fn index_list(token: &str) -> Option<Vec<usize>> {
         .collect()
 }
 
-/// A coordinate's number, read past any comment as the TypeScript `parseStepNumber` does.
+/// A coordinate's number, skipping a comment in it as the TypeScript twin does.
 fn coordinate(token: &str) -> Option<f64> {
     if token.contains("/*") {
         crate::schema_ifc2x3_records::num(&without_comments(token))

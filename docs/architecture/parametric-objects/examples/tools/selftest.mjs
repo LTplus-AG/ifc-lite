@@ -901,7 +901,8 @@ const direct = [
       && rejects(d({ a: { plane: 'x', at: '= width' }, b: { plane: 'x', at: len('0') }, edge: { midpoint: ['a', 'b'] } }), /ifc.type reads width/)
       && rejects(d({ f: { frame: { origin: '= [width, 0 m, 0 m]' } }, edge: { plane: 'x', at: len('0'), in: 'f' } }), /ifc.type reads width/)
       && rejects(d({ a: { plane: 'x', at: '= width' }, p: { plane: 'x', at: len('0') }, edge: { mirror: 'a', about: 'p' } }), /ifc.type reads width/)
-      && !throws(() => lower(d({ edge: { plane: 'x', at: len('0') } }))); }],
+      && !throws(() => lower(d({ edge: { plane: 'x', at: len('0') } })))
+      && !throws(() => lower(d({ x: { plane: 'x', at: '= width' }, edge: { plane: 'x', at: len('0'), label: { en: 'x' } } }))); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
   ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {

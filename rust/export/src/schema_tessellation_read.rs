@@ -195,10 +195,11 @@ impl<'a> Index<'a> {
                 .raw_faces(triangles, &slots)
                 .and_then(|raw| plan_faces(list.len(), &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
+            let opened = closed == ".T." && plan.opened;
             sets.push(Set {
                 id,
-                closed: closed == ".T." && plan.opened == 0,
-                opened: closed == ".T." && plan.opened > 0,
+                closed: closed == ".T." && !opened,
+                opened,
                 unset: closed == "$",
                 demoted: false,
                 normals: triangles && !slot_unset(&slots[1]),

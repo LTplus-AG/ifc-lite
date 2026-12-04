@@ -130,7 +130,7 @@ export class TessellationConversion {
         // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
-        const opened = closed === '.T.' && why.opened > 0;
+        const opened = closed === '.T.' && why.opened;
         this.sets.set(id, { kind: closed === '.T.' && !opened ? 'brep' : 'surface', unset: closed === '$', opened, demoted: false, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }

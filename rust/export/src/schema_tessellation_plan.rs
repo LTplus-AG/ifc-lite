@@ -23,8 +23,8 @@ pub(crate) struct Plan {
     pub(crate) faces: Vec<Face>,
     /// Faces left out for want of a valid outer loop.
     pub(crate) left: usize,
-    /// Of those, the faces whose loop named three or more distinct points: one may have had area, so the shell is open.
-    pub(crate) opened: usize,
+    /// Whether one of those named three or more distinct points: it may have had area, so the shell is open.
+    pub(crate) opened: bool,
     /// Inner loops of the faces kept that were left out for want of three distinct points: the hole is filled.
     pub(crate) inner_left: usize,
 }
@@ -106,11 +106,11 @@ pub(crate) fn plan_faces(points: usize, pn_index: &str, faces: &[Face]) -> Optio
             .collect::<Option<Vec<_>>>()?;
         resolved.push((outer, voids));
     }
-    let (mut inner_left, mut opened) = (0, 0);
+    let (mut inner_left, mut opened) = (0, false);
     let mut kept: Vec<Face> = Vec::with_capacity(resolved.len());
     for (outer, voids) in &resolved {
         let Some(outer) = simple(outer) else {
-            opened += usize::from(outer.iter().collect::<HashSet<_>>().len() >= 3);
+            opened |= outer.iter().copied().collect::<HashSet<usize>>().len() >= 3;
             continue;
         };
         let holes: Vec<Vec<usize>> = voids.iter().filter_map(|v| simple(v)).collect();

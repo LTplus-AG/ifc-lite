@@ -16,9 +16,11 @@ Every work package (WP) below is one pull request against `main`, unless it says
 3. **Independent review.** A reviewer who has not seen the build reviews the diff against the
    brief and the spec. The maintainer fixes small findings.
 4. **Pre-flight.** A simplification pass, then a correctness review, on the exact commit.
-5. **Publish.** The PR opens as a draft with the gates' output in its description.
-6. **Merge.** The maintainer squash-merges once every check is genuinely green (a skipped or
-   rate-limited bot review is not a pass).
+5. **Publish.** The PR opens ready for review, with the gates' output in its description.
+6. **Merge.** Once every check is genuinely green (a skipped or rate-limited bot review is not a
+   pass), the orchestrator adds the `mergify-trial` label and the Mergify queue squash-merges, on
+   Louis's standing authorisation of 2026-12-04 for the PRs in this plan. The repository refuses
+   admin merges.
 
 A WP is done when its PR is merged and its milestone's exit criterion, if it is the last WP of the
 milestone, has been run and recorded. "Built" without the gate output does not count.

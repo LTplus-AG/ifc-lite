@@ -199,7 +199,7 @@ function pdfPens(pdf: string): Pen[] {
   for (const row of pdf.split('\n')) {
     const w = /^([\d.]+) w$/.exec(row);
     if (w) width = Number(w[1]) / PT_PER_MM;
-    const d = /^\[([\d. ]*)\] 0 d$/.exec(row);
+    const d = /^\[([\d. ]*)\] 0\.? d$/.exec(row);
     if (d) dash = nums(d[1]).map((v) => v / PT_PER_MM);
     if (/^S$/.test(row)) pens.push({ widthMm: width, dashMm: dash });
   }

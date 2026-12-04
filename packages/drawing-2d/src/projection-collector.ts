@@ -24,7 +24,7 @@ import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, 
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
@@ -90,8 +90,8 @@ export class ProjectionCollector {
       if (!config.clipProjectionBands && this.addSplitAtCut(source, entity)) continue;
       const parts: Array<Partial<BandedMesh> & { mesh: MeshData }> = config.clipProjectionBands
         ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [{ mesh: source }];
-      for (const { mesh, band } of parts) {
-        const outlined = this.outlineLines(mesh, band);
+      for (const { mesh, side } of parts) {
+        const outlined = this.outlineLines(mesh, side);
         if (outlined) {
           this.lines.push(...outlined);
         } else {
@@ -115,8 +115,8 @@ export class ProjectionCollector {
     const halves = splitMeshAtCut(source, plane);
     if (halves.length === 0) return false;
     const lines: DrawingLine[] = [];
-    for (const { mesh, band } of halves) {
-      const outlined = this.outlineLines(mesh, band);
+    for (const { mesh, side } of halves) {
+      const outlined = this.outlineLines(mesh, side);
       if (!outlined) return false;
       lines.push(...outlined);
     }
@@ -125,14 +125,14 @@ export class ProjectionCollector {
     return true;
   }
 
-  /** The mesh's provider outline as lines in `band` (classified when absent), or `null` when it has none. */
-  private outlineLines(mesh: MeshData, band?: BandedMesh['band']): DrawingLine[] | null {
+  /** The mesh's provider outline as banded lines, kept to `side` when given; `null` when it has none. */
+  private outlineLines(mesh: MeshData, side?: CutSide): DrawingLine[] | null {
     const { config, outlineProvider } = this;
     const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
     if (!outline || outline.contours.length === 0) return null;
     return outlineToProjectionLines(outline,
       { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
-      config.plane, this.bands, band);
+      config.plane, this.bands, side);
   }
 
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */

@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig } from './types.js';
-import { type ProjectionBandDepths, classifyDepthRange, getViewDirectionForPlane, signedAxisDepth } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, classifyDepthRange, getViewDirectionForPlane, signedAxisDepth } from './projection-bands.js';
 import { clipMeshToHalfSpace } from './half-space-clip.js';
 import { worldBoundsOfMeshes } from './view-plane.js';
 
-/** A mesh clipped to one side of the plan cut, with the band that side draws in. */
-export interface BandedMesh { mesh: MeshData; band: 'visible' | 'overhead' }
+/** A mesh clipped to one side of the plan cut, and that side. */
+export interface BandedMesh { mesh: MeshData; side: CutSide }
 
 /** Keep the part of `mesh` with view depth at most (`'max'`) or at least (`'min'`) `depth`. */
 function clipAtDepth(mesh: MeshData, plane: SectionPlaneConfig, bound: 'max' | 'min', depth: number): MeshData | null {
@@ -30,8 +30,8 @@ export function clipMeshToProjectionWindow(
 }
 
 const banded = (below: MeshData | null, above: MeshData | null): BandedMesh[] => [
-  ...(below ? [{ mesh: below, band: 'visible' as const }] : []),
-  ...(above ? [{ mesh: above, band: 'overhead' as const }] : []),
+  ...(below ? [{ mesh: below, side: 'visible' as const }] : []),
+  ...(above ? [{ mesh: above, side: 'overhead' as const }] : []),
 ];
 
 export function projectionBandMeshes(mesh: MeshData, plane: SectionPlaneConfig, below: number, above: number): BandedMesh[] {

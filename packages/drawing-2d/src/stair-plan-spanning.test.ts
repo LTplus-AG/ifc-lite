@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
+import { box } from './drawing-stream.fixtures.test.js';
 import { projectTo2D } from './math.js';
 import type { MeshOutline2D, SectionAxis, SectionConfig } from './types.js';
 
@@ -88,14 +89,9 @@ describe('stair flight crossing the plan cut', () => {
 
   it('keeps an element resting on the cut dashed, without a solid base face', async () => {
     // A 1 m box from y = 1.5 (exact in float32) up: the below window keeps only its base face.
-    const box: MeshData = {
-      expressId: 7, ifcType: 'IfcFurnishingElement', modelIndex: 0, color: [1, 1, 1, 1],
-      positions: new Float32Array([0, 1.5, 0, 1, 1.5, 0, 1, 1.5, 1, 0, 1.5, 1, 0, 2.5, 0, 1, 2.5, 0, 1, 2.5, 1, 0, 2.5, 1]),
-      normals: new Float32Array(24),
-      indices: new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]),
-    };
+    const resting = box(7, [0, 1.5, 0], [1, 2.5, 1], { ifcType: 'IfcFurnishingElement' });
     for (const clipProjectionBands of [false, true]) {
-      const lines = await projectionLines([box], { ...planConfig(1.5), clipProjectionBands }, outlineOf);
+      const lines = await projectionLines([resting], { ...planConfig(1.5), clipProjectionBands }, outlineOf);
       expect(lines.filter((l) => l.visibility === 'visible')).toEqual([]);
       expect(lines.some((l) => l.visibility === 'hidden')).toBe(true);
     }

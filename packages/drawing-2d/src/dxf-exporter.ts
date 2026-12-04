@@ -27,7 +27,7 @@
  * `IfcProjectedCRS` via `metadataComment`.
  */
 
-import type { Drawing2D, DrawingLine, DrawingPolygon, LineCategory, Point2D } from './types.js';
+import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type LineCategory, type Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
@@ -243,7 +243,7 @@ export class DXFExporter {
     // 'hidden'` line joins the DASHED `IFC-HIDDEN` layer with the hidden
     // line style. No new layer/LTYPE names — `IFC-HIDDEN` and `DASHED` are
     // already declared in TABLES, so the output stays R12-legal.
-    const styleCategory: LineCategory = line.visibility === 'hidden' ? 'hidden' : line.category;
+    const styleCategory = styleCategoryOf(line);
     const layer = categoryLayers.get(styleCategory);
     if (!layer) return;
     const style = getLineStyle(styleCategory, line.ifcType);

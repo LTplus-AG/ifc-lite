@@ -170,9 +170,10 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
             let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
-            if !name.is_empty() && (regenerated.contains(&name) || deleted) {
+            let replaced = regenerated.contains(&name);
+            if !name.is_empty() && (replaced || deleted) {
                 detachments.detach(rel, set, entity);
-                if regenerated.contains(&name) {
+                if replaced {
                     note_source_set(&mut replaces, &name, set, Some(rel));
                 }
                 pass.ledger.record_withheld(entity, Kind::QuantitySet);

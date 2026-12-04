@@ -8,14 +8,15 @@
  * the relation when no element is left on it. A set or relation still written
  * for another element keeps its own GlobalId, and no GlobalId appears twice.
  * When two elements copy one set, the first copy keeps it. A merge bake keeps
- * none, so the edited set cannot unify onto another model's copy.
+ * none, so the edited set cannot unify onto another model's copy. An edited
+ * quantity set does the same (#12656).
  */
 
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PropertyValueType } from '@ifc-lite/data';
-import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
@@ -61,6 +62,7 @@ const parse = (source: string): Promise<IfcDataStore> => new IfcParser().parseCo
 function editedView(store: IfcDataStore, edit: (view: MutablePropertyView) => void): MutablePropertyView {
   const view = new MutablePropertyView(null, 'm');
   view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+  view.setQuantityExtractor((id: number) => extractQuantitiesOnDemand(store, id));
   edit(view);
   return view;
 }
@@ -186,5 +188,74 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(set).toBeDefined();
     expect(set).not.toMatch(/^#15079=/);
     expectNoGlobalIdTwice(text);
+  });
+});
+
+const QTO_SOURCE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('f.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSuG',$,'P',$,$,$,$,$,$);
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);
+#9=IFCWALL('0OSuGGYUFyIf0LtE29OSuI',$,'Wall B',$,$,$,$,$,$);
+#30=IFCQUANTITYLENGTH('Length',$,$,5.,$);
+#31=IFCQUANTITYAREA('Area',$,$,12.,$);
+#32=IFCELEMENTQUANTITY('1ownQsetGlobalId000001',$,'Qto_Own',$,$,(#30,#31));
+#33=IFCRELDEFINESBYPROPERTIES('1ownQrelGlobalId000001',$,$,$,(#8),#32);
+#40=IFCQUANTITYLENGTH('Height',$,$,3.,$);
+#41=IFCELEMENTQUANTITY('2sharedQsetGlobalId001',$,'Qto_Shared',$,$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('2sharedQrelGlobalId001',$,$,$,(#8,#9),#41);
+ENDSEC;
+END-ISO-10303-21;`;
+
+describe('an edited quantity set keeps its GlobalId (#12656)', () => {
+  it('a set and relation of this element alone keep theirs when one quantity is edited', async () => {
+    const text = await exportEdited(QTO_SOURCE, (v) => v.setQuantity(WALL, 'Qto_Own', 'Length', 7, QuantityType.Length));
+    const [set] = recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Own');
+    expect(set.startsWith('#32=')).toBe(false); // the regenerated copy
+    expect(text).toMatch(/IFCQUANTITYLENGTH\('Length',\$,\$,7\./);
+    expect(globalIdOf(set)).toBe('1ownQsetGlobalId000001');
+    const rel = relationOf(text, set, WALL);
+    expect(rel).toBeDefined();
+    expect(globalIdOf(rel)).toBe('1ownQrelGlobalId000001');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('deleting one quantity keeps them too', async () => {
+    const text = await exportEdited(QTO_SOURCE, (v) => v.deleteQuantity(WALL, 'Qto_Own', 'Area'));
+    const [set] = recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Own');
+    expect(set.startsWith('#32=')).toBe(false);
+    expect(set).not.toContain('#31');
+    expect(globalIdOf(set)).toBe('1ownQsetGlobalId000001');
+    expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownQrelGlobalId000001');
+  });
+
+  it('a set still shared with another element stays as it was, and the copy gets new GlobalIds', async () => {
+    const text = await exportEdited(QTO_SOURCE, (v) => v.setQuantity(WALL, 'Qto_Shared', 'Height', 4, QuantityType.Length));
+    expect(text).toContain("#41=IFCELEMENTQUANTITY('2sharedQsetGlobalId001'");
+    expect(text).toContain("#42=IFCRELDEFINESBYPROPERTIES('2sharedQrelGlobalId001',$,$,$,(#9),#41);");
+    const copy = recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Shared').find((l) => !l.startsWith('#41='))!;
+    expect(globalIdOf(copy)).not.toBe('2sharedQsetGlobalId001');
+    const copyRel = relationOf(text, copy, WALL);
+    expect(copyRel).toBeDefined();
+    expect(globalIdOf(copyRel)).not.toBe('2sharedQrelGlobalId001');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('merging the file with an edited copy of it keeps the edit', async () => {
+    const original = await parse(QTO_SOURCE);
+    const edited = await parse(QTO_SOURCE);
+    const view = editedView(edited, (v) => v.setQuantity(WALL, 'Qto_Own', 'Length', 7, QuantityType.Length));
+    const { content } = await new MergedExporter([
+      { id: 'a', name: 'A', dataStore: original },
+      { id: 'b', name: 'B', dataStore: edited, mutationView: view },
+    ]).exportAsync({ schema: 'IFC4' });
+    const text = new TextDecoder().decode(content);
+    const value = /^#(\d+)=IFCQUANTITYLENGTH\('Length',\$,\$,7\./m.exec(text)?.[1];
+    expect(value).toBeDefined();
+    expect(recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Own').some((l) => new RegExp(`[(,]#${value}[,)]`).test(l))).toBe(true);
   });
 });

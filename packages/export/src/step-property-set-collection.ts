@@ -137,16 +137,16 @@ export function collectPropertyAndQuantitySetMutations(
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number>>();
     // The same rule names the set the copy replaces, whose GlobalId it may keep (#12616); null once two do.
-    const sourceSets: SourceSetMap = new Map();
+    const replaces: SourceSetMap = new Map();
     const reuseSourceMembers = (psetName: string, psetId: number, relId?: number): void => {
       if (!regeneratedPsetNames.has(psetName)) return;
-      const noted = noteSourceSet(sourceSets, psetName, psetId, relId);
+      const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
       else if (noted === 'conflict') sourceMembers.set(psetName, new Map());
     };
 
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceSets });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, replaces });
     }
 
     // Find original property set IDs and relationship IDs to skip — look
@@ -295,9 +295,6 @@ export function collectPropertyAndQuantitySetMutations(
     const typeCopy = typeOwned
       ? collectTypeQuantitySources(pass, ctx, entityId, relevantQsets, qsetNames, detachments) : undefined;
     if (typeCopy) relevantQsets = typeCopy.qsets;
-    // The source set each regenerated quantity set replaces, whose GlobalId it may keep (#12656).
-    const replaces: SourceSetMap = new Map();
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces });
 
     // The names this export is actually WRITING a replacement for. The
     // affected-name set is not the same thing: it comes from the session's
@@ -315,16 +312,19 @@ export function collectPropertyAndQuantitySetMutations(
 
     // Skip original quantity set entities (IfcElementQuantity).
     // Same per-entity index lookup as the property branch above.
+    // The source set each regenerated quantity set replaces, whose GlobalId it may keep (#12656).
+    const replaces: SourceSetMap = new Map();
     const rels = relDefinesByEntity.get(entityId);
     if (rels && !typeOwned) {
       for (const { relId, psetId: relatedPsetId } of rels) {
         const qsetName = getElementQuantityName(ctx, relatedPsetId);
         const deleted = qsetName !== null
           && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
-        if (qsetName && (regeneratedQsetNames.has(qsetName) || deleted)) {
+        const regenerated = qsetName !== null && regeneratedQsetNames.has(qsetName);
+        if (qsetName && (regenerated || deleted)) {
           // Same copy on write as the property branch above (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
-          if (regeneratedQsetNames.has(qsetName)) noteSourceSet(replaces, qsetName, relatedPsetId, relId);
+          if (regenerated) noteSourceSet(replaces, qsetName, relatedPsetId, relId);
           // The withheld half, exactly as the rel-defined property branch
           // above. This loop has just decided that #`relatedPsetId`, its
           // quantity atoms and the relationship that attached them do NOT
@@ -359,6 +359,7 @@ export function collectPropertyAndQuantitySetMutations(
         }
       }
     }
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces });
   }
 
   // Both loops have named every shared relation they reached; only now is it

@@ -77,6 +77,25 @@ fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) 
     Some(guid)
 }
 
+/// The GlobalId of regenerated record `id`: the set (`rel` false) or its
+/// relation keeps one from the source set it replaces when it can, and any
+/// other gets a new one.
+fn set_global_id(
+    pass: &Pass<'_, '_>,
+    claimed: &mut HashSet<u32>,
+    replaces: Option<&(u32, Vec<u32>)>,
+    rel: bool,
+    host: u32,
+    id: u32,
+) -> String {
+    let candidates = match replaces {
+        Some((_, rels)) if rel => rels.as_slice(),
+        Some((set, _)) => std::slice::from_ref(set),
+        None => &[],
+    };
+    kept_global_id(pass, claimed, candidates).unwrap_or_else(|| global_id(pass, host, id))
+}
+
 /// The first attribute of source record `id`, as text.
 fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     pass.src.entity(id).and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
@@ -131,8 +150,7 @@ fn pset_lines(
         }
         let set_id = pass.allocate()?;
         let source = reuse.sources.get(&pset.name).and_then(Option::as_ref);
-        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
-            .unwrap_or_else(|| global_id(pass, host, set_id));
+        let guid = set_global_id(pass, claimed, source, false, host, set_id);
         lines.push((
             set_id,
             format!("#{set_id}=IFCPROPERTYSET('{guid}',{owner},{},$,({}));", quoted(&pset.name), refs.join(",")),
@@ -144,8 +162,7 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = kept_global_id(pass, claimed, source.map(|(_, rels)| rels.as_slice()).unwrap_or_default())
-                .unwrap_or_else(|| global_id(pass, host, rel_id));
+            let guid = set_global_id(pass, claimed, source, true, host, rel_id);
             lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
         }
     }
@@ -187,15 +204,13 @@ fn qset_lines(
         }
         let set_id = pass.allocate()?;
         let source = replaces.get(&qset.name).and_then(Option::as_ref);
-        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
-            .unwrap_or_else(|| global_id(pass, host, set_id));
+        let guid = set_global_id(pass, claimed, source, false, host, set_id);
         lines.push((
             set_id,
             format!("#{set_id}=IFCELEMENTQUANTITY('{guid}',{owner},{},$,$,({}));", quoted(&qset.name), refs.join(",")),
         ));
         let rel_id = pass.allocate()?;
-        let guid = kept_global_id(pass, claimed, source.map(|(_, rels)| rels.as_slice()).unwrap_or_default())
-            .unwrap_or_else(|| global_id(pass, host, rel_id));
+        let guid = set_global_id(pass, claimed, source, true, host, rel_id);
         lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
     }
     Ok(lines)

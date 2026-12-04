@@ -9,7 +9,6 @@
 export { DoorSymbolGenerator } from './door-symbol.js';
 export { WindowSymbolGenerator } from './window-symbol.js';
 export { SymbolRenderer } from './symbol-renderer.js';
-export { buildStairArrowSymbols } from './stair-arrow-symbols.js';
 export {
   generateDoorSymbol,
   generateWindowSymbol,

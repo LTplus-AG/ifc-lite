@@ -87,6 +87,26 @@ describe('plans draw the walking-line UP arrow of a stair flight (#12694)', () =
     expect(off.planSymbols).toBeUndefined();
   });
 
+  it('skips a flight below the projection depth, as its body is', async () => {
+    // generateFloorPlan projects 3 m below the cut; this flight tops out 6.7 m below a 2.5 m cut.
+    expect(arrows(await generateFloorPlan(flight(5, [0, -6, 0], 1, 0), 2.5, options))).toEqual([]);
+  });
+
+  it('draws one arrow when an IfcStair body covers its own flight', async () => {
+    const meshes = [...flight(5, [0, 0, 0], 1, 0), ...flight(9, [0, 0, 0], 1, 0, 10, 'IfcStair')];
+    expect(arrows(await generateFloorPlan(meshes, 2.5, options)).map((s) => s.entityId)).toEqual([5]);
+  });
+
+  it('runs the arrow along the treads, not over a landing in the same mesh', async () => {
+    // Ten treads to x = 2.8 at 1.8 m, then a 1.2 m landing at that height, one element.
+    const landing = box(5, [2.8, 1.6, -0.5], [4, 1.8, 0.5], { ifcType: 'IfcStairFlight' });
+    const [shaft] = arrows(await generateFloorPlan([...flight(5, [0, 0, 0], 1, 0), landing], 2.5, options))[0].lines;
+    expect(shaft.start.x).toBeCloseTo(0, 1);
+    expect(shaft.end.x).toBeGreaterThan(2.4);
+    expect(shaft.end.x).toBeLessThan(3.3);
+    expect(shaft.start.y).toBeCloseTo(0, 1);
+  });
+
   it('leaves a flat landing without an arrow', async () => {
     const landing = box(8, [0, 0, 0], [2, 0.2, 2], { ifcType: 'IfcStairFlight' });
     expect(arrows(await generateFloorPlan([landing], 2.5, options))).toEqual([]);

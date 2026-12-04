@@ -1,5 +1,13 @@
 # @ifc-lite/ids
 
+## 4.0.8
+
+### Patch Changes
+
+- [#12425](https://github.com/LTplus-AG/ifc-lite/pull/12425) [`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102) Thanks [@louistrue](https://github.com/louistrue)! - Let viewer extension commands with `model.read` validate IDS XML against the active IFC model. The sandbox returns the validation report with overall counts and failing entity details.
+- Updated dependencies [[`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac)]:
+  - @ifc-lite/parser@11.4.1
+
 ## 4.0.7
 
 ### Patch Changes

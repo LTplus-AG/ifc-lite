@@ -168,9 +168,10 @@ test('inFlight joins Worker batches with GitHub PR state', () => {
     [4, { state: 'open', merged_at: null }],
     [9, { state: 'closed', merged_at: null }],
   ]);
-  const rows = inFlight(status, prs, 'c'.repeat(40));
+  const rows = inFlight(status, prs, 'c'.repeat(40), { handingBack: true });
   assert.deepEqual(rows.map((r) => [r.pr, r.batch, r.state]), [[3, 'b1', 'merged'], [4, 'b1', 'open'], [9, null, 'closed']]);
   assert.match(rows[1].action, /requeue/);
+  assert.match(inFlight(status, prs, 'c'.repeat(40))[1].action, /still in the queue/);
 });
 
 test('previousFromSnapshot takes the pre-cutover bypass and refuses other files', () => {

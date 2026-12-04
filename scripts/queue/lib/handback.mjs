@@ -171,8 +171,9 @@ export function tickConfirms(status, sinceMs, expected) {
  * @param {object|null} status Worker /status
  * @param {Map<number, object>} prs GitHub PR objects by number
  * @param {string} mainSha
+ * @param {{ handingBack?: boolean }} [opts] true once the queue bot is fenced (rollback)
  */
-export function inFlight(status, prs, mainSha) {
+export function inFlight(status, prs, mainSha, { handingBack = false } = {}) {
   const rows = new Map();
   for (const b of status?.batches ?? []) {
     for (const pr of b.prs) rows.set(pr, { pr, batch: b.id, batchStatus: b.status, ref: b.ref });
@@ -192,7 +193,7 @@ export function inFlight(status, prs, mainSha) {
           action = `landed as ${String(g.merge_commit_sha).slice(0, 10)}; check it is in main (${String(mainSha).slice(0, 10)}) and not merged twice`;
         } else if (g.state === 'open') {
           state = 'open';
-          action = 'not merged: requeue it with the new writer (admission label / requeue command)';
+          action = handingBack ? 'not merged: requeue it with the restored writer (admission label / requeue command)' : 'not merged: still in the queue bot\'s queue';
         } else {
           state = 'closed';
           action = 'closed unmerged: nothing to requeue';
@@ -367,9 +368,9 @@ export async function runHandback(io, opts) {
   io.log(`snapshot: ${report.snapshotFile}`);
   if (state.statusError) io.log(`Worker /status unreachable: ${state.statusError}`);
 
-  const listInFlight = async (status) => {
+  const listInFlight = async (status, handingBack = false) => {
     const nums = new Set([...(status?.batches ?? []).flatMap((b) => b.prs), ...(status?.prs ?? []).filter((p) => /^(queued|testing|merging|building)/i.test(p.status)).map((p) => p.pr)]);
-    const rows = inFlight(status, await prMap(io, repo, [...nums]), state.mainSha);
+    const rows = inFlight(status, await prMap(io, repo, [...nums]), state.mainSha, { handingBack });
     for (const r of rows) io.log(`  in flight: #${r.pr} batch=${r.batch ?? '-'} ${r.batchStatus} github=${r.state}: ${r.action}`);
     if (!rows.length) io.log('  in flight: none');
     return rows;
@@ -401,7 +402,7 @@ export async function runHandback(io, opts) {
       report.plan = { fence: plan.fence, restore: plan.restore, noop: plan.noop };
       io.log(`plan: bypass ${describeActors(current)} -> ${describeActors(plan.fence)} (fence), ${QUEUE_VAR}=false, report-only tick, then -> ${describeActors(plan.restore)}`);
       io.log('in-flight entries before the fence:');
-      report.inFlightBefore = await listInFlight(state.status);
+      report.inFlightBefore = await listInFlight(state.status, true);
       if (!mergify) report.notes.push(mergifyNote('resume', repo));
       if (!apply) {
         io.log('dry run: nothing changed (pass --apply)');
@@ -412,7 +413,7 @@ export async function runHandback(io, opts) {
         const since = await setQueueEnabled(io, ctx, 'false');
         const s = await awaitTick(io, ctx, since, false);
         io.log('in-flight entries after the fence (reconcile each before restoring service):');
-        report.inFlight = await listInFlight(s);
+        report.inFlight = await listInFlight(s, true);
         const now = await io.gh('GET', `repos/${repo}/commits/${state.base}`);
         report.mainAfterFence = now.sha;
         io.log(`main is ${now.sha.slice(0, 10)} (was ${state.mainSha.slice(0, 10)} at the snapshot)`);

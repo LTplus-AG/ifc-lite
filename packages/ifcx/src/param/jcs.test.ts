@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { JcsError, jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
+import { JCS_MAX_DEPTH, JcsError, jcsCanonicalBytes, jcsCanonicalString } from './jcs.js';
 
 interface Vectors {
   cases: { name: string; input: string; expected: string; expectedUtf8Hex: string }[];
@@ -79,10 +79,20 @@ describe('jcs unsupported values', () => {
     rejects(Object.assign([1], { extra: 2 }), 'unsupported-type');
   });
 
-  it('reports pathological nesting as a JcsError', () => {
-    let v: unknown = 1;
-    for (let i = 0; i < 100000; i++) v = [v];
-    rejects(v, 'too-deep');
+  it('enforces the shared nesting limit at its boundary', () => {
+    const nest = (n: number) => {
+      let v: unknown = 1;
+      for (let i = 0; i < n; i++) v = [v];
+      return v;
+    };
+    assert.strictEqual(jcsCanonicalString(nest(JCS_MAX_DEPTH)).length, 2 * JCS_MAX_DEPTH + 1);
+    rejects(nest(JCS_MAX_DEPTH + 1), 'too-deep');
+    rejects(nest(100000), 'too-deep');
+  });
+
+  it('rejects Array subclasses', () => {
+    class A extends Array {}
+    rejects(A.from([1]), 'non-plain-object');
   });
 
   it('rejects non-plain objects', () => {

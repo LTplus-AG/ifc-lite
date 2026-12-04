@@ -71,6 +71,12 @@ function isPlainObject(v: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
+/**
+ * Nesting limit shared with the Rust canonicaliser, so both reject the same
+ * documents. Depth counts containers; a scalar at the root has depth 0.
+ */
+export const JCS_MAX_DEPTH = 512;
+
 function serialise(value: unknown, path: Set<object>): string {
   if (value === null) return 'null';
   switch (typeof value) {
@@ -92,9 +98,12 @@ function serialise(value: unknown, path: Set<object>): string {
 
   const obj = value as object;
   if (path.has(obj)) throw new JcsError('circular', 'circular reference');
+  if (path.size >= JCS_MAX_DEPTH) {
+    throw new JcsError('too-deep', `nesting exceeds ${JCS_MAX_DEPTH} levels`);
+  }
   path.add(obj);
   try {
-    if (Array.isArray(obj)) {
+    if (Array.isArray(obj) && Object.getPrototypeOf(obj) === Array.prototype) {
       const parts: string[] = [];
       for (let i = 0; i < obj.length; i++) {
         if (!(i in obj)) throw new JcsError('unsupported-type', `array hole at index ${i}`);
@@ -122,12 +131,7 @@ function serialise(value: unknown, path: Set<object>): string {
 
 /** The RFC 8785 canonical form of a JSON value, as a string. */
 export function jcsCanonicalString(value: unknown): string {
-  try {
-    return serialise(value, new Set());
-  } catch (e) {
-    if (e instanceof RangeError) throw new JcsError('too-deep', 'nesting exceeds the call stack');
-    throw e;
-  }
+  return serialise(value, new Set());
 }
 
 /** The RFC 8785 canonical form of a JSON value, as UTF-8 bytes. */

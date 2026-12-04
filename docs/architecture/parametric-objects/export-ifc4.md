@@ -1,8 +1,7 @@
 # IFC4 and IFC4.3 export mapping
 
 This page proposes the mapping a baked-only exporter, one that does not evaluate definitions,
-would apply when it writes an ifcx-param file as IFC4 ADD2 TC1 or IFC4.3 ADD2; MUST appears only
-inside row rules. The decision and its reasons are in [ADR 0012](adr/0012-ifc4-export.md); the
+would apply when it writes an ifcx-param file as IFC4 ADD2 TC1 or IFC4.3 ADD2. The decision and its reasons are in [ADR 0012](adr/0012-ifc4-export.md); the
 carrier keys are in the [spec sketch](spec-sketch.md#ifcx-carrier). The main tables cover v1.0.
 Rows needed only for hosted openings are in [Hosted openings](#hosted-openings-v11-direction).
 

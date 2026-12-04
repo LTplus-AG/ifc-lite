@@ -325,9 +325,10 @@ const SINCE = {
   frame: { ...rows('1.0', ['origin', 'axis', 'refDirection']), rotate: '1.3' },
   datum: { ...rows('1.1', ['plane', 'at', 'offset', 'by', 'midpoint', 'mirror', 'about']), ...rows('1.3', ['frame', 'in']) },
   context: { ...rows('1.1', ['from', 'kind', 'class', 'required', 'provides']), max: '1.2' },
-  contextSource: { ...rows('1.1', ['parent', 'viewCut']), ...rows('1.2', ['level', 'joins']) },
-  // A flex case's context binds `handedness` or a declared context.
-  flexContext: { handedness: '1.0', 'a declared context': '1.1' },
+  contextFrom: { parent: '1.1' },
+  contextKind: { viewCut: '1.1', ...rows('1.2', ['level', 'joins']) },
+  // A flex case's context binds `handedness` or a context the definition declares.
+  flexContext: { handedness: '1.0', declared: '1.1' },
 };
 // An input type's row name. The load checks have already rejected any other type.
 const inputTypeName = (t) => (typeof t === 'string' ? t : `{${Object.keys(t)[0]}}`);
@@ -341,14 +342,18 @@ function uses(d, see) {
   for (const [n, c] of Object.entries(d.context || {})) {
     if (!isPlainObject(c)) { use('context', JSON.stringify(c), `context.${n}`); continue; }
     for (const k of Object.keys(c)) use('context', k, `context.${n}`);
-    use('contextSource', c.from ?? c.kind, `context.${n}`);
+    if (c.from === undefined && c.kind === undefined) throw new Error(`context.${n} has neither from nor kind`);
+    if (c.from !== undefined) use('contextFrom', c.from, `context.${n}`);
+    if (c.kind !== undefined) use('contextKind', c.kind, `context.${n}`);
   }
   const frame = (f, where) => { if (isMap(f)) for (const k of Object.keys(f)) use('frame', k, where); };
   for (const [n, x] of Object.entries(d.datums || {})) { for (const k of Object.keys(x)) use('datum', k, `datums.${n}`); frame(x.frame, `datums.${n}.frame`); }
   for (const [n, p] of Object.entries(d.interface?.ports || {})) frame(p.frame, `interface.ports.${n}.frame`);
   for (const [n, e] of Object.entries(d.interface?.envelopes || {})) frame(e.at, `interface.envelopes.${n}.at`);
   for (const [i, c] of (Array.isArray(d.flex) ? d.flex : []).entries()) for (const n of Object.keys(c.context || {})) {
-    use('flexContext', n !== 'handedness' && Object.hasOwn(d.context || {}, n) ? 'a declared context' : n, `flex[${i}].context`);
+    const declared = isPlainObject(d.context) && Object.hasOwn(d.context, n);
+    const row = n === 'handedness' ? 'handedness' : declared ? 'declared' : undefined;
+    see(row && SINCE.flexContext[row], 'flex context', n, `flex[${i}].context`);
   }
   const ops = (x, inRepeat, where) => {
     if (Array.isArray(x)) return x.forEach((o, i) => ops(o, inRepeat, `${where}[${i}]`));
@@ -378,7 +383,8 @@ function uses(d, see) {
     if (isAstNode(x)) return visit(x, where);
     if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) walk(v, `${where}.${k}`);
   };
-  walk(d, 'document');
+  // Flex cases and migrations hold literals, not expressions.
+  for (const [k, v] of Object.entries(d)) if (k !== 'flex' && k !== 'migrations') walk(v, k);
 }
 // The release check: a construct no table lists, or one of a later release than the document
 // declares, is a load error. Returns the lint warning for a document that declares a later release

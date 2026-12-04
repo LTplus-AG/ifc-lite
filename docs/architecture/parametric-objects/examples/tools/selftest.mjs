@@ -622,6 +622,7 @@ const direct = [
       ['1.2', body({ op: 'polyline3', id: 'a', path: '= 1' })],
       ['1.2', { context: { base: { kind: 'level', provides: { elevation: { type: 'length' } } } } }],
       ['1.2', { context: { cut: { kind: 'viewCut', max: 8 } } }],
+      ['1.2', { context: { c: { from: 'parent', kind: 'joins' } } }],
       ['1.3', body({ ...b, at: { origin: o, rotate: { axis: '= [0, 0, 1]', angle: '= 10 deg' } } })],
       ['1.3', { datums: { f: { frame: { origin: o, axis: '= [0, 0, 1]', refDirection: '= [1, 0, 0]' } }, a: { plane: 'x', at: '= 0 m', in: 'f' } } }],
     ];
@@ -632,7 +633,8 @@ const direct = [
     const body = (...ops) => ({ representations: [{ identifier: 'Body', ops }] });
     const docs = [{ bogus: 1 }, body({ op: 'block', id: 'b', bogus: '= 1' }), body({ op: 'fill', id: 'f' }), { interface: { bogus: {} } },
       { datums: { a: { plane: 'x', at: '= 0 m', bogus: 'x' } } }, { context: { c: { kind: 'viewCut', bogus: true } } },
-      { context: { c: { kind: 'storey' } } }, { flex: [{ values: {}, context: { host: {} }, expect: {} }] }];
+      { context: { c: { kind: 'storey' } } }, { context: { c: { from: 'level' } } }, { context: { c: { kind: 'parent' } } }, { context: { c: {} } },
+      { flex: [{ values: {}, context: { host: {} }, expect: {} }] }, { flex: [{ values: {}, context: { 'a declared context': {} }, expect: {} }] }];
     return docs.every((d) => RELEASES.every((r) => throws(() => lowered({ language: `ifcx-param/${r}`, ...d }))))
       && docs.slice(1, 3).every((d) => !throws(() => lowered(d)))
       && !throws(() => lowered({ language: 'ifcx-param/1.0', flex: [{ values: {}, context: { handedness: 'mirrored' }, expect: {} }] })); }],

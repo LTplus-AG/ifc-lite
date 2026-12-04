@@ -76,7 +76,7 @@ member other than `axis` and `angle`, and a mirror plane that is not exactly one
 tables ([Release](../../spec-sketch.md#definition-documents)): for each construct, the release that
 first allows it. Its kinds are document and package members, `interface` and representation entry
 members, input types, ops and their members, builtins, frame, datum and context declaration
-members, context sources, the names a flex case's `context` binds, and derived record members, plus
+members, context sources, and the names a flex case's `context` binds, plus
 three forms: a field path, a shared `use` in a repeat body and an `element` in a repeat body at any
 depth, whose releases are in the field-path row of [Builtins](../../spec-sketch.md#builtins) and
 the `repeat` row of [Ops](../../spec-sketch.md#ops). In a document that declares a `language`, a `language` other than
@@ -84,7 +84,8 @@ the `repeat` row of [Ops](../../spec-sketch.md#ops). In a document that declares
 later release than the declared one, so every member list is closed in every release. A document
 that declares a later release than its constructs need gets a lint warning, which `lower()`
 returns beside the document. A document with no `language` gets no release check. `verify.mjs`
-reads the same table for the optional members of a derived record.
+keeps the releases of derived record members in its own short table, `RECORD_SINCE`, and applies
+the same comparison.
 
 Lowering does not check: the `default` of a material, slot or later-release input; that an input
 without a default is optional; that `ifc.type` reads no instance-scoped input or context; a missing
@@ -104,8 +105,8 @@ derived record on every pinned node except type nodes (a `*Type` edge target, or
 `*Type` class, a row or catalog fields) and failed first evaluations (no record, no baked
 children); a baked node no record lists is reported as a note, not a failure, since it may await
 compaction; `inputsHash` and `sourceHash`; derived record members by role (occurrence or generated
-child, parametric host with both `cuts` and `baseKnown`, plain host), with `outputs` only in
-records of a definition after v1.0; a record `language` equal to its definition's and `ports`
+child, parametric host with both `cuts` and `baseKnown`, plain host), with `outputs`, `cuts`
+and `baseKnown` only in records of a definition after v1.0; a record `language` equal to its definition's and `ports`
 present exactly when the definition declares ports; ranges and steps of the values an instance is
 evaluated with; the plain wall's `cuts`, `baseKnown` and `BodyBase`; pinned `id@version`;
 properties, the whole port map and, under `Clearance`, envelope meshes, evaluated with the record's

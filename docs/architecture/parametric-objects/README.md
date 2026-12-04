@@ -71,4 +71,4 @@ Each construct's release is in a Release column of the [spec sketch](spec-sketch
 | v1.0 catalog products | Sizes, article tables, ports, clearance boxes, nested parts, stored geometry, IFC4 export |
 | v1.1 hosted openings | Doors and windows that cut the wall they sit in, plan symbols, reference planes |
 | v1.2 layered and linear systems | Walls and runs along a path, layer and profile sets, joins |
-| v1.3 generative assemblies | Railings, stairs and other products that generate child elements |
+| v1.3 generative assemblies | Railings, stairs and other products that repeat child elements |

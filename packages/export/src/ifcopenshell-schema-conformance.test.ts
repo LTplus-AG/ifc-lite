@@ -119,13 +119,14 @@ const IFC2X3_PREAMBLE = (projectGuid: string): string[] => [
 ];
 
 /**
- * Duplex's record `id` as a later model's `#as` repeats it: the same content
- * with its references unset, which unifies by GlobalId (#12648) and so is never
- * written.
+ * Duplex's record `id` as a later model's `#as` repeats it: the same content,
+ * which unifies by GlobalId (#12648) and so is never written. References in
+ * `keep` are renumbered (a property set's members are compared by content);
+ * every other one is unset.
  */
-function repeatOf(duplexText: string, id: string, as: number): string {
+function repeatOf(duplexText: string, id: string, as: number, keep: Record<string, number> = {}): string {
   const line = new RegExp(`^${id}=[^;]*;`, 'm').exec(duplexText)![0];
-  return `#${as}=${line.slice(line.indexOf('=') + 1).replace(/#\d+/g, '$')}`;
+  return `#${as}=${line.slice(line.indexOf('=') + 1).replace(/#\d+/g, ref => (keep[ref] === undefined ? '$' : `#${keep[ref]}`))}`;
 }
 
 /** Merge duplex (primary) with an IFC2X3 model of `lines`, as IFC2X3. */
@@ -218,7 +219,9 @@ describe.skipIf(!canRun)('StepExporter output is schema-conformant per IfcOpenSh
         repeatOf(text, second, 13),
         "#14=IFCRELNESTS('3Nest5726Stringer00000',#5,$,$,#13,(#12));",
       ];
-      runValidateOrThrow([writeMerged(await mergeWithDuplex(text, 'detailing', detailing), '5726')]);
+      const merged = await mergeWithDuplex(text, 'detailing', detailing);
+      expect(merged.match(/=IFCMEMBER\(/g)?.length).toBe(text.match(/=IFCMEMBER\(/g)?.length); // both stringers unified
+      runValidateOrThrow([writeMerged(merged, '5726')]);
     },
     IFCOPENSHELL_TEST_TIMEOUT_MS,
   );
@@ -233,11 +236,13 @@ describe.skipIf(!canRun)('StepExporter output is schema-conformant per IfcOpenSh
       // unified property set two; its new object is folded into duplex's rel.
       const { text, guidOf, project } = readDuplex();
       const [, object, pset] = /^#\d+=IFCRELDEFINESBYPROPERTIES\([^;]*,\((#\d+)\),(#\d+)\);/m.exec(text)!;
+      const members = /\(([#\d,]+)\)\);$/.exec(new RegExp(`^${pset}=[^;]*;`, 'm').exec(text)![0])![1].split(',');
       const second = [
         ...IFC2X3_PREAMBLE(guidOf(project)),
         repeatOf(text, object, 12),
         "#13=IFCBUILDINGELEMENTPROXY('3New5774ProxyObject000',#5,'New',$,$,$,$,$,$);",
-        repeatOf(text, pset, 15),
+        ...members.map((member, i) => repeatOf(text, member, 20 + i)),
+        repeatOf(text, pset, 15, Object.fromEntries(members.map((member, i) => [member, 20 + i]))),
         "#16=IFCRELDEFINESBYPROPERTIES('3Rel5774DefinesByProp0',#5,$,$,(#12,#13),#15);",
       ];
       const merged = await mergeWithDuplex(text, 'properties', second);

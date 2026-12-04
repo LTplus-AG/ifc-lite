@@ -64,7 +64,7 @@ async function plan(cutY: number, config: Partial<SectionConfig> = {}) {
   };
 }
 
-describe('stair flight crossing the plan cut', () => {
+describe('stair flight crossing the plan cut (#12652)', () => {
   // 1.3 and 0.7 have no exact float32 value, so the clipped halves reach the cut only up to rounding.
   it.each([
     [1.2, false], [1.3, false], [0.7, false], [1.2, true], [1.3, true], [0.7, true],

@@ -242,7 +242,7 @@ export function outlineToProjectionLines(
    * The side of the cut a clipped mesh lies on. Its extent reaches the cut only up to float32
    * rounding, so it is clamped to that side before classifying (#12652).
    */
-  side?: CutSide,
+  side?: 'visible' | 'overhead',
 ): DrawingLine[] {
   // The outline provider itself is cardinal-only: `axisMin`/`axisMax` are
   // coordinates along the cardinal cut axis, and the contours are in cardinal

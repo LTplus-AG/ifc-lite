@@ -115,9 +115,9 @@ projection-depth control in this viewer workflow.
 
 For SDK callers, set `SectionConfig.clipProjectionBands` to `true` alongside
 `projectionBelowDepth` and `projectionAboveDepth` to request this bounded
-projection behavior. Without the flag, outlines are not bounded by depth, but a
-mesh that crosses a plan cut, such as a stair flight, is still split at the cut:
-its part below is drawn solid and its part above dashed.
+projection behavior. Without the flag, outlines are not bounded by depth. With an
+`outlineProvider`, a mesh that crosses a plan cut, such as a stair flight, is
+still split at the cut: its part below is drawn solid and its part above dashed.
 For bounded projections, `includeHiddenLines: false` excludes occluded lines
 behind the section while keeping dashed overhead outlines.
 

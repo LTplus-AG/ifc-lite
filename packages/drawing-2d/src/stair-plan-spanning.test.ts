@@ -87,10 +87,9 @@ describe('stair flight crossing the plan cut', () => {
   });
 
   it('draws a flight the provider cannot outline as it did unsplit, from its own silhouette', async () => {
-    const generate = (outlineProvider?: () => null) =>
-      new Drawing2DGenerator().generate([flight()], planConfig(1.2), { ...planOptions, outlineProvider });
     const projection = async (outlineProvider?: () => null) =>
-      (await generate(outlineProvider)).lines.filter((l) => l.category === 'projection');
+      (await new Drawing2DGenerator().generate([flight()], planConfig(1.2), { ...planOptions, outlineProvider }))
+        .lines.filter((l) => l.category === 'projection');
     expect(await projection(() => null)).toEqual(await projection());
   });
 });

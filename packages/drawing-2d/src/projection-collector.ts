@@ -109,10 +109,16 @@ export class ProjectionCollector {
   private addSplitAtCut(source: MeshData): boolean {
     const { config, bands } = this;
     if (config.plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, config.plane, bands)) return false;
-    const halves = projectionBandMeshes(source, config.plane, bands.below, bands.above).map((mesh) => this.outlineLines(mesh));
-    if (halves.length === 0 || halves.some((lines) => lines === null)) return false;
+    const halves = projectionBandMeshes(source, config.plane, bands.below, bands.above);
+    if (halves.length === 0) return false;
+    const lines: DrawingLine[] = [];
+    for (const half of halves) {
+      const outlined = this.outlineLines(half);
+      if (!outlined) return false;
+      lines.push(...outlined);
+    }
     // The halves share the cut boundary: keep it once, as finish() does for clipped bands.
-    this.lines.push(...removeCoveredOverhead(halves.flatMap((lines) => lines ?? [])));
+    this.lines.push(...removeCoveredOverhead(lines));
     return true;
   }
 

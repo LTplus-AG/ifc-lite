@@ -195,9 +195,16 @@ export function useDrawingGeneration({
     elementToStorey: ReadonlyMap<number, number>;
   }>());
 
+  // Symbolic data is parsed for a single (legacy) model only, so only there can a meshless model
+  // still have annotation linework to draw (#12725).
+  const symbolicPlanPossible = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source && models.size === 0;
+
   const computeDrawing = useCallback(async (isRegenerate = false, isCurrent: () => boolean = () => true) => { if (isGeometryHeld(useViewerStore.getState())) return;
-    // An instanced-only model has no flat meshes but still draws (#10264).
-    if (!geometryResult?.meshes || !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer())) {
+    // An instanced-only model has no flat meshes but still draws (#10264). A single model whose
+    // symbolic representations are on may still draw curve-only IfcAnnotation linework, which
+    // needs no mesh (#12725): the annotation check below decides once the symbols are parsed.
+    const meshless = !!geometryResult?.meshes && !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer());
+    if (!geometryResult?.meshes || (meshless && !symbolicPlanPossible)) {
       // Clear the drawing when no geometry is available (e.g., all models hidden)
       setDrawing(null);
       setDrawingStatus('idle');
@@ -551,7 +558,7 @@ export function useDrawingGeneration({
       if (geometry.isEmpty(keep, { instanced: true }) && !symbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
-        setDrawingError(null);
+        setDrawingError(meshless ? 'No visible geometry' : null);
         return;
       }
 
@@ -874,6 +881,7 @@ export function useDrawingGeneration({
     combinedIsolatedIds,
     computedIsolatedIds,
     models,
+    symbolicPlanPossible,
     drawingRtcContext,
     drawingRtcContextKey,
     setDrawing,
@@ -981,7 +989,7 @@ export function useDrawingGeneration({
     previousPlane.current = plane;
     wasActive.current = drawingActive; wasPanelVisible.current = panelVisible;
     if (!drawingActive || isGeometryHeld(useViewerStore.getState())) { if (deactivated || isGeometryHeld(useViewerStore.getState())) queue.cancel(); return; }
-    if (!geometryResult?.meshes || !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer())) {
+    if (!geometryResult?.meshes || (!symbolicPlanPossible && !drawingHasGeometry(geometryResult.meshes.length, useViewerStore.getState(), getGlobalRenderer()))) {
       queue.cancel();
       if (drawing) { setDrawing(null); setDrawingStatus('idle'); }
       return;

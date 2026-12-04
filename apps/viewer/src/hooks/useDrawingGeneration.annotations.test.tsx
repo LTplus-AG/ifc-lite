@@ -13,7 +13,7 @@
  */
 
 import '@/test/setup-dom.js';
-import { afterEach, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -43,16 +43,6 @@ const IN_SLAB = 10; // elevation 0, 1 m below the cut
 const TOO_DEEP = 11; // elevation -5, beyond the view depth
 const ABOVE_CUT = 12; // elevation 2, above the cut
 const NOT_ANNOTATION = 13; // an IfcDoor symbol nothing cuts
-
-let root: Root | null = null;
-let container: HTMLElement | null = null;
-
-afterEach(async () => {
-  if (root) await act(async () => root!.unmount());
-  root = null;
-  container?.remove();
-  container = null;
-});
 
 function wall(): MeshData {
   const positions = new Float32Array([0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0, 0, 0, 2, 2, 0, 2, 2, 2, 2, 0, 2, 2]);
@@ -91,9 +81,10 @@ const FLAT = symbolic([
   { id: NOT_ANNOTATION, type: 'IfcDoor', worldY: 0, x0: 40 },
 ]);
 
-interface Scene { plane?: Plane; hidden?: Set<number>; isolated?: Set<number> | null; visibility?: typeof TYPE_VISIBILITY }
+interface Scene { meshless?: boolean; plane?: Plane; hidden?: Set<number>; isolated?: Set<number> | null; visibility?: typeof TYPE_VISIBILITY }
 
 async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
+  const result = scene.meshless ? { ...geometry, meshes: [], totalVertices: 0, totalTriangles: 0 } : geometry;
   const previous = __setOverlayWorkerFactoryForTest(() => {
     const worker = {
       onmessage: null as ((event: { data: unknown }) => void) | null,
@@ -105,12 +96,12 @@ async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
     return worker as unknown as Worker;
   });
   const store = { source: contiguousSourceBytes(new TextEncoder().encode('annotation drawing #12725')) } as unknown as IfcDataStore;
-  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store, geometryResult: geometry, loading: false } as never);
+  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false } as never);
   const publications: Drawing2D[] = [];
   let run: (() => Promise<void>) | null = null;
   function Probe(): null {
     const hook = useDrawingGeneration({
-      activeTool: 'select', geometryResult: geometry, ifcDataStore: store, sectionPlane: scene.plane ?? SECTION_PLANE, displayOptions: DISPLAY_OPTIONS,
+      activeTool: 'select', geometryResult: result, ifcDataStore: store, sectionPlane: scene.plane ?? SECTION_PLANE, displayOptions: DISPLAY_OPTIONS,
       typeVisibility: scene.visibility ?? TYPE_VISIBILITY, combinedHiddenIds: scene.hidden ?? HIDDEN_IDS, combinedIsolatedIds: scene.isolated ?? null, computedIsolatedIds: null,
       models: new Map(), panelVisible: false, drawing: null,
       setDrawing: (d) => { if (d) publications.push(d); },
@@ -119,6 +110,9 @@ async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
     run = hook.generateDrawing;
     return null;
   }
+  // Each call owns its root and container, so repeated calls in one test leave nothing mounted.
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
   try {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -126,6 +120,8 @@ async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
     await act(async () => { root!.render(<Probe />); });
     await act(async () => { await run!(); });
   } finally {
+    if (root) await act(async () => root!.unmount());
+    container?.remove();
     __setOverlayWorkerFactoryForTest(previous);
   }
   assert.ok(publications.length > 0, 'a drawing was published');
@@ -169,6 +165,12 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
     const ids = entityIds(await drawingFor({ hidden: new Set([WALL]) }));
     assert.ok(ids.has(IN_SLAB), `the annotation survives an empty mesh cut; got ${JSON.stringify([...ids])}`);
     assert.ok(!ids.has(WALL), 'the hidden wall is not drawn');
+  });
+
+  it('draws a visible in-slab annotation of a model with no mesh at all', async () => {
+    const ids = entityIds(await drawingFor({ meshless: true }));
+    assert.ok(ids.has(IN_SLAB), `a curve-only model still gets its annotation; got ${JSON.stringify([...ids])}`);
+    assert.ok(!ids.has(TOO_DEEP) && !ids.has(NOT_ANNOTATION));
   });
 
   it('keeps annotations out of a vertical section, where their plan-frame points would land in the wrong place', async () => {

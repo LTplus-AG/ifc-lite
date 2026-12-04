@@ -56,7 +56,10 @@ export interface GeoreferenceCandidates {
     projectedCRS: number;
     geographicCRS: number;
   };
-  /** The source {@link extractGeoreferencing} would pick, or undefined when nothing places the model. */
+  /**
+   * The source {@link extractGeoreferencing} would pick, or undefined when nothing places the model:
+   * no georeference at all, or a CRS that won with no placement (#12665).
+   */
   winner: GeoreferenceInfo['source'];
 }
 

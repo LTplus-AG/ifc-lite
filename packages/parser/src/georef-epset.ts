@@ -184,6 +184,12 @@ function asString(value: string | number | undefined): string | undefined {
   return undefined;
 }
 
+/** {@link asString}, with a blank name as no name, as in Rust (#12665). */
+function nonBlank(value: string | number | undefined): string | undefined {
+  const s = asString(value);
+  return s?.trim() ? s : undefined;
+}
+
 /**
  * Delegates outright rather than short-circuiting an already-`number` value.
  *
@@ -279,9 +285,7 @@ export function extractEPSetMapConversion(
   const crs: CrsPset | null = crsPset
     ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
     : null;
-  // A blank name is no name, as in Rust: a CRS-only set without one declares nothing (#12665).
-  const named = (value: string | number | undefined) => { const s = asString(value); return s?.trim() ? s : undefined; };
-  const crsName = named(crs?.values['Name']) ?? named(values['TargetCRS']);
+  const crsName = nonBlank(crs?.values['Name']) ?? nonBlank(values['TargetCRS']);
   const projectedCRS = crsFromPset(crs, crsName, idOwner.expressId);
 
   // The twin of the refusal in `georef-map-conversion.ts`: a placement

@@ -178,6 +178,19 @@ fn a_property_set_is_kept_apart_when_only_a_members_value_was_edited() {
 }
 
 #[test]
+fn an_element_with_two_same_name_sets_is_named_when_the_later_relation_is_wrapped() {
+    let wrapped: Vec<String> = with_pset("b", "changed", 21)
+        .into_iter()
+        .map(|line| if line.starts_with("#31=") { line.replace("$,(#6)", "$,\n(#6)") } else { line })
+        .collect();
+    let (_, warnings) = merge(&pair(with_pset("a", "a", 20), wrapped), &ifc4());
+    assert_eq!(warnings, vec![
+        format!("1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}", guid("pset")),
+        format!("1 element(s) now carry property sets of the same name from different models, all kept (#12648): {} now carries two Pset_Own: from model a and model b", guid("wall")),
+    ]);
+}
+
+#[test]
 fn a_property_set_whose_members_are_the_same_still_unifies() {
     let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "a", 21)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");

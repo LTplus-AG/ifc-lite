@@ -67,17 +67,14 @@ pub(super) fn unmerged_tail(stats: &mut MergedStats, merged: usize, total: usize
     ));
 }
 
-/// Push the merge-level warnings: records kept apart by content (#12648),
-/// federated models, oversized references
+/// Push the merge-level warnings: federated models, oversized references
 /// refused while resolving closures, and types kept unconverted.
 pub(super) fn push_merge_warnings(
     stats: &mut MergedStats,
-    kept_apart: Vec<String>,
     refused_refs_total: usize,
     unrepresented_types_kept: BTreeSet<String>,
     schema: &str,
 ) {
-    stats.warnings.extend(kept_apart);
     if stats.federated_model_count > 0 {
         stats.warnings.push(format!(
             "{} model(s) had an incompatible length unit and were federated as separate IfcProject instances (relaxing IfcSingleProjectInstance).",

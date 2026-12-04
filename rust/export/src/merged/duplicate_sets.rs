@@ -5,14 +5,15 @@
 //! repeats, and the later model's relation attaches it to the element both
 //! models share. Both sets are kept, as neither is the one to drop; this
 //! reports each such element with the models the sets came from. Read from the
-//! written records, and only when a copy was re-stamped. The TypeScript twin
+//! written records, record by record as a record may span lines, once the
+//! output is final, and only when a copy was re-stamped. The TypeScript twin
 //! is `packages/export/src/merged-duplicate-sets.ts`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::step_encoding::decode_step_literal;
-use ifc_lite_core::IfcType;
+use ifc_lite_core::{EntityScanner, IfcType};
 
 use super::read_leading_guid;
 
@@ -28,9 +29,10 @@ pub(super) fn duplicate_set_warning(out: &str, kept_apart: &HashSet<u32>, models
     }
     let (mut names, mut sets_of, mut line_of) = (HashMap::new(), HashMap::<u32, Vec<u32>>::new(), HashMap::new());
     let mut objects = Vec::new();
-    for line in out.lines() {
+    let mut scanner = EntityScanner::new(out);
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        let line = &out[start..end];
         let Some(record) = StepRecord::parse(line.as_bytes()) else { continue };
-        let (Some(id), Some(keyword)) = (record.id(), record.keyword()) else { continue };
         line_of.insert(id, line);
         if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition) {
             if let Some(name) = record.attr(2).and_then(decode_step_literal) {

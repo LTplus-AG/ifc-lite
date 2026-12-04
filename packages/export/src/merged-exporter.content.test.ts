@@ -212,6 +212,10 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(set).not.toContain(`'${guid('tpset')}'`);
     const memberId = /\(#(\d+)\)\);$/.exec(set)![1];
     expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
+    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
+    const original = types.find(line => line.includes(`'${guid('walltype')}'`))!.split('=')[0];
+    const typing = linesOf(content, 'IFCRELDEFINESBYTYPE').filter(line => line.includes('(#6)'));
+    expect(typing).toEqual([expect.stringMatching(new RegExp(`,${original}\\);$`))]);
     expect(keptApart(warnings)).toEqual([
       `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('tpset')}, ${guid('walltype')}`,
     ]);

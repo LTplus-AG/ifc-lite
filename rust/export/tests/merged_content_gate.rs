@@ -289,6 +289,12 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
     assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
     let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
     assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
+    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
+    let original = types.iter().find(|l| l.contains(&format!("'{}'", guid("walltype")))).unwrap();
+    let original = original.split('=').next().unwrap();
+    let typing: Vec<&str> =
+        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.contains("(#6)")).collect();
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",{original});")), "{out}");
     assert_eq!(warnings, vec![format!(
         "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
         guid("tpset"), guid("walltype"),

@@ -148,8 +148,6 @@ export class MutablePropertyView extends MutableOverlayState {
   /**
    * Names of the predefined property sets (`IfcDoorLiningProperties` and its
    * kin) an entity carries, empty ones included. Only the edit refusal reads it.
-   * The lookup receives the view it is evaluated for, so a detached draft resolves
-   * names from its own overlay, as the on-demand extractor does.
    */
   setPredefinedSetNames(lookup: ((baseId: number, entityId: number, current: MutablePropertyView) => readonly string[]) | null): void {
     this.predefinedSetNames = lookup ?? undefined;

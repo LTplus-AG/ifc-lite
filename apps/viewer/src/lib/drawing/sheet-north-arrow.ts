@@ -15,8 +15,9 @@
 import { resolveNorthArrow, type NorthArrowConfig } from '@ifc-lite/drawing-2d';
 import { readModelTrueNorth } from '@ifc-lite/georef-check';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { SectionAxis } from '@/hooks/pdfSectionLayout';
+import { drawnSectionPlane, isPlanCut } from '@/lib/drawing/drawn-section-plane';
 import { useViewerStore } from '@/store';
+import type { SectionPlaneAxis } from '@/store/types';
 
 interface Vec2 { x: number; y: number }
 
@@ -37,6 +38,9 @@ export interface SheetNorthState {
   models: ReadonlyMap<string, { ifcDataStore: IfcDataStore | null }>;
   anchorModelIdOverride: string | null;
   ifcDataStore: IfcDataStore | null;
+  /** The cut the drawing on screen was generated at, and the live one (see `drawnSectionPlane`). */
+  drawing2DPlane: ReturnType<typeof useViewerStore.getState>['drawing2DPlane'];
+  sectionPlane: ReturnType<typeof useViewerStore.getState>['sectionPlane'];
 }
 
 /** The federation's anchor model (the override, else the first model), else the single loaded store. */
@@ -47,8 +51,15 @@ function anchorStore(state: SheetNorthState): IfcDataStore | null {
   return state.ifcDataStore;
 }
 
-/** The north arrow to print for `axis` (`'down'` is the plan). */
-export function sheetNorthArrow(arrow: NorthArrowConfig, axis: SectionAxis, state: SheetNorthState = useViewerStore.getState()): NorthArrowConfig {
-  const isPlan = axis === 'down';
+/**
+ * The north arrow to print for the cut. `plane` overrides fields of the cut on screen, as in
+ * `printedTitleBlock`; a plan is `isPlanCut`, so a custom plane that carries axis `down` is a section.
+ */
+export function sheetNorthArrow(
+  arrow: NorthArrowConfig,
+  plane: Partial<{ axis: SectionPlaneAxis; custom?: unknown }> = {},
+  state: SheetNorthState = useViewerStore.getState(),
+): NorthArrowConfig {
+  const isPlan = isPlanCut({ ...drawnSectionPlane(state), ...plane });
   return resolveNorthArrow(arrow, { isPlan, trueNorth: isPlan ? trueNorthOf(anchorStore(state)) : null });
 }

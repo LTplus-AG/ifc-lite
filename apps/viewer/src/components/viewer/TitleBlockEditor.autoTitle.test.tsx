@@ -16,6 +16,7 @@ import { cleanup, render } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { createDefaultSheet } from '@/store/slices/sheetSlice';
 import { restoreSheet } from '@/store/slices/sheetSlice.validation';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { TitleBlockEditor } from './TitleBlockEditor.js';
 
 const initialPlane = useViewerStore.getState().sectionPlane;
@@ -23,7 +24,7 @@ const plane = (axis: 'down' | 'front', enabled: boolean) => ({ ...initialPlane, 
 
 afterEach(() => {
   cleanup();
-  useViewerStore.setState({ activeSheet: null, sheetEnabled: false, drawing2DPlane: null, sectionPlane: plane('down', false) });
+  useViewerStore.setState({ activeSheet: null, sheetEnabled: false, drawing2DPlane: null, sectionPlane: plane('down', false), models: new Map(), anchorModelIdOverride: null });
 });
 
 it('re-titles an auto Drawing Title when the cut changes while the editor stays open', () => {
@@ -35,4 +36,21 @@ it('re-titles an auto Drawing Title when the cut changes while the editor stays 
   assert.equal(title(), 'Floor Plan');
   act(() => { useViewerStore.setState({ sectionPlane: plane('front', true) }); });
   assert.equal(title(), 'Section');
+});
+
+it('re-states an auto Project when the anchor model changes while the editor stays open', () => {
+  const project = (name: string) => ({ spatialHierarchy: { project: { name } } });
+  const first = { ...fixtureModel('a'), ifcDataStore: project('Project A') } as never;
+  const second = { ...fixtureModel('b'), ifcDataStore: project('Project B') } as never;
+  const sheet = restoreSheet(createDefaultSheet());
+  assert.ok(sheet);
+  useViewerStore.setState({
+    ...fixtureModels(first, second), anchorModelIdOverride: 'a',
+    activeSheet: sheet, sheetEnabled: true, drawing2DPlane: null, sectionPlane: plane('down', true),
+  });
+  render(<TitleBlockEditor open onOpenChange={() => {}} />);
+  const projectField = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Project"]')?.value;
+  assert.equal(projectField(), 'Project A');
+  act(() => { useViewerStore.setState({ anchorModelIdOverride: 'b' }); });
+  assert.equal(projectField(), 'Project B');
 });

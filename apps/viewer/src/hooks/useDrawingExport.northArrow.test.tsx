@@ -73,11 +73,11 @@ function buildSheet(northArrow = { ...DEFAULT_NORTH_ARROW }): DrawingSheet {
 type Handlers = ReturnType<typeof useDrawingExport>;
 type Axis = 'down' | 'front';
 
-function Harness({ axis, sheet, onReady }: { axis: Axis; sheet: DrawingSheet; onReady: (h: Handlers) => void }): null {
+function Harness({ axis, sheet, custom, onReady }: { axis: Axis; sheet: DrawingSheet; custom: boolean; onReady: (h: Handlers) => void }): null {
   const handlers = useDrawingExport({
     drawing,
     displayOptions: { showHiddenLines: true, scale: 50, showScanSection: false, scanSectionOpacity: 0, scanSectionIncludeInExport: false },
-    sectionPlane: { axis, position: 50, flipped: false },
+    sectionPlane: { axis, position: 50, flipped: false, ...(custom ? { custom: { origin: [0, 0, 0] } } : {}) },
     activePresetId: null, entityColorMap: new Map(), overridesEnabled: false, overrideEngine: new GraphicOverrideEngine([]),
     measure2DResults: [], polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [],
     sheetEnabled: true, activeSheet: sheet,
@@ -88,7 +88,7 @@ function Harness({ axis, sheet, onReady }: { axis: Axis; sheet: DrawingSheet; on
 }
 
 /** The `rotate(...)` of the exported sheet SVG's north arrow. */
-async function exportedRotation(axis: Axis, sheet: DrawingSheet): Promise<string> {
+async function exportedRotation(axis: Axis, sheet: DrawingSheet, custom = false): Promise<string> {
   const container = document.createElement('div');
   document.body.appendChild(container);
   let root: Root | null = null;
@@ -103,7 +103,7 @@ async function exportedRotation(axis: Axis, sheet: DrawingSheet): Promise<string
   try {
     await act(async () => {
       root = createRoot(container);
-      root.render(<Harness axis={axis} sheet={sheet} onReady={(h) => { handlers = h; }} />);
+      root.render(<Harness axis={axis} sheet={sheet} custom={custom} onReady={(h) => { handlers = h; }} />);
     });
     let blob: Blob | null = null;
     await act(async () => {
@@ -150,5 +150,10 @@ describe('the sheet north arrow follows the model TrueNorth (#12571)', () => {
   it('exported plan SVG: a rotation the user set is kept', async () => {
     await seed(fixtureText('clean-lv95-rotated').replace(NORTH_LINE, FZK_NORTH));
     assert.equal(await exportedRotation('down', buildSheet({ ...DEFAULT_NORTH_ARROW, rotation: 12, rotationManual: true })), '12');
+  });
+
+  it("exported custom-plane SVG: a custom cut that carries axis 'down' is a section and keeps the stored arrow", async () => {
+    await seed(fixtureText('clean-lv95-rotated').replace(NORTH_LINE, FZK_NORTH));
+    assert.equal(await exportedRotation('down', buildSheet(), true), '0');
   });
 });

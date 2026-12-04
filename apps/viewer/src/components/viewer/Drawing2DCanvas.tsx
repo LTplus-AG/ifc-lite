@@ -336,7 +336,7 @@ export function Drawing2DCanvas({
       const frame = activeSheet.frame;
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
-      const northArrow = sheetNorthArrow(activeSheet.northArrow, sectionAxis); // same resolver as the SVG export
+      const northArrow = sheetNorthArrow(activeSheet.northArrow, { axis: sectionAxis }); // same resolver as the SVG export
       const drawingBounds = {
         minX: drawing.bounds.min.x,
         minY: drawing.bounds.min.y,

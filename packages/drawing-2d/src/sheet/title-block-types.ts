@@ -118,7 +118,10 @@ export const DEFAULT_TITLE_BLOCK_FIELDS: TitleBlockField[] = [
   {
     id: 'drawing-title',
     label: 'Drawing Title',
-    value: '',
+    // A consumer that renders these fields as they are prints "Section", as it always did; the viewer
+    // overrides it from the drawing (`manual: false` marks it as not typed, #12572).
+    value: 'Section',
+    manual: false,
     editable: true,
     autoPopulate: true,
     autoPopulateSource: 'drawing.title',

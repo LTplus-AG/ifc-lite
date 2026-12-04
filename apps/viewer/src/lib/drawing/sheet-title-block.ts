@@ -18,9 +18,10 @@
  */
 
 import { useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { DrawingSheet, TitleBlockConfig, TitleBlockField } from '@ifc-lite/drawing-2d';
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
-import { drawnSectionPlane } from '@/lib/drawing/drawn-section-plane';
+import { drawnSectionPlane, isPlanCut } from '@/lib/drawing/drawn-section-plane';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { collectStoreys, mergedSectionCoordinateInfo, percentToWorld, sectionAxisRange } from '@/lib/section/section-distance';
 import { isUserTitleBlockText } from '@/lib/drawing/title-block-ownership';
@@ -62,6 +63,23 @@ export function resolveSheetTitleBlock(titleBlock: TitleBlockConfig, ctx: SheetT
 
 type TitleBlockState = Pick<ReturnType<typeof useViewerStore.getState>, 'models' | 'anchorModelIdOverride' | 'ifcDataStore' | 'geometryResult' | 'modelPlacement'>;
 
+/**
+ * Every store field the printed title block depends on. Listing them as a
+ * `Record` makes the compiler demand an entry for each field of
+ * {@link PrintedTitleBlockState}, so a new dependency cannot be added to the
+ * type without also being subscribed to by {@link usePlacedTitleBlockFields}.
+ */
+type PrintedTitleBlockState = TitleBlockState & Pick<ReturnType<typeof useViewerStore.getState>, 'drawing2DPlane' | 'sectionPlane'>;
+const PRINTED_TITLE_BLOCK_STATE: Record<keyof PrintedTitleBlockState, true> = {
+  models: true, anchorModelIdOverride: true, ifcDataStore: true, geometryResult: true, modelPlacement: true,
+  drawing2DPlane: true, sectionPlane: true,
+};
+const printedTitleBlockState = (state: PrintedTitleBlockState): PrintedTitleBlockState => {
+  const picked = {} as Record<string, unknown>;
+  for (const key of Object.keys(PRINTED_TITLE_BLOCK_STATE)) picked[key] = state[key as keyof PrintedTitleBlockState];
+  return picked as unknown as PrintedTitleBlockState;
+};
+
 /** The anchor model's store: the override, else the first model, else the single loaded store. */
 function anchorStore(state: TitleBlockState): IfcDataStore | null {
   const anchored = state.anchorModelIdOverride ? state.models.get(state.anchorModelIdOverride)?.ifcDataStore : undefined;
@@ -93,7 +111,7 @@ export function drawingTitleFor(
   plane: { axis: SectionPlaneAxis; position: number; custom?: unknown },
   state: TitleBlockState = useViewerStore.getState(),
 ): string {
-  if (plane.axis !== 'down' || plane.custom !== undefined) return 'Section';
+  if (!isPlanCut(plane)) return 'Section';
   return storeyNameAt(state, plane.position) || 'Floor Plan';
 }
 
@@ -120,21 +138,21 @@ export function printedTitleBlock(
   requestedScaleFactor: number,
   effectiveScaleFactor?: number,
   plane: Partial<{ axis: SectionPlaneAxis; position: number; custom?: unknown }> = {},
+  state: PrintedTitleBlockState = useViewerStore.getState(),
 ): TitleBlockConfig {
-  const state = useViewerStore.getState();
   const filled = resolveSheetTitleBlock(titleBlock, sheetTitleBlockContext({ ...drawnSectionPlane(state), ...plane }, state));
   return titleBlockWithEffectiveScale(filled, requestedScaleFactor, effectiveScaleFactor);
 }
 
 /**
- * The fields `sheet` prints, for the title block editor: re-resolved when the
- * cut on screen or the loaded models change (`printedTitleBlock` reads both
- * from the store, which a memo keyed on the sheet alone would not see).
+ * The fields `sheet` prints, for the title block editor. `printedTitleBlock`
+ * reads the cut on screen, the loaded models, the anchor model and the
+ * placement from the store, which a memo keyed on the sheet alone would not
+ * see. The hook subscribes to exactly the state it then hands to
+ * `printedTitleBlock`, so what it prints cannot depend on a value it did not
+ * subscribe to.
  */
 export function usePlacedTitleBlockFields(sheet: DrawingSheet | null): TitleBlockField[] {
-  const drawnPlane = useViewerStore((s) => s.drawing2DPlane);
-  const sectionPlane = useViewerStore((s) => s.sectionPlane);
-  const models = useViewerStore((s) => s.models);
-  // The store values are dependencies the callback reads through `printedTitleBlock`.
-  return useMemo(() => (sheet ? printedTitleBlock(sheet.titleBlock, sheet.scale.factor).fields : []), [sheet, drawnPlane, sectionPlane, models]);
+  const inputs = useViewerStore(useShallow(printedTitleBlockState));
+  return useMemo(() => (sheet ? printedTitleBlock(sheet.titleBlock, sheet.scale.factor, undefined, {}, inputs).fields : []), [sheet, inputs]);
 }

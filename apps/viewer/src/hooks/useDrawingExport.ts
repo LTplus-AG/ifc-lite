@@ -611,7 +611,7 @@ export function createDrawingExport({
     // This ensures scale bar shows correct values when dynamically scaled
     const titleBlockExtras: TitleBlockExtras = {
       scaleBar: activeSheet.scaleBar,
-      northArrow: sheetNorthArrow(activeSheet.northArrow, sectionPlane.axis),
+      northArrow: sheetNorthArrow(activeSheet.northArrow, sectionPlane),
       scale: activeSheet.scale,
       effectiveScaleFactor: scaleFactor,
     };

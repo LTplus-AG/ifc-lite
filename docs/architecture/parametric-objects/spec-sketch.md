@@ -980,7 +980,8 @@ any other key with those prefixes is a validation error. Absent keys are omitted
 recheck trigger, not an error: an evaluating writer MUST recompute `sourceHash`; if it is unchanged,
 the writer refreshes `inputsHash` without re-meshing; otherwise the object is stale. `A` does not
 cover the project's bake profile, and `sourceHash` does, so a writer that changes the bake profile
-MUST rebake, or mark stale, every object it may write whose effective profile changes. How a reader without an evaluator detects a profile change that arrives in another
+MUST rebake, or mark stale, every object whose effective profile changes, marking in its own
+layer an object it may not rebake ([Instance status](#instance-status)). How a reader without an evaluator detects a profile change that arrives in another
 layer is open ([Annex C](#annex-c-open-items) item 71).
 
 **`dependencies`.** The record lists the document digests evaluation read: `definition`, `uses` (use
@@ -1356,7 +1357,8 @@ an opening is refused with a diagnostic, and export uses the baked-only route
 
 **Placement.** Hosted placements are restricted to upright hosts and openings (rotation
 about Z only). IFC export writes the uncut `BodyBase` with `IfcOpeningElement`,
-`IfcRelVoidsElement` and `IfcRelFillsElement`.
+`IfcRelVoidsElement` and `IfcRelFillsElement`, except for a host exported baked-only
+([export mapping](export-ifc4.md#hosted-openings-v11-direction)).
 
 Additions to Part 1: cutting is step 8 of [Evaluation](#evaluation-and-errors).
 
@@ -1679,4 +1681,4 @@ Each item names the section it belongs to.
 68. Whether a v1.1 definition declares a void beside a `cutOut` envelope or instead of it ([Envelopes](#envelopes)).
 69. Accessories: an accessory selected by an instance-scoped input or an enum member, an article number or GTIN that differs per row, and how the [export mapping](export-ifc4.md#catalog-fields) writes `accessories` ([Tables and data packages](#tables-and-data-packages)).
 70. Cable port fields: the alignment of `voltage`, `phases` and `crossSection` with ETIM features (unverified), whether `voltage` means AC RMS or allows DC, an upper bound for `phases`, the export of each field, and a declarable `voltage` value type, so that an input can carry a voltage ([Ports](#ports), item 65).
-71. How a reader without an evaluator detects a bake profile change that arrives in another layer or reaches objects the changing writer may not write, since `inputsHash` does not cover the profile ([Hashes](#hashes)).
+71. How a reader without an evaluator detects a bake profile change that arrives in another layer, since `inputsHash` does not cover the profile ([Hashes](#hashes)).

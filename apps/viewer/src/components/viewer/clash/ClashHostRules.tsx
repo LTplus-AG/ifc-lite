@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleList, formatLocaleNumber } from '@/i18n/intlFormat';
-import type { HostClashSide } from '@/lib/clash/host-rules';
+import type { HostClashRule, HostClashSide } from '@/lib/clash/host-rules';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { SEVERITY_COLOR } from '../useManualClashGroups';
@@ -43,6 +43,11 @@ export function ClashHostRules({ run }: { run: () => Promise<void> }) {
   const sideText = (side: HostClashSide) =>
     side.slots.length ? formatLocaleList(locale, side.slots.map(nameOf)) : t('clashPanel.hostRules.noModel');
   const mm = (metres: number) => formatLocaleNumber(locale, metres * 1000, { maximumFractionDigits: 1 });
+  // A clearance rule's touch band is shown too when it has one, so the rule reads as it runs.
+  const distances = ({ clearance, tolerance }: HostClashRule) => [
+    clearance !== null && t('clashPanel.hostRules.clearance', { mm: mm(clearance) }),
+    (clearance === null || tolerance > 0) && t('clashPanel.hostRules.tolerance', { mm: mm(tolerance) }),
+  ].filter(Boolean).join(' · ');
   const selected = rules.rules.filter((rule) => rule.enabled).length;
   const title = t('clashPanel.hostRules.title', { name: rules.name });
   return (
@@ -72,10 +77,7 @@ export function ClashHostRules({ run }: { run: () => Promise<void> }) {
                     ? t('clashPanel.hostRules.sides', { a: sideText(rule.a), b: sideText(rule.b) })
                     : t('clashPanel.hostRules.self', { a: sideText(rule.a) })}
                   {' · '}
-                  {rule.clearance !== null && t('clashPanel.hostRules.clearance', { mm: mm(rule.clearance) })}
-                  {/* A clearance rule's touch band is shown too when it has one, so the rule reads as it runs. */}
-                  {rule.clearance !== null && rule.tolerance > 0 && ' · '}
-                  {(rule.clearance === null || rule.tolerance > 0) && t('clashPanel.hostRules.tolerance', { mm: mm(rule.tolerance) })}
+                  {distances(rule)}
                 </>
               }
             />

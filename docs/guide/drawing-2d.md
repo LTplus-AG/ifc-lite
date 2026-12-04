@@ -258,8 +258,10 @@ A polyline layer can give each polyline its own colour (`colors`, by index)
 and draw `dashed`; a `textLayers` entry (`DXFText`) takes an optional
 `color`. For content laid out on paper rather than in the model, such as a
 note box, `dxfPaperAxes(drawing.config.plane, coordinateTransform)` returns
-paper `right` and `down` as drawing-space unit vectors, whatever the
-transform rotates or mirrors, and the output `scale` for text heights. The
+`right`, the drawing X direction that reads left to right in the output
+(bottom to top when vertical), `down` a quarter turn clockwise from it, and
+the output scale along each. Content laid out along them turns with a map
+rotation, as the drawing does. The
 viewer writes its drawing markups this way, on `MARKUP-AREA`, `MARKUP-TEXT`
 and `MARKUP-CLOUD`.
 

@@ -42,4 +42,9 @@ it('a text box reads on paper whatever the output transform mirrors, rotates or 
   // A map scale: the glyphs grow with the box, across the text when the axes differ.
   assertReadsOnPaper(await exportNote(section, p => ({ x: 3 * p.x, y: 3 * p.y })), { x: 9, y: 12 }, 'scaled', 0.75);
   assertReadsOnPaper(await exportNote(section, p => ({ x: p.x, y: 0.5 * p.y })), { x: 3, y: 2 }, 'anisotropic', 0.125);
+  // Glyphs that outgrow drawing X still fit: the box is one 0.6 em glyph plus 0.1 m padding each side, at 0.25 m glyphs.
+  const narrow = (await exportNote(section, p => ({ x: 0.5 * p.x, y: p.y }))).find(e => e.kind === 'polyline');
+  assert.ok(narrow?.kind === 'polyline');
+  const xs = narrow.vertices.map(v => v.x);
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - (0.6 * 0.25 + 0.5 * 0.2)) < 1e-9, 'box width follows the glyphs');
 });

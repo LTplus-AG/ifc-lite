@@ -33,11 +33,11 @@ export function markupsDxf(
   scale: number,
   coordinateTransform: (p: Point2D) => Point2D,
 ): Required<Pick<DXFExportOptions, 'polylineLayers' | 'textLayers'>> {
-  const { right, down, scale: outputScale } = dxfPaperAxes(drawing.config.plane, coordinateTransform);
+  const { right, down, rightScale, downScale } = dxfPaperAxes(drawing.config.plane, coordinateTransform);
   const mm = (paperMm: number) => paperMm * scale / 1000;
   const at = (p: Point2D, r: number, d: number): Point2D => ({ x: p.x + right.x * r + down.x * d, y: p.y + right.y * r + down.y * d });
   const label = (position: Point2D, text: string, color: string): DXFText =>
-    ({ position, text, height: mm(3) * outputScale, color, direction: right, keepUpright: true, hAlign: 'center', vAlign: 'middle' });
+    ({ position, text, height: mm(3) * downScale, color, direction: right, keepUpright: true, hAlign: 'center', vAlign: 'middle' });
 
   const drawnAreas = areas.filter(a => a.points.length >= 3);
   const drawnClouds = clouds.filter(c => c.points.length >= 2);
@@ -46,14 +46,15 @@ export function markupsDxf(
   const lineHeight = font * 1.3;
   const boxes = texts.filter(t => t.text.trim()).map(note => {
     const lines = note.text.split('\n');
-    const width = Math.max(...lines.map(l => l.length * font * 0.6)) + padding * 2;
+    // Glyphs scale with downScale in the output; widen the box to match when the axes differ.
+    const width = Math.max(...lines.map(l => l.length * font * 0.6)) * downScale / rightScale + padding * 2;
     const height = lines.length * lineHeight + padding * 2;
     const p = note.position;
     return {
       note,
       corners: [p, at(p, width, 0), at(p, width, height), at(p, 0, height)],
       lines: lines.map((text, i): DXFText => ({ position: at(p, padding, padding + font * 0.8 + i * lineHeight),
-        text, height: font * outputScale, color: note.color, direction: right, hAlign: 'left', vAlign: 'baseline' })),
+        text, height: font * downScale, color: note.color, direction: right, hAlign: 'left', vAlign: 'baseline' })),
     };
   });
 

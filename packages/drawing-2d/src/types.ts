@@ -271,6 +271,32 @@ export interface SectionCutResult {
 // COMPLETE DRAWING OUTPUT
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** How an authored `IfcAnnotationFillArea` is painted. */
+export type AnnotationFillStyle =
+  /** A flat colour (`IfcFillAreaStyle` with an `IfcColourRgb`). `color` is `#rrggbb`. */
+  | { kind: 'solid'; color: string; opacity?: number }
+  /**
+   * Parallel hatch lines (`IfcFillAreaStyleHatching`). `angle` is in degrees,
+   * measured in drawing space from +X towards +Y (the frame of the
+   * coordinates); `spacing` is the distance between lines across them, in
+   * drawing units; `lineWidth` is the line thickness in drawing units and
+   * defaults to a fraction of the spacing.
+   */
+  | { kind: 'hatch'; color: string; angle: number; spacing: number; lineWidth?: number }
+  /** No fill style: the boundary alone is drawn, so nothing underneath is covered. */
+  | { kind: 'none' };
+
+/**
+ * One authored fill region (an `IfcAnnotationFillArea` of an `IfcAnnotation`),
+ * in drawing space: the outer boundary plus its inner boundaries as holes.
+ */
+export interface AnnotationFill {
+  polygon: Polygon2D;
+  style: AnnotationFillStyle;
+  /** Express id of the owning `IfcAnnotation`, when known. */
+  entityId?: number;
+}
+
 /**
  * Complete 2D drawing result
  */
@@ -295,6 +321,8 @@ export interface Drawing2D {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
+  /** Authored `IfcAnnotationFillArea` regions (SVG layer `annotation-fill`, DXF layer `IFC-ANNOTATION-FILL`). */
+  annotationFills?: AnnotationFill[];
 
   /** Bounding box in 2D drawing space */
   bounds: Bounds2D;

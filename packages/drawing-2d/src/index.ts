@@ -341,6 +341,8 @@ export type {
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
 export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
+export type { AnnotationFill, AnnotationFillStyle } from './types.js';
+export { createAnnotationFillLayer } from './svg-annotation-fill.js';
 
 export type {
   // Symbol types

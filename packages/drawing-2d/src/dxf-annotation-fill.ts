@@ -1,0 +1,23 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import type { AnnotationFill, Point2D } from './types.js';
+import type { DxfWriter } from './dxf/writer.js';
+
+/**
+ * Authored `IfcAnnotationFillArea` regions as closed polylines on
+ * `IFC-ANNOTATION-FILL`, the outer boundary and each hole as a ring of its own.
+ * R12 has no HATCH entity, so, as for the cut polygons, only the boundary is
+ * written, in the colour of a solid or hatch style and black without one.
+ */
+export function writeAnnotationFills(writer: DxfWriter, fills: readonly AnnotationFill[] | undefined, map: (p: Point2D) => Point2D): void {
+  if (!fills?.length) return;
+  const layer = writer.layer('IFC-ANNOTATION-FILL', '#000000');
+  for (const fill of fills) {
+    const color = fill.style.kind === 'none' ? '#000000' : fill.style.color;
+    for (const ring of [fill.polygon.outer, ...fill.polygon.holes]) {
+      if (ring.length >= 3) writer.addPolyline(ring.map(map), layer, true, color);
+    }
+  }
+}

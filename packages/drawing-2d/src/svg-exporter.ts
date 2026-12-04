@@ -34,6 +34,7 @@ import {
   type Transform2D,
 } from './svg-transform.js';
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
+import { createAnnotationFillLayer } from './svg-annotation-fill.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -136,6 +137,9 @@ export class SVGExporter {
     if (showHatching && drawing.cutPolygons.length > 0) {
       svg += this.createHatchingLayer(drawing.cutPolygons, transform, scale.factor);
     }
+
+    // Layer: authored IfcAnnotationFillArea regions, under the linework
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => transformPoint(p, transform), 0.18);
 
     // Layer: Hidden lines
     if (showHiddenLines) {

@@ -1,0 +1,73 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import type { AnnotationFill2D } from '@/lib/overlay-parse/symbolic-shapes';
+import { annotationFillStyle, annotationFillsToDrawing, withAnnotationFills } from './annotation-fills';
+
+const ring = (x: number, y: number, s: number) => [x, y, x + s, y, x + s, y + s, x, y + s];
+const fill = (over: Partial<AnnotationFill2D> = {}): AnnotationFill2D => ({
+  points: new Float32Array(ring(0, 0, 4)), holesOffsets: new Uint32Array(), color: [0.2, 0.4, 0.8, 1], ownerId: 48, ...over,
+});
+
+describe('annotationFillStyle', () => {
+  it('a coloured fill is a solid in that colour', () => {
+    assert.deepEqual(annotationFillStyle(fill()), { kind: 'solid', color: '#3366cc' });
+  });
+
+  it('an unstyled fill (the extraction default, opaque black) is the outline only, not a black slab', () => {
+    assert.deepEqual(annotationFillStyle(fill({ color: [0, 0, 0, 1] })), { kind: 'none' });
+    assert.deepEqual(annotationFillStyle(fill({ color: [0.2, 0.4, 0.8, 0] })), { kind: 'none' });
+  });
+
+  it('a near-black or translucent black colour is still a solid', () => {
+    assert.equal(annotationFillStyle(fill({ color: [0, 0, 0, 0.5] })).kind, 'solid');
+    assert.equal(annotationFillStyle(fill({ color: [0.1, 0, 0, 1] })).kind, 'solid');
+  });
+
+  it('hatching wins over colour, and black is a fine colour for its lines', () => {
+    assert.deepEqual(
+      annotationFillStyle(fill({ color: [0, 0, 0, 1], hatching: { spacing: 0.5, angle: 45, angleSecondary: null, lineWidth: 0 } })),
+      { kind: 'hatch', color: '#000000', angle: 45, spacing: 0.5, lineWidth: undefined },
+    );
+  });
+
+  it('a hatch without a usable spacing falls back to the colour rule', () => {
+    assert.equal(annotationFillStyle(fill({ hatching: { spacing: 0, angle: 0, angleSecondary: null, lineWidth: 0 } })).kind, 'solid');
+  });
+});
+
+describe('annotationFillsToDrawing', () => {
+  it('splits the flat ring buffer into the outer boundary and its holes', () => {
+    const points = new Float32Array([...ring(0, 0, 10), ...ring(2, 2, 2), ...ring(6, 6, 2)]);
+    const [f] = annotationFillsToDrawing([fill({ points, holesOffsets: new Uint32Array([4, 8]) })]);
+    assert.equal(f.polygon.outer.length, 4);
+    assert.deepEqual(f.polygon.holes.map((h) => h[0]), [{ x: 2, y: 2 }, { x: 6, y: 6 }]);
+    assert.equal(f.entityId, 48);
+  });
+
+  it('drops a region whose outer ring is degenerate or not finite, and keeps the others', () => {
+    const out = annotationFillsToDrawing([
+      fill({ points: new Float32Array([0, 0, 1, 1]) }),
+      fill({ points: new Float32Array([0, 0, NaN, 0, 1, 1]) }),
+      fill({ ownerId: 7 }),
+    ]);
+    assert.deepEqual(out.map((f) => f.entityId), [7]);
+  });
+});
+
+describe('withAnnotationFills', () => {
+  const drawing = { lines: [] } as unknown as Drawing2D;
+  it('returns the same drawing when there is nothing to add', () => {
+    assert.equal(withAnnotationFills(drawing, []), drawing);
+    assert.equal(withAnnotationFills(null, [fill()]), null);
+  });
+  it('carries the fills on a copy', () => {
+    const out = withAnnotationFills(drawing, [fill()]);
+    assert.equal(out?.annotationFills?.length, 1);
+    assert.equal(drawing.annotationFills, undefined);
+  });
+});

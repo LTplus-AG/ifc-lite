@@ -13,8 +13,9 @@ permissions:
   contents: read
 
 env:
-  # Highest GLIBC symbol version a linux-*-gnu binary may require, the same
-  # floor as server-binaries.yml (see the GLIBC_BASELINE note there, #12658).
+  # Highest GLIBC symbol version a linux-*-gnu binary may require. Keep this
+  # and the gnu legs' runner in step with server-binaries.yml, including its
+  # note on what to do when GitHub retires the ubuntu-22.04 image (#12658).
   GLIBC_BASELINE: '2.35'
 
 concurrency:

@@ -16,7 +16,7 @@ import { getHatchPattern } from './styles.js';
 import { DEFAULT_SECTION_CONFIG, type Drawing2D, type DrawingPolygon } from './types.js';
 
 /** A 4 m x 4 m cut (IfcWall hatch: 3 mm diagonal). */
-const column = (): DrawingPolygon => ({
+const wallCut = (): DrawingPolygon => ({
   polygon: {
     outer: [
       { x: 0, y: 0 },
@@ -35,7 +35,7 @@ const column = (): DrawingPolygon => ({
 const drawingAt = (scale: number): Drawing2D => ({
   config: { ...DEFAULT_SECTION_CONFIG, plane: { axis: 'y', position: 1, flipped: false }, scale },
   lines: [],
-  cutPolygons: [column()],
+  cutPolygons: [wallCut()],
   projectionPolygons: [],
   bounds: { min: { x: 0, y: 0 }, max: { x: 4, y: 4 } },
   stats: {
@@ -76,11 +76,11 @@ describe('hatch spacing is paper millimetres', () => {
 
   for (const scale of [50, 100]) {
     it(`line hatch lands ${documented} mm apart on paper at 1:${scale}`, () => {
-      const { lines } = new HatchGenerator().generateHatch(column(), scale);
+      const { lines } = new HatchGenerator().generateHatch(wallCut(), scale);
       const modelGap = minPerpendicularGap(lines.map((l) => [l.line.start.x, l.line.start.y, l.line.end.x, l.line.end.y]));
       const paperMm = (modelGap * 1000) / scale;
       expect(paperMm).toBeCloseTo(documented, 3);
-      // 4 m column: dozens of lines at 3 mm on paper, not a couple.
+      // 4 m wall: dozens of lines at 3 mm on paper, not a couple.
       expect(lines.length).toBeGreaterThan(10);
     });
 

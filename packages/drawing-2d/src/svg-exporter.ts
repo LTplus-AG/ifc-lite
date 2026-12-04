@@ -194,7 +194,7 @@ export class SVGExporter {
     const transform = computeTransform(bounds, paperSize, scale, padding);
 
     let svg = this.createHeader(paperSize, backgroundColor);
-    svg += this.createPolygonDefs();
+    svg += this.createDefs();
     svg += this.createHatchingLayer(polygons, transform, scale.factor);
     svg += '</svg>';
 
@@ -217,17 +217,7 @@ export class SVGExporter {
   }
 
   private createDefs(): string {
-    let defs = '  <defs>\n';
-    defs += createHatchPatternDefs();
-    defs += '  </defs>\n';
-    return defs;
-  }
-
-  private createPolygonDefs(): string {
-    let defs = '  <defs>\n';
-    defs += createHatchPatternDefs();
-    defs += '  </defs>\n';
-    return defs;
+    return `  <defs>\n${createHatchPatternDefs()}  </defs>\n`;
   }
 
   private createLineLayer(

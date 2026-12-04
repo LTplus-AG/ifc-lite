@@ -40,7 +40,7 @@ const PATTERN_BODIES: Record<PatternHatchType, PatternBody> = {
  * Paper spacing (mm) of the pattern tiles: the same 3 mm `HatchPattern.spacing`
  * documents for the diagonal wall hatch that `HatchGenerator` draws as lines.
  */
-export const PATTERN_SPACING_MM = 3;
+const PATTERN_SPACING_MM = 3;
 
 /**
  * `<pattern>` definitions for every pattern hatch type. Tiles are in sheet
@@ -48,10 +48,9 @@ export const PATTERN_SPACING_MM = 3;
  * not depend on the drawing scale.
  */
 export function createHatchPatternDefs(): string {
-  const spacing = PATTERN_SPACING_MM;
   let defs = '';
   for (const [type, make] of Object.entries(PATTERN_BODIES)) {
-    const { size, rotate, body } = make(spacing);
+    const { size, rotate, body } = make(PATTERN_SPACING_MM);
     const transform = rotate === undefined ? '' : ` patternTransform="rotate(${rotate})"`;
     defs += `    <pattern id="hatch-${type}" patternUnits="userSpaceOnUse" width="${size}" height="${size}"${transform}>${body}</pattern>\n`;
   }

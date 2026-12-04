@@ -92,7 +92,7 @@ flowchart TD
 
     ```bash
     npx create-ifc-lite my-app
-    cd my-app && npm install && npm run parse ./model.ifc
+    cd my-app && npm ci && npm run parse ./model.ifc
     ```
 
     Or in your own code:
@@ -109,7 +109,7 @@ flowchart TD
 
     ```bash
     npx create-ifc-lite my-viewer --template react
-    cd my-viewer && npm install && npm run dev
+    cd my-viewer && npm ci && npm run dev
     ```
 
     Or set it up manually:
@@ -152,7 +152,7 @@ flowchart TD
 
     ```bash
     npx create-ifc-lite my-backend --template server
-    cd my-backend && npm install && npm run server:start
+    cd my-backend && npm ci && npm run server:start
     ```
 
     ```typescript

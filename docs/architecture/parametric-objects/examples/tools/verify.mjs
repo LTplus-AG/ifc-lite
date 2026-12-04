@@ -166,14 +166,19 @@ export function verify(file) {
   // definition: each such op with the repeat that encloses it, if any. Children of a non-shared
   // `use` are named through it (`<use id>~...`); this tool does not expand one, so it lists them
   // and fails such a child or such a use instead of passing it unchecked.
+  // An op under a second repeat, or under an ancestor with its own `when` or `cases`, is not modelled, so it is
+  // listed in `deep` and failed rather than checked against the innermost repeat alone.
   const generatedOps = (doc) => {
-    const ops = new Map(); const nested = [];
-    const walk = (x, repeat) => { if (Array.isArray(x)) return x.forEach((v) => walk(v, repeat)); if (!x || typeof x !== 'object') return;
-      if ((x.op === 'use' && x.shared) || x.op === 'element') ops.set(x.id, { op: x, repeat });
+    const ops = new Map(); const nested = []; const deep = [];
+    const walk = (x, repeat, outer) => { if (Array.isArray(x)) return x.forEach((v) => walk(v, repeat, outer)); if (!x || typeof x !== 'object') return;
+      if ((x.op === 'use' && x.shared) || x.op === 'element') { if (outer) deep.push(x.id); else ops.set(x.id, { op: x, repeat }); }
       else if (x.op === 'use') nested.push(x);
-      for (const v of Object.values(x)) walk(v, x.op === 'repeat' ? x : repeat); };
-    walk(doc?.representations, null);
-    return { ops, nested };
+      const isRepeat = x.op === 'repeat';
+      const conditional = !isRepeat && typeof x.op === 'string' && (x.when !== undefined || x.cases !== undefined);
+      const next = outer || (isRepeat && repeat !== null) || conditional;
+      for (const v of Object.values(x)) walk(v, isRepeat ? x : repeat, next); };
+    walk(doc?.representations, null, false);
+    return { ops, nested, deep };
   };
   const generated = []; // [parent, child name, child path]
   for (const n of data) {
@@ -274,7 +279,7 @@ export function verify(file) {
     // Use sites: generated children that carry their own pin.
     const uses = {}; const usePins = {};
     // An `element` child has no pin of its own; only a `use` child does.
-    const { ops, nested } = generatedOps(doc);
+    const { ops, nested, deep } = generatedOps(doc);
     const isUse = (name) => ops.get(name.split(':')[0])?.op.op === 'use';
     for (const [parent, name, p] of generated) {
       if (parent !== n || !isUse(name)) continue;
@@ -311,6 +316,7 @@ export function verify(file) {
         const inner = docs.get(usePin(u)?.digest); const g = inner && generatedOps(inner);
         ok(g && !g.ops.size && !g.nested.length, `cannot check generated children under the non-shared use ${u.id} of ${doc.id}`);
       }
+      for (const id of deep) ok(false, `cannot check generated children of ${id} under a nested repeat or a conditional ancestor in ${doc.id}`);
       const want = new Map();
       for (const [id, { op, repeat }] of ops) {
         const pin = usePin(op);
@@ -327,6 +333,7 @@ export function verify(file) {
       }
       const have = generated.filter(([parent]) => parent === n);
       ok(same(have.map(([, name]) => name).sort(), [...want.keys()].sort()), `generated children of ${n.path} are the ones the definition produces`);
+      for (const [, name, p] of have) ok(nodes.has(p), `generated child ${name} of ${n.path} resolves to a node`);
       for (const [, name, p] of have.filter(([, name]) => isUse(name))) {
         const cref = nodes.get(p)?.attributes?.['ifcxparam::ref']; const pin = want.get(name);
         ok(pin && cref?.digest === pin.digest && cref?.definition === pin.definition, `generated child ${name} pins its use's definition`);

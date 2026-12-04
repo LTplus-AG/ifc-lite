@@ -238,6 +238,14 @@ const cases = [
   ['casement: a repeat whose when is false has no children, repinned and restamped', 'ignored', (f) => {
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.find((o) => o.id === 'sash').when = { op: 'lit', args: [false] }; });
     dropHandles(f, 'handle:sash1', 'handle:sash2'); restamp(f, { source: true }); }],
+  ['casement: the sash repeat inside a second repeat is reported as unchecked, not checked against the inner repeat', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => { const ops = d.representations[0].ops; const i = ops.findIndex((o) => o.id === 'sash');
+      ops[i] = { id: 'outer', op: 'repeat', index: 'j', count: { op: 'lit', args: [1] }, max: 1, key: { op: 'lit', args: ['o'] }, when: { op: 'lit', args: [false] }, body: ops[i] }; });
+    dropHandles(f, 'handle:sash1', 'handle:sash2'); restamp(f, { source: true }); }, /under a nested repeat or a conditional ancestor/],
+  ['casement: an unconditional element child whose node is missing, repinned and restamped', 'caught', (f) => {
+    const w = windowOcc(f);
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'e', op: 'element', class: 'IfcMember' }); });
+    w.children.e = uuidv5(ID_NS, [w.path, 'e'].join('/')); restamp(f, { source: true }); }, /generated child e of .* resolves to a node/],
   ['casement: a null classification on a type node whose definition has none is not absence', 'caught', (f) => { typeRow(f, 'W15H12').attributes[P + 'classification'] = null; }, /classification present exactly/],
   ['casement: the plain host record without cuts', 'caught', (f) => { delete plainHost(f).attributes[P + 'derived'].cuts; }],
   ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {

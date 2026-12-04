@@ -220,6 +220,9 @@ A malformed file gives failed checks and exit 1, not a crash.
   the name) fails with "cannot resolve nested child name", and a non-shared `use` whose
   definition is not embedded or generates children fails with "cannot check generated
   children". No example has one.
+- Generated children under a second `repeat`, or under an ancestor op with its own `when` or
+  `cases`: such a shared `use` or `element` fails with "cannot check generated children of ...
+  under a nested repeat or a conditional ancestor". No carrier has one.
 - The values of record stamp fields `evaluator` and `tolerance`, and that the `*Type` edge name
   matches the class.
 - `Clearance` visibility, part material edges, and that generated children carry every

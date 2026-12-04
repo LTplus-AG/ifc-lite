@@ -58,8 +58,10 @@ export function setPhotorealProject(models: Iterable<{ id?: string; sourceFinger
   const fingerprints = entries.map(model => model.sourceFingerprint);
   const identifiable = fingerprints.length > 0 && fingerprints.every((value): value is string => !!value);
   const next = identifiable ? STORAGE_PREFIX + JSON.stringify([...new Set(fingerprints)].sort()) : null;
-  const identity = next ?? JSON.stringify(entries.map(model => model.sourceFingerprint
-    ? ['source', model.sourceFingerprint] : ['model', model.id]).map(part => JSON.stringify(part)).sort());
+  // A fingerprint can arrive after its model is loaded. While the project is
+  // transient, use the loaded model IDs so partial identification keeps edits.
+  const identity = next ?? JSON.stringify(entries.map(model => model.id !== undefined
+    ? ['model', model.id] : ['source', model.sourceFingerprint]).map(part => JSON.stringify(part)).sort());
   if (identity === projectIdentity) return;
   projectIdentity = identity;
   projectKey = next;

@@ -142,6 +142,21 @@ describe('Render settings store (#12386)', () => {
     assert.equal(await loadPhotorealHdri(), null);
   });
 
+  it('preserves transient settings and HDRI as fingerprints arrive for a subset of models (#12439)', async () => {
+    __resetPhotorealSettingsStoreForTests();
+    const architecture = { id: 'architecture' };
+    const structure = { id: 'structure' };
+    const light = new TextEncoder().encode('#?RADIANCE\n').buffer;
+    setPhotorealProject([architecture, structure]);
+    updatePhotorealSettings({ exposureEv: 2 });
+    assert.equal(await setPhotorealHdri('studio.hdr', light), null);
+
+    setPhotorealProject([structure, { ...architecture, sourceFingerprint: 'render-test-late-fingerprint' }]);
+    assert.equal(getPhotorealSettings().exposureEv, 2);
+    assert.equal(getPhotorealSettings().environment, 'hdri');
+    assert.deepEqual(await loadPhotorealHdri(), { name: 'studio.hdr', bytes: light });
+  });
+
   it('clears transient settings when an unidentified model is replaced', () => {
     __resetPhotorealSettingsStoreForTests();
     setPhotorealProject([{ id: 'unidentified-a' }]);

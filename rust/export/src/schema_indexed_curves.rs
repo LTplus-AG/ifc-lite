@@ -93,6 +93,15 @@ fn index_list(token: &str) -> Option<Vec<usize>> {
         .collect()
 }
 
+/// A coordinate's number, read past any comment as the TypeScript `parseStepNumber` does.
+fn coordinate(token: &str) -> Option<f64> {
+    if token.contains("/*") {
+        crate::schema_ifc2x3_records::num(&without_comments(token))
+    } else {
+        crate::schema_ifc2x3_records::num(token)
+    }
+}
+
 /// `IFCLINEINDEX((1,2))` or `IFCARCINDEX((1,2,3))`: the keyword and the index list's text.
 fn typed_segment(token: &str) -> Option<(&str, &str)> {
     let t = token.trim();
@@ -183,7 +192,7 @@ impl IndexedCurves {
                 (!members.is_empty()
                     && members.iter().all(|m| {
                         list_items(m).is_some_and(|c| {
-                            c.len() == dim && c.iter().all(|x| crate::schema_ifc2x3_records::num(&without_comments(x)).is_some())
+                            c.len() == dim && c.iter().all(|x| coordinate(x).is_some())
                         })
                     }))
                 .then(|| members.iter().map(|m| m.trim().to_string()).collect())

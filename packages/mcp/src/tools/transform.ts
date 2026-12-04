@@ -196,9 +196,10 @@ const modelConvert: Tool = {
       const content = new StepExporter(store).export({ schema: target }).content;
       await writeTransformOutput(ctx, [m], filePath, content);
       const bytes = content.length;
+      const described = loss.describe();
       return okResult(
         `Converted ${source} to ${target}: wrote ${fmtInt(bytes)} bytes to ${filePath}.` +
-          (loss.entries.length + loss.converted.length > 0 ? `\n${loss.describe().join('\n')}` : ''),
+          (described.length > 0 ? `\n${described.join('\n')}` : ''),
         {
           filePath,
           bytes,

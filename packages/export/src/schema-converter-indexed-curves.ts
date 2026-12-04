@@ -182,24 +182,25 @@ export class IndexedCurveConversion {
   /**
    * The loss preview's view of the same reading: every curve written as a
    * polyline and every point list omitted is handled, and reported only for an
-   * attribute it held that the polyline has no slot for, and every curve
-   * written is in `converted`. Refused curves are left to the preview's own
+   * attribute it held that the polyline has no slot for, and every other
+   * curve written is in `converted`. Refused curves are left to the preview's own
    * `blocked` entry.
    */
   preview(source: SourceRecords): { entries: ConversionLossEntry[]; converted: ConversionLossEntry[]; handled: ReadonlySet<number> } {
     const handled = new Set<number>();
     const entries: ConversionLossEntry[] = [];
-    const lost = (sourceType: string, targetType: string, ids: Iterable<number>, slot: number, attribute: string): void => {
+    const lost = (sourceType: string, targetType: string, ids: Iterable<number>, slot: number, attribute: string): number[] => {
       const expressIds: number[] = [];
       for (const id of ids) {
         handled.add(id);
         if (populated(source, id, slot)) expressIds.push(id);
       }
       if (expressIds.length) entries.push({ sourceType, targetType, kind: 'lossy', droppedAttributes: [attribute], count: expressIds.length, expressIds });
+      return expressIds;
     };
-    lost(CURVE, 'IFCPOLYLINE', this.curves.keys(), 2, 'SelfIntersect');
+    const flagged = new Set(lost(CURVE, 'IFCPOLYLINE', this.curves.keys(), 2, 'SelfIntersect'));
     for (const type of Object.keys(POINT_LISTS)) lost(type, 'IFCCARTESIANPOINT', [...this.omitted].filter((id) => source.type(id) === type), 1, 'TagList');
-    const curves = [...this.curves.keys()];
+    const curves = [...this.curves.keys()].filter((id) => !flagged.has(id));
     const converted: ConversionLossEntry[] = curves.length ? [{ sourceType: CURVE, targetType: 'IFCPOLYLINE', kind: 'renamed', droppedAttributes: [], count: curves.length, expressIds: curves }] : [];
     return { entries, converted, handled };
   }

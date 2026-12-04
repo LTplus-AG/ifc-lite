@@ -276,7 +276,7 @@ export function analyzeConversionLoss(
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
-  const converted: ConversionLossEntry[] = [];
+  let converted: readonly ConversionLossEntry[] = [];
   const { entityIndex, deferredEntityIndex, source } = store;
   const bytes = source?.byteLength ? { entityIndex, deferredEntityIndex, source } : undefined;
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
@@ -376,7 +376,7 @@ export function analyzeConversionLoss(
     }
     entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
-    if (curves) { entries.push(...curves.entries); converted.push(...curves.converted); }
+    if (curves) { entries.push(...curves.entries); converted = curves.converted; }
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {

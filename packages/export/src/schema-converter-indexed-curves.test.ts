@@ -113,6 +113,7 @@ describe('indexed poly curves in an IFC2X3 conversion (#12611)', () => {
     const flagged = await preview(curve(SQUARE, '$').replace('IFCINDEXEDPOLYCURVE(#10,$,$)', 'IFCINDEXEDPOLYCURVE(#10,$,.F.)'));
     expect(flagged.hasBlocking).toBe(false);
     expect(flagged.entries.find((e) => e.sourceType === 'IFCINDEXEDPOLYCURVE')).toMatchObject({ kind: 'lossy', targetType: 'IFCPOLYLINE', droppedAttributes: ['SelfIntersect'], expressIds: [11] });
+    expect(flagged.converted).toEqual([]); // listed once, as lossy
     const arc = await preview(curve(SQUARE, '(IFCARCINDEX((1,2,3)))'));
     expect(arc.hasBlocking).toBe(true);
     expect(arc.entries.find((e) => e.sourceType === 'IFCINDEXEDPOLYCURVE')).toMatchObject({ kind: 'blocked', expressIds: [11] });

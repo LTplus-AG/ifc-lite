@@ -261,6 +261,8 @@ function entryAfterRestoration(
   };
 }
 
+/** `sourcePrePasses: false`: the export runs no whole, unedited export's source pre-passes (a merged, partial or edited one, #12692). */
+export interface ConversionLossOptions { sourcePrePasses?: boolean }
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
  * Source bytes distinguish populated slots, narrowed sets and values preserved by structural
@@ -270,6 +272,7 @@ export function analyzeConversionLoss(
   store: Pick<IfcDataStore, 'entityIndex'> & Partial<Pick<IfcDataStore, 'source' | 'deferredEntityIndex'>>,
   fromSchema: IfcSchemaVersion,
   toSchema: IfcSchemaVersion,
+  options: ConversionLossOptions = {},
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
@@ -280,7 +283,7 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
-    const tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); // #12565: record by record, as the export reads them
+    const tessellated = options.sourcePrePasses !== false && inventory && previewTessellation(inventory, fromSchema, toSchema); // #12565: record by record, as the export reads them
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).

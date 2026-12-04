@@ -103,7 +103,7 @@ const modelMerge: Tool = {
     for (const m of models) {
       const from = schemaOf(m);
       if (from === schema) continue;
-      const loss = analyzeConversionLoss(m.store, from, schema);
+      const loss = analyzeConversionLoss(m.store, from, schema, { sourcePrePasses: false }); // MergedExporter runs none (#12692)
       if (loss.hasBlocking) {
         throw unsupported(`Cannot merge '${m.id}' into ${schema}: some of its entity types have no ${schema} representation and can be neither dropped nor replaced.`, { modelId: m.id, lossReport: loss.entries.map(lossEntryRow) });
       }

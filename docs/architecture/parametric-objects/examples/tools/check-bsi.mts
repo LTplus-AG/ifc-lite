@@ -14,7 +14,6 @@ const dev = process.env.IFC5_DEV;
 if (!dev) throw new Error('set IFC5_DEV to an IFC5-development checkout');
 const { LoadIfcxFile } = await import(pathToFileURL(resolve(dev, 'src/ifcx-core/workflows.ts')).href);
 const file = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-// List the errors: on each failure drop the offending attribute and load again (bounded above).
 const f = structuredClone(file); const errors: string[] = [];
 for (let i = 0; i < 500; i++) {
   try { LoadIfcxFile(f, true, true); break; } catch (e) {

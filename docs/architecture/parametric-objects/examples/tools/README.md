@@ -5,13 +5,17 @@ Scripts that generate and check the [examples](../README.md). They implement the
 a small scalar evaluator using JavaScript's `Math`, and an illustrative mesh bake. They are not
 the reference evaluator. Licence: MPL-2.0, as the rest of the repository.
 
+They live under `docs/` so the examples folder can be copied and run on its own. For that
+reason they sit outside the repository's module-size and test-wiring gates, and CI does not run
+them.
+
 | File | Purpose |
 |---|---|
 | `lib.mjs` | RFC 8785 canonical JSON, SHA-256, UUIDv5, lowering, evaluation projections, hashes, the scalar evaluator, flex cases, ports, mesh helpers. |
-| `build.mjs` | Lowers every source definition, writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
+| `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
 | `selftest.mjs` | Applies 19 mutations to `catalog-products.ifcx` and 7 direct evaluator cases; each must be caught or correctly ignored. Exits 1 on any disagreement. |
-| `check-bsi.mts` | Reference validator, single-file load with schema validation on, nothing fetched. Exits 1 on any validator error. |
+| `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
 | `check-bsi-stack.mts` | Reference validator through the layer stack builder; fetches the imported schemas. Exits 1 on a build error. |
 | `check-ifclite.mjs` | ifc-lite `parseIfcx`: entities, `DefinesByType` links, meshes. |
 
@@ -40,6 +44,18 @@ node tools/verify.mjs casement-in-wall.ifcx
 node tools/selftest.mjs .
 ```
 
+### What `verify.mjs` checks
+
+It recomputes, with the preimages in the [sketch](../../spec-sketch.md#hashes): embedded
+document paths and project child names, canonical form and identity fields; lookup packages
+resolved and their digests in `dependencies.packages` and `sourceHash`; flex cases of
+definitions without host context; every baked node's `outputDigest`, content path and
+non-empty mesh; baked child edges against each record's `outputDigest` map, in both
+directions; `inputsHash` and `sourceHash`; the plain wall's `cuts`; pinned `id@version`;
+properties, the whole port map and, under `Clearance`, envelope meshes; classification and
+catalog fields present exactly when the source supplies them; `property` targets; row input
+values only under `mustMatchRow`; generated child paths.
+
 ### What `verify.mjs` does not check
 
 - That classification, catalog fields or port codes are true of the product. It checks only
@@ -51,6 +67,13 @@ node tools/selftest.mjs .
   empty; only `Clearance` boxes are re-evaluated.
 - Flex cases, ports and properties of definitions that read host context (the window).
 - That inline generated schemas match the definitions.
+
+### What `selftest.mjs` mutates
+
+Mutations of `catalog-products.ifcx`: edited cells, repins, a stale copied field, removed
+digests and documents, invented or removed classification, `mustMatchRow` on and off, a bake
+profile without `Clearance`. Direct evaluator cases: unset reads, `isSet`, defaults, an
+optional port field, the handle's references.
 
 ### Reference validator
 

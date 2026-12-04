@@ -54,9 +54,9 @@ const UNITS = {
   kg: [1n, 1n, { kg: 1 }], s: [1n, 1n, { s: 1 }], Pa: [1n, 1n, { kg: 1, m: -1, s: -2 }],
   W: [1n, 1n, { kg: 1, m: 2, s: -3 }], rad: [1n, 1n, { rad: 1 }], deg: [null, null, { rad: 1 }],
 };
-export const UNIT_NAMES = new Set(Object.keys(UNITS));
+const UNIT_NAMES = new Set(Object.keys(UNITS));
 // The fixed double used for degree literals: the binary64 nearest to pi/180.
-export const DEG = 0.017453292519943295;
+const DEG = 0.017453292519943295;
 
 function decimalToDouble(q, num = 1n, den = 1n) {
   const neg = q.startsWith('-');
@@ -81,7 +81,7 @@ function ratToDouble(n, d) {
   return Number(q) * 2 ** Number(-shift);
 }
 // A quantity literal {q, u} to its SI double and dimension.
-export function quantity(lit) {
+function quantity(lit) {
   const u = UNITS[lit.u];
   if (!u) throw new Error('unknown unit ' + lit.u);
   if (lit.u === 'deg') return { value: norm(decimalToDouble(lit.q) * DEG), dim: u[2] };
@@ -159,7 +159,7 @@ const isTypedLiteral = (x) => x && typeof x === 'object' && !Array.isArray(x)
 
 // Shape rules for canonical AST nodes that the tools rely on: a ref names an input, derived
 // value or context by strings only; a lit holds one value and, for quantities, a dimension.
-export function checkAst(n) {
+function checkAst(n) {
   if (n.op === 'ref' && !(n.args.length > 0 && n.args.every((a) => typeof a === 'string'))) throw new Error('malformed ref ' + JSON.stringify(n));
   if (n.op === 'lit' && !(n.args.length === 1 || n.args.length === 2)) throw new Error('malformed lit ' + JSON.stringify(n));
 }
@@ -212,7 +212,9 @@ export function lower(doc) {
 // ---------- digests ----------
 const stripPin = (p) => p.split('@')[0];
 // Column roles that never affect evaluation.
-export const NON_EVALUATION_ROLES = new Set(['property', 'article', 'gtin', 'gln', 'status', 'successor', 'validFrom', 'validTo', 'text']);
+const NON_EVALUATION_ROLES = new Set(['property', 'article', 'gtin', 'gln', 'status', 'successor', 'validFrom', 'validTo', 'text']);
+// Catalog column role to its field in ifclite::param::catalog.
+export const ROLE_FIELD = { article: 'articleNumber', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', text: 'text' };
 function stripColumns(t) {
   for (const [cid, col] of Object.entries(t.columns || {})) {
     if (NON_EVALUATION_ROLES.has(col.role)) {
@@ -257,7 +259,7 @@ export function packageEvaluationProjection(pkg) {
   return d;
 }
 
-export const INPUT_KEY_PREFIXES = ['ifclite::param::value::', 'ifclite::param::bind::', 'ifclite::param::slot::'];
+const INPUT_KEY_PREFIXES = ['ifclite::param::value::', 'ifclite::param::bind::', 'ifclite::param::slot::'];
 export function inputsHash(attrs) {
   const A = {};
   for (const [k, v] of Object.entries(attrs)) {
@@ -275,6 +277,23 @@ export function bakedNode(attributes, inherits) {
   if (inherits && Object.keys(inherits).length) node.inherits = inherits;
   return { node, outputDigest, path };
 }
+// Normalised input values for sourceHash: every declared input after defaults, a material as its
+// node path, a slot as its unpinned definition and values, an unset optional as null.
+export function normValues(doc, given) {
+  const out = {};
+  for (const [id, inp] of Object.entries(doc.inputs)) {
+    const v = given[id];
+    if (inp.type === 'material') out[id] = v?.ref;
+    else if (inp.type.slot) { const s = v || inp.default; out[id] = { definition: stripPin(s.definition), values: s.values || {} }; }
+    else out[id] = v !== undefined && v !== null ? v : (inp.default !== undefined ? si(inp.default) : null);
+  }
+  return out;
+}
+// sourceHash preimage; values are the given input values before normalisation.
+export const sourcePreimage = (doc, { values, context = {}, uses = {}, packages = {}, profile, cuts = [] }) => ({
+  v: 'ifcx-param-source/1', language: doc.language, definition: evaluationDigest(doc), uses, packages,
+  bakeProfile: effectiveProfile(doc, profile), values: normValues(doc, values), context, cuts,
+});
 // Effective bake profile: Body plus each listed identifier the definition declares, sorted.
 // Envelopes declare Clearance.
 export function effectiveProfile(doc, profile) {
@@ -306,30 +325,29 @@ export function evaluator(doc, given, packages = {}) {
     if (doc.derived?.[name]) { derived[name] = ev(doc.derived[name].expr); return derived[name]; }
     throw new Error('unbound name ' + name);
   };
-  const num = (n) => ev(n);
   const ev = (n) => {
     checkAst(n);
     const a = n.args;
     switch (n.op) {
       case 'lit': return typeof a[0] === 'object' && a[0] !== null && 'enum' in a[0] ? a[0].member : a[0];
       case 'ref': return get(a[0]);
-      case '+': return finite(num(a[0]) + num(a[1]));
-      case '-': return finite(num(a[0]) - num(a[1]));
-      case '*': return finite(num(a[0]) * num(a[1]));
-      case '/': { const d = num(a[1]); if (d === 0) throw new Error('division by zero'); return finite(num(a[0]) / d); }
-      case 'neg': return finite(-num(a[0]));
-      case '<': return num(a[0]) < num(a[1]);
-      case '<=': return num(a[0]) <= num(a[1]);
-      case '>': return num(a[0]) > num(a[1]);
-      case '>=': return num(a[0]) >= num(a[1]);
+      case '+': return finite(ev(a[0]) + ev(a[1]));
+      case '-': return finite(ev(a[0]) - ev(a[1]));
+      case '*': return finite(ev(a[0]) * ev(a[1]));
+      case '/': { const d = ev(a[1]); if (d === 0) throw new Error('division by zero'); return finite(ev(a[0]) / d); }
+      case 'neg': return finite(-ev(a[0]));
+      case '<': return ev(a[0]) < ev(a[1]);
+      case '<=': return ev(a[0]) <= ev(a[1]);
+      case '>': return ev(a[0]) > ev(a[1]);
+      case '>=': return ev(a[0]) >= ev(a[1]);
       case '==': return ev(a[0]) === ev(a[1]);
       case '!=': return ev(a[0]) !== ev(a[1]);
       case '&&': return ev(a[0]) && ev(a[1]);
       case '||': return ev(a[0]) || ev(a[1]);
       case '!': return !ev(a[0]);
-      case 'sin': return finite(Math.sin(num(a[0])));
-      case 'cos': return finite(Math.cos(num(a[0])));
-      case 'tan': return finite(Math.tan(num(a[0])));
+      case 'sin': return finite(Math.sin(ev(a[0])));
+      case 'cos': return finite(Math.cos(ev(a[0])));
+      case 'tan': return finite(Math.tan(ev(a[0])));
       case 'isSet': {
         const name = a[0].op === 'ref' ? a[0].args[0] : null;
         if (!name || !(name in values)) throw new Error('isSet takes an input name');
@@ -397,7 +415,7 @@ export function envelopeMesh(e, ev) {
   return usdMesh(box(x0, x1, y0, y1, z0, z1));
 }
 // Lookup tables a definition pins as data packages: table name to {package, digest}.
-export const lookupPins = (doc) => Object.fromEntries(Object.entries(doc.tables || {}).filter(([, t]) => t.package).map(([k, t]) => [k, t]));
+export const lookupPins = (doc) => Object.fromEntries(Object.entries(doc.tables || {}).filter(([, t]) => t.package));
 
 // ---------- meshes (illustrative bake; coordinates rounded to 1 micrometre) ----------
 const r6 = (v) => { const x = Math.round(v * 1e6) / 1e6; return x === 0 ? 0 : x; };

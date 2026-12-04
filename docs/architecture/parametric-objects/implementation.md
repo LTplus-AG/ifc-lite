@@ -63,6 +63,13 @@ What callers learn:
 package and Python wheel of the evaluator and suite follow in M1d. Its dependency weight is
 an engineering risk ([below](#engineering-risks)).
 
+**Second evaluator.** `packages/param-ts` is the second evaluator of
+[ADR 0013](adr/0013-conformance-and-second-implementation.md). Milestone exits up to M3 need
+`rust/param` and the suite. `param-ts` grows alongside; record-level parity over the whole
+suite is an M4 exit. It shares the normative math, so it does not count as an external
+implementation; a formal submission needs one implementer outside ifc-lite to pass the
+catalog suite.
+
 **Hashing in two languages.** `rust/param` is the source of truth for every ifcx-param hash,
 with one exception: readers without an evaluator need `inputsHash` and the baked-node
 verifier in TypeScript (`packages/ifcx`), so those two hashes are also computed there. No RFC
@@ -221,7 +228,9 @@ invisible frames are not eligible for meshing (`rust/imported-geometry/src/graph
 so ifc-lite subtracts nothing at load. M2 adds `BodyBase`/`Body` cutting as in
 [ADR 0009](adr/0009-object-interface-anchors-ports-voids.md). The wall-join module writes
 STEP and refuses IFC5 (`apps/viewer/src/store/slices/mutation-wall-joins.ts:42`), so M3 adds
-an IFCX-native join seam. `rust/param` diagnostics go to the load diagnostics and the
+an IFCX-native join seam. The Rust layer slicer (`material_layer_index.rs` in
+`rust/geometry`) refuses layers with offsets or taper, which M3 layer sets need.
+`rust/param` diagnostics go to the load diagnostics and the
 property panel.
 
 ### Importers and CLI (M1b)

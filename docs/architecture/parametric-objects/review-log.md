@@ -120,9 +120,7 @@ hashing steps in the implementation plan.
 
 ## State after round 5
 
-Ran natively: example generation reproduces the committed files byte for byte; both IFCX
-files pass offline recomputation and the reference validator's single-file load; 26 mutation
-and evaluator cases behave as stated; ifc-lite's parser reads both files.
+What ran is in [what was run](examples/README.md#what-was-run).
 
 Not run: any evaluator other than the example tools' scalar evaluator using JavaScript's
 `Math`; revolve tessellation and wasm32 output; IFC export; performance; the ETIM MC

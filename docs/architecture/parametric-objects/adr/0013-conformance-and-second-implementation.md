@@ -6,8 +6,8 @@ decision-makers: Louis Trümpler
 
 # Conformance suite; Rust reference plus a second TypeScript evaluator
 
-**Release:** v1.0. The suite grows one subset per release; `param-ts` parity over the
-whole suite is an M4 (v1.3) exit.
+**Release:** v1.0. The suite grows one subset per release; second-evaluator parity over the
+whole suite is planned for v1.3.
 
 
 ## Context and Problem Statement
@@ -27,18 +27,17 @@ leaves geometry ops with one implementation.
 ## Decision Outcome
 
 Chosen option: "Rust and a second TS evaluator, down to records". Both evaluators are
-planned; neither exists yet. `rust/param` will be the reference. `packages/param-ts` will be written
-from the spec by a different author and cover the whole evaluation: expressions, units,
-tables, nested definitions, op graph, datums (v1.1) and procedural records.
+planned; neither exists yet. The Rust evaluator will be the reference. The TypeScript
+evaluator will be written from the spec by a different author and cover the whole
+evaluation: expressions, units, tables, nested definitions, op graph, datums (v1.1) and
+procedural records.
 
 Both will run the same pinned reference math library
-([0004](0004-numeric-determinism.md)): the Rust crate links it as source, `param-ts` loads
-it as a wasm module. The library is a normative artifact, not the thing under test.
-
-Sequencing: milestone exits up to M3 need `rust/param` and the suite. `param-ts` grows
-alongside; record-level parity over the whole suite is an M4 exit. `param-ts` does not
-count as an external implementation: it shares the normative math, and a formal submission
-needs one implementer outside ifc-lite to pass the catalog suite.
+([0004](0004-numeric-determinism.md)). The library is a normative artifact, not the thing
+under test. Because it shares that library, the second evaluator does not count as an
+external implementation: a formal submission needs an external implementer to pass the
+catalog suite. Modules and milestone sequencing are in the
+[implementation plan](../implementation.md#modules).
 
 The suite is data: definitions, inputs, expected outputs and expected errors, organised by
 release. It will be published standalone with the reference evaluator, so an external
@@ -65,11 +64,11 @@ implementer can run it without ifc-lite's build.
   the instance pending and is not conformance-tested.
 * The proposed runner would test each table row, range boundary and published flex case.
 
-By v1.0, `rust/param` runs the catalog suite; `param-ts` reaches record-level parity only at
-M4. No second mesh implementation is required for v1.0.
+By v1.0, the reference evaluator runs the catalog suite. No second mesh implementation is
+required for v1.0.
 
 ### Consequences
 
 * Spec ambiguities in geometry ops surface as record disagreements.
-* `param-ts` is a large job and independence needs a second author.
+* The second evaluator is a large job and independence needs a second author.
 * Mesh agreement rests on one kernel until a third party implements meshing.

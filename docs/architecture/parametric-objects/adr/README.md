@@ -16,10 +16,7 @@ Status values: `accepted` means the decision is unchanged since the owner's desi
 interview; `draft` means it was written or changed in review and awaits the owner. Every
 ADR is currently a draft; the last column says what differs from the interview decision.
 
-Each ADR has a `**Release:**` line naming the first release it applies to: v1.0 catalog
-products (M0 to M1d), v1.1 hosted openings (M2), v1.2 layered and linear systems (M3),
-v1.3 generative assemblies (M4). Where parts of one decision arrive later, the line says so.
-The cut of features into these releases was made in review and is itself a draft.
+Each ADR has a `**Release:**` line naming the first [release](../README.md#releases) it applies to.
 
 | ADR | Title | Release | Status | Differs from the interview |
 |---|---|---|---|---|

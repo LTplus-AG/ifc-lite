@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import {
   jcs, sha, digestOf, uuidv5, URL_NS, ID_NS, lower, evaluationDigest, packageEvaluationProjection, inputsHash,
   bakedNode, definitionKey, si, box, merge, translate, cylinderZ, hollowBend, usdMesh, stats, globalId,
-  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh,
+  effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, ROLE_FIELD, sourcePreimage,
 } from './lib.mjs';
 
 const [EX, STOCK, LOG] = process.argv.slice(2);
@@ -82,6 +82,7 @@ const str = { dataType: 'String' }; const real = { dataType: 'Real' };
 const opt = (d) => ({ ...d, optional: true });
 const arr = (value, extra = {}) => ({ dataType: 'Array', arrayRestrictions: { value, ...extra } });
 const enumOf = (options) => ({ dataType: 'Enum', enumRestrictions: { options } });
+const cutsSchema = opt(arr(obj({ child: str, void: str, digest: str, transform: arr(arr(real, { min: 4, max: 4 }), { min: 4, max: 4 }) })));
 const coreSchemas = {
   'ifclite::param::ref': { value: obj({ definition: str, digest: str }) },
   'ifclite::param::row': S('String'),
@@ -94,8 +95,7 @@ const coreSchemas = {
   'ifclite::param::derived': { value: obj({
     inputsHash: str, sourceHash: str, dependencies: { dataType: 'Object' }, outputDigest: { dataType: 'Object' },
     context: opt({ dataType: 'Object' }), outputs: opt({ dataType: 'Object' }), ports: opt({ dataType: 'Object' }),
-    cuts: opt(arr(obj({ child: str, void: str, digest: str, transform: arr(arr(real, { min: 4, max: 4 }), { min: 4, max: 4 }) }))),
-    baseKnown: opt({ dataType: 'Boolean' }), evaluator: str, language: str, tolerance: real,
+    cuts: cutsSchema, baseKnown: opt({ dataType: 'Boolean' }), evaluator: str, language: str, tolerance: real,
   }) },
   'ifclite::param::baked': { value: obj({ outputDigest: str }) },
   'ifclite::param::bakeProfile': { value: obj({ representations: arr(str), cutHeight: opt({ dataType: 'Real', quantityKind: 'Length' }) }) },
@@ -104,8 +104,7 @@ const coreSchemas = {
 };
 // The v1.1 preview's plain host record has no inputs, so its record type is looser there.
 const plainHostDerived = { value: obj({ sourceHash: str, outputDigest: { dataType: 'Object' },
-  cuts: opt(arr(obj({ child: str, void: str, digest: str, transform: arr(arr(real, { min: 4, max: 4 }), { min: 4, max: 4 }) }))),
-  baseKnown: opt({ dataType: 'Boolean' }), inputsHash: opt(str), dependencies: opt({ dataType: 'Object' }),
+  cuts: cutsSchema, baseKnown: opt({ dataType: 'Boolean' }), inputsHash: opt(str), dependencies: opt({ dataType: 'Object' }),
   context: opt({ dataType: 'Object' }), outputs: opt({ dataType: 'Object' }), ports: opt({ dataType: 'Object' }),
   evaluator: str, language: opt(str), tolerance: opt(real) }) };
 // Generated schema: one entry per input, from the canonical definition.
@@ -124,21 +123,9 @@ function generatedSchemas(c) {
   }
   return out;
 }
-// Normalised input values for sourceHash: every declared input after defaults, unset optional as null.
-function normValues(c, given) {
-  const out = {};
-  for (const [id, inp] of Object.entries(c.doc.inputs)) {
-    const v = given[id];
-    if (inp.type === 'material') { if (!v) throw new Error('material must resolve to a node: ' + id); out[id] = v.ref; }
-    else if (inp.type.slot) { const s = v || inp.default; out[id] = { definition: s.definition.split('@')[0], values: s.values || {} }; }
-    else if (v !== undefined) out[id] = v;
-    else out[id] = inp.default !== undefined ? si(inp.default) : null;
-  }
-  return out;
-}
-function sourceHash(c, { values, context = {}, uses = {}, packages = {}, profile, cuts = [] }, tag) {
-  const pre = { v: 'ifcx-param-source/1', language: c.doc.language, definition: c.evalDigest, uses, packages,
-    bakeProfile: effectiveProfile(c.doc, profile), values: normValues(c, values), context, cuts };
+function sourceHash(c, opts, tag) {
+  for (const [id, inp] of Object.entries(c.doc.inputs)) if (inp.type === 'material' && !opts.values[id]) throw new Error('material must resolve to a node: ' + id);
+  const pre = sourcePreimage(c.doc, opts);
   const h = digestOf(pre);
   say(`  sourceHash ${tag}: ${h}`); say(`    preimage ${jcs(pre)}`);
   return h;
@@ -147,6 +134,10 @@ const docNode = (c) => ({ name: `definition:${c.digest.slice(7)}`, node: { path:
 const authored = (name) => uuidv5(URL_NS, `urn:ifcx-param:example:${name}`);
 const cls = (code) => ({ code, uri: `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/${code}` });
 const mat = (code) => ({ 'bsi::ifc::material': { code, uri: `https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/${code}` } });
+// Reads a named input or derived value through an evaluator.
+const refReader = (ev) => (n) => ev({ op: 'ref', args: [n] });
+// Evaluator, language and tolerance written into every derived record.
+const STAMP = { evaluator: 'ifcx-param-example-build/1', language: 'ifcx-param/1.0', tolerance: 1e-6 };
 const T = (x, y, z) => [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, y, z, 1]];
 const meshReport = (label, m) => { const s = stats(m); say(`  mesh ${label}: ${s.vertices} vertices, ${s.triangles} triangles, volume ${s.volume.toFixed(9)} m3, bbox ${JSON.stringify(s.bbox)}`); };
 const header = (id) => ({ id, ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'ifcx-param example', timestamp: '2026-12-04T00:00:00Z' });
@@ -224,7 +215,7 @@ say('\n== catalog-products.ifcx (v1.0)');
       sourceHash: sourceHash(c, { values: vals, profile, packages: pk.source }, tag),
       dependencies: dependencies(c, {}, pk.dependencies),
       outputDigest: Object.fromEntries(Object.entries(baked).map(([k, b]) => [k, b.outputDigest])),
-      ports, evaluator: 'ifcx-param-example-build/1', language: c.doc.language, tolerance: 1e-6,
+      ports, ...STAMP, language: c.doc.language,
     } };
   }
 
@@ -236,8 +227,7 @@ say('\n== catalog-products.ifcx (v1.0)');
     for (const [col, spec] of Object.entries(cols)) if (spec.role === 'input' && row[col] !== null) vals[col] = si(row[col]);
     const ev = evaluator(basin.doc, vals).ev;
     const catalog = { manufacturer: basin.doc.manufacturer, uri: basin.doc.uri };
-    const roleField = { article: 'articleNumber', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', text: 'text' };
-    for (const [col, spec] of Object.entries(cols)) if (roleField[spec.role] && row[col] !== null) catalog[roleField[spec.role]] = row[col];
+    for (const [col, spec] of Object.entries(cols)) if (ROLE_FIELD[spec.role] && row[col] !== null) catalog[ROLE_FIELD[spec.role]] = row[col];
     // property columns write their cell to the named property key on the type node.
     const rowProps = Object.fromEntries(Object.entries(cols).filter(([col, spec]) => spec.role === 'property' && row[col] !== null).map(([col, spec]) => [spec.property, si(row[col])]));
     Object.assign(catalog, { disclaimer: basin.doc.disclaimer, package: `${basinPkg.doc.id}@${basinPkg.doc.version}`, digest: basinPkg.digest });
@@ -252,9 +242,9 @@ say('\n== catalog-products.ifcx (v1.0)');
       ...rowProps,
     };
     // Bake: bowl block and waste tail cylinder (sketch, worked example), plus the two envelopes.
-    const w = ev({ op: 'ref', args: ['width'] }); const d = ev({ op: 'ref', args: ['depth'] });
-    const bh = ev({ op: 'ref', args: ['bowlHeight'] }); const wd = ev({ op: 'ref', args: ['wasteDiameter'] });
-    const wasteY = ev({ op: 'ref', args: ['wasteY'] }); const tailBottom = ev({ op: 'ref', args: ['tailBottom'] });
+    const g = refReader(ev);
+    const w = g('width'); const d = g('depth'); const bh = g('bowlHeight'); const wd = g('wasteDiameter');
+    const wasteY = g('wasteY'); const tailBottom = g('tailBottom');
     const mesh = usdMesh(merge(box(-w / 2, w / 2, -d, 0, -bh, 0), cylinderZ(0, wasteY, tailBottom, -bh, wd / 2, 16)));
     meshReport(`basin ${rowId} Body`, mesh);
     const baked = { Body: bakedNode({ 'usd::usdgeom::mesh': mesh }, { material: P.ceramic }), ...bakeEnvelopes(basin, ev, `basin ${rowId}`, profile) };
@@ -279,7 +269,7 @@ say('\n== catalog-products.ifcx (v1.0)');
       [`ifclite::param::value::${ek}::material`]: vals.material,
       ...evalProperties(elbow, ev),
     };
-    const g = (n) => ev({ op: 'ref', args: [n] });
+    const g = refReader(ev);
     const od = g('od'); const wall = g('wall'); const R = g('radius'); const setback = g('setback'); const a = vals.angle;
     const body = usdMesh(translate(hollowBend(R, od / 2, od / 2 - wall, a, 8, 16), -R, -setback, 0));
     meshReport('elbow Body', body);
@@ -360,10 +350,12 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   const bVoid = bakedNode({ 'usd::usdgeom::mesh': voidMesh, ...invisible }, {});
 
   // Handles: shared children, one baked Body shared by content path.
-  const hMesh = usdMesh(merge(box(-0.026, 0.026, -0.026, 0.026, 0, 0.01), box(-0.008, 0.008, -0.008, 0.008, 0.01, 0.045), box(-0.01, 0.01, -0.008, 0.12, 0.045, 0.065)));
+  const hVals = { projection: 0.065, roseDiameter: 0.052, leverLength: 0.12, material: { ref: P.steel } };
+  const gh = refReader(evaluator(handle.doc, hVals).ev);
+  const rose = gh('roseDiameter') / 2; const proj = gh('projection'); const neckTop = proj - 0.02;
+  const hMesh = usdMesh(merge(box(-rose, rose, -rose, rose, 0, 0.01), box(-0.008, 0.008, -0.008, 0.008, 0.01, neckTop), box(-0.01, 0.01, -0.008, gh('leverLength'), neckTop, proj)));
   meshReport('handle Body', hMesh);
   const bHandle = bakedNode({ 'usd::usdgeom::mesh': hMesh }, { material: P.steel });
-  const hVals = { projection: 0.065, roseDiameter: 0.052, leverLength: 0.12, material: { ref: P.steel } };
   const handles = {};
   for (let i = 0; i < 2; i++) {
     const keyName = `sash${i + 1}`;
@@ -380,7 +372,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
       sourceHash: sourceHash(handle, { values: hVals, context: { handedness: 'normal' }, profile }, `handle:${keyName}`),
       dependencies: dependencies(handle),
       outputDigest: { Body: bHandle.outputDigest }, context: { handedness: 'normal' },
-      evaluator: 'ifcx-param-example-build/1', language: 'ifcx-param/1.0', tolerance: 1e-6,
+      ...STAMP,
     };
     handles[`handle:${keyName}`] = path;
     say(`  handle:${keyName} path ${path} GlobalId ${globalId(path)} inputsHash ${attrs['ifclite::param::derived'].inputsHash}`);
@@ -399,7 +391,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
     dependencies: dependencies(window_, { 'handle:sash1': handle.digest, 'handle:sash2': handle.digest }),
     outputDigest: { 'Body.frameMaterial': bFrame.outputDigest, 'Body.glazingMaterial': bGlass.outputDigest, Void: bVoid.outputDigest },
     context: { host: { thickness: th } }, outputs: {},
-    evaluator: 'ifcx-param-example-build/1', language: 'ifcx-param/1.0', tolerance: 1e-6,
+    ...STAMP,
   };
   say(`  window occurrence inputsHash ${occAttrs['ifclite::param::derived'].inputsHash}`);
   data.push({ path: P.occ, inherits: { windowType: P.type },
@@ -421,7 +413,7 @@ say('\n== casement-in-wall.ifcx (v1.1 preview)');
   data.splice(1, 0, { path: P.wall, inherits: { material: P.concrete },
     children: { BodyBase: bBase.path, Body: bCut.path, Window_17: P.occ },
     attributes: { 'bsi::ifc::class': cls('IfcWall'), 'bsi::ifc::prop::Width': th,
-      'ifclite::param::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: 'ifcx-param-example-build/1' } } });
+      'ifclite::param::derived': { sourceHash: wallSource, outputDigest: { BodyBase: bBase.outputDigest, Body: bCut.outputDigest }, cuts, baseKnown: true, evaluator: STAMP.evaluator } } });
   data.push(bBase.node, bCut.node);
   const file = finishFile('example-casement-in-wall', data, { ...generatedSchemas(window_), ...generatedSchemas(handle) },
     { 'ifclite::param::derived': plainHostDerived });

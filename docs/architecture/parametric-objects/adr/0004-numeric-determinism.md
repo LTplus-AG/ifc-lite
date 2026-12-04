@@ -13,9 +13,6 @@ decision-makers: Louis Trümpler
 
 `sourceHash` and conformance need reproducible numbers. JavaScript `Math.sin` and its
 relatives may differ between engines by spec ([07](../research/07-ecosystem-runtime.md)).
-Existing ifc-lite fixture manifests require identical position hashes on x86_64, arm64 and
-wasm32, with an exception for normals on curved profiles
-([06](../research/06-ifclite-seams.md)); the proposed evaluator has no equivalent result.
 Leaving the choice of elementary functions to each implementer would make every one of them
 find or prove a suitable library.
 
@@ -34,11 +31,9 @@ Chosen option: "one pinned reference math library, bit-identical scalars, tolera
   extended precision.
 * **Reference math library.** The standard will ship one implementation of `sin`, `cos`,
   `tan` and `atan2` as Rust source and as a small wasm module. `sqrt` is the IEEE
-  operation. Every evaluator runs that algorithm; none may call platform trig. The
-  second TypeScript evaluator will load the wasm module, so the library is a
-  normative artifact, not the thing under test. M0 chooses between a pinned pure-Rust crate
-  (pxfm's non-FMA path, subject to review) and a hand port, by experiment, compares
-  candidates for size and licensing, and records the result here.
+  operation. Every evaluator runs that algorithm; none may call platform trig. The library
+  is a normative artifact, not the thing under test. The chosen library is recorded here;
+  the candidates are in the [implementation plan](../implementation.md#m0-specification-deliverables).
 * `round` ties to even. NaN never occurs: non-finite is an error. One conformance case per
   tie and per signed-zero input.
 * **Records.** Conformance would require bit-identical canonical records

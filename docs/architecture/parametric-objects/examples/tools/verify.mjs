@@ -10,10 +10,8 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
   jcs, sha, digestOf, uuidv5, ID_NS, evaluationDigest, packageEvaluationProjection, inputsHash, si, definitionKey,
-  globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins,
+  globalId, effectiveProfile, evaluator, runFlex, evalPorts, envelopeMesh, lookupPins, outputPreimage, ROLE_FIELD, sourcePreimage,
 } from './lib.mjs';
-
-const ROLE_FIELD = { article: 'articleNumber', gtin: 'gtin', gln: 'gln', status: 'status', successor: 'successor', validFrom: 'validFrom', validTo: 'validTo', text: 'text' };
 
 export function verify(file) {
   const lines = []; let checks = 0; let fails = 0;
@@ -66,7 +64,7 @@ export function verify(file) {
     const m = n.attributes?.['ifclite::param::baked'];
     if (!m) continue;
     const { 'ifclite::param::baked': _, ...attributes } = n.attributes;
-    const d = digestOf({ attributes, inherits: n.inherits || {} });
+    const d = digestOf(outputPreimage(attributes, n.inherits));
     ok(m.outputDigest === d, `baked marker digest ${n.path}`);
     ok(n.path === uuidv5(ID_NS, 'baked/' + d), `baked path ${n.path}`);
     const mesh = attributes['usd::usdgeom::mesh'];
@@ -119,12 +117,13 @@ export function verify(file) {
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
     const key = definitionKey(doc.id);
+    // Values as written on the node; the evaluator gets the scalar ones.
     const values = {}; const given = {};
     for (const [id, inp] of Object.entries(doc.inputs)) {
       const v = A[`ifclite::param::value::${key}::${id}`] ?? A[`ifclite::param::slot::${key}::${id}`];
-      if (inp.type === 'material') values[id] = v?.ref;
-      else if (inp.type.slot) { const s = v || inp.default; values[id] = { definition: s.definition.split('@')[0], values: s.values || {} }; }
-      else { values[id] = v !== undefined && v !== null ? v : (inp.default !== undefined ? si(inp.default) : null); if (v !== undefined) given[id] = v; }
+      if (v === undefined) continue;
+      values[id] = v;
+      if (inp.type !== 'material' && !inp.type.slot) given[id] = v;
     }
     // Use sites: generated children that carry their own pin.
     const uses = {}; const usePins = {};
@@ -138,8 +137,7 @@ export function verify(file) {
     const pk = resolvePackages(doc, ` for ${n.path}`);
     ok(same(rec.dependencies?.packages, pk.deps), `dependencies.packages ${n.path}`);
     const eff = effectiveProfile(doc, profile);
-    const pre = { v: 'ifcx-param-source/1', language: doc.language, definition: evaluationDigest(doc), uses, packages: pk.source,
-      bakeProfile: eff, values, context: rec.context || {}, cuts: rec.cuts || [] };
+    const pre = sourcePreimage(doc, { values, uses, packages: pk.source, profile, context: rec.context || {}, cuts: rec.cuts || [] });
     expected.set(n.path, { inputsHash: inputsHash(A), sourceHash: digestOf(pre) });
     ok(rec.sourceHash === digestOf(pre), `sourceHash ${n.path}`);
     // Children named after the effective bake profile's identifiers only (Void is v1.1).

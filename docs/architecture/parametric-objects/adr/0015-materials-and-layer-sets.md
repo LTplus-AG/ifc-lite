@@ -12,9 +12,9 @@ decision-makers: Louis Trümpler
 ## Context and Problem Statement
 
 Manufacturer doors carry frame and panel material parameters. Takeoff, rendering and IFC
-export need materials, walls need layer sets and mullions need profile sets. ifc-lite's
-Rust layer slicer (`material_layer_index.rs` in `rust/geometry`) refuses layers with
-offsets or taper.
+export need materials, walls need layer sets and mullions need profile sets. Existing layer
+slicers can refuse layers with offsets or taper
+([implementation plan](../implementation.md#hosts-joins-and-diagnostics-v11-v12)).
 
 ## Considered Options
 

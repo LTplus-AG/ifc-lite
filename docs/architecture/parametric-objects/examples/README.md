@@ -32,23 +32,12 @@ Every step ran natively on 2026-12-04 in a standalone copy of this folder, follo
 (`ifc@v5a`, `prop@v5a`, `usd@v1`) were fetched once from ifcx.dev; the layer stack check in
 step 4 fetches them again.
 
-1. **Generation.** `node tools/build.mjs . ../schemas ../build.log` lowers every source
-   definition with the [lowering rules](../spec-sketch.md#lowering), writes the canonical
-   packages and handle, bakes the meshes and writes both IFCX files. All 7 source
+1. **Generation.** `node tools/build.mjs . ../schemas ../build.log`. All 7 source
    definitions lower without error (wall 22, railing 31, stair 47, window 148, door 86, basin
    29, elbow 25 expressions). The five v1.0 flex cases pass bit-exact with the example
    tool's scalar evaluator. The output matched the committed files byte for byte.
-2. **Recomputation from the file alone.** `node tools/verify.mjs <file.ifcx>` exits 1 on any
-   failure. It recomputes, with the preimages in the [sketch](../spec-sketch.md#hashes):
-   embedded document paths and project child names, canonical form and identity fields;
-   lookup packages resolved and their digests in `dependencies.packages` and `sourceHash`;
-   flex cases of definitions without host context; every baked node's `outputDigest`,
-   content path and non-empty mesh; baked child edges against each record's `outputDigest`
-   map, in both directions; `inputsHash` and `sourceHash`; the plain wall's `cuts`; pinned
-   `id@version`; properties, the whole port map and, under `Clearance`, envelope meshes;
-   classification and catalog fields present exactly when the source supplies them;
-   `property` targets; row input values only under `mustMatchRow`; generated child paths.
-   What it does not check is listed in [tools/README.md](tools/README.md#what-verifymjs-does-not-check).
+2. **Recomputation from the file alone.** `node tools/verify.mjs <file.ifcx>`
+   ([what it checks](tools/README.md#what-verifymjs-checks)):
 
    ```
    catalog-products.ifcx: 163 checks, 0 failures
@@ -57,12 +46,8 @@ step 4 fetches them again.
      generated child handle:sash1 -> c79d1f0d-8531-5a03-ac5b-b70f4e291478, GlobalId 37dHyDXJ5Q0wnRjmzEAHHu
    ```
 
-   `node tools/selftest.mjs .` applies 19 mutations to `catalog-products.ifcx` (edited
-   cells, repins, a stale copied field, removed digests and documents, invented or removed
-   classification, `mustMatchRow` on and off, a bake profile without `Clearance`) and 7
-   direct evaluator cases (unset reads, `isSet`, defaults, an optional port field, the
-   handle's references). Each is caught or correctly ignored as stated:
-   `26 cases, 0 disagreements`, exit 0.
+   `node tools/selftest.mjs .` ([cases](tools/README.md#what-selftestmjs-mutates)): every case
+   is caught or correctly ignored as stated, `26 cases, 0 disagreements`, exit 0.
 3. **ifc-lite parser.** `IFCX_DIST=<dist> node tools/check-ifclite.mjs <file.ifcx>` with
    `parseIfcx` from `packages/ifcx/dist` built at ifc-lite 07846545df, whose
    `packages/ifcx/src` is identical to this branch:
@@ -79,11 +64,8 @@ step 4 fetches them again.
    ```
 
    `Clearance` children carry `usd::usdgeom::visibility` set to `invisible` and produce no render mesh.
-4. **bSI reference validator**, buildingSMART/IFC5-development at 1a63082.
-   `tools/check-bsi.mts` runs the single-file load with schema validation on and nothing
-   fetched (`LoadIfcxFile(file, true, true)`) and exits 1 on any validator error.
-   `tools/check-bsi-stack.mts` runs the layer stack builder over the network and exits 1 on
-   a build error.
+4. **bSI reference validator**, buildingSMART/IFC5-development at 1a63082:
+   `tools/check-bsi.mts` and `tools/check-bsi-stack.mts`.
 
    ```
    catalog-products.ifcx: validator errors: 0, exit 0; layer stack BUILD OK, exit 0

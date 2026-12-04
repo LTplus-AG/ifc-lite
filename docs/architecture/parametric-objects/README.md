@@ -26,19 +26,12 @@ code, an open conformance suite with public examples, and carriage in IFCX with 
 geometry ([comparison](proposal.md#iso-16757-and-vdi-3805)).
 
 There is no reference or conforming evaluator. The example scripts and review prototypes
-exercise limited subsets. The sketch gives the most detail for catalog products; grammar,
-operation schemas, and several reader and export rules are still open.
+exercise limited subsets.
 
 ## The question for the IFCX group
 
-Is an optional, namespaced extension that carries a parametric definition next to stored
-geometry the right boundary, and who owns schema registration for such extensions?
-
-## Later steps
-
-We seek informal input on that question now. A formal submission would follow only after the
-[evidence gate](proposal.md#evidence-gate): external publishers, an implementation outside
-ifc-lite that passes the suite, and an IFC4 export that opens in Revit and Archicad.
+We ask the IFCX group whether an optional, namespaced extension is the right boundary and who
+registers its schemas ([the ask and the evidence gate](proposal.md#what-we-ask-of-buildingsmart-now)).
 
 ## Documents
 

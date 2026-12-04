@@ -1,5 +1,11 @@
 # @ifc-lite/viewer
 
+## 7.6.3
+
+### Patch Changes
+
+- [#12597](https://github.com/LTplus-AG/ifc-lite/pull/12597) [`681e969`](https://github.com/LTplus-AG/ifc-lite/commit/681e9691513fdd57d943a9f740ac9ef0a32775ec) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Space tags on the 2D plan now show the room name (`LongName`) after the number, for example `4 Schlafzimmer`, instead of the bare `Name`. A space whose `LongName` equals its `Name`, or has none, is unchanged.
+
 ## 7.6.2
 
 ### Patch Changes

@@ -330,11 +330,11 @@ export function tessellationRecord(tessellation: TessellationConversion, line: s
 /** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */
 export const tessellationApplies = (from: string, to: string): boolean => to === 'IFC2X3' && (from === 'IFC4' || from === 'IFC4X3');
 
-/** Whether `type` is written only into a converted set's records: with no source records to say a set consumes it, it stands alone and blocks the export (#12565). */
-export const consumedBySet = (type: string, from: string, to: string): boolean =>
-  tessellationApplies(from, to) && [POINTS, FACE, FACE_WITH_VOIDS].includes(type);
+/** Whether the conversion of `type` is planned from source records: a set from its Closed and faces; a point list, face or map from the set that consumes it. Without the records it cannot be planned and blocks the preview (#12565). */
+export const plannedFromRecords = (type: string, from: string, to: string): boolean =>
+  tessellationClassification(type, from, to, undefined) !== undefined;
 
-/** The loss-preview classification of a tessellation type going to IFC2X3 when no source records say more (#12565), or undefined for any other type. */
+/** The per-type classification of a tessellation type going to IFC2X3 (#12565), or undefined for any other type. The loss preview reads records instead; without them it blocks these types (`plannedFromRecords`). */
 export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
   if (!tessellationApplies(from, to)) return undefined;
   // Closed, and so the target, is a value of the record: without the record both are possible.

@@ -33,7 +33,7 @@ import { previewUpgradeDependents } from './schema-converter-unrooted-upgrade.js
 import { holdsValue } from './step-comment-skip.js';
 import { ORPHAN_DATE, orphanDateRecords } from './schema-calendar-dates.js';
 import { isRootedEntityType, missingTypeRoute } from './schema-untranslatable.js';
-import { consumedBySet, tessellationClassification } from './schema-converter-tessellation.js';
+import { plannedFromRecords, tessellationClassification } from './schema-converter-tessellation.js';
 import { previewTessellation } from './schema-converter-tessellation-preview.js';
 
 /** How one entity TYPE's data survives a schema conversion. */
@@ -288,7 +288,7 @@ export function analyzeConversionLoss(
     // @raw-entity-enumeration-ok this report describes the parsed file's schema-conversion losses
     for (const [sourceType, ids] of entityIndex.byType) {
       if (ids.length === 0) continue;
-      const info: EntityConversionInfo = !tessellated && consumedBySet(sourceType.toUpperCase(), fromSchema, toSchema)
+      const info: EntityConversionInfo = !tessellated && plannedFromRecords(sourceType.toUpperCase(), fromSchema, toSchema)
         ? { targetType: sourceType.toUpperCase(), kind: 'blocked', droppedAttributes: attrNameTable(fromSchema)?.get(sourceType.toUpperCase()) ?? [] }
         : classifyEntityTypeConversion(sourceType, fromSchema, toSchema);
       const isLoss = info.kind !== 'identity' && info.kind !== 'renamed';

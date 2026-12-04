@@ -325,12 +325,17 @@ ${shape(12, '#11')}`;
       expect((await preview(data)).entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ kind: 'lossy', droppedAttributes: ['CoordIndex'] });
     });
 
-    it('blocks a standalone point list when no source records say a set consumes it', async () => {
-      // Type-only input: the index names a type and its ids, and holds no record.
-      const entityIndex = { byType: new Map([['IFCCARTESIANPOINTLIST3D', [10]]]), byId: new Map() } as unknown as IfcDataStore['entityIndex'];
-      const report = analyzeConversionLoss({ entityIndex }, 'IFC4', 'IFC2X3');
-      expect(report.entries.find((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toMatchObject({ kind: 'blocked', expressIds: [10] });
-      expect(report.hasBlocking).toBe(true);
+    it.each(['IFC4', 'IFC4X3'] as const)('blocks every tessellation type from %s when no source records say how it is written', (from) => {
+      // Type-only input: the index names a type and its ids, and holds no record. A set's Closed and faces are values of
+      // its record, and a point list, face or map is written or left out by the set that consumes it: none of it can be planned.
+      for (const type of ['IFCPOLYGONALFACESET', 'IFCTRIANGULATEDFACESET', 'IFCCARTESIANPOINTLIST3D', 'IFCINDEXEDPOLYGONALFACE',
+        'IFCINDEXEDPOLYGONALFACEWITHVOIDS', 'IFCINDEXEDCOLOURMAP', 'IFCINDEXEDTRIANGLETEXTUREMAP']) {
+        const entityIndex = { byType: new Map([[type, [42]]]), byId: new Map() } as unknown as IfcDataStore['entityIndex'];
+        const report = analyzeConversionLoss({ entityIndex }, from, 'IFC2X3');
+        expect(report.entries.find((e) => e.sourceType === type), type).toMatchObject({ kind: 'blocked', expressIds: [42], targetType: type });
+        expect(report.entries.find((e) => e.sourceType === type)?.droppedAttributes, type).toEqual(expect.arrayContaining([expect.any(String)]));
+        expect(report.hasBlocking, type).toBe(true);
+      }
     });
 
     it('names the target each set is written as, and no other', async () => {

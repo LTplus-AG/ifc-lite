@@ -63,12 +63,12 @@ export function resolveSheetTitleBlock(titleBlock: TitleBlockConfig, ctx: SheetT
 
 type TitleBlockState = Pick<ReturnType<typeof useViewerStore.getState>, 'models' | 'anchorModelIdOverride' | 'ifcDataStore' | 'geometryResult' | 'modelPlacement'>;
 
-/** Every store field the printed title block depends on. */
-type PrintedTitleBlockState = TitleBlockState & Pick<ReturnType<typeof useViewerStore.getState>, 'drawing2DPlane' | 'sectionPlane'>;
+/** Every store field the printed title block and the sheet north arrow depend on. */
+export type PrintedTitleBlockState = TitleBlockState & Pick<ReturnType<typeof useViewerStore.getState>, 'drawing2DPlane' | 'sectionPlane'>;
 /**
  * The subscribed slice of the store. The return type makes the compiler demand
  * every field of {@link PrintedTitleBlockState}, so a new dependency cannot be
- * added to the type without also being subscribed to by {@link usePlacedTitleBlockFields}.
+ * added to the type without also being subscribed to by {@link usePrintedSheetState}.
  */
 const printedTitleBlockState = ({
   models, anchorModelIdOverride, ifcDataStore, geometryResult, modelPlacement, drawing2DPlane, sectionPlane,
@@ -153,6 +153,17 @@ export function printedTitleBlock(
  * subscribe to.
  */
 export function usePlacedTitleBlockFields(sheet: DrawingSheet | null): TitleBlockField[] {
-  const inputs = useViewerStore(useShallow(printedTitleBlockState));
+  const inputs = usePrintedSheetState();
   return useMemo(() => (sheet ? printedTitleBlock(sheet.titleBlock, sheet.scale.factor, undefined, {}, inputs).fields : []), [sheet, inputs]);
+}
+
+/**
+ * The store state a printed sheet reads (title block and north arrow), subscribed:
+ * a caller that hands it to `printedTitleBlock` and `sheetNorthArrow` re-renders when
+ * the anchor model, the models or the cut change. With `enabled` false (no sheet shown)
+ * it subscribes to nothing and returns `undefined`, which the resolvers read as
+ * `getState()`, so model streaming and colour edits do not re-render the caller.
+ */
+export function usePrintedSheetState(enabled = true): PrintedTitleBlockState | undefined {
+  return useViewerStore(useShallow((state: PrintedTitleBlockState) => (enabled ? printedTitleBlockState(state) : undefined)));
 }

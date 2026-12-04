@@ -1044,7 +1044,7 @@ This section lists the [evaluation errors](#error-kinds). An error propagates st
 | A failed `error` check | 5; 6 for a nested definition's check | [steps](#steps) 5 and 6 |
 | A [`repeat`](#repeat) `count` outside `0..max`, a duplicate `repeat` key, a malformed key, placing one `use` twice (1.1) | 6 | [`repeat`](#repeat), [Generated identity](#generated-identity) |
 | The geometry errors | 6 | after the [Ops](#ops) table |
-| A boolean the kernel rejects; a supplied mesh in a `difference` operand that step 3 did not reject | 7 | [step 7](#steps), [Supplied meshes](#supplied-meshes) |
+| A boolean the kernel rejects; a supplied mesh in a `difference` operand that step 3 missed | 7 | [step 7](#steps), [Supplied meshes](#supplied-meshes) |
 
 Derived values are evaluated on demand: an error stops evaluation only when it reaches a geometry
 argument, a port, or an `ifc` or property value; one that reaches a check fails that check (step 5
@@ -1098,9 +1098,9 @@ arguments, and an error that reaches only an envelope the effective profile leav
    expanded uses are checked: those inside the effective profile and in taken `when` and `switch`
    branches.
 7. **Mesh** in a cancellable worker, under the [segment-count rule](#tessellation) and the
-   [mesh rules](#meshes). Before any kernel work, a supplied mesh in a `difference` operand that
-   step 3 did not reject, such as one reached through a `use` ([union only](#supplied-meshes)), is
-   an evaluation error; it takes precedence over a watchdog or budget stop. A boolean the kernel
+   [mesh rules](#meshes). A supplied mesh in a `difference` operand that step 3 missed, such as one
+   reached through a `use` ([union only](#supplied-meshes)), is an evaluation error, and it wins
+   over a watchdog or budget stop in the same evaluation. A boolean the kernel
    rejects is an evaluation error; with no boolean mesh rule yet, two kernels can disagree on it
    ([Annex C](#annex-c-open-items) item 57).
 8. **Cut** hosts (1.1; [Hosts and cutting](#hosts-and-cutting)).

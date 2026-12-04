@@ -47,9 +47,8 @@ produce is open for M2.
 **Supplied meshes.** The v1.0 op `mesh` places a mesh the publisher supplies, such as a moulded
 basin, named by its mesh digest in the definition or through an input a catalog row sets. No input
 deforms it: it may be placed by a rigid frame and unioned with generated geometry. It is never
-in a `difference` operand: that is a load error when the definition's own ops put it there,
-untaken branches included, and an evaluation error when it arrives another way, such as through a
-`use`. Its bytes travel in the
+in a `difference` operand: a definition whose own ops put it there fails to load, and one that
+arrives through a `use` is an evaluation error. Its bytes travel in the
 file bundle or the content-addressed cache by digest, and the stamp lists the digest under
 `dependencies.meshes` ([Supplied meshes](../spec-sketch.md#supplied-meshes)). Open details are
 [Annex C](../spec-sketch.md#annex-c-open-items) item 51.

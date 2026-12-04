@@ -122,21 +122,24 @@ export interface GuidRecord extends GuidShapeSource, RecordOrigin {
 /**
  * Every GlobalId emitted so far, by the record that wrote it, plus the later
  * records written with a new GlobalId because their content differs from that
- * record's (#12648), reported once as a merge warning.
+ * record's (#12648), reported once as a merge warning. The warning names the
+ * lowest GlobalIds rather than the first written, as the Rust twin
+ * (`guid::KeptApart`) writes records in another order.
  */
 export class MergedGuids extends Map<string, GuidRecord> {
   private keptApart = 0;
-  private readonly named: string[] = [];
+  private readonly keptApartGuids = new Set<string>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped. */
   noteKeptApart(guid: string): void {
     this.keptApart++;
-    if (this.named.length < NAMED_GUIDS && !this.named.includes(guid)) this.named.push(guid);
+    this.keptApartGuids.add(guid);
   }
 
   warnings(): string[] {
     if (this.keptApart === 0) return [];
-    return [`${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${this.named.join(', ')}`];
+    const named = [...this.keptApartGuids].sort().slice(0, NAMED_GUIDS).join(', ');
+    return [`${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${named}`];
   }
 }
 

@@ -81,11 +81,11 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(warnings)).toEqual([]);
   });
 
-  it('names the first three GlobalIds, in written order, and counts every record kept apart', async () => {
+  it('names the three lowest GlobalIds and counts every record kept apart', async () => {
     const extra = (tag: string, name: string) => [4, 5, 6].map(n => `#${10 + n}=IFCCOLUMN('${guid(`col${n}`)}',$,'${name}',$,$,$,$,$,$);`).concat(building(tag, '$', { wallName: name }));
     const { warnings } = await merge([await model('a', extra('a', 'A')), await model('b', extra('b', 'B'))]);
     expect(keptApart(warnings)).toEqual([
-      `4 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}, ${guid('col4')}, ${guid('col5')}`,
+      `4 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('col4')}, ${guid('col5')}, ${guid('col6')}`,
     ]);
   });
 

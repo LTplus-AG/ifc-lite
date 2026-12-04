@@ -1009,22 +1009,23 @@ export class Scene {
    * multiple times would double-count its triangles in the BVH.
    */
   forEachMeshData(visit: (md: MeshData) => void): void {
+    // Keep the synchronous visitor's snapshot of instanced occurrences.
+    for (const piece of this.iterateFlatMeshData()) visit(piece);
+    if (!this.geometryReleased) for (const piece of this.getAllInstancedMeshData()) visit(piece);
+  }
+
+  *iterateMeshData(): IterableIterator<MeshData> {
+    yield* this.iterateFlatMeshData();
+    if (!this.geometryReleased) yield* this.iterateInstancedMeshData();
+  }
+
+  private *iterateFlatMeshData(): IterableIterator<MeshData> {
     const seen = new Set<MeshData>();
     for (const pieces of this.meshDataMap.values()) {
       for (const piece of pieces) {
         if (seen.has(piece)) continue;
         seen.add(piece);
-        visit(piece);
-      }
-    }
-    // Instanced-only occurrences live in the shard, not meshDataMap, so full-
-    // geometry CPU consumers (e.g. the deviation BVH) would miss them. Materialize
-    // them lazily here — these copies are transient (the caller builds its BVH and
-    // discards them), so this does NOT retain the N full copies instancing avoids.
-    // Skipped after geometry release (templates freed). (#1238 review)
-    if (!this.geometryReleased) {
-      for (const piece of this.getAllInstancedMeshData()) {
-        visit(piece);
+        yield piece;
       }
     }
   }
@@ -3073,12 +3074,13 @@ export class Scene {
    *  include the instanced occurrences absent from geometryResult.meshes. Returns []
    *  when no instanced data is loaded or after geometry release (templates freed). */
   getAllInstancedMeshData(): MeshData[] {
-    const out: MeshData[] = [];
+    return Array.from(this.iterateInstancedMeshData());
+  }
+  private *iterateInstancedMeshData(): IterableIterator<MeshData> {
     for (const eid of this.instancedEntityMap.keys()) {
       const pieces = this.getInstancedMeshDataPieces(eid);
-      if (pieces) out.push(...pieces);
+      if (pieces) yield* pieces;
     }
-    return out;
   }
 
   /** World-space AABB for an instanced occurrence (union over its occurrences),

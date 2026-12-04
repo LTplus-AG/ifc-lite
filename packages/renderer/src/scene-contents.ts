@@ -111,12 +111,14 @@ export interface SceneContents {
    */
   getMeshData(expressId: number, modelIndex?: number): MeshData | undefined;
   /**
-   * Visits every flat mesh piece in the scene. `getAllMeshDataExpressIds`
+   * Visits every CPU mesh piece in the scene, including world-space instances. `getAllMeshDataExpressIds`
    * gives only the id set; this is the accessor for consumers that need the
    * mesh data itself while walking it, such as feeding a whole-scene
    * geometry pass (#4357).
    */
   forEachMeshData(visit: (md: MeshData) => void): void;
+  /** Lazy CPU mesh traversal including world-space instances. Restart if geometry changes between steps. */
+  iterateMeshData?(): IterableIterator<MeshData>;
   /** Place a canonical model-local source in the current registered model frame. */
   placeAppearanceSource?(mesh: MeshData): MeshData;
   /** Recover model-local geometry before publishing an appearance edit to model state. */

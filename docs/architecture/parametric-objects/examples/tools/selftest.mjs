@@ -860,8 +860,9 @@ const direct = [
       && !throws(() => lower(d({ enum: 'DN', member: 'dn25' }))) && !throws(() => lower(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn25' }] }))); }],
   ['a uri is an https URI with a host and, when it has one, an all-digit port', () => {
     const uri = (u) => rejects({ inputs: {}, uri: u }, /absolute https URI/);
-    return ['https://example.org:bogus/x', 'https://[::1/x', 'https://example.org:80:80/x', 'https://[.]/x', 'https://a\\b/x', 'https://exa"mple/x', 'https://:80/x', 'http://example.org'].every(uri)
-      && ['https://example.org:8080/x', 'https://example.org/x', 'https://[::1]:80/x'].every((u) => !throws(() => lower({ inputs: {}, uri: u }))); }],
+    return ['https://example.org:bogus/x', 'https://[::1/x', 'https://example.org:80:80/x', 'https://:80/x', 'http://example.org', 'https://[.]/x', 'https://[1:2]/x',
+      'https://a\\b/x', 'https://exa"mple/x', 'https://exa\u0000mple/x', 'https://example.org:99999/x', 'https://example.org/a\\b'].every(uri)
+      && ['https://example.org:8080/x', 'https://example.org/x', 'https://[::1]:80/x', 'https://[2001:db8::1]/x', 'https://example.org?q=1'].every((u) => !throws(() => lower({ inputs: {}, uri: u }))); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
   ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {

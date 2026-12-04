@@ -297,9 +297,11 @@ const ordered = (t) => !!VALUE_TYPES[t]?.dim || t === 'integer';
 const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
 const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
-// An absolute https URI without userinfo: a registered name or bracketed IP literal, then an optional all-digit port.
-const HTTPS = /^https:\/\/([^\s/?#@:[\]\\\"<>^`{|}]+|\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\])(:[0-9]*)?([/?#][^\s]*)?$/;
-const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
+// An absolute https URI without userinfo or backslashes (a URL parser reads `\` as `/`), and one a
+// WHATWG URL parser accepts: that settles the host, an IP literal and the port.
+const HTTPS = /^https:\/\/[^\s/?#@\\"<>^`{|}]+([/?#][^\s\\]*)?$/;
+const parsesAsHttps = (u) => { try { return new URL(u).protocol === 'https:'; } catch { return false; } };
+const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u) || !parsesAsHttps(u)) throw new Error(`${where} is not an absolute https URI`); };
 const INPUT_MEMBERS = [...INPUT_STRUCTURAL, ...INPUT_LITERAL, 'ui'];
 const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when', ...TEXT_MEMBERS];
 const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];

@@ -329,3 +329,20 @@ describe('DxfWriter layer names are case-insensitive (#11460)', () => {
     expect(z).toBe('0');
   });
 });
+
+describe('DxfWriter BYLAYER colour (#12667)', () => {
+  it('omits group 62 when the override maps to the layer ACI, writes it otherwise, never 256 or negative', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#ff0000');
+    const aci = cssToAci('#ff0000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer, '#ff0000');
+    w.addLine({ x: 0, y: 1 }, { x: 1, y: 1 }, layer, '#00ff00');
+    w.addPolyline([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], layer, true, '#ff0000');
+    w.addText({ x: 0, y: 0 }, 't', 1, layer, { colorOverride: '#ff0000' });
+    const entities = w.toString().split('\n0\n').filter(b => /^(LINE|POLYLINE|TEXT)\n/.test(b));
+    const groups = entities.map(b => /\n62\n(-?\d+)\n/.exec(b)?.[1]);
+    expect(groups).toEqual([undefined, String(cssToAci('#00ff00')), undefined, undefined]);
+    expect(String(cssToAci('#00ff00'))).not.toBe(String(aci));
+    expect(w.toString()).toContain('0\nLAYER\n2\nL\n70\n0\n62\n' + aci + '\n');
+  });
+});

@@ -222,9 +222,16 @@ export class DxfWriter {
     return safe;
   }
 
-  /** `62\n<aci>\n` when an entity overrides its layer's colour, else ''. */
-  private colorOverrideGroup(cssColor: string | undefined): string {
-    return cssColor !== undefined ? '62\n' + cssToAci(cssColor) + '\n' : '';
+  /**
+   * `62\n<aci>\n` only when the entity's colour genuinely differs from its
+   * layer's; otherwise '' so the entity is BYLAYER (group 62 absent) and the
+   * LAYER table owns the colour. Layer ACIs are always 1..255, so a BYLAYER
+   * (256) or layer-off (negative) value is never written by accident.
+   */
+  private colorOverrideGroup(layer: string, cssColor: string | undefined): string {
+    if (cssColor === undefined) return '';
+    const aci = cssToAci(cssColor);
+    return this.layers.get(layer.toUpperCase())?.aci === aci ? '' : '62\n' + aci + '\n';
   }
 
   /**
@@ -240,7 +247,7 @@ export class DxfWriter {
     if (points.length < 2) return;
     for (const p of points) this.extend(p);
     const pts = points.slice();
-    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, colorOverride);
     this.entities.push(() => {
       // The 10/20/30 "dummy point" (always 0) is part of the R12 POLYLINE
       // entity — the real coordinates live on the VERTEX chain.
@@ -259,7 +266,7 @@ export class DxfWriter {
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
     this.extend(start);
     this.extend(end);
-    const colorGroup = this.colorOverrideGroup(colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, colorOverride);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +
@@ -297,7 +304,7 @@ export class DxfWriter {
     const rotationDeg = options.rotationDeg ?? 0;
     const [hCode, vCode] = options.fitTo ? [options.fitUniform ? 3 : 5, 0] : [H_ALIGN_CODE[options.hAlign ?? 'left'], V_ALIGN_CODE[options.vAlign ?? 'baseline']];
     const needsAlignPoint = hCode !== 0 || vCode !== 0;
-    const colorGroup = this.colorOverrideGroup(options.colorOverride);
+    const colorGroup = this.colorOverrideGroup(layer, options.colorOverride);
     const widthScale = options.fitTo ? undefined : dxfWidthFactor(options.widthScale);
     this.entities.push(() => {
       let s =

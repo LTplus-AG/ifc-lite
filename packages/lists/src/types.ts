@@ -121,6 +121,12 @@ export interface ListDataProvider {
   /** IFC `PredefinedType` enum token (e.g. "FLOOR", "FLOORING"), or '' when
    *  the element has none. Used by the `PredefinedType` attribute column. */
   getEntityPredefinedType?(expressId: number): string;
+  /** A numeric IFC attribute of the element (e.g. `IfcDoor.OverallWidth`) in
+   *  the model's own length unit, or null when it is unset or not a number.
+   *  Optional: a provider without it gives the opening-dimension fallback no
+   *  source, so a Door/Window Schedule width or height stays blank when no
+   *  `Qto_*BaseQuantities` carries it (#12568). */
+  getEntityNumericAttribute?(expressId: number, name: string): number | null;
   /** IFC `LongName` (e.g. an IfcSpace's room name "Schlafzimmer" next to its
    *  number "4" in `Name`), or '' when the class declares no LongName or it is
    *  unset. Used by the `LongName` attribute column (issue #7385). */

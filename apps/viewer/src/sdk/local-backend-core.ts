@@ -83,6 +83,13 @@ export class LocalBackendCore implements BimBackend {
     this.cost = tracked(createCostAdapter(store));
   }
 
+  async validateModelIds(xml: string, signal?: AbortSignal) {
+    const state = this.storeApi.getState();
+    const { loadIdsAdapter } = await import('./adapters/ids-adapter-load.js');
+    const { validateActiveModelIds } = await loadIdsAdapter();
+    return validateActiveModelIds({ getState: () => state }, xml, signal);
+  }
+
   subscribe(event: BimEventType, handler: (data: unknown) => void): () => void {
     switch (event) {
       case 'selection:changed':

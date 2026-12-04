@@ -29,7 +29,7 @@ import {
 import {
   computeTransform,
   scaleLabel,
-  sheetFlipsY,
+  sheetFlipsX, sheetFlipsY,
   transformPoint,
   type Transform2D,
 } from './svg-transform.js';
@@ -121,7 +121,7 @@ export class SVGExporter {
       underlays = [],
     } = options;
 
-    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane));
+    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);

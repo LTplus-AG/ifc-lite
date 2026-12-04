@@ -101,6 +101,7 @@ export const sharedCommandsRu = {
   "classVisibility.spatialZones.description": "Объёмы общей площади (IfcSpatialZone)",
   "classVisibility.openings.label": "Проёмы",
   "classVisibility.openings.description": "Дверные и оконные проёмы",
+  "classVisibility.openings.note": "Не влияет на 2D-планы и разрезы: элементы проёмов в них не рисуются.",
   "classVisibility.virtualElements.label": "Виртуальные элементы",
   "classVisibility.virtualElements.description": "Нефизические границы и объёмы требуемых зазоров",
   "classVisibility.site.label": "Участок",

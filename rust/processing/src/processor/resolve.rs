@@ -101,9 +101,7 @@ struct Scanned<'c> {
     omitted_type_records: Vec<u32>,
 }
 
-/// Collects door topology evidence and keeps only the bodies it needs. The
-/// boundary scan runs only for topology requests, so the shared entity scan
-/// stays free of a per-record check that ordinary loads would pay for.
+/// Collects door topology evidence and keeps only the bodies it needs.
 fn collect_door_topology(
     content: &[u8],
     scanned: &mut Scanned<'_>,
@@ -116,14 +114,7 @@ fn collect_door_topology(
         &scanned.spans.void_rels,
         &mut scanned.decoder,
     );
-    let mut boundaries = Vec::new();
-    let mut scanner = ifc_lite_core::EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        if crate::door_topology::is_space_boundary(type_name) {
-            boundaries.push((id, start, end));
-        }
-    }
-    inputs.collect_boundaries(&boundaries, &mut scanned.decoder);
+    inputs.collect_boundaries(content, &mut scanned.decoder);
     scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
     sink.on_door_topology_inputs(inputs);
 }

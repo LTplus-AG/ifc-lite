@@ -56,7 +56,6 @@ pub struct AuthoredBoundary {
 
 #[path = "door_topology_inputs.rs"]
 mod inputs;
-pub(crate) use inputs::is_space_boundary;
 pub use inputs::DoorTopologyInputs;
 use inputs::unique_id;
 

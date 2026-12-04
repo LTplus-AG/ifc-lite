@@ -12,7 +12,7 @@ use ifc_lite_core::{
 use super::AuthoredBoundary;
 use crate::ProcessingSink;
 
-pub(crate) fn is_space_boundary(keyword: &str) -> bool {
+fn is_space_boundary(keyword: &str) -> bool {
     [
         "IFCRELSPACEBOUNDARY",
         "IFCRELSPACEBOUNDARY1STLEVEL",
@@ -105,12 +105,14 @@ impl DoorTopologyInputs {
         self.host_mesh_ids.extend(self.hosts.values().filter_map(unique_id));
     }
 
-    pub(crate) fn collect_boundaries(
-        &mut self,
-        spans: &[crate::prepass::Span],
-        decoder: &mut EntityDecoder<'_>,
-    ) {
-        for &(relationship, start, end) in spans {
+    /// Scans for space boundaries in a separate pass, run only for topology
+    /// requests so the shared entity scan does no topology work.
+    pub(crate) fn collect_boundaries(&mut self, content: &[u8], decoder: &mut EntityDecoder<'_>) {
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        while let Some((relationship, keyword, start, end)) = scanner.next_entity() {
+            if !is_space_boundary(keyword) {
+                continue;
+            }
             let Ok(boundary) = decoder.decode_at_with_id(relationship, start, end) else {
                 continue;
             };

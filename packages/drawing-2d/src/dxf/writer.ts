@@ -222,26 +222,18 @@ export class DxfWriter {
     return safe;
   }
 
-  /**
-   * `62\n<aci>\n` only when the entity's colour genuinely differs from its
-   * layer's; otherwise '' so the entity is BYLAYER (group 62 absent) and the
-   * LAYER table owns the colour. Layer ACIs are always 1..255, so a BYLAYER
-   * (256) or layer-off (negative) value is never written by accident.
-   */
+  /** `62\n<aci>\n` when the entity's colour differs from its layer's; else '' so the entity is BYLAYER (#12667). */
   private colorOverrideGroup(layer: string, cssColor: string | undefined): string {
-    if (cssColor === undefined) return '';
-    const aci = cssToAci(cssColor);
-    return this.layers.get(layer.toUpperCase())?.aci === aci ? '' : '62\n' + aci + '\n';
+    const aci = cssColor === undefined ? undefined : cssToAci(cssColor);
+    return aci === undefined || aci === this.layers.get(layer.toUpperCase())?.aci ? '' : '62\n' + aci + '\n';
   }
 
   /**
    * Add a closed or open polyline (tessellated arcs/circles are pre-sampled
    * by the caller), written as classic `POLYLINE` + `VERTEX`* + `SEQEND` —
    * `LWPOLYLINE` does not exist before R14. `colorOverride` (CSS colour)
-   * emits a per-entity ACI (group 62) on the POLYLINE header instead of
-   * inheriting the layer colour — used when several IFC types share one
-   * category layer but render with distinct colours in the source drawing
-   * (matching the SVG exporter's per-entity fill/stroke).
+   * writes a per-entity ACI (group 62) when it differs from the layer's, for
+   * IFC types that share a category layer but keep their own colour (SVG parity).
    */
   addPolyline(points: readonly Point2D[], layer: string, closed: boolean, colorOverride?: string): void {
     if (points.length < 2) return;

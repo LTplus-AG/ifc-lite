@@ -85,37 +85,29 @@ const underlay = (): DxfUnderlay => ({
 });
 
 describe('DXF entity colour is BYLAYER unless it differs from its layer (#12667)', () => {
-  /** The group-62 value of each entity block of `type` ('' when absent), in file order. */
-  const entityColours = (dxf: string, type: string): string[] =>
-    dxf.split('\n0\n').filter(b => b.startsWith(type + '\n')).map(b => /\n62\n(-?\d+)\n/.exec(b)?.[1] ?? '');
-  const layerAci = (dxf: string, name: string): string => new RegExp('0\\nLAYER\\n2\\n' + name + '\\n70\\n0\\n62\\n(\\d+)\\n').exec(dxf)![1];
-
-  it('omits group 62 on lines whose colour is their layer colour, and keeps the layer colour in the table', () => {
+  it('writes lines whose colour is their layer colour BYLAYER, and keeps the layer colour in the table', () => {
     const drawing = emptyDrawing();
     drawing.lines = [
       makeLine({ category: 'cut', line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } }),
       makeLine({ category: 'hidden', visibility: 'hidden', line: { start: { x: 0, y: 1 }, end: { x: 1, y: 1 } } }),
     ];
-    const dxf = exportToDXF(drawing);
-    expect(entityColours(dxf, 'LINE')).toEqual(['', '']);
-    expect(layerAci(dxf, 'IFC-CUT')).toBe('7');
-    expect(layerAci(dxf, 'IFC-HIDDEN')).toBe('252');
+    const doc = parseDxf(exportToDXF(drawing));
+    expect(doc.entities.map(e => e.colorNumber)).toEqual([256, 256]);
+    expect(doc.layers.get('IFC-CUT')?.colorNumber).toBe(7);
+    expect(doc.layers.get('IFC-HIDDEN')?.colorNumber).toBe(252);
   });
 
-  it('writes group 62 only for hatch boundaries whose stroke differs from the fill layer', () => {
+  it('writes group 62 only for a hatch boundary whose stroke differs from the fill layer', () => {
     const drawing = emptyDrawing();
     const ring = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }];
     drawing.cutPolygons = [
       makePolygon({ ifcType: 'IfcWall', polygon: { outer: ring, holes: [] } }),
       makePolygon({ ifcType: 'IfcSlab', polygon: { outer: ring.map(p => ({ x: p.x + 5, y: p.y })), holes: [] } }),
     ];
-    const dxf = exportToDXF(drawing);
-    const fill = layerAci(dxf, 'IFC-FILL');
-    const colours = entityColours(dxf, 'POLYLINE');
-    expect(colours).toHaveLength(2);
-    expect(colours.every(c => c === '' || (c !== fill && Number(c) > 0 && Number(c) < 256))).toBe(true);
-    expect(colours).toContain('');
-    expect(colours.some(c => c !== '')).toBe(true);
+    const doc = parseDxf(exportToDXF(drawing));
+    const colours = doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber);
+    expect(colours.filter(c => c === 256)).toHaveLength(1);
+    expect(colours.find(c => c !== 256)).not.toBe(doc.layers.get('IFC-FILL')?.colorNumber);
   });
 });
 

@@ -2,4 +2,4 @@
 "@ifc-lite/renderer": patch
 ---
 
-A mesh whose placed origin cannot cross the f32 GPU boundary (NaN, infinite, or past f32 range) is now skipped with a warning instead of making `appendToBatches` throw. The throw discarded every other mesh in the same append, including a whole streamed chunk. Frame resolution no longer accepts an out-of-range bbox-centre frame, and model bounds leave such meshes out.
+The renderer skips meshes with invalid placed origins and warns once per append. A placed origin is the mesh origin after model translation. The warning covers NaN, infinite, and out-of-float32-range origin coordinates. Other meshes in the same append or streamed chunk still draw. Frame selection rejects out-of-range bounding-box centre frames, and model bounds exclude meshes with invalid placed origins.

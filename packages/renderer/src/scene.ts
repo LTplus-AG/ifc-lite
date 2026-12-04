@@ -1076,7 +1076,7 @@ export class Scene {
    * The origin alone decides: for one mesh with a drawable origin the authored frame shifts by exactly
    * 0, so `topologySafeBatchOrigin` always finds a frame. Model bounds apply the same rule.
    */
-  refusesBucketPath(meshData: MeshData): boolean {
+  refusesBucketPath(meshData: MeshData, _topology?: TopologyMemo): boolean {
     const o = meshData.origin;
     return !drawableOrigin(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0);
   }

@@ -33,11 +33,16 @@ export function isRenderablePointCloud(asset: { origin?: readonly number[] | nul
 /** Drop only refused meshes and report each affected append once. */
 export function filterRefusedMeshes(meshes: MeshData[], refuses: (mesh: MeshData) => boolean): MeshData[] {
   let refused: Set<MeshData> | undefined;
-  for (const mesh of meshes) if (refuses(mesh)) (refused ??= new Set()).add(mesh);
+  let refusedEntries = 0;
+  for (const mesh of meshes) {
+    if (!refuses(mesh)) continue;
+    (refused ??= new Set()).add(mesh);
+    refusedEntries++;
+  }
   if (!refused) return meshes;
 
   const ids = new Set(Array.from(refused, (mesh) => mesh.expressId));
   const [first] = ids;
-  console.warn(`[Scene] ${refused.size} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have a placed origin past f32 range; skipped`);
+  console.warn(`[Scene] ${refusedEntries} mesh(es) of entity #${first}${ids.size > 1 ? ` and ${ids.size - 1} other(s)` : ''} have a placed origin past f32 range; skipped`);
   return meshes.filter((mesh) => !refused.has(mesh));
 }

@@ -220,11 +220,17 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     assert.strictEqual(scene.getBatchedMeshes().length, 2, 'a later safe append still succeeds');
   });
 
-  it('draws the rest of an append or streamed chunk when one mesh has no f32 frame (#12668)', () => {
+  it('draws the rest of an append or streamed chunk when one mesh has no f32 frame (#12668)', (t) => {
+    const warning = t.mock.method(console, 'warn', () => {});
     for (const bad of [[Number.NaN, 0, 0], [Infinity, 0, 0], [1e39, 0, 0]] as Array<[number, number, number]>) {
       const scene = new Scene();
       const { device } = fakeDevice();
-      scene.appendToBatches([triangle(1, [0, 0, 0]), triangle(2, bad), triangle(3, [5, 0, 0], RED)], device, fakePipeline);
+      const refused = triangle(2, bad);
+      assert.equal(scene.refusesBucketPath(refused, undefined), true);
+      warning.mock.resetCalls();
+      scene.appendToBatches([triangle(1, [0, 0, 0]), refused, refused, triangle(3, [5, 0, 0], RED)], device, fakePipeline);
+      assert.equal(warning.mock.callCount(), 1);
+      assert.match(String(warning.mock.calls[0].arguments[0]), /2 mesh\(es\) of entity #2 have a placed origin/);
       assert.strictEqual(scene.getMeshDataPieces(2), undefined, `origin ${bad[0]}: the unframeable mesh is never published`);
       assert.ok(scene.getMeshDataPieces(1) && scene.getMeshDataPieces(3), `origin ${bad[0]}: its neighbours are`);
       assert.deepStrictEqual(scene.getBatchedMeshes().flatMap((batch) => batch.expressIds).sort(), [1, 3], `origin ${bad[0]}: and draw`);

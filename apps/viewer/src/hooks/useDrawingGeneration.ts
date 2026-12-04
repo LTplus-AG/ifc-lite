@@ -22,10 +22,7 @@ import {
   createSectionConfig,
   currentFloorBands,
   StoreyFloorLevels,
-  type Drawing2D,
-  type DrawingLine,
-  type SectionConfig,
-  type ProfileEntry,
+  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
@@ -625,8 +622,8 @@ export function useDrawingGeneration({
         // IfcAnnotation / IfcGridAxis polylines (dimensions, room tags, grid
         // bubbles) live at a single elevation but have no body geometry —
         // the `cutEntityIds.has(line.entityId)` filter below never matches
-        // them (IfcAnnotation is exempt from it), so without this they render
-        // regardless of where the section sits.
+        // them, so without this they render regardless of where the
+        // section sits.
         //
         // Reduce every cut mode (cardinal X/Y/Z + face-pick custom plane)
         // to a single half-space test against a unit normal + signed
@@ -679,12 +676,12 @@ export function useDrawingGeneration({
 
         // Only include symbolic lines for entities that are ACTUALLY being cut
         // This filters out symbols from other floors/levels not intersected by the section plane.
-        // An IfcAnnotation is curve-only, so the cutter never produces it and
-        // the cut-entity test would drop every one; it already passed the
-        // view-depth slab above, which is its own scoping (#12725).
-        const relevantSymbolicLines = annotationCulled.filter(line =>
-          line.entityId !== undefined && (line.ifcType === 'IfcAnnotation' || cutEntityIds.has(line.entityId))
-        );
+        // A plan's curve-only IfcAnnotation is never cut: the view-depth slab plus the meshes'
+        // hiding, isolation and class visibility scope it (#12725). Other sections keep
+        // dropping it, its symbolic points being in the plan's frame only.
+        const annotationInPlan = (line: SymbolicDrawingLine) => line.ifcType === 'IfcAnnotation' && axis === 'y' && !sectionPlane.custom
+          && keep({ expressId: line.entityId!, ifcType: line.ifcType, geometryClass: 0 });
+        const relevantSymbolicLines = annotationCulled.filter(line => line.entityId !== undefined && (annotationInPlan(line) || cutEntityIds.has(line.entityId)));
 
         // Get the set of entities that have both symbols AND are being cut
         const entitiesWithRelevantSymbols = new Set<number>();

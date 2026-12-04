@@ -25,7 +25,8 @@ import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 
-const SECTION_PLANE = { axis: 'down' as const, position: 50, flipped: false };
+type Plane = { axis: 'down' | 'front' | 'side'; position: number; flipped: boolean };
+const SECTION_PLANE: Plane = { axis: 'down', position: 50, flipped: false };
 const DISPLAY_OPTIONS = {
   showHiddenLines: false,
   useSymbolicRepresentations: true,
@@ -90,7 +91,9 @@ const FLAT = symbolic([
   { id: NOT_ANNOTATION, type: 'IfcDoor', worldY: 0, x0: 40 },
 ]);
 
-async function drawingFor(): Promise<Drawing2D> {
+interface Scene { plane?: Plane; hidden?: Set<number>; isolated?: Set<number> | null; visibility?: typeof TYPE_VISIBILITY }
+
+async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
   const previous = __setOverlayWorkerFactoryForTest(() => {
     const worker = {
       onmessage: null as ((event: { data: unknown }) => void) | null,
@@ -107,8 +110,8 @@ async function drawingFor(): Promise<Drawing2D> {
   let run: (() => Promise<void>) | null = null;
   function Probe(): null {
     const hook = useDrawingGeneration({
-      activeTool: 'select', geometryResult: geometry, ifcDataStore: store, sectionPlane: SECTION_PLANE, displayOptions: DISPLAY_OPTIONS,
-      typeVisibility: TYPE_VISIBILITY, combinedHiddenIds: HIDDEN_IDS, combinedIsolatedIds: null, computedIsolatedIds: null,
+      activeTool: 'select', geometryResult: geometry, ifcDataStore: store, sectionPlane: scene.plane ?? SECTION_PLANE, displayOptions: DISPLAY_OPTIONS,
+      typeVisibility: scene.visibility ?? TYPE_VISIBILITY, combinedHiddenIds: scene.hidden ?? HIDDEN_IDS, combinedIsolatedIds: scene.isolated ?? null, computedIsolatedIds: null,
       models: new Map(), panelVisible: false, drawing: null,
       setDrawing: (d) => { if (d) publications.push(d); },
       setDrawingStatus: NOOP, setDrawingProgress: NOOP, setDrawingError: NOOP,
@@ -147,5 +150,25 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
 
   it('still drops a non-annotation symbol nothing cuts', async () => {
     assert.ok(!entityIds(await drawingFor()).has(NOT_ANNOTATION));
+  });
+
+  it('drops an annotation hidden by id while the wall stays drawn', async () => {
+    const ids = entityIds(await drawingFor({ hidden: new Set([IN_SLAB]) }));
+    assert.ok(ids.has(WALL), 'the wall is still cut');
+    assert.ok(!ids.has(IN_SLAB), 'the hidden annotation is not drawn');
+  });
+
+  it('drops an annotation isolation leaves out, and one the class toggle hides', async () => {
+    const isolated = entityIds(await drawingFor({ isolated: new Set([WALL]) }));
+    assert.ok(isolated.has(WALL) && !isolated.has(IN_SLAB), `isolated to the wall; got ${JSON.stringify([...isolated])}`);
+    const classOff = entityIds(await drawingFor({ visibility: { ...TYPE_VISIBILITY, ifcAnnotations: false } }));
+    assert.ok(classOff.has(WALL) && !classOff.has(IN_SLAB), `annotations toggled off; got ${JSON.stringify([...classOff])}`);
+  });
+
+  it('keeps annotations out of a vertical section, where their plan-frame points would land in the wrong place', async () => {
+    for (const axis of ['front', 'side'] as const) {
+      const ids = entityIds(await drawingFor({ plane: { axis, position: 1, flipped: false } }));
+      assert.ok(!ids.has(IN_SLAB), `${axis} section drew the annotation: ${JSON.stringify([...ids])}`);
+    }
   });
 });

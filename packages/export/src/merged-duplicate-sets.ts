@@ -16,6 +16,7 @@
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
 import { isPropertySetDefinition } from './merged-content-key.js';
 import { stepRecordFrame, frameArgs } from './step-record-frame.js';
+import { refsOutsideStrings } from './step-subset-relations.js';
 
 /** How many elements the warning names. */
 const NAMED_ELEMENTS = 3;
@@ -41,11 +42,12 @@ export function duplicateSetWarnings(lines: readonly string[], keptApart: Readon
       const name = splitStepTopLevel(frameArgs(line, frame))[2] ?? '';
       if (name.length >= 2 && name.startsWith("'") && name.endsWith("'")) names.set(id, decodeStepStringLiteral(name.slice(1, -1)));
     } else if (type === 'IFCRELDEFINESBYPROPERTIES') {
-      const [objects = '', set] = splitStepTopLevel(frameArgs(line, frame)).slice(4);
-      const setId = refOf(set);
-      if (setId === undefined || !objects.startsWith('(')) continue;
+      const [objects = '', definition = ''] = splitStepTopLevel(frameArgs(line, frame)).slice(4);
+      // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
+      const setIds = refsOutsideStrings(definition);
+      if (setIds.length === 0 || !objects.startsWith('(')) continue;
       for (const object of splitStepTopLevel(objects.slice(1, -1)).map(refOf)) {
-        if (object !== undefined) setsOf.set(object, [...setsOf.get(object) ?? [], setId]);
+        if (object !== undefined) setsOf.set(object, [...setsOf.get(object) ?? [], ...setIds]);
       }
     }
   }

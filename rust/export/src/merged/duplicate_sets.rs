@@ -16,6 +16,7 @@ use ifc_lite_core::step_encoding::decode_step_literal;
 use ifc_lite_core::{EntityScanner, IfcType};
 
 use super::read_leading_guid;
+use crate::step_text::ref_spans;
 
 /// How many elements the warning names.
 const NAMED_ELEMENTS: usize = 3;
@@ -39,10 +40,12 @@ pub(super) fn duplicate_set_warning(out: &str, kept_apart: &HashSet<u32>, models
                 names.insert(id, name.into_owned());
             }
         } else if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES") {
-            let Some(set) = record.ref_at(5) else { continue };
-            if record.ref_list_at(4, &mut objects).is_some() {
+            // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
+            let sets: Vec<u32> =
+                record.attr(5).map_or(Vec::new(), |value| ref_spans(value).filter_map(|s| s.id).collect());
+            if !sets.is_empty() && record.ref_list_at(4, &mut objects).is_some() {
                 for &object in &objects {
-                    sets_of.entry(object).or_default().push(set);
+                    sets_of.entry(object).or_default().extend(&sets);
                 }
             }
         }

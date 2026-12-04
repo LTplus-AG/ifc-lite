@@ -149,6 +149,16 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('names an element with two same-name sets when the later one is assigned through a definition set', async () => {
+    const viaSet = (line: string) => line.replace(',#30);', ',IFCPROPERTYSETDEFINITIONSET((#30)));');
+    const typed = withPset('b', 'changed', 21).map(line => line.startsWith('#31=') ? viaSet(line) : line);
+    const { warnings } = await merge([await model('a', withPset('a', 'a', 20)), await model('b', typed)]);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('pset')}`,
+      `1 element(s) now carry property sets of the same name from different models, all kept (#12648): ${WALL} now carries two Pset_Own: from model a and model b`,
+    ]);
+  });
+
   it('names an element with two same-name sets when the later relation is wrapped across lines', async () => {
     const wrapped = withPset('b', 'changed', 21).map(line => line.startsWith('#31=') ? line.replace('$,(#6)', '$,\n(#6)') : line);
     const { warnings } = await merge([await model('a', withPset('a', 'a', 20)), await model('b', wrapped)]);

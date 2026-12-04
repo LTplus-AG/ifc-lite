@@ -75,7 +75,7 @@ PR with changeset → Merge to main → "Version Packages" PR created
                                             ↓
                                     Review & Merge
                                             ↓
-                    Build → Publish npm → Publish Rust (9 crates)
+                    Build → Publish npm → Publish Rust (10 crates)
                                             ↓
                     Create GitHub Release v<version>
                     + server-v<server-bin version> → Build server binaries (6 platforms)

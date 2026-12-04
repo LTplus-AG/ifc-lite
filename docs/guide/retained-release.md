@@ -21,7 +21,7 @@ for every entry in `scripts/lib/crates-io.mjs` (the runtime is enrolled there
 since its 27.1.0 bootstrap), followed by a feature-on runtime dry-run. The
 always-on semver gate rejects a listed crate without a baseline, which is why
 enrolment waited for the first registry release. Both crate-count floors are
-nine. `cargo-graph` runs a combined dry-run of those same nine crates, first default
+ten. `cargo-graph` runs a combined dry-run of those same ten crates, first default
 and then with runtime/processing/browser retained features. Cargo's multi-package
 mode can stage their real normalized archives together before the prerequisite
 versions exist in the registry; it does not use path patches or remove edges.
@@ -66,7 +66,7 @@ normalized archives before their prerequisites have been published.
 
 Before release, run `node scripts/check-rust-semver.mjs` and
 `node scripts/check-rust-api-surface.mjs`, plus release-order/version-sync checks.
-The runtime is in the automatic list and both crate floors are nine.
+The runtime is in the automatic list and both crate floors are ten.
 
 ## Refreshing retained notices after a dependency change
 

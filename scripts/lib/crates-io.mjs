@@ -24,7 +24,7 @@ export { USER_AGENT, isTransientStatus, REQUEST_TIMEOUT_MS, BUDGET_SPENT_MESSAGE
 // processing depends on core+geometry; ffi (cdylib C bindings) depends on
 // processing; landxml depends on geometry; wasm depends on
 // core+geometry+clash+processing+landxml; geometry-runtime depends on
-// geometry and nothing depends on it, so it sits last (see its entry).
+// geometry and nothing depends on it, so it sits second to last, ahead of ifc-lite-param (see its entry).
 export const CRATES = [
   'ifc-lite-core',
   // ifc-lite-clash must precede ifc-lite-geometry. geometry carries a
@@ -60,7 +60,7 @@ export const CRATES = [
   'ifc-lite-ffi',
   'ifc-lite-wasm',
   // ifc-lite-geometry-runtime depends on geometry by version and nothing
-  // depends on it. It is deliberately LAST: bootstrapped on crates.io by hand
+  // depends on it. It is deliberately near the end (only ifc-lite-param follows): bootstrapped on crates.io by hand
   // (27.1.0) with a maintainer-attested, not yet exercised, Trusted Publisher.
   // The release stops at the first failed `cargo publish`, so if its OIDC
   // setup is wrong the refusal strands only the runtime instead of every crate

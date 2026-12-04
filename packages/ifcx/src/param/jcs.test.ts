@@ -84,7 +84,7 @@ describe('jcs unsupported values', () => {
     rejects(Object.setPrototypeOf([1, 2], Object.prototype), 'non-plain-object');
   });
 
-  it('enforces the shared nesting limit at its boundary', () => {
+  it('guards against runaway nesting above the loader limit', () => {
     const nest = (n: number) => {
       let v: unknown = 1;
       for (let i = 0; i < n; i++) v = [v];

@@ -72,10 +72,12 @@ function isPlainObject(v: object): boolean {
 }
 
 /**
- * Nesting limit shared with the Rust canonicaliser, so both reject the same
- * documents. Depth counts containers; a scalar at the root has depth 0.
+ * Guard against runaway recursion; not a normative limit. The loader rejects
+ * documents nested past the spec's limit (600), and hash preimages wrap that
+ * content a few levels deeper, so this sits well above both. Depth counts
+ * containers; a scalar at the root has depth 0.
  */
-export const JCS_MAX_DEPTH = 512;
+export const JCS_MAX_DEPTH = 1024;
 
 function serialise(value: unknown, path: Set<object>): string {
   if (value === null) return 'null';

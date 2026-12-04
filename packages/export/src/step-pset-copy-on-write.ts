@@ -29,11 +29,20 @@ import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
   type PropertySetContext,
+  entityLineText,
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { readStepSlots } from './step-argument-parser.js';
+
+/**
+ * By set name, the source set a regenerated set replaces and the relation the
+ * element reached it through (none for a type object's own set); null when two
+ * distinct source sets share the name, so neither is the one replaced (#12616).
+ */
+export type SourceSetIds = ReadonlyMap<string, { setId: number; relId?: number } | null>;
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -156,6 +165,32 @@ export function unmodifiedSourceMembers(
     members.set(name, memberId);
   }
   return members;
+}
+
+/**
+ * The GlobalId a regenerated set, or the relation written for it, keeps from
+ * the source record it replaces (#12616), so a tool tracking the set by
+ * GlobalId still finds it. Only a record this export withholds qualifies: a
+ * set or relation still shared with another element is written too, and must
+ * not see its GlobalId twice. Only once, so two elements copying one withheld
+ * set do not both claim it. `claimed` spans the whole export.
+ */
+export function keptSourceGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  sourceSets: SourceSetIds | undefined,
+  claimed: Set<number>,
+): (setName: string, part: 'set' | 'rel') => string | undefined {
+  return (setName, part) => {
+    const source = sourceSets?.get(setName);
+    const id = part === 'set' ? source?.setId : source?.relId;
+    const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
+    if (id === undefined || !withheld.has(id) || claimed.has(id)) return undefined;
+    const text = entityLineText(ctx, id);
+    const guid = text === null ? undefined : /^'([0-9A-Za-z_$]{22})'$/.exec(readStepSlots(text)?.slots[0]?.trim() ?? '')?.[1];
+    if (guid !== undefined) claimed.add(id);
+    return guid;
+  };
 }
 
 /**

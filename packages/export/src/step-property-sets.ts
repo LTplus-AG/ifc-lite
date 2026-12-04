@@ -34,6 +34,7 @@ import { recordSourceLineDelivery } from './delta-modification-ledger.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
+import { keptSourceGlobalIds } from './step-pset-copy-on-write.js';
 import { generatePropertySetEntities, generateQuantitySetEntities } from './step-property-set-generators.js';
 import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-exporter.js';
 import { generateTypeQuantityCopy } from './step-type-owned-quantities.js';
@@ -84,7 +85,9 @@ export function generatePropertyAndQuantitySetEntities(
   // downgrade, or the copy would name a line the file does not have (#5794).
   const canReferenceSourceMember = (id: number): boolean =>
     pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && !pass.skipPropertySetIds.has(id);
-  for (const { entityId, psets, sourceMembers } of pass.newPropertySets) {
+  // Source sets and relations whose GlobalId a copy has already kept (#12616).
+  const claimedGlobalIds = new Set<number>();
+  for (const { entityId, psets, sourceMembers, sourceSets } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -98,6 +101,7 @@ export function generatePropertyAndQuantitySetEntities(
       options.guidRandom,
       sourceMembers,
       canReferenceSourceMember,
+      keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;

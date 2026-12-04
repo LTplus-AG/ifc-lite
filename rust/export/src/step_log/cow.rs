@@ -21,6 +21,11 @@ use super::refilter::detach_related_objects;
 /// Property name -> source member atom id, per regenerated set name.
 pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 
+/// Per regenerated set name, the source set it replaces and the relation the
+/// element reached it through; `None` when two distinct source sets share the
+/// name (`SourceSetIds`, #12616).
+pub(crate) type SourceSets = HashMap<String, Option<(u32, Option<u32>)>>;
+
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
 pub(crate) struct SharedSetDetachments {
@@ -147,11 +152,12 @@ pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_na
 #[derive(Default)]
 pub(crate) struct ReuseByName {
     pub(crate) members: SourceMembers,
+    pub(crate) sources: SourceSets,
     seen: HashMap<String, u32>,
 }
 
 impl ReuseByName {
-    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32) {
+    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32, rel: Option<u32>) {
         if !regenerated.contains(name) {
             return;
         }
@@ -159,9 +165,11 @@ impl ReuseByName {
             Some(&seen) if seen == set => {}
             Some(_) => {
                 self.members.insert(name.to_string(), HashMap::new());
+                self.sources.insert(name.to_string(), None);
             }
             None => {
                 self.seen.insert(name.to_string(), set);
+                self.sources.insert(name.to_string(), Some((set, rel)));
                 self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, set));
             }
         }

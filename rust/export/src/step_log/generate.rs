@@ -8,6 +8,8 @@
 //! caller seeds one, and a native host has no such source to share. They are
 //! minted here from the host and the new record's id with
 //! [`crate::deterministic_global_id`], so a re-export is byte-reproducible.
+//! A set or relation that wholly replaces one from the file keeps that
+//! record's GlobalId in both writers instead (#12616).
 
 use std::collections::HashSet;
 
@@ -16,7 +18,7 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::SourceMembers;
+use super::cow::{SourceMembers, SourceSets};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -57,6 +59,19 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
 }
 
+/// `keptSourceGlobalIds`: the GlobalId of source record `id` when this export
+/// withholds it and no earlier copy kept it, so a set that wholly replaces one
+/// from the file keeps its identity and none is written twice (#12616).
+fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, id: Option<u32>) -> Option<String> {
+    let id = id.filter(|id| pass.skip.contains(id) && !claimed.contains(id))?;
+    let guid = pass.src.entity(id).and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))?;
+    if guid.len() != 22 || !guid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$') {
+        return None;
+    }
+    claimed.insert(id);
+    Some(guid)
+}
+
 /// `findUnitId`.
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
@@ -73,6 +88,8 @@ fn pset_lines(
     psets: &[PSet],
     type_owned: &[String],
     source_members: &SourceMembers,
+    source_sets: &SourceSets,
+    claimed: &mut HashSet<u32>,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
@@ -104,7 +121,8 @@ fn pset_lines(
             refs.push(format!("#{id}"));
         }
         let set_id = pass.allocate()?;
-        let guid = global_id(pass, host, set_id);
+        let source = source_sets.get(&pset.name).copied().flatten();
+        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| set)).unwrap_or_else(|| global_id(pass, host, set_id));
         lines.push((
             set_id,
             format!("#{set_id}=IFCPROPERTYSET('{guid}',{owner},{},$,({}));", quoted(&pset.name), refs.join(",")),
@@ -116,7 +134,7 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = global_id(pass, host, rel_id);
+            let guid = kept_global_id(pass, claimed, source.and_then(|(_, rel)| rel)).unwrap_or_else(|| global_id(pass, host, rel_id));
             lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
         }
     }
@@ -188,13 +206,15 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    for (host, psets, source_members) in &collected.new_psets {
+    // Source sets and relations whose GlobalId a copy has already kept (#12616).
+    let mut claimed: HashSet<u32> = HashSet::new();
+    for (host, psets, source_members, source_sets) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_sets, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

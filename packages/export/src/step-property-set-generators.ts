@@ -37,6 +37,7 @@ export function generatePropertySetEntities(
   random?: RandomSource,
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
+  keptGlobalId?: (setName: string, part: 'set' | 'rel') => string | undefined,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
   let count = 0;
@@ -101,7 +102,8 @@ export function generatePropertySetEntities(
 
     const propRefs = propertyIds.map(id => `#${id}`).join(',');
     const stable = internalPropertySetIds(ctx, entityId, pset.name);
-    const globalId = stable?.set ?? generateGlobalId(random);
+    // A set that wholly replaces one from the file keeps its GlobalId (#12616).
+    const globalId = stable?.set ?? keptGlobalId?.(pset.name, 'set') ?? generateGlobalId(random);
 
     // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name',$,(#props));
     const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',$,(${propRefs}));`;
@@ -114,7 +116,7 @@ export function generatePropertySetEntities(
       const relId = ctx.allocateExpressId();
       count++;
 
-      const relGlobalId = stable?.rel ?? generateGlobalId(random);
+      const relGlobalId = stable?.rel ?? keptGlobalId?.(pset.name, 'rel') ?? generateGlobalId(random);
       // #ID=IFCRELDEFINESBYPROPERTIES('GlobalId',#ownerHistory,$,$,(#entity),#pset);
       const relLine = `#${relId}=IFCRELDEFINESBYPROPERTIES('${relGlobalId}',${ownerHistoryRef},$,$,(#${entityId}),#${psetId});`;
       lines.push(relLine);

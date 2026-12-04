@@ -6,8 +6,9 @@
  * RFC 8785 (JSON Canonicalization Scheme) serialisation.
  *
  * This is not `canonical.ts`, which applies NFC and layer-specific ordering.
- * ifcx-param hashes are SHA-256 over these bytes, and a Rust implementation
- * must produce the same bytes; both are gated on `tests/vectors/jcs/rfc8785.json`.
+ * ifcx-param hashes are SHA-256 over these bytes. The Rust implementation, when
+ * it lands, must produce the same bytes; `tests/vectors/jcs/rfc8785.json` gates
+ * this file today and is shared with it.
  *
  * Output follows RFC 8785 section 3.2: no whitespace, object members sorted by
  * UTF-16 code units of the key, numbers as ECMAScript Number-to-String,
@@ -106,9 +107,13 @@ function serialise(value: unknown, path: Set<object>): string {
   path.add(obj);
   try {
     if (isArray) {
-      // An own key beyond the indices and `length` (symbol, named, hidden) would be dropped.
+      // Every index must be present, and no own key beyond the indices and `length`
+      // (symbol, named, hidden) may exist, or it would be dropped.
+      for (let i = 0; i < obj.length; i++) {
+        if (!Object.hasOwn(obj, i)) throw new JcsError('unsupported-type', 'array has holes');
+      }
       if (Reflect.ownKeys(obj).length !== obj.length + 1) {
-        throw new JcsError('unsupported-type', 'array has holes or non-index properties');
+        throw new JcsError('unsupported-type', 'array has non-index properties');
       }
       return `[${obj.map((item) => serialise(item, path)).join(',')}]`;
     }

@@ -1,6 +1,6 @@
 --- a/packages/ifcx/src/param/jcs.ts
 +++ b/packages/ifcx/src/param/jcs.ts
-@@ -123,7 +123,7 @@
+@@ -124,7 +124,7 @@
      }
      const record = obj as Record<string, unknown>;
      // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.

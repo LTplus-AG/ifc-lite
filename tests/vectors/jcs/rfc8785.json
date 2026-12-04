@@ -1,7 +1,10 @@
 {
   "description": "Shared RFC 8785 canonicalisation vectors. Each case parses `input` as JSON text, with numbers read as the nearest binary64 value (ties to even), canonicalises it, and must equal `expected` (UTF-8 bytes `expectedUtf8Hex`). Each error case must fail at parse or canonicalise; `code` is the TypeScript error code, and another port must reject the same inputs but may report its own error. Inputs never repeat a member name: RFC 8785 section 3.1 forbids it and the loader rejects such documents before hashing. Nesting depth is not part of this suite; the loader enforces the spec's limit. TypeScript: packages/ifcx/src/param/jcs.test.ts.",
   "sources": {
-    "RFC 8785": "https://www.rfc-editor.org/rfc/rfc8785 (sections 3.2.2, 3.2.3 and the Appendix B number samples, reproduced by hand)",
+    "RFC 8785 Appendix B": "https://www.rfc-editor.org/rfc/rfc8785 Appendix B number samples, reproduced by hand",
+    "RFC 8785 section 3.2.2": "https://www.rfc-editor.org/rfc/rfc8785 section 3.2.2 example, reproduced by hand",
+    "RFC 8785 section 3.2.3": "https://www.rfc-editor.org/rfc/rfc8785 section 3.2.3 sorting example, reproduced by hand",
+    "RFC 8785 section 3.2.2 rule, authored here": "Cases written for this suite from the section 3.2.2 serialisation rules; not copied from the RFC",
     "RFC 8785 section 3.2.3 rule, authored here": "Cases written for this suite from the stated rules; not copied from the RFC",
     "ES Number::toString rules, authored here": "Number cases written for this suite from ECMAScript Number::toString; not RFC table rows",
     "IEEE 754 sum 0.1 + 0.2": "The binary64 result of 0.1 + 0.2 is 0.30000000000000004"
@@ -394,77 +397,77 @@
     },
     {
       "name": "string: all C0 controls",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\"",
       "expected": "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\"",
       "expectedUtf8Hex": "225c75303030305c75303030315c75303030325c75303030335c75303030345c75303030355c75303030365c75303030375c625c745c6e5c75303030625c665c725c75303030655c75303030665c75303031305c75303031315c75303031325c75303031335c75303031345c75303031355c75303031365c75303031375c75303031385c75303031395c75303031615c75303031625c75303031635c75303031645c75303031655c753030316622"
     },
     {
       "name": "string: quote and backslash",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\\"\\\\\"",
       "expected": "\"\\\"\\\\\"",
       "expectedUtf8Hex": "225c225c5c22"
     },
     {
       "name": "string: solidus is not escaped",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"a\\/b\"",
       "expected": "\"a/b\"",
       "expectedUtf8Hex": "22612f6222"
     },
     {
       "name": "string: DEL is literal",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u007f\"",
       "expected": "\"\"",
       "expectedUtf8Hex": "227f22"
     },
     {
       "name": "string: U+2028 and U+2029 are literal",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u2028\\u2029\"",
       "expected": "\"  \"",
       "expectedUtf8Hex": "22e280a8e280a922"
     },
     {
       "name": "string: U+0080 and U+009F are literal",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u0080\\u009f\"",
       "expected": "\"\"",
       "expectedUtf8Hex": "22c280c29f22"
     },
     {
       "name": "string: lowercase hex in \\u escapes",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u001F\\u001E\"",
       "expected": "\"\\u001f\\u001e\"",
       "expectedUtf8Hex": "225c75303031665c753030316522"
     },
     {
       "name": "string: non-BMP is literal UTF-8",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\ud83d\\ude00\"",
       "expected": "\"😀\"",
       "expectedUtf8Hex": "22f09f988022"
     },
     {
       "name": "string: BMP escapes are decoded",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u00e9\\u20ac\"",
       "expected": "\"é€\"",
       "expectedUtf8Hex": "22c3a9e282ac22"
     },
     {
       "name": "string: empty",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\"",
       "expected": "\"\"",
       "expectedUtf8Hex": "2222"
     },
     {
       "name": "string: NUL",
-      "source": "RFC 8785 section 3.2.2.2",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "\"\\u0000\"",
       "expected": "\"\\u0000\"",
       "expectedUtf8Hex": "225c753030303022"
@@ -478,28 +481,28 @@
     },
     {
       "name": "literals",
-      "source": "RFC 8785 section 3.2.1",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "null",
       "expected": "null",
       "expectedUtf8Hex": "6e756c6c"
     },
     {
       "name": "true",
-      "source": "RFC 8785 section 3.2.1",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "true",
       "expected": "true",
       "expectedUtf8Hex": "74727565"
     },
     {
       "name": "false",
-      "source": "RFC 8785 section 3.2.1",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "false",
       "expected": "false",
       "expectedUtf8Hex": "66616c7365"
     },
     {
       "name": "whitespace removed",
-      "source": "RFC 8785 section 3.2.1",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": " {\n \"a\" : [ 1 , 2 ] ,\t\"b\" : { } \r\n} ",
       "expected": "{\"a\":[1,2],\"b\":{}}",
       "expectedUtf8Hex": "7b2261223a5b312c325d2c2262223a7b7d7d"
@@ -576,7 +579,7 @@
     },
     {
       "name": "strings: raw UTF-8 in the input text stays raw",
-      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
       "input": "{\"é\":\"€ 😀\"}",
       "expected": "{\"é\":\"€ 😀\"}",
       "expectedUtf8Hex": "7b22c3a9223a22e282ac20f09f9880227d"

@@ -72,6 +72,9 @@ describe('jcs unsupported values', () => {
   it('rejects sparse array holes', () => {
     // eslint-disable-next-line no-sparse-arrays
     rejects([1, , 3], 'unsupported-type');
+    // A hole and an extra key would cancel out in a key count.
+    // eslint-disable-next-line no-sparse-arrays
+    rejects(Object.assign([1, , 3], { extra: 9 }), 'unsupported-type');
   });
 
   it('rejects symbol keys and extra array properties instead of dropping them', () => {

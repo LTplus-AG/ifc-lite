@@ -32,7 +32,11 @@ async function merge(models: MergeModelInput[], options: Partial<MergeExportOpti
   return { content: new TextDecoder().decode(result.content), warnings: result.stats.warnings };
 }
 
-const linesOf = (content: string, type: string) => content.split('\n').filter(line => line.includes(`=${type}(`));
+/** The records of `type`, however the head is spelled (`#6=IFCWALL(`, `#6 = ifcwall (`). */
+const linesOf = (content: string, type: string) => {
+  const head = new RegExp(`^\\s*#\\d+\\s*=\\s*${type}\\s*\\(`, 'i');
+  return content.split('\n').filter(line => head.test(line));
+};
 const keptApart = (warnings: string[]) => warnings.filter(warning => warning.includes('(#12648)'));
 /** References no line defines; string literals and comments left out. */
 const dangling = (content: string) => {
@@ -76,6 +80,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       '#99=IFCLOCALPLACEMENT($,$);',
     ];
     const { content, warnings } = await merge([await model('a', building('a')), await model('b', respelled)]);
+    expect(linesOf(respelled[5], 'IFCWALL')).toHaveLength(1); // the count would see the copy if it were written
     expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
     expect(linesOf(content, 'IFCDOOR')).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([]);

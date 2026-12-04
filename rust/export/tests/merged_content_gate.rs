@@ -91,9 +91,16 @@ fn dangling(out: &str) -> Vec<String> {
     named
 }
 
+/// The records of `ty`, however the head is spelled (`#6=IFCWALL(`, `#6 = ifcwall (`).
 fn lines_of<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
-    let needle = format!("={ty}(");
-    out.lines().filter(|l| l.contains(&needle)).collect()
+    let is = |line: &str| -> Option<bool> {
+        let (id, rest) = line.trim_start().strip_prefix('#')?.split_once('=')?;
+        let rest = rest.trim_start();
+        let head = rest.get(..ty.len())?;
+        let ok = id.trim().chars().all(|c| c.is_ascii_digit()) && head.eq_ignore_ascii_case(ty);
+        Some(ok && rest[ty.len()..].trim_start().starts_with('('))
+    };
+    out.lines().filter(|l| is(l) == Some(true)).collect()
 }
 
 fn pair(a: Vec<String>, b: Vec<String>) -> Vec<(String, String)> {
@@ -123,6 +130,7 @@ fn an_unedited_copy_still_unifies_however_it_is_spelled() {
     respelled[5] = format!("#6 = ifcwall( '{}' , $ ,'Wall',/* same wall */$,$,#99,$,'W-1',.standard.);", guid("wall"));
     respelled[6] = door("2.10E0,.900,.DOOR.,$,$"); // `.900` is `0.9`: the shared STEP number reader
     respelled.push("#99=IFCLOCALPLACEMENT($,$);".into());
+    assert_eq!(lines_of(&respelled[5], "IFCWALL").len(), 1); // the count would see the copy if it were written
     let (out, warnings) = merge(&pair(building("a", &Building::default()), respelled), &ifc4());
     assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");
     assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);

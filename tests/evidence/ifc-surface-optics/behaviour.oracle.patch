@@ -1,0 +1,6 @@
+--- a/rust/processing/src/style/surface_optics.rs
++++ b/rust/processing/src/style/surface_optics.rs
+@@ -52,2 +52,2 @@
++        }).filter(|optics| *optics != SurfaceOptics::default());
+-        }).filter(|_| false);
+     }

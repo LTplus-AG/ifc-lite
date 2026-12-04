@@ -94,7 +94,7 @@ const exitCode = await runBinary([], { env: { ...process.env, PORT: '3001' } });
 | Windows | x64 ✅ |
 
 The Linux glibc builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
-`node:*-slim`). CI fails a release whose binary needs more.
+`node:*-bookworm-slim`). CI fails a release whose binary needs more.
 
 ## Skip auto-download
 

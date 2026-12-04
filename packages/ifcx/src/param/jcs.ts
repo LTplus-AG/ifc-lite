@@ -117,13 +117,13 @@ function serialise(value: unknown, path: Set<object>): string {
       throw new JcsError('non-plain-object', 'only plain objects and arrays are supported');
     }
     // Symbol keys and non-enumerable properties would be dropped.
-    if (Reflect.ownKeys(obj).length !== Object.keys(obj).length) {
+    const keys = Object.keys(obj);
+    if (Reflect.ownKeys(obj).length !== keys.length) {
       throw new JcsError('unsupported-type', 'object has symbol or non-enumerable properties');
     }
     const record = obj as Record<string, unknown>;
     // The default sort compares UTF-16 code units, which is what RFC 8785 specifies.
-    const keys = Object.keys(record).sort();
-    return `{${keys.map((k) => `${serialiseString(k)}:${serialise(record[k], path)}`).join(',')}}`;
+    return `{${keys.sort().map((k) => `${serialiseString(k)}:${serialise(record[k], path)}`).join(',')}}`;
   } finally {
     path.delete(obj);
   }

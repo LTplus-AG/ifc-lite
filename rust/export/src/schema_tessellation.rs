@@ -67,8 +67,11 @@ pub(crate) struct Tessellation {
     holes: usize,
 }
 
+/// Whether `needle` occurs in `haystack`, in any case: STEP keywords are case-insensitive, as `Index::read` treats them.
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 impl Tessellation {

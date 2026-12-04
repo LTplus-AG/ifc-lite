@@ -357,3 +357,10 @@ fn the_patches_of_an_open_set_that_share_no_point_are_connected_face_sets_of_the
     let (joined, _) = convert("IFC4", &data("(1,2,3),(2,4,3)")).unwrap();
     assert_eq!(of_type(&joined, "IFCCONNECTEDFACESET").len(), 1);
 }
+
+#[test]
+fn a_record_spelled_in_mixed_case_is_converted_too() {
+    let data = cube(".T.", "$").replace("IFCTRIANGULATEDFACESET", "IfcTriangulatedFaceSet");
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
+}

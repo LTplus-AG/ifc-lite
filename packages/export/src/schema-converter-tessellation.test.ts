@@ -148,6 +148,11 @@ ${shape(12, '#11')}`;
     expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ targetType: 'IFCFACETEDBREP', kind: 'lossy', droppedAttributes: ['Normals'] });
   });
 
+  it('converts a record spelled in mixed case, as STEP keywords are case-insensitive', async () => {
+    const { step } = await convert(cube('.T.').replace('IFCTRIANGULATEDFACESET', 'IfcTriangulatedFaceSet'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+  });
+
   it('reads a Closed slot with a comment around its value', async () => {
     const { step } = await convert(cube('/* solid */.T. /* yes */'));
     expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);

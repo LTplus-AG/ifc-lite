@@ -118,6 +118,16 @@ const IFC2X3_PREAMBLE = (projectGuid: string): string[] => [
   `#11=IFCPROJECT('${projectGuid}',#5,'0001',$,$,$,$,(#10),#7);`,
 ];
 
+/**
+ * Duplex's record `id` as a later model's `#as` repeats it: the same content
+ * with its references unset, which unifies by GlobalId (#12648) and so is never
+ * written.
+ */
+function repeatOf(duplexText: string, id: string, as: number): string {
+  const line = new RegExp(`^${id}=[^;]*;`, 'm').exec(duplexText)![0];
+  return `#${as}=${line.slice(line.indexOf('=') + 1).replace(/#\d+/g, '$')}`;
+}
+
 /** Merge duplex (primary) with an IFC2X3 model of `lines`, as IFC2X3. */
 async function mergeWithDuplex(duplexText: string, name: string, lines: string[]): Promise<string> {
   const second = [
@@ -204,8 +214,8 @@ describe.skipIf(!canRun)('StepExporter output is schema-conformant per IfcOpenSh
       for (const stringer of [first, second]) expect(new RegExp(`^${stringer}=IFCMEMBER\\(`, 'm').test(text)).toBe(true);
       const detailing = [
         ...IFC2X3_PREAMBLE(guidOf(project)),
-        `#12=IFCMEMBER('${guidOf(first)}',#5,'Stringer 1',$,$,$,$,$);`,
-        `#13=IFCMEMBER('${guidOf(second)}',#5,'Stringer 2',$,$,$,$,$);`,
+        repeatOf(text, first, 12),
+        repeatOf(text, second, 13),
         "#14=IFCRELNESTS('3Nest5726Stringer00000',#5,$,$,#13,(#12));",
       ];
       runValidateOrThrow([writeMerged(await mergeWithDuplex(text, 'detailing', detailing), '5726')]);
@@ -225,10 +235,9 @@ describe.skipIf(!canRun)('StepExporter output is schema-conformant per IfcOpenSh
       const [, object, pset] = /^#\d+=IFCRELDEFINESBYPROPERTIES\([^;]*,\((#\d+)\),(#\d+)\);/m.exec(text)!;
       const second = [
         ...IFC2X3_PREAMBLE(guidOf(project)),
-        `#12=IFCBUILDINGELEMENTPROXY('${guidOf(object)}',#5,'Repeated',$,$,$,$,$,$);`,
+        repeatOf(text, object, 12),
         "#13=IFCBUILDINGELEMENTPROXY('3New5774ProxyObject000',#5,'New',$,$,$,$,$,$);",
-        "#14=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('R'),$);",
-        `#15=IFCPROPERTYSET('${guidOf(pset)}',#5,'Pset_Repeated',$,(#14));`,
+        repeatOf(text, pset, 15),
         "#16=IFCRELDEFINESBYPROPERTIES('3Rel5774DefinesByProp0',#5,$,$,(#12,#13),#15);",
       ];
       const merged = await mergeWithDuplex(text, 'properties', second);

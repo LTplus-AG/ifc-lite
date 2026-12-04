@@ -26,6 +26,8 @@
  * - a relationship: the claim pass itself may withhold it;
  * - an entity whose own GlobalId was already UNKNOWN.
  * The first copy a model writes keeps its GlobalId. Later copies are re-stamped.
+ * A repeat whose content differs from the recorded copy is kept apart by the
+ * emit pass, and decided here by the same `unifiesByContent` (#12648).
  *
  * Containers are the one thing written or not by the plan being made. A
  * container unifies here only onto a container (and anything else only onto
@@ -35,10 +37,10 @@
  * along: the edges to them are withheld by the drop either way.
  */
 
-import { canUnifyByGlobalId } from './merged-guid.js';
+import { canUnifyByGlobalId, unifiesByContent, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
-type GuidRecord = { finalId: number; scale: number; container: boolean } | null;
+type GuidRecord = ({ finalId: number; scale: number; container: boolean } & RecordOrigin) | null;
 
 /** One model as {@link PlannerGuids.plan} sees it, in merge order. */
 export interface PlannerGuidModel {
@@ -46,6 +48,8 @@ export interface PlannerGuidModel {
   guids: ReadonlyMap<number, string>;
   /** Uppercase STEP type of a local id. */
   typeOf: (localId: number) => string;
+  /** The model's source, as `planModel` records it. */
+  origin: ModelOrigin;
   isFirst: boolean;
   compatible: boolean;
   offset: number;
@@ -84,14 +88,16 @@ export class PlannerGuids {
       settled.add(id);
       const prior = this.records.get(guid)!;
       const canUnify = !model.isFirst && model.compatible && prior !== null && this.isPrimaryUnit(prior.scale) && model.canUnify(type);
-      if (canUnify && prior.container === this.isContainer(type)) unified.set(id, prior.finalId);
+      if (canUnify && prior.container === this.isContainer(type) && unifiesByContent(type, prior, { origin: model.origin, span: model.origin.index.get(id)! })) {
+        unified.set(id, prior.finalId);
+      }
     }
     const written = new Map<string, GuidRecord>();
     for (const [id, guid] of model.guids) {
       if (written.has(guid) || settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
       const type = model.typeOf(id);
       const known = model.keepsGuids && canUnifyByGlobalId(type);
-      written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type) } : null);
+      written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), origin: model.origin, span: model.origin.index.get(id)! } : null);
     }
     for (const [guid, record] of written) this.records.set(guid, record);
     return unified;

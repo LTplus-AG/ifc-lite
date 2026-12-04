@@ -15,6 +15,9 @@ import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-li
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes } from '@ifc-lite/parser';
 import type { ExportEntityRef } from './entity-iteration.js';
+import { stepContentKey } from './merged-content-key.js';
+import { unitScalesEqual } from './merged-context.js';
+import type { GuidShapeSource } from './merged-shared-shape.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
@@ -39,6 +42,102 @@ export function isRelationshipType(typeUpper: string): boolean {
 export function canUnifyByGlobalId(sourceType: string, writtenType = sourceType): boolean {
   return !isRelationshipType(sourceType) && !isRelationshipType(writtenType)
     && (writtenType !== 'IFCPROXY' || sourceType === writtenType);
+}
+
+/**
+ * IfcProject and every spatial element (site, building, storey, space, the
+ * IFC4X3 facilities and their parts, spatial zones). Discipline models share
+ * these by GlobalId and often differ in Name or Elevation, so a repeat of one
+ * unifies without a content check (#12648). Schema-derived, like
+ * {@link isRootedType}; the Rust twin is `guid::is_shared_container_type`.
+ */
+export function isSharedContainerType(typeUpper: string): boolean {
+  const chain = getInheritanceChainAcrossSchemas(typeUpper);
+  return chain.includes('IfcProject') || chain.includes('IfcContext')
+    || chain.includes('IfcSpatialElement') || chain.includes('IfcSpatialStructureElement');
+}
+
+/** Where a record's source bytes are in its model. */
+export interface RecordSpan { byteOffset: number; byteLength: number }
+
+/** One model's source, as {@link unifiesByContent} reads records from it. */
+export interface ModelOrigin {
+  /** The model's own source schema and length unit scale, before any conversion or rescale. */
+  schema: string;
+  scale: number;
+  bytes: IfcSourceBytes;
+  /** Every record of the model by local id: a property set's members are read through it. */
+  index: { get(localId: number): RecordSpan | undefined };
+}
+
+/** A record's source: its model, and its span there. */
+export interface RecordOrigin {
+  origin: ModelOrigin;
+  span: RecordSpan;
+}
+
+const textOf = (bytes: IfcSourceBytes, span: RecordSpan) => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
+
+function contentKeyOf(typeUpper: string, { origin, span }: RecordOrigin): string {
+  return stepContentKey(typeUpper, textOf(origin.bytes, span), id => {
+    const member = origin.index.get(id);
+    return member === undefined ? undefined : textOf(origin.bytes, member);
+  });
+}
+
+/**
+ * Whether a later record that repeats the GlobalId `earlier` was written
+ * under, and meets every other condition for unifying onto it, is unified
+ * (#12648). A container always is ({@link isSharedContainerType}). Anything
+ * else is only when its content matches the earlier record's
+ * (`merged-content-key.ts`); otherwise the caller keeps it, re-stamped, and
+ * reports it. The emit pass (`planModel`) and the drop planner
+ * (`PlannerGuids`) both decide through this, so their verdicts agree. The Rust
+ * twin is `guid::unifies_by_content`.
+ *
+ * Content is compared only between models with the same source schema and the
+ * same source length unit: across those the same record is written
+ * differently (an IFC2X3 wall has no PredefinedType, a door's OverallHeight is
+ * `2100.` in millimetres and `2.1` in metres), and merging a file with its own
+ * conversion would otherwise duplicate it. Such repeats unify by GlobalId alone,
+ * as before. Known gap: an edit made together with a schema conversion or a
+ * unit change goes undetected.
+ */
+export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
+  if (isSharedContainerType(typeUpper)) return true;
+  if (earlier.origin.schema !== later.origin.schema || !unitScalesEqual(earlier.origin.scale, later.origin.scale)) return true;
+  return contentKeyOf(typeUpper, earlier) === contentKeyOf(typeUpper, later);
+}
+
+/** How many GlobalIds the kept-apart warning names. */
+const NAMED_GUIDS = 3;
+
+/** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
+export interface GuidRecord extends GuidShapeSource, RecordOrigin {
+  finalId: number;
+  scale: number;
+  canUnify: boolean;
+}
+
+/**
+ * Every GlobalId emitted so far, by the record that wrote it, plus the later
+ * records written with a new GlobalId because their content differs from that
+ * record's (#12648), reported once as a merge warning.
+ */
+export class MergedGuids extends Map<string, GuidRecord> {
+  private keptApart = 0;
+  private readonly named: string[] = [];
+
+  /** A record repeating `guid` was kept apart by content and re-stamped. */
+  noteKeptApart(guid: string): void {
+    this.keptApart++;
+    if (this.named.length < NAMED_GUIDS && !this.named.includes(guid)) this.named.push(guid);
+  }
+
+  warnings(): string[] {
+    if (this.keptApart === 0) return [];
+    return [`${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${this.named.join(', ')}`];
+  }
 }
 
 export function canUnifyEmittedRecord(sourceType: string, converted?: string): boolean {

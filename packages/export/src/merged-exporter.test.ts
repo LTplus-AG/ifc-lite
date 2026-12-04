@@ -1050,7 +1050,8 @@ describe('MergedExporter', () => {
       ]);
       const b = buildModel('b', 'Struct', [
         [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('projB')}',$,'B',$,$,$,$,$,$);`],
-        [2, 'IFCWALL', `#2=IFCWALL('${wallShared}',$,'WB',$,$,$,$,$);`],
+        // The same wall: a repeat whose content differs is kept apart (#12648).
+        [2, 'IFCWALL', `#2=IFCWALL('${wallShared}',$,'WA',$,$,$,$,$);`],
         [3, 'IFCMATERIALPROFILEWITHOFFSETS', `#3=IFCMATERIALPROFILEWITHOFFSETS('${matName}',$,$,#1,$,$,(20.,30.));`],
       ]);
 

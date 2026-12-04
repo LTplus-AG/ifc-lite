@@ -113,6 +113,31 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     });
   }
 
+  /** A wall with Pset_Own (A = `value`), its member at `memberId`, as a re-export would number it. */
+  const withPset = (tag: string, value: string, memberId: number) => [
+    ...building(tag),
+    `#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('${value}'),$);`,
+    `#30=IFCPROPERTYSET('${guid('pset')}',$,'Pset_Own',$,(#${memberId}));`,
+    `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdp')}',$,$,$,(#6),#30);`,
+  ];
+
+  it('keeps a property set apart when only a member\'s value was edited', async () => {
+    const { content, warnings } = await merge([await model('a', withPset('a', 'a', 20)), await model('b', withPset('b', 'changed', 21))]);
+    const sets = linesOf(content, 'IFCPROPERTYSET');
+    expect(sets).toHaveLength(2);
+    const edited = sets.find(line => !line.includes(`'${guid('pset')}'`))!;
+    const memberId = /\(#(\d+)\)\);$/.exec(edited)![1];
+    expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([expect.stringContaining(`(#12648): ${guid('pset')}`)]);
+  });
+
+  it('still unifies a property set whose members are the same', async () => {
+    const { content, warnings } = await merge([await model('a', withPset('a', 'a', 20)), await model('b', withPset('b', 'a', 21))]);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
   it('the dropEmptyContainers planner reaches the same verdict as the emit pass', async () => {
     // B's own site holds only an edited copy of A's wall. The emit pass keeps
     // that wall apart and writes B's containment of it, so the planner must

@@ -73,12 +73,13 @@ it.each(fixture.cases.filter((c) => c.merge))('keeps two distinct proxy IDs when
 
 it.each(['IFC4', 'IFC2X3'] as const)('unifies native IFC4 proxies by GlobalId when exporting to %s (#11322)', async (to) => {
   const guid = '0YvctVUKr0kugbFTf53O9L';
+  // One proxy, repeated: a repeat whose content differs is kept apart (#12648).
   const models = await Promise.all(['First', 'Second'].map(async (id) => ({
-    id, name: id, dataStore: await parseModel('IFC4', `#5=IFCPROXY('${guid}',$,'${id}',$,$,$,$,.NOTDEFINED.,$);`),
+    id, name: id, dataStore: await parseModel('IFC4', `#5=IFCPROXY('${guid}',$,'Proxy',$,$,$,$,.NOTDEFINED.,$);`),
   })));
   const out = new TextDecoder().decode(new MergedExporter(models).export({ schema: to }).content);
   const proxies = [...out.matchAll(/^#\d+=IFCPROXY\('([^']+)',[^,]*,'([^']+)'/gm)];
-  expect(proxies.map(([, globalId, name]) => [globalId, name])).toEqual([[guid, 'First']]);
+  expect(proxies.map(([, globalId, name]) => [globalId, name])).toEqual([[guid, 'Proxy']]);
 });
 
 it('re-stamps a collision with a generated proxy GlobalId (#11322)', async () => {

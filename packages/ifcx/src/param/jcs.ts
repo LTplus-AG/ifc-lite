@@ -107,13 +107,12 @@ function serialise(value: unknown, path: Set<object>): string {
   path.add(obj);
   try {
     if (isArray) {
-      // Every index must be present, and no own key beyond the indices and `length`
-      // (symbol, named, hidden) may exist, or it would be dropped.
-      for (let i = 0; i < obj.length; i++) {
-        if (!Object.hasOwn(obj, i)) throw new JcsError('unsupported-type', 'array has holes');
-      }
-      if (Reflect.ownKeys(obj).length !== obj.length + 1) {
-        throw new JcsError('unsupported-type', 'array has non-index properties');
+      // Own keys must be exactly the indices then `length`; anything else (a hole, a
+      // symbol, named or hidden key) would be dropped. Own keys list indices in
+      // ascending order first, so `length` sits at position n only without holes.
+      const own = Reflect.ownKeys(obj);
+      if (own.length !== obj.length + 1 || own[obj.length] !== 'length') {
+        throw new JcsError('unsupported-type', 'array has holes or non-index properties');
       }
       return `[${obj.map((item) => serialise(item, path)).join(',')}]`;
     }

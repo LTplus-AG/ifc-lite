@@ -85,8 +85,6 @@ const SEVERITY: Record<ClashSeverity, { labelKey: TranslationKey; color: string 
   minor: { labelKey: 'clashPanel.severity.minor', color: '#e0af68' }, info: { labelKey: 'clashPanel.severity.info', color: '#7aa2f7' },
 };
 
-const SEVERITY_COLOR = Object.fromEntries(SEVERITY_ORDER.map((s) => [s, SEVERITY[s].color])) as Record<ClashSeverity, string>;
-
 const SORT_LABEL_KEY: Record<ClashSortBy, TranslationKey> = {
   severity: 'clashPanel.sort.severity', depth: 'clashPanel.sort.depth', distance: 'clashPanel.sort.distance',
 };
@@ -254,8 +252,6 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     groupBy,
     selectedId,
     presets,
-    hostRules,
-    setHostRuleEnabled,
     modelCount,
     statusFilter,
     reviewOf, displayReviewOf,
@@ -266,11 +262,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
     setTolerance,
     setClearance,
     setGroupBy,
-    runAll,
-    runMatrix,
-    runHostRules,
-    runPreset,
-    runDuplicates,
+    runAll, runMatrix, runHostRules, runPreset, runDuplicates,
     cancelRun,
     focusClash,
     focusClashes,
@@ -716,16 +708,7 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
 
         {controlsOpen && (
           <>
-            {hostRules && (
-              <ClashHostRules
-                rules={hostRules}
-                severityColor={SEVERITY_COLOR}
-                disabled={running || shapeOnly}
-                disabledReason={shapeOnlyReason}
-                onToggle={setHostRuleEnabled}
-                onRun={() => { void runHostRules(); }}
-              />
-            )}
+            <ClashHostRules />
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-md border border-border overflow-hidden text-xs shrink-0">
                 {(['hard', 'clearance'] as const).map((m) => (

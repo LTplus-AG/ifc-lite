@@ -14,24 +14,21 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useTranslation } from '@/i18n';
 import { formatLocaleList, formatLocaleNumber } from '@/i18n/intlFormat';
-import type { HostClashRules, HostClashSide } from '@/lib/clash/host-rules';
+import type { HostClashSide } from '@/lib/clash/host-rules';
 import { useViewerStore } from '@/store';
-import type { ClashSeverity } from '@ifc-lite/clash';
+import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
+import { useClash } from '@/hooks/useClash';
+import { SEVERITY_COLOR } from '../useManualClashGroups';
 
-interface Props {
-  rules: HostClashRules;
-  severityColor: Record<ClashSeverity, string>;
-  disabled: boolean;
-  disabledReason?: string;
-  onToggle: (id: string, enabled: boolean) => void;
-  onRun: () => void;
-}
-
-export function ClashHostRules({ rules, severityColor, disabled, disabledReason, onToggle, onRun }: Props) {
+/** Nothing without host rules. Reads the rules and runs them itself, so the clash panel only places it. */
+export function ClashHostRules() {
+  const { hostRules: rules, setHostRuleEnabled: onToggle, runHostRules, running } = useClash();
+  const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const { t, locale } = useTranslation();
   // Model names only, in slot order, so the panel re-renders when one changes and not on other model updates.
-  const slotIds = rules.rules.flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]);
+  const slotIds = (rules?.rules ?? []).flatMap((rule) => [...rule.a.slots, ...(rule.b?.slots ?? [])]);
   const names = useViewerStore(useShallow((s) => slotIds.map((slot) => s.models.get(slot)?.name ?? slot)));
+  if (!rules) return null;
   const nameOf = (slot: string) => names[slotIds.indexOf(slot)] ?? slot;
   const sideText = (side: HostClashSide) =>
     side.slots.length ? formatLocaleList(locale, side.slots.map(nameOf)) : t('clashPanel.hostRules.noModel');
@@ -53,7 +50,7 @@ export function ClashHostRules({ rules, severityColor, disabled, disabledReason,
               onCheckedChange={(enabled) => onToggle(rule.id, enabled)}
               label={
                 <span className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: severityColor[rule.severity] }} aria-hidden="true" />
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: SEVERITY_COLOR[rule.severity] }} aria-hidden="true" />
                   <span className="truncate">{rule.name}</span>
                 </span>
               }
@@ -72,7 +69,7 @@ export function ClashHostRules({ rules, severityColor, disabled, disabledReason,
           </li>
         ))}
       </ul>
-      <Button className="h-8 w-full" disabled={disabled || selected === 0} onClick={onRun} title={disabledReason ?? t('clashPanel.hostRules.runTooltip')}>
+      <Button className="h-8 w-full" disabled={running || shapeOnly || selected === 0} onClick={() => void runHostRules()} title={shapeOnly ? t(RETAINED_SHAPE_ONLY_REASON) : t('clashPanel.hostRules.runTooltip')}>
         <ListChecks className="mr-1.5 h-4 w-4" aria-hidden="true" />
         {t('clashPanel.hostRules.run')}
       </Button>

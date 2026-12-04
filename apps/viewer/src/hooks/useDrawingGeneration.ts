@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
  * useDrawingGeneration - Custom hook for 2D drawing generation logic
@@ -22,12 +22,10 @@ import {
   createSectionConfig,
   currentFloorBands,
   StoreyFloorLevels,
-  type Drawing2D,
-  type DrawingLine,
-  type SectionConfig,
-  type ProfileEntry,
+  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { useDrawingRequests } from './useDrawingRequests.js';
+import { drawingWithLevelMarkers } from './drawingLevelMarkers.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
@@ -42,7 +40,7 @@ import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibilit
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
-import { ifcToViewerAxes } from '@/lib/geo/coordinate-frame';
+import { drawingRenderShift } from './drawingRenderShift.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
 import { restoredCutPosition } from '@/lib/section/section-distance';
@@ -345,7 +343,7 @@ export function useDrawingGeneration({
           // subtracts `originShift`, already in Y-up. It stays main-side because
           // `coordinateInfo` is main-thread state the worker cannot see.
           const ci = geometryResult.coordinateInfo;
-          const shift = ci.wasmRtcOffset ? ifcToViewerAxes(ci.wasmRtcOffset) : ci.originShift;
+          const shift = drawingRenderShift(ci);
           // Single-model (legacy) mode, so model index is always 0. Multi-model
           // profile extraction would require iterating over each model separately.
           profiles = buildProfileEntries(flat, shift, 0);
@@ -833,6 +831,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
+      completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore | null, geometryResult);
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

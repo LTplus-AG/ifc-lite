@@ -31,6 +31,7 @@
 import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type LineCategory, type Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+import { writeLevelMarkers } from './dxf-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -204,6 +205,8 @@ export class DXFExporter {
         for (const { start, end } of symbol.lines) writer.addLine(map(start), map(end), symbolLayer);
       }
     }
+
+    writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
 
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color);

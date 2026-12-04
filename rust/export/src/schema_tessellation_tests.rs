@@ -455,8 +455,8 @@ fn a_comment_before_a_records_id_keeps_the_retype() {
 
 #[test]
 fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
-    // (5,6,7,6) names three points with 6 apart from itself: the filled hole leaves the faces that met it open.
-    let (out, warnings) = convert("IFC4", &voided("(5,6,7,6)", ".T.")).unwrap();
+    // (5,6,7,5,6) walks the triangle 5-6-7 and repeats 5 and 6: a hole with area, so filling it opens the shell.
+    let (out, warnings) = convert("IFC4", &voided("(5,6,7,5,6)", ".T.")).unwrap();
     assert!(
         record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
         "{out}"
@@ -469,5 +469,16 @@ fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
     assert!(
         record(&kept, 11).starts_with("#11=IFCFACETEDBREP("),
         "{kept}"
+    );
+}
+
+#[test]
+fn a_closed_set_that_loses_a_face_whose_hole_had_area_is_a_surface_model() {
+    // #20's outer loop names two points and is left out, and its hole (5,6,7) with it.
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));\n#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,1),((5,6,7)));\n#21=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21),$);\n{}", shape("#11"));
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert!(
+        record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
+        "{out}"
     );
 }

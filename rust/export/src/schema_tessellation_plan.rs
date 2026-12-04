@@ -25,7 +25,7 @@ pub(crate) struct Plan {
     pub(crate) left: usize,
     /// Whether a loop left out, outer or inner, named three or more distinct points: it may have had area, so the shell is open.
     pub(crate) opened: bool,
-    /// Inner loops of the faces kept that were left out for want of three distinct points: the hole is filled.
+    /// Inner loops of the faces kept that were left out for want of three distinct points each named once: the hole is filled.
     pub(crate) inner_left: usize,
 }
 
@@ -117,7 +117,8 @@ pub(crate) fn plan_faces(points: usize, pn_index: &str, faces: &[Face]) -> Optio
     };
     for (outer, voids) in &resolved {
         let Some(outer) = simple(outer) else {
-            opened = opened || spans(outer);
+            // The face goes with its holes, whose edges the faces of each hole's walls met too.
+            opened = opened || spans(outer) || voids.iter().any(|v| spans(v));
             continue;
         };
         let mut holes: Vec<Vec<usize>> = Vec::with_capacity(voids.len());

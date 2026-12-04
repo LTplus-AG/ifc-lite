@@ -260,10 +260,10 @@ impl Tessellation {
             out.push(format!("{} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).", gone.join(", ")));
         }
         if self.degenerate > 0 {
-            out.push(format!("{} face(s) without a loop of three distinct points were left out of their face set: IfcPolyLoop needs three, each once (#12565).", self.degenerate));
+            out.push(format!("{} face(s) without a loop of three distinct points each named once were left out of their face set: IfcPolyLoop needs three, each once (#12565).", self.degenerate));
         }
         if self.holes > 0 {
-            out.push(format!("{} inner loop(s) without three distinct points were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).", self.holes));
+            out.push(format!("{} inner loop(s) without three distinct points each named once were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).", self.holes));
         }
         out
     }

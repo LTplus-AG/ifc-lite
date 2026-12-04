@@ -372,12 +372,23 @@ ${shape(12, '#11')}`;
 
   it('writes a closed set that loses a hole with area as a surface model, and keeps one that loses a hole without', async () => {
     const holed = (inner: string) => voided(inner, '.T.');
-    // (5,6,7,6) names three points with 6 apart from itself: the filled hole leaves the faces that met it open.
-    const { step, warnings } = await convert(holed('(5,6,7,6)'));
+    // (5,6,7,5,6) walks the triangle 5-6-7 and repeats 5 and 6: a hole with area, so filling it opens the shell.
+    const { step, warnings } = await convert(holed('(5,6,7,5,6)'));
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
     expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area');
     // (5,6,5) names two points: no area, so the shell stays closed.
     expect(record((await convert(holed('(5,6,5)'))).step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+  });
+
+  it('writes a closed set that loses a face whose hole had area as a surface model', async () => {
+    // #20's outer loop names two points and is left out, and its hole (5,6,7) with it.
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(9.,0.,0.),(9.,9.,0.),(0.,9.,0.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.)));
+#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,1),((5,6,7)));
+#21=IFCINDEXEDPOLYGONALFACE((1,2,3,4));
+#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21),$);
+${shape(12, '#11')}`;
+    expect(record((await convert(data)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
   });
 
   it('reads past a comment before a record: its arguments name nothing, its id keeps the retype', async () => {

@@ -289,8 +289,8 @@ export class TessellationConversion {
     if (this.demoted > 0) out.push(`${this.demoted} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).`);
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
-    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) without a loop of three distinct points were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
-    if (this.holes > 0) out.push(`${this.holes} inner loop(s) without three distinct points were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
+    if (this.degenerate > 0) out.push(`${this.degenerate} face(s) without a loop of three distinct points each named once were left out of their face set: IfcPolyLoop needs three, each once (#12565).`);
+    if (this.holes > 0) out.push(`${this.holes} inner loop(s) without three distinct points each named once were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`);
     return out;
   }
 }

@@ -27,7 +27,7 @@ export interface Plan {
   left: number;
   /** Whether a loop left out, outer or inner, named three or more distinct points: it may have had area, so the shell is open. */
   opened: boolean;
-  /** Inner loops of the faces kept that were left out for want of three distinct points: the hole is filled. */
+  /** Inner loops of the faces kept that were left out for want of three distinct points each named once: the hole is filled. */
   innerLeft: number;
 }
 
@@ -88,7 +88,8 @@ export function planFaces(points: readonly string[], pnIndex: string | undefined
   const spans = (at: readonly number[]): boolean => new Set(at).size >= 3;
   for (const { outer, inner } of resolved) {
     const loop = simple(outer);
-    if (!loop) { opened ||= spans(outer); continue; }
+    // The face goes with its holes, whose edges the faces of each hole's walls met too.
+    if (!loop) { opened ||= spans(outer) || inner.some(spans); continue; }
     const holes: number[][] = [];
     for (const at of inner) {
       const hole = simple(at);

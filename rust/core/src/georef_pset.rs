@@ -128,7 +128,6 @@ impl GeoRefExtractor {
             (None, None, Some(rigid)) => (vec![rigid], true),
             (conversion, scaled, _) => (scaled.into_iter().chain(conversion).collect(), false),
         };
-        let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
         let (props, placement_refused) = Self::read_operation_psets(decoder, &operation_psets)?;
 
         let mut georef = GeoReference::new();
@@ -142,6 +141,7 @@ impl GeoRefExtractor {
             crs = Self::parse_pset_crs(decoder, &crs_entity, geographic, &mut georef);
         }
 
+        let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
         let real = |name: &str| props.get(name).and_then(|prop| prop.real_at(nominal));
         let placed = !operation_psets.is_empty()
             && !placement_refused
@@ -205,22 +205,18 @@ impl GeoRefExtractor {
         Ok(georef.has_georef().then_some((georef, crs.map_unit_resolved)))
     }
 
-    /// The operation sets' members by name, a later copy winning (the TS twin's `scalarValues`), and whether a
-    /// placement component refuses the placement.
+    /// The operation sets' members by name, a later copy winning (the TS twin's `scalarValues`), and whether the
+    /// placement is refused: a placement component the double range cannot hold (`IFCLENGTHMEASURE(1.E400)`)
+    /// refuses it whole, the rule the IfcMapConversion path and the TS twin (`extractEPSetMapConversion`,
+    /// `EPSET_TRANSFORM_PROPERTIES`) apply; it used to be assigned straight in as an infinite offset (#7678,
+    /// CORE-14). Checked per property, so a set naming a member twice is refused when either is. Only the
+    /// placement fields count, as in TS: an unrepresentable `TargetCRS` or other member does not.
     fn read_operation_psets(
         decoder: &mut EntityDecoder,
         operation_psets: &[u32],
     ) -> Result<(HashMap<String, DecodedEntity>, bool)> {
         let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
         let mut props: HashMap<String, DecodedEntity> = HashMap::new();
-        // A placement component the double range cannot hold
-        // (`IFCLENGTHMEASURE(1.E400)`) refuses the placement whole, the rule
-        // the IfcMapConversion path and the TS twin
-        // (`extractEPSetMapConversion`, `EPSET_TRANSFORM_PROPERTIES`) apply;
-        // it used to be assigned straight in as an infinite offset (#7678,
-        // CORE-14). Checked per property, so a set naming a member twice is
-        // refused when either is. Only the placement fields count, as in TS:
-        // an unrepresentable `TargetCRS` or other member does not.
         let mut placement_refused = false;
         for &pset_id in operation_psets {
             let pset = decoder.decode_by_id(pset_id)?;

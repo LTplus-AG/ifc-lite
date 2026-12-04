@@ -274,9 +274,12 @@ fn a_source_that_already_has_a_set_it_would_write_refuses_on_any_object_or_none_
 
 #[test]
 fn a_set_it_would_write_inside_a_list_a_relationship_defines_refuses_12564() {
-    let listed = format!("{}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'ePSet_ProjectedCRS',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#23=IFCPROPERTYSET('0cccccccccccccccccccc0',#2,'Pset_Other',$,(#21));\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),(#23,#20));", ifc4());
-    let error = down(&model("IFC4", &listed)).unwrap_err();
-    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    // A bare list, or the IFC4 IfcPropertySetDefinitionSet written with its type.
+    for sets in ["(#23,#20)", "IFCPROPERTYSETDEFINITIONSET((#23,#20))"] {
+        let listed = format!("{}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'ePSet_ProjectedCRS',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#23=IFCPROPERTYSET('0cccccccccccccccccccc0',#2,'Pset_Other',$,(#21));\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),{sets});", ifc4());
+        let error = down(&model("IFC4", &listed)).unwrap_err();
+        assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    }
 }
 
 #[test]
@@ -335,7 +338,16 @@ fn a_conversion_on_a_context_other_than_the_sole_model_context_refuses_12564() {
             "{}\n{model3d}",
             ifc4().replace("IFCMAPCONVERSION(#11,", "IFCMAPCONVERSION(#20,")
         ),
-    ] {
+    ]
+    .into_iter()
+    // A second 3D context whose dimension is spelled +3 or 03 is still 3D.
+    .chain(["+3", "03"].map(|three| {
+        format!(
+            "{}\n{}",
+            ifc4().replace("(#11),#8)", "(#11,#20),#8)"),
+            model3d.replace("'Model2',3,", &format!("'Model2',{three},"))
+        )
+    })) {
         let error = down(&model("IFC4", &source)).unwrap_err();
         assert!(
             error.contains("IFCPROJECTEDCRS") || error.contains("IFCMAPCONVERSION"),

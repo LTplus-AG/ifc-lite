@@ -19,8 +19,9 @@
 //! full export arms it. Twin of `schema-converter-georef-psets.ts`.
 use crate::schema_georef_records::{unit_label, unquoted, Index, Records};
 use crate::schema_structural_axes::list_items;
-use crate::schema_structural_links::{slot_is, slot_ref, slot_unset};
+use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_structural_values::{bare_measure, step_string};
+use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
 use ifc_lite_core::step_encoding::decode_step_literal;
 use std::collections::HashSet;
 
@@ -68,6 +69,18 @@ fn crs_draft(rec: &Records, from: &str, crs: u32) -> Option<Draft> {
     })
 }
 
+/// Whether a CoordinateSpaceDimension token is the STEP integer 3, in any spelling (`3`, `+3`, `03`).
+fn is_three(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    let Some(start) = skip_step_trivia(bytes, 0) else {
+        return false;
+    };
+    read_step_number(&bytes[start..]).is_some_and(|(number, len)| {
+        matches!(number, StepNumber::Integer(3))
+            && skip_step_trivia(bytes, start + len) == Some(bytes.len())
+    })
+}
+
 /// Whether `context` is the one 3D IfcGeometricRepresentationContext IfcProject `host` lists.
 /// The IFC2X3 property set georeferences the whole project, which is that context's
 /// georeference only when no other 3D context stands beside it.
@@ -84,7 +97,7 @@ fn sole_model_context(rec: &Records, host: u32, context: Option<u32>) -> bool {
                 .is_some_and(|ty| ty.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT"))
                 && rec
                     .slots(id)
-                    .is_some_and(|s| s.get(2).is_some_and(|d| slot_is(d, b"3")))
+                    .is_some_and(|s| s.get(2).is_some_and(|d| is_three(d)))
         })
         .collect();
     models.len() == 1 && context.is_some_and(|id| models.contains(&id))

@@ -127,6 +127,8 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     };
     await refuses(`${listed.replace('IFCMAPCONVERSION(#11,', 'IFCMAPCONVERSION(#20,')}\n${plan}`);
     await refuses(`${listed}\n${model3d}`);
+    // A second 3D context whose dimension is spelled +3 or 03 is still 3D.
+    for (const three of ['+3', '03']) await refuses(`${listed}\n${model3d.replace("'Model2',3,", `'Model2',${three},`)}`);
     await refuses(`${IFC4.replace('IFCMAPCONVERSION(#11,', 'IFCMAPCONVERSION(#20,')}\n${model3d}`);
   });
 
@@ -172,8 +174,11 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
   });
 
   it('refuses an IfcProject whose property set of that name is one of a list a relationship defines', async () => {
-    const listed = `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'ePSet_ProjectedCRS',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#23=IFCPROPERTYSET('0cccccccccccccccccccc0',#2,'Pset_Other',$,(#21));\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),(#23,#20));`;
-    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', listed))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    // A bare list, or the IFC4 IfcPropertySetDefinitionSet written with its type.
+    for (const sets of ['(#23,#20)', 'IFCPROPERTYSETDEFINITIONSET((#23,#20))']) {
+      const listed = `${IFC4}\n#20=IFCPROPERTYSET('0aaaaaaaaaaaaaaaaaaaaa',#2,'ePSet_ProjectedCRS',$,(#21));\n#21=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1.),$);\n#23=IFCPROPERTYSET('0cccccccccccccccccccc0',#2,'Pset_Other',$,(#21));\n#22=IFCRELDEFINESBYPROPERTIES('0bbbbbbbbbbbbbbbbbbbbb',#2,$,$,(#1),${sets});`;
+      await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', listed))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    }
   });
 
   it('reports a carried georeference as carried, not blocked', async () => {

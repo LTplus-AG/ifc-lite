@@ -33,9 +33,8 @@ export const GEOREF_PSET_SOURCE_TYPES: ReadonlySet<string> = new Set([CRS, ...CO
 
 /** The lengths of an IfcMapConversion; every other number on it is an IfcReal. */
 const LENGTHS = new Set(['Eastings', 'Northings', 'OrthogonalHeight']);
-/** The property sets this writes, which the reader takes the first of by name. */
 /** The georeferencing property sets this writes, as the reader keys them. */
-const WRITTEN_SETS: ReadonlySet<GeorefPsetKey | undefined> = new Set(['projectedCRS', 'mapConversion', 'mapConversionScaled']);
+const WRITTEN_SETS: ReadonlySet<GeorefPsetKey> = new Set(['projectedCRS', 'mapConversion', 'mapConversionScaled']);
 
 interface Property { name: string; value: string }
 interface PropertySetDraft { name: string; properties: Property[] }
@@ -76,6 +75,12 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
   return name && label !== undefined && factor !== null && Math.abs(label - factor) <= 1e-9 * Math.abs(label) ? literal(name) : null;
 }
 
+/** Whether a CoordinateSpaceDimension token is the STEP integer 3, in any spelling (`3`, `+3`, `03`). */
+const isThree = (token: string | undefined): boolean => {
+  const value = withoutComments(token ?? '').trim();
+  return /^[+-]?\d+$/.test(value) && Number(value) === 3;
+};
+
 /**
  * Whether `context` is the one 3D IfcGeometricRepresentationContext IfcProject `host` lists.
  * The IFC2X3 property set georeferences the whole project, which is that context's
@@ -84,7 +89,7 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
 function soleModelContext(source: SourceRecords, host: number, context: number | null): boolean {
   // RepresentationContexts is a SET: a context listed twice is still one.
   const models = new Set((listItems(source.slots(host)?.[7]) ?? []).map((item) => slotRef(item)).filter((id): id is number =>
-    id !== null && source.type(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT' && withoutComments(source.slots(id)?.[2] ?? '').trim() === '3'));
+    id !== null && source.type(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT' && isThree(source.slots(id)?.[2])));
   return models.size === 1 && context !== null && models.has(context);
 }
 
@@ -178,7 +183,8 @@ export class GeorefPsets {
   private hasWrittenSet(source: SourceRecords): boolean {
     return source.ids('IFCPROPERTYSET').some((set) => {
       const name = stepString(source.slots(set)?.[2]);
-      return name !== null && WRITTEN_SETS.has(georefPsetKey(decodeStepStringLiteral(name)));
+      const key = name === null ? undefined : georefPsetKey(decodeStepStringLiteral(name));
+      return key !== undefined && WRITTEN_SETS.has(key);
     });
   }
 

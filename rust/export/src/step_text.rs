@@ -296,3 +296,18 @@ pub(crate) fn put_data_section(text: &mut String, data: usize, mut section: Stri
     section.insert_str(0, &text[..data]);
     *text = section;
 }
+
+/// An [`EntityDecoder`](ifc_lite_core::EntityDecoder) over text with no HEADER,
+/// indexed from its first byte as [`data_scanner`] reads it; `visit` sees each
+/// record's id and type on the way. `EntityDecoder::new` indexes with
+/// `EntityScanner::new` and would miss every record before a `DATA` marker the
+/// text holds in a record.
+pub(crate) fn data_decoder<'a>(section: &'a str, mut visit: impl FnMut(u32, &str)) -> ifc_lite_core::EntityDecoder<'a> {
+    let mut index = ifc_lite_core::EntityIndex::default();
+    let mut scanner = data_scanner(section);
+    while let Some((id, ty, start, end)) = scanner.next_entity() {
+        visit(id, ty);
+        index.insert(id, (start, end));
+    }
+    ifc_lite_core::EntityDecoder::with_index(section, index)
+}

@@ -33,7 +33,13 @@ fn export_edit(set: &str, prop: &str) -> String {
     ))
     .expect("log");
     let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), &log).expect("export");
-    let guids: Vec<&str> = output.lines().filter_map(|l| l.split_once("('").map(|(_, rest)| &rest[..rest.find('\'').unwrap_or(0)])).filter(|g| g.len() == 22).collect();
+    // A record's leading GlobalId: `#n=IFCTYPE('...'`, DATA records only.
+    let guids: Vec<&str> = output
+        .lines()
+        .filter(|l| l.starts_with('#'))
+        .filter_map(|l| l.split_once("('").map(|(_, rest)| &rest[..rest.find('\'').unwrap_or(0)]))
+        .filter(|g| g.len() == 22)
+        .collect();
     assert_eq!(guids.iter().collect::<HashSet<_>>().len(), guids.len(), "a GlobalId written twice:\n{output}");
     output
 }
@@ -80,8 +86,12 @@ fn of_two_elements_on_separate_relations_the_edited_one_keeps_its_relation_globa
 #[test]
 fn a_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones() {
     let output = export_edit("Pset_Shared", "S");
-    assert!(output.contains("#41=IFCPROPERTYSET('2sharedSetGlobalId0001'"), "{output}");
-    assert!(output.contains("#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#9),#41);"), "{output}");
-    // `export_edit` rules out the copy repeating #41's GlobalId.
-    copy_of(&output, "Pset_Shared", 41);
+    // #41 is written as it was, with #9's unedited value, and #42 relates #9 alone.
+    let set = line_of(&output, "IFCPROPERTYSET", "'2sharedSetGlobalId0001'");
+    assert!(set.starts_with("#41=") && set.ends_with(",(#40));") && line_of(&output, "IFCPROPERTYSINGLEVALUE", "IFCLABEL('s')").starts_with("#40="), "{output}");
+    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", "'2sharedRelGlobalId0001'").ends_with(",(#9),#41);"), "{output}");
+    // The copy is related to #8; `export_edit` rules out it repeating either GlobalId.
+    let copy = copy_of(&output, "Pset_Shared", 41);
+    let set_ref = format!(",#{});", &copy[1..copy.find('=').unwrap()]);
+    assert!(line_of(&output, "IFCRELDEFINESBYPROPERTIES", &set_ref).contains(",(#8),"), "{output}");
 }

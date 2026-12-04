@@ -353,6 +353,8 @@ export type {
   StairArrowParameters,
 } from './types.js';
 
+export { buildStairArrowSymbols } from './symbols/stair-arrow-symbols.js';
+
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE STYLING & LAYERS
 // ═══════════════════════════════════════════════════════════════════════════

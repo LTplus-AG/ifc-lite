@@ -19,11 +19,12 @@ import { SectionCutter } from '../section-cutter.js';
 import { DoorSymbolGenerator } from './door-symbol.js';
 import { unit } from './door-arc.js';
 import { WindowSymbolGenerator } from './window-symbol.js';
+import { buildStairArrowSymbols } from './stair-arrow-symbols.js';
 import { parseDoorOperation, parseWindowPartitioning } from '../openings/operation-types.js';
 
 /** Symbolic plan linework standing in for a door or window. */
 export interface PlanSymbol {
-  kind: 'door' | 'window';
+  kind: 'door' | 'window' | 'stair-arrow';
   entityId: number;
   ifcType: string;
   modelIndex: number;
@@ -47,6 +48,8 @@ export interface PlanOpeningInfo {
 export interface PlanSymbolOptions {
   /** Replace door and window linework with plan symbols. Default false. */
   openingSymbols?: boolean;
+  /** Draw a walking-line UP arrow on every `IfcStairFlight` and `IfcStair` that has treads below the cut (#12694). Default false. */
+  stairArrows?: boolean;
   /** Operation type, width and host thickness per door/window, keyed by `makeEntityKey(modelIndex, expressId)`. */
   openings?: ReadonlyMap<EntityKey, PlanOpeningInfo>;
 }
@@ -160,9 +163,13 @@ export async function generateWithOpeningSymbols(
   options: PlanSymbolOptions | undefined,
   generate: (meshes: MeshData[]) => Promise<Drawing2D>,
 ): Promise<Drawing2D> {
-  if (options?.openingSymbols !== true || config.plane.axis !== 'y' || config.plane.customPlane) return generate(meshes);
-  const planSymbols = buildOpeningSymbols(meshes, config.plane, options?.openings);
-  const symbolized = new Set(planSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
+  const planned = config.plane.axis === 'y' && !config.plane.customPlane;
+  const openings = planned && options?.openingSymbols === true;
+  const arrows = planned && options?.stairArrows === true;
+  if (!openings && !arrows) return generate(meshes);
+  const openingSymbolsOf = openings ? buildOpeningSymbols(meshes, config.plane, options?.openings) : [];
+  const planSymbols = arrows ? [...openingSymbolsOf, ...buildStairArrowSymbols(meshes, config.plane)] : openingSymbolsOf;
+  const symbolized = new Set(openingSymbolsOf.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);

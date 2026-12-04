@@ -130,7 +130,7 @@ export class SVGExporter {
 
     // Layer: Hatching (bottom)
     if (showHatching && drawing.cutPolygons.length > 0) {
-      svg += this.createHatchingLayer(drawing.cutPolygons, transform, scale.factor);
+      svg += this.createHatchingLayer(drawing.cutPolygons, transform);
     }
 
     // Layer: Hidden lines
@@ -191,7 +191,7 @@ export class SVGExporter {
 
     let svg = this.createHeader(paperSize, backgroundColor);
     svg += this.createDefs();
-    svg += this.createHatchingLayer(polygons, transform, scale.factor);
+    svg += this.createHatchingLayer(polygons, transform);
     svg += '</svg>';
 
     return svg;
@@ -248,8 +248,7 @@ export class SVGExporter {
 
   private createHatchingLayer(
     polygons: DrawingPolygon[],
-    transform: Transform2D,
-    _scaleFactor: number
+    transform: Transform2D
   ): string {
     let layer = '  <g id="hatching" inkscape:label="Hatching" inkscape:groupmode="layer">\n';
 
@@ -268,11 +267,8 @@ export class SVGExporter {
       const drawable = holes.length === polygon.polygon.holes.length
         ? polygon
         : { ...polygon, polygon: { outer: polygon.polygon.outer, holes } };
+      // The `<pattern>` fill is the whole hatch; adding HatchGenerator lines drew it twice (#12641).
       layer += this.renderPolygon(drawable, transform, pattern);
-
-      // A patterned fill is already hatched by its `<pattern>` (renderPolygon).
-      // Emitting HatchGenerator's lines as well drew every hatch twice (#12641);
-      // the generator remains the source for DXF and `generateHatching`.
     }
 
     layer += '  </g>\n';

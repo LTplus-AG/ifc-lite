@@ -335,6 +335,43 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       }),
     excludes: ['buildBatch'],
   },
+  // --- release train (changeset-release/*) -------------------------------
+  {
+    name: 'a release train at the head waits for the running batch instead of stacking on it',
+    world: () =>
+      world({
+        prs: [p1, pr(2, { headRef: 'changeset-release/main' })],
+        memory: testing((m) => admitted(m, pr(2))),
+      }),
+    excludes: ['buildBatch'],
+    includes: [{ kind: 'queueCheck', pr: 2, status: 'queued', title: 'Queued: position 1 of 1' }],
+  },
+  {
+    name: 'a release train holds the freed slot: an ordinary PR behind it does not stack first',
+    world: () =>
+      world({
+        prs: [p1, pr(2, { headRef: 'changeset-release/main' }), p3],
+        memory: testing((m) => {
+          admitted(m, pr(2), T0 - 30_000);
+          admitted(m, p3, T0 - 90_000);
+        }),
+      }),
+    excludes: ['buildBatch'],
+  },
+  {
+    name: 'a release train on an empty stack starts on main, ahead of an older ordinary PR',
+    world: () => world({ prs: [p1, pr(2, { headRef: 'changeset-release/main' })], memory: queuedTwo() }),
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', base: MAIN, prs: [2] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries[0].pr)).toEqual([2]),
+  },
+  {
+    name: 'an ordinary PR may stack on a running release train',
+    world: () => {
+      const train = pr(1, { headRef: 'changeset-release/main' });
+      return world({ prs: [train, p2], memory: testing((m) => admitted(m, p2)) });
+    },
+    includes: [{ kind: 'buildBatch', batchId: 'b-0002', base: b1.refSha, prs: [2] }],
+  },
   // --- TESTING → MERGED --------------------------------------------------
   {
     name: 'tests still running: no merge, no eject',

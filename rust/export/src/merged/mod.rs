@@ -267,6 +267,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             included: &included,
         });
 
+        parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
+
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
         if crate::schema_convert::targets_ifc2x3(&schema) {
             slot_fill.prefer(index.order.iter().copied().find(|&id| {

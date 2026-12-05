@@ -283,41 +283,6 @@ fn a_later_models_second_copy_of_a_globalid_counts_as_in_typescript() {
     )]);
 }
 
-#[test]
-fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orphaned() {
-    let typed = |tag: &str, value: &str| {
-        let mut lines = building(tag, &Building::default());
-        lines.push(format!("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('{value}'),$);"));
-        lines.push(format!("#30=IFCPROPERTYSET('{}',$,'Pset_Type',$,(#20));", guid("tpset")));
-        lines.push(format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")));
-        lines.push(format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdt")));
-        lines
-    };
-    let (out, warnings) = merge(&pair(typed("a", "a"), typed("b", "changed")), &ifc4());
-    let types = lines_of(&out, "IFCWALLTYPE");
-    assert_eq!(types.len(), 2, "{out}");
-    let edited = types.iter().find(|l| !l.contains(&format!("'{}'", guid("walltype")))).unwrap();
-    let set_id = edited.split(",(#").nth(1).unwrap().split(')').next().unwrap();
-    let set = out.lines().find(|l| l.starts_with(&format!("#{set_id}="))).unwrap();
-    assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
-    let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
-    assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
-    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
-    let original = types.iter().find(|l| l.contains(&format!("'{}'", guid("walltype")))).unwrap();
-    let original = original.split('=').next().unwrap();
-    let typing: Vec<&str> =
-        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.contains("(#6)")).collect();
-    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",{original});")), "{out}");
-    assert_eq!(warnings, vec![format!(
-        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
-        guid("tpset"), guid("walltype"),
-    ), format!(
-        // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {} from model b",
-        guid("wall"), edited.split('\'').nth(1).unwrap(),
-    )]);
-}
-
 /// A building whose wall type holds `value`, typing `members`.
 fn wall_typed(tag: &str, value: &str, members: &str, extra: &[String]) -> Vec<String> {
     let mut lines = building(tag, &Building::default());
@@ -338,6 +303,34 @@ fn edited_type(out: &str) -> (&str, &str) {
     let walltype = format!("'{}'", guid("walltype"));
     let edited = lines_of(out, "IFCWALLTYPE").into_iter().find(|l| !l.contains(&walltype)).expect("edited type");
     (edited.split('=').next().unwrap(), edited.split('\'').nth(1).unwrap())
+}
+
+#[test]
+fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orphaned() {
+    let (out, warnings) = merge(&pair(wall_typed("a", "a", "#6", &[]), wall_typed("b", "changed", "#6", &[])), &ifc4());
+    let types = lines_of(&out, "IFCWALLTYPE");
+    assert_eq!(types.len(), 2, "{out}");
+    let (edited_id, edited_guid) = edited_type(&out);
+    let edited = types.iter().find(|l| l.starts_with(&format!("{edited_id}="))).unwrap();
+    let set_id = edited.split(",(#").nth(1).unwrap().split(')').next().unwrap();
+    let set = out.lines().find(|l| l.starts_with(&format!("#{set_id}="))).unwrap();
+    assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
+    let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
+    assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
+    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
+    let original = types.iter().find(|l| l.contains(&format!("'{}'", guid("walltype")))).unwrap();
+    let original = original.split('=').next().unwrap();
+    let typing: Vec<&str> =
+        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.contains("(#6)")).collect();
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",{original});")), "{out}");
+    assert_eq!(warnings, vec![format!(
+        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
+        guid("tpset"), guid("walltype"),
+    ), format!(
+        // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
+        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {} from model b",
+        guid("wall"), edited_guid,
+    )]);
 }
 
 #[test]

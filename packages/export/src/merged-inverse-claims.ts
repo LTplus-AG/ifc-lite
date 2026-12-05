@@ -138,6 +138,7 @@ export class InverseClaims {
   readonly folds = new Map<number, { partnerIndex: number; ids: number[] }>();
   /** Later rels withheld with partners no owner could take: final rel id → how many. */
   readonly unfolded = new Map<number, number>();
+  readonly separateIds = new Set<number>(); // final ids planned for separate emission across models
   readonly untyped: Array<[number, number, number]> = []; // occurrence a later typing rel lost, its type, the rel (#12648)
 
   /** `only` narrows the claimed relationship types (the #5725 drop planner's view). */
@@ -187,6 +188,7 @@ export class InverseClaims {
 /** What {@link claimInverses} needs to know about one model's plan. */
 export interface InverseClaimInput {
   dataStore: IfcDataStore;
+  keptApart?: ReadonlySet<number>;
   /** Local id → final id for every unified entity (spatial, infrastructure, GlobalId). */
   sharedRemap: ReadonlyMap<number, number>;
   /** This model's id offset: an unremapped local id's final id is `id + idOffset`. */
@@ -225,19 +227,10 @@ interface Side {
  * of it, so a later model's rel stays in place for an entity whose primary rel
  * is not in the output.
  *
- * With `dedupe`, a later rel naming an already-claimed entity is resolved by
- * the claimed side's shape:
- * - a LIST side (an object's parent, #5471): the claimed members are stripped
- *   into `relMemberStrip` for {@link applyRelMemberStrip}, and a rel left with
- *   none is skipped. The first parent wins. A unified member with no parent yet
- *   is kept, since that rel is then its only parentage statement (#3550).
- * - a SINGLE side (a property set's one definer, #5774): the rel is skipped.
- *   If its partner side is a list naming objects the owning rel does not, those
- *   are folded into the owning rel ({@link InverseClaims.fold}, written by
- *   {@link applyInverseFolds}), so the entity keeps one rel and loses no member.
- *   Where no fold is possible (a single partner, an owner of another rel type,
- *   or a partner list a WHERE rule bounds to one) the first rel wins, and
- *   {@link applyInverseFolds} reports the objects that lost the relationship.
+ * With `dedupe`, a list side loses already-claimed members and is skipped if
+ * empty (#5471). A unified member without a parent keeps its edge (#3550).
+ * A claimed single side is skipped (#5774). {@link applyInverseFolds} adds
+ * new partners to the owning rel when possible and reports those lost.
  */
 export function claimInverses(
   input: InverseClaimInput,
@@ -246,6 +239,7 @@ export function claimInverses(
   extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null,
 ): void {
   const { dataStore, sharedRemap, idOffset, skipEntityIds, relMemberStrip, isEmitted, isIncluded, dedupe } = input;
+  for (const id of input.keptApart ?? []) claims.separateIds.add(id + idOffset);
   const finalId = (ref: number) => sharedRemap.get(ref) ?? ref + idOffset;
   for (const [relType, rules] of claims.rules) {
     const indices = [...new Set(rules.flatMap(rule => [rule.claimed, rule.partner]))];
@@ -273,7 +267,12 @@ export function claimInverses(
           const claimedIds = claims.membersOf(rule.inverse);
           const redundant = dedupe ? members.filter(ref => claimedIds.has(finalId(ref))) : [];
           const typeRef = redundant.length > 0 && relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
-          for (const ref of redundant) { strip.add(ref); if (typeRef !== undefined) claims.untyped.push([finalId(ref), finalId(typeRef), finalId(relId)]); }
+          for (const ref of redundant) strip.add(ref);
+          const typeId = typeRef === undefined ? undefined : finalId(typeRef);
+          if (typeId !== undefined && claims.separateIds.has(typeId)) {
+            const rel = finalId(relId);
+            for (const ref of redundant) claims.untyped.push([finalId(ref), typeId, rel]);
+          }
           if (redundant.length > 0 && redundant.length === members.length) skip = true;
         } else {
           const owners = claims.ownersOf(rule.inverse);

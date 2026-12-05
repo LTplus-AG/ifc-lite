@@ -206,35 +206,6 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
-  it('re-stamps a wall type together with its edited property set, so the set is not orphaned', async () => {
-    const typed = (tag: string, value: string) => [
-      ...building(tag),
-      `#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('${value}'),$);`,
-      `#30=IFCPROPERTYSET('${guid('tpset')}',$,'Pset_Type',$,(#20));`,
-      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
-      `#41=IFCRELDEFINESBYTYPE('${guid('rdt')}',$,$,$,(#6),#40);`,
-    ];
-    const { content, warnings } = await merge([await model('a', typed('a', 'a')), await model('b', typed('b', 'changed'))]);
-    const types = linesOf(content, 'IFCWALLTYPE');
-    expect(types).toHaveLength(2);
-    const edited = types.find(line => !line.includes(`'${guid('walltype')}'`))!;
-    const setId = /,\(#(\d+)\),/.exec(edited)![1];
-    const set = content.split('\n').find(line => line.startsWith(`#${setId}=`))!;
-    expect(set).not.toContain(`'${guid('tpset')}'`);
-    const memberId = /\(#(\d+)\)\);$/.exec(set)![1];
-    expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
-    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
-    const original = types.find(line => line.includes(`'${guid('walltype')}'`))!.split('=')[0];
-    const typing = linesOf(content, 'IFCRELDEFINESBYTYPE').filter(line => line.includes('(#6)'));
-    expect(typing).toEqual([expect.stringMatching(new RegExp(`,${original}\\);$`))]);
-    // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
-    const editedGuid = /'([^']+)'/.exec(edited)![1];
-    expect(keptApart(warnings)).toEqual([
-      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('tpset')}, ${guid('walltype')}`,
-      `1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall ${WALL} not typed by ${editedGuid} from model b`,
-    ]);
-  });
-
   /** A building whose wall type holds `value`, typing `members`. */
   const wallTyped = (tag: string, value: string, members = '#6', extra: string[] = []) => [
     ...building(tag),
@@ -250,6 +221,28 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const edited = linesOf(content, 'IFCWALLTYPE').find(line => !line.includes(`'${guid('walltype')}'`))!;
     return [edited.split('=')[0], /'([^']+)'/.exec(edited)![1]];
   };
+
+  it('re-stamps a wall type together with its edited property set, so the set is not orphaned', async () => {
+    const { content, warnings } = await merge([await model('a', wallTyped('a', 'a')), await model('b', wallTyped('b', 'changed'))]);
+    const types = linesOf(content, 'IFCWALLTYPE');
+    expect(types).toHaveLength(2);
+    const [editedId, editedGuid] = editedType(content);
+    const edited = types.find(line => line.startsWith(`${editedId}=`))!;
+    const setId = /,\(#(\d+)\),/.exec(edited)![1];
+    const set = content.split('\n').find(line => line.startsWith(`#${setId}=`))!;
+    expect(set).not.toContain(`'${guid('tpset')}'`);
+    const memberId = /\(#(\d+)\)\);$/.exec(set)![1];
+    expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
+    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
+    const original = types.find(line => line.includes(`'${guid('walltype')}'`))!.split('=')[0];
+    const typing = linesOf(content, 'IFCRELDEFINESBYTYPE').filter(line => line.includes('(#6)'));
+    expect(typing).toEqual([expect.stringMatching(new RegExp(`,${original}\\);$`))]);
+    // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
+    expect(keptApart(warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('tpset')}, ${guid('walltype')}`,
+      `1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall ${WALL} not typed by ${editedGuid} from model b`,
+    ]);
+  });
 
   it('keeps a new column typed by the edited type and names only the unified wall', async () => {
     const column = `#9=IFCCOLUMN('${guid('column')}',$,'C',$,$,$,$,$,.COLUMN.);`;

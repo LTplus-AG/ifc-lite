@@ -168,6 +168,8 @@ pub(super) struct ParentClaims {
     folds: HashMap<u32, (usize, Vec<u32>)>,
     /// Later rels withheld with partners no owner could take: final rel id → how many.
     unfolded: Vec<(u32, usize)>,
+    /// Final ids planned for separate emission, including forward references in this model.
+    pub(super) separate_ids: HashSet<u32>,
     /// Occurrences a later typing rel lost to an earlier one, each with that rel's type and the rel (#12648).
     pub(super) untyped: Vec<(u32, u32, u32)>,
 }
@@ -207,16 +209,22 @@ impl ParentClaims {
         };
         let mut strip: HashSet<u32> = HashSet::new();
         let mut new_owners: Vec<(&'static str, u32, usize, bool)> = Vec::new();
+        let track_type = rel_type == "IFCRELDEFINESBYTYPE" && !self.separate_ids.is_empty();
         for rule in rules {
             match read_side(&line, rule.claimed) {
                 Some(Side::List(members)) => {
                     let claimed = self.claimed.entry(rule.inverse).or_default();
                     if dedupe {
-                        let redundant: Vec<u32> = members.iter().copied().filter(|m| claimed.contains_key(m)).collect();
-                        // An occurrence keeping an earlier type: warned of when this rel's type was re-stamped (#12648).
-                        if !redundant.is_empty() && rel_type == "IFCRELDEFINESBYTYPE" {
+                        let redundant = members.into_iter().filter(|m| claimed.contains_key(m));
+                        if track_type {
                             if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
-                                self.untyped.extend(redundant.iter().map(|&m| (m, ty, rel)));
+                                if self.separate_ids.contains(&ty) {
+                                    for member in redundant {
+                                        strip.insert(member);
+                                        self.untyped.push((member, ty, rel));
+                                    }
+                                    continue;
+                                }
                             }
                         }
                         strip.extend(redundant);

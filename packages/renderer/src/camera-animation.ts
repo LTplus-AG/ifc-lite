@@ -40,6 +40,8 @@ export class CameraAnimator {
   // Inertia system
   private velocity = { orbit: { x: 0, y: 0 }, pan: { x: 0, y: 0 }, zoom: 0 };
   private damping = 0.92; // Inertia factor (0-1), higher = more damping
+  /** The clock timed tweens read; offline samplers substitute their own (#12438). */
+  private now: () => number = () => Date.now();
   private minVelocity = 0.001; // Minimum velocity threshold
 
   // Animation system
@@ -98,6 +100,11 @@ export class CameraAnimator {
     this.presetViewRotation = 0;
   }
 
+  /** Read tween time from `now` instead of the wall clock; a caller then drives `update()` itself. */
+  setClock(now: () => number): void {
+    this.now = now;
+  }
+
   /** A timed pose tween has started and no update() has applied its final pose yet; needs no frame (inertia excluded). */
   isTweening(): boolean {
     return this.animationStartTime > 0 && this.animationDuration > 0;
@@ -113,7 +120,7 @@ export class CameraAnimator {
 
     // Handle animation
     if (this.animationStartTime > 0 && this.animationDuration > 0) {
-      const elapsed = Date.now() - this.animationStartTime;
+      const elapsed = this.now() - this.animationStartTime;
       const progress = Math.min(elapsed / this.animationDuration, 1);
 
       if (progress < 1 && this.animationStartPos && this.animationEndPos &&
@@ -314,7 +321,7 @@ export class CameraAnimator {
       this.animationEndOrthoSize = null;
     }
     this.animationDuration = duration;
-    this.animationStartTime = Date.now();
+    this.animationStartTime = this.now();
     this.animationEasing = this.easeOutCubic;
 
     // Wait for animation to complete
@@ -349,7 +356,7 @@ export class CameraAnimator {
     this.animationStartOrthoSize = endOrthoSize !== undefined ? this.state.orthoSize : null;
     this.animationEndOrthoSize = endOrthoSize ?? null;
     this.animationDuration = duration;
-    this.animationStartTime = Date.now();
+    this.animationStartTime = this.now();
     this.animationEasing = this.easeOutCubic;
 
     // Wait for animation to complete

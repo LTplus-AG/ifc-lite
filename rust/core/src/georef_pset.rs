@@ -119,42 +119,16 @@ impl GeoRefExtractor {
 
         // ePSet_MapConversion and/or ePSet_MapConversionScaled, else
         // ePSet_RigidOperation. Scaled is read first so ePSet_MapConversion
-        // wins where both name a property (TS parity).
+        // wins where both name a property (TS parity). With none, an
+        // ePSet_ProjectedCRS still declares its CRS, placing nothing, as an
+        // IfcProjectedCRS without an IfcMapConversion does (#12665).
         let (operation_psets, rigid) = match (found.map_conversion, found.map_conversion_scaled, found.rigid_operation) {
-            (None, None, None) => return Ok(None),
+            (None, None, None) if found.projected_crs.is_none() => return Ok(None),
+            (None, None, None) => (Vec::new(), false),
             (None, None, Some(rigid)) => (vec![rigid], true),
             (conversion, scaled, _) => (scaled.into_iter().chain(conversion).collect(), false),
         };
-        let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
-        let mut props: HashMap<String, DecodedEntity> = HashMap::new();
-        // A placement component the double range cannot hold
-        // (`IFCLENGTHMEASURE(1.E400)`) refuses the placement whole, the rule
-        // the IfcMapConversion path and the TS twin
-        // (`extractEPSetMapConversion`, `EPSET_TRANSFORM_PROPERTIES`) apply;
-        // it used to be assigned straight in as an infinite offset (#7678,
-        // CORE-14). Checked per property, so a set naming a member twice is
-        // refused when either is. Only the placement fields count, as in TS:
-        // an unrepresentable `TargetCRS` or other member does not.
-        let mut placement_refused = false;
-        for pset_id in operation_psets {
-            let pset = decoder.decode_by_id(pset_id)?;
-            let Some(list) = pset.attr(slot::IfcPropertySet::HAS_PROPERTIES).and_then(|attr| attr.as_list()) else {
-                continue;
-            };
-            for prop_id in list.iter().filter_map(|attr| attr.as_entity_ref()) {
-                // Lossless, so the refusal sees the component's value.
-                let prop = decoder.decode_by_id_lossless(prop_id)?;
-                if let Some(name) = prop.string_at(slot::IfcPropertySingleValue::NAME) {
-                    placement_refused |= EPSET_PLACEMENT_FIELDS.contains(&name)
-                        && prop.real_at(nominal).is_some_and(|v| !v.is_finite());
-                    // A copy with no value (nor an empty label) does not hide an earlier one: the
-                    // copies that count are the TS twin's `scalarValues`, a number or a label.
-                    if pset_value_present(&prop) {
-                        props.insert(name.to_owned(), prop);
-                    }
-                }
-            }
-        }
+        let (props, placement_refused) = Self::read_operation_psets(decoder, &operation_psets)?;
 
         let mut georef = GeoReference::new();
         // `ePSet_ProjectedCRS`, else `ePSet_GeographicCRS` for a rigid operation only: a geographic set is
@@ -167,8 +141,10 @@ impl GeoRefExtractor {
             crs = Self::parse_pset_crs(decoder, &crs_entity, geographic, &mut georef);
         }
 
+        let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
         let real = |name: &str| props.get(name).and_then(|prop| prop.real_at(nominal));
-        let placed = !placement_refused
+        let placed = !operation_psets.is_empty()
+            && !placement_refused
             && if rigid {
                 let target = RigidTarget {
                     geographic,
@@ -227,6 +203,41 @@ impl GeoRefExtractor {
 
         georef.sanitize_transform();
         Ok(georef.has_georef().then_some((georef, crs.map_unit_resolved)))
+    }
+
+    /// The operation sets' members by name, a later copy winning (the TS twin's `scalarValues`), and whether the
+    /// placement is refused: a placement component the double range cannot hold (`IFCLENGTHMEASURE(1.E400)`)
+    /// refuses it whole, the rule the IfcMapConversion path and the TS twin (`extractEPSetMapConversion`,
+    /// `EPSET_TRANSFORM_PROPERTIES`) apply; it used to be assigned straight in as an infinite offset (#7678,
+    /// CORE-14). Checked per property, so a set naming a member twice is refused when either is. Only the
+    /// placement fields count, as in TS: an unrepresentable `TargetCRS` or other member does not.
+    fn read_operation_psets(
+        decoder: &mut EntityDecoder,
+        operation_psets: &[u32],
+    ) -> Result<(HashMap<String, DecodedEntity>, bool)> {
+        let nominal = slot::IfcPropertySingleValue::NOMINAL_VALUE;
+        let mut props: HashMap<String, DecodedEntity> = HashMap::new();
+        let mut placement_refused = false;
+        for &pset_id in operation_psets {
+            let pset = decoder.decode_by_id(pset_id)?;
+            let Some(list) = pset.attr(slot::IfcPropertySet::HAS_PROPERTIES).and_then(|attr| attr.as_list()) else {
+                continue;
+            };
+            for prop_id in list.iter().filter_map(|attr| attr.as_entity_ref()) {
+                // Lossless, so the refusal sees the component's value.
+                let prop = decoder.decode_by_id_lossless(prop_id)?;
+                if let Some(name) = prop.string_at(slot::IfcPropertySingleValue::NAME) {
+                    placement_refused |= EPSET_PLACEMENT_FIELDS.contains(&name)
+                        && prop.real_at(nominal).is_some_and(|v| !v.is_finite());
+                    // A copy with no value (nor an empty label) does not hide an earlier one: the
+                    // copies that count are the TS twin's `scalarValues`, a number or a label.
+                    if pset_value_present(&prop) {
+                        props.insert(name.to_owned(), prop);
+                    }
+                }
+            }
+        }
+        Ok((props, placement_refused))
     }
 
     /// Parse an `ePSet_ProjectedCRS` or `ePSet_GeographicCRS` property set

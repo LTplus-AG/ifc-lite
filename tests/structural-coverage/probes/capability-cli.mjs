@@ -4,9 +4,10 @@
 
 /** Run the real CLI entry against the same store the read probes use (#9668). */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { boundedSpawnSync } from '../../../scripts/lib/bounded-process.mjs';
-import { storeOf } from '../lib/packages.mjs';
+import { PREBUILT_ENV, storeOf, usePrebuilt } from '../lib/packages.mjs';
 
 export default {
   name: 'capability:cli-structural-command',
@@ -15,9 +16,14 @@ export default {
   async run(rows, ctx) {
     const file = ctx.corpus.files.find((f) => f.path.endsWith('generated_structural_coverage_ifc2x3.ifc'));
     if (!file) return new Map(rows.map((r) => [r.id, ctx.corpus.nothingFound('carries the IFC2X3 structural coverage fixture')]));
-    const build = boundedSpawnSync('pnpm', ['turbo', 'build', '--filter=@ifc-lite/cli...'],
-      { cwd: ctx.root, encoding: 'utf8', timeout: 1_200_000, maxBuffer: 16 * 1024 * 1024 });
-    if (build.status !== 0 || build.error) throw new Error(`CLI probe build failed: ${build.stderr || build.stdout || build.error?.message}`);
+    // Under PREBUILT_ENV the CLI dist/ is this run's build output, like the packages loadPackages imports.
+    if (!usePrebuilt()) {
+      const build = boundedSpawnSync('pnpm', ['turbo', 'build', '--filter=@ifc-lite/cli...'],
+        { cwd: ctx.root, encoding: 'utf8', timeout: 1_200_000, maxBuffer: 16 * 1024 * 1024 });
+      if (build.status !== 0 || build.error) throw new Error(`CLI probe build failed: ${build.stderr || build.stdout || build.error?.message}`);
+    } else if (!existsSync(join(ctx.root, 'packages/cli/dist/index.js'))) {
+      throw new Error(`${PREBUILT_ENV}=1 found no packages/cli/dist/index.js`);
+    }
     const run = (args) => boundedSpawnSync(process.execPath,
       ['packages/cli/dist/index.js', 'structural', ...args],
       { cwd: ctx.root, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });

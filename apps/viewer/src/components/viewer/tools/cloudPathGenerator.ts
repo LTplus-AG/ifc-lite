@@ -28,6 +28,11 @@ export interface CloudArc {
   endAngle: number;
 }
 
+/** Scallop radius for a cloud spanning `p1`-`p2`, shared by the canvas, SVG and DXF. */
+export function cloudArcRadius(p1: Point2D, p2: Point2D): number {
+  return Math.min(Math.abs(p2.x - p1.x), Math.abs(p2.y - p1.y)) * 0.15 || 0.2;
+}
+
 /**
  * Generate cloud arc data from two rectangle corner points.
  * The two points define opposite corners of the rectangle.

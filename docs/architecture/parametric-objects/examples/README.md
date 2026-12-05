@@ -1,7 +1,7 @@
 # ifcx-param examples
 
 Definitions, data packages and two IFCX files that follow the
-spec sketch. Start with the basin: [wall-basin.json](wall-basin.json) is
+[spec sketch](../spec-sketch.md). Start with the basin: [wall-basin.json](wall-basin.json) is
 its definition and [catalog-products.ifcx](catalog-products.ifcx) the file that carries it. A
 manufacturer would write the source documents and export catalog rows from its product data. A
 tool produces the canonical bytes, the digests and the exact numbers in test expectations, such
@@ -25,12 +25,12 @@ as `-0.45999999999999996`, the double that `-(0.16 + 0.3)` gives.
 
 Each document declares `form` and `kind` and is identified by `id` and `version`. Source
 documents write expressions as text with a leading `=`
-(Expression forms). Canonical documents are RFC 8785 bytes
+([Expression forms](../spec-sketch.md#expression-forms)). Canonical documents are RFC 8785 bytes
 and must not be reformatted, since their digests are over exactly those bytes. The IFCX files
 embed the canonical form of every definition and package they use.
 
 Each document's `language` names the lowest release whose constructs it uses
-(Release); a later one would load with a lint warning.
+([Release](../spec-sketch.md#definition-documents)); a later one would load with a lint warning.
 The basin, elbow, handle and the three packages declare `ifcx-param/1.0`, the window and door
 `ifcx-param/1.1`, the wall `ifcx-param/1.2`, and the railing and stair `ifcx-param/1.3`. A derived
 record's `language` is its definition's.
@@ -104,7 +104,7 @@ window frame 0.04402 m³ and glass 0.025872 m³, both exact; wall 4.5 m³ uncut,
 
 ## Open points
 
-M0 and M1a are milestones of the implementation plan; neither
+M0 and M1a are [milestones](../implementation.md#milestones) of the implementation plan; neither
 has a date.
 
 1. **Type link for MEP classes fails in ifc-lite.** ifc-lite recognises a node as a type
@@ -120,7 +120,7 @@ has a date.
    that M0 will fix.
    Digests, the elbow's 45° setback and the meshes will change. Meshes are rounded to 1 µm
    with 16 and 8 × 16 segment counts, not the normative segment-count rules; the sketch's
-   Meshes section describes what the tools write.
+   [Meshes](../spec-sketch.md#meshes) section describes what the tools write.
 4. **2D bake carrier.** How one child carries several styled curve sets is open, so the
    v1.1 preview bakes `Body` only; `FootPrint@PLAN_VIEW` is not in the file.
 5. **Properties `prop@v5a` lacks.** The elbow's nominal diameter uses the publisher key

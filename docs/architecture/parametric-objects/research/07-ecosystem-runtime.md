@@ -1,6 +1,6 @@
 # 07: Content ecosystems, distribution, and evaluation runtimes
 
-Key names and rules proposed in this report are superseded by the spec sketch.
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
 
 Scope: (A) how parametric product content is made, distributed, licensed and versioned today, and which registry models are worth copying; (B) which evaluation runtime a portable, safe, deterministic parametric-object standard on IFCX should use. Research date 2026-12-03. Claims without a source are marked **(unverified)**. Vendor marketing is flagged where it is the only source.
 

@@ -65,6 +65,11 @@ fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
+/// `AMBIGUOUS_ENUM_MEMBER`: the token of a string that two members of an enumeration spell with different
+/// wrappers. No real token is empty. `unique_split` still counts it as a member, so a value built from it
+/// stays ambiguous, but a value written with it is a single value: nothing says which member it names.
+pub(crate) const AMBIGUOUS_ENUM_MEMBER: &str = "";
+
 /// `enumeratedValueTokens`: the reference and tokens an edited enumerated
 /// value is written with, or `None` when it must be a single value. The value
 /// is one member of the enumeration, or the display form of several
@@ -78,7 +83,11 @@ fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, va
     if !pass.will_be_emitted(source.reference) || pass.skip.contains(&source.reference) {
         return None;
     }
-    Some((source.reference, unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?))
+    let tokens = unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?;
+    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER) {
+        return None;
+    }
+    Some((source.reference, tokens))
 }
 
 /// The longest value `unique_split` reads, in UTF-16 units: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. Twin of `MAX_SPLIT_VALUE_LENGTH`.

@@ -26,6 +26,13 @@ import {
 } from './step-property-set-readers.js';
 
 /**
+ * The token of a string that two members of an enumeration spell with different wrappers. No real token is
+ * empty. `uniqueSplit` still counts it as a member, so a value built from it stays ambiguous, but a value
+ * written with it is a single value: nothing says which member it names.
+ */
+export const AMBIGUOUS_ENUM_MEMBER = '';
+
+/**
  * The tokens an edited enumerated value is written with, or `null` when it
  * must be written as a single value. The value is one member of the
  * enumeration, or the display form of several (`'A, B'`) with every part one.
@@ -41,7 +48,7 @@ function enumeratedValueTokens(
 ): { ref: number; tokens: string[] } | null {
   if (!source || typeof value !== 'string' || !canReference(source.ref)) return null;
   const tokens = uniqueSplit(source.tokens, value.split(', '));
-  return tokens ? { ref: source.ref, tokens } : null;
+  return tokens && !tokens.includes(AMBIGUOUS_ENUM_MEMBER) ? { ref: source.ref, tokens } : null;
 }
 
 /** The longest value `uniqueSplit` reads, in characters: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. */

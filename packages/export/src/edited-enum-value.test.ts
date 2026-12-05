@@ -196,5 +196,24 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     expect(keepsEnumeration(await edited("IFCDURATION('P1D'),IFCDURATION('P2D')", 'P2D'))).toBe(true);
     expect(keepsEnumeration(await edited("IFCTIME('08:00:00'),IFCDATETIME('2026-12-04T08:00:00')", '08:00:00'))).toBe(true);
   });
-});
 
+  it('keeps an edited descriptive measure enumerated: IfcDescriptiveMeasure is a STRING', async () => {
+    const out = await edited("IFCDESCRIPTIVEMEASURE('NARROW'),IFCDESCRIPTIVEMEASURE('WIDE')", 'WIDE');
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCDESCRIPTIVEMEASURE\('WIDE'\)\),#\d+\);/);
+  });
+
+  describe('an ambiguous string makes only itself a single value', () => {
+    const members = "IFCLABEL('NEW'),IFCLABEL('ON'),IFCTEXT('ON'),IFCLABEL('OFF')";
+    it('a value naming an unambiguous member keeps the enumeration', async () => {
+      const out = await edited(members, 'OFF');
+      expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('OFF'\)\),#\d+\);/);
+    });
+    it('the ambiguous string itself, and a display form that contains it, stay single values', async () => {
+      for (const value of ['ON', 'NEW, ON']) {
+        const out = await edited(members, value);
+        expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+        expect(out).toMatch(new RegExp(`IFCPROPERTYSINGLEVALUE\\('Status',\\$,IFCLABEL\\('${value}'\\),\\$\\);`));
+      }
+    });
+  });
+});

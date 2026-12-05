@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use crate::step_text::quoted;
 
 use super::collect::is_type_class;
+use super::generate::AMBIGUOUS_ENUM_MEMBER;
 use super::jsval::JsVal;
 use super::pass::Pass;
 use super::readers;
@@ -220,13 +221,14 @@ pub(crate) fn edited_source_enumerations(
                 _ => None,
             });
             match typed {
-                Some((t, v)) if matches!(t.to_ascii_uppercase().as_str(), "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER" | "IFCDATE" | "IFCDATETIME" | "IFCTIME" | "IFCDURATION") => {
+                Some((t, v)) if matches!(t.to_ascii_uppercase().as_str(), "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER" | "IFCDESCRIPTIVEMEASURE" | "IFCDATE" | "IFCDATETIME" | "IFCTIME" | "IFCDURATION") => {
                     let token = format!("{}({})", t.to_ascii_uppercase(), quoted(v));
-                    // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is.
-                    if tokens.get(v).is_some_and(|seen| *seen != token) {
-                        writable = false;
-                        break;
-                    }
+                    // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is:
+                    // only that string is marked, so a value naming another member still keeps the enumeration.
+                    let token = match tokens.get(v) {
+                        Some(seen) if *seen != token => AMBIGUOUS_ENUM_MEMBER.to_string(),
+                        _ => token,
+                    };
                     tokens.insert(v.to_string(), token);
                 }
                 _ => {

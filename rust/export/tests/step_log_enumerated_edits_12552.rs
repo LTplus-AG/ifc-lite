@@ -147,3 +147,32 @@ fn an_edited_date_time_or_duration_stays_enumerated() {
     );
     assert!(enumerated(&out).is_some() && !single(&out), "{out}");
 }
+
+#[test]
+fn an_edited_descriptive_measure_stays_enumerated() {
+    // Twin of `keeps an edited descriptive measure enumerated`.
+    let out = export(
+        "IFCDESCRIPTIVEMEASURE('NARROW'),IFCDESCRIPTIVEMEASURE('WIDE')",
+        "WIDE",
+        "",
+    );
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCDESCRIPTIVEMEASURE('WIDE'))")),
+        "{out}"
+    );
+}
+
+#[test]
+fn an_ambiguous_string_makes_only_itself_a_single_value() {
+    // Twin of `an ambiguous string makes only itself a single value`.
+    let members = "IFCLABEL('NEW'),IFCLABEL('ON'),IFCTEXT('ON'),IFCLABEL('OFF')";
+    let out = export(members, "OFF", "");
+    assert!(
+        enumerated(&out).is_some_and(|l| l.contains("(IFCLABEL('OFF'))")),
+        "{out}"
+    );
+    for value in ["ON", "NEW, ON"] {
+        let out = export(members, value, "");
+        assert!(enumerated(&out).is_none() && single(&out), "{value}: {out}");
+    }
+}

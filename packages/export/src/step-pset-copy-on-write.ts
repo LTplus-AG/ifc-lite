@@ -33,6 +33,7 @@ import {
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
+import { AMBIGUOUS_ENUM_MEMBER } from './step-property-set-generators.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 
@@ -170,8 +171,8 @@ const ENUMERATION_VALUES_SLOT = 1;
 /** `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema. */
 const ENUMERATION_REFERENCE_SLOT = 3;
 
-/** The string-valued `IfcValue` wrappers an enumeration uses: the label and text types and the IFC4 date, time and duration types, all `STRING` in the schema. */
-const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCDATE', 'IFCDATETIME', 'IFCTIME', 'IFCDURATION']);
+/** The string-valued `IfcValue` wrappers an enumeration uses: the label, text and descriptive-measure types and the IFC4 date, time and duration types, all `STRING` in the schema. */
+const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCDESCRIPTIVEMEASURE', 'IFCDATE', 'IFCDATETIME', 'IFCTIME', 'IFCDURATION']);
 
 /**
  * The enumeration of each source member that is an `IfcPropertyEnumeratedValue`
@@ -227,9 +228,10 @@ export function editedSourceEnumerations(
       if (!Array.isArray(m) || m.length !== 2 || typeof m[1] !== 'string'
         || !STRING_ENUM_MEMBER.has(String(m[0]).toUpperCase())) { writable = false; break; }
       const token = `${String(m[0]).toUpperCase()}('${escapeStepString(m[1])}')`;
-      // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is.
-      if (tokens.get(m[1]) !== undefined && tokens.get(m[1]) !== token) { writable = false; break; }
-      tokens.set(m[1], token);
+      // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is:
+      // only that string is marked, so a value naming another member still keeps the enumeration.
+      const seenToken = tokens.get(m[1]);
+      tokens.set(m[1], seenToken !== undefined && seenToken !== token ? AMBIGUOUS_ENUM_MEMBER : token);
     }
     if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens });
   }

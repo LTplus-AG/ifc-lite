@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Trace an orthographic view from inside the model, so everything between the eye and the viewer's near plane vanishes from the render.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-camera.ts",
+  "mutation": "tests/evidence/photoreal-ortho-pullback/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-camera.test.ts"
+}

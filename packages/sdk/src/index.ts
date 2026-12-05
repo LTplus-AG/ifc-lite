@@ -396,5 +396,5 @@ export type { PhysicalSizePatch } from './store-physical-types.js';
 
 export { RoomCommandConflictError, createRoomCommandBackend, type RoomGeometryProvider, type RoomCommand, type RoomCommandResult, type PreparedRoomCommand } from './store-room-command.js';
 export { createAlignCommandBackend, type AlignGeometryProvider } from './store-align-command.js';
-export { analyzeDoorTopology, findDoorTopologyRoute } from './door-topology.js';
-export type { DoorTopologyStatus, DoorTopologyEvidence, DoorTopologyGraph, DoorTopologyRoute } from './door-topology.js';
+export { analyzeDoorTopology, findDoorTopologyRoute, analyzeSpatialTopology, findSpatialTopologyRoute } from './door-topology.js';
+export type { DoorTopologyStatus, DoorTopologyEvidence, DoorTopologyGraph, DoorTopologyRoute, SpatialTopologyGraph, SpatialTopologyRoute } from './door-topology.js';

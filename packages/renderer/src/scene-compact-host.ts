@@ -40,7 +40,7 @@ export interface SceneCompactHost {
   addMeshData(mesh: MeshData): void;
   splitMeshForStreaming(mesh: MeshData): MeshData[];
   appendToBatches(meshes: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean, sourceCounted: boolean): void;
-  /** `appendToBatches`' own per-mesh validation: whether it would refuse `mesh` (no topology-safe f32 frame). */
+  /** `appendToBatches`' own per-mesh rule: whether it would skip `mesh` (placed origin past f32 range). */
   refusesBucketPath(mesh: MeshData): boolean;
   bumpPickGeometryRevision(): void;
   /** Bucket batches build LOD1 ranges (`Scene.setLodBuildsEnabled`): pages then build theirs (compact-lod.ts). */

@@ -1,7 +1,0 @@
----
-"@ifc-lite/drawing-2d": minor
----
-
-`exportToSVG` and `exportToDXF` draw cardinal `x` sections as seen from the +X side, the side the kept half faces. Both put render Z on the sheet X axis unflipped, and render +Z is IFC south, so north came out on the left, a left-right mirror image. Both now share one rule (`sheetFlipsX`). `z` sections, plans and custom-plane cuts are unchanged. The viewer's SVG export draws its own sheet and already flipped X for `side`; its DXF export passes the identity `coordinateTransform` for sections, so it now gets the flip once, from `exportToDXF`. A headless plan from `exportToDXF` was also mirrored north to south: a plan's drawing Y is render Z, which is IFC south, but DXF is Y-up, so north landed at the bottom. `exportToDXF` now negates a plan's Y (`dxfSheetFlips`, the Y-up counterpart of the SVG rule) before `coordinateTransform`, which therefore receives Y-up points. The viewer's `buildDxfExportTransform` no longer negates Y itself, so a plan DXF is flipped once; its output coordinates are unchanged. A reference underlay passed to `exportToDXF` is placed in drawing space and then takes the drawing's own flips and `coordinateTransform`, as `exportToSVG` places it, so it stays on the geometry it was traced from; it used to skip the plan flip and came out mirrored against the plan.
-
-This is a minor bump because `coordinateTransform` now receives the flipped point: a caller that compensated for the old mirrored output (negating Y itself, for a plan) must stop, or it flips twice.

@@ -118,7 +118,7 @@ pub(super) struct MergedUpgrade {
 impl MergedUpgrade {
     pub(super) fn note(&mut self, upgrade: Option<crate::schema_unrooted_upgrade::Upgrade>, target: &str, ty: &str, id: u32, text: &str) {
         let Some(upgrade) = upgrade else { return };
-        if upgrade.seeds(text.as_bytes()).next().is_some() {
+        if upgrade.section_seeds(text.as_bytes()).next().is_some() {
             self.omitted.insert(id);
         } else if crate::schema_convert::canon(target) == "IFC4" && crate::schema_structural_varying::StructuralVarying::is_varying(ty) {
             self.varying.insert(id);
@@ -137,7 +137,10 @@ pub(super) fn finish_output(
     upgrade: &MergedUpgrade,
     offset: u32,
 ) -> std::io::Result<()> {
-    if let Some((text, added)) = checks.finish_typed_properties(out.as_bytes(), || {
+    // The deferred passes read a DATA section from its first byte, so each is
+    // handed what follows the file's `DATA` marker; the header stays as written.
+    let data = EntityScanner::new(out.as_bytes()).position();
+    if let Some((text, added)) = checks.finish_typed_properties(&out.as_bytes()[data..], || {
         // Earlier conversion output may have used IDs beyond the model offset.
         let mut max_id = offset;
         let mut scanner = EntityScanner::new(out);
@@ -146,22 +149,22 @@ pub(super) fn finish_output(
         }
         IdAllocator::after(max_id)
     }) {
-        *out = String::from_utf8(text).expect("typed property rewrites preserve merged UTF-8 output");
+        crate::step_text::put_data_section(out, data, String::from_utf8(text).expect("typed property rewrites preserve merged UTF-8 output"));
         stats.written += added;
     }
     stats.warnings.extend(slot_fill.warnings());
-    stats.written = stats.written.saturating_add_signed(checks.finish_temporal_values(out));
+    stats.written = stats.written.saturating_add_signed(checks.finish_temporal_values(out, data));
     stats.warnings.extend(parents.apply_folds(out)); // #5774 folds, after every model is written
-    // One product per placement in IFC2X3 (#9209); the header holds no record to change.
-    stats.written = stats.written.saturating_add_signed(crate::schema_ifc2x3_placements::place_text_for_schema(schema, out));
-    if let Some((pruned, _, losses)) = crate::schema_unrooted_upgrade::prune(out, &upgrade.omitted, schema) {
-        *out = pruned;
+    // One product per placement in IFC2X3 (#9209).
+    stats.written = stats.written.saturating_add_signed(crate::schema_ifc2x3_placements::place_text_for_schema(schema, out, data));
+    if let Some((pruned, _, losses)) = crate::schema_unrooted_upgrade::prune(&out[data..], &upgrade.omitted, schema) {
+        crate::step_text::put_data_section(out, data, pruned);
         stats.written -= losses.len();
         stats.warnings.extend(losses);
     }
     if !upgrade.varying.is_empty() {
-        if let Some((converted, added)) = checks.structural.finish_varying(out, &mut checks.attribute_values_dropped, Some(&upgrade.varying))? {
-            *out = converted;
+        if let Some((converted, added)) = checks.structural.finish_varying(&out[data..], &mut checks.attribute_values_dropped, Some(&upgrade.varying))? {
+            crate::step_text::put_data_section(out, data, converted);
             stats.written += added.len();
         }
     }

@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/server-client",
-  "version": "6.2.1",
+  "version": "6.2.2",
   "description": "TypeScript client SDK for IFC-Lite Server",
   "type": "module",
   "main": "./dist/index.js",

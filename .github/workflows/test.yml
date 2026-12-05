@@ -698,6 +698,7 @@ jobs:
               - 'tests/fixtures/ids/**'
               - 'tests/fixtures/renderer-density-6881/**'
               - 'tests/fixtures/tiled-federation/**'
+              - 'tests/vectors/**'
               # The UI overhaul's scene/council tooling (#8802) is walked by the
               # same conservative gate inputs as every other tests/ subtree.
               - 'tests/ui-scenes/**'
@@ -1577,18 +1578,21 @@ jobs:
   # The selector packs measured files from apps/viewer/test-durations.json
   # longest first onto the least-loaded shard. Adding or removing a file
   # leaves the other assignments stable. Files absent from the manifest use
-  # a stable path hash. Concurrency 2 uses measured per-file durations
-  # normalized for runner variability. Change the manifest count with the matrix
-  # and both TEST_SHARDS settings so duration packing stays active.
+  # a stable path hash. Change the manifest count with the matrix and both
+  # TEST_SHARDS settings so duration packing stays active.
   #
-  # Refresh per-file weights from two or three dedicated green full runs
-  # with VIEWER_TEST_CONCURRENCY unset:
+  # Live CI requires concurrency-2 timings for at least 95% of viewer files.
+  # Refresh from two or three green full concurrency-2 runs with a
+  # viewer-file-timings artifact from every shard. A passing retry can
+  # leave its first attempt's artifact missing.
+  #   node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> --concurrent-run <id>
+  # The serial rollback check requires positive timings for at least 2,000
+  # current files and verifies packing for both rollback layouts. Refresh
+  # serial timings from dedicated green full runs with concurrency unset.
   #   node scripts/refresh-viewer-test-durations.mjs --run <id> --run <id>
-  # Refresh the concurrent weights with --concurrent-run <id> for full runs
-  # at concurrency 2 while their file-timing artifacts are available.
-  # The TAP timestamp attribution in scripts/lib/viewer-test-durations.mjs
-  # requires serial files. Keep concurrency bounded to 2 in the viewer test
-  # script. Four-way concurrency exposed a timing-sensitive test in #3060.
+  # TAP timestamp attribution requires serial files.
+  # Keep concurrency bounded to 2 in the viewer test script. Four-way
+  # concurrency exposed a timing-sensitive test in #3060.
   # Its fixture now waits for the run to reach the host gate instead of
   # sleeping for 50 ms and assuming QuickJS has initialized.
   #
@@ -1701,8 +1705,8 @@ jobs:
           TEST_SHARDS: '14'
           TEST_SHARD: ${{ matrix.shard }}
           # Bounded by apps/viewer's test script, the one place the rule lives.
-          # Above 1, refresh test-durations.json only from runs at 1:
-          # scripts/lib/viewer-test-durations.mjs assumes serial files.
+          # The serial timing refresh uses TAP logs. Concurrency 2 uses
+          # the per-file timing artifacts uploaded below.
           VIEWER_TEST_CONCURRENCY: ${{ vars.VIEWER_TEST_CONCURRENCY }}
           TEST_FILE_REPORT_FORMAT: durations
       - name: Count viewer test files that reported a result

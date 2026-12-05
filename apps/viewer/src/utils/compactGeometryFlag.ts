@@ -20,6 +20,14 @@ export function compactGeometryRequested(kind: 'primary' | 'federated', readFeat
   return isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('compactGeom'), readFeatureFlag));
 }
 
+/**
+ * Whether this load asks for compact records, before any code is fetched: the cache key's `-cg`
+ * discriminator (a compact entry holds v29 compact rows; with compact off neither is read nor written).
+ */
+export function compactGeometryExpected(kind: 'primary' | 'federated', byteLength: number, readFeatureFlag?: (key: string) => unknown): boolean {
+  return kind === 'primary' && !inSmallFileTier(byteLength) && compactGeometryRequested(kind, readFeatureFlag);
+}
+
 /** How long a load waits for the compact code before it goes on without it. */
 const COMPACT_CODE_WAIT_MS = 10_000;
 

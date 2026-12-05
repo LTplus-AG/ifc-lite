@@ -26,8 +26,11 @@ const BUILD = ['turbo', 'build', '--filter=@ifc-lite/parser...', '--filter=@ifc-
  */
 export const PREBUILT_ENV = 'STRUCTURAL_COVERAGE_PREBUILT';
 
+/** Whether this run scores the dist/ on disk instead of building it (see PREBUILT_ENV). */
+export const usePrebuilt = (env = process.env) => env[PREBUILT_ENV] === '1';
+
 export async function loadPackages(root, env = process.env) {
-  const prebuilt = env[PREBUILT_ENV] === '1';
+  const prebuilt = usePrebuilt(env);
   if (!prebuilt) {
     // Let turbo validate source/dependency hashes and rebuild or restore current
     // output. Merely finding dist/ can silently score an earlier checkout. The

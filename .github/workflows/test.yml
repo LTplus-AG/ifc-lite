@@ -1266,9 +1266,11 @@ jobs:
       # Keep the score ratchet off node-tests (skipped by fast PRs): this job
       # runs in both lanes, with verified manifest fixtures and the packages
       # `build` built for this commit. STRUCTURAL_COVERAGE_PREBUILT skips the
-      # scorer's own `turbo build`: this runner has no turbo cache, so it would
-      # rebuild every package (and, with wasm-pack set up for the conformance
-      # step, the engine) only to reproduce the dist/ downloaded above.
+      # scorer's own `turbo build`s (its packages and the CLI probe's): this
+      # runner has no turbo cache, so they would rebuild every package (and,
+      # with wasm-pack set up for the conformance step, the engine) only to
+      # reproduce the dist/ downloaded above. Measured on this PR's first run:
+      # 10.1 min with the CLI probe still building, against 0.6 min in `build`.
       - name: Check structural coverage score ratchet
         env:
           STRUCTURAL_COVERAGE_PREBUILT: "1"

@@ -7,8 +7,8 @@
  *
  * This is not `canonical.ts`, which applies NFC and layer-specific ordering.
  * ifcx-param hashes are SHA-256 over these bytes. `tests/vectors/jcs/rfc8785.json`
- * gates this file, and the Rust implementation must pass the same vectors once it
- * exists.
+ * gates this file. The Rust implementation in LTplus-AG/ifcx-param must pass a copy
+ * of the same vectors; a change here is mirrored there.
  *
  * Output follows RFC 8785 section 3.2: no whitespace, object members sorted by
  * UTF-16 code units of the key, numbers as ECMAScript Number-to-String,

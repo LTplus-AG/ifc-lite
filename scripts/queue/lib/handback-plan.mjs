@@ -75,8 +75,13 @@ export function assertSafeBypass(list, { deniedAppIds = [] } = {}) {
 
 /** The repository ruleset that protects the default branch (included and not excluded). */
 export function findMainRuleset(rulesets) {
-  // fnmatch-style ref patterns as GitHub rulesets use them: ** crosses '/', * and ? do not.
-  const glob = (p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*|\*|\?/g, (m) => (m === '**' ? '.*' : m === '*' ? '[^/]*' : '[^/]'))}$`);
+  // Pathname fnmatch as GitHub rulesets use it: only a whole-segment ** crosses '/'.
+  const star = (m, i, s) => {
+    if (m === '?') return '[^/]';
+    const whole = m === '**' && (i === 0 || s[i - 1] === '/') && (i + 2 === s.length || s[i + 2] === '/');
+    return whole ? '.*' : '[^/]*';
+  };
+  const glob = (p) => new RegExp(`^${p.replace(/\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m, i, s) => (/^[*?]/.test(m) ? star(m, i, s) : `\\${m}`))}$`);
   const onMain = (list) => list.some((p) => p === '~DEFAULT_BRANCH' || p === '~ALL' || glob(p).test('refs/heads/main'));
   const hits = rulesets.filter((r) => {
     if (r.target !== 'branch' || r.enforcement !== 'active' || r.source_type !== 'Repository') return false;

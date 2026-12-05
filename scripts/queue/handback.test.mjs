@@ -345,6 +345,8 @@ test('findMainRuleset skips a ruleset that excludes main', () => {
   assert.throws(() => findMainRuleset([globExcl]), /found 0/);
   const globInc = { ...ruleset([]), id: 8, conditions: { ref_name: { include: ['refs/heads/**'], exclude: ['refs/heads/queue/**'] } } };
   assert.equal(findMainRuleset([globInc]).id, 8);
+  const embedded = { ...ruleset([]), id: 9, conditions: { ref_name: { include: ['refs/heads**'], exclude: [] } } };
+  assert.throws(() => findMainRuleset([embedded]), /found 0/, 'an embedded ** does not cross /');
   const all = { ...ruleset([]), id: 6, conditions: { ref_name: { include: ['~ALL'], exclude: [] } } };
   assert.equal(findMainRuleset([all]).id, 6);
 });
@@ -401,4 +403,18 @@ test('a handed-back rollback with the switch already off still waits for a repor
   const r = await runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
   assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=false'));
   assert.deepEqual(r.inFlight, []);
+  // queueEnabled:false with no tick recorded is not a confirmed report-only tick either.
+  const fresh = world({ bypass: [MERGIFY], queueEnabled: 'false' });
+  const status = fresh.io.status;
+  let first = true;
+  fresh.io.status = async () => {
+    const s = await status();
+    if (first) {
+      first = false;
+      return { ...s, lastTick: null };
+    }
+    return s;
+  };
+  const r2 = await runHandback(fresh.io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
+  assert.ok(r2.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=false'));
 });

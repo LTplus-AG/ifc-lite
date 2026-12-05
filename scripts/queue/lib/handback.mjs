@@ -271,8 +271,8 @@ export async function runHandback(io, opts) {
         } else if (!state.status) {
           report.inFlight = null;
           report.notes.push(`${QUEUE_VAR} reads false but Worker /status was unreadable: its report-only state is unconfirmed`);
-        } else if (state.status.queueEnabled !== false) {
-          // The variable alone does not prove the Worker read it: wait for a fresh tick.
+        } else if (!tickConfirms(state.status, 0, false)) {
+          // Neither the variable nor a bare queueEnabled proves a healthy report-only tick: wait for one.
           report.inFlight = await listInFlight(await awaitTick(io, ctx, io.now(), false), true);
         } else {
           report.inFlight = await listInFlight(state.status, true);

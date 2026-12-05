@@ -103,7 +103,7 @@ const modelMerge: Tool = {
     for (const m of models) {
       const from = schemaOf(m);
       if (from === schema) continue;
-      const loss = analyzeConversionLoss(m.store, from, schema);
+      const loss = analyzeConversionLoss(m.store, from, schema, { sourcePrePasses: false }); // MergedExporter runs none (#12611)
       if (loss.hasBlocking) {
         throw unsupported(`Cannot merge '${m.id}' into ${schema}: some of its entity types have no ${schema} representation and can be neither dropped nor replaced.`, { modelId: m.id, lossReport: loss.entries.map(lossEntryRow) });
       }
@@ -173,6 +173,7 @@ const modelConvert: Tool = {
         },
       },
     },
+    converted: { type: 'array', description: 'lossReport rows (kind renamed) for records written as another type with nothing lost.', items: { type: 'object' } },
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_convert');
@@ -196,15 +197,17 @@ const modelConvert: Tool = {
       const content = new StepExporter(store).export({ schema: target }).content;
       await writeTransformOutput(ctx, [m], filePath, content);
       const bytes = content.length;
+      const described = loss.describe();
       return okResult(
         `Converted ${source} to ${target}: wrote ${fmtInt(bytes)} bytes to ${filePath}.` +
-          (loss.entries.length > 0 ? `\n${loss.describe().join('\n')}` : ''),
+          (described.length > 0 ? `\n${described.join('\n')}` : ''),
         {
           filePath,
           bytes,
           sourceSchema: source,
           targetSchema: target,
           lossReport: loss.entries.map(lossEntryRow),
+          converted: loss.converted.map(lossEntryRow),
         },
       );
     } finally {

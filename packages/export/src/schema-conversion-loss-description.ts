@@ -25,6 +25,8 @@ export function describeEntry(entry: ConversionLossEntry, omissionReason?: strin
         `${entry.count} × ${entry.sourceType} (${ids}${more}) has no representation in this schema: these ` +
         `become generic IFCPROXY placeholders, losing their own type${attrs}.`
       );
+    case 'renamed':
+      return `${entry.count} × ${entry.sourceType} (${ids}${more}) will be written as ${entry.targetType}, nothing lost.`;
     case 'lossy':
     default:
       return `${entry.count} × ${entry.sourceType} → ${entry.targetType} (${ids}${more})${attrs}.`;

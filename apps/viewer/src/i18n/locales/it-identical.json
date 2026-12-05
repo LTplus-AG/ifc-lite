@@ -3,10 +3,6 @@
     "value": "Render",
     "reason": "ribbon.view.render: “render” is the established Italian term for a computed image and for the command that makes one."
   },
-  "workspacePanels.panel.render": {
-    "value": "Render",
-    "reason": "workspacePanels.panel.render: the panel keeps the same name as the ribbon’s Render command, the established Italian term."
-  },
   "activityTray.announce": {
     "value": "{title}: {status}",
     "reason": "activityTray.announce: Announcement joins the supplied title, optional subject and already resolved status; punctuation adds no English wording."

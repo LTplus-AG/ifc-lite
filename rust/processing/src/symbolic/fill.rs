@@ -7,9 +7,9 @@ use super::rebase::RenderFrameRebase;
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 use std::collections::HashMap;
 
-use super::color::resolve_color_via_styles;
+use super::fill_style::resolve_fill_style;
 use super::conic::{conic_basis, Conic};
-use super::primitives::SymbolicFillArea;
+use super::primitives::{SymbolicFillArea, SymbolicFillStyle};
 use super::transform::{compose_transforms, push_finite_point, Transform2D};
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -50,8 +50,13 @@ pub(super) fn extract_annotation_fill_area(
         }
     }
 
-    let fill_color = resolve_color_via_styles(item.id, styled_items, decoder)
-        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let style = resolve_fill_style(item.id, styled_items, decoder, unit_scale, transform, rebase);
+    // Legacy flat fields, derived from `style` (the only authority).
+    let (fill_color, has_hatching, hatch_spacing, hatch_angle) = match style {
+        SymbolicFillStyle::None => ([0.0, 0.0, 0.0, 1.0], false, 0.0, 0.0),
+        SymbolicFillStyle::Solid { rgba } => (rgba, false, 0.0, 0.0),
+        SymbolicFillStyle::Hatch { angle, spacing, line_rgba, .. } => (line_rgba, true, spacing, angle),
+    };
     let world_y = rebase.elevation(sample_curve_world_y(
         outer_ref, decoder, unit_scale, transform,
     ));
@@ -61,10 +66,11 @@ pub(super) fn extract_annotation_fill_area(
         ifc_type: ifc_type.to_string(),
         points,
         holes_offsets,
+        style,
         fill_color,
-        has_hatching: false,
-        hatch_spacing: 0.0,
-        hatch_angle: 0.0,
+        has_hatching,
+        hatch_spacing,
+        hatch_angle,
         hatch_angle_secondary: f32::NAN,
         hatch_line_width: 0.0,
         world_y,

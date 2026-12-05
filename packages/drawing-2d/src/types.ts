@@ -8,6 +8,9 @@
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
+import type { AnnotationFill, AnnotationText } from './annotation-types.js';
+
+export type { AnnotationFill, AnnotationFillStyle, AnnotationText } from './annotation-types.js';
 
 // VECTOR TYPES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -295,6 +298,10 @@ export interface Drawing2D {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
+  /** Authored `IfcAnnotation` text (SVG layer `annotation-text`, DXF layer `IFC-ANNOTATION-TEXT`). */
+  annotationTexts?: AnnotationText[];
+  /** Authored `IfcAnnotationFillArea` regions (SVG layer `annotation-fill`, DXF layer `IFC-ANNOTATION-FILL`). */
+  annotationFills?: AnnotationFill[];
 
   /** Bounding box in 2D drawing space */
   bounds: Bounds2D;

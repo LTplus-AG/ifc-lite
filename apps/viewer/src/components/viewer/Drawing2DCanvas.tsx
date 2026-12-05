@@ -30,6 +30,8 @@ import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
+import { paintAnnotationFills } from './drawing/annotation-fill-canvas';
+import { boxAlignment } from '@/lib/drawing/annotation-texts';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
@@ -43,20 +45,16 @@ function rgbaToCss(c: readonly [number, number, number, number]): string {
 }
 
 /**
- * Map IFC `BoxAlignment` to canvas2d `textAlign` + `textBaseline`. Mirrors
- * the renderer's `parseBoxAlignment` semantics so the 2D overlay anchors
- * text the same way the 3D pipeline does. Unknown / empty strings default
- * to bottom-left (IFC4 IfcTextLiteralWithExtent default).
+ * Map IFC `BoxAlignment` to canvas2d `textAlign` + `textBaseline` by the rule
+ * the SVG and DXF exports use (`boxAlignment`), so a label is anchored the same
+ * way on screen and in the file: "top-middle" and "bottom-middle" centre on the
+ * anchor, a bottom edge is the bottom of the text box and a lone "center" is
+ * centred both ways. An axis the string does not name keeps the default: left,
+ * on the baseline.
  */
 function alignmentToCanvas(s: string): { align: CanvasTextAlign; baseline: CanvasTextBaseline } {
-  const norm = (s ?? '').toLowerCase().trim();
-  let align: CanvasTextAlign = 'left';
-  let baseline: CanvasTextBaseline = 'alphabetic';
-  if (norm.includes('right')) align = 'right';
-  else if (norm.includes('center')) align = 'center';
-  if (norm.includes('top')) baseline = 'top';
-  else if (norm.includes('middle') || (norm.includes('center') && !norm.includes('center-'))) baseline = 'middle';
-  return { align, baseline };
+  const { hAlign, vAlign } = boxAlignment(s);
+  return { align: hAlign, baseline: vAlign === 'baseline' ? 'alphabetic' : vAlign };
 }
 
 /**
@@ -85,38 +83,7 @@ function drawIfcAnnotationsScreenSpace(
   worldHeightToScreenPx: (worldHeight: number) => number,
 ): void {
   // Fills first so lines/text composite cleanly on top.
-  if (fills && fills.length > 0) {
-    for (const fill of fills) {
-      const pts = fill.points;
-      if (pts.length < 6) continue;
-      const holes = fill.holesOffsets;
-
-      ctx.fillStyle = rgbaToCss(fill.color);
-      ctx.beginPath();
-
-      // Outer ring runs from index 0 up to the first hole offset (or end of
-      // points if no holes). Each hole offset is a vertex index where the
-      // next ring starts. Path subpaths use moveTo + lineTo + closePath; the
-      // even-odd fill rule handles the holes.
-      const ringStarts: number[] = [0];
-      for (let i = 0; i < holes.length; i++) ringStarts.push(holes[i]);
-      ringStarts.push(pts.length / 2); // sentinel end
-
-      for (let ri = 0; ri < ringStarts.length - 1; ri++) {
-        const start = ringStarts[ri];
-        const end = ringStarts[ri + 1];
-        if (end - start < 3) continue;
-        const first = modelToScreen(pts[start * 2], pts[start * 2 + 1]);
-        ctx.moveTo(first.x, first.y);
-        for (let i = start + 1; i < end; i++) {
-          const p = modelToScreen(pts[i * 2], pts[i * 2 + 1]);
-          ctx.lineTo(p.x, p.y);
-        }
-        ctx.closePath();
-      }
-      ctx.fill('evenodd');
-    }
-  }
+  if (fills && fills.length > 0) paintAnnotationFills(ctx, fills, modelToScreen, mmLineToScreen(0.2));
 
   if (lines && lines.length > 0) {
     // Slightly heavier than the drawing-2d 'annotation' category (0.13 mm)

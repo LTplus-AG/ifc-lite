@@ -23,6 +23,7 @@ import {
 } from '../lib/overlay-parse/symbolic-parse.js';
 import { ensureParseFor, getDisplayParseFor, storeHasParse, subscribeToParseCache } from './symbolic-parse-cache.js';
 import { modelLoadSettled, runAfterModelSettled } from '../lib/perf/afterLoad.js';
+import { createDrawingAnnotationCollector, EMPTY_DRAWING_ANNOTATIONS, type DrawingAnnotationData } from './drawing-annotation-collector.js';
 import { useOverlayChannelGate } from './useOverlayChannelGate.js';
 import {
   buildSymbolicLineChannels,
@@ -243,17 +244,7 @@ export function useSymbolicAnnotations(params: {
  * by the caller — the Drawing panel's `useDrawingLayers` computes the same value to feed the
  * drawing generator).
  */
-export interface DrawingAnnotationData {
-  lines: DrawingLine2D[];
-  texts: AnnotationText2D[];
-  fills: AnnotationFill2D[];
-}
-
-const EMPTY_DRAWING_ANNOTATIONS: DrawingAnnotationData = {
-  lines: [],
-  texts: [],
-  fills: [],
-};
+export type { DrawingAnnotationData };
 
 /**
  * Whether the Drawing panel should ask this hook for data at all.
@@ -328,41 +319,8 @@ export function useSymbolicAnnotationsForDrawing(params: {
     const rangeMin = (flipped ? sectionPosWorld : sectionPosWorld - viewDepth) - TOL;
     const rangeMax = (flipped ? sectionPosWorld + viewDepth : sectionPosWorld) + TOL;
 
-    const lines: DrawingLine2D[] = [];
-    const texts: AnnotationText2D[] = [];
-    const fills: AnnotationFill2D[] = [];
-
-    // The drawing-2d cutter negates the 2D U axis on flipped cardinal cuts
-    // (see `projectTo2D` in @ifc-lite/drawing-2d/math.ts and `flipU` in the
-    // GPU cutter). Annotation primitives come out of WASM in the cutter's
-    // UNFLIPPED basis, so on a flipped section they'd sit beside the model
-    // (mirrored across X=0) instead of on top of it — exactly the
-    // "dimensions floating to the right of the floor plan" symptom. Mirror
-    // X for lines/texts/fills here so they line up with the section cut
-    // output drawn underneath. Y stays put (the cutter only flips U).
-    const pushLine = flipped
-      ? (ln: DrawingLine2D) => lines.push({
-          line: {
-            start: { x: -ln.line.start.x, y: ln.line.start.y },
-            end:   { x: -ln.line.end.x,   y: ln.line.end.y   },
-          },
-          category: ln.category,
-        })
-      : (ln: DrawingLine2D) => lines.push(ln);
-    const pushText = flipped
-      ? (t: AnnotationText2D) => texts.push({ ...t, x: -t.x, dirX: -t.dirX })
-      : (t: AnnotationText2D) => texts.push(t);
-    const pushFill = flipped
-      ? (f: AnnotationFill2D) => {
-          const src = f.points;
-          const dst = new Float32Array(src.length);
-          for (let i = 0; i < src.length; i += 2) {
-            dst[i]     = -src[i];
-            dst[i + 1] =  src[i + 1];
-          }
-          fills.push({ ...f, points: dst });
-        }
-      : (f: AnnotationFill2D) => fills.push(f);
+    // A flipped cut mirrors every primitive (see the collector).
+    const { pushLine, pushText, pushFill, result } = createDrawingAnnotationCollector(flipped);
 
     for (const entry of stores) {
       const cached = placedSymbols(getDisplayParseFor({ store: entry.store, mutationView: entry.mutationView }), entry.translation, fallbackY);
@@ -372,15 +330,15 @@ export function useSymbolicAnnotationsForDrawing(params: {
       // split them at parse time so the 3D viewport can clip them
       // separately — the 2D Section panel still wants the combined
       // overlay).
-      const collectBucket = (bucket: AnnotationsForStorey) => {
+      const collectBucket = (bucket: AnnotationsForStorey, fromGrid: boolean) => {
         const bucketY = resolveBucketY(bucket.storeyElevation, fallbackY);
         if (bucketY < rangeMin || bucketY > rangeMax) return;
         for (const ln of bucket.lines) pushLine(ln);
-        for (const t of bucket.texts) pushText(t);
-        for (const f of bucket.fills) pushFill(f);
+        for (const t of bucket.texts) pushText(t, fromGrid);
+        for (const f of bucket.fills) pushFill(f, fromGrid);
       };
-      for (const bucket of cached.byStorey.values()) collectBucket(bucket);
-      for (const bucket of cached.gridByStorey.values()) collectBucket(bucket);
+      for (const bucket of cached.byStorey.values()) collectBucket(bucket, false);
+      for (const bucket of cached.gridByStorey.values()) collectBucket(bucket, true);
 
       // Loose annotations have no resolvable storey — include them if the
       // fallback Y lands in the view range. That keeps malformed exports
@@ -388,18 +346,15 @@ export function useSymbolicAnnotationsForDrawing(params: {
       // user is looking at the storey the fallback resolves to.
       if (fallbackY >= rangeMin && fallbackY <= rangeMax) {
         for (const ln of cached.loose) pushLine(ln);
-        for (const t of cached.looseTexts) pushText(t);
-        for (const f of cached.looseFills) pushFill(f);
+        for (const t of cached.looseTexts) pushText(t, false);
+        for (const f of cached.looseFills) pushFill(f, false);
         for (const ln of cached.gridLoose) pushLine(ln);
-        for (const t of cached.gridLooseTexts) pushText(t);
-        for (const f of cached.gridLooseFills) pushFill(f);
+        for (const t of cached.gridLooseTexts) pushText(t, true);
+        for (const f of cached.gridLooseFills) pushFill(f, true);
       }
     }
 
-    if (lines.length === 0 && texts.length === 0 && fills.length === 0) {
-      return EMPTY_DRAWING_ANNOTATIONS;
-    }
-    return { lines, texts, fills };
+    return result();
   }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, version]);
 }
 

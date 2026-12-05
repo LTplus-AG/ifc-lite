@@ -21,7 +21,7 @@ pub struct SymbolicPolyline {
     /// IfcRelAggregates leaves storeys orphaned but encodes the elevation
     /// on each item's geometry.
     world_y: f32,
-    /// Representation identifier: "Plan", "Annotation", "FootPrint", "Axis"
+    /// Representation identifier: "Plan", "Annotation", "FootPrint", "Axis", or any identifier of a 2D / Annotation2D symbol (e.g. Bonsai's "Body")
     rep_identifier: String,
 }
 
@@ -57,7 +57,7 @@ impl SymbolicPolyline {
         self.is_closed
     }
 
-    /// Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis")
+    /// Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis", or e.g. "Body" for a Plan-context symbol)
     #[wasm_bindgen(getter, js_name = repIdentifier)]
     pub fn rep_identifier(&self) -> String {
         self.rep_identifier.clone()
@@ -262,7 +262,7 @@ pub struct SymbolicText {
     /// + outlines emit at a larger value (~30 px) so the bubble stays
     /// proportional to the inscribed tag at every zoom level.
     target_px: f32,
-    /// "Plan" | "Annotation" | "FootPrint" | "Axis"
+    /// "Plan" | "Annotation" | "FootPrint" | "Axis", or e.g. "Body" for a Plan-context symbol
     rep_identifier: String,
 }
 

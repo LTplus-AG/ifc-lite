@@ -23,6 +23,7 @@ export const viewerAliases = {
       '@ifc-lite/collab': path.resolve(__dirname, '../../packages/collab/src'),
       '@ifc-lite/ifcx': path.resolve(__dirname, '../../packages/ifcx/src'),
       '@ifc-lite/pointcloud': path.resolve(__dirname, '../../packages/pointcloud/src'),
+      '@ifc-lite/georef-check': path.resolve(__dirname, '../../packages/georef-check/src'),
       '@ifc-lite/sdk': path.resolve(__dirname, '../../packages/sdk/src'),
       '@ifc-lite/create': path.resolve(__dirname, '../../packages/create/src'),
       '@ifc-lite/sandbox/network': path.resolve(__dirname, '../../packages/sandbox/src/network-request.ts'),

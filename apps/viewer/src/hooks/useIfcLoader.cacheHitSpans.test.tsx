@@ -32,6 +32,7 @@ const { useViewerStore } = await import('@/store');
 const { CACHE_SIZE_THRESHOLD } = await import('@/utils/ifcConfig.js');
 const { resolveLoadTessellationTier } = await import('@/store/constants.js');
 const { buildGeometryCacheKey } = await import('./geometryCacheKey.js');
+const { compactGeometryExpected } = await import('../utils/compactGeometryLoad.js');
 const { setCached } = await import('../services/cacheService.js');
 const tracing = await import('../lib/perf/loadTrace.js');
 await tracing.loadTracerReady; // `loadTracer` is re-bound once the recording tracer loads: read it through the namespace
@@ -116,7 +117,7 @@ function cacheKeyFor(buffer: ArrayBuffer, tierOverride?: TessellationQuality): s
   // the key derived here must resolve it the same way or the hit becomes a miss.
   const tessellationTier = tierOverride
     ?? resolveLoadTessellationTier(buffer.byteLength / (1024 * 1024), state.geometryMode);
-  return buildGeometryCacheKey(buffer.byteLength, hex, state.mergeLayers, undefined, skipSmallCuts, tessellationTier);
+  return buildGeometryCacheKey(buffer.byteLength, hex, state.mergeLayers, undefined, skipSmallCuts, tessellationTier, compactGeometryExpected('primary', buffer.byteLength));
 }
 
 // ─── Harness: the real hook, rendered ────────────────────────────────────

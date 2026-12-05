@@ -65,6 +65,8 @@ export {
   DEFAULT_NORTH_ARROW,
   calculateOptimalScaleBarLength,
   calculateOptimalDivisions,
+  northArrowRotationFromTrueNorth,
+  resolveNorthArrow,
 } from './scale-bar-types.js';
 
 // Scale stamp (the printed scale record of a to-scale PDF sheet, #2042).

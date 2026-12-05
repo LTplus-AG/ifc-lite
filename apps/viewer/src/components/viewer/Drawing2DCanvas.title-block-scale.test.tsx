@@ -11,7 +11,8 @@
 
 import '@/test/setup-dom.js';
 import { installLayout } from '@/test/dom-layout.js';
-import { describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -21,6 +22,9 @@ import {
 } from '@ifc-lite/drawing-2d';
 import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import type { Drawing2D, DrawingSheet } from '@ifc-lite/drawing-2d';
+import { useViewerStore } from '@/store';
+import { parseIfcBytes } from '@/test/georef-check-fixture.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { Drawing2DCanvas } from './Drawing2DCanvas.js';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key.js';
 
@@ -64,8 +68,11 @@ function sheetAt(factor: number): DrawingSheet {
   };
 }
 
-/** Zoomed in (4 px per mm) so the title block's small text is drawn, not skipped as unreadable. */
-function previewTexts(sheet: DrawingSheet, drawing: Drawing2D): string[] {
+/**
+ * Zoomed in (4 px per mm) so the title block's small text is drawn, not skipped as unreadable.
+ * `then` runs after the first draw; the texts drawn from then on are returned instead.
+ */
+function previewTexts(sheet: DrawingSheet, drawing: Drawing2D, then?: () => void): string[] {
   const stub = installCanvasStub();
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -80,6 +87,10 @@ function previewTexts(sheet: DrawingSheet, drawing: Drawing2D): string[] {
           useIfcMaterials={false} sectionAxis="down" sheetEnabled activeSheet={sheet} cachedSheetTransformRef={cachedSheetTransformRef} />,
       );
     });
+    if (then) {
+      stub.texts.length = 0;
+      act(then);
+    }
     return stub.texts;
   } finally {
     act(() => { root?.unmount(); });
@@ -109,5 +120,28 @@ describe('Drawing2DCanvas title block Scale (#11581)', () => {
     const texts = previewTexts(sheet, drawing);
     assert.ok(texts.includes(expected), `the preview draws the export's ${expected}; drew ${JSON.stringify(texts)}`);
     assert.ok(!texts.includes('1:100'), 'the requested 1:100 is not drawn for a clamped sheet');
+  });
+});
+
+const FIXTURES = new URL('../../../../../packages/georef-check/fixtures/', import.meta.url);
+const projectNamed = (name: string) => readFileSync(new URL('no-georef.ifc', FIXTURES), 'utf8')
+  .replace("'no-georef',$,$,$,$,(#3),#7", `'${name}',$,$,$,$,(#3),#7`);
+
+/**
+ * #12572: the preview resolves the Project field (and north arrow) from the anchor model. Switching
+ * only the anchor changes neither the drawing, the sheet nor the transform, so the preview has to
+ * subscribe to the anchor to redraw.
+ */
+describe('Drawing2DCanvas redraws the sheet when only the anchor model changes (#12572)', () => {
+  afterEach(() => { useViewerStore.setState({ models: new Map(), activeModelId: null, anchorModelIdOverride: null }); });
+
+  it('the Project field follows the anchor without a pan or zoom', async () => {
+    const parsed = async (name: string) => parseIfcBytes(new TextEncoder().encode(projectNamed(name)));
+    const a = { ...fixtureModel('a'), ifcDataStore: await parsed('Alpha') };
+    const b = { ...fixtureModel('b'), ifcDataStore: await parsed('Bravo') };
+    useViewerStore.setState({ ...fixtureModels(a as never, b as never), anchorModelIdOverride: 'a' });
+    assert.ok(previewTexts(sheetAt(100), drawingSpanning(4)).includes('Alpha'), 'the first anchor\'s project is drawn');
+    const after = previewTexts(sheetAt(100), drawingSpanning(4), () => { useViewerStore.setState({ anchorModelIdOverride: 'b' }); });
+    assert.ok(after.includes('Bravo'), `the new anchor's project is drawn; drew ${JSON.stringify(after)}`);
   });
 });

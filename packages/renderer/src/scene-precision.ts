@@ -171,8 +171,9 @@ export function topologySafeBatchOrigin(
   routing: [number, number, number] | undefined = undefined,
   memo?: TopologyMemo,
 ): [number, number, number] | undefined {
-  const preserves = (origin: readonly [number, number, number]): boolean =>
-    memo ? memo.all(meshes, origin) : originPreservesTriangleTopology(meshes, origin);
+  // Every frame must also cross the finite f32 GPU boundary (#5010, #12668).
+  const preserves = (origin: readonly [number, number, number]): boolean => renderableCoordinates(origin)
+    && (memo ? memo.all(meshes, origin) : originPreservesTriangleTopology(meshes, origin));
   for (const requested of [inherited, shared, routing]) {
     if (requested && preserves(requested)) return requested;
   }
@@ -185,8 +186,11 @@ export function topologySafeBatchOrigin(
   // of all frames. GPU high/low origin lanes must remain finite too (#5010).
   // The exact authored origin first: it keeps these wide meshes' f32 positions bit-exact, as before the
   // lattice. Its `BATCH_ORIGIN_STEP` snap only when the authored frame itself is unusable.
-  const authored: [number, number, number] = meshes[0]?.origin ?? [0, 0, 0];
+  // Read as `drawableOrigin` reads it: for one mesh whose placed origin passes that rule this frame shifts
+  // by exactly 0, so it always holds, and the scene refuses a mesh for its origin alone (#12668).
+  const o = meshes[0]?.origin;
+  const authored: [number, number, number] = [o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0];
   const snapped: [number, number, number] = [snap(authored[0]), snap(authored[1]), snap(authored[2])];
-  for (const frame of [authored, snapped]) if (renderableCoordinates(frame) && preserves(frame)) return frame;
+  for (const frame of [authored, snapped]) if (preserves(frame)) return frame;
   return undefined;
 }

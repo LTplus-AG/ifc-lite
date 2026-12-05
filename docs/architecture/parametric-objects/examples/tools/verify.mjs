@@ -67,12 +67,17 @@ export function verify(file) {
   const lines = []; let checks = 0; let fails = 0;
   const expected = new Map(); // recomputed inputsHash and sourceHash per record, for the selftest
   const ok = (cond, what) => { checks++; if (!cond) { fails++; lines.push('FAIL ' + what); } return cond; };
-  const same = (a, b) => jcs(a ?? null) === jcs(b ?? null);
+  // Absence is not null: a stored null never stands for a member the definition does not produce.
+  const same = (a, b) => (a === undefined) === (b === undefined) && (a === undefined || jcs(a) === jcs(b));
   // An evaluation error or a malformed node is a failed check, never a crash of the verifier.
   const attempt = (what, fn) => { try { fn(); } catch (e) { ok(false, `${what}: ${e.message}`); } };
+  // Every property the definition computes, as stored on a node's attributes A.
+  const checkProps = (doc, A, ev, where) => { for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${where}`); };
   ok(Array.isArray(file?.data) && file.data.every((n) => n && typeof n === 'object'), 'data is a list of nodes');
   const data = Array.isArray(file?.data) ? file.data.filter((n) => n && typeof n === 'object') : [];
   const nodes = new Map(data.map((n) => [n.path, n]));
+  // One entry per path: the verifier reads one layer and checks each path once, so a second entry would go unchecked.
+  ok(nodes.size === data.length, 'each node path appears once');
   const project = data.find((n) => n.attributes?.['bsi::ifc::class']?.code === 'IfcProject');
   const profile = project?.attributes?.['ifcxparam::bakeProfile'];
   ok(project && Array.isArray(profile?.representations), 'project node with a bake profile');
@@ -161,22 +166,29 @@ export function verify(file) {
   // definition: each such op with the repeat that encloses it, if any. Children of a non-shared
   // `use` are named through it (`<use id>~...`); this tool does not expand one, so it lists them
   // and fails such a child or such a use instead of passing it unchecked.
+  // An op under a second repeat, or under an ancestor with its own `when` or `cases`, is not modelled, so it is
+  // listed in `deep` and failed rather than checked against the innermost repeat alone.
   const generatedOps = (doc) => {
-    const ops = new Map(); const nested = [];
-    const walk = (x, repeat) => { if (Array.isArray(x)) return x.forEach((v) => walk(v, repeat)); if (!x || typeof x !== 'object') return;
-      if ((x.op === 'use' && x.shared) || x.op === 'element') ops.set(x.id, { op: x, repeat });
+    const ops = new Map(); const nested = []; const deep = [];
+    const walk = (x, repeat, outer) => { if (Array.isArray(x)) return x.forEach((v) => walk(v, repeat, outer)); if (!x || typeof x !== 'object') return;
+      if ((x.op === 'use' && x.shared) || x.op === 'element') { if (outer) deep.push(x.id); else ops.set(x.id, { op: x, repeat }); }
       else if (x.op === 'use') nested.push(x);
-      for (const v of Object.values(x)) walk(v, x.op === 'repeat' ? x : repeat); };
-    walk(doc?.representations, null);
-    return { ops, nested };
+      const isRepeat = x.op === 'repeat';
+      const conditional = !isRepeat && typeof x.op === 'string' && (x.when !== undefined || x.cases !== undefined);
+      const next = outer || (isRepeat && repeat !== null) || conditional;
+      for (const v of Object.values(x)) walk(v, isRepeat ? x : repeat, next); };
+    walk(doc?.representations, null, false);
+    return { ops, nested, deep };
   };
   const generated = []; // [parent, child name, child path]
   for (const n of data) {
     const doc = pinned(composed(n)); if (!doc) continue;
-    const { ops, nested } = generatedOps(doc);
+    const { ops, nested, deep } = generatedOps(doc);
     for (const [name, p] of Object.entries(n.children || {})) {
       const site = name.split(':')[0];
       if (name.includes('~') || nested.some((u) => u.id === site)) ok(false, `cannot resolve nested child name ${name} of ${n.path}`);
+      // Here, not only in the instance check, so a node without a record cannot pass such an edge.
+      else if (deep.includes(site)) ok(false, `cannot check generated child ${name} of ${n.path} under a nested repeat or a conditional ancestor`);
       else if (ops.has(site)) generated.push([n, name, p]);
     }
   }
@@ -234,14 +246,18 @@ export function verify(file) {
     for (const [child, d] of Object.entries(rec.outputDigest || {})) ok(baked.get(n.children?.[child]) === d, `${n.path} outputDigest.${child}`);
     role.check(n, rec, A);
   }
-  // Plain host: {v, base, cuts}; each cut matches the composed opening's Void and transform.
-  function checkPlainHost(n, rec) {
-    ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `plain host cuts, baseKnown and BodyBase ${n.path}`);
-    for (const c of rec.cuts || []) {
-      const occ = nodes.get(c.child);
-      ok(baked.get(occ?.children?.[c.void]) === c.digest, `cut digest ${c.child}`);
-      ok(same(occ?.attributes?.['usd::xformop']?.transform, c.transform), `cut transform ${c.child}`);
+  // The cuts of a host record, plain or parametric: baseKnown is a boolean that needs a BodyBase edge
+  // when true, and each cut names an opening node with a baked Void and a transform that match it.
+  function checkCuts(n, rec) {
+    ok(Array.isArray(rec.cuts) && typeof rec.baseKnown === 'boolean' && (!rec.baseKnown || rec.outputDigest?.BodyBase), `host cuts, baseKnown and BodyBase ${n.path}`);
+    for (const c of Array.isArray(rec.cuts) ? rec.cuts : []) {
+      const occ = nodes.get(c.child); const bakedVoid = baked.get(occ?.children?.[c.void]); const transform = occ?.attributes?.['usd::xformop']?.transform;
+      ok(occ && bakedVoid !== undefined && transform !== undefined && bakedVoid === c.digest && same(transform, c.transform), `cut ${c.child} of ${n.path} resolves to an opening with a baked ${c.void} and a transform that match it`);
     }
+  }
+  // Plain host: {v, base, cuts}.
+  function checkPlainHost(n, rec) {
+    checkCuts(n, rec);
     ok(rec.sourceHash === digestOf({ v: 'ifcx-param-source/1', base: rec.outputDigest?.BodyBase, cuts: rec.cuts }), `plain host sourceHash ${n.path}`);
   }
   function checkInstance(n, rec, A) {
@@ -251,6 +267,7 @@ export function verify(file) {
     if (!ok(doc?.kind === 'definition', `pinned definition embedded for ${n.path}`)) return;
     ok(`${doc.id}@${doc.version}` === pin.definition, `pinned id and version match the document ${n.path}`);
     ok(rec.dependencies?.definition === pin.digest, `dependencies.definition ${n.path}`);
+    if (Object.hasOwn(rec, 'cuts') || Object.hasOwn(rec, 'baseKnown')) checkCuts(n, rec);
     ok(rec.language === doc.language, `record language is the definition's ${n.path}`);
     ok(Object.hasOwn(rec, 'ports') === Object.hasOwn(doc.interface || {}, 'ports'), `record ports present exactly when the definition declares ports ${n.path}`);
     const key = definitionKey(doc.id);
@@ -263,8 +280,11 @@ export function verify(file) {
     const { values, given } = nodeValues(doc, A);
     // Use sites: generated children that carry their own pin.
     const uses = {}; const usePins = {};
+    // An `element` child has no pin of its own; only a `use` child does.
+    const { ops, nested, deep } = generatedOps(doc);
+    const isUse = (name) => ops.get(name.split(':')[0])?.op.op === 'use';
     for (const [parent, name, p] of generated) {
-      if (parent !== n) continue;
+      if (parent !== n || !isUse(name)) continue;
       const cref = nodes.get(p)?.attributes?.['ifcxparam::ref'];
       const cdoc = docs.get(cref?.digest);
       if (ok(cdoc, `use site ${name} of ${n.path} pins an embedded definition`)) { uses[name] = evaluationDigest(cdoc); usePins[name] = cref.digest; }
@@ -283,37 +303,45 @@ export function verify(file) {
     const rejected = checkValues(doc, given);
     if (!ok(!rejected, `values of ${n.path} pass the ${rejected} check`)) return;
     attempt(`re-evaluation of ${n.path}`, () => {
-      const { ev, evWith } = evaluator(doc, given, pk.packages, rec.context || {});
-      for (const [k, node] of Object.entries(doc.properties || {})) ok(Object.is(own(A, k), ev(propExpr(node))), `property ${k} ${n.path}`);
+      const { ev, evWith, run } = evaluator(doc, given, pk.packages, rec.context || {});
+      // A failed `error` check ends evaluation: such an occurrence has no geometry to bake. A warning does not.
+      ok(run((id, err) => ok(false, `check ${id} of ${n.path}: ${err.message}`)).geometry, `error checks of ${n.path} allow geometry`);
+      checkProps(doc, A, ev, n.path);
       // The node's own key, not the composed one: a type node's `type` member never stands for the occurrence.
       ok(same(n.attributes['ifcxparam::ifc'], evalIfc(doc, 'occurrence', ev)), `ifc attributes ${n.path} are the evaluated ifc.occurrence`);
       // Generated children: exactly the names the definition's use and element ops produce, each
       // pinning the use's ref or the slot value.
       const usePin = (op) => { const sv = op.slot && (A[`ifcxparam::slot::${key}::${op.slot}`] ?? doc.inputs[op.slot]?.default);
         return op.ref ?? (sv && { definition: sv.definition, digest: sv.digest }); };
-      const { ops, nested } = generatedOps(doc);
       // A non-shared use whose definition generates children, or is not embedded, is not expanded here.
       for (const u of nested) {
         const inner = docs.get(usePin(u)?.digest); const g = inner && generatedOps(inner);
-        ok(g && !g.ops.size && !g.nested.length, `cannot check generated children under the non-shared use ${u.id} of ${doc.id}`);
+        ok(g && !g.ops.size && !g.nested.length && !g.deep.length, `cannot check generated children under the non-shared use ${u.id} of ${doc.id}`);
       }
+      for (const id of deep) ok(false, `cannot check generated children of ${id} under a nested repeat or a conditional ancestor in ${doc.id}`);
       const want = new Map();
       for (const [id, { op, repeat }] of ops) {
         const pin = usePin(op);
         if (!repeat) { if (op.when === undefined || ev(op.when)) want.set(id, pin); continue; }
-        const count = ev(repeat.count);
+        // A repeat whose own `when` is false emits nothing.
+        const count = repeat.when === undefined || ev(repeat.when) ? ev(repeat.count) : 0;
         for (let i = 0; i < count; i++) {
           const b = { [repeat.index]: i };
-          if (op.when === undefined || evWith(b, op.when)) want.set(`${id}:${evWith(b, repeat.key)}`, pin);
+          if (op.when !== undefined && !evWith(b, op.when)) continue;
+          const name = `${id}:${evWith(b, repeat.key)}`;
+          ok(!want.has(name), `${id} emits the generated child name ${name} twice in ${doc.id}`);
+          want.set(name, pin);
         }
       }
       const have = generated.filter(([parent]) => parent === n);
       ok(same(have.map(([, name]) => name).sort(), [...want.keys()].sort()), `generated children of ${n.path} are the ones the definition produces`);
-      for (const [, name, p] of have) {
+      for (const [, name, p] of have) ok(nodes.has(p), `generated child ${name} of ${n.path} resolves to a node`);
+      for (const [, name, p] of have.filter(([, name]) => isUse(name))) {
         const cref = nodes.get(p)?.attributes?.['ifcxparam::ref']; const pin = want.get(name);
         ok(pin && cref?.digest === pin.digest && cref?.definition === pin.definition, `generated child ${name} pins its use's definition`);
       }
-      ok(same(rec.ports || {}, evalPorts(doc, ev)), `ports ${n.path}`);
+      // Presence is checked above; a stored null is never the empty map.
+      if (Object.hasOwn(rec, 'ports')) ok(same(rec.ports, evalPorts(doc, ev)), `ports ${n.path}`);
       if (eff.representations.includes('Clearance')) {
         for (const [id, e] of Object.entries(doc.interface?.envelopes || {})) {
           const stored = nodes.get(n.children?.[`Clearance.${id}`])?.attributes?.['usd::usdgeom::mesh'];
@@ -323,7 +351,8 @@ export function verify(file) {
     });
   }
 
-  // Type nodes: catalog fields, classification and rows. A field is present exactly when its source is.
+  // Type nodes: catalog fields, classification and rows. `manufacturer` and `uri` are required; the other fields
+  // are present exactly when their source is.
   for (const p of typeNodes) attempt(`type node ${p}`, () => checkTypeNode(p));
   function checkTypeNode(p) {
     const A = nodes.get(p)?.attributes || {};
@@ -335,6 +364,7 @@ export function verify(file) {
     attempt(`ifc attributes of type node ${p}`, () => {
       const { ev } = evaluator(doc, nodeValues(doc, A).given, resolvePackages(doc, ` for ${p}`).packages);
       ok(same(A['ifcxparam::ifc'], evalIfc(doc, 'type', ev)), `ifc attributes ${p} are the evaluated ifc.type`);
+      checkProps(doc, A, ev, `of type node ${p}`);
     });
     const cat = A['ifcxparam::catalog'] || {};
     ok(typeof doc.manufacturer === 'string' && typeof doc.uri === 'string' && cat.manufacturer === doc.manufacturer && cat.uri === doc.uri, `catalog manufacturer and uri ${p}`);

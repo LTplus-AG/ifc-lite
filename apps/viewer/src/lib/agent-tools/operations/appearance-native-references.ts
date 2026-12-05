@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { transientMutationDenialReason } from '@/store/mutation-permission';
+import { mutationRefusal } from './mutation-refusal';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
@@ -309,7 +311,11 @@ export const appearanceReferenceOperations = [
               throw error;
             }
           }
-          else s.replayAppearanceReference(i.action);
+          else {
+            const denial = transientMutationDenialReason();
+            if (denial) throw mutationRefusal(denial, undefined);
+            s.replayAppearanceReference(i.action);
+          }
           return { revision: useViewerStore.getState().referenceRevision };
         }),
       ),

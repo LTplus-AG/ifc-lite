@@ -164,7 +164,9 @@ export function evaluator(doc, given, packages = {}, context = {}) {
         const x = ev(a[0]); const y = ev(a[1]);
         if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) throw new Error(`${n.op} takes two integers`);
         if (y === 0) fail(`${n.op} by zero`);
-        const q = floorDiv(x, y); return int(n, n.op === 'div' ? q : x - y * q);
+        if (n.op === 'div') return int(n, floorDiv(x, y));
+        // `%` is exact on doubles (`x - y * q` rounds once |y * q| passes 2^53); floor it to the divisor's sign, zero as +0.
+        const r = x % y; return int(n, r === 0 ? 0 : (r < 0) !== (y < 0) ? r + y : r);
       }
       case 'roundTo': { const x = ev(a[0]); const st = ev(a[1]); if (!(st > 0)) fail('roundTo step must be positive'); return finite(roundHalfEven(x / st) * st); }
       case 'approx': return Math.abs(ev(a[0]) - ev(a[1])) <= ev(a[2]);

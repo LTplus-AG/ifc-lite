@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { jcs, sha, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues, RELEASES } from './lib.mjs';
+import { jcs, sha, digestOf, uuidv5, ID_NS, evaluator, evalPort, evalPorts, lower, runFlex, bakedNode, si, evaluationDigest, checkValues, RELEASES } from './lib.mjs';
 import { verify, duplicateKey } from './verify.mjs';
 
 const EX = process.argv[2] || '.';
@@ -26,6 +26,12 @@ const occurrence = (f, name) => f.data.find((n) => n.attributes?.['bsi::ifc::cla
 const node = (f, path) => f.data.find((n) => n.path === path);
 const casement = JSON.parse(readFileSync(`${EX}/casement-in-wall.ifcx`, 'utf8'));
 const windowOcc = (f) => f.data.find((n) => n.inherits?.windowType);
+// Remove generated handle children of the window occurrence: edge, dependency pin and node.
+const dropHandles = (f, ...names) => {
+  const w = windowOcc(f); const gone = names.map((k) => w.children[k]);
+  for (const k of names) { delete w.children[k]; delete w.attributes[P + 'derived'].dependencies.uses[k]; }
+  f.data = f.data.filter((n) => !gone.includes(n.path));
+};
 const plainHost = (f) => f.data.find((n) => n.attributes?.[P + 'derived']?.baseKnown);
 // Replace a baked node's attributes and rewrite its digest and path wherever they appear.
 function rebake(f, n, attributes) {
@@ -67,6 +73,7 @@ function repin(f, node, next) {
 // Rewrite one embedded document in place and repin it.
 const editDoc = (f, id, fn) => { const n = docNode(f, id); const d = getDoc(n); fn(d); repin(f, n, d); };
 // Edit the wall-basin definition, repin it and restamp both hashes.
+const narrowExpr = { op: '<', args: [{ op: 'ref', args: ['width'] }, { op: 'lit', args: [0.6, { length: 1 }] }] };
 const editBasin = (f, fn) => { editDoc(f, 'example.org/sanitary/wall-basin', fn); restamp(f, { source: true }); };
 // Write the recomputed inputsHash (and, when asked, sourceHash) into every record.
 function restamp(f, { source = false } = {}) {
@@ -185,10 +192,18 @@ const cases = [
     const a = typeRow(f, 'B600').attributes; a[P + 'value::org.example::sanitary.wall-basin::notDeclared'] = 'x'; a[P + 'value::com.evil::x::y'] = 1;
     restamp(f); }],
   ['a pinned record with baseKnown and no cuts', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'derived'].baseKnown = true; }],
-  ['B600 width 600 mm outside a width range narrowed to 550 mm, repinned and restamped', 'caught', (f) => {
-    editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; }); }],
+  ['B600 width 600 mm outside a width range narrowed to 550 mm, default kept inside at 500 mm, repinned and restamped', 'caught', (f) => {
+    editBasin(f, (d) => { d.inputs.width.range[1].q = '550'; d.inputs.width.default.q = '500'; }); }, /pass the range check/],
   ['ifc PredefinedType on the B600 type differs from the evaluated ifc.type', 'caught', (f) => {
     typeRow(f, 'B600').attributes[P + 'ifc'].type.PredefinedType = 'PEDESTAL'; }],
+  ['a null ifc key on Basin_1, which declares no ifc.occurrence, is not absence', 'caught', (f) => { node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = null; }],
+  ['an error check width < 600 mm that the B600 occurrence fails, repinned and restamped', 'caught', (f) => {
+    editBasin(f, (d) => { d.checks = { ...d.checks, narrow: { expr: narrowExpr, severity: 'error', message: { en: 'too wide' } } }; }); }, /error checks of .* allow geometry/],
+  ['a warning check width < 600 mm that the B600 occurrence fails, repinned and restamped', 'ignored', (f) => {
+    editBasin(f, (d) => { d.checks = { ...d.checks, narrow: { expr: narrowExpr, severity: 'warning', message: { en: 'wide' } } }; }); }],
+  ['manufacturer and uri removed from the basin definition and from both type nodes, repinned', 'caught', (f) => {
+    editBasin(f, (d) => { delete d.manufacturer; delete d.uri; });
+    for (const r of ['B500', 'B600']) { const c = typeRow(f, r).attributes[P + 'catalog']; delete c.manufacturer; delete c.uri; } }, /catalog manufacturer and uri/],
   ['ifc key removed from the elbow type', 'caught', (f) => { delete elbowType(f).attributes[P + 'ifc']; }],
   ['the B600 type ifc key copied onto Basin_1, which declares no ifc.occurrence', 'caught', (f) => {
     node(f, occurrence(f, 'Basin_1')).attributes[P + 'ifc'] = structuredClone(typeRow(f, 'B600').attributes[P + 'ifc']); }],
@@ -205,6 +220,37 @@ const cases = [
     const w = windowOcc(f); const t = node(f, w.inherits.windowType); const h = node(f, w.children['handle:sash1']);
     h.attributes[P + 'ref'] = { ...t.attributes[P + 'ref'] }; h.attributes[P + 'derived'].dependencies.definition = t.attributes[P + 'ref'].digest;
     w.attributes[P + 'derived'].dependencies.uses['handle:sash1'] = t.attributes[P + 'ref'].digest; restamp(f, { source: true }); }],
+  ['casement: a plain host cut that names no opening, sourceHash refreshed', 'caught', (f) => {
+    const r = plainHost(f).attributes[P + 'derived']; r.cuts.push({ child: 'missing', void: 'Void' });
+    r.sourceHash = digestOf({ v: 'ifcx-param-source/1', base: r.outputDigest.BodyBase, cuts: r.cuts }); }, /resolves to an opening/],
+  ['casement: a window occurrence with baseKnown and a cut that names no opening, restamped', 'caught', (f) => {
+    const r = windowOcc(f).attributes[P + 'derived']; r.baseKnown = false; r.cuts = [{ child: 'missing', void: 'Void', digest: 'sha256-' + '0'.repeat(64), transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] }];
+    restamp(f, { source: true }); }, /resolves to an opening/],
+  ['casement: a window occurrence with baseKnown true and no BodyBase edge, restamped', 'caught', (f) => {
+    const r = windowOcc(f).attributes[P + 'derived']; r.baseKnown = true; r.cuts = []; restamp(f, { source: true }); }, /BodyBase/],
+  ['casement: an unconditional element child, which has no pin, repinned and restamped', 'ignored', (f) => {
+    const w = windowOcc(f); const p = uuidv5(ID_NS, [w.path, 'e'].join('/'));
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'e', op: 'element', class: 'IfcMember' }); });
+    f.data.push({ path: p, attributes: { 'bsi::ifc::class': { code: 'IfcMember', uri: 'x' } } }); w.children.e = p; restamp(f, { source: true }); }],
+  ['casement: a repeat whose key repeats, with one stored child, repinned and restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.find((o) => o.id === 'sash').key = { op: 'lit', args: ['sash1'] }; });
+    dropHandles(f, 'handle:sash2'); restamp(f, { source: true }); }, /emits the generated child name .* twice/],
+  ['casement: a repeat whose when is false has no children, repinned and restamped', 'ignored', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.find((o) => o.id === 'sash').when = { op: 'lit', args: [false] }; });
+    dropHandles(f, 'handle:sash1', 'handle:sash2'); restamp(f, { source: true }); }],
+  ['casement: the sash repeat inside a second repeat is reported as unchecked, not checked against the inner repeat', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => { const ops = d.representations[0].ops; const i = ops.findIndex((o) => o.id === 'sash');
+      ops[i] = { id: 'outer', op: 'repeat', index: 'j', count: { op: 'lit', args: [1] }, max: 1, key: { op: 'lit', args: ['o'] }, when: { op: 'lit', args: [false] }, body: ops[i] }; });
+    dropHandles(f, 'handle:sash1', 'handle:sash2'); restamp(f, { source: true }); }, /under a nested repeat or a conditional ancestor/],
+  ['casement: an unconditional element child whose node is missing, repinned and restamped', 'caught', (f) => {
+    const w = windowOcc(f);
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'e', op: 'element', class: 'IfcMember' }); });
+    w.children.e = uuidv5(ID_NS, [w.path, 'e'].join('/')); restamp(f, { source: true }); }, /generated child e of .* resolves to a node/],
+  ['casement: a type node edge named after an element under a conditional group, repinned and restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/windows/casement', (d) => {
+      d.representations[0].ops.push({ id: 'g', op: 'group', when: { op: 'lit', args: [true] }, ops: [{ id: 'e', op: 'element', class: 'IfcMember' }] }); });
+    const t = typeRow(f, 'W15H12'); t.children = { ...t.children, e: 'missing' }; restamp(f, { source: true }); }, /cannot check generated child e of .* under a nested repeat/],
+  ['casement: a null classification on a type node whose definition has none is not absence', 'caught', (f) => { typeRow(f, 'W15H12').attributes[P + 'classification'] = null; }, /classification present exactly/],
   ['casement: the plain host record without cuts', 'caught', (f) => { delete plainHost(f).attributes[P + 'derived'].cuts; }],
   ['casement: a child named through a nested non-shared use (frame~handle:sash1)', 'caught', (f) => {
     const w = windowOcc(f); w.children['frame~handle:sash1'] = uuidv5(ID_NS, [w.path, 'frame', 'handle', 'sash1'].join('/')); }],
@@ -212,6 +258,13 @@ const cases = [
     editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'kit', op: 'use',
       ref: { definition: 'example.org/windows/kit@1.0.0', digest: 'sha256-' + '0'.repeat(64) } }); });
     restamp(f, { source: true }); }],
+  ['casement: a non-shared use of a definition whose element sits under a conditional group, repinned and restamped', 'caught', (f) => {
+    editDoc(f, 'example.org/hardware/lever-handle', (d) => { d.language = 'ifcx-param/1.1';
+      d.representations[0].ops.push({ id: 'g', op: 'group', when: { op: 'lit', args: [true] }, ops: [{ id: 'e', op: 'element', class: 'IfcMember' }] }); });
+    const h = docNode(f, 'example.org/hardware/lever-handle');
+    editDoc(f, 'example.org/windows/casement', (d) => { d.representations[0].ops.push({ id: 'kit', op: 'use',
+      ref: { definition: 'example.org/hardware/lever-handle@1.0.0', digest: sha(h.attributes[P + 'definition']) } }); });
+    restamp(f, { source: true }); }, /under the non-shared use kit/],
   ['casement: OverallWidth in the occurrence ifc key differs from the evaluated width', 'caught', (f) => {
     windowOcc(f).attributes[P + 'ifc'].occurrence.OverallWidth = 1.6; }],
   ['casement: an ifc key on the plain host wall', 'caught', (f) => {
@@ -227,7 +280,7 @@ const cases = [
   ['casement: cuts and baseKnown in the record of the v1.0 handle', 'caught', (f) => {
     Object.assign(node(f, windowOcc(f).children['handle:sash1']).attributes[P + 'derived'], { cuts: [], baseKnown: false }); }],
   ['casement: unchanged', 'ignored', () => {}],
-].map(([name, want, edit]) => [name, want, edit, undefined, casement]));
+].map(([name, want, edit, note]) => [name, want, edit, note, casement]));
 
 let bad = 0;
 for (const [name, want, edit, note, base] of cases) {
@@ -395,6 +448,16 @@ const direct = [
       && ev({ hand: 'normal' }, ref('hand')) === 'normal' && throws(() => ev({}, ref('hand'))); }],
   ['a generated child edge that is not a path fails verification without a crash', () => [42, 'zz'].every((p) => {
     const f = structuredClone(window); f.data.find((n) => n.children?.['handle:sash1']).children['handle:sash1'] = p; return verify(f).fails > 0; })],
+  ['a second entry for a node path fails verification, even when the later entry is valid', () => {
+    const f = structuredClone(original); const t = typeRow(f, 'B600'); const bad = structuredClone(t);
+    bad.attributes[P + 'ifc'] = { wrong: true }; f.data.splice(f.data.indexOf(t), 0, bad);
+    return verify(f).lines.includes('FAIL each node path appears once'); }],
+  ['a type node property the definition computes is checked on the type node itself', () => {
+    const f = structuredClone(original); const t = typeRow(f, 'B600'); t.attributes['bsi::ifc::prop::Width'] += 1;
+    return verify(f).lines.includes(`FAIL property bsi::ifc::prop::Width of type node ${t.path}`); }],
+  ['mod is exact for safe integers whose product with the quotient passes 2^53', () => {
+    const v = (t) => evaluator({ inputs: {} }, {}).ev(exprOf(t));
+    return v('= mod(-9007199254740991, 3)') === 2 && v('= mod(9007199254740991, -3)') === -2 && v('= div(-9007199254740991, 3)') === -3002399751580331; }],
   ['importing verify.mjs from stdin (node -) does not run or crash it', () => spawnSync(process.execPath, ['-'],
     { input: `import(${JSON.stringify(new URL('./verify.mjs', import.meta.url).href)}).then(() => console.log('imported'))`, encoding: 'utf8' }).stdout.trim() === 'imported'],
   ['quantity literals take only exact decimals and known units', () =>
@@ -849,6 +912,36 @@ const direct = [
     return named({ language: 'ifcx-param/1.0', inputs: {}, foo: '= x' }, 'foo') && named({ language: 'ifcx-param/1.3', kind: 'package', bogus: { op: 'ref', args: ['x'] } }, 'bogus')
       && named({ language: 'ifcx-param/1.0', kind: 'package', inputs: {} }, 'inputs')
       && [{ outputGrant: '= x' }, { form: '= source' }].every((d) => throws(() => lowered(d)) && throws(() => lowered({ language: 'ifcx-param/1.0', ...d }))); }],
+  ['a typed enum literal {enum, member} names a member the enum declares, in a scalar position and in a lit node, as Name.member text must', () => {
+    const d = (expr) => ({ inputs: {}, enums: { DN: ['dn25'] }, derived: { a: { type: { enum: 'DN' }, expr } } });
+    return rejects(d('= DN.dn99'), /enum member dn99/)
+      && rejects(d({ enum: 'DN', member: 'dn99' }), /not declared by enum DN/) && rejects(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/)
+      && rejects(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn25', extra: true }] }), /malformed enum literal/)
+      && rejects(d({ enum: 'Nope', member: 'dn25' }), /not declared by enum Nope/)
+      && rejects(d({ op: 'list', args: [{ enum: 'DN', member: 'dn99' }] }), /not declared by enum DN/) && rejects(d({ op: 'if', args: [true, { enum: 'DN', member: 'dn99' }, { enum: 'DN', member: 'dn25' }] }), /not declared by enum DN/)
+      && rejects({ inputs: {}, enums: { DN: null }, derived: { a: { type: 'length', expr: { enum: 'DN', member: 'a' } } } }, /not declared by enum DN/)
+      && !throws(() => lower(d({ enum: 'DN', member: 'dn25' }))) && !throws(() => lower(d({ op: 'lit', args: [{ enum: 'DN', member: 'dn25' }] }))); }],
+  ['a uri is an https URI with a host and, when it has one, an all-digit port', () => {
+    const uri = (u) => rejects({ inputs: {}, uri: u }, /absolute https URI/);
+    return ['https://example.org:bogus/x', 'https://[::1/x', 'https://example.org:80:80/x', 'https://:80/x', 'http://example.org', 'https://[.]/x', 'https://[1:2]/x',
+      'https://a\\b/x', 'https://exa"mple/x', 'https://exa\u0000mple/x', 'https://example.org:99999/x', 'https://example.org/a\\b'].every(uri)
+      && ['https://example.org:8080/x', 'https://example.org/x', 'https://[::1]:80/x', 'https://[2001:db8::1]/x', 'https://example.org?q=1'].every((u) => !throws(() => lower({ inputs: {}, uri: u }))); }],
+  ['ifc.type reads no instance-scoped input through a datum, by its expression or through a datum its members name', () => {
+    const d = (datums) => ({ language: 'ifcx-param/1.3', inputs: { width: { type: 'length', scope: 'instance', default: len('1') } }, datums, ifc: { type: { ElementType: '= format(edge, "0.0")' } } });
+    return rejects(d({ edge: { plane: 'x', at: '= width' } }), /ifc.type reads width/)
+      && rejects(d({ base: { plane: 'x', at: '= width' }, edge: { offset: 'base', by: len('0') } }), /ifc.type reads width/)
+      && rejects(d({ a: { plane: 'x', at: '= width' }, b: { plane: 'x', at: len('0') }, edge: { midpoint: ['a', 'b'] } }), /ifc.type reads width/)
+      && rejects(d({ f: { frame: { origin: '= [width, 0 m, 0 m]' } }, edge: { plane: 'x', at: len('0'), in: 'f' } }), /ifc.type reads width/)
+      && rejects(d({ a: { plane: 'x', at: '= width' }, p: { plane: 'x', at: len('0') }, edge: { mirror: 'a', about: 'p' } }), /ifc.type reads width/)
+      && rejects(d({ root: { plane: 'x', at: '= width' }, base: { offset: 'root', by: len('0') }, edge: { offset: 'base', by: len('0') } }), /ifc.type reads width/)
+      && rejects({ ...d({ edge: { plane: 'x', at: '= width' } }), derived: { t: { type: 'length', expr: '= edge' } }, ifc: { type: { ElementType: '= format(t, "0.0")' } } }, /ifc.type reads width/)
+      && !throws(() => lower(d({ edge: { plane: 'x', at: len('0') } })))
+      && !throws(() => lower(d({ x: { plane: 'x', at: '= width' }, edge: { plane: 'x', at: len('0'), label: { en: 'x' } } }))); }],
+  ['a cycle among datums, or through a derived value, is a load error', () => {
+    const w = { width: { type: 'length', default: len('1') } };
+    return rejects({ language: 'ifcx-param/1.3', inputs: w, datums: { a: { offset: 'b', by: len('0') }, b: { offset: 'a', by: len('0') } } }, /datum cycle/)
+      && rejects({ language: 'ifcx-param/1.3', inputs: w, derived: { d: { type: 'length', expr: '= e' } }, datums: { e: { offset: 'e0', by: '= d' }, e0: { plane: 'x', at: len('0') } } }, /datum cycle/)
+      && !throws(() => lower({ language: 'ifcx-param/1.3', inputs: w, datums: { a: { plane: 'x', at: len('0') }, b: { offset: 'a', by: len('0') } } })); }],
   ['an unsupported language is reported before an unknown member', () => {
     try { lower({ language: 'ifcx-param/9.9', foo: 1 }); return false; } catch (e) { return e.message === 'language "ifcx-param/9.9" is not a release this loader implements'; } }],
   ['input and op ids follow the id grammar, op ids are unique, the shared namespace has no duplicate and reserves handedness, true and false, and a repeat index is no shared name', () => {

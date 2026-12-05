@@ -18,6 +18,7 @@ import { yawTransform } from '../model-placement/matrix-placement.js';
 import { HostViewError, parseHostSavedView, type HostSavedView } from '../host-view/host-view.js';
 import type { FeatureSelection } from './index';
 import type { ClashRunDelivery } from '@ifc-lite/host-protocol';
+import type { HostClashRule, HostClashRules, HostClashSide } from '../clash/host-rules.js';
 
 export interface ViewerRuntimeConfig {
   version: 1;
@@ -39,6 +40,11 @@ export interface ViewerRuntimeConfig {
   };
   /** The embedding window's origin: saved views, clash runs and decisions go to it as window messages. */
   host?: ViewerHostBridgeConfig;
+  /**
+   * Clash rules the host defines (a coordination round's matrix): the clash panel offers them,
+   * those `enabled` selected, next to the user's own presets. Each side names federation slots.
+   */
+  clash?: HostClashRules;
 }
 
 export interface ViewerHostBridgeConfig {
@@ -215,6 +221,67 @@ function parseHost(value: unknown): ViewerHostBridgeConfig {
   return { origin: url.origin, ...(value.clashRuns !== undefined ? { clashRuns: value.clashRuns } : {}) };
 }
 
+/** The most rules `clash` may hold. */
+export const MAX_HOST_CLASH_RULES = 500;
+const BAD_CLASH = 'clash';
+const SEVERITIES = new Set(['critical', 'major', 'minor', 'info']);
+const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= max;
+const isLength = (value: unknown, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max;
+
+/** A `|` alternative as `matchesSelector` (packages/clash/src/selectors.ts) reads it; keep in step. `*`, or a type name with optional leading `!` and trailing `*`; not `!*`. */
+const SELECTOR_ALTERNATIVE = /^(?:\*|!?[A-Za-z][A-Za-z0-9_]*\*?)$/;
+/** Malformed syntax would not select what it says, so the rule would run on the wrong elements without an error. Empty alternatives are skipped, as the engine skips them. */
+const isSelector = (value: unknown): value is string => {
+  if (!isText(value, 200)) return false;
+  const alternatives = value.split('|').map((alternative) => alternative.trim()).filter(Boolean);
+  return alternatives.length > 0 && alternatives.every((alternative) => SELECTOR_ALTERNATIVE.test(alternative));
+};
+
+function parseClashSide(value: unknown, where: string): HostClashSide {
+  if (!isRecord(value) || !Array.isArray(value.slots) || value.slots.length > MAX_FEDERATION_SLOTS) invalid(where);
+  if (!isSelector(value.selector)) invalid(`${where}.selector`);
+  // By index, so a hole in a sparse array is refused rather than skipped.
+  const slots: string[] = [];
+  for (let i = 0; i < value.slots.length; i++) {
+    const slot: unknown = value.slots[i];
+    if (!isId(slot)) invalid(`${where}.slots[${i}]`);
+    if (!slots.includes(slot)) slots.push(slot);
+  }
+  return { slots: slots.sort(), selector: value.selector };
+}
+
+/** Checked like the rest: rules the viewer cannot read would run as something else, so they refuse the configuration. */
+function parseClash(value: unknown): HostClashRules {
+  if (!isRecord(value) || !isText(value.name, MAX_LABEL_LENGTH) || !Array.isArray(value.rules) || value.rules.length > MAX_HOST_CLASH_RULES) invalid(BAD_CLASH);
+  const seen = new Set<string>();
+  const entries: unknown[] = [];
+  for (let i = 0; i < value.rules.length; i++) entries.push(value.rules[i]);
+  const rules = entries.map((rule, index): HostClashRule => {
+    const where = `${BAD_CLASH}.rules[${index}]`;
+    if (!isRecord(rule) || !isId(rule.id) || seen.has(rule.id) || !isText(rule.name, MAX_LABEL_LENGTH)) invalid(where);
+    seen.add(rule.id);
+    if (rule.mode !== 'hard' && rule.mode !== 'clearance') invalid(`${where}.mode`);
+    if (!isLength(rule.tolerance, 1)) invalid(`${where}.tolerance`);
+    // A clearance rule needs its gap and a hard rule has none, as the engine reads them.
+    if (rule.mode === 'clearance' ? !(isLength(rule.clearance, 10) && rule.clearance > 0) : rule.clearance !== null) invalid(`${where}.clearance`);
+    if (typeof rule.severity !== 'string' || !SEVERITIES.has(rule.severity)) invalid(`${where}.severity`);
+    if (typeof rule.reportTouch !== 'boolean' || typeof rule.enabled !== 'boolean') invalid(where);
+    return {
+      id: rule.id,
+      name: rule.name,
+      a: parseClashSide(rule.a, `${where}.a`),
+      b: rule.b === null ? null : parseClashSide(rule.b, `${where}.b`),
+      mode: rule.mode,
+      tolerance: rule.tolerance,
+      clearance: rule.clearance as number | null,
+      reportTouch: rule.reportTouch,
+      severity: rule.severity as HostClashRule['severity'],
+      enabled: rule.enabled,
+    };
+  });
+  return { name: value.name, rules };
+}
+
 function parseFeatures(value: unknown): FeatureSelection {
   if (!isRecord(value)) invalid('features must be an object');
   if (value.default !== 'all' && value.default !== 'none') invalid("features.default must be 'all' or 'none'");
@@ -245,6 +312,7 @@ export function parseViewerRuntimeConfig(
   if (value.server !== undefined) config.server = parseServer(value.server, pageUrl);
   if (value.open !== undefined) config.open = parseOpen(value.open);
   if (value.host !== undefined) config.host = parseHost(value.host);
+  if (value.clash !== undefined) config.clash = parseClash(value.clash);
   return config;
 }
 

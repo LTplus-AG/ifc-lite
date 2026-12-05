@@ -297,9 +297,12 @@ const ordered = (t) => !!VALUE_TYPES[t]?.dim || t === 'integer';
 const ID_GRAMMAR = /^[a-z][A-Za-z0-9]*$/;
 const DOC_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[a-z0-9][a-z0-9-]*)+$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-((0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?$/;
-// An absolute https URI without userinfo.
-const HTTPS = /^https:\/\/[^\s/?#@]+([/?#][^\s]*)?$/;
-const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u)) throw new Error(`${where} is not an absolute https URI`); };
+// An absolute https URI without userinfo or backslashes (a URL parser reads `\` as `/`), and one a
+// WHATWG URL parser accepts: that settles the host, an IP literal and the port. The path, query and
+// fragment are not otherwise restricted.
+const HTTPS = /^https:\/\/[^\s/?#@\\"<>^`{|}]+([/?#][^\s\\]*)?$/;
+const parsesAsHttps = (u) => { try { return new URL(u).protocol === 'https:'; } catch { return false; } };
+const https = (u, where) => { if (typeof u !== 'string' || !HTTPS.test(u) || !parsesAsHttps(u)) throw new Error(`${where} is not an absolute https URI`); };
 const INPUT_MEMBERS = [...INPUT_STRUCTURAL, ...INPUT_LITERAL, 'ui'];
 const PORT_MEMBERS = ['frame', 'domain', 'flow', 'system', 'code', 'connectionTypes', 'nominalSize', 'size', 'when', ...TEXT_MEMBERS];
 const ENVELOPE_KINDS = ['installation', 'operation', 'maintenance', 'functional'];
@@ -643,12 +646,18 @@ function loadChecks(d) {
   // No cycle among derived values or among op references.
   const derivedReads = Object.fromEntries(Object.entries(d.derived || {}).map(([id, e]) => [id, [...refsOf(e?.expr)]]));
   acyclic(derivedReads, 'derived');
+  // A datum reads the names in its expressions and the datums its members name (offset, midpoint,
+  // mirror, about, in). No cycle among datums, alone or through derived values.
+  const datumNames = (x) => ['offset', 'midpoint', 'mirror', 'about', 'in'].flatMap((m) => [].concat(x?.[m] ?? [])).filter((v) => typeof v === 'string');
+  const datumReads = Object.fromEntries(Object.entries(d.datums || {}).map(([id, x]) => [id, [...refsOf(x), ...datumNames(x)]]));
+  const nameReads = { ...derivedReads, ...datumReads };
+  acyclic(nameReads, 'datum');
   acyclic(opOf, 'op');
-  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values.
+  // `ifc.type` reads no instance-scoped input and no context, directly or through derived values and datums.
   const reads = new Set(); const pendingReads = [...refsOf(d.ifc?.type)];
   while (pendingReads.length) {
     const n = pendingReads.pop(); if (reads.has(n)) continue; reads.add(n);
-    if (Object.hasOwn(derivedReads, n)) pendingReads.push(...derivedReads[n]);
+    if (Object.hasOwn(nameReads, n)) pendingReads.push(...nameReads[n]);
   }
   for (const n of reads) {
     if (n === 'handedness' || Object.hasOwn(d.context || {}, n) || own(d.inputs, n)?.scope === 'instance') throw new Error(`ifc.type reads ${n}, which is instance-scoped or a context`);
@@ -659,10 +668,15 @@ export function lower(doc) {
   if (jsonDepth(doc) > DOCUMENT_DEPTH) throw new Error(`document nesting deeper than ${DOCUMENT_DEPTH}`);
   const enums = doc.enums || {};
   let count = 0;
+  // A typed enum literal names a member the document declares, as the expression text `Name.member` must.
+  const checkEnumLit = (v, where) => {
+    if (isPlainObject(v) && 'enum' in v && !isTypedLiteral(v)) throw new Error(`malformed enum literal: ${where}`);
+    if (isTypedLiteral(v) && 'enum' in v && !(Object.hasOwn(enums, v.enum) && Array.isArray(enums[v.enum]) && enums[v.enum].some((m) => (typeof m === 'string' ? m : m?.id) === v.member))) throw new Error(`enum member ${v.member} is not declared by enum ${v.enum}: ${where}`);
+  };
   // A JSON number is an integer literal when it is a safe integer, otherwise a dimensionless quantity.
-  const scalar = (v) => {
+  const scalar = (v, where) => {
     if (isExpressionText(v)) { count++; return new Parser(v, enums).parse(); }
-    if (isTypedLiteral(v)) return 'q' in v ? litQuantity(v) : ast('lit', v);
+    if (isTypedLiteral(v)) { checkEnumLit(v, where); return 'q' in v ? litQuantity(v) : ast('lit', v); }
     if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('a JSON number that is not a finite binary64');
     if (typeof v === 'number') return Number.isSafeInteger(v) ? ast('lit', norm(v)) : ast('lit', norm(v), {});
     return ast('lit', typeof v === 'string' ? nfc(v) : v);
@@ -675,14 +689,14 @@ export function lower(doc) {
       checkAst(x);
       const quantityLit = x.op === 'lit' && x.args.length === 1 && isTypedLiteral(x.args[0]) && 'q' in x.args[0];
       if (quantityLit && doc.form === 'canonical') throw new Error(`a canonical lit holds {q, u}: ${where}`);
-      if (x.op === 'lit') return quantityLit ? litQuantity(x.args[0]) : nfcDeep(x);
+      if (x.op === 'lit') { if (x.args.length === 1) checkEnumLit(x.args[0], where); return quantityLit ? litQuantity(x.args[0]) : nfcDeep(x); }
       return { op: x.op, args: x.args.map((a) => (typeof a === 'string' ? a : expr(a, where))) };
     }
     if (isMap(x)) throw new Error(`an object in an expression position: ${where}`);
     // A canonical document holds only AST nodes in expression positions.
     if (doc.form === 'canonical') throw new Error(`expression text or a literal in an expression position of a canonical document: ${where}`);
     if (Array.isArray(x)) return ast('list', ...x.map((v) => expr(v, where)));
-    return scalar(x);
+    return scalar(x, where);
   };
   const shaped = (x, shape, where) => {
     if (!isPlainObject(x)) throw new Error(`expected an object at ${where}`);

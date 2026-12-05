@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ProjectUnits } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
 import { formatMeasureNumber, resolveMeasureDisplay, resolveQuantityDisplay } from '@/lib/units/display';
 import { parsePropertyValue, type PropertySet, type QuantitySet } from './encodingUtils';
 
 /** One display contract for cards and the find filter; search must see the same converted text. */
 export function propertyDisplayValue(property: PropertySet['properties'][number], units: ProjectUnits, overrides: Record<string, string>, projectUnitsAvailable = true, locale = 'en') {
-  const parsed = parsePropertyValue(property.value);
+  // The parser reads IfcLogical `.U.` as a Logical-typed null; print the stated answer, not the empty dash (#12556).
+  const parsed = parsePropertyValue(property.value === null && property.type === PropertyValueType.Logical ? '.U.' : property.value);
   const display = resolveMeasureDisplay(property.value, property.dataType, units, overrides, projectUnitsAvailable);
   // A number with a unit prints by the one measure rule whether or not it was converted (#9950); text,
   // booleans and unit-less numbers keep their parsed display.

@@ -32,6 +32,12 @@
  * its index and EXPRESS attribute name. A downgrade that leaves `$` in one of
  * these slots is COUNTED, never filled.
  *
+ * PADDED ENUM SLOTS. The one exception to "never filled": an
+ * attribute the SOURCE schema did not declare, appended by a pad, holds no
+ * source value at all, so a required enum slot there is written NOTDEFINED
+ * (the value that claims nothing, as `Ifc2x3SlotFill` does) from the
+ * NOTDEFINED_SLOTS tables below. A `$` the source carried is still only counted.
+ *
  * WHY NO FILLS. Unlike the IFC2X3 table, no slot here has an honest default.
  * An earlier version filled BOOLEAN slots with `.F.`, but every BOOLEAN slot
  * IFC4 requires is required in IFC4X3 as well (`SameSense`, `Orientation`,
@@ -95,12 +101,16 @@ function buildRows(registry) {
     if (entity.isAbstract) continue;
     const attributes = entity.allAttributes ?? [];
     const slots = [];
+    const notDefined = [];
     attributes.forEach((attr, index) => {
       if (attr.optional) return;
       slots.push({ index, name: attr.name });
+      // A required slot whose enum offers NOTDEFINED: what an attribute the
+      // source schema lacked is written as, since it claims nothing.
+      if (!attr.isArray && !attr.isList && !attr.isSet && Object.hasOwn(registry.enums, attr.type) && registry.enums[attr.type].includes('NOTDEFINED')) notDefined.push(index);
     });
     if (slots.length === 0) continue;
-    rows.push({ type: name.toUpperCase(), arity: attributes.length, slots });
+    rows.push({ type: name.toUpperCase(), arity: attributes.length, slots, notDefined });
   }
   rows.sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : 0));
   return rows;
@@ -108,6 +118,21 @@ function buildRows(registry) {
 
 const tsRows = (rows) => rows.map((row) => `  ['${row.type}', ${row.arity}, [${row.slots.map((s) => `[${s.index}, '${s.name}']`).join(', ')}]],`);
 const rsRows = (rows) => rows.map((row) => `    ("${row.type}", ${row.arity}, &[${row.slots.map((s) => `(${s.index}, "${s.name}")`).join(', ')}]),`);
+
+const tsNotDefined = (rows) => rows.filter((row) => row.notDefined.length > 0).map((row) => `  ['${row.type}', ${row.arity}, [${row.notDefined.join(', ')}]],`);
+// Rust: one `u16` per slot, `(row index in the REQUIRED table << 5) | slot`,
+// sorted ascending, so the lookup is one binary search and no row carries a
+// string or a slice. Both halves must fit or the encoding would alias.
+const rsNotDefined = (rows) => {
+  const codes = [];
+  rows.forEach((row, rowIndex) => {
+    for (const slot of row.notDefined) {
+      if (slot >= 32 || rowIndex >= 2048) throw new Error(`NOTDEFINED slot encoding overflow: ${row.type} row ${rowIndex} slot ${slot}`);
+      codes.push((rowIndex << 5) | slot);
+    }
+  });
+  return codes.map((code) => `    ${code},`);
+};
 
 function renderTs(rows, ifc4x3Rows) {
   const lines = [];
@@ -141,6 +166,19 @@ function renderTs(rows, ifc4x3Rows) {
   lines.push('/** The same for IFC4X3, for the IFC2X3 upgrades counted against their own target (#11135). */');
   lines.push('export const IFC4X3_REQUIRED_SLOTS: readonly Ifc4RequiredSlotRow[] = [');
   lines.push(...tsRows(ifc4x3Rows));
+  lines.push('];');
+  lines.push('');
+  lines.push('/** `[UPPERCASE entity name, total attribute count, indices]`: required slots whose enum has NOTDEFINED. */');
+  lines.push('export type NotDefinedSlotRow = readonly [string, number, readonly number[]];');
+  lines.push('');
+  lines.push('/** Required IFC4 slots whose enum has NOTDEFINED: what a padded slot is written as. */');
+  lines.push('export const IFC4_NOTDEFINED_SLOTS: readonly NotDefinedSlotRow[] = [');
+  lines.push(...tsNotDefined(rows));
+  lines.push('];');
+  lines.push('');
+  lines.push('/** The same for IFC4X3. */');
+  lines.push('export const IFC4X3_NOTDEFINED_SLOTS: readonly NotDefinedSlotRow[] = [');
+  lines.push(...tsNotDefined(ifc4x3Rows));
   lines.push('];');
   lines.push('');
   return lines.join('\n');
@@ -178,6 +216,12 @@ function renderRs(rows, ifc4x3Rows) {
   lines.push('];', '');
   lines.push('/// The same for IFC4X3, for the IFC2X3 upgrades counted against their own', '/// target (#11135).', 'pub static IFC4X3_REQUIRED_SLOTS: &[Ifc4RequiredSlotRow] = &[');
   lines.push(...rsRows(ifc4x3Rows));
+  lines.push('];', '');
+  lines.push('/// Required IFC4 slots whose enum has NOTDEFINED: what a padded slot is written as.', '/// Each entry is `(row index in IFC4_REQUIRED_SLOTS << 5) | slot`, sorted.', 'pub static IFC4_NOTDEFINED_SLOTS: &[u16] = &[');
+  lines.push(...rsNotDefined(rows));
+  lines.push('];', '');
+  lines.push('/// The same for IFC4X3, indexing IFC4X3_REQUIRED_SLOTS.', 'pub static IFC4X3_NOTDEFINED_SLOTS: &[u16] = &[');
+  lines.push(...rsNotDefined(ifc4x3Rows));
   lines.push('];', '');
   return lines.join('\n');
 }

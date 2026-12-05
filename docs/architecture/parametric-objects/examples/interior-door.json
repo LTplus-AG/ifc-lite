@@ -68,6 +68,8 @@
   "checks": {
     "clearWidthMin": { "expr": "= clearWidth >= 800 mm", "severity": "warning",
                        "message": {"en": "Clear width below 800 mm"} },
+    "clearWidthPositive": { "expr": "= clearWidth > 0 m", "severity": "error",
+                            "message": {"en": "Frame leaves no clear width"} },
     "handleInLeaf": { "expr": "= handleHeight > 900 mm && handleHeight < height - frameWidth - 200 mm", "severity": "error",
                       "message": {"en": "Handle height outside the leaf"} }
   },
@@ -167,6 +169,9 @@
                   "checks": { "handleInLeaf": "pass" } } },
     { "values": { "width": {"q": "735", "u": "mm"}, "handleHeight": {"q": "2000", "u": "mm"} },
       "context": { "host": { "thickness": {"q": "100", "u": "mm"} } },
-      "expect": { "checks": { "clearWidthMin": "fail", "handleInLeaf": "fail" }, "geometry": "none" } }
+      "expect": { "checks": { "clearWidthMin": "fail", "handleInLeaf": "fail" }, "geometry": "none" } },
+    { "values": { "width": {"q": "985", "u": "mm"}, "frameWidth": {"q": "500", "u": "mm"} },
+      "context": { "host": { "thickness": {"q": "100", "u": "mm"} } },
+      "expect": { "checks": { "clearWidthMin": "fail", "clearWidthPositive": "fail" }, "geometry": "none" } }
   ]
 }

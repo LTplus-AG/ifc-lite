@@ -1,5 +1,13 @@
 # @ifc-lite/semantic
 
+## 0.2.6
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102), [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e), [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c)]:
+  - @ifc-lite/extensions@0.13.0
+  - @ifc-lite/sandbox@4.1.0
+
 ## 0.2.5
 
 ### Patch Changes

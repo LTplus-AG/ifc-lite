@@ -352,4 +352,5 @@ nav:
     - CI Cache Measurements: contributing/ci-cache-measurements.md
     - Collaboration Testing: contributing/collaboration-testing.md
     - Release Process: contributing/release.md
+    - Queue Shadow Comparison: contributing/queue-shadow-comparison.md
     - Contributor License Agreement: contributing/cla.md

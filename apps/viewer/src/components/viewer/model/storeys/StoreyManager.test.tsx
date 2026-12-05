@@ -17,6 +17,7 @@ import { strict as assert } from 'node:assert';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
+import { startWorkflowRun } from '@/lib/flow/run-session';
 import { advance, cleanup, click, press, render, settle, type, waitFor } from '@/test/render.js';
 import { MODEL_ID, STOREY, UPPER_STOREY, seedModelingSession, fixtureStep } from '@/test/modeling-session-fixture';
 import { setRequestRemesh } from '@/lib/commands/modeling/transaction';
@@ -153,6 +154,28 @@ describe('storey manager (#9013)', () => {
     press(elevation, 'Escape');
     assert.deepEqual(elevations(), [0, 3]);
     assert.equal(useViewerStore.getState().undoStacks.get(MODEL_ID)?.length ?? 0, 0, 'nothing reached the undo history');
+  });
+
+  it('#12412 Escape reports a locked preview and leaves its Undo step available', async () => {
+    const ui = await mount();
+    const elevation = field(rows(ui)[0], 'elevation');
+    edit(elevation, '3.4');
+    await advance(400);
+    assert.deepEqual(elevations(), [0, 3.4]);
+
+    const run = startWorkflowRun();
+    try {
+      await run.withModelRead(async () => {
+        press(elevation, 'Escape');
+        assert.deepEqual(elevations(), [0, 3.4]);
+        assert.match(getToasts().at(-1)?.message ?? '', /Wait for the workflow check or PDF capture/);
+      });
+    } finally {
+      run.release();
+    }
+
+    act(() => useViewerStore.getState().undo(MODEL_ID));
+    assert.deepEqual(elevations(), [0, 3]);
   });
 
   it('Escape on a buried preview that cannot be put back says so (#9037 review)', async () => {

@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Rotate the procedural sky the wrong way, so its sun no longer lands on the viewer's sun azimuth.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-sun.ts",
+  "mutation": "tests/evidence/photoreal-sun-azimuth/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-adapters.test.ts"
+}

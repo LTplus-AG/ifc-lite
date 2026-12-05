@@ -110,10 +110,10 @@ import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } fr
 import { revalidateServedCache, type ServedCacheHit } from './ingest/cacheRevalidation.js';
 import { createStepScanOutcome } from './ingest/stepScanOutcome.js'; import { reportRenderStats } from '../utils/renderStatsReport.js';
 import { nextFrameOrTimeout } from '../utils/frameWait.js'; import { configureOutOfCore, resetOutOfCoreArm } from '../utils/outOfCoreConfig.js';
-import { compactCellSizeForLoad, compactGeometryExpected } from '../utils/compactGeometryLoad.js'; import { configureGlobalInstancing, resetGlobalInstancingArm } from '../utils/gpuInstancingConfig.js';
+import { compactCellSizeOnce, compactGeometryExpected, findServableCacheEntry } from '../utils/compactGeometryLoad.js'; import { configureGlobalInstancing, resetGlobalInstancingArm } from '../utils/gpuInstancingConfig.js';
 import { isCompactCellSize, meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import { visibilityWitness } from '../utils/visibilityWitness.js';
-import { buildModelLoadedPayload, captureModelLoaded, clearModelLoadedSnapshot, snapshotFromGeometry } from '../utils/loadTelemetry.js';
+import { buildModelLoadedPayload, captureModelLoaded, clearModelLoadedSnapshot, compactRecordsSeen, snapshotFromGeometry } from '../utils/loadTelemetry.js';
 import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib/load-errors.js';
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
@@ -1117,10 +1117,11 @@ export function useIfcLoader() {
       // to FORMAT_VERSION so a format bump invalidates stale entries (e.g. v5
       // added the geometryClass tag the Model/Types switch needs).
       // Compact rows (cache v29) live under their own key (`-cg`): an f32 load (small-file tier, federated) never reads them.
-      // The write keys by what the load produced (`compactCellSize`), so a load whose compact code failed to fetch files its f32 meshes under the f32 key.
+      // The write keys by what the load asked its workers for (`compactCellSize`): a load whose compact code failed files f32 meshes under the f32 key, served when the code fails again (`findServableCacheEntry`).
       const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(buffer.byteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
       const compactKey = compactGeometryExpected(target.kind, loadedBufferByteLength);
       const cacheKey = cacheKeyFor(compactKey);
+      const compactSizeForLoad = compactCellSizeOnce(target.kind, loadedBufferByteLength); // shared by a cache hit and the parse it falls back to: one stall, one wait
       console.log(`[useIfc] loadFile "${file.name}" session=${currentSession} mergeLayers=${mergeLayersAtLoad} geomMode=${geometryModeAtLoad} tier=${loadTessellationTier ?? 'medium'} cacheKey=${cacheKey}`);
 
       // Decide the cache tier ONCE (single source of truth for read + write, see
@@ -1145,7 +1146,7 @@ export function useIfcLoader() {
       if (cachePlan.shouldCache && !textureBitmaps) {
         setProgress({ phase: 'Checking cache', percent: 5 });
         loadStage = 'cache-lookup';
-        const cacheResult = await trace.span('cache.lookup', () => getCached(cacheKey));
+        const { entry: cacheResult, key: servedKey, compact: servedCompact } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad));
         if (cacheResult) {
           // The O(1) spread key only KEYS the lookup — it can't see a
           // byte-length-preserving in-place edit between its sample windows —
@@ -1162,7 +1163,7 @@ export function useIfcLoader() {
 
           if (!mayServe) {
             console.warn(`[useIfc] cache MISS (source changed / unvalidatable) — reparsing "${file.name}"`);
-            await deleteCached(cacheKey);
+            await deleteCached(servedKey);
           } else {
             // Pass the freshly read file buffer as the source fallback: the
             // desktop cache doesn't persist a sourceBuffer, and without one the
@@ -1173,7 +1174,7 @@ export function useIfcLoader() {
             // slot by the time this resolves.
             let federatedHitStore: IfcDataStore | null = null;
             const cacheLoadResult = target.kind === 'federated'
-              ? await loadFederatedFromCache(cacheResult, cacheKey, buffer, () => isStale(), trace, (hit) => {
+              ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale(), trace, (hit) => {
                 federatedHitStore = hit.dataStore;
                 return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
                   loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
@@ -1182,10 +1183,10 @@ export function useIfcLoader() {
               // and the load parses as an f32 miss (reading it would wait on the same code, and its error would delete the entry).
               // The model's epoch is taken before the wait, as `loadFromCache` takes it before its own awaits: a discard during it supersedes.
               : await (async () => {
-                const epoch = instancedShardSupplyToken(modelId).epoch, size = compactKey ? await compactCellSizeForLoad(target.kind, loadedBufferByteLength) : undefined;
+                const epoch = instancedShardSupplyToken(modelId).epoch, size = servedCompact ? await compactSizeForLoad() : undefined;
                 if (instancedShardSupplyToken(modelId).epoch !== epoch) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
-                if (compactKey && !isCompactCellSize(size)) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false };
-                return loadFromCache(cacheResult, file.name, modelId, cacheKey, buffer, () => isStale(), trace);
+                if (servedCompact && !isCompactCellSize(size)) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false };
+                return loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
               })();
             // `loadFromCache` returns the SAME `{ success: false }` for a
             // superseded load as for an ordinary miss, so branching on
@@ -1246,7 +1247,7 @@ export function useIfcLoader() {
                   target,
                   modelId,
                   identity: placementIdentity,
-                  cacheKey,
+                  cacheKey: servedKey,
                   expectedHash: revalidateAgainst,
                   supersession: watchLoadSupersession('any'),
                 });
@@ -1312,7 +1313,7 @@ export function useIfcLoader() {
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
       loadStage = 'engine-init';
-      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactCellSizeForLoad(target.kind, loadedBufferByteLength).then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // the compact code is fetched beside the engine (never for a small-file-tier source or a federated add); a load superseded during the wait stops here
+      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // the compact code is fetched beside the engine (never for a small-file-tier source or a federated add); a load superseded during the wait stops here
       loadStage = 'parse';
       // Issue #924: enable RTC-invariant per-entity geometry fingerprints so
       // the model-compare feature can detect geometry changes. The hash rides
@@ -1497,6 +1498,7 @@ export function useIfcLoader() {
       let estimatedTotal = 0;
       let totalMeshes = 0;
       const allMeshes: MeshData[] = []; // Collect all meshes for BVH building
+      const compactRecords = compactRecordsSeen(); // what the workers produced: a pool-less or native run meshes f32 with the cell size set
       const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained for the cache write
       // #924 compare parity: geometry-diff hashes for instanced-ONLY entities
       // (their meshes never enter `allMeshes`). Folded onto the GeometryResult so
@@ -1672,6 +1674,7 @@ export function useIfcLoader() {
 
               // Collect meshes for cache persistence (use loop to avoid stack overflow with large batches)
               for (let i = 0; i < event.meshes.length; i++) allMeshes.push(event.meshes[i]);
+              compactRecords.add(event.meshes);
               // #924: fold instanced-only entity geometry hashes (no flat mesh
               // carries them) into the model map so compare can diff them.
               if (event.instancedGeometryHashIds && event.instancedGeometryHashValues) {
@@ -2065,7 +2068,7 @@ export function useIfcLoader() {
             firstVisibleGeometryMs,
             streamCompleteMs,
             totalCsgFailures: finalCsgFailures,
-            wasHidden: wasHidden(), compactRecords: isCompactCellSize(geometryProcessor.compactCellSize),
+            wasHidden: wasHidden(), compactRecords: compactRecords.produced(),
           }),
           // Geometry attribution (#2388): the CSG-failure counts this load
           // actually recorded, plus the two fidelity inputs (tier + small-cut

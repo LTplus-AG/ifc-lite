@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { inSmallFileTier } from '@ifc-lite/geometry';
+import { isCompactCellSize } from '@ifc-lite/geometry/compact';
 
 /**
  * Whether this load asks for compact records, before any code is fetched: a primary load past the small-file
@@ -10,6 +11,33 @@ import { inSmallFileTier } from '@ifc-lite/geometry';
  */
 export function compactGeometryExpected(kind: 'primary' | 'federated', byteLength: number): boolean {
   return kind === 'primary' && !inSmallFileTier(byteLength);
+}
+
+/**
+ * The load's one outcome of the compact code (`compactCellSizeForLoad`): every call shares the first one's fetch and
+ * wait. A cache hit that waited on a stalled fetch and the parse it falls back to spend one wait, not two.
+ */
+export function compactCellSizeOnce(kind: 'primary' | 'federated', byteLength: number, loadCode?: () => Promise<number>): () => Promise<number | undefined> {
+  let outcome: Promise<number | undefined> | undefined;
+  return () => (outcome ??= compactCellSizeForLoad(kind, byteLength, loadCode));
+}
+
+/**
+ * The cache entry a load may serve and the key it is filed under. A load that asks for compact records reads its
+ * compact entry (`-cg`). With none, it reads the f32 entry that a load whose compact code failed filed (a write keys
+ * by what its load produced). That entry serves only when this load cannot get the compact code either
+ * (`compactSize`, the load's one outcome of it); a load that has the code parses compact instead.
+ */
+export async function findServableCacheEntry<T>(
+  compactKey: boolean,
+  keyFor: (compactRecords: boolean) => string,
+  read: (key: string) => Promise<T | null>,
+  compactSize: () => Promise<number | undefined>,
+): Promise<{ entry: T | null; key: string; compact: boolean }> {
+  const key = keyFor(compactKey), entry = await read(key);
+  if (entry || !compactKey) return { entry, key, compact: compactKey };
+  const f32Key = keyFor(false), f32Entry = await read(f32Key);
+  return { entry: f32Entry && !isCompactCellSize(await compactSize()) ? f32Entry : null, key: f32Key, compact: false };
 }
 
 /** How long a load waits for the compact code before it goes on without it. */

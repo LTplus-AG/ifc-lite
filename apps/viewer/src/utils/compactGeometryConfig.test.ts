@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { GLOBAL_INSTANCING_MIN_BYTES } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, COMPACT_CELL_METRES, type CompactPayload } from '@ifc-lite/geometry/compact';
 import { enableCompactGeometry } from './compactGeometryConfig.js';
-import { compactCellSizeForLoad, compactGeometryExpected } from './compactGeometryLoad.js';
+import { compactCellSizeForLoad, compactCellSizeOnce, compactGeometryExpected, findServableCacheEntry } from './compactGeometryLoad.js';
 import { PERF_FLAGS } from '../lib/perf/flags.js';
 
 /** A source past the small-file tier: compact records apply to it. */
@@ -61,6 +61,19 @@ describe('the cell size for a load', () => {
     assert.equal(await stalled, undefined, 'a fetch still pending after 10 s');
   });
 
+  it('is decided once per load: after a stalled wait, the parse a cache hit falls back to does not wait again', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let fetches = 0;
+    const sizeForLoad = compactCellSizeOnce('primary', LARGE, () => { fetches++; return new Promise<number>(() => {}); });
+    const hit = sizeForLoad(); // the cache hit of a compact entry waits for the page code
+    t.mock.timers.tick(10_000);
+    assert.equal(await hit, undefined, 'the hit gives up after one wait and the load parses');
+    // The parse asks again (engine init): with no timer ticked, only an outcome already decided can settle.
+    const parse = await Promise.race([sizeForLoad().then((size) => ({ size })), new Promise<'waiting'>((resolve) => setImmediate(() => resolve('waiting')))]);
+    assert.deepEqual(parse, { size: undefined }, 'no second 10 s wait');
+    assert.equal(fetches, 1, 'one fetch per load');
+  });
+
   it('is not a registered perf flag any more (no URL param, no PostHog ramp)', () => {
     assert.equal(PERF_FLAGS.some((flag) => (flag.id as string) === 'compactGeom'), false);
   });
@@ -89,4 +102,49 @@ it('a compact mesh is backed as the f32 mesh it decodes to (geometry-backing rec
   assert.equal(restored.compact, undefined, 'the record is an ordinary mesh');
   assert.deepEqual([...restored.positions], [0, 0, 0, 1, 0, 0, 0, 1, 0]);
   assert.deepEqual([...restored.indices], [0, 1, 2]);
+});
+
+describe('the cache entry a load may serve', () => {
+  const keyFor = (compact: boolean) => (compact ? 'k-cg' : 'k');
+  /** A cache holding `entries`, recording each key read. */
+  function cache(entries: Record<string, string>) {
+    const reads: string[] = [];
+    return { reads, read: async (key: string) => { reads.push(key); return entries[key] ?? null; } };
+  }
+  /** The load's compact outcome, counting how often it is asked. */
+  function outcome(size: number | undefined) {
+    const asked = { count: 0 };
+    return { asked, compactSize: async () => { asked.count++; return size; } };
+  }
+
+  it('serves the compact entry of a load that asks for compact records, without waiting on the compact code', async () => {
+    const c = cache({ 'k-cg': 'compact rows', k: 'f32 meshes' }), o = outcome(COMPACT_CELL_METRES);
+    assert.deepEqual(await findServableCacheEntry(true, keyFor, c.read, o.compactSize), { entry: 'compact rows', key: 'k-cg', compact: true });
+    assert.deepEqual(c.reads, ['k-cg']);
+    assert.equal(o.asked.count, 0, 'the hit path decides about the page code itself');
+  });
+
+  it('serves the f32 entry a failed compact load filed when the compact code is unavailable again', async () => {
+    const c = cache({ k: 'f32 meshes' }), o = outcome(undefined);
+    assert.deepEqual(await findServableCacheEntry(true, keyFor, c.read, o.compactSize), { entry: 'f32 meshes', key: 'k', compact: false });
+    assert.deepEqual(c.reads, ['k-cg', 'k']);
+  });
+
+  it('parses compact instead of serving that f32 entry when the compact code is available', async () => {
+    const c = cache({ k: 'f32 meshes' }), o = outcome(COMPACT_CELL_METRES);
+    assert.equal((await findServableCacheEntry(true, keyFor, c.read, o.compactSize)).entry, null);
+  });
+
+  it('misses without waiting on the compact code when neither entry exists (a cold load)', async () => {
+    const c = cache({}), o = outcome(undefined);
+    assert.equal((await findServableCacheEntry(true, keyFor, c.read, o.compactSize)).entry, null);
+    assert.equal(o.asked.count, 0, 'the code is fetched beside the engine, not before it');
+  });
+
+  it('reads only the f32 key for an f32 load (small-file tier, federated)', async () => {
+    const c = cache({ 'k-cg': 'compact rows', k: 'f32 meshes' }), o = outcome(COMPACT_CELL_METRES);
+    assert.deepEqual(await findServableCacheEntry(false, keyFor, c.read, o.compactSize), { entry: 'f32 meshes', key: 'k', compact: false });
+    assert.deepEqual(c.reads, ['k']);
+    assert.equal(o.asked.count, 0);
+  });
 });

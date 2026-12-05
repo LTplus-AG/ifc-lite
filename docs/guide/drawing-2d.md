@@ -121,6 +121,11 @@ still split at the cut: its part below is drawn solid and its part above dashed.
 For bounded projections, `includeHiddenLines: false` excludes occluded lines
 behind the section while keeping dashed overhead outlines.
 
+An element's own parts do not hide its profile and outline edges: a window's
+sash or glazing in front of its frame leaves the frame edge solid. Those edges
+are tested against other elements only; lines with true per-edge depth are still
+hidden by their own element.
+
 ## Saved Sheet Setup
 
 The viewer remembers each model's sheet setup in this browser: paper size,

@@ -698,6 +698,7 @@ jobs:
               - 'tests/fixtures/ids/**'
               - 'tests/fixtures/renderer-density-6881/**'
               - 'tests/fixtures/tiled-federation/**'
+              - 'tests/vectors/**'
               # The UI overhaul's scene/council tooling (#8802) is walked by the
               # same conservative gate inputs as every other tests/ subtree.
               - 'tests/ui-scenes/**'

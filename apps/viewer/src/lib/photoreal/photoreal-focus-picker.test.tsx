@@ -14,6 +14,7 @@ import { useTouchControls, type UseTouchControlsParams } from '@/components/view
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { registerPhotorealHost } from './photoreal-host.js';
 import { getPhotorealSettings, updatePhotorealSettings } from './photoreal-settings-store.js';
 
@@ -78,6 +79,21 @@ test('Render focus uses an off-axis visible wall hit and preserves drag and Sele
   assert.equal(s.ordinary.mock.callCount(), 0);
   await s.mouse();
   assert.deepEqual(s.selected, [42], 'Select resumes on the next click');
+});
+
+test('replacing a hosted model in the same slot disarms Render focus (#12439)', t => {
+  const s = setup(t);
+  const model = fixtureModel('hosted-slot');
+  const load = (sha256: string) => act(() => {
+    useViewerStore.setState(fixtureModels({ ...model, processedModel: { sha256, bytes: 1 } }));
+  });
+  load('a'.repeat(64));
+  click(s.button);
+  assert.equal(s.button.getAttribute('aria-pressed'), 'true');
+  load('a'.repeat(64));
+  assert.equal(s.button.getAttribute('aria-pressed'), 'true', 'the same processed source keeps the pick armed');
+  load('b'.repeat(64));
+  assert.equal(s.button.getAttribute('aria-pressed'), 'false', 'a different processed source cancels the pick');
 });
 
 test('Escape disarms focus before a large-scene depth read resolves (#12439)', async t => {

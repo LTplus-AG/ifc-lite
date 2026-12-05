@@ -37,7 +37,9 @@ function sameModels(current: ViewerState['models'], original: ViewerState['model
   if (current === original) return true;
   return current.size === original.size && [...original].every(([id, model]) => {
     const next = current.get(id);
-    return next !== undefined && next.sourceFingerprint === model.sourceFingerprint;
+    return next !== undefined
+      && next.sourceFingerprint === model.sourceFingerprint
+      && next.processedModel?.sha256 === model.processedModel?.sha256;
   });
 }
 

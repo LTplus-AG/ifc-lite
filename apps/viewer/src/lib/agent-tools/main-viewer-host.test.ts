@@ -47,7 +47,7 @@ describe('main viewer host reads the user\'s unsaved edits (#9523)', () => {
     assert.deepEqual(unique.values, [{ value: 'REI60', count: 1 }]);
   });
 
-  it('resolves an edited GlobalId, refuses the old one, and counts a removed entity out', async () => {
+  it('resolves an edited GlobalId, refuses the old one, and counts a removed wall out with what only it used', async () => {
     const before = (ok(await call('model_info')).structured as { entityCount: number }).entityCount;
     const state = useViewerStore.getState();
     state.setAttribute('hello', WALL_ID, 'GlobalId', '3newGlobalId0000000000');
@@ -56,8 +56,12 @@ describe('main viewer host reads the user\'s unsaved edits (#9523)', () => {
 
     assert.equal(state.removeEntity('hello', WALL_ID), true, 'the store removed the wall');
     const after = (ok(await call('model_info')).structured as { entityCount: number }).entityCount;
-    assert.equal(after, before - 1);
-    assert.equal((ok(await call('query_entities', { type: 'IfcWall' })).structured as { count: number }).count, 0);
+    // Deleting the wall retires the 46 records only it used (#12372): its two openings with their voids and fills, and
+    // the shape and placement records nothing else names. Its two windows stay, re-parented through 8 new records.
+    const wall = 1, onlyTheWallUsed = 46, windowPlacements = 8;
+    assert.equal(after, before - wall - onlyTheWallUsed + windowPlacements);
+    const count = async (type: string) => (ok(await call('query_entities', { type })).structured as { count: number }).count;
+    assert.deepEqual([await count('IfcWall'), await count('IfcOpeningElement'), await count('IfcWindow')], [0, 0, 2]);
   });
 
   it('an entity created this session resolves by its GlobalId, a deleted source entity does not', async () => {

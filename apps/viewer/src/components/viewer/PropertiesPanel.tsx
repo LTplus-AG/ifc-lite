@@ -19,7 +19,8 @@ import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsi
 import { EmptyState } from '@/components/ui/empty-state';
 import { useViewerStore } from '@/store';
 import { revealUnderStructuralMode } from '@/lib/visibility/structural-view';
-import { mutationDenialKey, dataMutationPermission } from '@/store/mutation-permission';
+import { mutationDenialKey } from '@/store/mutation-permission';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { effectiveQuantitySets } from './properties/effectiveSets';
 import { readOccurrenceQuantityResult } from './properties/readOccurrenceQuantityResult';
 import { useSelectAssembly } from './properties/useSelectAssembly';
@@ -154,14 +155,9 @@ export function PropertiesPanel() {
   const bsdd = isFeatureEnabled('privacy.third-party');
 
   // Data editing is available in place, independent of the Model workspace (#9296).
-  const collabRole = useViewerStore((s) => s.collabRole);
-  // The properties run decides the wording while a server model's properties load or after they fail.
-  const serverPropertiesRuns = useViewerStore((s) => s.serverPropertiesRuns);
-  const editPermission = useMemo(
-    () => dataMutationPermission(useViewerStore.getState(), selectedEntity?.modelId),
-    [collabRole, selectedEntity?.modelId, models, serverPropertiesRuns],
-  );
-  const editMode = editPermission.allowed;
+  // Read reactively: a transient gate (a layer publish, #12340) clears without another change to the model.
+  const editDenial = useMutationDenialReason(selectedEntity?.modelId, 'data');
+  const editMode = editDenial === null;
   // Geometry and georeference placement stay in the Model workspace.
   const geometryEditMode = useViewerStore((s) => s.workspaceMode === 'model' && s.editEnabled) && editMode;
   const propertiesActiveTab = useViewerStore((s) => s.propertiesActiveTab);
@@ -1273,9 +1269,9 @@ export function PropertiesPanel() {
       )}
 
       {/* Tabs */}
-      {!editPermission.allowed && editPermission.reason !== 'switched-off' && selectedEntity && (
+      {editDenial !== null && editDenial !== 'switched-off' && selectedEntity && (
         <output className="block border-b px-3 py-2 text-xs text-muted-foreground">
-          {t(mutationDenialKey(editPermission.reason))}
+          {t(mutationDenialKey(editDenial))}
         </output>
       )}
       <Tabs

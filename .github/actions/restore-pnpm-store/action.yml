@@ -1,0 +1,24 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+name: Restore pnpm store
+description: Restore the pnpm cache seeded by setup-node on main
+runs:
+  using: composite
+  steps:
+    - name: Locate the pnpm store
+      id: store
+      shell: bash
+      run: |
+        store_path="$(pnpm store path --silent)"
+        test -n "$store_path"
+        echo "path=$store_path" >> "$GITHUB_OUTPUT"
+        echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+
+    # Match setup-node's archive path, Node architecture and root lockfile hash.
+    # Its pnpm restore uses the exact key without a fallback prefix.
+    - name: Restore pnpm store
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.store.outputs.path }}
+        key: node-cache-${{ runner.os }}-${{ steps.store.outputs.arch }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}

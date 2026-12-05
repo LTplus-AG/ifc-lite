@@ -20,6 +20,22 @@ On the failed merge-queue tree, the property-set reader reduced WASM size
 by writing into the existing WKT field and sharing the CRS name check with
 the `TargetCRS` fallback. The matched build cleared the existing ceiling.
 
+## Hosted door topology
+
+The ordinary native mesh pass returned the same mesh, vertex, and triangle
+counts on FZK-Haus before and after the opt-in topology request was added.
+The paired cohort exceeded the baseline spread limit, leaving its timing
+inconclusive. Test the topology pass separately from ordinary model loading:
+only the analysis request collects door boundary evidence and restricts jobs
+to the required space, opening and host bodies.
+
+## Room occupancy, shared walls, and vertical connectivity
+
+The qualified comparison on FZK-Haus measured the ordinary native geometry
+path with spatial analysis off. It found no timing change beyond the measured
+spread. Both revisions produced the same ordered mesh fingerprint
+(`062a63cfc3cabb10`). Topology-query cost was outside the measurement scope.
+
 ## Bounded surface body items
 
 The native perf probe gave the same ordered mesh fingerprint on FZK-Haus with

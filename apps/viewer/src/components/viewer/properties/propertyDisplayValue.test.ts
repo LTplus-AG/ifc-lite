@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ProjectUnits } from '@ifc-lite/parser';
-import { QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { propertyDisplayValue, quantityDisplayValue } from './propertyDisplayValue';
 
 // #9950: the property, quantity and structural cards print a number by one rule: the app locale,
@@ -57,5 +57,23 @@ describe('the cards give the same value the same text', () => {
     const big = { name: 'Span', value: 1.2345, dataType: 'IfcLengthMeasure' };
     assert.equal(propertyDisplayValue(big, units, { LENGTHUNIT: 'mm' }, true, 'de').value, '1.234,5');
     assert.equal(propertyDisplayValue(big, units, { LENGTHUNIT: 'mm' }, true, 'en').value, '1,234.5');
+  });
+});
+
+// An IfcLogical `.U.` reads as a Logical-typed property with a null value. It is a stated answer, so
+// it prints as "Unknown", not the em dash a value-less property gets.
+describe('an unknown IfcLogical', () => {
+  const units = ProjectUnits.empty();
+  const show = (p: Parameters<typeof propertyDisplayValue>[0]) => propertyDisplayValue(p, units, {}, true, 'en').full;
+
+  it('prints as Unknown, distinct from a value-less property', () => {
+    assert.equal(show({ name: 'X', type: PropertyValueType.Logical, value: null, dataType: 'IFCLOGICAL' }), 'Unknown');
+    assert.equal(show({ name: 'X', type: PropertyValueType.String, value: null }), '—');
+    assert.equal(show({ name: 'X', value: null }), '—');
+  });
+
+  it('leaves true and false alone', () => {
+    assert.equal(show({ name: 'X', type: PropertyValueType.Logical, value: true }), 'True');
+    assert.equal(show({ name: 'X', type: PropertyValueType.Logical, value: false }), 'False');
   });
 });

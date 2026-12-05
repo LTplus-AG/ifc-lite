@@ -25,6 +25,7 @@ import {
   toIsoUtc,
   isoNowAt8,
   reconcileTaskTime,
+  sameTaskDuration,
   cloneExtraction,
   resolveWorkScheduleFilter,
   resolveScheduleSourceModelId,
@@ -216,9 +217,9 @@ export interface ScheduleSlice {
    * Patch a task's schedule time fields. The three related values
    * (`scheduleStart`, `scheduleFinish`, `scheduleDuration`) are kept
    * internally consistent: if the caller supplies any two, the third is
-   * recomputed; if only one is supplied, the others are preserved from
-   * the existing `taskTime`. Rejects finish-before-start by ignoring
-   * that patch (caller can surface a validation error).
+   * recomputed. A duration edit without a finish derives the finish from
+   * the start. An edit to one date preserves the other date when present.
+   * Invalid time windows are ignored.
    */
   updateTaskTime: (
     globalId: string,
@@ -606,16 +607,17 @@ export const createScheduleSlice: StateCreator<
     const idx = current.tasks.findIndex(t => t.globalId === globalId);
     if (idx < 0) return;
 
-    // Validate BEFORE pushing a snapshot. Previously we'd push then
-    // pop-on-reject, which was correct but left the rejected snapshot
-    // briefly on the stack and forced the stack-length observers to
-    // re-render. With field-patch snapshots we only need the `taskTime`
-    // field's prior state, so compute the validation check against a
-    // dry-run merge first.
-    const prevTimeProbe = plannedEditBase(current.tasks[idx].taskTime);
-    const mergedProbe = { ...prevTimeProbe, ...patch };
-    const reconciledProbe = reconcileTaskTime(mergedProbe);
-    if (!reconciledProbe) return; // finish < start — silent reject
+    const previous = current.tasks[idx].taskTime;
+    const preferDuration = patch.scheduleDuration !== undefined && patch.scheduleFinish === undefined;
+    const reconciled = reconcileTaskTime({ ...plannedEditBase(previous), ...patch }, preferDuration);
+    if (!reconciled) return;
+    if (preferDuration && previous
+      && reconciled.scheduleStart === previous.scheduleStart
+      && sameTaskDuration(previous.scheduleDuration, reconciled.scheduleDuration)) {
+      const previousFinish = parseIsoDate(previous.scheduleFinish);
+      if (reconciled.scheduleFinish === previous.scheduleFinish
+        || (previousFinish !== undefined && previousFinish === parseIsoDate(reconciled.scheduleFinish))) return;
+    }
 
     const beforeFields = pickExistingFields(current.tasks[idx], ['taskTime']);
     pushFieldPatchSnapshot(
@@ -626,24 +628,7 @@ export const createScheduleSlice: StateCreator<
     );
 
     const next = cloneExtraction(current);
-    const t = next.tasks[idx];
-    const prevTime = plannedEditBase(t.taskTime);
-    // Combine prior + patch; then reconcile start/finish/duration so
-    // whichever pair the user supplied wins and the third is derived.
-    const merged = { ...prevTime, ...patch };
-    const reconciled = reconcileTaskTime(merged);
-    if (!reconciled) {
-      // Defensive — the probe above already caught this case, so this
-      // branch shouldn't be reachable. Left in so we never commit a
-      // malformed taskTime.
-      const s = get();
-      if (s.scheduleUndoStack.length > 0) {
-        const popped = s.scheduleUndoStack.slice(0, -1);
-        set({ scheduleUndoStack: popped });
-      }
-      return;
-    }
-    t.taskTime = reconciled;
+    next.tasks[idx].taskTime = reconciled;
     commitEdit(get, set, next);
   },
 

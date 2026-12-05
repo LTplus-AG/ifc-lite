@@ -1127,3 +1127,18 @@ axis in metres, with optional `copy`. Hosted openings remain attached and door
 handedness flips. `add_classification` creates or reuses an IFC classification
 system and reference, optionally associating `objects`. `assign_classification`
 associates more objects with an existing classification or reference.
+
+### Door topology
+
+`model_door_topology` returns paged, model-local door and space evidence for
+a loaded STEP model. Pass both `from_space` and `to_space` to request a
+minimum-door route. Use `offset` and `limit` with the returned `next_offset`
+to page through results. Route pages include the space at each end of the
+returned door sequence. A door with a disputed association is excluded
+from routes, and a missing route refers to the known graph. Both `found`
+and `no_known_route` report `work_limit_reached` when door analysis runs
+out of work budget. A shorter route may exist when the flag is true.
+
+Set `spatial: true` to include sampled room occupancy, shared walls, and stair
+and ramp endpoints. With both route endpoints, this mode returns `connectors`
+instead of `doors` so the path can include vertical connections.

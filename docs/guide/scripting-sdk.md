@@ -25,6 +25,11 @@ The `bim` object (a `BimContext`) groups its capabilities into namespaces, plus 
 | `bim.style` | Persistent colour: writes `IfcSurfaceStyle` / `IfcStyledItem` into the model so the exported file opens coloured. Headless contexts (CLI, MCP) only; a backend without store access, including the browser viewer's, throws |
 | `bim.files`, `bim.schedule`, `bim.spatial`, `bim.spaces`, `bim.drawing`, `bim.list`, `bim.bsdd`, `bim.events`, `bim.sandbox` | Supporting namespaces (file access, scheduling, spatial ops, space program, 2D drawings, entity tables, bSDD lookups, events, sandboxed sub-scripts) |
 
+With a viewer backend, `await bim.model.bounds(ref)` reads an element's
+axis-aligned world bounds in IFC Z-up metres. The reference identifies the
+owning model and local EXPRESS ID. The method returns `null` when no
+bounds are available.
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js
@@ -42,6 +47,11 @@ for (const s of storeys) {
 ```
 
 ### Authoring IDS from a script
+
+In the local viewer SDK, `bim.ids.validateModel(idsXml)` checks IDS XML
+against the active IFC model, including pending edits. The viewer's script
+sandbox exposes this operation as `await bim.ids.validate(idsXml)`. Extension
+commands need the `model.read` grant.
 
 `bim.ids.authoring` edits IDS documents with the typed operations and
 grounding gate that the IDS editor and the MCP `ids_apply_ops` tool use (see
@@ -597,3 +607,47 @@ For direct action builders borrowing imported configurations or station aspects,
 or the varying surface builder copying an imported thickness aspect,
 pass the parsed source store as the optional fourth argument so validation reads
 source attributes and pending edits together. SDK methods provide it automatically.
+
+### Hosted door topology
+
+Use `analyzeDoorTopology` from `@ifc-lite/sdk` with IFC STEP bytes to get
+model-local space IDs and door evidence. Each door carries its opening and
+host IDs, inferred spaces, and any authored `IfcRelSpaceBoundary` record IDs.
+`routing_eligible` marks the inferred pairs available to route queries.
+A valid authored association outside the inferred pair makes the door
+ineligible, including an association to an `IfcExternalSpatialElement`.
+Clearance is sampled at three widths and three heights, and room contact is
+sampled just beyond the host faces. A recess or an obstruction in the host
+mesh gives `blocked_aperture`. Missing host face evidence gives
+`unavailable_host_geometry`. Both statuses exclude routing.
+
+`findDoorTopologyRoute(bytes, from, to)` returns the shortest sequence by
+door count in the known graph. The result carries spaces in visit order and
+one door ID for each transition. `no_known_route` reflects the available evidence and may
+include gaps in the model. Both `found` and `no_known_route` report
+`work_limit_reached` when the work budget stopped analysis of any door.
+A shorter route may exist when the flag is true. This API handles
+hosted doors and closed space bodies within one STEP model. Run analyses of
+large files in a worker when calling from a browser UI.
+
+`analyzeSpatialTopology` also reports room occupancy samples, shared walls, and
+stair and ramp endpoints. Occupancy counts triangle-centroid samples in a unique
+closed space and can report multiple rooms for one element. Use the counts as
+surface evidence. Shared walls require closed wall geometry and room probes on
+opposite faces. Stair and ramp evidence covers straight bodies with a continuous
+rising section that starts near the bottom of the body and ends near its top.
+The section can include individual risers. Abrupt jumps or a section that
+only follows the upper flight of a switchback leave the endpoints unresolved,
+as does a run longer than 153.6 m.
+Each candidate axis's section uses one unit of the work budget per triangle.
+A stair or ramp within half a metre of a space without a closed body has no
+endpoints, because a landing could belong to that space. A space with no
+geometry at all has no known location, so it withholds every stair and ramp.
+An unresolved endpoint is returned as `null`.
+
+`findSpatialTopologyRoute(bytes, from, to)` returns a minimum-connector route
+over eligible doors and two-sided stair or ramp connections. A shared wall
+provides adjacency evidence and does not add a traversal edge. The
+`work_limit_reached` flag identifies partial spatial analysis, including a door
+that stopped at the work limit. Both `found` and `no_known_route` results carry
+the same flag; when it is true, a shorter route may exist.

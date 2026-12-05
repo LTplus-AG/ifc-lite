@@ -9,14 +9,14 @@
 //! minted here from the host and the new record's id with
 //! [`crate::deterministic_global_id`], so a re-export is byte-reproducible.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::SourceMembers;
+use super::cow::{SourceEnums, SourceEnumeration, SourceMembers};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -65,6 +65,89 @@ fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
+/// `AMBIGUOUS_ENUM_MEMBER`: the token of a string that two members of an enumeration spell with different
+/// wrappers. No real token is empty. `unique_split` still counts it as a member, so a value built from it
+/// stays ambiguous, but a value written with it is a single value: nothing says which member it names.
+pub(crate) const AMBIGUOUS_ENUM_MEMBER: &str = "";
+
+/// `enumeratedValueTokens`: the reference and tokens an edited enumerated
+/// value is written with, or `None` when it must be a single value. The value
+/// is one member of the enumeration, or the display form of several
+/// (`"A, B"`) with every part one. A member may itself contain the separator,
+/// so the value is split at its separators in every way that names only
+/// members: it is written as members when exactly one way does, and as a
+/// single value when none does or several do.
+fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, value: &serde_json::Value) -> Option<(u32, Vec<String>)> {
+    let source = source?;
+    let value = value.as_str()?;
+    if !pass.will_be_emitted(source.reference) || pass.skip.contains(&source.reference) {
+        return None;
+    }
+    let tokens = unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?;
+    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER) {
+        return None;
+    }
+    Some((source.reference, tokens))
+}
+
+/// The longest value `unique_split` reads, in UTF-16 units: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. Twin of `MAX_SPLIT_VALUE_LENGTH`.
+const MAX_SPLIT_VALUE_LENGTH: usize = 4096;
+
+/// `uniqueSplit`: the tokens of `segments` joined back into members in the one way that names only members, else `None`.
+fn unique_split(members: &HashMap<String, String>, segments: &[&str]) -> Option<Vec<String>> {
+    let n = segments.len();
+    // UTF-16 units, as the TypeScript twin counts them; the separators sit between segments only.
+    let length = segments
+        .iter()
+        .map(|s| s.encode_utf16().count())
+        .sum::<usize>()
+        + 2 * n.saturating_sub(1);
+    if length > MAX_SPLIT_VALUE_LENGTH {
+        return None;
+    }
+    // Prefix sums of the segments' byte lengths: `prefix[to] - prefix[from] - 2` is the length of `segments[from..to]` joined by ", ".
+    let mut prefix = vec![0usize];
+    for s in segments {
+        prefix.push(prefix[prefix.len() - 1] + s.len() + 2);
+    }
+    // A member spans as many segments as it has separators plus one, and is as long as it is: only spans of a member's width AND length are joined, so a long value of short segments costs no more than its few candidates.
+    let mut widths: Vec<usize> = members.keys().map(|key| key.split(", ").count()).collect();
+    widths.sort_unstable();
+    widths.dedup();
+    let lengths: HashSet<usize> = members.keys().map(String::len).collect();
+    let member = |from: usize, to: usize| {
+        if lengths.contains(&(prefix[to] - prefix[from] - 2)) {
+            members.get(&segments[from..to].join(", "))
+        } else {
+            None
+        }
+    };
+    // Splits are counted from the right, to two: more than one is already ambiguous.
+    let mut ways = vec![0usize; n + 1];
+    ways[n] = 1;
+    for i in (0..n).rev() {
+        for &width in widths.iter().take_while(|&&w| i + w <= n) {
+            if member(i, i + width).is_some() {
+                ways[i] = (ways[i] + ways[i + width]).min(2);
+            }
+        }
+    }
+    if ways[0] != 1 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let width = *widths
+            .iter()
+            .take_while(|&&w| i + w <= n)
+            .find(|&&w| member(i, i + w).is_some() && ways[i + w] > 0)?;
+        out.push(member(i, i + width)?.clone());
+        i += width;
+    }
+    Some(out)
+}
+
 /// `generatePropertySetEntities`: the lines, and the ids of the sets written
 /// for a type object's own (`HasPropertySets`) names.
 fn pset_lines(
@@ -73,6 +156,7 @@ fn pset_lines(
     psets: &[PSet],
     type_owned: &[String],
     source_members: &SourceMembers,
+    source_enums: &SourceEnums,
     source_units: &SourceMembers,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
@@ -84,12 +168,24 @@ fn pset_lines(
         }
         let mut refs = Vec::new();
         let members = source_members.get(&pset.name);
+        let enums = source_enums.get(&pset.name);
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
             let reused = members.and_then(|m| m.get(&prop.name)).copied();
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
                 refs.push(format!("#{atom}"));
+                continue;
+            }
+            // An edited enumerated value stays one when the new value is one
+            // of its enumeration's; otherwise it is a single value.
+            if let Some((reference, tokens)) = enumerated_tokens(pass, enums.and_then(|e| e.get(&prop.name)), &prop.value) {
+                let id = pass.allocate()?;
+                lines.push((
+                    id,
+                    format!("#{id}=IFCPROPERTYENUMERATEDVALUE({},$,({}),#{reference});", quoted(&prop.name), tokens.join(",")),
+                ));
+                refs.push(format!("#{id}"));
                 continue;
             }
             let id = pass.allocate()?;
@@ -200,13 +296,13 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    for (host, psets, source_members, source_units) in &collected.new_psets {
+    for (host, psets, source_members, source_enums, source_units) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_units)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_enums, source_units)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

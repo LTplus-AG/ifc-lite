@@ -27,11 +27,13 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { escapeStepString } from './step-serialization.js';
 import {
   type PropertySetContext,
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
+import { AMBIGUOUS_ENUM_MEMBER } from './step-property-set-generators.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 
@@ -156,6 +158,84 @@ export function unmodifiedSourceMembers(
     members.set(name, memberId);
   }
   return members;
+}
+
+/** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference and the STEP token each allowed value is written with. */
+export interface SourceEnumeration {
+  readonly ref: number;
+  readonly tokens: ReadonlyMap<string, string>;
+}
+
+/** `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot changes what the enumeration allows. */
+const ENUMERATION_VALUES_SLOT = 1;
+/** `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema. */
+const ENUMERATION_REFERENCE_SLOT = 3;
+
+/** The string-valued `IfcValue` wrappers an enumeration uses: the label, text and descriptive-measure types and the IFC4 date, time and duration types, all `STRING` in the schema. */
+const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCDESCRIPTIVEMEASURE', 'IFCDATE', 'IFCDATETIME', 'IFCTIME', 'IFCDURATION']);
+
+/**
+ * The enumeration of each source member that is an `IfcPropertyEnumeratedValue`
+ * the session EDITED, by property name. An edit changes the chosen value, not
+ * the class: the regenerated member is written back as an enumerated value
+ * naming the same `IfcPropertyEnumeration` when the new value is one of that
+ * enumeration's values (`IfcPropertyEnumeratedValue` WR1). Only enumerations
+ * of string members are carried; any other member kind, or a missing
+ * enumeration, leaves the property to the single-value path.
+ */
+export function editedSourceEnumerations(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  setName: string,
+  setId: number,
+): Map<string, SourceEnumeration> {
+  const found = new Map<string, SourceEnumeration>();
+  const extractor = ctx.entityExtractor;
+  if (!extractor || typeof view.getPropertyMutation !== 'function') return found;
+  const seen = new Set<string>();
+  // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
+  let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
+  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    // @raw-entity-enumeration-ok point lookup for a source member's Name and EnumerationReference
+    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
+    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
+    const entity = extractor.extractEntity(ref);
+    const name = entity?.attributes[0];
+    if (!entity || typeof name !== 'string' || seen.has(name)) continue;
+    seen.add(name);
+    if (entity.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
+    if (view.getPropertyMutation(entityId, setName, name) === undefined) continue;
+    const enumRef = entity.attributes[3];
+    if (typeof enumRef !== 'number') continue;
+    // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
+    if (view.getPositionalMutationsForEntity(memberId)?.has(ENUMERATION_REFERENCE_SLOT)
+      || view.getAttributeMutationsForEntity(memberId).some((edit) => edit.name === 'EnumerationReference')) continue;
+    // A member the session retyped or deleted is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
+    if (view.isDeleted(memberId) || (retypes ??= view.getTypeMutations()).has(memberId)) continue;
+    // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
+    if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
+      || view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_VALUES_SLOT)
+      || view.getAttributeMutationsForEntity(enumRef).some((edit) => edit.name === 'EnumerationValues')) continue;
+    // @raw-entity-enumeration-ok point lookup of the source enumeration; a deleted, retyped or edited one was skipped on the lines above
+    const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);
+    if (!enumEntry || !ctx.isReadableSourceRef(enumEntry)) continue;
+    const members = extractor.extractEntity(enumEntry)?.attributes[1];
+    if (!Array.isArray(members)) continue;
+    const tokens = new Map<string, string>();
+    let writable = true;
+    for (const m of members) {
+      if (!Array.isArray(m) || m.length !== 2 || typeof m[1] !== 'string'
+        || !STRING_ENUM_MEMBER.has(String(m[0]).toUpperCase())) { writable = false; break; }
+      const token = `${String(m[0]).toUpperCase()}('${escapeStepString(m[1])}')`;
+      // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is:
+      // only that string is marked, so a value naming another member still keeps the enumeration.
+      const seenToken = tokens.get(m[1]);
+      tokens.set(m[1], seenToken !== undefined && seenToken !== token ? AMBIGUOUS_ENUM_MEMBER : token);
+    }
+    if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens });
+  }
+  return found;
 }
 
 /**

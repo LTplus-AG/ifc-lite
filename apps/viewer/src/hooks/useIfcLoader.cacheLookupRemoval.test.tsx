@@ -19,6 +19,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { StringTable, EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder } from '@ifc-lite/data';
 import { BinaryCacheWriter, computeSourceFingerprint, type CacheDataStore } from '@ifc-lite/cache';
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { posthog } from '@/lib/analytics';
 import { advance } from '@/test/render.js';
 import { useViewerStore } from '@/store';
@@ -46,6 +47,7 @@ function buildMinimalCacheDataStore(): CacheDataStore {
   const strings = new StringTable();
   const entityBuilder = new EntityTableBuilder(2, strings);
   entityBuilder.add(1, 'IfcProject', 'guid-project', 'Test Project', '', '', false, false);
+  entityBuilder.add(2, 'IfcWall', 'guid-wall', 'Wall', '', '', true, false);
   return {
     schema: 1,
     entityCount: 1,
@@ -88,6 +90,16 @@ function cacheKeyFor(buffer: ArrayBuffer): string {
     compactGeometryExpected('primary', buffer.byteLength));
 }
 
+/** One triangle of the wall, the geometry a federated entry needs. */
+const ONE_MESH = {
+  meshes: [{ expressId: 2, positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: Uint32Array.from([0, 1, 2]), color: [0.5, 0.5, 0.5, 1], ifcType: 'IFCWALL', geometryClass: 0 } as MeshData],
+  totalVertices: 3, totalTriangles: 1,
+  coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } },
+    shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } }, hasLargeCoordinates: false } satisfies CoordinateInfo,
+};
+
+let fileSerial = 0;
 let hookApi: ReturnType<typeof useIfcLoader> | null = null;
 function Probe(): null {
   hookApi = useIfcLoader();
@@ -127,11 +139,14 @@ afterEach(async () => {
 
 /** Seed a servable entry for `name`, load it as `modelId` (removing the model during the lookup when asked), and report whether the hit was served. */
 async function loadSeeded(name: string, modelId: string, removeDuringLookup: boolean, kind: 'primary' | 'federated' = 'primary', seed = true): Promise<{ served: boolean; removedInLookup: boolean; registered: boolean; parsed: boolean }> {
-  const file = buildStepFile(name, CACHE_SIZE_THRESHOLD + 4096);
+  const file = buildStepFile(name, CACHE_SIZE_THRESHOLD + 4096 + 512 * fileSerial++); // its own length, so its own cache key: no test reads another's entry
   const buffer = await file.arrayBuffer();
   const key = cacheKeyFor(buffer);
   if (seed) {
-    const entry = await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), undefined, buffer, { includeGeometry: false, omitSourceHash: true });
+    // A primary hit serves a metadata-only entry; a federated hit decodes the entry's geometry, so its entry carries one mesh.
+    const entry = kind === 'primary'
+      ? await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), undefined, buffer, { includeGeometry: false, omitSourceHash: true })
+      : await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), ONE_MESH, buffer, { includeGeometry: true, omitSourceHash: true });
     await setCached(key, entry as ArrayBuffer, file.name, buffer.byteLength, buffer);
     await storePayloadAsArrayBuffer(key, entry as ArrayBuffer);
   }

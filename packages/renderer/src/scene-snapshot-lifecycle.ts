@@ -212,7 +212,7 @@ export class SceneSnapshotLifecycle {
     const { snapshot } = this.hydration;
     const assigned = assignSnapshotPieces(snapshot, flat.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
     this.hydration = null;
-    // All or nothing, like the pieces: the reopen's compact meshes must be exactly those the capture left paged (none missing, none extra).
+    // All or nothing, like the pieces: the reopen's compact meshes must have the paged set's structural identity (none missing, none extra).
     if (!assigned || !samePagedIdentities(pagedIdentities(paged), snapshot.paged) || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
       scene.clearFlatGeometry();
       return false;

@@ -149,8 +149,9 @@ export function stageSnapshotBatches(snapshot: SceneSnapshot, device: GPUDevice,
 
 /**
  * Who `meshes` (compact, on pages or bound for them) are: sorted `[expressId, vertexCount, indexCount]` triples, read
- * from their compact rows without decoding one. Two sets are the same set exactly when these are equal. Null for a
- * mesh that is not compact or carries a model (pieces with one are not captured either).
+ * from their compact rows without decoding one. A structural identity (entities and row sizes), not their contents:
+ * those agree because a snapshot is attached only to the cache write it was captured with, and a reopen decodes its
+ * meshes from that same record. Null for a mesh that is not compact or carries a model (pieces with one are not captured either).
  */
 export function pagedIdentities(meshes: Iterable<MeshData>): Uint32Array | null {
   const rows: Array<[number, number, number]> = [];
@@ -170,7 +171,9 @@ export function samePagedIdentities(a: Uint32Array | null, b: Uint32Array): bool
 
 /**
  * Each batch's pieces in merge order, from the load's own pieces. Null when
- * they are not the pieces the snapshot was merged from.
+ * they do not match it structurally: count, entity at each ordinal, each piece's
+ * index count and each batch's total. Contents are not compared; they come from
+ * the same cache write as the snapshot (see {@link pagedIdentities}).
  */
 export function assignSnapshotPieces(snapshot: SceneSnapshot, pieces: readonly MeshData[]): Map<string, MeshData[]> | null {
   if (pieces.length !== snapshot.pieceCount) return null;

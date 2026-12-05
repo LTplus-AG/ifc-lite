@@ -58,7 +58,7 @@ export interface SceneSnapshot {
   policy: string;
   pieceCount: number;
   /** The compact meshes the capture left on their pages, as sorted `[expressId, vertexCount, indexCount]` triples
-   *  ({@link pagedIdentities}): a hydrating reopen must hand back exactly these. Empty when none. */
+   *  ({@link pagedIdentities}): a hydrating reopen's compact meshes must give the same triples. Empty when none. */
   paged: Uint32Array;
   nextSplitId: number;
   sharedFrameOrigins: [number, Vec3][];

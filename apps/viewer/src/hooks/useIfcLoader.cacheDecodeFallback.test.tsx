@@ -88,14 +88,25 @@ function cacheKeyFor(buffer: ArrayBuffer, compact: boolean): string {
     state.geometryMode === 'fast', resolveLoadTessellationTier(buffer.byteLength / (1024 * 1024), state.geometryMode), compact);
 }
 
-/** A worker that never runs anything: only its presence matters (`canRunWorkerPool`). */
-class InertWorker {
+/**
+ * A worker that fails to start: its presence is what matters (`canRunWorkerPool`), and every worker client on the load
+ * path must already survive a worker error (e.g. the source-identity hash falls back to `undefined`). A worker that
+ * never answered would hang those awaits instead.
+ */
+class FailingWorker {
   onmessage: unknown = null;
-  onerror: unknown = null;
-  postMessage(): void {}
+  onerror: ((event: { message: string }) => void) | null = null;
+  private readonly errorListeners = new Set<(event: { message: string }) => void>();
+  postMessage(): void {
+    queueMicrotask(() => {
+      const event = { message: 'no workers in this test' };
+      this.onerror?.(event);
+      for (const listener of this.errorListeners) listener(event);
+    });
+  }
   terminate(): void {}
-  addEventListener(): void {}
-  removeEventListener(): void {}
+  addEventListener(type: string, listener: (event: { message: string }) => void): void { if (type === 'error') this.errorListeners.add(listener); }
+  removeEventListener(type: string, listener: (event: { message: string }) => void): void { if (type === 'error') this.errorListeners.delete(listener); }
 }
 
 let hookApi: ReturnType<typeof useIfcLoader> | null = null;
@@ -119,7 +130,7 @@ beforeEach(async () => {
     if (event === 'ifc_model_loaded') captured.push({ ...(props ?? {}) });
     return undefined;
   }) as typeof posthog.capture;
-  globals.Worker = InertWorker;
+  globals.Worker = FailingWorker;
   if (!((navigator.hardwareConcurrency ?? 1) > 1)) Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4, configurable: true });
   useViewerStore.getState().resetViewerState();
   useViewerStore.getState().clearAllModels();
@@ -170,6 +181,7 @@ async function loadWithCorruptCompactEntry(name: string) {
 describe('useIfcLoader: a served cache entry that fails to decode', () => {
   it('falls to the f32 entry beside a corrupt compact entry, with no parse', async (t) => {
     t.mock.method(console, 'error', () => {});
+    t.mock.method(console, 'warn', () => {});
     const { served, parsed, compactLeft, f32Left } = await loadWithCorruptCompactEntry('decode-fallback-f32.ifc');
     assert.equal(compactLeft, null, 'the compact entry was served and its decode rejected it (deleted)');
     assert.equal(served, true, 'the f32 entry was served');

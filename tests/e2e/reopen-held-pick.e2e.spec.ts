@@ -17,7 +17,10 @@ type E2EWindow = typeof globalThis & {
   __IFC_LITE_LOAD_TRACE__?: { latest(): { end: number | null; spans?: Array<{ name: string; end: number | null; attrs?: { outcome?: string; reason?: string } }> } | undefined };
   __ifc_lite_render_frame__?: () => { timestamp: number } | undefined;
   __ifc_lite_scene_owner__?: (id: number) => { screen: { x: number; y: number } | null };
+  __ifc_lite_compact_stats__?: () => { pages: number } | null;
 };
+/** Compact pages the renderer draws (0 for f32 meshes, or a compact load that fell back to f32). */
+const compactPages = (page: Page) => page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_compact_stats__?.()?.pages ?? 0);
 
 async function waitForLoadedFrame(page: Page): Promise<void> {
   await page.waitForFunction(() => {
@@ -28,7 +31,9 @@ async function waitForLoadedFrame(page: Page): Promise<void> {
   }, null, { timeout: deadline, polling: 100 });
 }
 
-test('#10218 reopen ignores a viewport click until restored geometry can be picked', async ({ context }) => {
+// f32 meshes, and compact GPU records (`?compactGeom=1`), whose reopen draws its paged meshes from pages again.
+for (const MODE of [{ name: 'f32', query: '' }, { name: 'compact', query: '&compactGeom=1' }] as const)
+test(`#10218 reopen ignores a viewport click until restored geometry can be picked (${MODE.name})`, async ({ context }) => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)) || !existsSync(join(process.cwd(), WARMUP)), 'IFC fixtures missing — run `pnpm fixtures`');
   const settled = () => {
     const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__?.getState();
@@ -41,7 +46,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     predicate: (msg) => msg.text().startsWith('[Viewport] quantized vertices'),
     timeout: deadline,
   });
-  await cold.goto('/?perfTrace=1');
+  await cold.goto(`/?perfTrace=1${MODE.query}`);
   await cold.waitForFunction(() => Boolean((globalThis as E2EWindow).__ifc_lite_viewer_store__));
   await cold.locator('#file-input-open').setInputFiles(join(process.cwd(), WARMUP));
   await cold.waitForFunction(settled, null, { timeout: deadline });
@@ -55,6 +60,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     ?.spans?.find((span) => span.name === 'cache.writeSceneSnapshot')?.attrs);
   expect(snapshot, 'the cold load must write the scene that the reopen will adopt').toMatchObject({ outcome: 'written' });
   await waitForLoadedFrame(cold);
+  if (MODE.name === 'compact') expect(await compactPages(cold), 'the cold load draws compact pages').toBeGreaterThan(0);
   // A point of the canvas that selects an element of the fixture, and that element's express id (offsets differ per page).
   const selectedExpressId = (page: Page) => page.evaluate(() => {
     const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState() as unknown as { selectedEntityId: number | null; activeModelId: string | null; models: Map<string, { idOffset: number }> };
@@ -80,7 +86,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   await page.addInitScript(() => {
     (globalThis as E2EWindow).__ifc_lite_geometry_restore_test__ = { releaseDelayMs: 2500 };
   });
-  await page.goto('/?perfTrace=1');
+  await page.goto(`/?perfTrace=1${MODE.query}`);
   await page.waitForFunction(() => Boolean((globalThis as E2EWindow).__ifc_lite_viewer_store__));
   await page.locator('#file-input-open').setInputFiles(join(process.cwd(), FIXTURE));
   await page.waitForFunction(() => {
@@ -117,6 +123,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     return { id: state.selectedEntityId, ids: [...state.selectedEntityIds] };
   })).toEqual(heldSelection);
   await waitForLoadedFrame(page);
+  if (MODE.name === 'compact') expect(await compactPages(page), 'the reopen draws its paged meshes from pages again').toBeGreaterThan(0);
   // Clear it, so the post-release click has to select on its own.
   await page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
   expect(await selectedExpressId(page)).toBeNull();

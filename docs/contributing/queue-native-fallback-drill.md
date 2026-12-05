@@ -3,8 +3,9 @@
 Status: drilled 2026-12-04 in a throwaway public repository. **Nothing on
 `LTplus-AG/ifc-lite` was changed.** This closes rollback step 4 of the queue
 cutover runbook ("verify the effective rules and exact-tree `merge_group`
-checks in an isolated repository before using the fallback on `main`"), with
-one readiness gap still open on ifc-lite: `CLA` (see [Readiness gaps](#readiness-gaps-on-ifc-lite)).
+checks in an isolated repository before using the fallback on `main`"). The one
+readiness gap the drill found on ifc-lite, a missing `merge_group` producer for
+`CLA`, was fixed by #12747 on 2026-12-05 (see [Readiness gaps](#readiness-gaps-on-ifc-lite)).
 
 The fallback order is: queue bot, then Mergify, then GitHub's native merge
 queue. The native queue is the last resort, for when neither of the other two
@@ -29,7 +30,8 @@ can merge.
   one required-check entry was satisfied by both.
 - **A required check with no `merge_group` producer stalls the queue for the
   full `check_response_timeout_minutes`.** It also stalls every entry behind
-  it. ifc-lite's `CLA` is in exactly this state today.
+  it. ifc-lite's `CLA` was in exactly this state until #12747 added its stub
+  on 2026-12-05.
 - **ifc-lite already ran the native queue until 2026-10-31.** The ruleset
   history and 828 `merge_group` runs show it. `CLA` became required on
   2026-11-10, after the switch to Mergify, so it has never had to report on a
@@ -107,7 +109,7 @@ merge queue on `main`, gh enqueues and prints nothing) or the
 | 4 | Missing `merge_group` producer for a required check (#5 removes the `CLA` stub) | **PASS** (the expected failure): timed out | Enqueued 12:52:54. Its group got `Build + Test` and `PR review signal` but never `CLA`. It was removed at 13:00:54 with reason `checks_timed_out`, about 8 min after enqueue on a 5 min timeout |
 | 5 | Green PR queued behind #4 (#6) | **PASS**, with head-of-line cost | Its first group sat on top of #5, so it also lacked `CLA` and waited out the same timeout. After #5 was removed, the queue rebuilt #6 on `main` (13:00:58) and merged it at 13:05:24: 12.5 min for a 20 s check |
 | 6 | Switch back to phase A while #7 is queued | **PASS**: entry dropped, nothing landed | `PUT` at 13:06:22. By 13:06:23 #7 was out of the queue with its auto-merge cleared, `BLOCKED`, and no `removed_from_merge_queue` timeline event. The orphaned group's runs finished green at 13:06:49, but `main` did not move. The `gh-readonly-queue/main/pr-7-*` branch was left behind and could be deleted normally |
-| 7 | The exact commands below, run against the drill | **PASS** | save → `jq` → `PUT` native → read back → `PUT` saved → read back. The restored ruleset was byte-identical to the saved one (`bypass_actors`, `conditions`, `rules`) |
+| 7 | The switch commands below, run against the drill | **PASS** | save → `jq` → `PUT` native → read back → `PUT` saved → read back. The restored ruleset was byte-identical to the saved one (`bypass_actors`, `conditions`, `rules`). The `jq` ran without the thread-resolution line, a no-op on the drill ruleset (see step 3 below) |
 
 Two more observations:
 
@@ -123,7 +125,7 @@ Two more observations:
 ## Readiness gaps on ifc-lite
 
 Read-only audit of `origin/main` on 2026-12-04, against the five required
-checks of ruleset `11806334`:
+checks of ruleset `11806334`, updated for #12747 (merged 2026-12-05):
 
 | Required check | Producer | On `merge_group` today | Status |
 |---|---|---|---|
@@ -131,33 +133,24 @@ checks of ruleset `11806334`:
 | `parity (in-tree fixtures, committed reference)` | `ifcopenshell-parity.yml` job `quick` | `merge_group` trigger, and `if: pull_request \|\| merge_group` | Ready. Last group run 2026-10-28, success |
 | `PR review signal` | `pr-review-signal.yml` (PR); stub in `merge-group-required-checks.yml` | Stub | Ready. Ran on groups until 2026-10-28 |
 | `Issue queue` | `issue-queue.yml` (PR); stub in `merge-group-required-checks.yml` | Stub | Ready. Ran on groups until 2026-10-28 |
-| `CLA` | `cla.yml`, a **commit status** set on the PR head from `pull_request_target` / `issue_comment` / `workflow_dispatch` | **Nothing** | **Blocks every group.** Each entry waits out `check_response_timeout_minutes` and is removed with `checks_timed_out`, and every entry behind it waits too. Drill scenario 4 reproduces this exactly |
+| `CLA` | `cla.yml` (PR, a **commit status** set on the PR head from `pull_request_target` / `issue_comment` / `workflow_dispatch`); stub in `merge-group-required-checks.yml` | Stub (since #12747) | **Fixed, not yet exercised on a real group.** Before #12747 nothing reported `CLA` on a group, so every entry would have waited out `check_response_timeout_minutes` and been removed with `checks_timed_out`, as drill scenario 4 shows. The drill also showed that a stub check run satisfies the required `CLA` entry that the PR meets with a commit status |
 
-Workflow edits needed for the fallback to work:
+Workflow edits for the fallback:
 
-1. **Add a `CLA` stub** to `.github/workflows/merge-group-required-checks.yml`:
+1. **`CLA` stub: done in #12747** (merged 2026-12-05). It added a `cla` job
+   named `CLA` to `.github/workflows/merge-group-required-checks.yml`, and
+   added `CLA` to the pin in `scripts/check-pr-review-signal.test.mjs`. A PR
+   cannot enter the queue without a green PR-level `CLA` status, so the stub
+   does not weaken the gate. It lives in the `merge_group`-only file, not in
+   `cla.yml`: a skipped twin on PR runs is what broke Mergify on 2026-11-17
+   (see the file's header comment).
 
-   ```yaml
-     cla:
-       name: CLA
-       runs-on: ubuntu-latest
-       timeout-minutes: 2
-       steps:
-         - run: echo 'CLA - checked at PR level before the PR could enter the queue; nothing to check on a merge-queue group'
-   ```
-
-   A PR cannot enter the queue without a green PR-level `CLA` status, so the
-   stub does not weaken the gate. Extend the pin in
-   `scripts/check-pr-review-signal.test.mjs` (the loop over `['PR review
-   signal', 'Issue queue']`) to include `CLA`. Keep the stub in this
-   `merge_group`-only file and out of `cla.yml`: a skipped twin on PR runs is
-   what broke Mergify on 2026-11-17 (see the file's header comment).
-
-2. **Land it before it is needed.** During an outage nothing can merge until
-   the fallback is on. A PR that adds the stub does satisfy its own group,
-   because `merge_group` runs use the workflow files of the group commit. It
-   still pays the full timeout for every entry queued ahead of it. Merge it now
-   as standing readiness.
+2. **Keep stubs landed ahead of need.** Any future required check that only
+   runs at PR level needs its `merge_group` stub merged before an outage.
+   During an outage nothing can merge until the fallback is on. A PR that adds
+   a missing stub satisfies its own group, because `merge_group` runs use the
+   workflow files of the group commit, but it still pays the full timeout for
+   every entry queued ahead of it.
 
 3. **Re-verify `test.yml` on `merge_group`.** A real group is the only full
    test. Until then, read the `changes` job's `merge_group:*` branch and the
@@ -203,7 +196,8 @@ first anyway, so that it does not keep trying to write into the fence.
 
 ### Forward: queue bot or Mergify → native queue
 
-Preconditions: the `CLA` stub is merged, and both the queue bot and Mergify
+Preconditions: every required check has a `merge_group` producer (true on
+`main` since #12747), and both the queue bot and Mergify
 are unavailable or deliberately stopped.
 
 1. Stop the other authorities. Pause Mergify. Set `QUEUE_ENABLED=false` and
@@ -239,8 +233,14 @@ are unavailable or deliberately stopped.
    rules `deletion`, `non_fast_forward`, `pull_request` (squash, thread
    resolution on), `required_status_checks` (all five, unchanged) and
    `merge_queue`. A local dry run of this `jq` on the live payload (`GET`
-   only, no `PUT`) produced exactly that on 2026-12-04. The drill ran the same `jq`, without the thread-resolution
-   line, which was already `true` there (scenario 7).
+   only, no `PUT`) produced exactly that on 2026-12-04.
+
+   Limitation: the drill's live `PUT` cycle (scenario 7) used this `jq`
+   without the `required_review_thread_resolution` line. The drill ruleset
+   already had that field `true`, and running the documented `jq`, line
+   included, on the drill ruleset gives a payload byte-identical to the one
+   the drill applied. The line itself has not been through a live `PUT`.
+   The drill repo is now archived, so it cannot be re-run there.
 
 4. Read back the effective rules:
 
@@ -262,10 +262,22 @@ are unavailable or deliberately stopped.
 
 ### Back: native queue → queue bot (or Mergify)
 
-1. Stop enqueueing, and snapshot the queue:
+1. Stop enqueueing, and snapshot the **whole** queue. Removing the rule
+   drops every entry, so a truncated snapshot loses PRs. `--paginate` follows
+   `endCursor` until `hasNextPage` is false:
 
    ```bash
-   gh api graphql -f query='{repository(owner:"LTplus-AG",name:"ifc-lite"){mergeQueue(branch:"main"){entries(first:100){nodes{position state pullRequest{number}}}}}}'
+   gh api graphql --paginate -f query='query($endCursor: String) {
+     repository(owner: "LTplus-AG", name: "ifc-lite") {
+       mergeQueue(branch: "main") {
+         entries(first: 100, after: $endCursor) {
+           pageInfo { hasNextPage endCursor }
+           nodes { position state pullRequest { number } }
+         }
+       }
+     }
+   }' --jq '.data.repository.mergeQueue.entries.nodes[]? | [.position, .state, .pullRequest.number] | @tsv' > queue-snapshot.tsv
+   wc -l < queue-snapshot.tsv   # one line per entry; 0 when the queue is off (mergeQueue is null)
    ```
 
 2. Restore the target payload in one `PUT`. That is `restore-ruleset.json` from
@@ -289,7 +301,7 @@ are unavailable or deliberately stopped.
 
 ## Drill repository cleanup
 
-`LTplus-AG/queue-fallback-drill` is still there: the drill token has no
-`delete_repo` scope. It holds no secrets and no ifc-lite code. Its ruleset is
-back in phase A, and all PRs are merged or closed. Delete or archive it once
-this document is reviewed.
+`LTplus-AG/queue-fallback-drill` is archived (read-only) as of 2026-12-05.
+It holds no secrets and no ifc-lite code. Its ruleset is back in phase A, and
+all PRs are merged or closed. It can be deleted at any time; re-running a
+scenario first needs it unarchived.

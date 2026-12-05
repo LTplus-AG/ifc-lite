@@ -107,3 +107,14 @@ it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages a real r
     work_limit_reached: false,
   });
 });
+
+it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages spatial routes using connector IDs (#12430)', async () => {
+  ctx.registry.add(await loadIfcModel(topologyFixture));
+  const result = await run('model_door_topology', {
+    spatial: true, from_space: 20909, to_space: 21283, offset: 1, limit: 1,
+  });
+  expect(result.structuredContent).toMatchObject({
+    status: 'found', spaces: [34191, 21283], connectors: [19199],
+    total_connectors: 2, work_limit_reached: false, next_offset: null,
+  });
+});

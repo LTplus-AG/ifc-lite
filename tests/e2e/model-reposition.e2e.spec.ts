@@ -63,7 +63,7 @@ test('GLB imports preserve valid triangles that a bounding-box frame would colla
   const owner = await page.evaluate(() => globalThis.__ifc_lite_scene_owner__(19));
   expect(owner.corners).toHaveLength(18);
   expect(owner.corners[3] - owner.corners[0], 'the uploaded owner retains its 1 µm edge').toBeCloseTo(Math.fround(0.000001), 9);
-  expect(consoleLines.filter(line => /topology-safe GPU frame|GPU upload failed/.test(line))).toEqual([]);
+  expect(consoleLines.filter(line => /topology-safe GPU frame|placed origin past f32|GPU upload failed/.test(line))).toEqual([]);
   await info.attach('GLB precision invariant scene', { body: JSON.stringify(owner, null, 2), contentType: 'application/json' });
   await gpu.requireLiveGpu('GLB precision viewport pick and color readback', async () => {
     // The normal load fits with a 300 ms animation; let it finish before

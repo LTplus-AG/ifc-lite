@@ -145,9 +145,10 @@ pub(crate) struct Placed {
     pub(crate) removed: usize,
 }
 
-/// The IFC2X3 records in `body` (each followed by its separator, anything
-/// between them kept) with every object placement placing one product; `None`
-/// when nothing changes. See the module comment.
+/// The IFC2X3 records in `body`, a DATA section with no HEADER read from its
+/// first byte (each followed by its separator, anything between them kept),
+/// with every object placement placing one product; `None` when nothing
+/// changes. See the module comment.
 #[inline(never)]
 pub(crate) fn place_each_object_once(body: &str) -> Option<Placed> {
     place_found(body, users(&[body]))
@@ -303,16 +304,19 @@ fn adapt(body: &str, found: Users) -> Option<Placed> {
     Some(Placed { body: out, added: added.len(), removed: drops.len() })
 }
 
-/// `text`, adapted in place by [`place_each_object_once`] when `schema` is
-/// IFC2X3 and left as it is otherwise: the change in record count.
-pub(crate) fn place_text_for_schema(schema: &str, text: &mut String) -> isize {
+/// `text`, a whole file whose records start at `data`, adapted in place by
+/// [`place_each_object_once`] when `schema` is IFC2X3 and left as it is
+/// otherwise: the change in record count. The pass reads a DATA section from
+/// its first byte, so it is handed what follows `data`; the header stays as written.
+pub(crate) fn place_text_for_schema(schema: &str, text: &mut String, data: usize) -> isize {
     if !crate::schema_convert::targets_ifc2x3(schema) {
         return 0;
     }
-    match place_each_object_once(text) {
+    match place_each_object_once(&text[data..]) {
         Some(placed) => {
-            *text = placed.body;
-            placed.added as isize - placed.removed as isize
+            let delta = placed.added as isize - placed.removed as isize;
+            crate::step_text::put_data_section(text, data, placed.body);
+            delta
         }
         None => 0,
     }

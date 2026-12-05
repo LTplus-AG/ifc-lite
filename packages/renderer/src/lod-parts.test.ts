@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawBatchIndices, NORMAL_MODES_FIRST_INSTANCE, partDraw, PartDraw, type LodPart } from './lod-parts.js';
+import { drawBatchIndices, LOD1_FIRST_INSTANCE, NORMAL_MODES_FIRST_INSTANCE, partDraw, PartDraw, type LodPart } from './lod-parts.js';
 
 const LOD0 = { label: 'lod0' } as unknown as GPUBuffer;
 const LOD1 = { label: 'lod1' } as unknown as GPUBuffer;
@@ -20,6 +20,9 @@ function recorder() {
   } as unknown as GPURenderPassEncoder;
   return { calls, pass };
 }
+
+/** A LOD1 draw carries its signal as first instance (main.wgsl.ts orients its faces toward the eye). */
+const L = ` @${LOD1_FIRST_INSTANCE}`;
 
 const box = (r: number): LodPart['bounds'] => ({ min: [0, 0, 0], max: [r, r, r] });
 /** Three parts laid out back to back in both buffers; the middle one has no LOD1. */
@@ -49,11 +52,11 @@ describe('lod-parts', () => {
     const mixed = recorder();
     const choice = [PartDraw.Lod1, PartDraw.Lod0, PartDraw.Lod1];
     assert.equal(drawBatchIndices(mixed.pass, page, false, (part) => choice[PARTS.indexOf(part)]), 3 * 2 + 1);
-    assert.deepEqual(mixed.calls, ['bind lod1 uint16', 'draw 0+12', 'bind lod0 uint16', 'draw 60+30', 'bind lod1 uint16', 'draw 12+6']);
+    assert.deepEqual(mixed.calls, ['bind lod1 uint16', `draw 0+12${L}`, 'bind lod0 uint16', 'draw 60+30', 'bind lod1 uint16', `draw 12+6${L}`]);
 
     const far = recorder();
     assert.equal(drawBatchIndices(far.pass, page, false, (part) => (part === PARTS[1] ? PartDraw.Skip : PartDraw.Lod1)), 2 + 1);
-    assert.deepEqual(far.calls, ['bind lod1 uint16', 'draw 0+18'], 'the culled middle part has no LOD1 indices between its neighbours');
+    assert.deepEqual(far.calls, ['bind lod1 uint16', `draw 0+18${L}`], 'the culled middle part has no LOD1 indices between its neighbours');
 
     const culled = recorder();
     assert.equal(drawBatchIndices(culled.pass, page, false, () => PartDraw.Skip), 0);
@@ -73,14 +76,14 @@ describe('lod-parts', () => {
     const own = recorder();
     const choice = [PartDraw.Lod1, PartDraw.Lod0, PartDraw.Lod1];
     drawBatchIndices(own.pass, { ...page, lod1VertexBuffer: LOD1_RECORDS }, false, (part) => choice[PARTS.indexOf(part)]);
-    assert.deepEqual(own.calls, ['vertices lod1-records', 'bind lod1 uint16', 'draw 0+12', 'vertices records', 'bind lod0 uint16', 'draw 60+30',
-      'vertices lod1-records', 'bind lod1 uint16', 'draw 12+6']);
+    assert.deepEqual(own.calls, ['vertices lod1-records', 'bind lod1 uint16', `draw 0+12${L}`, 'vertices records', 'bind lod0 uint16', 'draw 60+30',
+      'vertices lod1-records', 'bind lod1 uint16', `draw 12+6${L}`]);
   });
 
   it('draws a batch without parts as before: its LOD1 range in u32, or every index in its own format', () => {
     const lod1 = recorder();
     assert.equal(drawBatchIndices(lod1.pass, { vertexBuffer: RECORDS, indexBuffer: LOD0, lod1IndexBuffer: LOD1, lod1IndexCount: 9, indexCount: 30 }, true, () => PartDraw.Skip), 3);
-    assert.deepEqual(lod1.calls, ['bind lod1 uint32', 'draw 0+9']);
+    assert.deepEqual(lod1.calls, ['bind lod1 uint32', `draw 0+9${L}`]);
     const full = recorder();
     assert.equal(drawBatchIndices(full.pass, { vertexBuffer: RECORDS, indexBuffer: LOD0, indexFormat: 'uint16', indexCount: 30 }, false, () => PartDraw.Skip), 2);
     assert.deepEqual(full.calls, ['bind lod0 uint16', 'draw 0+30']);
@@ -90,7 +93,7 @@ describe('lod-parts', () => {
     const modes = recorder();
     const choice = [PartDraw.Lod1, PartDraw.Lod0, PartDraw.Lod1];
     drawBatchIndices(modes.pass, { ...page, normalModes: true }, false, (part) => choice[PARTS.indexOf(part)]);
-    assert.deepEqual(modes.calls, ['bind lod1 uint16', 'draw 0+12', 'bind lod0 uint16', `draw 60+30 @${NORMAL_MODES_FIRST_INSTANCE}`, 'bind lod1 uint16', 'draw 12+6']);
+    assert.deepEqual(modes.calls, ['bind lod1 uint16', `draw 0+12${L}`, 'bind lod0 uint16', `draw 60+30 @${NORMAL_MODES_FIRST_INSTANCE}`, 'bind lod1 uint16', `draw 12+6${L}`]);
     const whole = recorder();
     drawBatchIndices(whole.pass, { vertexBuffer: RECORDS, indexBuffer: LOD0, indexFormat: 'uint16', indexCount: 30, normalModes: true }, false, () => PartDraw.Skip);
     assert.deepEqual(whole.calls, ['bind lod0 uint16', `draw 0+30 @${NORMAL_MODES_FIRST_INSTANCE}`]);

@@ -11,7 +11,7 @@
  * hosts stay in lock-step.
  */
 
-import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel } from './deferred-panel-modules';
+import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel, loadRenderPanel } from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
 import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
 import { Suspense, type ReactNode } from 'react';
@@ -205,6 +205,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'flow': return <FlowPanelBody />;
     case 'document': return <DocumentPanelBody />;
     case 'cost': return <CostPanel onClose={onClose} />;
+    case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={onClose} />;
     case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;

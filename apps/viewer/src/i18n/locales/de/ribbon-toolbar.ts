@@ -65,7 +65,6 @@ export const ribbonToolbarDe = {
   'ribbon.view.renderTooltip': 'Pfadverfolgtes Rendering der aktuellen Ansicht: globale Beleuchtung, weiche Sonnenschatten und Spiegelungen, mit der Sonne aus Beleuchtung. Die Navigation bleibt im schnellen Viewer.',
   'ribbon.view.renderFailed': 'Render-Modus fehlgeschlagen: {reason}',
   'ribbon.view.renderBlockedSection': 'Der Render-Modus unterstützt noch keine Schnittebenen oder Schnittboxen. Schalten Sie den Schnitt aus, um zu rendern.',
-  'ribbon.view.renderBlockedLensShift': 'Der Render-Modus unterstützt noch keine verschobene (Zweipunkt-)Perspektive. Setzen Sie die Objektivverschiebung zurück, um zu rendern.',
   'ribbon.view.renderBlockedWorld': 'Der Render-Modus kann den 3D-Weltkontext noch nicht darstellen. Schalten Sie „Welt“ aus, um zu rendern.',
   'ribbon.view.renderBlockedEmpty': 'Nichts Sichtbares zum Rendern.',
   'ribbon.view.centreline': 'Mittellinie',

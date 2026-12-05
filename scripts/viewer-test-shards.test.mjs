@@ -21,7 +21,7 @@ import { attributeFiles, declaredTitles, parseTapLog } from './lib/viewer-test-d
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VIEWER = join(ROOT, 'apps/viewer');
 const SCRIPT = join(ROOT, 'scripts/viewer-test-shards.mjs');
-const SHARDS = 14;
+const SHARDS = 20;
 
 /** The viewer's test files exactly as its `test` script's `find` sees them. */
 function realTestFiles() {
@@ -56,7 +56,8 @@ test('serial rollback has positive timings for at least 2,000 current viewer tes
     'node scripts/refresh-viewer-test-durations.mjs --run <id> from a dedicated full serial run');
 });
 
-const layouts = [[SHARDS, '2'], [SHARDS, ''], [16, '']];
+// 14 is the previous CI matrix (rollback); 16 a spare layout.
+const layouts = [[SHARDS, '2'], [SHARDS, ''], [14, '2'], [16, '']];
 
 test('the real test files form an exact partition in the current and rollback layouts', () => {
   // Anti-vacuity: an empty walk would partition trivially.

@@ -4,6 +4,7 @@
 import { retainedCatalogueShape } from './retained-catalogue-shape';
 import { agentBridgeMessageParameters } from './agent-bridge-catalogue-shape';
 import { a2uiMessageParameters } from './a2ui-catalogue-shape';
+import { renderPanelMessageParameters } from './render-panel-catalogue-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
@@ -377,5 +378,5 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
     const tail = key.slice('reviewWorkspace.'.length);
     return Object.hasOwn(reviewMessageShape, tail) ? reviewMessageShape[tail as WorkspaceReviewKey] : null;
   }
-  return a2uiMessageParameters(key);
+  return a2uiMessageParameters(key) ?? renderPanelMessageParameters(key);
 }

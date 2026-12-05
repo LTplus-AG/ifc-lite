@@ -273,8 +273,9 @@ impl ConversionChecks {
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
         match (from, to) {
             ("IFC2X3", "IFC4") => {
-                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, kept);
-                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc2x3(content, kept);
+                let data = ifc_lite_core::EntityScanner::new(content).position();
+                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, data, kept);
+                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc2x3(content, data, kept);
                 checks.structural.allocate(&mut *allocate);
                 checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, false, allocate);
                 checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, false, allocate);
@@ -362,9 +363,10 @@ impl ConversionChecks {
         self.typed_properties.finish(text, ids, &mut self.ifc4_slots, &mut self.attribute_values_dropped, &mut self.structural)
     }
 
-    pub(crate) fn finish_temporal_values(&mut self, text: &mut String) -> isize {
-        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(text, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
-            *text = rewritten;
+    /// Rewrite the DATA section of `text`, a whole file whose records start at `data`.
+    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize) -> isize {
+        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+            crate::step_text::put_data_section(text, data, rewritten);
             delta
         } else {
             0

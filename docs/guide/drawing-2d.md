@@ -258,6 +258,17 @@ resolved to the nearest AutoCAD Color Index. Layer names follow the strict
 R12 symbol rules (31 chars, `A-Z a-z 0-9 $ - _`); names that collide after
 sanitizing get a numeric suffix instead of merging.
 
+A polyline layer can give each polyline its own colour (`colors`, by index)
+and draw `dashed`; a `textLayers` entry (`DXFText`) takes an optional
+`color`. For content laid out on paper rather than in the model, such as a
+note box, `dxfPaperAxes(drawing.config.plane, coordinateTransform)` returns
+`right`, the drawing X direction that reads left to right in the output
+(bottom to top when vertical), `down` a quarter turn clockwise from it, and
+the output scale along each. Content laid out along them turns with a map
+rotation, as the drawing does. The
+viewer writes its drawing markups this way, on `MARKUP-AREA`, `MARKUP-TEXT`
+and `MARKUP-CLOUD`.
+
 The returned string declares `$DWGCODEPAGE ANSI_1252` in its HEADER — DXF
 has no UTF-8 support before R2007 (AC1021). Encode it with
 `encodeDxfCp1252` before writing it to a file or `Blob`; a plain UTF-8

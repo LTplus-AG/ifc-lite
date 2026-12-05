@@ -33,6 +33,7 @@ A host that embeds or deploys the viewer for its users can choose which features
 | `open.processedModel` | A model the processing server has already processed, opened as soon as the viewer mounts. `sha256` is the SHA-256 of the source IFC (64 hex characters, either case). `bytes` is its size in bytes, a whole number; `0` when unknown (the model then streams and its size shows as unknown). `name` is the non-empty name to show. It needs a processing server: `server.url`, or the build's `VITE_IFC_SERVER_URL`. The IFC itself never reaches the browser: the viewer asks the processing server for the stored result by hash. With `open` set, a `?processed=` or `?model=` in the page URL is ignored and a collaboration link (`?room=`) does not join its room (each logged once), so none of them replaces the host's model. A host entry can also start a model with the `mountViewer` option `processedModel`. The returned handle has `openProcessedModel(model, options?)` to open one later and `setProcessingServerUrl(url)` to change the default processing server. See [opening processed models](./server.md#opening-a-stored-result-without-the-file). |
 | `open.federation` | Several processed models opened together as one federation. `id` names the federation (non-empty, at most 128 characters). `slots` lists 1 to 64 models; the first is the primary model, the others join it. Each slot has `slot` (the host's stable id for it, unique in the federation, at most 128 characters; the loaded model keeps it as its id), `label` (what the model list shows, at most 120 characters), `sha256`, `bytes` and `name` (as in `open.processedModel`), `visible` (whether it starts shown), and an optional `transform`. When `federation` is present the viewer uses it and ignores `processedModel`; see [Opening a federation](#opening-a-federation). |
 | `open.view` | A saved view to show once the models named beside it (`processedModel` or `federation`) have loaded: the camera, which models are shown, the hidden or isolated elements, and section planes. Unlike the rest it is lenient: a view this viewer cannot read (another shape, a newer version) is set aside, the models still open, and a host listening through window messages gets `start-view` `{ state: "refused", reason: "invalid-view", error }`. See [Saved views](#saved-views). Older viewers ignore it. |
+| `clash` | Clash rules the host defines, such as a coordination round's clash matrix: `{ name, rules }`, at most 500 rules. The clash panel lists them under **Project rules: name**, with those whose `enabled` is true selected, and **Run project rules** runs the selection. Each rule has `id` (unique, at most 128 characters), `name`, `a` and `b` (each `{ slots, selector }`: `slots` are slot ids of `open.federation`, `selector` an IFC type selector: `\|`-separated alternatives, each `*` or an IFC type name with an optional leading `!` (exclude) and trailing `*` (prefix), such as `*`, `IfcBeam\|IfcColumn` or `!IfcSpace`; `b: null` checks side A against itself), `mode` (`hard` or `clearance`), `tolerance` (metres, 0 to 1, used instead of the panel's tolerance), `clearance` (must be `null` in `hard` mode and a finite value greater than 0 and at most 10 metres in `clearance` mode), `reportTouch`, `severity` (`critical`, `major`, `minor`, `info`) and `enabled`. A rule reaches only the slots it names; a side without slots matches nothing. A run of selected rules that name a slot with no loaded geometry is refused, naming the slot, rather than reported as clean. The rules hold for the page only and do not change the user's own presets. A malformed rule refuses the configuration. Older viewers ignore it. |
 | `host.origin` | The exact origin of the page that embeds the viewer (`https://…`, or `http:` for `localhost`, `127.0.0.1`, `[::1]`; no path, no trailing slash). The viewer then talks to that page with window messages: see [Talking to the embedding page](#talking-to-the-embedding-page). `host.clashRuns` is `on-submit` (default) or `every-run`. |
 
 Members this version does not know are ignored, so a configuration written for a newer viewer still loads. Members it does know are checked strictly: a malformed `server` or `open` refuses the whole configuration, like any other invalid member.
@@ -136,18 +137,20 @@ New hosts use [`@ifc-lite/host-protocol`](https://github.com/LTplus-AG/ifc-lite/
 
 ## The feature catalogue
 
-Every production build contains `features.json` next to `index.html`. The dev server answers the same path. It lists each switchable feature with a stable id, a group, an English label and a description of what the user loses:
+Every production build contains `features.json` next to `index.html`. The dev server answers the same path. It lists each switchable feature with a stable id, a group, an English label and a description of what the user loses. `translations` holds the same text in other languages by language tag (German, `de`, for every group and feature); fall back to the English text for a language it does not hold. `audience: "deployment"` marks a feature that concerns the deployment (telemetry, third-party services, links to the product) rather than the users' work, so a host can keep it to whoever runs the deployment:
 
 ```json
 {
   "version": 1,
-  "groups": [{ "id": "privacy", "label": "Telemetry and privacy" }],
+  "groups": [{ "id": "privacy", "label": "Telemetry and privacy", "translations": { "de": { "label": "Telemetrie und Datenschutz" } } }],
   "features": [
     {
       "id": "privacy.notice",
       "group": "privacy",
+      "audience": "deployment",
       "label": "Privacy notice",
-      "description": "The first-visit notice about the local action log and hosted analytics."
+      "description": "The first-visit notice about the local action log and hosted analytics.",
+      "translations": { "de": { "label": "Datenschutzhinweis", "description": "Der Hinweis beim ersten Besuch zum lokalen Aktionsprotokoll und zur Analyse." } }
     }
   ]
 }
@@ -155,7 +158,7 @@ Every production build contains `features.json` next to `index.html`. The dev se
 
 Read the catalogue from the viewer build you serve and render your switches from it. Do not hardcode ids: the build you serve is the one that knows which features it can hide. An id is never renamed or reused once shipped.
 
-The source of the catalogue is `apps/viewer/src/lib/features/catalogue.ts`.
+The source of the catalogue is `apps/viewer/src/lib/features/catalogue.ts`, its German text `catalogue.de.ts`.
 
 ## Handing the configuration to the viewer
 

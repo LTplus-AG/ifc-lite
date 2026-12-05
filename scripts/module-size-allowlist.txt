@@ -204,7 +204,6 @@
    636 packages/ids/src/types.ts
    755 packages/ids/src/validation/validator.ts
    425 packages/ifcx/src/federated-composition.ts
-   693 packages/ifcx/src/index.ts
    749 packages/lists/src/engine.ts
    408 packages/mcp/src/server.ts
    470 packages/mcp/src/tools/layer-review.ts
@@ -238,7 +237,7 @@
    951 packages/renderer/src/pipeline.ts
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
-  3591 packages/renderer/src/renderer.ts
+  3589 packages/renderer/src/renderer.ts
    462 packages/renderer/src/scene-raycaster.ts
   3980 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts

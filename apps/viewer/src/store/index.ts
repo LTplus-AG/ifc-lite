@@ -17,8 +17,6 @@ import { createUISlice, type UISlice } from './slices/uiSlice.js';
 import { createHoverSlice, type HoverSlice } from './slices/hoverSlice.js';
 import { createCameraSlice, type CameraSlice } from './slices/cameraSlice.js';
 import { createSectionSlice, type SectionSlice } from './slices/sectionSlice.js';
-import { isFeatureEnabled } from '@/lib/features';
-import { setPhotorealProject } from '@/lib/photoreal/photoreal-settings-store';
 import { registerMutationViewStoreBinding } from './mutation-view-store-binding.js';
 import { peekViewerStore, registerViewerStore, type ViewerStoreApi } from './viewerStoreHandle.js';
 export { customPlaneCenter } from './slices/sectionSlice.js';
@@ -284,12 +282,6 @@ export function getViewerStoreApi(): ViewerStoreApi {
   registerHierarchyLeftSync(store);
   registerDrawingInspectorSheetSync(store);
   registerOverlayCapacity(store);
-  if (isFeatureEnabled('view.render')) {
-    setPhotorealProject(store.getState().models.values());
-    store.subscribe((state, previous) => {
-      if (state.models !== previous.models) setPhotorealProject(state.models.values());
-    });
-  }
   registerMutationViewStoreBinding(store); // views read their model's CURRENT store, not the partial one (#5672)
   registerOverlayThemeSync(store); // `--overlay-*` on <html> follow `theme` in every app that holds the store (#5490)
   registerWorkflowArtifactInvalidation(store);

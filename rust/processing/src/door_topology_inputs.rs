@@ -10,6 +10,7 @@ use ifc_lite_core::{
 };
 
 use super::AuthoredBoundary;
+use crate::spatial_topology::ProductKind;
 use crate::ProcessingSink;
 
 fn is_space_boundary(keyword: &str) -> bool {
@@ -32,6 +33,7 @@ pub struct DoorTopologyInputs {
     host_mesh_ids: BTreeSet<u32>,
     pub(super) recesses: BTreeSet<u32>,
     pub(super) authored: BTreeMap<u32, Vec<AuthoredBoundary>>,
+    pub(super) products: BTreeMap<u32, ProductKind>,
 }
 
 impl DoorTopologyInputs {
@@ -41,6 +43,7 @@ impl DoorTopologyInputs {
         fills: &[(u32, usize, usize)],
         voids: &[(u32, usize, usize)],
         decoder: &mut EntityDecoder<'_>,
+        spatial: bool,
     ) {
         let mut opening_jobs = BTreeSet::new();
         for (id, kind) in jobs {
@@ -50,6 +53,10 @@ impl DoorTopologyInputs {
                 self.doors.entry(id).or_default();
             } else if kind.is_subtype_of(IfcType::IfcOpeningElement) {
                 opening_jobs.insert(id);
+            } else if spatial {
+                if let Some(product) = ProductKind::from_ifc_type(kind) {
+                    self.products.insert(id, product);
+                }
             }
         }
         for &(id, start, end) in fills {
@@ -147,6 +154,7 @@ impl DoorTopologyInputs {
 
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
         self.spaces.contains(&id) || self.openings.contains(&id) || self.host_mesh_ids.contains(&id)
+            || self.products.contains_key(&id)
     }
 }
 

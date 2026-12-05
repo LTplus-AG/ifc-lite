@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Add the refused overlay path to the native DataCloneError (#12460, #12461).
+ * Add a path from a separate diagnostic probe to the native DataCloneError
+ * (#12460, #12461). The probe need not follow the engine's traversal order.
  */
 export function cloneOverlay<T>(value: T, path = 'overlay'): T {
   try {
@@ -42,8 +43,9 @@ function refusedPath(value: unknown, path: string, seen: Set<object>): { path: s
       fallback ??= candidate.path;
     }
   } catch {
-    // swallow-ok: a refused value (such as a revoked proxy) can also throw
-    // during inspection. Keep the nearest known path and original clone error.
+    // swallow-ok: a refused value such as a revoked proxy can fail inspection.
+    // Treat its path as a result so a later sibling cannot hide it.
+    return { path, foundLeaf: true };
   }
   return { path: fallback ?? path, foundLeaf: false };
 }

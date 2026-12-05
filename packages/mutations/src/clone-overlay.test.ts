@@ -44,12 +44,13 @@ describe('#12460 #12461 clone-safe overlay snapshots', () => {
     }));
   });
 
-  it('preserves the original clone error when the rejected value cannot be inspected', () => {
+  it.each([false, true])('reports a revoked proxy with later function present: %s (#12643)', withLaterFunction => {
     const view = new MutablePropertyView(null, 'clone-guard');
     const row = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]);
     const { proxy, revoke } = Proxy.revocable([1], {});
     row.attributes.push(proxy);
     revoke();
+    if (withLaterFunction) row.attributes.push(nonCloneable);
     expect(() => view.snapshotForInspection()).toThrow(expect.objectContaining({
       constructor: DOMException,
       name: 'DataCloneError',

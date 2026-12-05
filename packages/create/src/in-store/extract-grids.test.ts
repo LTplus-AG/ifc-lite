@@ -121,6 +121,19 @@ describe('extractGridAxesForStorey: a file grid (#6232 D3)', () => {
     expect(extractGridAxesForStorey(store, 50).axes).toEqual([]);
   });
 
+  it('shows a grid contained in a sibling storey on this storey too (#12775)', async () => {
+    const source = FILE_GRID
+      .replace("#92=IFCRELCONTAINEDINSPATIALSTRUCTURE('6hQBAVPOr5VxhS3Jl0O47h',$,$,$,(#80),#40);",
+        "#92=IFCRELCONTAINEDINSPATIALSTRUCTURE('6hQBAVPOr5VxhS3Jl0O47h',$,$,$,(#80),#55);")
+      .replace("#91=IFCRELAGGREGATES('5hQBAVPOr5VxhS3Jl0O47h',$,$,$,#40,(#50));",
+        "#55=IFCBUILDINGSTOREY('8hQBAVPOr5VxhS3Jl0O47h',$,'L1',$,$,#51,$,$,.ELEMENT.,3000.);\n#91=IFCRELAGGREGATES('5hQBAVPOr5VxhS3Jl0O47h',$,$,$,#40,(#50,#55));");
+    const store = await parse(source);
+    const { axes, gridIds } = extractGridAxesForStorey(store, 50);
+    expect(gridIds).toEqual([80]);
+    expect(axes.map((a) => a.AxisTag).sort()).toEqual(['1', 'A']);
+    expect(extractGridAxesForStorey(store, 55).axes).toHaveLength(2);
+  });
+
   it('skips a bent polyline axis instead of inventing a straight snap line (#6511 review)', async () => {
     const bent = FILE_GRID.replace('#72=IFCPOLYLINE((#70,#71));', '#69=IFCCARTESIANPOINT((3000.,4000.));\n#72=IFCPOLYLINE((#70,#69,#71));')
       .replace('.RECTANGULAR.', '.IRREGULAR.');

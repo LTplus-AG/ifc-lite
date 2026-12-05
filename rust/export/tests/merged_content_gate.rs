@@ -195,6 +195,20 @@ fn with_pset(tag: &str, value: &str, member: u32) -> Vec<String> {
 }
 
 #[test]
+fn distinct_large_ifcintegers_keep_both_property_sets_12648() {
+    let integer_set = |tag: &str, value: &str| {
+        let lines: Vec<_> = with_pset(tag, "placeholder", 20).into_iter()
+            .map(|line| line.replace("IFCLABEL('placeholder')", &format!("IFCINTEGER({value})"))).collect();
+        (tag.to_owned(), file("IFC4", &lines))
+    };
+    let models = [integer_set("a", "9007199254740992"), integer_set("b", "9007199254740993"),
+                  integer_set("c", "+09007199254740993")];
+    let (out, _) = merge(&models, &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2);
+    assert_eq!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES").len(), 2);
+}
+
+#[test]
 fn a_property_set_is_kept_apart_when_only_a_members_value_was_edited() {
     let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "changed", 21)), &ifc4());
     let sets = lines_of(&out, "IFCPROPERTYSET");

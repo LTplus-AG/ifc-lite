@@ -134,6 +134,17 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdp')}',$,$,$,(#6),#30);`,
   ];
 
+  it('retains distinct IFCINTEGER values beyond binary64 precision (#12648)', async () => {
+    const integerSet = (tag: string, value: string) => withPset(tag, 'placeholder', 20)
+      .map(line => line.replace("IFCLABEL('placeholder')", `IFCINTEGER(${value})`));
+    const a = await model('a', integerSet('a', '9007199254740992'));
+    const b = await model('b', integerSet('b', '9007199254740993'));
+    const c = await model('c', integerSet('c', '+09007199254740993'));
+    const { content } = await merge([a, b, c]);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(linesOf(content, 'IFCRELDEFINESBYPROPERTIES')).toHaveLength(2);
+  });
+
   it('keeps a property set apart when only a member\'s value was edited', async () => {
     const { content, warnings } = await merge([await model('a', withPset('a', 'a', 20)), await model('b', withPset('b', 'changed', 21))]);
     const sets = linesOf(content, 'IFCPROPERTYSET');

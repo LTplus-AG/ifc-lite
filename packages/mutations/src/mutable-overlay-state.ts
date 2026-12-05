@@ -5,6 +5,7 @@
 import { overlayChanged } from './overlay-change-tracker.js';
 import { indexedHistory } from './indexed-mutation-history.js';
 import { materializeOverlay } from './sparse-overlay.js';
+import { cloneOverlay } from './clone-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { NewEntityMap } from './new-entity-map.js';
@@ -367,7 +368,7 @@ export class MutableOverlayState {
   }
 
   protected copyOverlayState(): ReturnType<MutableOverlayState['overlayState']> {
-    return withoutEntityExposure(() => structuredClone(materializeOverlay(this.overlayState())));
+    return withoutEntityExposure(() => cloneOverlay(materializeOverlay(this.overlayState())));
   }
 
   protected restoreOverlayState(state: ReturnType<MutableOverlayState['copyOverlayState']>, revision?: number, changedIds?: ReadonlySet<number> | null): void {

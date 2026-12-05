@@ -25,6 +25,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
+import { ModelBoundsTracker } from './model-bounds-tracker.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import type { BatchedMesh } from './types.js';
 import { MAX_QUANT_EXTENT } from './quantize.js';
@@ -196,7 +197,7 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
       'provenance resolves through the placed source after a model translation');
   });
 
-  it('rejects an exhausted frame before upload and preserves the prior scene (#5010)', () => {
+  it('skips an exhausted frame before upload and preserves the prior scene (#5010, #12668)', () => {
     const scene = new Scene();
     const { device } = fakeDevice();
     const safe = triangle(1, [0, 0, 0]);
@@ -210,13 +211,75 @@ describe('derived batches stay depth-coincident with their base batches (#4832)'
     };
 
     const impossible = triangle(2, [Number.MAX_VALUE, 0, 0]);
-    assert.throws(() => scene.appendToBatches([impossible], device, fakePipeline), /topology-safe GPU frame/);
+    scene.appendToBatches([impossible], device, fakePipeline);
     assert.strictEqual(uploads, 0, 'the rejected append reaches no GPU allocation');
     assert.deepStrictEqual(scene.getBatchedMeshes(), [prior], 'the prior drawable stays published');
     assert.strictEqual(scene.getMeshDataPieces(2), undefined, 'the rejected owner was never published');
 
     scene.appendToBatches([triangle(3, [5, 0, 0], RED)], device, fakePipeline);
     assert.strictEqual(scene.getBatchedMeshes().length, 2, 'a later safe append still succeeds');
+  });
+
+  it('draws the rest of an append or streamed chunk when one mesh has no f32 frame (#12668)', (t) => {
+    const warning = t.mock.method(console, 'warn', () => {});
+    for (const bad of [[Number.NaN, 0, 0], [Infinity, 0, 0], [1e39, 0, 0]] as Array<[number, number, number]>) {
+      const scene = new Scene();
+      const { device } = fakeDevice();
+      const refused = triangle(2, bad);
+      assert.equal(scene.refusesBucketPath(refused, undefined), true);
+      warning.mock.resetCalls();
+      scene.appendToBatches([triangle(1, [0, 0, 0]), refused, refused, triangle(3, [5, 0, 0], RED)], device, fakePipeline);
+      assert.equal(warning.mock.callCount(), 1);
+      assert.match(String(warning.mock.calls[0].arguments[0]), /2 mesh\(es\) of entity #2 have a placed origin/);
+      assert.strictEqual(scene.getMeshDataPieces(2), undefined, `origin ${bad[0]}: the unframeable mesh is never published`);
+      assert.ok(scene.getMeshDataPieces(1) && scene.getMeshDataPieces(3), `origin ${bad[0]}: its neighbours are`);
+      assert.deepStrictEqual(scene.getBatchedMeshes().flatMap((batch) => batch.expressIds).sort(), [1, 3], `origin ${bad[0]}: and draw`);
+
+      const streamed = new Scene();
+      streamed.queueMeshes([triangle(4, [0, 0, 0]), triangle(5, bad), triangle(6, [5, 0, 0], RED)]);
+      assert.doesNotThrow(() => streamed.flushPending(device, fakePipeline, Infinity));
+      assert.strictEqual(streamed.getMeshDataPieces(5), undefined);
+      assert.ok(streamed.getMeshDataPieces(4) && streamed.getMeshDataPieces(6), `origin ${bad[0]}: the chunk's other meshes reach the scene`);
+      assert.deepStrictEqual(streamed.getBatchedMeshes().flatMap((batch) => batch.expressIds).sort(), [4, 6], `origin ${bad[0]}: as drawn fragments`);
+      assert.strictEqual(streamed.hasQueuedMeshes(), false);
+    }
+  });
+
+  it('draws and bounds a mesh by one rule when its vertices cancel an out-of-range origin (#12668)', () => {
+    // World x is about 1e37, inside f32, but the placed origin 3.5e38 is not.
+    const far = Math.fround(-3.4e38), less = Math.fround(-3.39e38);
+    const mesh: MeshData = { ...triangle(8, [3.5e38, 0, 0]), positions: new Float32Array([far, 0, 0, less, 0, 0, far, 1e36, 0]) };
+    const scene = new Scene();
+    const { device } = fakeDevice();
+    scene.appendToBatches([mesh, triangle(1, [0, 0, 0])], device, fakePipeline);
+    const tracker = new ModelBoundsTracker({ meshBounds: () => null, pointCloudBounds: () => null });
+    tracker.updateFromMeshes([mesh]);
+    const drawn = scene.getBatchedMeshes().some((batch) => batch.expressIds.includes(8));
+    const bounded = tracker.get() !== null;
+    assert.strictEqual(drawn, bounded, 'the scene and model bounds agree on the mesh');
+    assert.strictEqual(drawn, false, 'an origin past f32 is not drawn, whatever its vertices');
+  });
+
+  it('refuses a mesh for its placed origin alone, so callers that pre-check agree with the append (#12668)', () => {
+    const scene = new Scene();
+    const { device } = fakeDevice();
+    scene.appendToBatches([triangle(1, [0, 0, 0])], device, fakePipeline); // a shared frame exists
+    const sliver = (origin: [number, number, number]): MeshData => ({ ...triangle(2, origin),
+      positions: new Float32Array([0, 0, 0, 0.000001, 0, 0, 0, 1, 0, 1000, 0, 0, 1010, 0, 0, 1000, 10, 0]),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]) });
+    const cases: Array<[[number, number, number], boolean]> = [
+      [[0, 0, 0], false], [[800_000_000, 0, 0], false], [[3.4e38, -3.4e38, 0], false],
+      [[3.5e38, 0, 0], true], [[Number.NaN, 0, 0], true], [[0, 0, -Infinity], true],
+    ];
+    for (const [origin, refused] of cases) {
+      for (const mesh of [triangle(2, origin), sliver(origin), tinyTriangle(2, origin)]) {
+        assert.strictEqual(scene.refusesBucketPath(mesh), refused, `origin ${origin}`);
+        // Why the origin alone decides: a drawable one always has a topology-safe frame.
+        if (!refused) for (const shared of [undefined, [0, 0, 0], [1e30, 0, 0]] as Array<[number, number, number] | undefined>) {
+          assert.ok(topologySafeBatchOrigin([mesh], undefined, shared), `origin ${origin}, shared ${shared}: a frame exists`);
+        }
+      }
+    }
   });
 
   it('uploads a wide mesh in its authored frame when recentering collapses a valid sliver (#6515)', () => {

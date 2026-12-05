@@ -48,6 +48,9 @@ export const OVERLAY_TOKENS = [
   'clash-overlap',
   'paper',
   'paper-ink',
+  'highlight-primary',
+  'highlight-secondary',
+  'highlight-muted',
 ] as const;
 
 export type OverlayToken = (typeof OVERLAY_TOKENS)[number];
@@ -78,6 +81,9 @@ const LIGHT: OverlayPalette = {
   'clash-overlap': '#f52a65',
   paper: '#ffffff',
   'paper-ink': '#1f2335',
+  'highlight-primary': '#2e7de9',
+  'highlight-secondary': '#2e7de9',
+  'highlight-muted': '#9eccff',
 };
 
 /**
@@ -103,8 +109,34 @@ const DARK: OverlayPalette = {
   'clash-overlap': '#f7768e',
   paper: '#16161e',
   'paper-ink': '#c0caf5',
+  'highlight-primary': '#7aa2f7',
+  'highlight-secondary': '#7aa2f7',
+  'highlight-muted': '#9eccff',
 };
 
+/**
+ * THE 3D HIGHLIGHT GROUPS. Three named tokens carry every highlight the
+ * viewer paints on the model itself, so a theme change or a palette review
+ * touches one place:
+ *
+ * - `highlight-primary`: the selection. The re-lit fill of a selected
+ *   element, its outline (visible part at 0.9 alpha, the part behind other
+ *   elements at 0.35) and the fill of its section cap.
+ * - `highlight-secondary`: the hover pre-highlight outline (0.5 alpha, never
+ *   drawn through occluders). Same hue as the selection, so hover reads as
+ *   "this is what a click selects".
+ * - `highlight-muted`: the lighter wash, on the section cap of the hovered
+ *   element.
+ *
+ * Why a blue in an ink-and-paper system: the IFClite system keeps its one
+ * red for emphasis in the chrome (the mark's roof), and neutrals cannot tell
+ * a selected element from the model's own greys, so the selection stays one
+ * cool hue, apart from the red and from the clash, IDS and status hues. The
+ * values are the earlier selection fill per theme (3:1 or better on the
+ * canvas, see `overlay-theme.contrast.test.ts`); the outline and the cap,
+ * fixed `#4d9eff` before, now follow the same token. Alphas and every rule of
+ * which element is highlighted are unchanged.
+ */
 export const OVERLAY_PALETTES: Readonly<Record<ThemeMode, OverlayPalette>> = {
   light: LIGHT,
   dark: DARK,

@@ -53,8 +53,9 @@ const GEOMETRY_OUTPUT_REVISION = 6;
  *     discriminate the key or a skipped display cache would be served where a
  *     full-fidelity build is expected (and vice versa).
  *   - `compactRecords`: the entry holds compact GPU records (cache v29 rows a reopen
- *     pages again). A lookup expects them from `compactGeometryExpected`; a write keys
- *     by the records its load returned. An f32 load keys apart and never reads one.
+ *     pages again). A lookup serves one only as `servableCacheEntries` allows (a
+ *     compact load whose compact code loaded), else the f32 entry, which any load
+ *     serves; a write keys by the records its load returned.
  *   - `tessellationTier`: the load-time vertex-density tier (auto-low for heavy
  *     models, or a `?geomTier=` override). A model meshed at `low` has different
  *     bytes than at `medium`, so the tier must discriminate the key or a coarse

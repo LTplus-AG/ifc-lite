@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { canRunWorkerPool, inSmallFileTier } from '@ifc-lite/geometry';
+import { isCompactCellSize } from '@ifc-lite/geometry/compact';
 
 /** Where a load runs: whether this environment has the geometry worker pool, the only meshing path that makes compact records. */
 export interface CompactLoadEnv {
@@ -27,22 +28,55 @@ export function compactCellSizeOnce(kind: 'primary' | 'federated', byteLength: n
   return () => (outcome ??= compactCellSizeForLoad(kind, byteLength, options));
 }
 
+/** The two warm-reopen entries of one source: compact rows (`-cg`) or exact f32 meshes. */
+export type CacheEntryKind = 'compact' | 'f32';
+
+/** What the cache lookup knows when it picks an entry. */
+export interface CacheLookupFacts {
+  /** `compactGeometryExpected`: a primary load past the small-file tier, with the geometry worker pool. */
+  compactLoad: boolean;
+  /** The compact code (decoder and page code) loaded for this load; asked only when a compact entry exists. */
+  codeAvailable: boolean;
+  compactEntry: boolean;
+  f32Entry: boolean;
+}
+
 /**
- * The cache entry a load may serve and the key it is filed under. A load that asks for compact records reads its
- * compact entry (`-cg`). With none, it reads the f32 entry: a write keys by the records its load returned, so a load
- * that made none files there (its compact code failed or stalled, or the encoder refused every mesh). An f32 entry
- * holds no compact rows, so any load serves it: its reopen hits instead of parsing again, and stays f32 until the
- * entry is rewritten.
+ * The cache entries a load can serve, in the order it tries them; the first is served, an empty list is a miss and the
+ * load parses. Every kind returned is one the loader serves, so nothing is picked and then refused:
+ * - the compact entry, first, when the load is a compact load, the entry exists and the compact code is available
+ *   (its meshes page again on reopen, which needs that code; a federated, small-tier or no-pool load never reads it);
+ * - the f32 entry, whenever it exists: it holds no compact rows, so any load serves it (as f32 meshes, until a parse
+ *   rewrites it).
+ * A miss writes the key of the records its parse returned (`-cg` only if it made compact rows), never the key it looked up.
+ */
+export function servableCacheEntries({ compactLoad, codeAvailable, compactEntry, f32Entry }: CacheLookupFacts): CacheEntryKind[] {
+  const kinds: CacheEntryKind[] = [];
+  if (compactLoad && compactEntry && codeAvailable) kinds.push('compact');
+  if (f32Entry) kinds.push('f32');
+  return kinds;
+}
+
+/**
+ * The loader's cache lookup: gathers `servableCacheEntries`' facts and returns its first entry (or a miss). It reads
+ * the compact entry only for a compact load, asks for the compact code (`compactSize`, the load's one outcome) only
+ * when that entry exists, and reads the f32 entry only when the compact one is not served: the f32 entry is last in
+ * the order, so it changes nothing before then. A load serving f32 never waits on the compact code unless a compact
+ * entry was there to try.
  */
 export async function findServableCacheEntry<T>(
-  compactKey: boolean,
+  compactLoad: boolean,
   keyFor: (compactRecords: boolean) => string,
   read: (key: string) => Promise<T | null>,
-): Promise<{ entry: T | null; key: string; compact: boolean }> {
-  const key = keyFor(compactKey), entry = await read(key);
-  if (entry || !compactKey) return { entry, key, compact: compactKey };
-  const f32Key = keyFor(false);
-  return { entry: await read(f32Key), key: f32Key, compact: false };
+  compactSize: () => Promise<number | undefined>,
+): Promise<{ entry: T | null; key: string }> {
+  const compact = compactLoad ? await read(keyFor(true)) : null;
+  const codeAvailable = compact !== null && isCompactCellSize(await compactSize());
+  const f32 = compact !== null && codeAvailable ? null : await read(keyFor(false));
+  const [served] = servableCacheEntries({ compactLoad, codeAvailable, compactEntry: compact !== null, f32Entry: f32 !== null });
+  if (served === 'compact') return { entry: compact, key: keyFor(true) };
+  if (served === 'f32') return { entry: f32, key: keyFor(false) };
+  return { entry: null, key: keyFor(compactLoad) }; // a miss: the key names nothing served; the parse writes by its records
 }
 
 /** A load's environment and, for tests, how it fetches the compact code. */

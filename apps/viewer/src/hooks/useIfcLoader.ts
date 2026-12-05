@@ -1117,11 +1117,12 @@ export function useIfcLoader() {
       // to FORMAT_VERSION so a format bump invalidates stale entries (e.g. v5
       // added the geometryClass tag the Model/Types switch needs).
       // Compact rows (cache v29) live under their own key (`-cg`): an f32 load (small-file tier, federated) never reads them.
-      // The write keys by the records the load returned, as its telemetry does: a load that made none files under the f32 key, which a later compact miss serves (`findServableCacheEntry`).
+      // The lookup serves the first of `servableCacheEntries` (compact if it exists and its code loads, else f32 if it exists, else a miss);
+      // the write keys by the records the parse returned, as its telemetry does: a load that made none files under the f32 key.
       const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(buffer.byteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
       const compactKey = compactGeometryExpected(target.kind, loadedBufferByteLength);
       const cacheKey = cacheKeyFor(compactKey);
-      const compactSizeForLoad = compactCellSizeOnce(target.kind, loadedBufferByteLength); // shared by a cache hit and the parse it falls back to: one stall, one wait
+      const compactSizeForLoad = compactCellSizeOnce(target.kind, loadedBufferByteLength); // shared by the lookup and the parse it falls back to: one stall, one wait
       console.log(`[useIfc] loadFile "${file.name}" session=${currentSession} mergeLayers=${mergeLayersAtLoad} geomMode=${geometryModeAtLoad} tier=${loadTessellationTier ?? 'medium'} cacheKey=${cacheKey}`);
 
       // Decide the cache tier ONCE (single source of truth for read + write, see
@@ -1147,7 +1148,7 @@ export function useIfcLoader() {
         setProgress({ phase: 'Checking cache', percent: 5 });
         loadStage = 'cache-lookup';
         const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookup's awaits: a removal during them supersedes the hit
-        const { entry: cacheResult, key: servedKey, compact: servedCompact } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached));
+        const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad));
         if (cacheResult) {
           // The O(1) spread key only KEYS the lookup — it can't see a
           // byte-length-preserving in-place edit between its sample windows —
@@ -1180,15 +1181,11 @@ export function useIfcLoader() {
                 return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
                   loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
               })
-              // A compact entry's meshes page again on reopen: the page code first. If it stalls or fails, the entry is kept
-              // and the load parses as an f32 miss (reading it would wait on the same code, and its error would delete the entry).
+              // The lookup served only an entry this load can read (a compact one only once its page code loaded).
               // The model's epoch is taken before the lookup (`lookupEpoch`), as `loadFromCache` takes it before its own awaits: a discard during either supersedes.
-              : await (async () => {
-                const size = servedCompact ? await compactSizeForLoad() : undefined;
-                if (instancedShardSupplyToken(modelId).epoch !== lookupEpoch) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
-                if (servedCompact && !isCompactCellSize(size)) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false };
-                return loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
-              })();
+              : instancedShardSupplyToken(modelId).epoch !== lookupEpoch
+                ? { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }
+                : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
             // `loadFromCache` returns the SAME `{ success: false }` for a
             // superseded load as for an ordinary miss, so branching on
             // `success` alone would send a superseded load on to a full

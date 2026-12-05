@@ -23,14 +23,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of the single <script type=\"module\" src> chunk of apps/viewer/dist/index.html",
-      "ceiling": 2012040,
+      "ceiling": 1975659,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "a50001da9a4fe85cc2a6cefd4215d49f63c3b32f",
-        "measuredAt": "2026-11-20T18:38:09.350Z"
+        "commit": "6bb8ae272f1dbbc7700357f94045a77048967c22",
+        "measuredAt": "2026-12-05T11:19:27.131Z"
       }
     },
     {

@@ -1117,7 +1117,7 @@ export function useIfcLoader() {
       // to FORMAT_VERSION so a format bump invalidates stale entries (e.g. v5
       // added the geometryClass tag the Model/Types switch needs).
       // Compact rows (cache v29) live under their own key (`-cg`): an f32 load (small-file tier, federated) never reads them.
-      // The write keys by the records the load returned, as its telemetry does: an f32 fallback files under the f32 key, served when the code fails again (`findServableCacheEntry`).
+      // The write keys by the records the load returned, as its telemetry does: a load that made none files under the f32 key, which a later compact miss serves (`findServableCacheEntry`).
       const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(buffer.byteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
       const compactKey = compactGeometryExpected(target.kind, loadedBufferByteLength);
       const cacheKey = cacheKeyFor(compactKey);
@@ -1147,7 +1147,7 @@ export function useIfcLoader() {
         setProgress({ phase: 'Checking cache', percent: 5 });
         loadStage = 'cache-lookup';
         const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookup's awaits: a removal during them supersedes the hit
-        const { entry: cacheResult, key: servedKey, compact: servedCompact } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad));
+        const { entry: cacheResult, key: servedKey, compact: servedCompact } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached));
         if (cacheResult) {
           // The O(1) spread key only KEYS the lookup — it can't see a
           // byte-length-preserving in-place edit between its sample windows —

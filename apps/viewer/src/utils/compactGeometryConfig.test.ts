@@ -120,97 +120,101 @@ describe('the cache entry a load may serve', () => {
     const reads: string[] = [];
     return { reads, read: async (key: string) => { reads.push(key); return entries[key] ?? null; } };
   }
-  /** The load's compact outcome, counting how often it is asked. */
-  function outcome(size: number | undefined) {
-    const asked = { count: 0 };
-    return { asked, compactSize: async () => { asked.count++; return size; } };
-  }
 
-  it('serves the compact entry of a load that asks for compact records, without waiting on the compact code', async () => {
-    const c = cache({ 'k-cg': 'compact rows', k: 'f32 meshes' }), o = outcome(COMPACT_CELL_METRES);
-    assert.deepEqual(await findServableCacheEntry(true, keyFor, c.read, o.compactSize), { entry: 'compact rows', key: 'k-cg', compact: true });
+  it('serves the compact entry of a load that asks for compact records', async () => {
+    const c = cache({ 'k-cg': 'compact rows', k: 'f32 meshes' });
+    assert.deepEqual(await findServableCacheEntry(true, keyFor, c.read), { entry: 'compact rows', key: 'k-cg', compact: true });
     assert.deepEqual(c.reads, ['k-cg']);
-    assert.equal(o.asked.count, 0, 'the hit path decides about the page code itself');
   });
 
-  it('serves the f32 entry a failed compact load filed when the compact code is unavailable again', async () => {
-    const c = cache({ k: 'f32 meshes' }), o = outcome(undefined);
-    assert.deepEqual(await findServableCacheEntry(true, keyFor, c.read, o.compactSize), { entry: 'f32 meshes', key: 'k', compact: false });
-    assert.deepEqual(c.reads, ['k-cg', 'k']);
+  it('serves the f32 entry when there is no compact one: it holds no compact rows, so any load can read it', async () => {
+    const c = cache({ k: 'f32 meshes' });
+    assert.deepEqual(await findServableCacheEntry(true, keyFor, c.read), { entry: 'f32 meshes', key: 'k', compact: false });
+    assert.deepEqual(c.reads, ['k-cg', 'k'], 'one extra read, on a compact miss only');
   });
 
-  it('parses compact instead of serving that f32 entry when the compact code is available', async () => {
-    const c = cache({ k: 'f32 meshes' }), o = outcome(COMPACT_CELL_METRES);
-    assert.equal((await findServableCacheEntry(true, keyFor, c.read, o.compactSize)).entry, null);
+  it('misses when neither entry exists (a cold load)', async () => {
+    const c = cache({});
+    assert.equal((await findServableCacheEntry(true, keyFor, c.read)).entry, null);
   });
 
-  it('misses without waiting on the compact code when neither entry exists (a cold load)', async () => {
-    const c = cache({}), o = outcome(undefined);
-    assert.equal((await findServableCacheEntry(true, keyFor, c.read, o.compactSize)).entry, null);
-    assert.equal(o.asked.count, 0, 'the code is fetched beside the engine, not before it');
-  });
-
-  it('reads only the f32 key for an f32 load (small-file tier, federated)', async () => {
-    const c = cache({ 'k-cg': 'compact rows', k: 'f32 meshes' }), o = outcome(COMPACT_CELL_METRES);
-    assert.deepEqual(await findServableCacheEntry(false, keyFor, c.read, o.compactSize), { entry: 'f32 meshes', key: 'k', compact: false });
+  it('reads only the f32 key for an f32 load (small-file tier, federated, no worker pool)', async () => {
+    const c = cache({ 'k-cg': 'compact rows', k: 'f32 meshes' });
+    assert.deepEqual(await findServableCacheEntry(false, keyFor, c.read), { entry: 'f32 meshes', key: 'k', compact: false });
     assert.deepEqual(c.reads, ['k']);
-    assert.equal(o.asked.count, 0);
   });
 });
 
 /**
- * The loader's cache and telemetry wiring for one load past the tier (`useIfcLoader`): the lookup reads the entry
- * `findServableCacheEntry` picks for its expected records, the engine takes the load's one compact outcome, and the
- * write key and `compact_records` both follow the records the run returned (`compactRecordsSeen`).
+ * The loader's cache and telemetry wiring (`useIfcLoader`) for a cold load past the tier and its reopen: the lookup
+ * reads the entry `findServableCacheEntry` picks, the engine takes the load's one compact outcome, the write key and
+ * `compact_records` both follow the records the run returned (`compactRecordsSeen`), and the reopen looks the file up again.
  */
-async function cacheAndTelemetry(options: CompactLoadOptions, returned: (size: number | undefined) => MeshData[], stored: Record<string, string>, advance?: () => Promise<void>) {
+async function coldThenReopen(options: CompactLoadOptions, returned: (size: number | undefined) => MeshData[], advance?: () => void) {
   const keyFor = (compact: boolean) => buildGeometryCacheKey(LARGE, 'abc', false, undefined, false, undefined, compact);
+  const stored = new Map<string, string>();
   const reads: string[] = [];
-  const read = async (key: string) => { reads.push(key); return stored[key] ?? null; };
+  const read = async (key: string) => { reads.push(key); return stored.get(key) ?? null; };
+  const expected = compactGeometryExpected('primary', LARGE, options);
   const sizeForLoad = compactCellSizeOnce('primary', LARGE, options);
-  const pending = findServableCacheEntry(compactGeometryExpected('primary', LARGE, options), keyFor, read, sizeForLoad);
-  await advance?.();
-  const lookup = await pending;
-  const engine = sizeForLoad(); // engine init: the load's one outcome. Nothing advances the clock again, so a second wait would hang.
+  const cold = await findServableCacheEntry(expected, keyFor, read);
+  assert.equal(cold.entry, null, 'a cold load misses');
+  const coldReads = reads.splice(0);
+  const engine = sizeForLoad(); // engine init: the load's one outcome
+  advance?.();
   const records = compactRecordsSeen();
   records.add(returned(await engine));
-  return { reads, served: lookup.entry, writeKey: keyFor(records.produced()), compactRecords: records.produced(), f32Key: keyFor(false), compactKey: keyFor(true) };
+  const writeKey = keyFor(records.produced());
+  stored.set(writeKey, 'the cold load\'s entry');
+  const reopen = await findServableCacheEntry(expected, keyFor, read);
+  return { coldReads, writeKey, compactRecords: records.produced(), reopen, f32Key: keyFor(false), compactKey: keyFor(true) };
 }
 
-describe('each f32 fallback keys its cache entry and reports its telemetry as f32', () => {
+describe('each f32 fallback keys its cache entry as f32, reports false, and reopens warm', () => {
   const f32 = () => [{ positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) } as unknown as MeshData];
+  /** A worker-pool run: compact shells once the encoder is on. */
   const shells = (size: number | undefined) => (size === undefined ? f32() : [{ ...f32()[0], compact: { row: 0 } } as unknown as MeshData]);
 
-  it('no worker pool: looks up and writes the f32 key, reports false, and never fetches the compact code', async () => {
+  it('no worker pool: the f32 key throughout, false, and the compact code never fetched', async () => {
     let fetched = 0;
-    const r = await cacheAndTelemetry({ workerPool: false, loadCode: async () => { fetched++; return COMPACT_CELL_METRES; } }, f32, {});
-    assert.deepEqual(r.reads, [r.f32Key]);
+    const r = await coldThenReopen({ workerPool: false, loadCode: async () => { fetched++; return COMPACT_CELL_METRES; } }, f32);
+    assert.deepEqual(r.coldReads, [r.f32Key]);
     assert.equal(r.writeKey, r.f32Key);
     assert.equal(r.compactRecords, false);
+    assert.deepEqual(r.reopen, { entry: 'the cold load\'s entry', key: r.f32Key, compact: false });
     assert.equal(fetched, 0);
   });
 
-  it('compact code fails to fetch: serves the f32 entry an earlier fallback wrote, writes the f32 key, reports false', async (t) => {
+  it('compact code fails to fetch: writes the f32 key, reports false, and the reopen serves it', async (t) => {
     t.mock.method(console, 'warn', () => {});
-    const r = await cacheAndTelemetry({ ...POOL, loadCode: () => Promise.reject(new Error('chunk 404')) }, shells, { [buildGeometryCacheKey(LARGE, 'abc', false, undefined, false, undefined, false)]: 'f32 meshes' });
-    assert.deepEqual(r.reads, [r.compactKey, r.f32Key]);
-    assert.equal(r.served, 'f32 meshes');
+    const r = await coldThenReopen({ ...POOL, loadCode: () => Promise.reject(new Error('chunk 404')) }, shells);
     assert.equal(r.writeKey, r.f32Key);
     assert.equal(r.compactRecords, false);
+    assert.equal(r.reopen.key, r.f32Key);
+    assert.ok(r.reopen.entry);
   });
 
-  it('compact code stalls: one 10 s wait, then the f32 key and false', async (t) => {
+  it('compact code stalls: one 10 s wait, then the f32 key, false, and a warm reopen', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const r = await cacheAndTelemetry({ ...POOL, loadCode: () => new Promise<number>(() => {}) }, shells, { [buildGeometryCacheKey(LARGE, 'abc', false, undefined, false, undefined, false)]: 'f32 meshes' }, async () => { await new Promise<void>((resolve) => setImmediate(resolve)); t.mock.timers.tick(10_000); });
-    assert.equal(r.served, 'f32 meshes');
+    const r = await coldThenReopen({ ...POOL, loadCode: () => new Promise<number>(() => {}) }, shells, () => t.mock.timers.tick(10_000));
     assert.equal(r.writeKey, r.f32Key);
     assert.equal(r.compactRecords, false);
+    assert.equal(r.reopen.key, r.f32Key);
+    assert.ok(r.reopen.entry);
   });
 
-  it('a pool and the compact code: the compact key and true (the control)', async () => {
-    const r = await cacheAndTelemetry({ ...POOL, loadCode: async () => COMPACT_CELL_METRES }, shells, {});
-    assert.deepEqual(r.reads, [r.compactKey, r.f32Key]);
+  it('the encoder refuses every mesh (code loaded, no compact row): the f32 key, false, and the reopen still hits', async () => {
+    const r = await coldThenReopen({ ...POOL, loadCode: async () => COMPACT_CELL_METRES }, f32);
+    assert.equal(r.writeKey, r.f32Key);
+    assert.equal(r.compactRecords, false);
+    assert.deepEqual(r.reopen, { entry: 'the cold load\'s entry', key: r.f32Key, compact: false }, 'served, not parsed again on every reopen');
+  });
+
+  it('a pool and the compact code: the compact key, true, and the reopen pages it (the control)', async () => {
+    const r = await coldThenReopen({ ...POOL, loadCode: async () => COMPACT_CELL_METRES }, shells);
+    assert.deepEqual(r.coldReads, [r.compactKey, r.f32Key]);
     assert.equal(r.writeKey, r.compactKey);
     assert.equal(r.compactRecords, true);
+    assert.deepEqual(r.reopen, { entry: 'the cold load\'s entry', key: r.compactKey, compact: true });
   });
 });

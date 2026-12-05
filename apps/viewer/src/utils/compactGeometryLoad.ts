@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { canRunWorkerPool, inSmallFileTier } from '@ifc-lite/geometry';
-import { isCompactCellSize } from '@ifc-lite/geometry/compact';
 
 /** Where a load runs: whether this environment has the geometry worker pool, the only meshing path that makes compact records. */
 export interface CompactLoadEnv {
@@ -30,20 +29,20 @@ export function compactCellSizeOnce(kind: 'primary' | 'federated', byteLength: n
 
 /**
  * The cache entry a load may serve and the key it is filed under. A load that asks for compact records reads its
- * compact entry (`-cg`). With none, it reads the f32 entry that a load whose compact code failed filed (a write keys
- * by the records its load returned). That entry serves only when this load cannot get the compact code either
- * (`compactSize`, the load's one outcome of it); a load that has the code parses compact instead.
+ * compact entry (`-cg`). With none, it reads the f32 entry: a write keys by the records its load returned, so a load
+ * that made none files there (its compact code failed or stalled, or the encoder refused every mesh). An f32 entry
+ * holds no compact rows, so any load serves it: its reopen hits instead of parsing again, and stays f32 until the
+ * entry is rewritten.
  */
 export async function findServableCacheEntry<T>(
   compactKey: boolean,
   keyFor: (compactRecords: boolean) => string,
   read: (key: string) => Promise<T | null>,
-  compactSize: () => Promise<number | undefined>,
 ): Promise<{ entry: T | null; key: string; compact: boolean }> {
   const key = keyFor(compactKey), entry = await read(key);
   if (entry || !compactKey) return { entry, key, compact: compactKey };
-  const f32Key = keyFor(false), f32Entry = await read(f32Key);
-  return { entry: f32Entry && !isCompactCellSize(await compactSize()) ? f32Entry : null, key: f32Key, compact: false };
+  const f32Key = keyFor(false);
+  return { entry: await read(f32Key), key: f32Key, compact: false };
 }
 
 /** A load's environment and, for tests, how it fetches the compact code. */

@@ -143,7 +143,7 @@ const modelConvert: Tool = {
   name: 'model_convert',
   title: 'Convert schema version',
   description:
-    'Convert, upgrade or downgrade a model to another IFC schema version (IFC2X3, IFC4, IFC4X3) and write it, pending edits included. Returns the loss report: which entity types are kept, mapped, replaced or dropped. Refuses when a type has no representation in the target and cannot be dropped.',
+    'Write the model and pending edits in the target IFC schema. Reports conversions and losses. Refuses types the target cannot represent or drop.',
   scope: 'export',
   annotations: FILE_WRITE_ANNOTATIONS,
   inputSchema: {
@@ -173,7 +173,7 @@ const modelConvert: Tool = {
         },
       },
     },
-    converted: { type: 'array', description: 'lossReport rows (kind renamed) for records written as another type with nothing lost.', items: { type: 'object' } },
+    converted: { type: 'array', description: 'Lossless type changes in lossReport row format.', items: { type: 'object' } },
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_convert');

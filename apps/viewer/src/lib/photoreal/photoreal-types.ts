@@ -6,6 +6,8 @@
 
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealBlocker } from './photoreal-watch.js';
+import type { PhotorealSettings } from './photoreal-settings.js';
+import type { PhotorealHdri } from './photoreal-settings-store.js';
 
 export interface PhotorealStats {
   status: string;
@@ -29,22 +31,34 @@ export interface PhotorealStats {
   /** True while the tracer is paused for navigation. */
   paused: boolean;
   sunClamped: boolean;
+  /** The chosen HDRI could not be decoded; the sky is lighting the scene. */
+  hdriFailed: boolean;
 }
 
 export interface PhotorealSessionOptions {
   renderer: Renderer;
   /** The viewer's frame options (visibility, environment), read on each sync. */
   renderOptions: () => RenderOptions;
-  maxSamples?: number;
+  /** The active project settings and its restored environment asset. */
+  settings: () => PhotorealSettings;
+  hdri: () => PhotorealHdri | null;
   onStats?: (stats: PhotorealStats) => void;
   /**
-   * The viewer now shows something Render mode cannot reproduce (a section, a
-   * shifted lens) or nothing at all. The host stops the session. Geometry and
-   * visibility edits do not come here: the session re-collects them itself.
+   * The viewer now shows something Render mode cannot reproduce (a section
+   * or world context) or nothing at all. The host stops the session. The
+   * session re-collects geometry and visibility edits itself.
    */
   onInvalidated?: (reason: PhotorealBlocker) => void;
   /** The view is composited into a world context (the Cesium globe) Render cannot trace. */
   worldContext?: () => boolean;
   /** Tracing failed after start (device loss, out of memory, pipeline error). */
   onError?: (error: Error) => void;
+}
+
+export function initialPhotorealStats(): PhotorealStats {
+  return {
+    status: 'preparing', samples: 0, triangles: 0, groups: 0, pieces: 0,
+    backend: 'worker', sharedDevice: false, completedScans: 0, sceneRevision: 0, presentedSceneRevision: 0,
+    collectMs: 0, firstSampleMs: null, settleToSmoothMs: null, paused: false, sunClamped: false, hdriFailed: false,
+  };
 }

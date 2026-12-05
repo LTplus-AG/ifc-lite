@@ -24,8 +24,8 @@ const VIEW_IDS = [
   'view:rotate-right', 'view:move-georef', 'view:follow-work',
 ] as const;
 
-const originalCallbacks = useViewerStore.getState().cameraCallbacks;
-afterEach(() => useViewerStore.setState({ cameraCallbacks: originalCallbacks }));
+const originalState = useViewerStore.getState();
+afterEach(() => { useViewerStore.setState(originalState, true); });
 
 describe('shared View palette commands (#5870)', () => {
   it('keeps every View row in browse order and gates the 3D world row on availability', () => {
@@ -35,12 +35,10 @@ describe('shared View palette commands (#5870)', () => {
 
     const unavailable = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {});
     const available = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: true }, () => {});
-    // Render (#12386) needs a registered viewer renderer; none exists in this test.
-    const withoutRenderer = VIEW_IDS.filter((id) => id !== 'view:render');
     assert.deepEqual(unavailable.filter((command) => command.category === 'View').map((command) => command.id),
-      withoutRenderer.filter((id) => id !== 'view:world'));
+      VIEW_IDS.filter((id) => id !== 'view:world'));
     assert.deepEqual(available.filter((command) => command.category === 'View').map((command) => command.id),
-      withoutRenderer);
+      [...VIEW_IDS]);
     for (const row of available.filter((command) => command.category === 'View')) {
       const definition = tableRows.find((command) => command.id === row.id);
       assert.ok(definition);
@@ -48,6 +46,15 @@ describe('shared View palette commands (#5870)', () => {
       assert.equal(row.icon, definition.icon);
       assert.equal(row.shortcut, 'shortcut' in definition ? definition.shortcut : undefined);
     }
+  });
+
+  it('opens the Render settings panel from the palette (#12386)', () => {
+    const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false, renderActive: true }, () => {})
+      .find((command) => command.id === 'view:render');
+    assert.ok(renderCommand);
+    assert.equal(renderCommand.stateKey, 'commandPalette.state.on');
+    renderCommand.action();
+    assert.equal(useViewerStore.getState().sidebarActivePanel, 'render');
   });
 
   it('routes a camera preset through the registered viewport callback', () => {

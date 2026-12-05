@@ -20,6 +20,7 @@ export const assistantSourcesDe = {
   "assistantSources.boundaryPresentation": "Gespeicherte Kameraansichten für die Präsentation; es liegt kein Analyseergebnis vor.",
   "assistantSources.boundaryAssistant": "Der Assistent selbst. Gespeicherte Gespräche werden wieder geöffnet und nicht als Belege angehängt.",
   "assistantSources.boundaryEnvironment": "Anzeigeeinstellungen für Himmel, Beleuchtung und Sonnenzeit. Es wird keine Sonnenanalyse aufgezeichnet und die Anzeigeeinstellungen beziehen sich nicht auf die Tageslichtleistung.",
+  "assistantSources.boundaryRender": "Rendereinstellungen steuern das Erscheinungsbild des Bildes. Sie liefern dem Assistenten keine Analyseergebnisse.",
   "assistantSources.boundaryIdsStudio": "IDS-Erstellung. Das Bearbeiten eines Anforderungsdokuments führt zu keinem Analyseergebnis; Führen Sie es in der Validierung aus, um zu besprechen, was es findet.",
   "assistantSources.boundaryInflux": "Experimentelle InfluxDB-Telemetrie. Die Messwerte werden mit einem reinen Sitzungstoken abgerufen und nicht mit dem Assistenten geteilt.",
 } satisfies Catalogue;

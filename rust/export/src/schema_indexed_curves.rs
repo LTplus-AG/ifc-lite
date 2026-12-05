@@ -28,6 +28,7 @@
 //! order.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_ref, slot_unset};
@@ -172,9 +173,8 @@ impl IndexedCurves {
             crate::step_log::read_slots(&String::from_utf8_lossy(&content[start..end]))
                 .map(|(_, slots)| slots)
         };
-        let mut lists: HashMap<u32, Option<Vec<String>>> = HashMap::new();
+        let mut lists = HashMap::new();
         let mut out = Self::default();
-        let mut point_ids: HashMap<(u32, usize), u32> = HashMap::new();
         let mut naming: HashMap<u32, usize> = HashMap::new();
         for id in order {
             let Some(slots) = read(id).filter(|s| s.len() == 3) else {
@@ -196,9 +196,9 @@ impl IndexedCurves {
                             c.len() == dim && c.iter().all(|x| coordinate(x).is_some())
                         })
                     }))
-                .then(|| members.iter().map(|m| m.trim().to_string()).collect())
+                .then(|| members.into_iter().map(|text| (text, None)).collect::<Vec<_>>())
             });
-            let Some(points) = points.as_deref() else {
+            let Some(points) = points.as_deref_mut() else {
                 continue;
             };
             let through = match read_segments(&slots[1]) {
@@ -214,23 +214,23 @@ impl IndexedCurves {
             if through.len() < 2 || through.iter().any(|i| !(1..=points.len()).contains(i)) {
                 continue;
             }
-            let mut refs = Vec::new();
-            for &index in &through {
-                let p = match point_ids.get(&(list, index)) {
-                    Some(&p) => p,
+            let mut line = format!("#{id}=IFCPOLYLINE((");
+            for (position, index) in through.into_iter().enumerate() {
+                let (coordinates, point_id) = &mut points[index - 1];
+                let point = match *point_id {
+                    Some(point) => point,
                     None => {
-                        let Some(p) = allocate() else {
-                            return Self::default();
-                        };
-                        point_ids.insert((list, index), p);
-                        out.added.push(format!("#{p}=IFCCARTESIANPOINT({});", points[index - 1]));
-                        p
+                        let Some(point) = allocate() else { return Self::default(); };
+                        out.added.push(format!("#{point}=IFCCARTESIANPOINT({});", coordinates.trim()));
+                        *point_id = Some(point);
+                        point
                     }
                 };
-                refs.push(format!("#{p}"));
+                if position > 0 { line.push(','); }
+                write!(line, "#{point}").expect("writing to String cannot fail");
             }
-            out.written
-                .insert(id, format!("#{id}=IFCPOLYLINE(({}));", refs.join(",")));
+            line.push_str("));");
+            out.written.insert(id, line);
             out.dropped_flags += usize::from(populated(slots.get(2)));
             *naming.entry(list).or_insert(0) += 1;
         }

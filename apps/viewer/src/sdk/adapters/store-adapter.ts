@@ -9,7 +9,7 @@
  * coherently into a single export.
  */
 
-import { StoreEditor } from '@ifc-lite/mutations';
+import { StoreEditor, storeHasSourceEntity } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import {
   addDoorToStore,
@@ -49,7 +49,7 @@ import { entityForPath, pathForGuid } from '@/lib/collab/entity-paths.js';
 import { ensureSourceRoomEntities, initialRoomAttributes } from './store-adapter-collab.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { mutationDenialMessage, mutationPermission } from '../../store/mutation-permission.js';
-import { recordResolvedModellingCommit } from '@/store/slices/mutation-modelling-records';
+import { recordResolvedModellingCommit, removeProductWithHistory } from '@/store/slices/mutation-modelling-records';
 import { mirrorNewRoofDefinition } from '@/store/slices/mutation-roof';
 import { toast } from '@/components/ui/toast';
 import { trackImplicitWallJoins } from './store-adapter-wall-autojoin.js';
@@ -266,14 +266,22 @@ export function createStoreAdapter(store: StoreApi): StoreBackendMethods {
       const view = getMutationViewForModel(store, ref.modelId);
       // Captured before the removal forgets it, so undo can re-add it.
       const overlayRecord = view?.getNewEntity(ref.expressId);
-      const removed = view !== null
+      const normalizedModelId = normalizeMutationModelId(store.getState(), ref.modelId);
+      const setState = store.setState;
+      if (!setState) throw new Error('bim.store.removeEntity: removal requires a writable viewer store');
+      const base = view !== null
         && !view.isDeleted(ref.expressId)
         && editor.getNewEntity(ref.expressId) === null
         && dataStore.getEntity?.(ref.expressId) != null
-        ? view.deleteEntity(ref.expressId)
-        : editor.removeEntity(ref.expressId);
+        // A parsed STEP record is a product removal like any other; only a reconstructed IFCX base entity, which the
+        // STEP entity index does not hold, takes the single-entity tombstone.
+        && !storeHasSourceEntity(dataStore, ref.expressId);
+      const removed = base
+        ? view!.deleteEntity(ref.expressId)
+        : removeProductWithHistory({ ...store, setState }, { modelId: normalizedModelId, editor, dataStore, view: editor.getMutationView() }, ref.expressId);
       if (removed) {
-        store.getState().recordEntityRemoval?.(normalizeMutationModelId(store.getState(), ref.modelId), ref.expressId, overlayRecord);
+        // The product path books its own history, the retired records included (#12372).
+        store.getState().recordEntityRemoval?.(normalizedModelId, ref.expressId, overlayRecord, !base);
       }
       if (removed && roomEntityReady) {
         store.getState().mirrorEntityRemove(ref.modelId, ref.expressId);

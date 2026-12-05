@@ -9,6 +9,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { compactRow } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot, SceneSnapshotBatch } from './scene-snapshot.js';
@@ -26,6 +27,8 @@ export interface MergedBatchBytes {
 export interface FinishedSceneView {
   policy: string;
   pristine: boolean;
+  /** The compact meshes on pages at the swap; the snapshot records who they are, so a reopen with any other set is refused. */
+  paged: Iterable<MeshData>;
   nextSplitId: number;
   /** The queued piece a bucket's placed copy came from. */
   sourceOf: (piece: MeshData) => MeshData;
@@ -68,8 +71,9 @@ export class FinishedBatchCapture {
       }
       const merged = this.merged.get(bucket.key);
       if (!merged || merged.batchId !== batch.id || batch.expressIds.length !== bucket.meshData.length) return null;
-      const ordinals = new Uint32Array(bucket.meshData.length);
+      const ordinals = new Uint32Array(bucket.meshData.length), pieceIndexCounts = new Uint32Array(ordinals.length);
       for (let i = 0; i < ordinals.length; i++) {
+        pieceIndexCounts[i] = bucket.meshData[i].indices.length;
         const ordinal = this.ordinals.get(scene.sourceOf(bucket.meshData[i]));
         if (ordinal === undefined || bucket.meshData[i].modelIndex) return null;
         ordinals[i] = ordinal;
@@ -86,14 +90,16 @@ export class FinishedBatchCapture {
         vertexBytes: bucket.vertexBytes,
         expressIds: Uint32Array.from(batch.expressIds),
         ...(batch.laneIds ? { laneIds: Uint32Array.from(batch.laneIds) } : {}),
-        ordinals,
+        ordinals, pieceIndexCounts,
         vertexData: vertexData instanceof ArrayBuffer ? new Uint8Array(vertexData) : new Uint8Array(vertexData.buffer, vertexData.byteOffset, vertexData.byteLength),
         indices,
         ...(lod1Indices ? { lod1Indices } : {}),
       });
     }
     if (pieces !== this.ordinals.size) return null;
-    return { policy: scene.policy, pieceCount: pieces, nextSplitId: scene.nextSplitId,
+    const paged = pagedIdentities(scene.paged);
+    if (!paged) return null;
+    return { policy: scene.policy, pieceCount: pieces, paged, nextSplitId: scene.nextSplitId,
       sharedFrameOrigins: [...scene.sharedFrameOrigins], activeBuckets: [...scene.activeBuckets], batches };
   }
 }
@@ -142,8 +148,32 @@ export function stageSnapshotBatches(snapshot: SceneSnapshot, device: GPUDevice,
 }
 
 /**
+ * Who `meshes` (compact, on pages or bound for them) are: sorted `[expressId, vertexCount, indexCount]` triples, read
+ * from their compact rows without decoding one. A structural identity (entities and row sizes), not their contents:
+ * those agree because a snapshot is attached only to the cache write it was captured with, and a reopen decodes its
+ * meshes from that same record. Null for a mesh that is not compact or carries a model (pieces with one are not captured either).
+ */
+export function pagedIdentities(meshes: Iterable<MeshData>): Uint32Array | null {
+  const rows: Array<[number, number, number]> = [];
+  for (const mesh of meshes) {
+    if (!mesh.compact || mesh.modelIndex) return null;
+    const { vertexCount, indexCount } = compactRow(mesh.compact);
+    rows.push([mesh.expressId, vertexCount, indexCount]);
+  }
+  rows.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  return Uint32Array.from(rows.flat());
+}
+
+/** Whether two {@link pagedIdentities} results name the same meshes. */
+export function samePagedIdentities(a: Uint32Array | null, b: Uint32Array): boolean {
+  return a !== null && a.length === b.length && a.every((value, i) => value === b[i]);
+}
+
+/**
  * Each batch's pieces in merge order, from the load's own pieces. Null when
- * they are not the pieces the snapshot was merged from.
+ * they do not match it structurally: count, entity at each ordinal, each piece's
+ * index count and each batch's total. Contents are not compared; they come from
+ * the same cache write as the snapshot (see {@link pagedIdentities}).
  */
 export function assignSnapshotPieces(snapshot: SceneSnapshot, pieces: readonly MeshData[]): Map<string, MeshData[]> | null {
   if (pieces.length !== snapshot.pieceCount) return null;
@@ -155,7 +185,7 @@ export function assignSnapshotPieces(snapshot: SceneSnapshot, pieces: readonly M
     for (let i = 0; i < batch.ordinals.length; i++) {
       const ordinal = batch.ordinals[i];
       const piece = pieces[ordinal];
-      if (!piece || seen[ordinal] || piece.expressId !== batch.expressIds[i]) return null;
+      if (!piece || seen[ordinal] || piece.expressId !== batch.expressIds[i] || piece.indices.length !== batch.pieceIndexCounts[i]) return null;
       seen[ordinal] = 1;
       indexCount += piece.indices.length;
       parts.push(piece);

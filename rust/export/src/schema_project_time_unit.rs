@@ -66,11 +66,23 @@ fn seconds_per_unit(decoder: &mut EntityDecoder, mut id: u32) -> Option<f64> {
     None
 }
 
+/// The project time unit of a source file, read past its HEADER.
 pub(crate) fn project_time_scale(content: &[u8]) -> Option<f64> {
     let mut scanner = EntityScanner::new(content);
     let mut decoder = EntityDecoder::new(content);
     let projects = std::iter::from_fn(|| scanner.next_entity())
         .filter_map(|(id, ty, _, _)| ty.eq_ignore_ascii_case("IFCPROJECT").then_some(id)).collect::<Vec<_>>();
+    scale_for_projects(&mut decoder, &projects)
+}
+
+/// [`project_time_scale`] of text with no HEADER, read from its first byte in one pass.
+pub(crate) fn section_time_scale(section: &str) -> Option<f64> {
+    let mut projects = Vec::new();
+    let mut decoder = crate::step_text::data_decoder(section, |id, ty| {
+        if ty.eq_ignore_ascii_case("IFCPROJECT") {
+            projects.push(id);
+        }
+    });
     scale_for_projects(&mut decoder, &projects)
 }
 
@@ -152,4 +164,17 @@ pub(crate) fn effective_source_scale(
         graph.push('\n');
     }
     project_time_scale(graph.as_bytes())
+}
+
+/// A section with no HEADER is read from its first byte: a `DATA(...)` record
+/// after the project's units does not hide them (#12500 follow-up).
+#[test]
+fn a_section_time_unit_is_read_before_a_data_record() {
+    let file = crate::export_step(include_str!("../tests/fixtures/schema_duration_timeunit.ifc").as_bytes(),
+        &crate::StepOptions { schema: Some("IFC4".into()), ..Default::default() }).unwrap();
+    let records = &file[EntityScanner::new(&file).position()..file.rfind("ENDSEC;").unwrap()];
+    let section = format!("{records}#9999=DATA('x');\n");
+    assert_eq!(section_time_scale(records), Some(60.0));
+    assert_eq!(section_time_scale(&section), Some(60.0));
+    assert_eq!(project_time_scale(section.as_bytes()), None, "a header-window scan skips past the record");
 }

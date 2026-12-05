@@ -12,7 +12,8 @@ function equal(a: Uint32Array, b: Uint32Array): boolean {
 }
 function validate(mesh: MeshData): NonNullable<MeshData['appearanceSource']> | undefined {
   const source = mesh.appearanceSource;
-  if (!source) return undefined;
+  // A compact mesh (v29) stores no indices for provenance to map; a decode is re-welded anyway (compact-shell drops it).
+  if (!source || mesh.compact) return undefined;
   if (source.kind !== 'canonical-item' || source.indices !== mesh.indices || mesh.entityIds ||
       !Number.isSafeInteger(mesh.geometryItemId) || mesh.geometryItemId! <= 0 || mesh.geometryItemId! >= 0xffffffff ||
       mesh.indices.length === 0 || mesh.indices.length % 3 !== 0 ||

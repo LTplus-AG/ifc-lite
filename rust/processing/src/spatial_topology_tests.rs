@@ -335,3 +335,18 @@ fn unrelated_unavailable_space_keeps_a_vertical_link_12430() {
         serde_json::json!([20])
     );
 }
+
+// #12540. A straight 2 m by 2 m ramp has no door-shaped footprint; the
+// rising section alone decides its run axis.
+#[test]
+fn a_near_square_ramp_connects_its_landings_12540() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([2., 0., 0.3], [4., 2., 2.3]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let ramp = slope([0., 0., -0.2], [2., 2., 0.], 0.3);
+    let result = circulation(20, CirculationKind::Ramp, &[ramp], &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
+}

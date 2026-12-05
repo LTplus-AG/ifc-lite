@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Trace a view composited into the Cesium globe, so Render and the globe fight over the viewport canvas and the user sees neither.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-watch.ts",
+  "mutation": "tests/evidence/photoreal-world-blocker/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-watch.test.ts"
+}

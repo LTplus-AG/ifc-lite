@@ -1,0 +1,100 @@
+{
+  "form": "source",
+  "kind": "definition",
+  "id": "example.org/stairs/straight-flight",
+  "version": "0.1.0",
+  "language": "ifcx-param/1.3",
+  "class": "IfcStair",
+  "licence": "Apache-2.0",
+  "outputGrant": "ifcx-param-output-1.0",
+
+  "inputs": {
+    "width": { "type": "length", "default": {"q": "1200", "u": "mm"}, "label": {"en": "Flight width"} },
+    "maxRiser": { "type": "length", "default": {"q": "175", "u": "mm"}, "label": {"en": "Maximum riser height"} },
+    "going": { "type": "length", "default": {"q": "280", "u": "mm"}, "label": {"en": "Going"} },
+    "nosing": { "type": "length", "default": {"q": "20", "u": "mm"}, "label": {"en": "Nosing"} },
+    "treadThickness": { "type": "length", "default": {"q": "40", "u": "mm"}, "label": {"en": "Tread thickness"} },
+    "stringerThickness": { "type": "length", "default": {"q": "15", "u": "mm"}, "label": {"en": "Stringer thickness"} },
+    "stringerDepth": { "type": "length", "default": {"q": "250", "u": "mm"}, "label": {"en": "Stringer depth"} },
+    "stepRuleMin": { "type": "length", "default": {"q": "590", "u": "mm"}, "label": {"en": "Step rule minimum"} },
+    "stepRuleMax": { "type": "length", "default": {"q": "650", "u": "mm"}, "label": {"en": "Step rule maximum"} },
+    "treadMaterial": { "type": "material",
+                       "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/WOOD"} },
+    "stringerMaterial": { "type": "material",
+                          "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/STEEL"} }
+  },
+
+  "context": {
+    "base": { "kind": "level", "required": true,
+              "provides": { "elevation": { "type": "length", "from": { "attribute": "org.example::prop::Elevation" } } } },
+    "top": { "kind": "level", "required": true,
+             "provides": { "elevation": { "type": "length", "from": { "attribute": "org.example::prop::Elevation" } } } }
+  },
+
+  "derived": {
+    "rise": { "type": "length", "expr": "= top.elevation - base.elevation" },
+    "risers": { "type": "integer", "expr": "= ceil(rise / maxRiser)" },
+    "riser": { "type": "length", "expr": "= rise / risers" },
+    "treads": { "type": "integer", "expr": "= risers - 1" },
+    "run": { "type": "length", "expr": "= treads * going" },
+    "pitch": { "type": "angle", "expr": "= atan2(riser, going)" },
+    "stringerLength": { "type": "length", "expr": "= sqrt(run * run + rise * rise)" }
+  },
+
+  "checks": {
+    "riseValid": { "expr": "= rise > 0 m && risers <= 30", "severity": "error",
+                   "message": {"en": "Levels invalid or flight too tall"} },
+    "stepRule": { "expr": "= 2 * riser + going >= stepRuleMin && 2 * riser + going <= stepRuleMax", "severity": "warning",
+                  "message": {"en": "2R + G outside the comfort range"} }
+  },
+
+  "datums": {
+    "left": { "plane": "x", "at": {"q": "0", "u": "m"} },
+    "right": { "offset": "left", "by": "= width" },
+    "start": { "plane": "y", "at": {"q": "0", "u": "m"} },
+    "end": { "offset": "start", "by": "= run" },
+    "floor": { "plane": "z", "at": {"q": "0", "u": "m"} },
+    "landing": { "offset": "floor", "by": "= rise" },
+    "pitchFrame": { "frame": { "origin": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}],
+                               "rotate": { "axis": [1, 0, 0], "angle": "= pitch" } } },
+    "stringerTop": { "plane": "z", "in": "pitchFrame", "at": "= riser" }
+  },
+
+  "representations": [
+    { "identifier": "Body", "ops": [
+      { "id": "flight", "op": "element", "class": "IfcStairFlight", "ifc": { "PredefinedType": "STRAIGHT" },
+        "properties": { "org.example::prop::NumberOfRiser": "= risers", "org.example::prop::NumberOfTreads": "= treads",
+                        "org.example::prop::RiserHeight": "= riser", "org.example::prop::TreadLength": "= going" },
+        "representations": [ { "identifier": "Body", "ops": [
+          { "id": "stringerL", "op": "block", "material": "= stringerMaterial", "at": "= pitchFrame",
+            "x": [{"q": "0", "u": "m"}, "= stringerThickness"], "y": [{"q": "0", "u": "m"}, "= stringerLength"],
+            "z": ["= stringerTop - stringerDepth", "= stringerTop"] },
+          { "id": "stringerR", "op": "mirror", "plane": { "x": "= width / 2" }, "of": ["stringerL"] },
+          { "id": "steps", "op": "repeat", "index": "i", "count": "= treads", "max": 29, "keyKind": "ordinal",
+            "key": "= concat(\"S\", format(i + 1, \"00\"))",
+            "body": { "id": "tread", "op": "element", "class": "IfcMember", "ifc": { "PredefinedType": "USERDEFINED", "ObjectType": "TREAD" },
+                      "at": { "origin": [{"q": "0", "u": "m"}, "= i * going", "= (i + 1) * riser"] },
+                      "representations": [ { "identifier": "Body", "ops": [
+                        { "id": "treadBody", "op": "block", "material": "= treadMaterial",
+                          "x": ["= stringerThickness", "= width - stringerThickness"],
+                          "y": ["= -nosing", "= going"], "z": ["= -treadThickness", {"q": "0", "u": "m"}] } ] } ] } }
+        ] } ] }
+    ] },
+    { "identifier": "Annotation", "targetView": "PLAN_VIEW", "ops": [
+      { "id": "walkLine", "op": "line", "class": "projection", "style": "walkline",
+        "from": ["= width / 2", "= start"], "to": ["= width / 2", "= end"] }
+    ] }
+  ],
+
+  "interface": { "anchors": { "bottom": { "point": ["= width / 2", "= start", "= floor"] },
+                              "top": { "point": ["= width / 2", "= end", "= landing"] } } },
+
+  "properties": { "org.example::prop::NumberOfRiser": "= risers", "org.example::prop::RiserHeight": "= riser" },
+
+  "ifc": { "type": { "PredefinedType": "STRAIGHT_RUN_STAIR" } },
+
+  "flex": [
+    { "values": {}, "context": { "base": { "elevation": {"q": "0", "u": "m"} }, "top": { "elevation": {"q": "2.95", "u": "m"} } },
+      "expect": { "derived": { "risers": 17, "treads": 16 }, "checks": { "riseValid": "pass", "stepRule": "pass" } } }
+  ]
+}

@@ -13,6 +13,7 @@ function recorder() {
     runners: {
       runAll: async () => { calls.push('all'); },
       runMatrix: async () => { calls.push('matrix'); },
+      runHostRules: async () => { calls.push('host'); },
       runPreset: async (id: string) => { calls.push(`preset:${id}`); },
       runDuplicates: async () => { calls.push('duplicates'); },
     },
@@ -24,6 +25,7 @@ describe('clash run request (#5818)', () => {
     const cases: Array<[ClashRunRequest | null, string]> = [
       [{ kind: 'all' }, 'all'],
       [{ kind: 'matrix' }, 'matrix'],
+      [{ kind: 'host' }, 'host'],
       [{ kind: 'preset', presetId: 'p1', name: 'P1' }, 'preset:p1'],
       [{ kind: 'duplicates' }, 'duplicates'],
       [null, 'all'], // nothing recorded: the first-run default

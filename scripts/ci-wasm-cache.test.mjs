@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -465,6 +465,18 @@ test('every entry of the shipped input list names something tracked in this repo
     const listed = execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD', '--', entry], { cwd: repoRoot, encoding: 'utf-8' });
     assert.ok(listed.trim().length > 0, `${INPUTS_FILE} entry '${entry}' matches no tracked file`);
   }
+});
+
+// A cached build is only worth comparing if a rebuild gives the same bytes.
+// const-random (ahash's `compile-time-rng`, which arrow/parquet turn on for
+// wasm32) draws its constants from the OS RNG unless CONST_RANDOM_SEED is set,
+// so without the pinned seed every GeoParquet build differed and main's strict
+// compare failed on every push.
+test('const-random in the lockfile: build-wasm.sh pins its seed', () => {
+  const repoRoot = join(HERE, '..');
+  if (!/^name = "const-random-macro"$/m.test(readFileSync(join(repoRoot, 'Cargo.lock'), 'utf-8'))) return;
+  const script = readFileSync(join(repoRoot, 'scripts/build-wasm.sh'), 'utf-8');
+  assert.match(script, /^export CONST_RANDOM_SEED=\S+$/m, 'scripts/build-wasm.sh must export CONST_RANDOM_SEED');
 });
 
 test('with the shipped list, editing any known build input moves the key', () => {

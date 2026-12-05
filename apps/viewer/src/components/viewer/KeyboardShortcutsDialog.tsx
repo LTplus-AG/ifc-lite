@@ -6,7 +6,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { useRef, Suspense } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
-import { X, Sparkles, Info, Keyboard, ExternalLink, GraduationCap } from 'lucide-react';
+import { X, Info, Keyboard, ExternalLink, GraduationCap, Newspaper } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -32,13 +32,13 @@ export { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
 
 const TABS: ReadonlyArray<{ value: InfoDialogTab; Icon: typeof Info; label: TranslationKey }> = [
   { value: 'about', Icon: Info, label: 'keyboardShortcuts.tabs.about' },
-  { value: 'whatsnew', Icon: Sparkles, label: 'keyboardShortcuts.tabs.whatsNew' },
+  { value: 'whatsnew', Icon: Newspaper, label: 'keyboardShortcuts.tabs.whatsNew' },
   { value: 'shortcuts', Icon: Keyboard, label: 'keyboardShortcuts.tabs.shortcuts' },
   { value: 'learn', Icon: GraduationCap, label: 'keyboardShortcuts.tabs.learn' },
 ];
 /** Tabs share the strip's width on a desktop and keep their label width
  *  when it is too narrow (the strip then scrolls); 44 px tall on a phone. */
-const TAB_TRIGGER_CLASS = 'flex-auto shrink-0 gap-1.5 max-sm:min-h-11 data-[state=active]:bg-active-surface! data-[state=active]:text-active! data-[state=active]:ring-1 data-[state=active]:ring-inset data-[state=active]:ring-active-border';
+const TAB_TRIGGER_CLASS = 'flex-auto shrink-0 gap-1.5 max-sm:min-h-11';
 /** The scroll body: as tall as the content up to 24rem on a desktop, and
  *  whatever the capped dialog leaves on a phone. */
 const TAB_BODY_CLASS = 'mt-0 p-4 sm:max-h-96';
@@ -105,10 +105,9 @@ export function KeyboardShortcutsDialog({ open, onClose, initialTab }: InfoDialo
             {isFeatureEnabled('help.product-links') && <button
               type="button"
               onClick={() => { onClose(); navigateToPath('/mcp'); }}
-              className="group inline-flex min-w-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 hover:bg-primary/10 hover:border-primary/50 transition-colors px-3 py-1.5 text-xs font-medium text-primary"
+              className="inline-flex min-w-0 items-center gap-1.5 border border-input px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
               aria-label={t('keyboardShortcuts.header.mcpAriaLabel')}
             >
-              <Sparkles className="h-3.5 w-3.5 shrink-0 group-hover:rotate-12 transition-transform" />
               <span className="truncate">{t('keyboardShortcuts.header.mcpCta')}</span>
               <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
             </button>}

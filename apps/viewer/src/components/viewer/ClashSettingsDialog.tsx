@@ -202,13 +202,13 @@ export function ClashSettingsDialog({ open, onOpenChange }: ClashSettingsDialogP
                 reads clearly. */}
             <TabsTrigger
               value="detection"
-              className="data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:font-semibold"
+              className="data-[state=active]:text-foreground data-[state=active]:font-semibold"
             >
               {t('clashTools.settings.detectionTab')}
             </TabsTrigger>
             <TabsTrigger
               value="rules"
-              className="data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm data-[state=active]:font-semibold"
+              className="data-[state=active]:text-foreground data-[state=active]:font-semibold"
             >
               {t('clashTools.settings.rulesTab')}
             </TabsTrigger>

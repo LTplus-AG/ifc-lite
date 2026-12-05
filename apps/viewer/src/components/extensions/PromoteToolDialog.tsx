@@ -16,7 +16,7 @@
 
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Sparkles, X } from 'lucide-react';
+import { ChevronRight, X, Wrench, Check } from 'lucide-react';
 import {
   inferCapabilities,
   packBundle,
@@ -67,7 +67,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
   const [name, setName] = useState(initialName ?? defaultName);
   const nameEditedRef = useRef(false);
   const [hotkey, setHotkey] = useState('');
-  const [icon, setIcon] = useState<string>('sparkles');
+  const [icon, setIcon] = useState<string>('wrench');
   const [pending, setPending] = useState<{ bytes: Uint8Array; summary: ExtensionInstallSummary } | null>(null);
   const { busy, start } = useAsyncRun({ key: open });
 
@@ -152,7 +152,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-primary" />
+            <Wrench className="h-5 w-5 text-primary" />
             <DialogTitle>{t('extensionsPanels.promoteToolDialog.title')}</DialogTitle>
           </div>
           <DialogDescription>
@@ -252,7 +252,7 @@ export function PromoteToolDialog({ open, source, initialName, onClose }: Promot
             {t('extensionsPanels.promoteToolDialog.cancelButton')}
           </Button>
           <Button onClick={handlePromote} disabled={busy || name.trim().length === 0}>
-            <Sparkles className="mr-1 h-4 w-4" />
+            <Check className="mr-1 h-4 w-4" />
             {t('extensionsPanels.promoteToolDialog.reviewInstallButton')}
           </Button>
         </DialogFooter>

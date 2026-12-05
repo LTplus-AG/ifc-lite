@@ -119,7 +119,7 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
           />
           <IconButton
             label={t('properties.panel.saveAttributeLabel', { attrName })}
-            className="h-5 w-5 p-0 shrink-0 hover:bg-emerald-100 dark:hover:bg-emerald-900/30"
+            className="h-5 w-5 p-0 shrink-0 hover:bg-accent"
             onClick={save}
           >
             <Check className="h-3 w-3 text-ok" />
@@ -143,10 +143,10 @@ export function AttributeEditorField({ modelId, entityId, attrName, currentValue
       <IconButton
         label={t('properties.panel.attributeEditor.editTooltip')}
         tooltipSide="left"
-        className="h-5 w-5 p-0 shrink-0 opacity-0 group-hover/attr:opacity-100 hover:bg-overlay-accent-soft transition-opacity"
+        className="h-5 w-5 p-0 shrink-0 opacity-0 group-hover/attr:opacity-100 focus-visible:opacity-100 text-ink-3 hover:bg-accent hover:text-foreground focus-visible:text-foreground group-hover/attr:text-foreground transition-opacity"
         onClick={begin}
       >
-        <PenLine className="h-3 w-3 text-overlay-accent" />
+        <PenLine className="h-3 w-3" />
       </IconButton>
     </div>
   );

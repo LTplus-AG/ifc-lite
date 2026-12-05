@@ -43,7 +43,7 @@ function ruleset(bypass) {
 }
 
 /** A fake repo + Worker. The Worker ticks on every status() read and reads the variable then. */
-function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false } = {}) {
+function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused } = {}) {
   const w = { rs: ruleset(bypass), vars: queueEnabled === null ? {} : { QUEUE_ENABLED: queueEnabled }, calls: [], files: [], logs: [], t: 1_000_000, history: [] };
   w.history.push(structuredClone(w.rs.bypass_actors));
   const io = {
@@ -58,6 +58,10 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
     },
     status: async () => {
       if (workerDown) throw new Error('GET /status answered 404');
+      if (statusFailOnce) {
+        statusFailOnce = false;
+        throw new Error('GET /status answered 503');
+      }
       w.t += 1000;
       return { configured: true, queueEnabled: w.vars.QUEUE_ENABLED === 'true', pause: { manual: null, safety: null }, lastTick: { at: w.t, ok: true, error: null }, batches, prs: [] };
     },
@@ -89,6 +93,15 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
       throw new Error(`unexpected ${method} ${path}`);
     },
   };
+  if (mergifyPaused !== undefined) {
+    w.mergifyPaused = mergifyPaused;
+    io.mergify = async (method, path) => {
+      w.calls.push({ method: `MERGIFY ${method}`, path });
+      if (method === 'PUT') w.mergifyPaused = true;
+      if (method === 'DELETE') w.mergifyPaused = false;
+      return { paused: w.mergifyPaused };
+    };
+  }
   return { w, io };
 }
 
@@ -174,6 +187,12 @@ test('inFlight joins Worker batches with GitHub PR state', () => {
   assert.match(inFlight(status, prs, 'c'.repeat(40))[1].action, /still in the queue/);
 });
 
+test('inFlight keeps one row per batch when a PR sits in two batches', () => {
+  const status = { batches: [{ id: 'b4', ref: 'r4', status: 'testing', prs: [18] }, { id: 'b6', ref: 'r6', status: 'failed', prs: [18] }], prs: [{ pr: 18, status: 'testing', title: '' }] };
+  const rows = inFlight(status, new Map([[18, { state: 'open', merged_at: null }]]), 'c'.repeat(40), { handingBack: true });
+  assert.deepEqual(rows.map((r) => [r.pr, r.batch, r.batchStatus]), [[18, 'b4', 'testing'], [18, 'b6', 'failed']]);
+});
+
 test('previousFromSnapshot takes the pre-cutover bypass and refuses other files', () => {
   assert.deepEqual(previousFromSnapshot({ command: 'cutover', ruleset: ruleset([MERGIFY]) }, QUEUE), [MERGIFY]);
   assert.deepEqual(previousFromSnapshot({ command: 'cutover', ruleset: ruleset([]) }, QUEUE), []);
@@ -246,4 +265,22 @@ test('status is read-only', async () => {
   const r = await runHandback(io, { ...base, command: 'status', apply: true });
   assert.deepEqual(writes(w), []);
   assert.equal(r.inFlight.length, 1);
+});
+
+test('rollback whose ruleset is already handed back still turns the queue off and resumes Mergify', async () => {
+  const { w, io } = world({ bypass: [MERGIFY], queueEnabled: 'true', mergifyPaused: true });
+  const r = await runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true, mergify: true });
+  assert.equal(r.plan.noop, true);
+  assert.deepEqual(w.calls.filter((c) => c.method === 'PUT'), [], 'ruleset not rewritten');
+  assert.equal(w.vars.QUEUE_ENABLED, 'false');
+  assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=false'));
+  assert.equal(w.mergifyPaused, false);
+});
+
+test('an unreadable /status at the snapshot reports the pre-fence queue as unknown, not empty', async () => {
+  const { io } = world({ bypass: [QUEUE], queueEnabled: 'true', statusFailOnce: true });
+  const r = await runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
+  assert.equal(r.inFlightBefore, null);
+  assert.ok(r.notes.some((n) => /unknown/.test(n)));
+  assert.deepEqual(r.inFlight, []);
 });

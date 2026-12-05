@@ -174,15 +174,21 @@ export function tickConfirms(status, sinceMs, expected) {
  * @param {{ handingBack?: boolean }} [opts] true once the queue bot is fenced (rollback)
  */
 export function inFlight(status, prs, mainSha, { handingBack = false } = {}) {
+  // One row per (PR, batch): a PR in a testing batch and in a later rebuilt
+  // batch is two entries to reconcile, not one.
   const rows = new Map();
+  const inBatch = new Set();
   for (const b of status?.batches ?? []) {
-    for (const pr of b.prs) rows.set(pr, { pr, batch: b.id, batchStatus: b.status, ref: b.ref });
+    for (const pr of b.prs) {
+      rows.set(`${pr}:${b.id}`, { pr, batch: b.id, batchStatus: b.status, ref: b.ref });
+      inBatch.add(pr);
+    }
   }
   for (const p of status?.prs ?? []) {
-    if (/^(queued|testing|merging|building)/i.test(p.status) && !rows.has(p.pr)) rows.set(p.pr, { pr: p.pr, batch: null, batchStatus: p.status, ref: null });
+    if (/^(queued|testing|merging|building)/i.test(p.status) && !inBatch.has(p.pr)) rows.set(`${p.pr}:`, { pr: p.pr, batch: null, batchStatus: p.status, ref: null });
   }
   return [...rows.values()]
-    .sort((a, b) => a.pr - b.pr)
+    .sort((a, b) => a.pr - b.pr || String(a.batch).localeCompare(String(b.batch)))
     .map((r) => {
       const g = prs.get(r.pr);
       let state = 'unknown';

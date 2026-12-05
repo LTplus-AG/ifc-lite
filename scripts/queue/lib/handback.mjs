@@ -192,6 +192,10 @@ export async function runHandback(io, opts) {
   if (state.statusError) io.log(`Worker /status unreachable: ${state.statusError}`);
 
   const listInFlight = async (status, handingBack = false) => {
+    if (!status) {
+      io.log('  in flight: UNKNOWN (Worker /status was unreadable); reconcile from GitHub and the Worker log, not from this list');
+      return null;
+    }
     const nums = new Set([...(status?.batches ?? []).flatMap((b) => b.prs), ...(status?.prs ?? []).filter((p) => /^(queued|testing|merging|building)/i.test(p.status)).map((p) => p.pr)]);
     const rows = inFlight(status, await prMap(io, repo, [...nums]), state.mainSha, { handingBack });
     for (const r of rows) io.log(`  in flight: #${r.pr} batch=${r.batch ?? '-'} ${r.batchStatus} github=${r.state}: ${r.action}`);
@@ -226,11 +230,19 @@ export async function runHandback(io, opts) {
       io.log(`plan: bypass ${describeActors(current)} -> ${describeActors(plan.fence)} (fence), ${QUEUE_VAR}=false, report-only tick, then -> ${describeActors(plan.restore)}`);
       io.log('in-flight entries before the fence:');
       report.inFlightBefore = await listInFlight(state.status, true);
+      if (!report.inFlightBefore) report.notes.push('in-flight entries before the fence are unknown: Worker /status was unreadable at the snapshot');
       if (!mergify) report.notes.push(mergifyNote('resume', repo));
       if (!apply) {
         io.log('dry run: nothing changed (pass --apply)');
       } else if (plan.noop) {
-        io.log('bypass already holds only the actor to restore; nothing to do');
+        // The ruleset is already handed back; finish the rest of the handback.
+        io.log('bypass already holds only the actor to restore; not rewritten');
+        if (state.queueEnabled !== 'false') {
+          const since = await setQueueEnabled(io, ctx, 'false');
+          report.inFlight = await listInFlight(await awaitTick(io, ctx, since, false), true);
+        }
+        if (mergify && state.mergify?.paused !== false) await mergifyPause(io, ctx, false);
+        else if (!mergify) io.log(mergifyNote('resume', repo));
       } else {
         const fenced = await writeBypass(io, ctx, before, plan.fence, 'fence: remove the queue App');
         const since = await setQueueEnabled(io, ctx, 'false');
@@ -243,7 +255,7 @@ export async function runHandback(io, opts) {
         await writeBypass(io, ctx, fenced, plan.restore, 'restore the previous actor');
         if (mergify) await mergifyPause(io, ctx, false);
         else io.log(mergifyNote('resume', repo));
-        const requeue = state.queueLabelled.filter((p) => !report.inFlight.some((r) => r.pr === p.pr && r.state !== 'open'));
+        const requeue = state.queueLabelled.filter((p) => !(report.inFlight ?? []).some((r) => r.pr === p.pr && r.state !== 'open'));
         report.requeue = requeue;
         if (requeue.length) io.log(`queue-labelled open PRs to check in the restored queue: ${requeue.map((p) => `#${p.pr}`).join(', ')}`);
       }

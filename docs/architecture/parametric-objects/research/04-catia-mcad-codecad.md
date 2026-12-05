@@ -1,6 +1,6 @@
 # 04: CATIA knowledgeware, mechanical CAD, code-CAD, and neutral exchange of parametrics
 
-Key names and rules proposed in this report are superseded by the spec sketch.
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
 
 Research input for an open standard for parametric objects in AEC, built into ifc-lite on IFCX.
 Date: 2026-12-03. Claims without a source are marked **(unverified)**. Where a source is a

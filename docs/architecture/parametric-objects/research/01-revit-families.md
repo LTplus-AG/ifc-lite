@@ -1,6 +1,6 @@
 # Revit families: a critical read for an open parametric-object standard
 
-Key names and rules proposed in this report are superseded by the spec sketch.
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
 
 Scope: how Revit families work, why they won, where they hurt, how they reach IFC today, and what an IFCX-based open standard in ifc-lite should copy or avoid. Sources are inline. Claims I could not source are marked **(unverified)**. Practitioner forum posts are evidence of lived pain, not of Autodesk policy.
 

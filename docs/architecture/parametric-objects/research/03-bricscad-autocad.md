@@ -1,6 +1,6 @@
 # 03: BricsCAD parametric components, AutoCAD dynamic blocks, and solver-based parametrics
 
-Key names and rules proposed in this report are superseded by the spec sketch.
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
 
 Research input for an open parametric-object standard built on IFCX in ifc-lite. Scope: BricsCAD (Pro/BIM/Mechanical) parametric blocks/components, AutoCAD dynamic blocks and 2D constraints, Inventor iParts/iLogic as the table-driven pattern, and the solver question.
 

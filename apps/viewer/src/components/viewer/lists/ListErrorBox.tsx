@@ -21,12 +21,12 @@ import { useTranslation } from '@/i18n/useTranslation';
 export function ListErrorBox({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   const { t } = useTranslation();
   return (
-    <div className="border-b bg-red-50/50 px-4 py-3 dark:bg-red-950/20">
+    <div className="border-b bg-muted px-4 py-3">
       <div className="flex items-start gap-2">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-foreground " />
         <div className="min-w-0 flex-1 text-xs">
-          <div className="font-semibold text-red-900 dark:text-red-200">{t('lists.errorBox.listFailed')}</div>
-          <div className="mt-1 break-words text-red-800 dark:text-red-300">{message}</div>
+          <div className="font-semibold text-foreground">{t('lists.errorBox.listFailed')}</div>
+          <div className="mt-1 break-words text-foreground">{message}</div>
         </div>
         <IconButton
           label={t('lists.errorBox.dismissAriaLabel')}

@@ -72,7 +72,6 @@ export function HomeTab() {
               commandId="tool:annotate"
               icon={Annotate}
               active={activeTool === 'annotate'}
-              activeClassName="bg-amber-500/20 text-foreground ring-1 ring-inset ring-amber-500/50"
               {...tourAnchor(toolAnchor('annotate'))}
             />
           </RibbonGroup>

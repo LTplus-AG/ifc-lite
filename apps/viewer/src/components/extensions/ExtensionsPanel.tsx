@@ -21,7 +21,7 @@
 import { isAiChatAvailable } from '@/components/viewer/surface-command-features';
 import { useBundleReview } from './useBundleReview';
 import { useEffect, useRef, useState } from 'react';
-import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Puzzle, Sparkles, Trash2, Upload, Wrench, X } from 'lucide-react';
+import { Beaker, FilePlus, FileText, GitFork, Lightbulb, Puzzle, Trash2, Upload, Wrench, X, MessageSquare } from 'lucide-react';
 import { toast } from '@/components/ui/toast';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
@@ -55,7 +55,7 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
   const installed = useInstalledExtensions();
   const handleFork = useForkExtension();
   const { runTests, isRunning } = useRunExtensionTests();
-  /** Empty-state "describe in chat" CTA + Sparkles button. */
+  /** Empty-state "describe in chat" CTA + chat button. */
   const queueChatPrompt = useViewerStore((s) => s.queueChatPrompt);
   const setChatPanelVisible = useViewerStore((s) => s.setChatPanelVisible);
   const setScriptPanelVisible = useViewerStore((s) => s.setScriptPanelVisible);
@@ -162,7 +162,7 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
             <TabsTrigger
               key={id}
               value={id}
-              className="shrink-0 flex items-center gap-1 rounded-none px-3 py-1.5 text-xs font-medium border-b-2 border-transparent bg-transparent shadow-none transition-colors data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+              className="shrink-0 flex items-center gap-1 px-3 py-1.5 font-medium"
             >
               <Icon className="h-3.5 w-3.5" />
               {label}
@@ -217,7 +217,7 @@ export function ExtensionsPanel({ onClose }: ExtensionsPanelProps) {
                   setScriptPanelVisible(true);
                 }}
               >
-                <Sparkles className="mr-2 h-3.5 w-3.5" />
+                <MessageSquare className="mr-2 h-3.5 w-3.5" />
                 {t('extensionsFlavors.extensionsPanel.emptyState.describeInChat')}
               </Button>}
 

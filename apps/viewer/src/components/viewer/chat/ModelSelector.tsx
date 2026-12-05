@@ -32,7 +32,7 @@ function formatContextWindow(tokens: number): string {
 
 function CostBadge({ cost }: { cost?: LLMModel['cost'] }) {
   if (!cost) return null;
-  const color = cost === '$$$' ? 'text-amber-500' : cost === '$$' ? 'text-blue-500' : 'text-emerald-500';
+  const color = cost === '$$$' ? 'text-foreground' : cost === '$$' ? 'text-foreground' : 'text-foreground';
   return <span className={`text-2xs font-mono ${color}`}>{cost}</span>;
 }
 
@@ -97,7 +97,7 @@ export function ModelSelector() {
             <div className="px-2 py-1 mt-1 text-2xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
               {t('chat.modelSelector.anthropic')}
               {hasAnthropic
-                ? <Check className="h-2.5 w-2.5 text-emerald-500" />
+                ? <Check className="h-2.5 w-2.5 text-foreground" />
                 : <Key className="h-2.5 w-2.5" />
               }
             </div>
@@ -120,7 +120,7 @@ export function ModelSelector() {
             <div className="px-2 py-1 mt-1 text-2xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
               {t('chat.modelSelector.openai')}
               {hasOpenai
-                ? <Check className="h-2.5 w-2.5 text-emerald-500" />
+                ? <Check className="h-2.5 w-2.5 text-foreground" />
                 : <Key className="h-2.5 w-2.5" />
               }
             </div>

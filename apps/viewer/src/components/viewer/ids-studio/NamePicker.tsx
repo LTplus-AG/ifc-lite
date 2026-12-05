@@ -38,8 +38,8 @@ interface NamePickerProps {
 const ROW = 30;
 const BADGE: Record<'muted' | 'warn' | 'ok', string> = {
   muted: 'border-border text-muted-foreground',
-  warn: 'border-amber-500/50 text-amber-700 dark:text-amber-400',
-  ok: 'border-emerald-500/50 text-emerald-700 dark:text-emerald-400',
+  warn: 'border-line-strong text-foreground',
+  ok: 'border-line-strong text-foreground',
 };
 
 export function NamePicker({ label, value, options, onPick, placeholder, labelAction, emptyText, disabled }: NamePickerProps) {

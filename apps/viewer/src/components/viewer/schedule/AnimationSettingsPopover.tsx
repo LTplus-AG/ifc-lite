@@ -20,7 +20,7 @@
  */
 
 import { useCallback, useId } from 'react';
-import { Sparkles, RotateCcw, Paintbrush, Palette, Eye } from 'lucide-react';
+import { RotateCcw, Paintbrush, Palette, Eye, Film } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { ACTIVE_BORDERED_STATE_CLASS, ACTIVE_STATE_CLASS } from '@/components/ui/active-state';
@@ -154,7 +154,7 @@ export function AnimationSettingsPopover({
           size="icon-sm"
           className={cn(animationEnabled && ACTIVE_STATE_CLASS)}
         >
-          <Sparkles className="h-4 w-4" />
+          <Film className="h-4 w-4" />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[360px] p-3 max-h-[min(80vh,700px)] overflow-y-auto">

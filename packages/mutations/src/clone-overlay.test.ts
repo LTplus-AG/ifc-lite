@@ -5,6 +5,8 @@ import { NewEntityMap } from './new-entity-map.js';
 import type { IfcAttributeValue } from './types.js';
 
 describe('#12460 #12461 clone-safe overlay snapshots', () => {
+  const nonCloneable = (() => 0) as unknown as IfcAttributeValue;
+
   // WebKit structured-clones a Map's own enumerable properties and throws
   // DataCloneError on the index's callbacks and WeakRef. Node and Chromium
   // drop them, so the observable contract here is "no enumerable own keys".
@@ -27,14 +29,18 @@ describe('#12460 #12461 clone-safe overlay snapshots', () => {
     expect(Object.keys(map)).toEqual([]);
   });
 
-  it('reports the path through an overlay view snapshot', () => {
+  it.each([
+    ['snapshotForInspection', (view: MutablePropertyView) => view.snapshotForInspection()],
+    ['prepareAtomic', (view: MutablePropertyView) => view.prepareAtomic(() => undefined)],
+  ] as const)('preserves the native clone exception through %s', (_method, snapshot) => {
     const view = new MutablePropertyView(null, 'clone-guard');
     const row = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]);
-    row.attributes.push((() => 0) as unknown as IfcAttributeValue);
-    expect(() => view.snapshotForInspection()).toThrow(expect.objectContaining({
-      name: 'OverlayCloneError',
-      path: `overlay.newEntities.get(${row.expressId}).attributes[1]`,
-      cause: expect.objectContaining({ name: 'DataCloneError' }),
+    row.attributes.push(nonCloneable);
+    expect(() => snapshot(view)).toThrow(expect.objectContaining({
+      constructor: DOMException,
+      name: 'DataCloneError',
+      code: DOMException.DATA_CLONE_ERR,
+      message: expect.stringContaining(`IFC overlay value at overlay.newEntities.get(${row.expressId}).attributes[1])`),
     }));
   });
 
@@ -45,9 +51,21 @@ describe('#12460 #12461 clone-safe overlay snapshots', () => {
     row.attributes.push(proxy);
     revoke();
     expect(() => view.snapshotForInspection()).toThrow(expect.objectContaining({
-      name: 'OverlayCloneError',
-      path: `overlay.newEntities.get(${row.expressId}).attributes[1]`,
-      cause: expect.objectContaining({ name: 'DataCloneError' }),
+      constructor: DOMException,
+      name: 'DataCloneError',
+      message: expect.stringContaining(`IFC overlay value at overlay.newEntities.get(${row.expressId}).attributes[1])`),
+    }));
+  });
+
+  it('finds the refused sibling after direct and indirect back-references (#12643)', () => {
+    const view = new MutablePropertyView(null, 'clone-guard');
+    const row = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]);
+    const cycle: IfcAttributeValue[] = [];
+    cycle.push(cycle, [cycle], nonCloneable);
+    row.attributes.push(cycle);
+    expect(() => view.snapshotForInspection()).toThrow(expect.objectContaining({
+      name: 'DataCloneError',
+      message: expect.stringContaining(`IFC overlay value at overlay.newEntities.get(${row.expressId}).attributes[1][2])`),
     }));
   });
 });

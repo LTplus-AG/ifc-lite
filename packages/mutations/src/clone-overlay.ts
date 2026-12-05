@@ -2,25 +2,25 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** A snapshot value the structured clone algorithm refused, with its path. */
-class OverlayCloneError extends Error {
-  override readonly name = 'OverlayCloneError';
-  constructor(readonly path: string, options: { cause: unknown }) {
-    super(`IFC overlay value at ${path} cannot be structured-cloned`, options);
-  }
-}
-
 /**
- * `structuredClone` for overlay state. A bare DataCloneError names nothing
- * (#12460, #12461), so the failure is rethrown with the path of the deepest
- * value this engine still refuses to clone.
+ * Add the refused overlay path to the native DataCloneError (#12460, #12461).
  */
 export function cloneOverlay<T>(value: T, path = 'overlay'): T {
   try {
     return structuredClone(value);
   } catch (error) {
-    if (!(error instanceof Error) || error.name !== 'DataCloneError') throw error;
-    throw new OverlayCloneError(refusedPath(value, path, new Set()), { cause: error });
+    if (error instanceof DOMException && error.name === 'DataCloneError') {
+      const refused = refusedPath(value, path, new Set()).path;
+      try {
+        Object.defineProperty(error, 'message', {
+          configurable: true,
+          value: `${error.message} (IFC overlay value at ${refused})`,
+        });
+      } catch {
+        // swallow-ok: a non-extensible exception still needs to propagate unchanged.
+      }
+    }
+    throw error;
   }
 }
 
@@ -29,19 +29,23 @@ function clones(value: unknown): boolean {
   catch { return false; } // swallow-ok: probe only; cloneOverlay rethrows the original error.
 }
 
-function refusedPath(value: unknown, path: string, seen: Set<object>): string {
-  if (!value || typeof value !== 'object' || seen.has(value)) return path;
+function refusedPath(value: unknown, path: string, seen: Set<object>): { path: string; foundLeaf: boolean } {
+  if (!value || typeof value !== 'object') return { path, foundLeaf: true };
   seen.add(value);
+  let fallback: string | undefined;
   try {
     for (const [key, child] of children(value)) {
-      if (!clones(child)) return refusedPath(child, path + key(), seen);
+      if (typeof child === 'object' && child !== null && seen.has(child)) continue;
+      if (clones(child)) continue;
+      const candidate = refusedPath(child, path + key(), seen);
+      if (candidate.foundLeaf) return candidate;
+      fallback ??= candidate.path;
     }
   } catch {
     // swallow-ok: a refused value (such as a revoked proxy) can also throw
     // during inspection. Keep the nearest known path and original clone error.
-    return path;
   }
-  return path;
+  return { path: fallback ?? path, foundLeaf: false };
 }
 
 /** Own properties first: WebKit also clones those on Maps, Sets and arrays. */

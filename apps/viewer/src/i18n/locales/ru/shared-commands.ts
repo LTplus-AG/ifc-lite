@@ -86,6 +86,7 @@ export const sharedCommandsRu = {
   "workspacePanels.panel.collab": "Комната для совместной работы",
   "workspacePanels.panel.layers": "Стек слоёв",
   "workspacePanels.panel.presentation": "Презентация",
+  "workspacePanels.panel.render": "Рендер",
   "workspacePanels.bottom.gantt": "Календарный план (Gantt)",
   "workspacePanels.bottom.charts": "Диаграммы",
   "workspacePanels.bottom.document": "Документ",

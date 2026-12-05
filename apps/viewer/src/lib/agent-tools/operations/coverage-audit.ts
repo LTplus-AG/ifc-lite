@@ -11,7 +11,7 @@ export const panelControlAudits: Readonly<Record<WorkspacePanelId, readonly Audi
   model: ['authoring'], placement: ['authoring'], changes: ['authoring', 'core'], changeSets: ['authoring'],
   clash: ['clash'], validation: ['authoring'], idsStudio: ['authoring'], compare: ['coordination'], bcf: ['coordination'],
   review: ['coordination'], collab: ['coordination'], lists: ['analytics'], charts: ['analytics'], gantt: ['analytics'],
-  cost: ['analytics'], lens: ['analytics'], appearance: ['analytics', 'appearance'], environment: ['analytics'],
+  cost: ['analytics'], lens: ['analytics'], appearance: ['analytics', 'appearance'], environment: ['analytics'], render: ['analytics'],
   drawing: ['analytics'], measurements: ['analytics'], presentation: ['analytics'], document: ['analytics', 'coordination'],
   pointclouds: ['analytics'], sources: ['coordination'], loadReport: ['coordination'], influx: ['coordination'],
   semantic: ['coordination'], flow: ['coordination'], script: ['coordination'], extensions: ['coordination'], assistant: ['coordination'],

@@ -45,9 +45,9 @@ row here.
 
 | Anchor | Role | Entity |
 |---|---|---|
-| project node | `#site`, `#building` | synthesized `IfcSite`, `IfcBuilding` |
-| project node | `#site/aggregates`, `#building/aggregates` | `IfcRelAggregates` from a synthesized site or building |
-| building node; for a synthesized building, the project node path plus `/#building` | `#storey`, `#storey/contains` | synthesized `IfcBuildingStorey` and its `IfcRelContainedInSpatialStructure` |
+| project node | `#site`, `#site/aggregates` | synthesized `IfcSite` and its `IfcRelAggregates` |
+| site node; for a synthesized site, the project node path plus `/#site` | `#building`, `#building/aggregates` | synthesized `IfcBuilding` and its `IfcRelAggregates` |
+| building node; for a synthesized building, its site anchor plus `/#building` | `#storey`, `#storey/contains` | synthesized `IfcBuildingStorey` and its `IfcRelContainedInSpatialStructure` |
 | project node | `#declares` | `IfcRelDeclares` project to every type |
 | project or spatial node | `#aggregates` | `IfcRelAggregates` to its spatial children, written or synthesized |
 | storey node | `#contains` | `IfcRelContainedInSpatialStructure` |
@@ -97,7 +97,7 @@ no occurrence has no `IfcRelDefinesByType`, no `RepresentationMaps`, no ports, a
 | Occurrence `Name` | its child name in the parent's `children` | draft |
 | Occurrence attributes | only from `ifcxparam::ifc` `occurrence`; `PredefinedType` `$` when absent | settled for the key as the only source ([sketch](spec-sketch.md#properties-and-ifc-attributes)); `$` draft |
 | Enumeration values | a value not in the target schema's enumeration (`LIFTING_*` door operations and `WIRELESS` ports are IFC4.3 only) is an export error, and so is `USERDEFINED` without `ElementType` on a type or without `ObjectType` on an occurrence (rule `CorrectPredefinedType`) | draft |
-| Instance status | an instance whose `ifcxparam::stale` is `stale` or `failed`, or that has no derived record, is an export error, since its stored geometry and its current values can disagree | draft |
+| Instance status | an instance whose `inputsHash` no longer matches its composed inputs, whose `ifcxparam::stale` is `stale` or `failed`, or that has no derived record, is an export error, since its stored geometry and its current values can disagree; a `sourceHash` mismatch needs an evaluator ([Evaluating exporters](#evaluating-exporters)) | draft |
 | Generated child | a child of an instance whose name, with `~` read as `/`, is a key of the parent's `derived.dependencies.uses`, or is the id of an `element` op of the parent's pinned definition with any `:<key>` suffix | draft |
 | Generated children | `IfcRelAggregates` from the parent element; never contained | draft |
 
@@ -146,6 +146,7 @@ there.
 | `successor` | `Successor`, the successor as stored: a row id, or `<package id>#<row id>` | `IfcLabel` | `IfcLabel` |
 | `validFrom`, `validTo` | `ValidFrom`, `ValidTo` | `IfcDate` | `IfcDate` |
 | `text`, `disclaimer` | `CatalogText`, `Disclaimer` | localised text, below | same |
+| `accessories` | not exported yet: how their `articleNumber` and `gtin` are written is open ([open question 69](spec-sketch.md#annex-c-open-items)); exporters report the omission | n/a | n/a |
 | `package`, `digest` | not exported: together they are the package pin | n/a | n/a |
 | `ifcxparam::row` | not exported, except as type `Name` and `ModelLabel` | n/a | n/a |
 

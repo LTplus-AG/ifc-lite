@@ -78,7 +78,7 @@ export class SceneCompact {
     const mode = pageMode(this.scene);
     const rest: MeshData[] = [];
     for (const mesh of meshes) {
-      if (mesh.compact && this.pageable(mesh, mode)) { this.queue.push(mesh); if (this.trimAfterDrain === 'restore') this.trimAfterDrain = 'judge'; continue; } // a new mesh needs its judgment
+      if (mesh.compact && this.pageable(mesh, mode)) { this.queue.push(mesh); this.took = true; if (this.trimAfterDrain === 'restore') this.trimAfterDrain = 'judge'; continue; } // a new mesh needs its judgment
       materializeCompactMesh(mesh);
       rest.push(mesh);
     }
@@ -107,11 +107,12 @@ export class SceneCompact {
     const mode = pageMode(this.scene);
     if ((mode !== 'pages' && mode !== 'wait') || meshes.some((mesh) => pageRefusal(this.scene, (m) => this.deps.laneOf(m), mesh) !== null)) return false;
     for (const mesh of meshes) this.queue.push(mesh); // not spread: a large model exceeds the argument limit
-    this.trimAfterDrain = 'restore';
+    this.trimAfterDrain = 'restore'; this.took = true;
     return true;
   }
   get stats(): CompactStoreStats { return this.store.stats; }
   get meshCount(): number { return this.members.size; } // meshes currently drawn from pages
+  /** A mesh was queued for a page since the last `clear`, though a settle may since have moved it (and every other) to buckets. */ took = false;
 
   /**
    * `flat` followed by the pages. The list is reused while it still says that:
@@ -393,7 +394,7 @@ export class SceneCompact {
     this.combined = this.lod = this.retired = null;
     this.demotionPages.clear();
     this.refused = new WeakSet();
-    this.arrivals.clear(); this.editPieces = new WeakSet(); this.trimAfterDrain = false; this.decodes = {};
+    this.arrivals.clear(); this.editPieces = new WeakSet(); this.trimAfterDrain = false; this.decodes = {}; this.took = false;
     forgetGroups(this.scene); // its chunking may change before the same meshes come back
   }
 }

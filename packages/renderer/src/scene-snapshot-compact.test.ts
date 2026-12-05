@@ -65,10 +65,10 @@ const corner = (box: Box, c: number, axis: number): number => box.at[axis] + ((c
 
 /** Unit boxes as a geometry worker sends them: one compact batch (level 10, cell 0), lanes stamped. */
 function compactBoxes(boxes: readonly Box[]): MeshData[] {
-  const scale = 1024, window = -16 * scale;
+  const scale = 1024, windowOf = (v: number): number => (Math.abs(v) < 32 ? 0 : Math.floor(v) * scale) - 16 * scale; // a far box gets its own window
   const payload: CompactPayload = {
     records: new Uint8Array(boxes.length * 96), indices: new Uint16Array(boxes.length * 36),
-    table: new Uint32Array(boxes.length * 7), windows: new Float64Array(boxes.length * 3).fill(window),
+    table: new Uint32Array(boxes.length * 7), windows: new Float64Array(boxes.flatMap((box) => box.at.map((v) => windowOf(v)))),
     bounds: new Float64Array(boxes.length * 6), cells: new Int32Array(boxes.length * 3),
   };
   const view = new DataView(payload.records.buffer);
@@ -78,7 +78,7 @@ function compactBoxes(boxes: readonly Box[]): MeshData[] {
     payload.indices.set(BOX_TRIANGLES, row * 36);
     for (let c = 0; c < 8; c++) {
       const at = (row * 8 + c) * 12;
-      for (let axis = 0; axis < 3; axis++) view.setUint16(at + axis * 2, Math.round(corner(box, c, axis) * scale) - window, true);
+      for (let axis = 0; axis < 3; axis++) view.setUint16(at + axis * 2, Math.round(corner(box, c, axis) * scale) - windowOf(box.at[axis]), true);
       view.setUint16(at + 6, 0x8080, true);
       view.setUint32(at + 8, packEntityLane(box.expressId, colorSaltByte(box.color)), true);
     }
@@ -106,6 +106,10 @@ function triangle(expressId: number, x: number, color: Rgba): MeshData {
   return { expressId, modelIndex: 0, color, positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]),
     normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) } as MeshData;
 }
+
+/** Each triangle of `mesh` as its three vertices' coordinates, in index order. */
+const triangleCoords = (mesh: MeshData): string[] => Array.from({ length: mesh.indices.length / 3 }, (_, t) =>
+  [0, 1, 2].map((k) => Array.from(mesh.positions.subarray(mesh.indices[t * 3 + k] * 3, mesh.indices[t * 3 + k] * 3 + 3)).join(',')).join(' '));
 
 /** A load: two f32 triangles (red, blue), two grey compact boxes, and one blue compact box whose bucket holds an f32 mesh too. */
 const load = (): MeshData[] => [
@@ -198,7 +202,10 @@ describe('finished-scene snapshot of a compact load', () => {
       // The cache stores #11 as the settle decoded it: f32, split again by the hydration.
       assert.equal(reopen.hydrateSceneSnapshot(adoption, [triangle(1, 0, RED), f32Box({ expressId: 11, at: [0, 0, 0], color: GREY })]), true);
       assert.deepEqual(ids(buckets(reopen)), [1, 11, 11]);
-      assert.equal(reopen['meshDataMap'].get(11)?.length, 2, 'both pieces registered for picking');
+      const halves = reopen['meshDataMap'].get(11) ?? [];
+      assert.equal(halves.length, 2, 'both pieces registered for picking');
+      // Their triangles together are the box's, each once: a duplicated half with the other missing fails here.
+      assert.deepEqual(halves.flatMap(triangleCoords).sort(), triangleCoords(f32Box({ expressId: 11, at: [0, 0, 0], color: GREY })).sort());
     } finally {
       limits.STREAMING_FRAGMENT_MAX_INDICES = maxIndices;
     }
@@ -230,6 +237,19 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(captured, null, 'a snapshot needs bucket pieces');
     assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
     assert.deepEqual(ids(pages(scene)), [11, 12]);
+    assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
+  });
+
+  it('an all-compact load whose every group moves to buckets (exact f32, LOD builds off) ends its capture at that finalize', async () => {
+    const gpu = fakeGpu();
+    // One grey group spanning 101 m: past the quantized extent, so its bucket batch stays exact f32 and the settle moves it.
+    const far = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [100, 0, 0], color: GREY }] as const satisfies readonly Box[];
+    const { scene, captured, dropped } = await coldLoad(compactBoxes(far), gpu);
+    assert.equal(scene.getCompactStats()?.decodes.exact, 2, 'the settle moved both');
+    assert.deepEqual(pages(scene), []);
+    assert.deepEqual(ids(buckets(scene)), [11, 12]);
+    assert.equal(captured, null);
+    assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
     assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
   });
 

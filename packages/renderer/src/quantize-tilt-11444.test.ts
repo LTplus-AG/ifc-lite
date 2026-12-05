@@ -165,10 +165,11 @@ describe('lattice turn guard (#11444)', () => {
 
   it('routes by the batch gate\'s rule, judging an entity whole', () => {
     const bar = sweptBar(1, metres, 0.006, 24, [0.00031, 0.00047, 0.00013]);
-    // A wall piece of the bar's own entity dilutes its loss, at the gate as in routing.
+    // A wall piece of the bar's own entity is judged with it, at the gate as in routing. The wall dilutes the bar's
+    // turned area below 5%, but not its distorted edges (#12879): the bar's 1.6 mm ring edges far outnumber the wall's.
     const sameEntityWall = { ...wall(2), expressId: 1 };
-    assert.strictEqual(degrades(bar, sameEntityWall), false, 'the gate judges the entity whole');
-    assert.deepStrictEqual(sceneRouting([bar, sameEntityWall]), [{ ids: [1, 1], quantized: true }]);
+    assert.strictEqual(degrades(bar, sameEntityWall), true, 'the gate judges the entity whole');
+    assert.deepStrictEqual(sceneRouting([bar, sameEntityWall]), [{ ids: [1, 1], quantized: false }]);
   });
 
   it('keeps only the bar on f32: a wall of the same colour still quantizes', () => {

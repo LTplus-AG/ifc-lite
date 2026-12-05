@@ -708,6 +708,29 @@ fn a_thin_swept_rebar_stays_on_the_f32_path_11444() {
     }
 }
 
+/// #12879: a steel plate (200 x 80 x 10 mm, turned 45°) with Ø18 mm and Ø22 mm bolt holes, meshed by
+/// the kernel. The lattice barely turns a face of it and its holes are a sliver of its area, but it
+/// moves the ends of their 1.6 to 1.9 mm rim edges by more than a quarter of their length: jagged
+/// holes. It must stay on the f32 path wherever it sits on the lattice, as the bucket path keeps it.
+#[test]
+fn a_plate_with_bolt_holes_stays_on_the_f32_path_12879() {
+    let content = include_str!("../../../geometry/tests/fixtures/issue_12879_plate_bolt_holes.ifc");
+    let mut decoder = ifc_lite_core::EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
+    let router = ifc_lite_geometry::GeometryRouter::with_units(content, &mut decoder);
+    let plate = decoder.decode_by_id(56).expect("decode the plate");
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(56, vec![68, 88])].into_iter().collect();
+    let mesh = router.process_element_with_voids(&plate, &mut decoder, &voids).expect("mesh the plate");
+    for origin in [[0.0, 0.0, 0.0], [12.3456789, -4.987654321, 7.0001234], [0.1234567, 0.3, -0.0517], [-3.21, 0.77, 41.0]] {
+        let mut placed = mesh.clone();
+        placed.origin = origin;
+        let mut c = MeshCollection::new();
+        c.add(MeshDataJs::new(56, "IfcPlate".to_string(), placed, [0.5, 0.5, 0.5, 1.0]));
+        let b = c.encode_records(32.0);
+        assert_eq!(b.mesh_count(), 0, "origin {origin:?}: encoded");
+        assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "origin {origin:?}: refusals {:?}", b.refusals);
+    }
+}
+
 #[test]
 fn each_row_carries_its_first_source_vertex_exactly() {
     // A box at origin x = 31 whose first corner is at x = 0.9998 (f32): 0.2 mm below the 32 m chunk plane. Its level

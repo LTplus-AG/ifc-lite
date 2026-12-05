@@ -12,6 +12,8 @@ import {
   DEFAULT_QUEUE_LABELS,
   HandbackError,
   QUEUE_VAR,
+  assertTickTimeoutMs,
+  assertWorkerRepo,
   cleanActors,
   describeActors,
   findMainRuleset,
@@ -129,6 +131,7 @@ async function awaitTick(io, ctx, sinceMs, expected) {
     } catch (err) {
       last = { error: String(err?.message ?? err) };
     }
+    assertWorkerRepo(last, ctx.repo);
     if (tickConfirms(last, sinceMs, expected)) {
       const step = { step: `tick reads ${QUEUE_VAR}=${expected}`, at: new Date(t0).toISOString(), ms: io.now() - t0, readback: { lastTick: last.lastTick, queueEnabled: last.queueEnabled, pause: last.pause, batches: last.batches } };
       report.steps.push(step);
@@ -165,6 +168,7 @@ async function mergifyPause(io, ctx, pause) {
 export async function runHandback(io, opts) {
   const { command, repo, queueActor, apply = false, mergify = false, deniedAppIds = [] } = opts;
   if (command !== 'cutover' && command !== 'rollback' && command !== 'status') throw new HandbackError(`unknown command ${command}`);
+  if (opts.tickTimeoutMs !== undefined) assertTickTimeoutMs(opts.tickTimeoutMs);
   const report = { command, repo, apply, startedAt: ts(io), steps: [], inFlight: [], notes: [] };
   const ctx = { ...opts, report };
   const fail = async (err) => {
@@ -190,6 +194,11 @@ export async function runHandback(io, opts) {
   io.log(`${state.at} ${repo}: ruleset ${before.id} "${before.name}", bypass ${describeActors(current)}, ${QUEUE_VAR}=${state.queueEnabled ?? '(unset)'}, main ${state.mainSha.slice(0, 10)}`);
   io.log(`snapshot: ${report.snapshotFile}`);
   if (state.statusError) io.log(`Worker /status unreachable: ${state.statusError}`);
+  try {
+    assertWorkerRepo(state.status, repo);
+  } catch (err) {
+    return fail(err);
+  }
 
   const listInFlight = async (status, handingBack = false) => {
     if (!status) {

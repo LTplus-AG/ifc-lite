@@ -10,6 +10,8 @@ import { test } from 'node:test';
 import {
   HandbackError,
   assertSafeBypass,
+  assertTickTimeoutMs,
+  assertWorkerRepo,
   findMainRuleset,
   inFlight,
   parseActor,
@@ -43,7 +45,7 @@ function ruleset(bypass) {
 }
 
 /** A fake repo + Worker. The Worker ticks on every status() read and reads the variable then. */
-function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused } = {}) {
+function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused, workerRepo = 'o/r' } = {}) {
   const w = { rs: ruleset(bypass), vars: queueEnabled === null ? {} : { QUEUE_ENABLED: queueEnabled }, calls: [], files: [], logs: [], t: 1_000_000, history: [] };
   w.history.push(structuredClone(w.rs.bypass_actors));
   const io = {
@@ -63,7 +65,7 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
         throw new Error('GET /status answered 503');
       }
       w.t += 1000;
-      return { configured: true, queueEnabled: w.vars.QUEUE_ENABLED === 'true', pause: { manual: null, safety: null }, lastTick: { at: w.t, ok: true, error: null }, batches, prs: [] };
+      return { ...(workerRepo === null ? {} : { repo: workerRepo }), configured: true, queueEnabled: w.vars.QUEUE_ENABLED === 'true', pause: { manual: null, safety: null }, lastTick: { at: w.t, ok: true, error: null }, batches, prs: [] };
     },
     gh: async (method, path, body) => {
       w.calls.push({ method, path, body: structuredClone(body) });
@@ -283,4 +285,41 @@ test('an unreadable /status at the snapshot reports the pre-fence queue as unkno
   assert.equal(r.inFlightBefore, null);
   assert.ok(r.notes.some((n) => /unknown/.test(n)));
   assert.deepEqual(r.inFlight, []);
+});
+
+test('assertWorkerRepo refuses a Worker for another repo or one that does not say', () => {
+  assert.doesNotThrow(() => assertWorkerRepo({ repo: 'O/R' }, 'o/r'), 'case-insensitive');
+  assert.doesNotThrow(() => assertWorkerRepo(null, 'o/r'), 'unreadable is handled as unknown');
+  assert.doesNotThrow(() => assertWorkerRepo({ error: 'GET /status answered 503' }, 'o/r'));
+  assert.throws(() => assertWorkerRepo({ repo: 'o/sandbox' }, 'o/r'), /serves o\/sandbox, not o\/r/);
+  assert.throws(() => assertWorkerRepo({ configured: true }, 'o/r'), /does not name its repository/);
+});
+
+test('a Worker that serves another repo stops the run before any write', async () => {
+  const { w, io } = world({ workerRepo: 'o/sandbox' });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /serves o\/sandbox/);
+  assert.deepEqual(writes(w), []);
+  assert.equal(w.files[0].name, 'cutover-snapshot');
+  assert.match(w.files.at(-1).value.error, /check --worker-url/);
+});
+
+test('a Worker that does not name its repo stops a rollback before the fence', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', workerRepo: null });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /does not name/);
+  assert.deepEqual(writes(w), []);
+});
+
+test('a dead Worker still lets a rollback fence main', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', workerDown: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /no healthy Worker tick/);
+  assert.deepEqual(w.rs.bypass_actors, [], 'fenced, not restored');
+  assert.equal(w.files.at(-1).value.leftFenced, true);
+});
+
+test('the tick timeout must be whole seconds from 30 to 3600', async () => {
+  for (const ok of [30_000, 180_000, 3_600_000]) assert.doesNotThrow(() => assertTickTimeoutMs(ok));
+  for (const bad of [0, 29_000, 3_601_000, 1500, Number.NaN, -60_000]) assert.throws(() => assertTickTimeoutMs(bad), HandbackError);
+  const { w, io } = world();
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true, tickTimeoutMs: Number.NaN }), /tick timeout/);
+  assert.deepEqual(w.calls, [], 'refused before any call');
 });

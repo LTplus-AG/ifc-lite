@@ -19,7 +19,7 @@
  *   --ruleset-id N       the main ruleset (default: the one active repository ruleset on the default branch)
  *   --queue-labels a,b   labels that put a PR in the queue (default queue,mergify-trial)
  *   --out-dir DIR        where snapshots and reports go (default ./handback-out)
- *   --tick-timeout S     how long to wait for a Worker tick that read the switch (default 180)
+ *   --tick-timeout S     how long to wait for a Worker tick that read the switch, 30-3600 (default 180)
  *   --deny-app ID[,ID]   App ids that may never be written as bypass actors
  *   --mergify            pause (cutover) / resume (rollback) Mergify through its API;
  *                        needs MERGIFY_TOKEN in the environment. Without it the run
@@ -30,6 +30,9 @@
  * Worker ticks now instead of on its next alarm). GitHub calls go through
  * `gh api`, which holds its own token.
  *
+ * The Worker's /status must name --repo as its repository, or the run stops
+ * before any write (a wrong --worker-url would confirm the wrong Worker's tick).
+ *
  * Exit: 0 done, 1 refused or failed (see the report), 2 usage.
  */
 
@@ -38,7 +41,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
-import { DEFAULT_QUEUE_LABELS, HandbackError, parseActor, previousFromSnapshot, runHandback } from './lib/handback.mjs';
+import { DEFAULT_QUEUE_LABELS, HandbackError, TICK_TIMEOUT_BOUNDS_S, parseActor, previousFromSnapshot, runHandback } from './lib/handback.mjs';
 
 const execFileP = promisify(execFile);
 
@@ -74,6 +77,10 @@ if (!/^[\w.-]+\/[\w.-]+$/.test(o.repo ?? '')) usage('--repo OWNER/NAME');
 if (!/^\d+$/.test(o['queue-app-id'] ?? '')) usage('--queue-app-id <GitHub App id of the queue bot>');
 if (!/^https:\/\//.test(o['worker-url'] ?? '')) usage('--worker-url https://...');
 if (o.mergify && !process.env.MERGIFY_TOKEN) usage('--mergify needs MERGIFY_TOKEN in the environment');
+const tickTimeoutS = Number(o['tick-timeout']);
+if (!/^\d+$/.test(o['tick-timeout']) || tickTimeoutS < TICK_TIMEOUT_BOUNDS_S.min || tickTimeoutS > TICK_TIMEOUT_BOUNDS_S.max) {
+  usage(`--tick-timeout <whole seconds, ${TICK_TIMEOUT_BOUNDS_S.min}-${TICK_TIMEOUT_BOUNDS_S.max}>`);
+}
 if (command === 'rollback' && !o['restore-from'] && !o['previous-actor']) usage('rollback needs --restore-from or --previous-actor');
 
 const workerUrl = o['worker-url'].replace(/\/+$/, '');
@@ -158,7 +165,7 @@ try {
     mergify: o.mergify,
     rulesetId: o['ruleset-id'] ? Number(o['ruleset-id']) : undefined,
     queueLabels: o['queue-labels'] ? o['queue-labels'].split(',').map((s) => s.trim()).filter(Boolean) : DEFAULT_QUEUE_LABELS,
-    tickTimeoutMs: Number(o['tick-timeout']) * 1000,
+    tickTimeoutMs: tickTimeoutS * 1000,
     deniedAppIds: (o['deny-app'] ?? '').split(',').filter(Boolean).map(Number),
   });
 } catch (err) {

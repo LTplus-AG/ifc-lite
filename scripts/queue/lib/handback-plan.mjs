@@ -160,6 +160,28 @@ export function planRollback(current, queueActor, previous, ctx = {}) {
 }
 
 /** True when `status` shows a successful tick after `sinceMs` that read QUEUE_ENABLED as `expected`. */
+/** Bounds for --tick-timeout, in seconds. The idle alarm ticks every 60 s. */
+export const TICK_TIMEOUT_BOUNDS_S = Object.freeze({ min: 30, max: 3600 });
+
+/** Refuses a tick timeout that is not a whole number of seconds within the bounds. */
+export function assertTickTimeoutMs(ms) {
+  const s = ms / 1000;
+  if (!Number.isInteger(s) || s < TICK_TIMEOUT_BOUNDS_S.min || s > TICK_TIMEOUT_BOUNDS_S.max) {
+    throw new HandbackError(`tick timeout must be whole seconds from ${TICK_TIMEOUT_BOUNDS_S.min} to ${TICK_TIMEOUT_BOUNDS_S.max}, got ${s}`);
+  }
+}
+
+/**
+ * Refuses a Worker /status that serves another repository (a wrong
+ * --worker-url, such as the sandbox Worker). An unreadable status passes:
+ * callers treat that as unknown, and a rollback must still fence a dead Worker.
+ */
+export function assertWorkerRepo(status, repo) {
+  if (!status || status.error) return;
+  if (typeof status.repo !== 'string' || !status.repo) throw new HandbackError(`Worker /status does not name its repository, so it cannot be confirmed to serve ${repo}`);
+  if (status.repo.toLowerCase() !== repo.toLowerCase()) throw new HandbackError(`Worker /status serves ${status.repo}, not ${repo}; check --worker-url`);
+}
+
 export function tickConfirms(status, sinceMs, expected) {
   const t = status?.lastTick;
   return Boolean(t && t.ok && t.at > sinceMs && status.queueEnabled === expected);

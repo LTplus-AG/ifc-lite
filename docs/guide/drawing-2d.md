@@ -22,7 +22,7 @@ Each drawing includes:
 | **Projection lines** | Visible geometry beyond the cut plane |
 | **Hidden lines** | Occluded geometry rendered as dashed lines |
 | **Hatching** | Material-based fill patterns (concrete, masonry, insulation, etc.) |
-| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; stair arrows from `generateStairArrow` |
+| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; walking-line UP arrows on stair flights with `stairArrows: true`, or by hand from `generateStairArrow` |
 | **Annotations** | Dimensions and labels |
 
 IFC export includes the active model's Distance measurements, linear dimensions
@@ -115,7 +115,9 @@ projection-depth control in this viewer workflow.
 
 For SDK callers, set `SectionConfig.clipProjectionBands` to `true` alongside
 `projectionBelowDepth` and `projectionAboveDepth` to request this bounded
-projection behavior. Omitting the flag preserves the existing outline behavior.
+projection behavior. Without the flag, outlines are not bounded by depth. With an
+`outlineProvider`, a mesh that crosses a plan cut, such as a stair flight, is
+still split at the cut: its part below is drawn solid and its part above dashed.
 For bounded projections, `includeHiddenLines: false` excludes occluded lines
 behind the section while keeping dashed overhead outlines.
 
@@ -189,6 +191,8 @@ console.log(`${drawing.stats.projectionLineCount} projection lines`);
 ```
 
 With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without them a door swings `SINGLE_SWING_LEFT` at its mesh width. A door whose operation has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
+
+With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP arrow (`kind: 'stair-arrow'`) for each `IfcStairFlight` and `IfcStair` with treads below the cut whose body is drawn: none beyond the projection depth, for a flight hidden under a slab, or below the cut with `includeProjection: false`. The arrow runs up the flight's centre line over the treads the plan draws, stopping at the cut. The direction comes from the rise of the flight's own geometry, so a flight that does not rise along one straight run, such as a spiral stair, gets no arrow. An `IfcStair` whose body covers a drawn flight adds no arrow of its own. The flight body is still drawn.
 
 ### Generating a Section
 

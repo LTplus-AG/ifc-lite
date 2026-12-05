@@ -16,7 +16,7 @@ export type { CommandPaletteBuildParams, RightPanel } from './commandPaletteComm
 
 export function buildCommandPaletteCommands(p: CommandPaletteBuildParams): Command[] {
   const shared = paletteSurfaceCommands({ canEditInSession: p.canEditInSession,
-    cesiumAvailable: p.cesiumAvailable, collabEnabled: isCollabEnabled() }, p.execute,
+    cesiumAvailable: p.cesiumAvailable, renderActive: p.renderActive, collabEnabled: isCollabEnabled() }, p.execute,
   { ...p.surfaceContext, activateRightPanel: p.activateRightPanel,
     activateBottomPanel: p.activateBottomPanel, runExport: p.runExport });
   const runtime = [...buildCoreCommands(p), ...buildPanelCommands(p)];

@@ -1334,7 +1334,7 @@ test('required checks have no skipped merge_group twin on pull requests', () => 
   const group = readFileSync(join(REPO_ROOT, '.github/workflows/merge-group-required-checks.yml'), 'utf8');
   const on = /\non:\n([\s\S]*?)\n\S/.exec(group)?.[1] ?? '';
   assert.deepEqual(on.split('\n').filter((l) => /^ {2}\S/.test(l)).map((l) => l.trim()), ['merge_group:'], 'triggers only on merge_group');
-  for (const name of ['PR review signal', 'Issue queue']) {
+  for (const name of ['PR review signal', 'Issue queue', 'CLA']) {
     assert.match(group, new RegExp(`^ {4}name: ${name}$`, 'm'), `reports '${name}' for a merge-queue group`);
   }
 });

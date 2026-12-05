@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ifc_lite_core::parser::StepRecord;
 use ifc_lite_core::step_encoding::decode_step_literal;
-use ifc_lite_core::{EntityScanner, IfcType};
+use ifc_lite_core::{slot, EntityScanner, IfcType};
 
 use super::read_leading_guid;
 use crate::step_text::ref_spans;
@@ -61,14 +61,14 @@ pub(super) fn kept_apart_warnings(
         let Some(record) = StepRecord::parse(line.as_bytes()) else { continue };
         line_of.insert(id, (keyword, line));
         if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition) {
-            if let Some(name) = record.attr(2).and_then(decode_step_literal) {
+            if let Some(name) = record.attr(slot::IfcRoot::NAME.index()).and_then(decode_step_literal) {
                 names.insert(id, name.into_owned());
             }
         } else if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES") {
             // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
             sets.clear();
-            sets.extend(record.attr(5).into_iter().flat_map(ref_spans).filter_map(|s| s.id));
-            if !sets.is_empty() && record.ref_list_at(4, &mut objects).is_some() {
+            sets.extend(record.attr(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).into_iter().flat_map(ref_spans).filter_map(|s| s.id));
+            if !sets.is_empty() && record.ref_list_at(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index(), &mut objects).is_some() {
                 for &object in &objects {
                     sets_of.entry(object).or_default().extend(&sets);
                 }

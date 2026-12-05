@@ -135,6 +135,24 @@ describe('Render settings store (#12386)', () => {
     assert.deepEqual(await loadPhotorealHdri(), { name: 'studio.hdr', bytes: light });
   });
 
+  it('restores hosted Render settings and HDRI by processed content hash (#12439)', async () => {
+    __resetPhotorealSettingsStoreForTests();
+    const model = { id: 'host-slot', processedModel: { sha256: 'a'.repeat(64) } };
+    const light = new TextEncoder().encode('#?RADIANCE\n').buffer;
+    setPhotorealProject([model]);
+    updatePhotorealSettings({ exposureEv: 2 });
+    assert.equal(await setPhotorealHdri('hosted.hdr', light), null);
+
+    __resetPhotorealSettingsStoreForTests();
+    setPhotorealProject([{ ...model, processedModel: { sha256: 'b'.repeat(64) } }]);
+    assert.equal(getPhotorealSettings().exposureEv, d.exposureEv);
+    assert.equal(await loadPhotorealHdri(), null);
+
+    setPhotorealProject([{ ...model, id: 'different-host-slot' }]);
+    assert.equal(getPhotorealSettings().exposureEv, 2);
+    assert.deepEqual(await loadPhotorealHdri(), { name: 'hosted.hdr', bytes: light });
+  });
+
   it('discards an HDRI read that finishes after a project switch', async () => {
     __resetPhotorealSettingsStoreForTests();
     const project = { sourceFingerprint: 'render-test-upload-origin' };

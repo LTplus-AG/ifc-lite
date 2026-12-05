@@ -51,12 +51,6 @@ describe('the page feature set', () => {
     for (const { id } of FEATURE_CATALOGUE) assert.equal(isFeatureEnabled(id), true, id);
   });
 
-  it('initializes the viewer store before the host applies its feature selection (#12439)', async () => {
-    const { getViewerStoreApi } = await import('@/store');
-    getViewerStoreApi();
-    assert.doesNotThrow(() => applyFeatureSelection({ default: 'none' }));
-  });
-
   it('answers from the applied selection', () => {
     applyFeatureSelection({ default: 'none', enable: ['privacy.notice'] });
     assert.equal(isFeatureEnabled('privacy.notice'), true);

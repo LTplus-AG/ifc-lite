@@ -6,7 +6,7 @@
  * Persisted Render settings (#12386): an external store the Render panel
  * reads with `useSyncExternalStore` and the running session follows.
  *
- * Settings use the set of loaded model source fingerprints as their project
+ * Settings use the set of loaded source fingerprints or processed model hashes as their project
  * identity. Grading and render options live in localStorage, with one
  * matching HDRI in IndexedDB. Until every source is identified, edits stay
  * in memory. Blocked storage leaves the current project usable.
@@ -55,15 +55,22 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-export function setPhotorealProject(models: Iterable<{ id?: string; sourceFingerprint?: string }>): void {
+interface RenderProjectModel {
+  id?: string;
+  sourceFingerprint?: string;
+  processedModel?: { sha256: string };
+}
+
+export function setPhotorealProject(models: Iterable<RenderProjectModel>): void {
   const entries = Array.from(models);
-  const fingerprints = entries.map(model => model.sourceFingerprint);
+  const fingerprints = entries.map(model => model.sourceFingerprint
+    || (model.processedModel?.sha256 ? `processed:${model.processedModel.sha256}` : undefined));
   const identifiable = fingerprints.length > 0 && fingerprints.every((value): value is string => !!value);
   const next = identifiable ? STORAGE_PREFIX + JSON.stringify([...new Set(fingerprints)].sort()) : null;
   // A fingerprint can arrive after its model is loaded. While the project is
   // transient, use the loaded model IDs so partial identification keeps edits.
-  const identity = JSON.stringify(entries.map(model => model.id !== undefined
-    ? ['model', model.id] : ['source', model.sourceFingerprint]).map(part => JSON.stringify(part)).sort());
+  const identity = JSON.stringify(entries.map((model, index) => model.id !== undefined
+    ? ['model', model.id] : ['source', fingerprints[index]]).map(part => JSON.stringify(part)).sort());
   const sameModels = identity === modelIdentity;
   modelIdentity = identity;
   if (next === projectKey && (next !== null || sameModels)) return;

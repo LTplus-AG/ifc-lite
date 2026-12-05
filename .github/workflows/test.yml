@@ -1245,6 +1245,10 @@ jobs:
           path: ${{ runner.temp }}/perf-ratchet/
           retention-days: 7
           if-no-files-found: error
+          # A rerun of build-checks uploads the same name again; replace it so
+          # the rerun reaches the checks after this step. perf-ratchet reads
+          # the artifact only after every attempt has finished.
+          overwrite: true
 
       # #9584: the native .ifclite writer (rust/cache) against @ifc-lite/cache.
       # Self-reproducible bytes across RAYON_NUM_THREADS, scalar sections
@@ -1662,13 +1666,18 @@ jobs:
 
   # The viewer suite is split out of node-tests. It outgrew eight serial
   # shards (#7360) and ran on sixteen before VIEWER_TEST_CONCURRENCY was set
-  # to 2. With two files running at a time, fourteen shards retain enough
-  # headroom for runner variability and free two hosted slots per queue run.
+  # to 2. With two files running at a time it ran on fourteen; twenty shards
+  # take ~3-4 min off the queue run's critical path (median shard ~12 -> 8.6
+  # min), since the build no longer waits on post-build checks.
   #
   # Rollback: unset VIEWER_TEST_CONCURRENCY to run serially with a 35-minute
-  # job cap. To restore sixteen jobs as well, restore the viewer matrix,
-  # both TEST_SHARDS settings and the manifest count together. PR review
-  # signal and the dirty-PR scanner derive check names from literal lists.
+  # job cap. To change the shard count (back to fourteen, or to sixteen),
+  # change these together, or scripts-tests fails: the viewer matrix, both
+  # TEST_SHARDS settings, the manifest count, `SHARDS` in
+  # scripts/viewer-test-shards.test.mjs, and the shard-lane lists in
+  # scripts/lib/pr-review-signal.mjs and its tests
+  # (scripts/lib/pr-review-signal.test.mjs, scripts/check-pr-review-signal.test.mjs).
+  # PR review signal and the dirty-PR scanner derive check names from literal lists.
   #
   # The selector packs measured files from apps/viewer/test-durations.json
   # longest first onto the least-loaded shard. Adding or removing a file

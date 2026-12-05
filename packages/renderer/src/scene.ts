@@ -49,6 +49,7 @@ import {
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
+import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -1070,9 +1071,14 @@ export class Scene {
     return colorKey(color, material);
   }
 
-  /** Whether `appendToBatches` refuses `meshData`: no topology-safe f32 frame holds it. */
-  refusesBucketPath(meshData: MeshData, topology: TopologyMemo = new TopologyMemo()): boolean {
-    return !this.bucketFrame(meshData, topology);
+  /**
+   * Whether `appendToBatches` skips `meshData` (placed): its placed origin cannot be drawn (#12668).
+   * The origin alone decides: for one mesh with a drawable origin the authored frame shifts by exactly
+   * 0, so `topologySafeBatchOrigin` always finds a frame. Model bounds apply the same rule.
+   */
+  refusesBucketPath(meshData: MeshData, _topology?: TopologyMemo): boolean {
+    const o = meshData.origin;
+    return !drawableOrigin(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0);
   }
 
   /**
@@ -1102,14 +1108,13 @@ export class Scene {
   appendToBatches(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean = false, sourceCounted: boolean = false): void {
     // Only `queueMeshes` admits a compact mesh to a page: one appended directly is an ordinary f32 mesh here.
     meshDataArray = materializeCompactMeshes(materializeCompactMeshes(meshDataArray).map((mesh) => this.modelTranslations.placeMesh(mesh))); // a placed copy made while the mesh was paged is compact too
-    // One verdict per (mesh, frame) for the whole append: the validation below
-    // and bucket routing ask the same question about the same placed mesh.
+    // One verdict per (mesh, frame) for the whole append: bucket routing and
+    // the batch build ask the same question about the same placed mesh.
     const topology = isStreaming && !this.ephemeralStreamingMode ? this.streamWork.streamTopology() : new TopologyMemo(); // ephemeral keeps no geometry alive
-    // Validate every input before cancelling appearance work, publishing a
-    // bucket, or touching GPU state. A single impossible f32 frame must leave
-    // an already-valid scene usable and allow the next safe append.
-    for (const meshData of meshDataArray) {
-      if (this.refusesBucketPath(meshData, topology)) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
+    // Skip undrawable origins before changing scene state (#12668).
+    if (meshDataArray.length > 0) {
+      meshDataArray = filterRefusedMeshes(meshDataArray, (mesh) => this.refusesBucketPath(mesh));
+      if (meshDataArray.length === 0) return;
     }
     if (this.appearanceController) for (const part of meshDataArray) this.appearanceController.cancelFor(part.expressId);
     // Cache max buffer size on first call

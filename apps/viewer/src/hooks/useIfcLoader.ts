@@ -1117,7 +1117,7 @@ export function useIfcLoader() {
       // to FORMAT_VERSION so a format bump invalidates stale entries (e.g. v5
       // added the geometryClass tag the Model/Types switch needs).
       // Compact rows (cache v29) live under their own key (`-cg`): an f32 load (small-file tier, federated) never reads them.
-      // The write keys by what the load asked its workers for (`compactCellSize`): a load whose compact code failed files f32 meshes under the f32 key, served when the code fails again (`findServableCacheEntry`).
+      // The write keys by the records the load returned, as its telemetry does: an f32 fallback files under the f32 key, served when the code fails again (`findServableCacheEntry`).
       const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(buffer.byteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
       const compactKey = compactGeometryExpected(target.kind, loadedBufferByteLength);
       const cacheKey = cacheKeyFor(compactKey);
@@ -1498,7 +1498,7 @@ export function useIfcLoader() {
       let estimatedTotal = 0;
       let totalMeshes = 0;
       const allMeshes: MeshData[] = []; // Collect all meshes for BVH building
-      const compactRecords = compactRecordsSeen(); // what the workers produced: a pool-less or native run meshes f32 with the cell size set
+      const compactRecords = compactRecordsSeen(); // the records the workers returned: the cache write's key and `compact_records`
       const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained for the cache write
       // #924 compare parity: geometry-diff hashes for instanced-ONLY entities
       // (their meshes never enter `allMeshes`). Folded onto the GeometryResult so
@@ -1876,7 +1876,7 @@ export function useIfcLoader() {
                 if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
                 const cacheCoordinateInfo = finalCoordinateInfo;
                 const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
-                const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(isCompactCellSize(geometryProcessor.compactCellSize)), dataStore, {
+                const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
                   meshes, coordinateInfo: cacheCoordinateInfo,
                   // A compact mesh is stored as its records (cache v29): counted from its row, never decoded.
                   totalVertices: meshes.reduce((sum, m) => sum + meshVertexCount(m), 0),

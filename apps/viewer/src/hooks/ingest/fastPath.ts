@@ -15,7 +15,7 @@
  * - the bytes the load will parse are the picked file's own bytes (not an
  *   archive the loader unwrapped), and
  * - the load asks for no compact GPU records (`compactCellSizeForLoad`: a
- *   primary load past the small-file tier does): the run meshes f32 meshes,
+ *   primary load past the small-file tier with a worker pool does): the run meshes f32 meshes,
  *   so a compact load would end with no page.
  * Otherwise the claim returns `null` and the normal pipeline runs. A run that
  * fails before its first event falls back to the normal pipeline; after the

@@ -12,6 +12,7 @@ import {
   DEFAULT_QUEUE_LABELS,
   HandbackError,
   QUEUE_VAR,
+  assertNotPaused,
   assertTickTimeoutMs,
   assertWorkerRepo,
   cleanActors,
@@ -36,7 +37,8 @@ export async function readState(io, opts) {
   const repoInfo = await io.gh('GET', `repos/${repo}`);
   const base = repoInfo.default_branch;
   let ruleset;
-  if (rulesetId) ruleset = await io.gh('GET', `repos/${repo}/rulesets/${rulesetId}`);
+  // An explicit id must pass the same main-ruleset check as the automatic pick.
+  if (rulesetId) ruleset = findMainRuleset([await io.gh('GET', `repos/${repo}/rulesets/${rulesetId}`)]);
   else {
     const list = await io.gh('GET', `repos/${repo}/rulesets?includes_parents=false&per_page=100`);
     const full = [];
@@ -52,8 +54,11 @@ export async function readState(io, opts) {
   const mainSha = (await io.gh('GET', `repos/${repo}/commits/${base}`)).sha;
   const labelled = new Map();
   for (const label of queueLabels) {
-    const issues = await io.gh('GET', `repos/${repo}/issues?state=open&per_page=100&labels=${encodeURIComponent(label)}`);
-    for (const i of issues) if (i.pull_request) labelled.set(i.number, { pr: i.number, title: i.title, labels: i.labels.map((l) => l.name) });
+    for (let page = 1; ; page++) {
+      const issues = await io.gh('GET', `repos/${repo}/issues?state=open&per_page=100&page=${page}&labels=${encodeURIComponent(label)}`);
+      for (const i of issues) if (i.pull_request) labelled.set(i.number, { pr: i.number, title: i.title, labels: i.labels.map((l) => l.name) });
+      if (issues.length < 100) break;
+    }
   }
   let status = null;
   let statusError = null;
@@ -173,7 +178,18 @@ export async function runHandback(io, opts) {
   const ctx = { ...opts, report };
   const fail = async (err) => {
     report.error = String(err?.message ?? err);
-    if (report.steps.some((s) => s.step.startsWith('fence')) && !report.steps.some((s) => s.step.startsWith('restore'))) {
+    // Only a fence whose read-back matched the plan proves main has no queue App bypass.
+    const fence = report.steps.find((s) => s.step.startsWith('fence'));
+    const restored = report.steps.some((s) => s.step.startsWith('restore') && !s.diffs?.length);
+    if (fence && fence.diffs?.length) {
+      report.fenceVerified = false;
+      io.log('the fence read-back did not match the plan: main may STILL list the queue App; read the ruleset back before anything else');
+    } else if (fence && report.restoreAttempted && !restored) {
+      report.fenceVerified = true;
+      report.restoreUnknown = true;
+      io.log('the restore was sent but not confirmed: read the ruleset back before restoring by hand (it may already be in place)');
+    } else if (fence && !report.restoreAttempted) {
+      report.fenceVerified = true;
       report.leftFenced = true;
       io.log('stopped after the fence: main has no queue App bypass and the previous actor is NOT restored; fix the cause and rerun rollback (it resumes from the fenced state), or restore by hand');
     }
@@ -196,6 +212,8 @@ export async function runHandback(io, opts) {
   if (state.statusError) io.log(`Worker /status unreachable: ${state.statusError}`);
   try {
     assertWorkerRepo(state.status, repo);
+    // A retained pause would leave cutover "confirmed" with no batch starting.
+    if (command === 'cutover' && apply) assertNotPaused(state.status);
   } catch (err) {
     return fail(err);
   }
@@ -229,6 +247,7 @@ export async function runHandback(io, opts) {
         else io.log('bypass already lists only the queue App; not rewritten');
         const since = await setQueueEnabled(io, ctx, 'true');
         const s = await awaitTick(io, ctx, since, true);
+        assertNotPaused(s);
         report.inFlight = await listInFlight(s);
       }
     } else {
@@ -249,6 +268,14 @@ export async function runHandback(io, opts) {
         if (state.queueEnabled !== 'false') {
           const since = await setQueueEnabled(io, ctx, 'false');
           report.inFlight = await listInFlight(await awaitTick(io, ctx, since, false), true);
+        } else if (!state.status) {
+          report.inFlight = null;
+          report.notes.push(`${QUEUE_VAR} reads false but Worker /status was unreadable: its report-only state is unconfirmed`);
+        } else if (state.status.queueEnabled !== false) {
+          // The variable alone does not prove the Worker read it: wait for a fresh tick.
+          report.inFlight = await listInFlight(await awaitTick(io, ctx, io.now(), false), true);
+        } else {
+          report.inFlight = await listInFlight(state.status, true);
         }
         if (mergify && state.mergify?.paused !== false) await mergifyPause(io, ctx, false);
         else if (!mergify) io.log(mergifyNote('resume', repo));
@@ -261,6 +288,7 @@ export async function runHandback(io, opts) {
         const now = await io.gh('GET', `repos/${repo}/commits/${state.base}`);
         report.mainAfterFence = now.sha;
         io.log(`main is ${now.sha.slice(0, 10)} (was ${state.mainSha.slice(0, 10)} at the snapshot)`);
+        report.restoreAttempted = true;
         await writeBypass(io, ctx, fenced, plan.restore, 'restore the previous actor');
         if (mergify) await mergifyPause(io, ctx, false);
         else io.log(mergifyNote('resume', repo));
@@ -279,8 +307,11 @@ export async function runHandback(io, opts) {
 }
 
 /** The bypass list to restore, from a cutover snapshot written by this script. */
-export function previousFromSnapshot(snapshot, queueActor) {
+export function previousFromSnapshot(snapshot, queueActor, repo) {
   if (snapshot?.command !== 'cutover' || !snapshot.ruleset) throw new HandbackError('--restore-from must be a cutover snapshot written by this script');
+  if (typeof snapshot.repo !== 'string' || snapshot.repo.toLowerCase() !== String(repo ?? '').toLowerCase()) {
+    throw new HandbackError(`--restore-from is a snapshot of ${snapshot.repo ?? '(no repo)'}, not ${repo}`);
+  }
   const list = cleanActors(snapshot.ruleset.bypass_actors).filter((a) => !sameActor(a, queueActor));
   if (list.length !== cleanActors(snapshot.ruleset.bypass_actors).length) throw new HandbackError('the cutover snapshot already listed the queue App; it is not a pre-cutover state');
   return list;

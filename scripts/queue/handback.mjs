@@ -81,13 +81,16 @@ const tickTimeoutS = Number(o['tick-timeout']);
 if (!/^\d+$/.test(o['tick-timeout']) || tickTimeoutS < TICK_TIMEOUT_BOUNDS_S.min || tickTimeoutS > TICK_TIMEOUT_BOUNDS_S.max) {
   usage(`--tick-timeout <whole seconds, ${TICK_TIMEOUT_BOUNDS_S.min}-${TICK_TIMEOUT_BOUNDS_S.max}>`);
 }
+if (o['ruleset-id'] !== undefined && !(/^\d+$/.test(o['ruleset-id']) && Number.isSafeInteger(Number(o['ruleset-id'])) && Number(o['ruleset-id']) > 0)) {
+  usage('--ruleset-id <positive integer ruleset id>');
+}
 if (command === 'rollback' && !o['restore-from'] && !o['previous-actor']) usage('rollback needs --restore-from or --previous-actor');
 
 const workerUrl = o['worker-url'].replace(/\/+$/, '');
 const queueActor = parseActor(`Integration:${o['queue-app-id']}:${o['queue-bypass-mode']}`);
 let previous;
 try {
-  if (o['restore-from']) previous = previousFromSnapshot(JSON.parse(readFileSync(o['restore-from'], 'utf8')), queueActor);
+  if (o['restore-from']) previous = previousFromSnapshot(JSON.parse(readFileSync(o['restore-from'], 'utf8')), queueActor, o.repo);
   else if (o['previous-actor']) previous = o['previous-actor'] === 'none' ? [] : [parseActor(o['previous-actor'], 'exempt')];
 } catch (err) {
   usage(String(err.message ?? err));
@@ -112,8 +115,12 @@ async function gh(method, path, body) {
   }
 }
 
+/** Per-request deadline for Worker calls. */
+const WORKER_TIMEOUT_MS = 15_000;
+
 async function status() {
-  const r = await fetch(`${workerUrl}/status?format=json`, { headers: { accept: 'application/json' } });
+  // The deadline covers the body read too, so a silent Worker cannot stall the fence for minutes.
+  const r = await fetch(`${workerUrl}/status?format=json`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(WORKER_TIMEOUT_MS) });
   if (!r.ok) throw new Error(`GET /status answered ${r.status}`);
   return r.json();
 }
@@ -121,7 +128,7 @@ async function status() {
 const controlToken = process.env.QUEUE_CONTROL_TOKEN;
 const poke = controlToken
   ? async () => {
-      const r = await fetch(`${workerUrl}/control`, { method: 'POST', headers: { authorization: `Bearer ${controlToken}`, 'content-type': 'application/json' }, body: '{"command":"tick"}' });
+      const r = await fetch(`${workerUrl}/control`, { method: 'POST', headers: { authorization: `Bearer ${controlToken}`, 'content-type': 'application/json' }, body: '{"command":"tick"}', signal: AbortSignal.timeout(WORKER_TIMEOUT_MS) });
       if (!r.ok) throw new Error(`POST /control tick answered ${r.status}`);
     }
   : undefined;
@@ -133,6 +140,7 @@ const mergify = o.mergify
         method,
         headers: { authorization: `Bearer ${mergifyToken}`, accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(WORKER_TIMEOUT_MS),
       });
       const text = await r.text();
       if (!r.ok) throw new Error(`Mergify ${method} ${path} answered ${r.status}: ${text.slice(0, 300)}`);
@@ -163,7 +171,7 @@ try {
     previous,
     apply: o.apply,
     mergify: o.mergify,
-    rulesetId: o['ruleset-id'] ? Number(o['ruleset-id']) : undefined,
+    rulesetId: o['ruleset-id'] !== undefined ? Number(o['ruleset-id']) : undefined,
     queueLabels: o['queue-labels'] ? o['queue-labels'].split(',').map((s) => s.trim()).filter(Boolean) : DEFAULT_QUEUE_LABELS,
     tickTimeoutMs: tickTimeoutS * 1000,
     deniedAppIds: (o['deny-app'] ?? '').split(',').filter(Boolean).map(Number),

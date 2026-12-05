@@ -341,6 +341,10 @@ test('findMainRuleset skips a ruleset that excludes main', () => {
   const excl = { ...ruleset([]), id: 5, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/main'] } } };
   assert.throws(() => findMainRuleset([excl]), /found 0/);
   assert.equal(findMainRuleset([excl, ruleset([])]).id, 42);
+  const globExcl = { ...ruleset([]), id: 7, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/ma*'] } } };
+  assert.throws(() => findMainRuleset([globExcl]), /found 0/);
+  const globInc = { ...ruleset([]), id: 8, conditions: { ref_name: { include: ['refs/heads/**'], exclude: ['refs/heads/queue/**'] } } };
+  assert.equal(findMainRuleset([globInc]).id, 8);
   const all = { ...ruleset([]), id: 6, conditions: { ref_name: { include: ['~ALL'], exclude: [] } } };
   assert.equal(findMainRuleset([all]).id, 6);
 });

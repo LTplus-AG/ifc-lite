@@ -75,7 +75,9 @@ export function assertSafeBypass(list, { deniedAppIds = [] } = {}) {
 
 /** The repository ruleset that protects the default branch (included and not excluded). */
 export function findMainRuleset(rulesets) {
-  const onMain = (list) => list.includes('~DEFAULT_BRANCH') || list.includes('refs/heads/main') || list.includes('~ALL');
+  // fnmatch-style ref patterns as GitHub rulesets use them: ** crosses '/', * and ? do not.
+  const glob = (p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*|\*|\?/g, (m) => (m === '**' ? '.*' : m === '*' ? '[^/]*' : '[^/]'))}$`);
+  const onMain = (list) => list.some((p) => p === '~DEFAULT_BRANCH' || p === '~ALL' || glob(p).test('refs/heads/main'));
   const hits = rulesets.filter((r) => {
     if (r.target !== 'branch' || r.enforcement !== 'active' || r.source_type !== 'Repository') return false;
     return onMain(r.conditions?.ref_name?.include ?? []) && !onMain(r.conditions?.ref_name?.exclude ?? []);

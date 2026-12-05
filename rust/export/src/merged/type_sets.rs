@@ -51,7 +51,7 @@ pub(super) fn withheld_type_sets(
     let is = |id: u32, ty: IfcType| index.type_of.get(&id).is_some_and(|t| IfcType::from_str(t).is_subtype_of(ty));
     let (mut candidates, mut seen) = (Vec::new(), HashSet::new());
     for &id in index.order.iter().filter(|id| rooted.contains_key(id) && skipped.contains(id)) {
-        if !is(id, IfcType::IfcTypeObject) { continue; }
+        if !included.contains(&id) || !is(id, IfcType::IfcTypeObject) { continue; }
         for set in type_set_ids(line(id)) {
             if !skipped.contains(&set) && is(set, IfcType::IfcPropertySetDefinition) && seen.insert(set) {
                 candidates.push(set);

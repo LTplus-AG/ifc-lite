@@ -2664,6 +2664,10 @@ jobs:
     env:
       HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
     steps:
+      # CI_SHARD_RETRY: the retry's time budget is what is left of this job.
+      - name: Record the job start for the shard retry
+        if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
@@ -2761,8 +2765,17 @@ jobs:
           console.log(JSON.stringify({ oracle: 'current-main-production-TS', sourceCommit: '97d8add207104d5801c0c8d62e40fa7066e848f8', entry, sha256: createHash('sha256').update(readFileSync(entry)).digest('hex'), node: process.version }));
           ORACLE_PROOF
           echo "IFC_LITE_CURRENT_MAIN_DIFF_ORACLE=$entry" >> "$GITHUB_ENV"
+      #
+      # CI_SHARD_RETRY (scripts/ci-node-shard-retry.mjs) reruns this step's
+      # packages once when every failure was a vitest timeout ("Test timed out
+      # in 5000ms" on a loaded runner); any other failure is never retried.
+      # The output is kept (tee) for that classifier, and `--summarize` records
+      # which packages passed, so the retry skips them. `on`: this step may
+      # fail, and the retry step's exit code plus the guard after it carry the
+      # verdict. Unset: no continue-on-error, and the retry steps skip.
       - name: Package tests (shard ${{ matrix.shard }}/4)
         id: package_tests
+        continue-on-error: ${{ vars.CI_SHARD_RETRY == 'on' }}
         env:
           MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
           MERGIFY_TEST_JOB_NAME: node-tests (shard ${{ matrix.shard }})
@@ -2773,10 +2786,13 @@ jobs:
           # absent (the export and flood-check fixture policies read this; #6692).
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: |
+          set -o pipefail
           filters_txt=$(node scripts/ci-node-test-shards.mjs --shard "$SHARD")
           mapfile -t filters <<<"$filters_txt"
           echo "turbo filters: ${filters[*]}"
-          pnpm exec turbo test --only --concurrency=1 "${filters[@]}"
+          pnpm exec turbo test --only --concurrency=1 --summarize "${filters[@]}" 2>&1 | tee "$RUNNER_TEMP/node-attempt1.log"
+      # Before the retry, so the first attempt's results reach Mergify even if
+      # the retry runs into the job's time limit.
       - name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('*/*/mergify-junit.xml') != ''
         continue-on-error: true
@@ -2785,6 +2801,49 @@ jobs:
           token: ${{ secrets.MERGIFY_TOKEN }}
           report_path: '*/*/mergify-junit.xml'
           test_step_outcome: ${{ steps.package_tests.outcome }}
+          job_name: node-tests (shard ${{ matrix.shard }})
+      - name: Retry the timed-out package tests once
+        id: package_retry
+        if: (success() || failure()) && steps.package_tests.outcome == 'failure' && (vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on')
+        run: node scripts/ci-node-shard-retry.mjs
+        env:
+          CI_SHARD_RETRY: ${{ vars.CI_SHARD_RETRY }}
+          JOB_TIMEOUT_MINUTES: 25  # this job's timeout-minutes
+          LOG_FILE: ${{ runner.temp }}/node-attempt1.log
+          REPORT_DIR: ${{ runner.temp }}/shard-retry
+          SHARD: ${{ matrix.shard }}
+          # The package step's environment; the script drops the token in `shadow`.
+          MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN }}
+          MERGIFY_TEST_JOB_NAME: node-tests (shard ${{ matrix.shard }})
+          IFC_LITE_SECTION_EVIDENCE_DIR: ${{ runner.temp }}/section-export-7711-${{ github.run_id }}-${{ github.run_attempt }}
+          IFC_LITE_REQUIRE_FIXTURES: "1"
+      - name: Upload the retry record
+        if: (success() || failure()) && (steps.package_retry.outcome == 'success' || steps.package_retry.outcome == 'failure')
+        # A diagnostic: an upload error must not turn a passed retry red.
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shard-retry-node-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-retry/node-retry.json
+          if-no-files-found: error
+          retention-days: 30
+      # Fail-closed backstop for `on`: the first attempt failed and was allowed
+      # to, so unless the retry step itself succeeded, fail here.
+      - name: Fail unless the retry passed
+        if: (success() || failure()) && steps.package_tests.outcome == 'failure' && vars.CI_SHARD_RETRY == 'on' && steps.package_retry.outcome != 'success'
+        run: |
+          echo "::error::The first attempt failed and the retry did not pass (retry step: ${{ steps.package_retry.outcome }})."
+          exit 1
+      # The retry's own results under the same job name, so Mergify sees both
+      # attempts and records a timeout that passed again as flaky. `on` only.
+      - name: Mergify CI Upload (retry)
+        if: (success() || failure()) && vars.CI_SHARD_RETRY == 'on' && env.HAS_MERGIFY_TOKEN == 'true' && (steps.package_retry.outcome == 'success' || steps.package_retry.outcome == 'failure') && hashFiles('*/*/mergify-junit-retry.xml') != ''
+        continue-on-error: true
+        uses: ./.github/actions/mergify-upload
+        with:
+          token: ${{ secrets.MERGIFY_TOKEN }}
+          report_path: '*/*/mergify-junit-retry.xml'
+          test_step_outcome: ${{ steps.package_retry.outcome }}
           job_name: node-tests (shard ${{ matrix.shard }})
       # Export is pinned to shard 3 by scripts/ci-node-test-shards.mjs.
       # Its real-WASM tests above generate a fresh Haus crop; missing fixture,

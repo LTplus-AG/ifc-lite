@@ -1,5 +1,11 @@
 # @ifc-lite/wasm
 
+## 15.1.0
+
+### Minor Changes
+
+- [#12570](https://github.com/LTplus-AG/ifc-lite/pull/12570) [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a) Thanks [@louistrue](https://github.com/louistrue)! - Add opt-in sampled room occupancy, shared-wall inference, and stair and ramp endpoints. Spatial routing can traverse eligible vertical connectors alongside hosted doors.
+
 ## 15.0.0
 
 ### Major Changes

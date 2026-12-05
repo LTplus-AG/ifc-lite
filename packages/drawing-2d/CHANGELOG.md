@@ -1,5 +1,18 @@
 # @ifc-lite/drawing-2d
 
+## 5.5.0
+
+### Minor Changes
+
+- [#12703](https://github.com/LTplus-AG/ifc-lite/pull/12703) [`ef1d480`](https://github.com/LTplus-AG/ifc-lite/commit/ef1d4803cd54ab3fc7fb7d60aba66fb59a696cc9) Thanks [@louistrue](https://github.com/louistrue)! - The drawing panel's DXF export now writes the markups its SVG export draws: polygon areas (outline and area label) on `MARKUP-AREA`, text boxes (border and lines) on `MARKUP-TEXT`, and revision clouds (scalloped border and label) on `MARKUP-CLOUD`. Text heights match the SVG at the drawing scale, and the points go through the same transform as the cut. The DXF export no longer warns that these markups are left out. Box backgrounds and area tints are not written, and the area outline uses the standard DASHED linetype rather than the SVG's paper-sized dashes.
+  
+  `exportToDXF` gains `DXFText.color` and `DXFPolylineLayer.colors` for per-entity colours, and `DXFPolylineLayer.dashed`. The new `dxfPaperAxes(plane, coordinateTransform)` gives paper right and down in drawing space, and the output scale along each, for laying out paper-relative content in a DXF.
+
+### Patch Changes
+
+- Updated dependencies [[`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded), [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a)]:
+  - @ifc-lite/geometry@10.1.0
+
 ## 5.4.0
 
 ### Minor Changes

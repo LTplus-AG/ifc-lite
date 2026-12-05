@@ -15,6 +15,9 @@ validation:
 not_in_nav: |
   # Release-owner review inputs and draft opt-in deployment; not general installation guidance.
   architecture/retained-licensing.md
+  # Parametric objects: research notes and runnable examples, not top-level navigation.
+  architecture/parametric-objects/research/**
+  architecture/parametric-objects/examples/**
   guide/retained-release.md
   guide/retained-installation.md
 

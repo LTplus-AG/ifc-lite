@@ -10,8 +10,6 @@ import { test } from 'node:test';
 import {
   HandbackError,
   assertSafeBypass,
-  assertTickTimeoutMs,
-  assertWorkerRepo,
   findMainRuleset,
   inFlight,
   parseActor,
@@ -303,12 +301,10 @@ test('an unreadable /status at the snapshot reports the pre-fence queue as unkno
   assert.deepEqual(r.inFlight, []);
 });
 
-test('assertWorkerRepo refuses a Worker for another repo or one that does not say', () => {
-  assert.doesNotThrow(() => assertWorkerRepo({ repo: 'O/R' }, 'o/r'), 'case-insensitive');
-  assert.doesNotThrow(() => assertWorkerRepo(null, 'o/r'), 'unreadable is handled as unknown');
-  assert.doesNotThrow(() => assertWorkerRepo({ error: 'GET /status answered 503' }, 'o/r'));
-  assert.throws(() => assertWorkerRepo({ repo: 'o/sandbox' }, 'o/r'), /serves o\/sandbox, not o\/r/);
-  assert.throws(() => assertWorkerRepo({ configured: true }, 'o/r'), /does not name its repository/);
+test('the Worker repo check is case-insensitive', async () => {
+  const { io } = world({ workerRepo: 'O/R' });
+  const r = await runHandback(io, { ...base, command: 'cutover', apply: true });
+  assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=true'));
 });
 
 test('a Worker that serves another repo stops the run before any write', async () => {
@@ -333,11 +329,12 @@ test('a dead Worker still lets a rollback fence main', async () => {
 });
 
 test('the tick timeout must be whole seconds from 30 to 3600', async () => {
-  for (const ok of [30_000, 180_000, 3_600_000]) assert.doesNotThrow(() => assertTickTimeoutMs(ok));
-  for (const bad of [0, 29_000, 3_601_000, 1500, Number.NaN, -60_000]) assert.throws(() => assertTickTimeoutMs(bad), HandbackError);
-  const { w, io } = world();
-  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true, tickTimeoutMs: Number.NaN }), /tick timeout/);
-  assert.deepEqual(w.calls, [], 'refused before any call');
+  for (const ok of [30_000, 180_000, 3_600_000]) await runHandback(world().io, { ...base, command: 'cutover', tickTimeoutMs: ok });
+  for (const bad of [0, 29_000, 3_601_000, 1500, Number.NaN, -60_000]) {
+    const { w, io } = world();
+    await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true, tickTimeoutMs: bad }), /tick timeout must be whole seconds/);
+    assert.deepEqual(w.calls, [], 'refused before any call');
+  }
 });
 
 test('findMainRuleset skips a ruleset that excludes main', () => {

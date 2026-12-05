@@ -82,12 +82,12 @@ async function storePayloadAsArrayBuffer(key: string, payload: ArrayBuffer): Pro
   db.close();
 }
 
-/** The key `loadFile` looks up, from the same helpers and store fields. */
-function cacheKeyFor(buffer: ArrayBuffer): string {
+/** The key `loadFile` looks up for a `kind` load in this environment, from the same helpers and store fields. */
+function cacheKeyFor(buffer: ArrayBuffer, kind: 'primary' | 'federated'): string {
   const state = useViewerStore.getState();
   return buildGeometryCacheKey(buffer.byteLength, computeSourceFingerprint(buffer).hex, state.mergeLayers, undefined,
     state.geometryMode === 'fast', resolveLoadTessellationTier(buffer.byteLength / (1024 * 1024), state.geometryMode),
-    compactGeometryExpected('primary', buffer.byteLength));
+    compactGeometryExpected(kind, buffer.byteLength));
 }
 
 /** One triangle of the wall, the geometry a federated entry needs. */
@@ -141,7 +141,7 @@ afterEach(async () => {
 async function loadSeeded(name: string, modelId: string, removeDuringLookup: boolean, kind: 'primary' | 'federated' = 'primary', seed = true): Promise<{ served: boolean; removedInLookup: boolean; registered: boolean; parsed: boolean }> {
   const file = buildStepFile(name, CACHE_SIZE_THRESHOLD + 4096 + 512 * fileSerial++); // its own length, so its own cache key: no test reads another's entry
   const buffer = await file.arrayBuffer();
-  const key = cacheKeyFor(buffer);
+  const key = cacheKeyFor(buffer, kind);
   if (seed) {
     // A primary hit serves a metadata-only entry; a federated hit decodes the entry's geometry, so its entry carries one mesh.
     const entry = kind === 'primary'

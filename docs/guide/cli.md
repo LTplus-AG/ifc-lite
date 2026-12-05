@@ -276,6 +276,12 @@ ifc-lite info model.ifc --json
 ### `stats` - Model KPIs
 
 Auto-calculated building metrics and a model health check in one command.
+Areas are in m2 and volumes in m3, in the text and in `--json` alike, whatever
+units the file is written in: a quantity with its own `Unit` is converted by
+that unit, any other by the project's area, volume or length unit. A quantity
+whose own `Unit` cannot be read has no known scale, so it is left out of the
+totals rather than summed as if it were SI, and the Validation block counts it
+(`validation.unresolvedQuantityUnits` in `--json`).
 
 ```bash
 ifc-lite stats model.ifc
@@ -2025,7 +2031,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks |
 | `bsdd` | buildingSMART Data Dictionary lookup |
-| `stats` | Auto-calculated model KPIs and health check |
+| `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `mutate` | Modify properties/attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls (slab/roof-aware height) |
 | `derive-structural` | Derive a linked structural analysis model from beams, columns, slabs, walls |

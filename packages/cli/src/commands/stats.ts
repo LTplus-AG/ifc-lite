@@ -6,7 +6,10 @@
  * ifc-lite stats <file.ifc>
  *
  * Auto-calculated model KPIs and health check.
- * Provides a one-command overview of building metrics.
+ * Provides a one-command overview of building metrics. Areas are in m2 and
+ * volumes in m3 (also in `--json`) whatever units the file is written in. A
+ * quantity whose own `Unit` cannot be read is left out of the totals and counted
+ * under Validation (`validation.unresolvedQuantityUnits`).
  */
 
 import { createHeadlessContext } from '../loader.js';
@@ -24,7 +27,7 @@ export async function statsCommand(args: string[]): Promise<void> {
   const {
     building: buildingName, schema, storeyCount, storeys: storeyNames, elements: elementCounts, totalElements,
     quantities: { totalWallArea, exteriorWallArea, totalFloorArea, grossFloorArea, totalWindowArea, windowWallRatio, totalVolume },
-    materials: materialSummary, validation: { duplicateGlobalIds, unnamedElements },
+    materials: materialSummary, validation: { duplicateGlobalIds, unnamedElements, unresolvedQuantityUnits },
   } = stats;
 
   if (jsonOutput) {
@@ -83,6 +86,9 @@ export async function statsCommand(args: string[]): Promise<void> {
     process.stdout.write(`    ! ${unnamedElements} unnamed elements\n`);
   } else {
     process.stdout.write(`    ok All elements named\n`);
+  }
+  if (unresolvedQuantityUnits > 0) {
+    process.stdout.write(`    ! ${unresolvedQuantityUnits} quantities with a Unit that cannot be read are left out of the totals\n`);
   }
   process.stdout.write('\n');
 }

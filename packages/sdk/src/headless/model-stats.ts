@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { BimContext } from '../context.js';
 import {
   aggregateWalls,
@@ -14,10 +14,20 @@ import {
   computeStoreyNames,
   computeBuildingName,
   sumQuantity,
+  withSiQuantities,
+  createUnresolvedUnitCounter,
 } from './stats-aggregation.js';
 
-/** Compute the CLI's model KPIs over the selected headless model. */
-export function computeModelStats(bim: BimContext, store: IfcDataStore, entityCount = store.entityCount) {
+/**
+ * Compute the CLI's model KPIs over the selected headless model. Every area is
+ * in m² and every volume in m³ whatever units the file is written in (a
+ * quantity's own `Unit` first, else the project's). A quantity whose own `Unit`
+ * cannot be read has no known scale: it is left out of every total and counted
+ * in `validation.unresolvedQuantityUnits`.
+ */
+export function computeModelStats(rawBim: BimContext, store: IfcDataStore, entityCount = store.entityCount) {
+  const unresolved = createUnresolvedUnitCounter();
+  const bim = withSiQuantities(rawBim, extractProjectUnits(store.source, store.entityIndex), unresolved.record);
   // Basic model info
   const schema = store.schemaVersion;
 
@@ -100,6 +110,8 @@ export function computeModelStats(bim: BimContext, store: IfcDataStore, entityCo
     validation: {
       duplicateGlobalIds,
       unnamedElements,
+      // Computed last: every quantity read above has been seen by now.
+      unresolvedQuantityUnits: unresolved.count(),
     },
   };
 }

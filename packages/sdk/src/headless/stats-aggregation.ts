@@ -9,7 +9,7 @@
  * these to the SDK's `BimContext`.
  */
 
-import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { getInheritanceChainAcrossSchemas, quantitySiScale, type ProjectUnits } from '@ifc-lite/parser';
 import { findPropertyInSets } from '@ifc-lite/query';
 const isBlank = (value: string | undefined | null): boolean => value == null || value.trim() === '';
 const firstNonBlank = (...values: Array<string | undefined | null>): string | undefined =>
@@ -17,7 +17,13 @@ const firstNonBlank = (...values: Array<string | undefined | null>): string | un
 
 export interface QuantitySet {
   name: string;
-  quantities: Array<{ name: string; value: unknown }>;
+  quantities: Array<{
+    name: string;
+    value: unknown;
+    type?: number;
+    explicitUnitSiScale?: number;
+    explicitUnitUnresolved?: true;
+  }>;
 }
 
 export interface PropertySet {
@@ -58,6 +64,56 @@ export function sumQuantity<R>(bim: QuantityBim<R>, refs: R[], quantityNames: st
     }
   }
   return total;
+}
+
+/** The quantities `computeModelStats` sums; only a left-out one of these is reported. */
+const SUMMED_QUANTITY_NAMES = new Set([
+  'GrossSideArea', 'NetSideArea', 'GrossVolume', 'NetVolume', 'GrossArea', 'NetArea', 'Area', 'GrossFloorArea',
+]);
+
+/**
+ * The same `bim`, with every quantity in SI (area m², volume m³, length m). A value
+ * is written in the quantity's own `Unit` when it declares one, else in the
+ * project's area/volume unit (or its length unit squared/cubed when none is
+ * declared), so a sum over raw values would mix units and mislabel them. The
+ * scale is the parser's `quantitySiScale`, the one the diff fingerprints use.
+ * Each quantity is scaled by its own kind (a count has no factor). A quantity
+ * whose own `Unit` could not be resolved has no known scale: it is left out of
+ * what `quantities()` returns, so no total sums it as if it were SI, and it is
+ * reported to `onUnresolved` (once per read; callers de-duplicate).
+ */
+export function withSiQuantities<B extends QuantityBim<any>>(
+  bim: B, units: ProjectUnits, onUnresolved?: (ref: unknown, quantityName: string) => void,
+): B {
+  return new Proxy(bim, {
+    get(target, prop, receiver) {
+      if (prop !== 'quantities') {
+        const member = Reflect.get(target, prop, receiver);
+        return typeof member === 'function' ? member.bind(target) : member;
+      }
+      return (ref: unknown): QuantitySet[] =>
+        target.quantities(ref).map((qset) => ({
+          ...qset,
+          quantities: qset.quantities.flatMap((q) => {
+            const scale = quantitySiScale({ name: q.name, type: q.type ?? -1, value: Number(q.value), explicitUnitSiScale: q.explicitUnitSiScale, explicitUnitUnresolved: q.explicitUnitUnresolved }, units);
+            if (!Number.isFinite(scale)) {
+              onUnresolved?.(ref, q.name);
+              return [];
+            }
+            return [{ ...q, value: Number(q.value) * scale }];
+          }),
+        }));
+    },
+  });
+}
+
+/** The count of distinct (element, quantity name) pairs a stats run left out for want of a readable own `Unit`. */
+export function createUnresolvedUnitCounter(): { record: (ref: unknown, quantityName: string) => void; count: () => number } {
+  const seen = new Set<string>();
+  return {
+    record: (ref, quantityName) => { if (SUMMED_QUANTITY_NAMES.has(quantityName)) seen.add(`${JSON.stringify(ref)}\u0000${quantityName}`); },
+    count: () => seen.size,
+  };
 }
 
 /** Read a single property's value out of a named property set, or undefined. */

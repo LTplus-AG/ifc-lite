@@ -17,3 +17,12 @@ export function drawnSectionPlane(
 ): DrawnSectionPlane {
   return state.drawing2DPlane ?? state.sectionPlane;
 }
+
+/**
+ * Whether the cut is a plan: the cardinal `down` cut. A custom plane that
+ * happens to carry axis `down` is a section, so it is not (the sheet's title
+ * and north arrow both ask this one question).
+ */
+export function isPlanCut(plane: { axis: string; custom?: unknown }): boolean {
+  return plane.axis === 'down' && plane.custom === undefined;
+}

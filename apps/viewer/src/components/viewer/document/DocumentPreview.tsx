@@ -5,9 +5,10 @@
 /** Paper preview uses the existing resolved-block/PDF composer (#6610).
  * Text, tables and reports overflow onto actual pages; explicit sections do
  * not stand in for page numbers. Selection still targets the authored block. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Aggregation } from '@ifc-lite/charts';
 import type { BCFTopic } from '@ifc-lite/bcf';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { captureTranslation } from '@/i18n/registry';
 import type { BindingContext } from '@/lib/document/bindings';
@@ -55,12 +56,14 @@ export function DocumentPreview(props: DocumentPreviewProps) {
   })]), [props.document, props.topics]);
   const activeImageUrls = useRef(imageUrls);
   activeImageUrls.current = imageUrls;
-  useEffect(() => {
-    setImageFailures(prior => [...prior].every(url => imageUrls.has(url))
-      ? prior : new Set([...prior].filter(url => imageUrls.has(url))));
-    setImageSizes(prior => [...prior.keys()].every(url => imageUrls.has(url))
-      ? prior : new Map([...prior].filter(([url]) => imageUrls.has(url))));
-  }, [imageUrls]);
+  if (useChanged([imageUrls])) {
+    if ([...imageFailures].some(url => !imageUrls.has(url))) {
+      setImageFailures(new Set([...imageFailures].filter(url => imageUrls.has(url))));
+    }
+    if ([...imageSizes.keys()].some(url => !imageUrls.has(url))) {
+      setImageSizes(new Map([...imageSizes].filter(([url]) => imageUrls.has(url))));
+    }
+  }
   const recordImageSize = useCallback((url: string, size: PreviewImageSize) => {
     if (!activeImageUrls.current.has(url)) return;
     setImageSizes(prior => {

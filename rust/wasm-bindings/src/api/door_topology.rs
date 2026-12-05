@@ -15,16 +15,28 @@ impl IfcAPI {
         content: &[u8],
         from: Option<u32>,
         to: Option<u32>,
+        spatial: Option<bool>,
     ) -> Result<String, JsValue> {
         let endpoints = match (from, to) {
             (None, None) => None,
             (Some(from), Some(to)) if from != 0 && to != 0 => Some((from, to)),
             _ => return Err(JsValue::from_str("Provide two positive space EXPRESS IDs")),
         };
-        let graph = ifc_lite_processing::door_topology::analyze_door_topology(content, 50_000_000);
-        let json = match endpoints {
-            Some((from, to)) => serde_json::to_string(&graph.route(from, to)),
-            None => serde_json::to_string(&graph),
+        let json = if spatial == Some(true) {
+            let graph = ifc_lite_processing::spatial_topology::analyze_spatial_topology(
+                content, 50_000_000,
+            );
+            match endpoints {
+                Some((from, to)) => serde_json::to_string(&graph.route(from, to)),
+                None => serde_json::to_string(&graph),
+            }
+        } else {
+            let graph =
+                ifc_lite_processing::door_topology::analyze_door_topology(content, 50_000_000);
+            match endpoints {
+                Some((from, to)) => serde_json::to_string(&graph.route(from, to)),
+                None => serde_json::to_string(&graph),
+            }
         };
         json.map_err(|error| JsValue::from_str(&error.to_string()))
     }

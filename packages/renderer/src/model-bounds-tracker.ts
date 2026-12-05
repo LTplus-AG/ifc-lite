@@ -35,6 +35,8 @@
  * defensively here would change what both observers see.
  */
 
+import { drawableOrigin } from './renderable-coordinates.js';
+
 /** World-space axis-aligned box, in the object shape `Renderer` exposes. */
 export interface ModelBoundsBox {
     min: { x: number; y: number; z: number };
@@ -67,6 +69,20 @@ export class ModelBoundsTracker {
     /** The live tracked AABB (not a copy), or null when nothing is loaded. */
     get(): ModelBoundsBox | null {
         return this.bounds;
+    }
+
+    /** Fold one finite point. The box exists only once a point has: a load
+     * whose meshes were all skipped leaves no bounds, never a +/-Infinity box
+     * that fit-to-view turns into a NaN camera (#12668). */
+    private fold(x: number, y: number, z: number): void {
+        const b = this.bounds;
+        if (!b) { this.bounds = { min: { x, y, z }, max: { x, y, z } }; return; }
+        if (x < b.min.x) b.min.x = x;
+        if (y < b.min.y) b.min.y = y;
+        if (z < b.min.z) b.min.z = z;
+        if (x > b.max.x) b.max.x = x;
+        if (y > b.max.y) b.max.y = y;
+        if (z > b.max.z) b.max.z = z;
     }
 
     /** Replace the tracked AABB outright. */
@@ -122,13 +138,6 @@ export class ModelBoundsTracker {
 
     /** Fold newly loaded mesh geometry into the tracked AABB. */
     updateFromMeshes(meshes: import('@ifc-lite/geometry').MeshData[], translationForModel?: (modelIndex: number) => readonly [number, number, number]): void {
-        if (!this.bounds) {
-            this.bounds = {
-                min: { x: Infinity, y: Infinity, z: Infinity },
-                max: { x: -Infinity, y: -Infinity, z: -Infinity }
-            };
-        }
-
         for (const mesh of meshes) {
             const positions = mesh.positions;
             // Positions are in the element's local frame (world = origin + position).
@@ -137,18 +146,13 @@ export class ModelBoundsTracker {
             const o = mesh.origin;
             const delta = translationForModel?.(mesh.modelIndex ?? 0);
             const ox = (o?.[0] ?? 0) + (delta?.[0] ?? 0), oy = (o?.[1] ?? 0) + (delta?.[1] ?? 0), oz = (o?.[2] ?? 0) + (delta?.[2] ?? 0);
+            // The scene draws no mesh whose placed origin fails this rule (#12668).
+            if (!drawableOrigin(ox, oy, oz)) continue;
             for (let i = 0; i < positions.length; i += 3) {
                 const x = positions[i] + ox;
                 const y = positions[i + 1] + oy;
                 const z = positions[i + 2] + oz;
-                if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
-                    this.bounds.min.x = Math.min(this.bounds.min.x, x);
-                    this.bounds.min.y = Math.min(this.bounds.min.y, y);
-                    this.bounds.min.z = Math.min(this.bounds.min.z, z);
-                    this.bounds.max.x = Math.max(this.bounds.max.x, x);
-                    this.bounds.max.y = Math.max(this.bounds.max.y, y);
-                    this.bounds.max.z = Math.max(this.bounds.max.z, z);
-                }
+                if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) this.fold(x, y, z);
             }
         }
     }
@@ -189,27 +193,19 @@ export class ModelBoundsTracker {
         const isPlaceholderCube = (b: ModelBoundsBox): boolean =>
             b.min.x === -100 && b.min.y === -100 && b.min.z === -100
                 && b.max.x === 100 && b.max.y === 100 && b.max.z === 100;
-        if (!this.bounds || isPlaceholderCube(this.bounds)) {
-            this.bounds = {
-                min: { x: Infinity, y: Infinity, z: Infinity },
-                max: { x: -Infinity, y: -Infinity, z: -Infinity },
-            };
-        }
+        // The placeholder gives way at the first finite vertex, so a buffer of none keeps it.
+        let replace = this.bounds !== null && isPlaceholderCube(this.bounds);
         let expanded = false;
         for (let i = 0; i + 2 < length; i += stride) {
             const x = coordinateAt(i, 0);
             const y = coordinateAt(i, 1);
             const z = coordinateAt(i, 2);
             if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
-            if (x < this.bounds.min.x) this.bounds.min.x = x;
-            if (y < this.bounds.min.y) this.bounds.min.y = y;
-            if (z < this.bounds.min.z) this.bounds.min.z = z;
-            if (x > this.bounds.max.x) this.bounds.max.x = x;
-            if (y > this.bounds.max.y) this.bounds.max.y = y;
-            if (z > this.bounds.max.z) this.bounds.max.z = z;
+            if (replace) { this.bounds = null; replace = false; }
+            this.fold(x, y, z);
             expanded = true;
         }
-        if (!expanded) return;
+        if (!expanded || !this.bounds) return;
         // Guarantee non-degenerate extent on every axis so camera frustums
         // don't collapse. 0.5 m margin matches what the section-plane fallback
         // uses in `Renderer`.

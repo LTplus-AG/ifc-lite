@@ -1,5 +1,13 @@
 # @ifc-lite/server-bin
 
+## 4.2.1
+
+### Patch Changes
+
+- [#12392](https://github.com/LTplus-AG/ifc-lite/pull/12392) [`5f884ea`](https://github.com/LTplus-AG/ifc-lite/commit/5f884eae013e08edce111f712896816a3024f9d0) Thanks [@louistrue](https://github.com/louistrue)! - The 400 for an upload that is not IFC-SPF now names every header the server
+  accepts: `ISO-10303-21;`, `ISO 10303-21;` or `ISO10303-21;`, in any letter case.
+  It used to name only `ISO-10303-21;`.
+
 ## 4.2.0
 
 ### Minor Changes

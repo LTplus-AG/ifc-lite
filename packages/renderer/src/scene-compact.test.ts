@@ -348,12 +348,12 @@ describe('compact meshes in the scene', () => {
       { expressId: 29, at: [4, 0, 0], size: 1, color: GREY },
     ]));
     scene.finalizeStreaming(gpu.device, gpu.pipeline);
-    // 27 has no topology-safe f32 frame (what a mesh far outside its model's frame would hit).
+    // 27 is refused (what a mesh placed past f32 range would hit).
     const host = scene as unknown as { refusesBucketPath: (mesh: MeshData) => boolean };
     const refuses = host.refusesBucketPath.bind(scene);
     host.refusesBucketPath = (mesh) => mesh.expressId === 27 || refuses(mesh);
 
-    assert.throws(() => scene.translateMeshesForEntity(27, [0, 1, 0]), /no topology-safe f32 frame/);
+    assert.throws(() => scene.translateMeshesForEntity(27, [0, 1, 0]), /placed origin past f32/);
     assert.deepEqual(entitiesOf(pages(scene)), [27, 28, 29], 'still drawn from its page');
     assert.equal(scene.getMeshDataPieces(27)?.length, 1);
     // Edits of the other meshes are not held hostage by the refused one (each used to throw the same error).

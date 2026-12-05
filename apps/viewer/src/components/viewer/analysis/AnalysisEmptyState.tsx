@@ -15,7 +15,7 @@
 
 import { isFeatureEnabled } from '@/lib/features';
 import { useState, type ReactNode } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Spinner } from '@/components/ui/spinner';
@@ -63,7 +63,7 @@ export function AnalysisEmptyState({ icon, title, description, hint, action, loa
       {action}
       {offerDemo && (
         <Button variant={action ? 'ghost' : 'outline'} size="sm" className="h-7 gap-1.5" disabled={loading} onClick={() => { void tryDemo(); }}>
-          {loading ? <Spinner size="sm" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+          {loading ? <Spinner size="sm" /> : <Play className="h-3.5 w-3.5" aria-hidden="true" />}
           {t(loading ? 'analysisPanel.demo.loading' : 'analysisPanel.demo.try')}
         </Button>
       )}

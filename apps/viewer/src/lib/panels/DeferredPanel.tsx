@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
+import { useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { PanelHeader } from '@/components/ui/panel-header';
 import { Spinner } from '@/components/ui/spinner';
@@ -14,8 +14,8 @@ export type { DeferredPanelLoader } from './deferred-panel-modules';
 type DeferredPanelId = 'bcf' | 'validation' | 'lens' | 'gantt' | 'lists' | 'extensions' | 'render';
 const labels = { bcf: 'BCF panel', validation: 'Validation panel', lens: 'Lens panel', gantt: 'Gantt panel', lists: 'Lists panel', extensions: 'Extensions panel', render: 'Render panel' } as const;
 
-/** True only inside a host that always renders its own title and Close. */
-export const PanelHostHeaderContext = createContext(false);
+// Lives beside PanelHeader, which reads it; re-exported for existing callers.
+export { PanelHostHeaderContext } from '@/components/ui/panel-host-header';
 type PanelOutcome = { state: 'pending' } | { state: 'ready'; module: PanelModule } | { state: 'failed'; error: unknown };
 type PanelResource = { outcome: PanelOutcome; settled: Promise<void> };
 const resources = new WeakMap<DeferredPanelLoader, PanelResource>();
@@ -55,9 +55,9 @@ export function DeferredPanel({ id, onClose, load }: {
   id: DeferredPanelId; onClose: () => void; load: DeferredPanelLoader;
 }) {
   const { t } = useTranslation();
-  const hostHasHeader = useContext(PanelHostHeaderContext);
   const shell = (content: ReactNode) => <div className="flex h-full flex-col">
-    {!hostHasHeader && <PanelHeader title={t(panelTitleKey(id))} onClose={onClose} />}
+    {/* Renders nothing inside a host that names the panel itself (PanelHostHeaderContext). */}
+    <PanelHeader title={t(panelTitleKey(id))} onClose={onClose} />
     <div className="min-h-0 flex-1 p-4">{content}</div>
   </div>;
   const loading = shell(<output aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">

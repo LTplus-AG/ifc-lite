@@ -143,6 +143,7 @@ export function BottomStripHeader({
           onClick={() => onCloseTab(activePanel)}
           aria-label={t('bottomStrip.close')}
           className={ICON_BUTTON_CLASS}
+          data-panel-close=""
         >
           <X className="h-3.5 w-3.5" />
         </button>

@@ -164,7 +164,6 @@ export function ViewTab() {
               icon={Move}
               tooltip={cesiumPlacementEditMode ? t('ribbon.view.moveGeorefStopTooltip') : t('ribbon.view.moveGeorefStartTooltip')}
               active={cesiumPlacementEditMode}
-              activeClassName="bg-amber-500/20 text-foreground ring-1 ring-inset ring-amber-500/50"
             />
           )}
           <RibbonCommandSmallButton

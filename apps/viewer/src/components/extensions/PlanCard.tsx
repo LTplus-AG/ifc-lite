@@ -14,7 +14,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { Check, ChevronRight, ShieldAlert, Sparkles, X } from 'lucide-react';
+import { Check, ChevronRight, ShieldAlert, X, ShieldCheck } from 'lucide-react';
 import {
   computeRisks,
   overallTier,
@@ -79,9 +79,9 @@ export function PlanCard({ plan, onApprove, onCancel, readOnly }: PlanCardProps)
       <div className="flex items-start gap-2">
         <div className={cn(
           'mt-1 p-1.5 rounded-md',
-          overall === 'red' ? 'bg-destructive/20 text-destructive' : overall === 'yellow' ? 'bg-amber-500/20 text-warn' : 'bg-primary/20 text-primary',
+          overall === 'red' ? 'bg-destructive/20 text-destructive' : overall === 'yellow' ? 'bg-muted text-warn' : 'bg-primary/20 text-primary',
         )}>
-          {overall === 'red' ? <ShieldAlert className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+          {overall === 'red' ? <ShieldAlert className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-xs uppercase tracking-wide font-semibold text-muted-foreground">
@@ -222,8 +222,8 @@ function RiskBadge({ tier }: { tier: RiskTier }) {
     <span className={cn(
       'inline-flex items-center rounded-full px-1.5 py-0.5 text-2xs font-medium uppercase tracking-wide',
       tier === 'red' && 'bg-destructive/20 text-destructive',
-      tier === 'yellow' && 'bg-amber-500/20 text-warn',
-      tier === 'green' && 'bg-emerald-500/20 text-ok',
+      tier === 'yellow' && 'bg-muted text-warn',
+      tier === 'green' && 'bg-muted text-ok',
     )}>
       {localizeRiskTier(tier, t)}
     </span>

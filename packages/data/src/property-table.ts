@@ -16,6 +16,8 @@ export interface PropertySet {
   name: string;
   globalId: string;
   properties: Property[];
+  /** A door/window lining or panel set: its values are attributes of an IFC record, not `IfcProperty` rows, so it is read-only (an edit would export as a second `IfcPropertySet`). */
+  predefined?: true;
 }
 
 export interface Property {
@@ -37,7 +39,6 @@ export type PropertyValue = string | number | boolean | null | PropertyValue[];
 
 export interface PropertyTable {
   readonly count: number;
-  
   entityId: Uint32Array;
   psetName: Uint32Array;
   psetGlobalId: Uint32Array;
@@ -48,11 +49,9 @@ export interface PropertyTable {
   valueInt: Int32Array;
   valueBool: Uint8Array;
   unitId: Int32Array;
-  
   entityIndex: Map<number, number[]>;
   psetIndex: Map<number, number[]>;
   propIndex: Map<number, number[]>;
-  
   getForEntity(expressId: number): PropertySet[];
   getPropertyValue(expressId: number, psetName: string, propName: string): PropertyValue | null;
   /**

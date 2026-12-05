@@ -4,7 +4,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { createEffectiveEntityCheck, createHeadlessMutateAdapter, propertyValueTypeOf } from './headless-mutate.js';
 
 describe('propertyValueTypeOf', () => {
@@ -203,5 +203,22 @@ describe('createEffectiveEntityCheck', () => {
     // The thunk is called, but it hands back the field as it stands — it is not
     // `getOrCreateMutationView`, so asking never creates one.
     expect(overlay).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a predefined property set through the headless adapter (#12375)', () => {
+  it('refuses setProperty and deleteProperty on a door lining set with a clear error, and still edits an ordinary set', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Door Lining', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 0.1 }] },
+      { name: 'Pset_DoorCommon', properties: [{ name: 'Reference', type: PropertyValueType.String, value: 'D-01' }] },
+    ]);
+    const mutate = createHeadlessMutateAdapter(() => view, () => null);
+    const ref = { modelId: 'default', expressId: 60 };
+    expect(() => mutate.setProperty(ref, 'Door Lining', 'LiningDepth', 0.2)).toThrow(/"Door Lining".*predefined property set.*read-only/);
+    expect(() => mutate.deleteProperty(ref, 'Door Lining', 'LiningDepth')).toThrow(/predefined property set/);
+    expect(view.getPropertyValue(60, 'Door Lining', 'LiningDepth')).toBe(0.1);
+    mutate.setProperty(ref, 'Pset_DoorCommon', 'Reference', 'D-02');
+    expect(view.getPropertyValue(60, 'Pset_DoorCommon', 'Reference')).toBe('D-02');
   });
 });

@@ -1,0 +1,159 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A predefined property set (`IfcDoorLiningProperties` and its kin, #12375) has
+ * no `IfcProperty` rows: an edit would export as a second `IfcPropertySet` of
+ * the same name beside the untouched record. The view refuses it.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from './mutable-property-view.js';
+
+function viewWithSets(): MutablePropertyView {
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor(() => [
+    { name: 'Door Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 0.1, dataType: 'IFCPOSITIVELENGTHMEASURE' }] },
+    { name: 'Pset_DoorCommon', globalId: 'g2', properties: [{ name: 'Reference', type: PropertyValueType.Identifier, value: 'D-01' }] },
+  ]);
+  return view;
+}
+
+describe('predefined property sets are read-only on the mutable view (#12375)', () => {
+  it('refuses setProperty on an existing property and on a new property of the set', () => {
+    const view = viewWithSets();
+    expect(() => view.setProperty(60, 'Door Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(() => view.setProperty(60, 'Door Lining', 'Other', 1, PropertyValueType.Real)).toThrow(/"Door Lining".*read-only/);
+    expect(view.getMutations()).toEqual([]);
+  });
+
+  it('refuses deleteProperty, deletePropertySet and createPropertySet on it', () => {
+    const view = viewWithSets();
+    expect(() => view.deleteProperty(60, 'Door Lining', 'LiningDepth')).toThrow(/predefined property set/);
+    expect(() => view.deletePropertySet(60, 'Door Lining')).toThrow(/predefined property set/);
+    expect(() => view.createPropertySet(60, 'Door Lining', [{ name: 'X', value: 1 }])).toThrow(/predefined property set/);
+    expect(view.getMutations()).toEqual([]);
+    expect(view.getForEntity(60).find(s => s.name === 'Door Lining')?.properties[0].value).toBe(0.1);
+  });
+
+  it('keeps the flag on what getForEntity returns', () => {
+    const sets = viewWithSets().getForEntity(60);
+    expect(sets.find(s => s.name === 'Door Lining')?.predefined).toBe(true);
+    expect(sets.find(s => s.name === 'Pset_DoorCommon')?.predefined).toBeUndefined();
+  });
+
+  it('control: an ordinary set is still editable, deletable and creatable beside it', () => {
+    const view = viewWithSets();
+    view.setProperty(60, 'Pset_DoorCommon', 'Reference', 'D-02', PropertyValueType.Identifier);
+    expect(view.getPropertyValue(60, 'Pset_DoorCommon', 'Reference')).toBe('D-02');
+    view.deleteProperty(60, 'Pset_DoorCommon', 'Reference');
+    view.setProperty(60, 'Brand New', 'A', 1, PropertyValueType.Integer);
+    view.createPropertySet(60, 'Another', [{ name: 'B', value: 2 }]);
+    view.deletePropertySet(60, 'Another');
+    expect(view.getMutations().length).toBeGreaterThan(0);
+  });
+
+  it('an ordinary set sharing the predefined set\'s name keeps its own properties editable', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Door Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 0.1 }] },
+      { name: 'Door Lining', globalId: 'g2', properties: [{ name: 'Reference', type: PropertyValueType.Identifier, value: 'R-1' }] },
+    ]);
+    view.setProperty(60, 'Door Lining', 'Reference', 'R-2', PropertyValueType.Identifier);
+    expect(view.getPropertyValue(60, 'Door Lining', 'Reference')).toBe('R-2');
+    view.deleteProperty(60, 'Door Lining', 'Reference');
+    expect(view.getPropertyValue(60, 'Door Lining', 'Reference')).toBeNull();
+    // The predefined instance's own property, and a brand-new one (which lands on the first instance), are still refused.
+    expect(() => view.setProperty(60, 'Door Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(() => view.deleteProperty(60, 'Door Lining', 'LiningDepth')).toThrow(/predefined property set/);
+    expect(() => view.setProperty(60, 'Door Lining', 'Brand New', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+    // Whole-set operations still refuse: they act on every set of that name.
+    expect(() => view.deletePropertySet(60, 'Door Lining')).toThrow(/predefined property set/);
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(0.1);
+  });
+
+  it('an ordinary set\'s edit is not claimed by a same-named predefined set that carries the same member name', () => {
+    // A native rename can leave a predefined set and an ordinary one under one name.
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 50 }] },
+    ]);
+    view.setProperty(60, 'Twin', 'LiningDepth', 60, PropertyValueType.Real);
+    const [predefined, ordinary] = view.getForEntity(60);
+    expect(predefined.predefined).toBe(true);
+    expect(predefined.properties[0].value).toBe(100);
+    expect(ordinary.properties[0].value).toBe(60);
+  });
+
+  it('records the ordinary value and row, not the predefined one, for undo of a same-named edit and delete (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100, dataType: 'IFCPOSITIVELENGTHMEASURE' }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Integer, value: 50, unit: 'mm', dataType: 'IFCCOUNTMEASURE' }] },
+    ]);
+    expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(50);
+    const set = view.setProperty(60, 'Twin', 'LiningDepth', 60, PropertyValueType.Integer);
+    expect(set.oldValue).toBe(50);
+    const del = view.deleteProperty(60, 'Twin', 'LiningDepth');
+    expect(del?.oldValue).toBe(60);
+    // The ordinary row's own metadata, not the predefined row's.
+    expect(del?.valueType).toBe(PropertyValueType.Integer);
+    expect(del?.unit).toBe('mm');
+    expect(del?.dataType).toBe('IFCCOUNTMEASURE');
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(100);
+  });
+
+  it('reports one effective change per edit, from the ordinary owner, not one per same-named set (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 50 }] },
+    ]);
+    view.setProperty(60, 'Twin', 'LiningDepth', 200, PropertyValueType.Real);
+    const rows = view.getEffectiveChanges().filter(change => change.kind === 'property');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ setName: 'Twin', name: 'LiningDepth', previousValue: '50', newValue: '200' });
+  });
+
+  it('refuses a write into a named predefined set the display read omits for having no values', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => []);
+    view.setPredefinedSetNames(() => ['Empty Lining']);
+    expect(() => view.setProperty(60, 'Empty Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/"Empty Lining".*predefined property set/);
+    expect(() => view.deletePropertySet(60, 'Empty Lining')).toThrow(/predefined property set/);
+    view.setProperty(60, 'Other Set', 'LiningDepth', 0.2, PropertyValueType.Real);
+    expect(view.getForEntity(60).map(s => s.name)).toEqual(['Other Set']);
+  });
+
+  it('an atomic draft refuses a write into an empty predefined set as the live view does (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => []);
+    view.setPredefinedSetNames(() => ['Empty Lining']);
+    expect(() => view.runAtomic(draft => draft.setProperty(60, 'Empty Lining', 'LiningDepth', 0.2, PropertyValueType.Real))).toThrow(/predefined property set/);
+    expect(() => view.prepareAtomic(draft => draft.deletePropertySet(60, 'Empty Lining'))).toThrow(/predefined property set/);
+    expect(() => view.snapshotForInspection().setProperty(60, 'Empty Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(view.getForEntity(60)).toEqual([]);
+  });
+
+  it('resolves predefined set names from the view being edited, so a draft is not judged by the live view (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => []);
+    // The live view knows 'Old'; a detached draft knows 'New' (as after an overlay rename).
+    view.setPredefinedSetNames((_base, _id, current) => (current === view ? ['Old'] : ['New']));
+    expect(() => view.setProperty(60, 'Old', 'LiningDepth', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+    expect(() => view.runAtomic(draft => draft.setProperty(60, 'New', 'LiningDepth', 1, PropertyValueType.Real))).toThrow(/predefined property set/);
+    expect(() => view.runAtomic(draft => draft.setProperty(60, 'Old', 'LiningDepth', 1, PropertyValueType.Real))).not.toThrow();
+  });
+
+  it('a predefined-only property still reads its own value', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
+  });
+});

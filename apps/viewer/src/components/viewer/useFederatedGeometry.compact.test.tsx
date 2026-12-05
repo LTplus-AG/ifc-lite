@@ -13,7 +13,7 @@ import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release.js';
 import { sameMeshUpload } from './mesh-upload-identity.js';
 import { useFederatedGeometry } from './useFederatedGeometry.js';
 
-// Compact geometry (`?compactGeom`) is asked for on the primary load only. Adding a second model
+// Compact geometry is asked for on the primary load only. Adding a second model
 // merges the primary's meshes into wrapper copies; those must stay compact shells, or the add decodes
 // the whole primary model on the main thread (CAMPAIGN known limit, #11424).
 

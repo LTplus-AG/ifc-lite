@@ -49,6 +49,8 @@ export function parseActor(spec, defaultMode = 'always') {
 
 export const actorKey = (a) => `${a.actor_type}:${a.actor_id ?? 'null'}`;
 export const sameActor = (a, b) => actorKey(a) === actorKey(b);
+/** Same actor and same bypass mode (a no-op write). */
+export const sameGrant = (a, b) => sameActor(a, b) && a.bypass_mode === b.bypass_mode;
 export const describeActors = (list) => (list.length ? list.map((a) => `${actorKey(a)}(${a.bypass_mode})`).join(', ') : 'none');
 
 /** Normalises bypass actors to the three fields the API takes. */
@@ -71,12 +73,19 @@ export function assertSafeBypass(list, { deniedAppIds = [] } = {}) {
   }
 }
 
-/** The repository ruleset that protects the default branch. */
+/** The repository ruleset that protects the default branch (included and not excluded). */
 export function findMainRuleset(rulesets) {
+  // Pathname fnmatch as GitHub rulesets use it: only a whole-segment ** crosses '/'.
+  const star = (m, i, s) => {
+    if (m === '?') return '[^/]';
+    const whole = m === '**' && (i === 0 || s[i - 1] === '/') && (i + 2 === s.length || s[i + 2] === '/');
+    return whole ? '.*' : '[^/]*';
+  };
+  const glob = (p) => new RegExp(`^${p.replace(/\*\*|\*|\?|[.+^${}()|[\]\\]/g, (m, i, s) => (/^[*?]/.test(m) ? star(m, i, s) : `\\${m}`))}$`);
+  const onMain = (list) => list.some((p) => p === '~DEFAULT_BRANCH' || p === '~ALL' || glob(p).test('refs/heads/main'));
   const hits = rulesets.filter((r) => {
     if (r.target !== 'branch' || r.enforcement !== 'active' || r.source_type !== 'Repository') return false;
-    const inc = r.conditions?.ref_name?.include ?? [];
-    return inc.includes('~DEFAULT_BRANCH') || inc.includes('refs/heads/main');
+    return onMain(r.conditions?.ref_name?.include ?? []) && !onMain(r.conditions?.ref_name?.exclude ?? []);
   });
   if (hits.length !== 1) {
     throw new HandbackError(`expected exactly one active repository ruleset on main, found ${hits.length}${hits.length ? ` (${hits.map((r) => r.id).join(', ')})` : ''}; pass --ruleset-id`);
@@ -124,7 +133,12 @@ export function requiredChecks(ruleset) {
  */
 export function planCutover(current, queueActor, ctx = {}) {
   const cur = cleanActors(current);
-  if (cur.length === 1 && sameActor(cur[0], queueActor)) return { noop: true, previous: [], next: cur };
+  if (cur.length === 1 && sameGrant(cur[0], queueActor)) return { noop: true, previous: [], next: cur };
+  // The queue App alone with another bypass mode: rewrite the mode, no other writer involved.
+  if (cur.length === 1 && sameActor(cur[0], queueActor)) {
+    assertSafeBypass([queueActor], ctx);
+    return { noop: false, previous: [], next: [queueActor] };
+  }
   if (cur.some((a) => sameActor(a, queueActor))) {
     throw new HandbackError(`main already lists the queue App next to ${describeActors(cur.filter((a) => !sameActor(a, queueActor)))}: fix by hand, then rerun`);
   }
@@ -148,15 +162,49 @@ export function planRollback(current, queueActor, previous, ctx = {}) {
   if (hasQueue && others.length) {
     throw new HandbackError(`main lists the queue App together with ${describeActors(others)}: simultaneous merge authority, fix by hand`);
   }
-  if (!hasQueue && others.length && prev.length && others.every((a) => prev.some((p) => sameActor(a, p)))) {
+  if (!hasQueue && others.length && prev.length && others.every((a) => prev.some((p) => sameGrant(a, p)))) {
     return { noop: true, fence: cur, restore: cur };
   }
   if (!hasQueue && !others.length && !prev.length) return { noop: true, fence: [], restore: [] };
-  if (!hasQueue && others.length) {
+  // The actor to restore already holds the bypass with another mode: fence and restore rewrite it.
+  if (!hasQueue && others.length && !others.every((a) => prev.some((p) => sameActor(a, p)))) {
     throw new HandbackError(`main's bypass is ${describeActors(others)}, neither the queue App nor the actor to restore; fix by hand`);
   }
   assertSafeBypass(prev, { queueActor, ...ctx });
   return { noop: false, fence: [], restore: prev };
+}
+
+/** Bounds for --tick-timeout, in seconds. The idle alarm ticks every 60 s. */
+export const TICK_TIMEOUT_BOUNDS_S = Object.freeze({ min: 30, max: 3600 });
+
+/** Refuses a tick timeout that is not a whole number of seconds within the bounds. */
+export function assertTickTimeoutMs(ms) {
+  const s = ms / 1000;
+  if (!Number.isInteger(s) || s < TICK_TIMEOUT_BOUNDS_S.min || s > TICK_TIMEOUT_BOUNDS_S.max) {
+    throw new HandbackError(`tick timeout must be whole seconds from ${TICK_TIMEOUT_BOUNDS_S.min} to ${TICK_TIMEOUT_BOUNDS_S.max}, got ${s}`);
+  }
+}
+
+/**
+ * Refuses a Worker /status that serves another repository (a wrong
+ * --worker-url, such as the sandbox Worker). An unreadable status passes:
+ * callers treat that as unknown, and a rollback must still fence a dead Worker.
+ */
+export function assertWorkerRepo(status, repo) {
+  if (!status || status.error) return;
+  if (typeof status.repo !== 'string' || !status.repo) throw new HandbackError(`Worker /status does not name its repository, so it cannot be confirmed to serve ${repo}`);
+  if (status.repo.toLowerCase() !== repo.toLowerCase()) throw new HandbackError(`Worker /status serves ${status.repo}, not ${repo}; check --worker-url`);
+}
+
+/** Refuses a Worker /status that has a manual or safety pause set: no batch would start after cutover. */
+export function assertNotPaused(status) {
+  const p = status?.pause ?? {};
+  const set = ['manual', 'safety'].filter((k) => p[k]);
+  if (!set.length) return;
+  const how = [];
+  if (p.manual) how.push('a manual pause clears with /control {"command":"resume"}');
+  if (p.safety) how.push('a safety pause needs human review, then /control {"command":"resume","scope":"safety"}, which adopts the current main');
+  throw new HandbackError(`the Worker has a ${set.join(' and ')} pause set (${set.map((k) => JSON.stringify(p[k])).join(', ')}), so no batch would start; ${how.join('; ')}; then rerun cutover`);
 }
 
 /** True when `status` shows a successful tick after `sinceMs` that read QUEUE_ENABLED as `expected`. */

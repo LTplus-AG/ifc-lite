@@ -1,0 +1,179 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A served cache entry that fails to decode falls to the next servable entry before the load parses (r4813414875).
+ *
+ * The lookup chooses from what it knows before any decode (`servableCacheEntries`), so with the compact code loaded it
+ * serves the compact entry (`-cg`) and never reads the f32 one. If that entry's payload is corrupt, `loadFromCache`
+ * rejects it and deletes it; the loader then looks up again and serves the f32 entry beside it. (With no f32 entry the
+ * load parses: that rule is a row of the cache key matrix in `compactGeometryConfig.test.ts`; it is not driven here,
+ * where a parse would run on the stub worker pool.) A compact load needs a worker pool (`compactGeometryExpected`),
+ * which node lacks, so the case stubs `Worker` for the load only; the compact code itself loads for real. Fixtures as
+ * `useIfcLoader.cacheLookupRemoval`.
+ */
+import 'fake-indexeddb/auto';
+import '@/test/setup-dom.js';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { StringTable, EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder } from '@ifc-lite/data';
+import { BinaryCacheWriter, computeSourceFingerprint, type CacheDataStore } from '@ifc-lite/cache';
+import { posthog } from '@/lib/analytics';
+import { advance } from '@/test/render.js';
+import { useViewerStore } from '@/store';
+import { CACHE_SIZE_THRESHOLD } from '@/utils/ifcConfig.js';
+import { resolveLoadTessellationTier } from '@/store/constants.js';
+import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
+import { getCached, setCached } from '../services/cacheService.js';
+import { useIfcLoader } from './useIfcLoader.js';
+
+/** A STEP file of an exact byte length; its interior is never parsed when a hit is served. */
+function buildStepFile(name: string, targetBytes: number): File {
+  const header = new TextEncoder().encode("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n");
+  const footer = new TextEncoder().encode('ENDSEC;\nEND-ISO-10303-21;\n');
+  const bytes = new Uint8Array(targetBytes);
+  bytes.set(header, 0);
+  bytes.fill(0x20, header.length, targetBytes - footer.length);
+  bytes.set(footer, targetBytes - footer.length);
+  return new File([bytes], name);
+}
+
+/** Enough of a `CacheDataStore` for `BinaryCacheReader` to restore a store, so a primary hit serves (metadata only). */
+function buildMinimalCacheDataStore(): CacheDataStore {
+  const strings = new StringTable();
+  const entityBuilder = new EntityTableBuilder(1, strings);
+  entityBuilder.add(1, 'IfcProject', 'guid-project', 'Test Project', '', '', false, false);
+  return {
+    schema: 1,
+    entityCount: 1,
+    strings,
+    entities: entityBuilder.build(),
+    properties: new PropertyTableBuilder(strings).build(),
+    quantities: new QuantityTableBuilder(strings).build(),
+    relationships: new RelationshipGraphBuilder().build(),
+  };
+}
+
+/** Store `payload` under `key` as an `ArrayBuffer` (fake-indexeddb does not clone happy-dom's `Blob`; see cacheHitSpans). */
+async function storePayloadAsArrayBuffer(key: string, payload: ArrayBuffer): Promise<void> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('ifc-lite-cache');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('models', 'readwrite');
+    const store = tx.objectStore('models');
+    const get = store.get(key);
+    get.onsuccess = () => {
+      const entry = get.result as Record<string, unknown> | undefined;
+      assert.ok(entry, `setCached must have written an entry for ${key}`);
+      store.put({ ...entry, buffer: payload });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+  db.close();
+}
+
+/** The loader's key for this buffer, compact (`-cg`) or f32, from the same helpers and store fields. */
+function cacheKeyFor(buffer: ArrayBuffer, compact: boolean): string {
+  const state = useViewerStore.getState();
+  return buildGeometryCacheKey(buffer.byteLength, computeSourceFingerprint(buffer).hex, state.mergeLayers, undefined,
+    state.geometryMode === 'fast', resolveLoadTessellationTier(buffer.byteLength / (1024 * 1024), state.geometryMode), compact);
+}
+
+/** A worker that never runs anything: only its presence matters (`canRunWorkerPool`). */
+class InertWorker {
+  onmessage: unknown = null;
+  onerror: unknown = null;
+  postMessage(): void {}
+  terminate(): void {}
+  addEventListener(): void {}
+  removeEventListener(): void {}
+}
+
+let hookApi: ReturnType<typeof useIfcLoader> | null = null;
+function Probe(): null {
+  hookApi = useIfcLoader();
+  return null;
+}
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+let captured: Array<Record<string, unknown>> = [];
+let fileSerial = 0;
+const realCapture = posthog.capture;
+const globals = globalThis as { Worker?: unknown };
+const realWorker = globals.Worker;
+const realConcurrency = Object.getOwnPropertyDescriptor(navigator, 'hardwareConcurrency');
+
+beforeEach(async () => {
+  hookApi = null;
+  captured = [];
+  posthog.capture = ((event: string, props?: Record<string, unknown>) => {
+    if (event === 'ifc_model_loaded') captured.push({ ...(props ?? {}) });
+    return undefined;
+  }) as typeof posthog.capture;
+  globals.Worker = InertWorker;
+  if (!((navigator.hardwareConcurrency ?? 1) > 1)) Object.defineProperty(navigator, 'hardwareConcurrency', { value: 4, configurable: true });
+  useViewerStore.getState().resetViewerState();
+  useViewerStore.getState().clearAllModels();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Probe />); });
+  assert.ok(hookApi, 'the hook must expose loadFile');
+});
+
+afterEach(async () => {
+  posthog.capture = realCapture;
+  globals.Worker = realWorker;
+  if (realConcurrency) Object.defineProperty(navigator, 'hardwareConcurrency', realConcurrency);
+  const current = root;
+  root = null;
+  if (current) await act(async () => current.unmount());
+  container?.remove();
+  container = null;
+});
+
+/** Seed a corrupt compact entry beside a valid f32 one, load the file, and report what happened. */
+async function loadWithCorruptCompactEntry(name: string) {
+  const file = buildStepFile(name, CACHE_SIZE_THRESHOLD + 4096 + 512 * fileSerial++); // its own length, so its own keys
+  const buffer = await file.arrayBuffer();
+  assert.equal(compactGeometryExpected('primary', buffer.byteLength), true, 'with a worker pool this is a compact load');
+  const compactKey = cacheKeyFor(buffer, true), f32Key = cacheKeyFor(buffer, false);
+  const corrupt = new Uint8Array(4096).fill(0xa5).buffer;
+  await setCached(compactKey, corrupt, file.name, buffer.byteLength, buffer);
+  await storePayloadAsArrayBuffer(compactKey, corrupt);
+  const entry = await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), undefined, buffer, { includeGeometry: false, omitSourceHash: true });
+  await setCached(f32Key, entry as ArrayBuffer, file.name, buffer.byteLength, buffer);
+  await storePayloadAsArrayBuffer(f32Key, entry as ArrayBuffer);
+  let parsed = false; // the parse a miss falls to announces itself
+  const unsubscribe = useViewerStore.subscribe((state) => { if (state.progress?.phase === 'Starting geometry streaming') parsed = true; });
+  const start = captured.length;
+  try {
+    await act(async () => { await hookApi!.loadFile(file, { kind: 'primary', modelId: `model-${name}` }); });
+    globals.Worker = realWorker; // the lookups are done: nothing after them may start the stub pool
+    const servedHit = () => captured.slice(start).some((p) => p.load_path === 'cache');
+    for (let i = 0; i < 200 && !servedHit() && !parsed; i++) await advance(5);
+    return { served: servedHit(), parsed, compactLeft: await getCached(compactKey), f32Left: await getCached(f32Key) };
+  } finally {
+    unsubscribe();
+  }
+}
+
+describe('useIfcLoader: a served cache entry that fails to decode', () => {
+  it('falls to the f32 entry beside a corrupt compact entry, with no parse', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const { served, parsed, compactLeft, f32Left } = await loadWithCorruptCompactEntry('decode-fallback-f32.ifc');
+    assert.equal(compactLeft, null, 'the compact entry was served and its decode rejected it (deleted)');
+    assert.equal(served, true, 'the f32 entry was served');
+    assert.equal(parsed, false, 'and the file was not parsed');
+    assert.ok(f32Left, 'the f32 entry is kept');
+  });
+});

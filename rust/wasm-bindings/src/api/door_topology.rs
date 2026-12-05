@@ -10,7 +10,7 @@ impl IfcAPI {
     /// Analyze hosted door topology in a STEP model. With both endpoints,
     /// return a minimum-door route in the known graph instead of the graph.
     #[wasm_bindgen(js_name = doorTopology)]
-    pub fn door_topology(
+    pub fn door_topology_with_spatial(
         &self,
         content: &[u8],
         from: Option<u32>,
@@ -39,5 +39,18 @@ impl IfcAPI {
             }
         };
         json.map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+}
+
+impl IfcAPI {
+    /// [`IfcAPI::door_topology_with_spatial`] without the spatial choice, at
+    /// the signature ifc-lite-wasm 32.0.0 published.
+    pub fn door_topology(
+        &self,
+        content: &[u8],
+        from: Option<u32>,
+        to: Option<u32>,
+    ) -> Result<String, JsValue> {
+        self.door_topology_with_spatial(content, from, to, None)
     }
 }

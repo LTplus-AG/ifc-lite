@@ -101,12 +101,21 @@ concurrency:
   # declines to. The `edited` run itself queues behind the in-flight one and is
   # evicted if a push arrives first, which is the right outcome.
   #
+  # A MERGIFY QUEUE DRAFT (`mergify/merge-queue/*` head) NEVER CANCELS. Its
+  # head commit is fixed for the draft's life (a changed tree gets a new
+  # draft), so a second run on the same ref tests the same tree and can only
+  # throw away a half-finished verdict. Mergify reads a cancelled run as
+  # "checks failed" and dequeues the PR: on 2026-12-04/05, 8 of 10 dequeued
+  # PRs had no failed job, only runs cancelled 5-28 min in by a later run on
+  # the same SHA. The later run now waits behind the first one; the
+  # cancel-closed-PR-runs workflow clears it once Mergify merges or closes the draft.
+  #
   # A QUEUE REF (`queue/**` push) gets ONE group per ref and cancels: the queue
   # bot re-pushes a ref only to rebuild the batch, and the old batch's verdict
   # no longer matters. Only queue refs: a `main` push keeps its per-commit group
   # above and is never cancelled.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/queue/') && github.sha || 'pull_request' }}
-  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited' && !(startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/'))) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}
 
 permissions:
   contents: read

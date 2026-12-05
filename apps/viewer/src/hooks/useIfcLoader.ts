@@ -1146,6 +1146,7 @@ export function useIfcLoader() {
       if (cachePlan.shouldCache && !textureBitmaps) {
         setProgress({ phase: 'Checking cache', percent: 5 });
         loadStage = 'cache-lookup';
+        const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookup's awaits: a removal during them supersedes the hit
         const { entry: cacheResult, key: servedKey, compact: servedCompact } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad));
         if (cacheResult) {
           // The O(1) spread key only KEYS the lookup — it can't see a
@@ -1181,10 +1182,10 @@ export function useIfcLoader() {
               })
               // A compact entry's meshes page again on reopen: the page code first. If it stalls or fails, the entry is kept
               // and the load parses as an f32 miss (reading it would wait on the same code, and its error would delete the entry).
-              // The model's epoch is taken before the wait, as `loadFromCache` takes it before its own awaits: a discard during it supersedes.
+              // The model's epoch is taken before the lookup (`lookupEpoch`), as `loadFromCache` takes it before its own awaits: a discard during either supersedes.
               : await (async () => {
-                const epoch = instancedShardSupplyToken(modelId).epoch, size = servedCompact ? await compactSizeForLoad() : undefined;
-                if (instancedShardSupplyToken(modelId).epoch !== epoch) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
+                const size = servedCompact ? await compactSizeForLoad() : undefined;
+                if (instancedShardSupplyToken(modelId).epoch !== lookupEpoch) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
                 if (servedCompact && !isCompactCellSize(size)) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: false };
                 return loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
               })();

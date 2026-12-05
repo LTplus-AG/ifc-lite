@@ -10,7 +10,7 @@
  *     unloaded, an element hidden, isolated or edited). The traced scene is
  *     stale and has to be collected again.
  *   • blocker — the viewer shows something the path tracer cannot reproduce
- *     yet (a section plane or box, a shifted lens). Rendering it anyway would
+ *     yet (a section plane or box). Rendering it anyway would
  *     put a different picture on screen than the one the user set up.
  */
 
@@ -22,7 +22,7 @@ import type { PhotorealVisibility } from './photoreal-scene.js';
  * `empty`: nothing visible to trace (every model unloaded, or everything hidden).
  * `world`: the model is composited into the Cesium globe, which Render cannot trace.
  */
-export type PhotorealBlocker = 'section' | 'lens-shift' | 'world' | 'empty';
+export type PhotorealBlocker = 'section' | 'world' | 'empty';
 
 type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY'>;
 
@@ -134,7 +134,6 @@ export class PhotorealContentWatch {
 /** Why the current view cannot be rendered yet, or null when it can. */
 export function photorealBlocker(
   frame: WatchedOptions,
-  activeLensShift: { x: number; y: number },
   worldContext = false,
 ): PhotorealBlocker | null {
   if (worldContext) return 'world';
@@ -142,7 +141,6 @@ export function photorealBlocker(
   if (frame.extraSectionPlanes?.some((plane) => plane.enabled)) return 'section';
   if (frame.clipBox?.enabled) return 'section';
   if (frame.terrainClipY != null) return 'section';
-  if (Math.abs(activeLensShift.x) > 1e-6 || Math.abs(activeLensShift.y) > 1e-6) return 'lens-shift';
   return null;
 }
 

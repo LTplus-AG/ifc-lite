@@ -809,8 +809,9 @@ export class IfcAPI {
      * instead of in the render frame. Omit it (`undefined`) for an unshifted
      * model; a matrix that is not 16 finite numbers throws
      * `MALFORMED_MESH_INPUT`.
+     * Optional finish data is two floats per mesh: metallic and roughness.
      */
-    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null): Uint8Array;
+    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null, finishes?: Float32Array | number[] | null): Uint8Array;
     /**
      * [`IfcAPI::export_glb`], with each IFC element as one node directly under
      * the scene, named by its `GlobalId` and holding that element's part
@@ -3090,7 +3091,7 @@ export interface InitOutput {
     readonly ifcapi_exportCsv: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportDfjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportGlb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
-    readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
+    readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_exportGlbNamedByGlobalId: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly ifcapi_exportHbjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportHbjsonWithStats: (a: number, b: number, c: number, d: number, e: number) => any;

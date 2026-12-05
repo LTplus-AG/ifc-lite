@@ -269,6 +269,9 @@ const glb2 = gp.exportGlbFromMeshes(
 
 `exportGlb` always emits a single binary **GLB** (`model/gltf-binary`). Per-element
 RTC origins ride a glTF node translation so large-coordinate models stay precise.
+For both IFC bytes and loaded meshes, the exporter carries available metallic and
+roughness values into the glTF material. Meshes without these values use metallic
+`0` and roughness `1`.
 
 ### glTF Options
 

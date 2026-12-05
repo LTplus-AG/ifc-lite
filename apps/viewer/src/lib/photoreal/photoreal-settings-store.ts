@@ -28,7 +28,7 @@ export interface PhotorealHdri {
 }
 
 let projectKey: string | null = null;
-let modelIdentity = '[]';
+let projectModels: Array<{ slot: string; fingerprint?: string }> = [];
 let transientEdits: Partial<PhotorealSettings> = {};
 let transientHdriChanged = false;
 let hdriRevision = 0;
@@ -67,12 +67,18 @@ export function setPhotorealProject(models: Iterable<RenderProjectModel>): void 
     || (model.processedModel?.sha256 ? `processed:${model.processedModel.sha256}` : undefined));
   const identifiable = fingerprints.length > 0 && fingerprints.every((value): value is string => !!value);
   const next = identifiable ? STORAGE_PREFIX + JSON.stringify([...new Set(fingerprints)].sort()) : null;
-  // A fingerprint can arrive after its model is loaded. While the project is
-  // transient, use the loaded model IDs so partial identification keeps edits.
-  const identity = JSON.stringify(entries.map((model, index) => model.id !== undefined
-    ? ['model', model.id] : ['source', fingerprints[index]]).map(part => JSON.stringify(part)).sort());
-  const sameModels = identity === modelIdentity;
-  modelIdentity = identity;
+  const identifiedModels = entries.map((model, index) => {
+    const fingerprint = fingerprints[index];
+    const slot = model.id === undefined ? `source:${fingerprint ?? ''}` : `model:${model.id}`;
+    return { slot, fingerprint };
+  }).sort((left, right) => left.slot.localeCompare(right.slot));
+  // A newly discovered fingerprint belongs to the same slot. A changed or
+  // lost fingerprint for a previously identified slot means a different set.
+  const sameModels = identifiedModels.length === projectModels.length && identifiedModels.every(({ slot, fingerprint }, index) => {
+    const previous = projectModels[index];
+    return previous.slot === slot && (previous.fingerprint === undefined || previous.fingerprint === fingerprint);
+  });
+  projectModels = identifiedModels;
   if (next === projectKey && (next !== null || sameModels)) return;
   const identifiedInPlace = projectKey === null && next !== null && sameModels;
   projectKey = next;
@@ -235,7 +241,7 @@ export async function clearPhotorealHdri(): Promise<void> {
 /** Test hook: forget the in-memory project and subscribers. */
 export function __resetPhotorealSettingsStoreForTests(): void {
   projectKey = null;
-  modelIdentity = '[]';
+  projectModels = [];
   transientEdits = {};
   transientHdriChanged = false;
   hdriRevision++;

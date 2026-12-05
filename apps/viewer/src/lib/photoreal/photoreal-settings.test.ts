@@ -210,6 +210,21 @@ describe('Render settings store (#12386)', () => {
     assert.deepEqual(await loadPhotorealHdri(), { name: 'late.hdr', bytes: light });
   });
 
+  it('clears transient settings when a known source changes in the same slot (#12439)', async () => {
+    __resetPhotorealSettingsStoreForTests();
+    const unidentified = { id: 'unidentified-neighbor' };
+    const model = { id: 'hosted-slot', processedModel: { sha256: 'c'.repeat(64) } };
+    const light = new TextEncoder().encode('#?RADIANCE\n').buffer;
+    setPhotorealProject([model, unidentified]);
+    updatePhotorealSettings({ exposureEv: 2 });
+    assert.equal(await setPhotorealHdri('old.hdr', light), null);
+
+    setPhotorealProject([unidentified, { ...model, processedModel: { sha256: 'd'.repeat(64) } }]);
+    assert.equal(getPhotorealSettings().exposureEv, d.exposureEv);
+    assert.equal(getPhotorealSettings().environment, 'sky');
+    assert.equal(await loadPhotorealHdri(), null);
+  });
+
   it('clears transient settings when an unidentified model is replaced', () => {
     __resetPhotorealSettingsStoreForTests();
     setPhotorealProject([{ id: 'unidentified-a' }]);

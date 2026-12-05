@@ -25,20 +25,19 @@
  *   ...chunk records at their byteOffsets
  *
  * A chunk record is a plain concatenation of per-mesh records (identical
- * versioned layout — see geometry.ts writeMeshRecord), optionally deflate-raw
- * compressed. Chunks are spatially coherent (grid cell of origin + first
+ * versioned layout — see geometry.ts writeMeshRecord), followed (v29+, flag
+ * `CompactRows`) by the compact rows of its compact meshes (geometry-compact.ts),
+ * optionally deflate-raw compressed. Chunks are spatially coherent (grid cell of origin + first
  * vertex, soft byte cap; a mesh never splits), so a streamed reader paints
  * coherent regions and a future evict-to-disk residency layer can re-read
  * one chunk without touching the rest.
  */
 
 import { FORMAT_VERSION } from '../types.js';
-import { collectSourcePool, writeSourcePool, readSourcePool, type AppearanceSourcePool } from './appearance-provenance.js';
+import { collectSourcePool, writeSourcePool, readSourcePool } from './appearance-provenance.js';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import { ArrayArena, BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 import {
-  GEOMETRY_CHUNK_CELL_SIZE,
-  GEOMETRY_CHUNK_SOFT_BYTES,
   GEOMETRY_CHUNK_COMPRESS_MIN_BYTES,
   GeometryChunkFlags,
   type GeometryChunkInfo,
@@ -47,10 +46,12 @@ import {
   validateMeshes,
   writeMeshRecord,
   readMeshRecord,
-  meshRecordByteLength,
 } from './geometry.js';
 import { readCoordinateInfo, writeCoordinateInfo } from './coordinate-info.js';
 import { validateGeometryDirectory } from './geometry-directory.js';
+import { adoptCompactRows, readCompactBlock, storableMeshes, writeCompactBlock } from './geometry-compact.js';
+import { chunkAabb, groupMeshesIntoChunks } from './geometry-chunk-layout.js';
+export { groupMeshesIntoChunks } from './geometry-chunk-layout.js';
 
 // 6×f32 AABB (24) + 5×u32 (offset, length, uncompressed, meshCount, flags).
 const DIRECTORY_ENTRY_BYTES = 44;
@@ -75,74 +76,6 @@ export { deflateRaw, inflateRaw } from './geometry-codec.js';
 
 // ─── write ────────────────────────────────────────────────────────────────
 
-/** Grid cell of a mesh's world anchor (origin + first vertex) — a spatial
- *  grouping heuristic only; readers trust the directory, never this. */
-function cellKeyOf(mesh: MeshData): string {
-  const o = mesh.origin;
-  const hasVertex = mesh.positions.length >= 3;
-  const x = (o ? o[0] : 0) + (hasVertex ? mesh.positions[0] : 0);
-  const y = (o ? o[1] : 0) + (hasVertex ? mesh.positions[1] : 0);
-  const z = (o ? o[2] : 0) + (hasVertex ? mesh.positions[2] : 0);
-  const cx = Math.floor(x / GEOMETRY_CHUNK_CELL_SIZE);
-  const cy = Math.floor(y / GEOMETRY_CHUNK_CELL_SIZE);
-  const cz = Math.floor(z / GEOMETRY_CHUNK_CELL_SIZE);
-  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) return 'nan';
-  return `${cx},${cy},${cz}`;
-}
-
-interface PendingChunk {
-  meshes: MeshData[];
-  bytes: number;
-}
-
-/** Group meshes into spatially coherent, byte-capped chunks (order-stable). */
-export function groupMeshesIntoChunks(
-  meshes: MeshData[],
-  softBytes: number = GEOMETRY_CHUNK_SOFT_BYTES,
-  pool?: AppearanceSourcePool
-): MeshData[][] {
-  const open = new Map<string, PendingChunk>();
-  const closed: MeshData[][] = [];
-  for (const mesh of meshes) {
-    const key = cellKeyOf(mesh);
-    let chunk = open.get(key);
-    const bytes = meshRecordByteLength(mesh, pool);
-    if (chunk && chunk.bytes > 0 && chunk.bytes + bytes > softBytes) {
-      closed.push(chunk.meshes);
-      chunk = undefined;
-    }
-    if (!chunk) {
-      chunk = { meshes: [], bytes: 0 };
-      open.set(key, chunk);
-    }
-    chunk.meshes.push(mesh);
-    chunk.bytes += bytes;
-  }
-  for (const chunk of open.values()) {
-    if (chunk.meshes.length > 0) closed.push(chunk.meshes);
-  }
-  return closed;
-}
-
-function chunkAabb(meshes: MeshData[]): { min: [number, number, number]; max: [number, number, number] } {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (const mesh of meshes) {
-    const ox = mesh.origin ? mesh.origin[0] : 0;
-    const oy = mesh.origin ? mesh.origin[1] : 0;
-    const oz = mesh.origin ? mesh.origin[2] : 0;
-    const pos = mesh.positions;
-    for (let i = 0; i < pos.length; i += 3) {
-      const x = ox + pos[i], y = oy + pos[i + 1], z = oz + pos[i + 2];
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-    }
-  }
-  if (minX === Infinity) { minX = minY = minZ = 0; maxX = maxY = maxZ = 0; }
-  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
-}
-
 /**
  * Build the complete v13 geometry section buffer. Async because per-chunk
  * compression uses the (browser/Node-native) CompressionStream.
@@ -153,10 +86,13 @@ export async function buildGeometrySectionV13(
   options: { compress?: boolean; compressInWorker?: boolean; onOrder?: (meshes: readonly MeshData[]) => void } = {}
 ): Promise<ArrayBuffer> {
   const compress = options.compress ?? true;
-  const { validMeshes, actualTotalVertices, actualTotalTriangles } = validateMeshes(meshes);
+  const stored = storableMeshes(meshes);
+  const { validMeshes, actualTotalVertices, actualTotalTriangles } = validateMeshes(stored);
   const pool = collectSourcePool(validMeshes);
   const groups = groupMeshesIntoChunks(validMeshes, undefined, pool);
-  options.onOrder?.(groups.flat());
+  // The order names the caller's meshes: a moved compact mesh's stored f32 copy reports as the live mesh it stands for.
+  const live = stored === meshes ? null : new Map(stored.map((mesh, i) => [mesh, meshes[i]]));
+  options.onOrder?.(live ? groups.flat().map((mesh) => live.get(mesh)!) : groups.flat());
 
   // Serialize (and optionally compress) every chunk record. Concurrency is
   // BOUNDED: a large model produces hundreds of chunks, and an unbounded
@@ -175,15 +111,17 @@ export async function buildGeometrySectionV13(
   const buildRecord = async (group: MeshData[]): Promise<BuiltRecord> => {
     const w = new BufferWriter(64 * 1024);
     for (const mesh of group) writeMeshRecord(w, mesh, pool);
+    const compactRows = group.some((mesh) => mesh.compact !== undefined);
+    if (compactRows) writeCompactBlock(w, group); // v29: the rows of the group's compact meshes
     const raw = new Uint8Array(w.build());
     // Worker compression transfers raw.buffer; save this before detachment.
     const uncompressedLength = raw.byteLength;
     let bytes: Uint8Array<ArrayBufferLike> = raw;
-    let flags = GeometryChunkFlags.None;
+    let flags = compactRows ? GeometryChunkFlags.CompactRows : GeometryChunkFlags.None;
     if (compress && uncompressedLength >= GEOMETRY_CHUNK_COMPRESS_MIN_BYTES) {
       const stored = await (session ? session.compress(raw) : chooseStoredGeometryChunk(raw));
       bytes = stored.bytes;
-      if (stored.compressed) flags = GeometryChunkFlags.DeflateRaw;
+      if (stored.compressed) flags |= GeometryChunkFlags.DeflateRaw;
     }
     return {
       bytes,
@@ -313,6 +251,8 @@ export async function decodeGeometryChunk(
   for (let i = 0; i < info.meshCount; i++) {
     meshes.push(readMeshRecord(reader, version, i, info.appearanceSources));
   }
+  if ((info.flags & GeometryChunkFlags.CompactRows) && version < 29) throw new Error(`Invalid cache: a v${version} chunk claims compact rows (v29+)`);
+  const compactPayloads = info.flags & GeometryChunkFlags.CompactRows ? readCompactBlock(reader, meshes) : [];
   // `meshCount` and `uncompressedLength` are two independently-corruptible
   // directory fields; a lying pair (meshCount inflated, uncompressedLength
   // adjusted to match a byteLength that swallowed a NEIGHBOURING chunk's
@@ -326,6 +266,7 @@ export async function decodeGeometryChunk(
       `Invalid cache: chunk claims ${info.meshCount} mesh record(s) but consumed ${reader.position} of ${raw.byteLength} bytes`,
     );
   }
+  await adoptCompactRows(meshes, compactPayloads); // compact shells: the renderer pages them; nothing decodes them here
   return meshes;
 }
 

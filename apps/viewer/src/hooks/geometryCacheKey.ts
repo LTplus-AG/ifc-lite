@@ -52,14 +52,17 @@ const GEOMETRY_OUTPUT_REVISION = 6;
  *     (#1286), so its cached geometry differs from a full-cut build. It must
  *     discriminate the key or a skipped display cache would be served where a
  *     full-fidelity build is expected (and vice versa).
+ *   - `compactRecords`: the load asks for compact GPU records (`compactGeometryExpected`),
+ *     so its entry holds compact rows (cache v29) a reopen pages again. A load with
+ *     compact off keys apart and never reads one, where it would decode every row.
  *   - `tessellationTier`: the load-time vertex-density tier (auto-low for heavy
  *     models, or a `?geomTier=` override). A model meshed at `low` has different
  *     bytes than at `medium`, so the tier must discriminate the key or a coarse
  *     preview cache would be served where full density is expected (and vice
  *     versa).
  *
- * The `mergeLayers`, `skipSmallCuts`, and `tessellationTier` discriminators are
- * omitted at their defaults (`false` / `medium`). The output revision applies
+ * The `mergeLayers`, `skipSmallCuts`, `tessellationTier` and `compactRecords` discriminators
+ * are omitted at their defaults (`false` / `medium` / `false`). The output revision applies
  * to every option combination; it does not migrate public serialized models.
  *
  * The desktop (Tauri) cache backend only accepts `[A-Za-z0-9_-]`, so the key
@@ -71,8 +74,9 @@ export function buildGeometryCacheKey(
   mergeLayers: boolean,
   formatVersion: number | string = FORMAT_VERSION,
   skipSmallCuts?: boolean,
-  tessellationTier?: string
+  tessellationTier?: string,
+  compactRecords = false
 ): string {
   const tier = tessellationTier && tessellationTier !== 'medium' ? `-t${tessellationTier}` : '';
-  return `ifc-${byteLength}-${fingerprint}-v${formatVersion}-g${GEOMETRY_OUTPUT_REVISION}${mergeLayers ? '-ml' : ''}${skipSmallCuts ? '-sc' : ''}${tier}`;
+  return `ifc-${byteLength}-${fingerprint}-v${formatVersion}-g${GEOMETRY_OUTPUT_REVISION}${mergeLayers ? '-ml' : ''}${skipSmallCuts ? '-sc' : ''}${tier}${compactRecords ? '-cg' : ''}`;
 }

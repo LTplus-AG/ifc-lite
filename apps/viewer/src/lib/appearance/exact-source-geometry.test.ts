@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// Appearance on `?compactGeom` meshes (#11424 known limit): a compact mesh carries no canonical corner
+// Appearance on compact meshes (#11424 known limit): a compact mesh carries no canonical corner
 // provenance, so the products a plan binds are re-meshed exactly before the preview binds to them.
 
 import { afterEach, before, beforeEach, it } from 'node:test';
@@ -121,7 +121,7 @@ it('says why when the exact geometry cannot be prepared', async () => {
 });
 
 it('leaves a plan with no compact mesh exactly as before: no re-mesh and no wait on the 3D view', async () => {
-  // A server/cache mesh names its IFC item without corner provenance; without `?compactGeom` it is not prepared.
+  // A server/cache mesh names its IFC item without corner provenance; without a compact mesh it is not prepared.
   const geometryResult = useViewerStore.getState().models.get(MODEL)!.geometryResult!;
   geometryResult.meshes.splice(0, geometryResult.meshes.length, { ...triangleFor(OFFSET + 10), geometryItemId: OFFSET + 11 }, exactMesh(OFFSET + 20, OFFSET + 21));
   let polled = 0;

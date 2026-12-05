@@ -136,7 +136,7 @@ export function installViewportDebugHooks(
   }
   // Constant-time read of the renderer-owned snapshot; no scene collection walks.
   host.__ifc_lite_render_frame__ = () => renderer.getFrameStats();
-  // `?compactGeom`: pages drawn, and how many compact meshes something decoded back to f32 (0 after a plain load);
+  // Compact geometry (primary loads past the small-file tier): pages drawn, and how many compact meshes something decoded back to f32 (0 after a plain load);
   // `scene`: meshes on pages, and those the scene sent to buckets decoded, by reason.
   host.__ifc_lite_compact_stats__ = () => {
     const scene = renderer.getScene();

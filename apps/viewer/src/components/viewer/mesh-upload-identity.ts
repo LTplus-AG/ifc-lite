@@ -19,7 +19,7 @@ const GEOMETRY_FIELDS: ReadonlySet<keyof MeshData> = new Set(['positions', 'norm
 export function sameMeshUpload(a: MeshData | undefined, b: MeshData): boolean {
   if (a === b) return true;
   if (!a) return false;
-  // Two wrappers of one compact shell (?compactGeom) draw the same records; reading their arrays would decode them.
+  // Two wrappers of one compact shell draw the same records; reading their arrays would decode them.
   const sameRecords = a.compact !== undefined && a.compact === b.compact;
   for (const field of uploadFields) {
     if (sameRecords && GEOMETRY_FIELDS.has(field)) continue;

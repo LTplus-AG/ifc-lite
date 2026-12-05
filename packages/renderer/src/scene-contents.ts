@@ -135,7 +135,7 @@ export interface SceneContents {
    * Null while a cached scene still awaits source-geometry hydration. */
   onGeometryChange?(listener: () => void): () => void;
   getTriangleCounts?(): ReadonlyMap<number, number> | null;
-  /** `?compactGeom`: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
+  /** Compact geometry: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
   getCompactStats?(): CompactSceneStats | null;
   /** The viewport has supplied the complete flat-source snapshot for this Scene. */
   isTriangleCountReplayComplete?(): boolean;

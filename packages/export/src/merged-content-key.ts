@@ -92,6 +92,19 @@ function numberAt(record: string, i: number): number {
   return next === 0x2c || next === 0x29 || isStepSpaceCode(next) || (next === 0x2f && record.charCodeAt(end + 1) === 0x2a) ? end : -1;
 }
 
+/** Keep integer digits exact; REAL tokens retain the STEP reader's binary64 semantics. */
+function numberKey(token: string): string {
+  if (!/[.Ee]/.test(token)) {
+    const digits = token.replace(/^[+-]?0*/, '');
+    if (!digits) return '0';
+    return token.startsWith('-') ? '-' + digits : digits;
+  }
+  const value = Number(token);
+  // Shortest float formatting can differ from the integer represented (e.g. 2^60).
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return BigInt(value).toString();
+  return String(value);
+}
+
 /**
  * The content key of one STEP record (`#n=TYPE(...);`), normalised as the
  * module header says. `member` returns the source text of a record of the
@@ -142,8 +155,7 @@ function normalise(record: string, member: (id: number) => string | undefined, k
     } else {
       const end = numberAt(record, i);
       if (end !== -1) {
-        const value = Number(record.slice(i, end));
-        out += String(value === 0 ? 0 : value); // `-0.` is `0.`
+        out += numberKey(record.slice(i, end));
         i = end;
       } else if (set !== undefined && depth === 2 && (code === 0x2c || code === 0x29)) { // a SET member ends
         set.push(out.slice(setStart));

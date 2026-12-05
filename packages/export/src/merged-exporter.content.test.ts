@@ -140,9 +140,18 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const a = await model('a', integerSet('a', '9007199254740992'));
     const b = await model('b', integerSet('b', '9007199254740993'));
     const c = await model('c', integerSet('c', '+09007199254740993'));
-    const { content } = await merge([a, b, c]);
-    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
-    expect(linesOf(content, 'IFCRELDEFINESBYPROPERTIES')).toHaveLength(2);
+    const edited = await merge([a, b]);
+    expect(linesOf(edited.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    const respelled = await merge([b, c]);
+    expect(linesOf(respelled.content, 'IFCPROPERTYSET')).toHaveLength(1);
+  });
+
+  it('unifies equivalent integer and real spellings of an exactly representable value', async () => {
+    const realSet = (tag: string, value: string) => withPset(tag, 'placeholder', 20)
+      .map(line => line.replace("IFCLABEL('placeholder')", `IFCREAL(${value})`));
+    const a = await model('a', realSet('a', '1152921504606846976'));
+    const b = await model('b', realSet('b', '1152921504606846976.0'));
+    expect(linesOf((await merge([a, b])).content, 'IFCPROPERTYSET')).toHaveLength(1);
   });
 
   it('keeps a property set apart when only a member\'s value was edited', async () => {

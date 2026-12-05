@@ -27,6 +27,9 @@ fn numbers_compare_by_value() {
         assert_eq!(door(spelling), door("2.1"), "{spelling}");
     }
     assert_eq!(door("-0."), door("0"));
+    assert_eq!(door("1"), door("1.E0"));
+    assert_eq!(door("1152921504606846976"), door("1152921504606846976.0")); // exactly 2^60
+    assert_ne!(door("1152921504606846977"), door("1152921504606846976.0"));
     assert_eq!(door(".5"), door("0.5"), "core's literal reader, as the TypeScript twin's");
     assert_ne!(door("2100."), door("2.1"));
     // Digits inside a name are not numbers.

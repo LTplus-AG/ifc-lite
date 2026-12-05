@@ -150,14 +150,17 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
                 out.push_str(MISSING_MEMBER);
             }
         } else if let Some((number, len)) = (i == 0 || !is_word(bytes[i - 1])).then(|| read_step_number(&bytes[i..])).flatten() {
-            let value = match number {
-                StepNumber::Integer(n) => n as f64,
-                StepNumber::Real(r) => r,
-                // `1.E400`: overflows as the TypeScript twin's `Number` does.
-                StepNumber::Unrepresentable(raw) => text[i..i + raw.len()].parse().unwrap_or(f64::NAN),
-            };
-            let value = if value == 0.0 { 0.0 } else { value }; // `-0.` is `0.`
-            let _ = write!(out, "{value}");
+            match number {
+                StepNumber::Integer(n) => { let _ = write!(out, "{n}"); }
+                StepNumber::Real(0.0) => out.push('0'),
+                // A shortest float spelling can differ from the exact integer it represents.
+                StepNumber::Real(r) if r.abs() >= (1_u64 << 53) as f64 => { let _ = write!(out, "{r:.0}"); }
+                StepNumber::Real(r) => { let _ = write!(out, "{r}"); }
+                StepNumber::Unrepresentable(raw) => {
+                    let r = text[i..i + raw.len()].parse::<f64>().unwrap_or(f64::NAN);
+                    let _ = write!(out, "{r}");
+                }
+            }
             i += len;
         } else if let Some(items) = set.as_mut().filter(|_| depth == 2 && matches!(byte, b',' | b')')) {
             // A SET member ends.

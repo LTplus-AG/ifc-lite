@@ -203,9 +203,10 @@ fn distinct_large_ifcintegers_keep_both_property_sets_12648() {
     };
     let models = [integer_set("a", "9007199254740992"), integer_set("b", "9007199254740993"),
                   integer_set("c", "+09007199254740993")];
-    let (out, _) = merge(&models, &ifc4());
-    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2);
-    assert_eq!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES").len(), 2);
+    let (edited, _) = merge(&models[..2], &ifc4());
+    assert_eq!(lines_of(&edited, "IFCPROPERTYSET").len(), 2);
+    let (respelled, _) = merge(&models[1..], &ifc4());
+    assert_eq!(lines_of(&respelled, "IFCPROPERTYSET").len(), 1);
 }
 
 #[test]

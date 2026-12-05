@@ -9,6 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = 'tests/models/ara3d/C20-Institute-Var-2.ifc';
 const WARMUP = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const deadline = 180_000;
+/** How long a cold-page probe waits for its click's pick (a GPU readback) before trying the next point. */
+const PROBE_PICK_MS = 5_000;
 type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
 type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number };
 type E2EWindow = typeof globalThis & {
@@ -73,9 +75,12 @@ test(`#10218 reopen ignores a viewport click until restored geometry can be pick
   let point: { x: number; y: number } | null = null;
   let expected: number | null = null;
   for (const [fx, fy] of [[0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.6, 0.5], [0.4, 0.45]] as const) {
+    // A pick resolves after a GPU readback: ~0.3 s from the click here, later under CI's software WebGPU, so a fixed
+    // 300 ms read missed every probe there and the result landed after it. Wait for this click's own pick (cleared first,
+    // so a late one is never credited to the next point); one that selects nothing leaves it null.
+    await cold.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
     await coldCanvas.click({ position: { x: box.width * fx, y: box.height * fy } });
-    await cold.waitForTimeout(300);
-    expected = await selectedExpressId(cold);
+    expected = await expect.poll(() => selectedExpressId(cold), { timeout: PROBE_PICK_MS }).not.toBeNull().then(() => selectedExpressId(cold), () => null);
     if (expected !== null) { point = { x: box.x + box.width * fx, y: box.y + box.height * fy }; break; }
   }
   if (!point || expected === null) throw new Error('no probe point selects an element of the cold-loaded model');

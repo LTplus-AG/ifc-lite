@@ -43,7 +43,7 @@ function ruleset(bypass) {
 }
 
 /** A fake repo + Worker. The Worker ticks on every status() read and reads the variable then. */
-function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused, workerRepo = 'o/r', pause = { manual: null, safety: null }, labelled = 1, staleWorkerOnce = false, failGetAfterPuts = Infinity } = {}) {
+function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused, workerRepo = 'o/r', pause = { manual: null, safety: null }, labelled = 1, staleWorkerOnce = false, failGetAfterPuts = Infinity, failPutAt = 0 } = {}) {
   const w = { rs: ruleset(bypass), vars: queueEnabled === null ? {} : { QUEUE_ENABLED: queueEnabled }, calls: [], files: [], logs: [], t: 1_000_000, history: [] };
   w.history.push(structuredClone(w.rs.bypass_actors));
   const io = {
@@ -81,6 +81,7 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
         return structuredClone(w.rs);
       }
       if (method === 'PUT' && path === 'repos/o/r/rulesets/42') {
+        if (w.history.length === failPutAt) throw new Error('gh api PUT rulesets/42: Validation Failed (HTTP 422)');
         if (!ignorePut) w.rs.bypass_actors = structuredClone(body.bypass_actors);
         w.history.push(structuredClone(w.rs.bypass_actors));
         return structuredClone(w.rs);
@@ -271,9 +272,19 @@ test('a read-back that differs from the plan stops the run', async () => {
   assert.equal(w.vars.QUEUE_ENABLED, 'false', 'switch left alone');
 });
 
-test('no healthy tick within the timeout fails the run', async () => {
-  const { io } = world({ workerDown: true });
-  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /no healthy Worker tick/);
+test('cutover with an unreadable /status writes nothing', async () => {
+  const { w, io } = world({ workerDown: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /unreadable.*writes nothing/);
+  assert.deepEqual(writes(w), []);
+});
+
+test('a restore GitHub refuses leaves main fenced, ready to rerun', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', failPutAt: 2 });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /422/);
+  const rep = w.files.at(-1).value;
+  assert.equal(rep.leftFenced, true);
+  assert.equal(rep.restoreUnknown, undefined);
+  assert.deepEqual(w.rs.bypass_actors, []);
 });
 
 test('status is read-only', async () => {

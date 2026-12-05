@@ -84,10 +84,12 @@ async function prMap(io, repo, numbers) {
   return m;
 }
 
-async function writeBypass(io, ctx, before, next, label) {
+async function writeBypass(io, ctx, before, next, label, sentFlag) {
   const { repo, report } = ctx;
   const t0 = io.now();
   await io.gh('PUT', `repos/${repo}/rulesets/${before.id}`, { bypass_actors: cleanActors(next) });
+  // Accepted by GitHub: from here a failure leaves the write's outcome to read back.
+  if (sentFlag) report[sentFlag] = true;
   const after = await io.gh('GET', `repos/${repo}/rulesets/${before.id}`);
   const diffs = verifyReadback(before, after, next);
   const step = {
@@ -184,11 +186,11 @@ export async function runHandback(io, opts) {
     if (fence && fence.diffs?.length) {
       report.fenceVerified = false;
       io.log('the fence read-back did not match the plan: main may STILL list the queue App; read the ruleset back before anything else');
-    } else if (fence && report.restoreAttempted && !restored) {
+    } else if (fence && report.restoreSent && !restored) {
       report.fenceVerified = true;
       report.restoreUnknown = true;
       io.log('the restore was sent but not confirmed: read the ruleset back before restoring by hand (it may already be in place)');
-    } else if (fence && !report.restoreAttempted) {
+    } else if (fence && !report.restoreSent) {
       report.fenceVerified = true;
       report.leftFenced = true;
       io.log('stopped after the fence: main has no queue App bypass and the previous actor is NOT restored; fix the cause and rerun rollback (it resumes from the fenced state), or restore by hand');
@@ -213,7 +215,11 @@ export async function runHandback(io, opts) {
   try {
     assertWorkerRepo(state.status, repo);
     // A retained pause would leave cutover "confirmed" with no batch starting.
-    if (command === 'cutover' && apply) assertNotPaused(state.status);
+    if (command === 'cutover' && apply) {
+      // The dead-Worker pass is for rollback's fence; cutover must see the Worker's repo before writing.
+      if (!state.status) throw new HandbackError(`Worker /status is unreadable (${state.statusError}), so it cannot be confirmed to serve ${repo}; cutover writes nothing`);
+      assertNotPaused(state.status);
+    }
   } catch (err) {
     return fail(err);
   }
@@ -288,8 +294,7 @@ export async function runHandback(io, opts) {
         const now = await io.gh('GET', `repos/${repo}/commits/${state.base}`);
         report.mainAfterFence = now.sha;
         io.log(`main is ${now.sha.slice(0, 10)} (was ${state.mainSha.slice(0, 10)} at the snapshot)`);
-        report.restoreAttempted = true;
-        await writeBypass(io, ctx, fenced, plan.restore, 'restore the previous actor');
+        await writeBypass(io, ctx, fenced, plan.restore, 'restore the previous actor', 'restoreSent');
         if (mergify) await mergifyPause(io, ctx, false);
         else io.log(mergifyNote('resume', repo));
         const requeue = state.queueLabelled.filter((p) => !(report.inFlight ?? []).some((r) => r.pr === p.pr && r.state !== 'open'));

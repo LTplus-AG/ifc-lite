@@ -1,5 +1,11 @@
 # @ifc-lite/mutations
 
+## 4.2.2
+
+### Patch Changes
+
+- [#12464](https://github.com/LTplus-AG/ifc-lite/pull/12464) [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515) Thanks [@louistrue](https://github.com/louistrue)! - Fix WebKit overlay snapshots after creating or editing IFC entities, and overlay restores inside atomic transactions. Both clone entity data without including live reference-index metadata.
+
 ## 4.2.1
 
 ### Patch Changes

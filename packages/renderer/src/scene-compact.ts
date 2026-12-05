@@ -268,9 +268,10 @@ export class SceneCompact {
   }
 
   /**
-   * Decoded queued meshes onto the bucket path. During a stream they join its queue; outside one they are appended
-   * at once, since a streaming fragment would wait for a finalize that never comes (a device recovery whose
-   * pipelines did not come back, an edit right after one). One the bucket path refuses keeps the queue.
+   * Decoded queued meshes onto the bucket path. During a stream they join its queue; outside one they are
+   * appended at once, since a streaming fragment would wait for a finalize that never comes (a device
+   * recovery whose pipelines did not come back, an edit right after one). One the bucket path refuses
+   * goes to the queue like any f32 mesh, whose flush skips it with a warning.
    */
   private toBuckets(meshes: MeshData[], edit = false): void {
     if (meshes.length === 0) return;
@@ -281,7 +282,7 @@ export class SceneCompact {
     for (const mesh of meshes) if (!now.includes(mesh)) {
       const pieces = scene.splitMeshForStreaming(mesh);
       if (edit) for (const piece of pieces) this.editPieces.add(scene.modelTranslations.placeMesh(piece));
-      scene.noteCapturedPieces(mesh, pieces); // a finished-scene capture counts them as queued pieces
+      for (const piece of pieces) scene.snapshots.notePiece(piece, mesh); // a finished-scene capture counts them as queued pieces
       scene.meshQueue.push(...pieces);
     }
   }
@@ -312,13 +313,13 @@ export class SceneCompact {
   /** Move `chosen` to buckets, keeping refused meshes paged; throws for those when `strict` (an edit of them cannot proceed). */
   private demoteChosen(chosen: ReadonlyArray<[MeshData, MeshData]>, strict = true): boolean {
     if (chosen.length === 0) return false;
-    const refused = new Set(chosen.filter(([, kept]) => this.scene.refusesBucketPath(kept)));
+    const refused = new Set(chosen.filter(([source]) => this.scene.refusesBucketPath(this.scene.modelTranslations.placeMesh(source)))); // what the append sees
     const moving = refused.size === 0 ? chosen : chosen.filter((pair) => !refused.has(pair));
     if (moving.length > 0) this.move(moving);
     if (refused.size === 0) return true;
     for (const [source] of refused) this.refused.add(source);
     const [[first]] = refused;
-    const message = `[compactGeom] ${refused.size} compact mesh(es) of entity #${first.expressId}${refused.size > 1 ? ' and others' : ''} have no topology-safe f32 frame; they stay on their pages`;
+    const message = `[compactGeom] ${refused.size} compact mesh(es) of entity #${first.expressId}${refused.size > 1 ? ' and others' : ''} have a placed origin past f32 range; they stay on their pages`;
     if (strict) throw new Error(message);
     console.warn(message);
     return moving.length > 0;
@@ -337,13 +338,13 @@ export class SceneCompact {
     // join it as fragments; a synchronous rebuild would republish the batch list without the stream's.
     const streaming = this.streaming;
     // Streamed, they join split like any streamed mesh: a capture notes exactly those pieces, as a reopen splits them.
-    const appended = streaming ? sources.flatMap((source) => { const pieces = scene.splitMeshForStreaming(source); scene.noteCapturedPieces(source, pieces); return pieces; }) : sources;
+    const appended = streaming ? sources.flatMap((source) => { const pieces = scene.splitMeshForStreaming(source); for (const piece of pieces) scene.snapshots.notePiece(piece, source); return pieces; }) : sources;
     const placed = appended.map((piece) => scene.modelTranslations.placeMesh(piece));
     if (streaming) for (const piece of placed) this.editPieces.add(piece);
     let failure: unknown, failed = false;
     try { scene.appendToBatches(appended, this.gpu!.device, this.gpu!.pipeline, streaming, true); } catch (error) { failure = error; failed = true; }
-    // The append validates before it changes anything and builds GPU batches last. If it refused the
-    // meshes outright they are in no bucket: the pages still draw them, so pages and registrations stay.
+    // The append skips none of these (`demoteChosen` judged their placed copies by its rule; a piece keeps its source's origin) and builds GPU batches last.
+    // If it threw before registering them they are in no bucket: the pages still draw them, so pages and registrations stay.
     if (failed && !placed.every((piece) => scene.meshDataMap.get(piece.expressId)?.includes(piece))) {
       for (const source of sources) scene.addMeshData(source);
       throw failure;

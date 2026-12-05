@@ -32,7 +32,7 @@ export type HatchPatternType =
 export interface HatchPattern {
   /** Pattern type */
   type: HatchPatternType;
-  /** Line spacing in mm at 1:1 scale */
+  /** Line spacing in millimetres on the printed sheet (paper mm), at every drawing scale */
   spacing: number;
   /** Primary angle in degrees */
   angle: number;

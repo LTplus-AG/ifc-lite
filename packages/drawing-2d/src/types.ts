@@ -293,7 +293,7 @@ export interface Drawing2D {
 
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
-  /** Door and window symbols standing in for their bodies; set by `generateFloorPlan`. */
+  /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
 
   /** Bounding box in 2D drawing space */
@@ -419,6 +419,15 @@ export function makeEntityKey(modelIndex: number, entityId: number): EntityKey {
  */
 export function isPolygonCutLine(line: DrawingLine): boolean {
   return line.category === 'cut' && !line.openSurfaceCut;
+}
+
+/**
+ * The category whose style an exporter draws a line in: a hidden line takes the
+ * hidden style whatever its category, e.g. overhead edges emitted as
+ * `projection` + `hidden` by the projection bands (#12617).
+ */
+export function styleCategoryOf(line: DrawingLine): LineCategory {
+  return line.visibility === 'hidden' ? 'hidden' : line.category;
 }
 
 /**

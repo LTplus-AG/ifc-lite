@@ -9,7 +9,7 @@
  *
  * Compact pages (scene-compact.ts) are not in it. They need no finalize merge:
  * a page is its meshes' records as stored, so a hydrating reopen queues its
- * compact meshes for pages again (`restoreCompactMeshes`) and the snapshot
+ * compact meshes for pages again (`compactPages().restore`) and the snapshot
  * holds only the bucket batches, whose pieces are the load's f32 meshes and
  * the compact ones its settle decoded into buckets (noted as queued pieces).
  */
@@ -57,7 +57,8 @@ export interface SceneSnapshotHost {
   removeInstancedTemplatesForModel(modelIndex: number): void;
   addMeshData(meshData: MeshData): void;
   splitMeshForStreaming(meshData: MeshData): MeshData[];
-  restoreCompactMeshes(meshes: readonly MeshData[]): boolean;
+  /** Scene's compact pages, created on first use; null when the compact module is not loaded. */
+  compactPages(): { restore(meshes: readonly MeshData[]): boolean } | null;
 }
 
 export class SceneSnapshotLifecycle {
@@ -207,7 +208,7 @@ export class SceneSnapshotLifecycle {
     const flat = meshes.filter((mesh) => !mesh.compact), paged = meshes.filter((mesh) => mesh.compact);
     const assigned = assignSnapshotPieces(this.hydration.snapshot, flat.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
     this.hydration = null;
-    if (!assigned || (paged.length > 0 && !scene.restoreCompactMeshes(paged))) {
+    if (!assigned || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
       scene.clearFlatGeometry();
       return false;
     }

@@ -83,6 +83,7 @@ export const sharedCommandsFr = {
   "workspacePanels.panel.collab": "Salle de collaboration",
   "workspacePanels.panel.layers": "Pile de calques",
   "workspacePanels.panel.presentation": "Présentation",
+  "workspacePanels.panel.render": "Rendu",
   "workspacePanels.bottom.gantt": "Planning (Gantt)",
   "workspacePanels.bottom.charts": "Graphiques",
   "workspacePanels.bottom.document": "Document",

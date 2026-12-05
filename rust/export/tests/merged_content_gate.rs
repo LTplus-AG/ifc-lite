@@ -421,6 +421,20 @@ fn the_later_set_is_still_written_when_the_record_naming_it_has_an_apostrophe_in
 }
 
 #[test]
+fn preserves_an_explicitly_selected_property_set_when_its_duplicate_type_is_excluded_12648() {
+    let a = file("IFC4", &typed_with_new_set_guid("a", "p1", &[]));
+    let b = file("IFC4", &typed_with_new_set_guid("b", "p2", &[]));
+    let models = [
+        MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![30]) },
+    ];
+    let (out, _) = export_merged_models(&models, &ifc4());
+    assert!(lines_of(&out, "IFCPROPERTYSET").iter().any(|line| line.contains(&guid("p2"))), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1);
+    assert!(dangling(&out).is_empty());
+}
+
+#[test]
 fn the_later_set_of_a_unified_type_is_withheld_when_its_only_other_namer_is_not_included() {
     // The type reaches the wall; the relation names only the door, and is outside B's included closure, so it is
     // not written.

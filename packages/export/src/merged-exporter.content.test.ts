@@ -322,6 +322,19 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
   });
 
+  it('preserves an isolated property set when its duplicate type is outside the selection (#12648)', async () => {
+    const typing = `#41=IFCRELDEFINESBYTYPE('${guid('rdt')}',$,$,$,(#6),#40);`;
+    const a = await model('a', typedWithNewSetGuid('a', 'p1', [typing]));
+    const b = await model('b', typedWithNewSetGuid('b', 'p2', []));
+    const { content } = await merge([a, b], {
+      visibleOnly: true,
+      isolatedEntityIdsByModel: new Map([['b', new Set([30])]]),
+    });
+    expect(linesOf(content, 'IFCPROPERTYSET')).toContainEqual(expect.stringContaining(`'${guid('p2')}'`));
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(dangling(content)).toEqual([]);
+  });
+
   it('withholds the later set of a unified type when its only other namer is not visible', async () => {
     // The type reaches the visible wall; the relation names only the hidden door, so visibleOnly does not write it.
     const typing = (tag: string) => `#41=IFCRELDEFINESBYTYPE('${guid(`rdt${tag}`)}',$,$,$,(#6),#40);`;

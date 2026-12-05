@@ -26,6 +26,8 @@ export interface MergedBatchBytes {
 export interface FinishedSceneView {
   policy: string;
   pristine: boolean;
+  /** Compact meshes on pages at the swap; the snapshot records them so a reopen missing one is refused. */
+  pagedCount: number;
   nextSplitId: number;
   /** The queued piece a bucket's placed copy came from. */
   sourceOf: (piece: MeshData) => MeshData;
@@ -93,7 +95,7 @@ export class FinishedBatchCapture {
       });
     }
     if (pieces !== this.ordinals.size) return null;
-    return { policy: scene.policy, pieceCount: pieces, nextSplitId: scene.nextSplitId,
+    return { policy: scene.policy, pieceCount: pieces, ...(scene.pagedCount > 0 ? { pagedCount: scene.pagedCount } : {}), nextSplitId: scene.nextSplitId,
       sharedFrameOrigins: [...scene.sharedFrameOrigins], activeBuckets: [...scene.activeBuckets], batches };
   }
 }

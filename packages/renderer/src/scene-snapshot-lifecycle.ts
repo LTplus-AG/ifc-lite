@@ -133,6 +133,7 @@ export class SceneSnapshotLifecycle {
         sourceOf: (piece) => scene.modelTranslations.sourceMesh(piece),
         pristine: scene.dirtyBuckets.size === 0 && scene.coldBuckets.size === 0 && scene.texturedMeshes.length === 0
           && scene.meshes.length === 0 && x === 0 && y === 0 && z === 0 && scene.compact?.settled !== false, // no page work left that could move a mesh into a bucket
+        pagedCount: scene.compact?.meshCount ?? 0,
         sharedFrameOrigins: scene.sharedFrameOrigins,
         activeBuckets: scene.activeBucketKey,
         buckets: scene.buckets.values(),
@@ -206,9 +207,11 @@ export class SceneSnapshotLifecycle {
     if (this.hydration !== adoption || !this.hydration) return false;
     // Compact meshes are not the snapshot's pieces: they go back to pages, after every check passed.
     const flat = meshes.filter((mesh) => !mesh.compact), paged = meshes.filter((mesh) => mesh.compact);
-    const assigned = assignSnapshotPieces(this.hydration.snapshot, flat.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
+    const { snapshot } = this.hydration;
+    const assigned = assignSnapshotPieces(snapshot, flat.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
     this.hydration = null;
-    if (!assigned || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
+    // All or nothing, like the pieces: a reopen short of (or past) the compact meshes the capture left paged would draw without them.
+    if (!assigned || paged.length !== (snapshot.pagedCount ?? 0) || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
       scene.clearFlatGeometry();
       return false;
     }

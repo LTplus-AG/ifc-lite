@@ -167,6 +167,8 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.deepEqual(ids(buckets(scene)), [1, 2, 13], 'the blue box shares the blue triangle\'s bucket');
     assert.equal(meshes[4].compact, undefined, 'and was decoded in place, as the cache then stores it');
     assert.equal(captured.snapshot.pieceCount, 3);
+    assert.equal(captured.snapshot.pagedCount, 2, 'the grey boxes it left paged, which a reopen must hand back');
+    assert.equal((await roundTrip(captured.snapshot)).pagedCount, 2);
     assert.deepEqual([...captured.sources].map((m) => m.expressId).sort((a, b) => a - b), [1, 2, 13]);
     assert.equal(captured.unchanged(), true);
     scene.demoteCompact();
@@ -276,6 +278,19 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(scene.hydrateSceneSnapshot(adoption, load()), false);
     assert.equal(scene.getBatchedMeshes().length, 0);
     assert.equal(scene.hasQueuedMeshes(), false, 'no compact mesh was queued');
+  });
+
+  it('refuses a reopen missing one of the compact meshes the snapshot left on pages, though every bucket piece is there', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    const short = reopened().filter((mesh) => mesh.expressId !== 12); // grey box #12, a paged one, absent
+    decodedBefore = compactHydrationStats().meshes;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, short), false, 'it would draw without #12');
+    assert.equal(scene.getBatchedMeshes().length, 0, 'the adopted batches are dropped for the fallback');
+    assert.equal(scene.hasQueuedMeshes(), false, 'no compact mesh was queued');
+    assert.equal(decoded(), 0);
   });
 
   it('refuses a reopen whose pages cannot draw: without quantized pipelines the stored scene is not used', async () => {

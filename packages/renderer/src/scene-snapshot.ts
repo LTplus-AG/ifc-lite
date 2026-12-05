@@ -55,6 +55,8 @@ export interface SceneSnapshot {
   /** Every setting the batch bytes depend on; see {@link sceneSnapshotPolicy}. */
   policy: string;
   pieceCount: number;
+  /** Compact meshes the capture left on their pages: a hydrating reopen must hand back exactly this many (absent: none). */
+  pagedCount?: number;
   nextSplitId: number;
   sharedFrameOrigins: [number, Vec3][];
   activeBuckets: [string, string][];
@@ -198,6 +200,7 @@ export function decodeSceneSnapshot(buffer: ArrayBuffer): SceneSnapshot | null {
   }
   const start = (HEADER_BYTES + tableBytes + PAYLOAD_ALIGN - 1) & -PAYLOAD_ALIGN;
   if (start + table.payloadBytes !== buffer.byteLength || !Array.isArray(table.batches)) return null;
+  if (table.pagedCount !== undefined && !(Number.isSafeInteger(table.pagedCount) && table.pagedCount > 0)) return null;
   const inRange = ([offset, length]: PayloadRef, width: number) => offset >= 0 && length >= 0
     && offset % PAYLOAD_ALIGN === 0 && length % width === 0 && offset + length <= table.payloadBytes;
   const u32 = ([offset, length]: PayloadRef) => new Uint32Array(buffer, start + offset, length / 4);
@@ -210,6 +213,6 @@ export function decodeSceneSnapshot(buffer: ArrayBuffer): SceneSnapshot | null {
       vertexData: new Uint8Array(buffer, start + vertexData[0], vertexData[1]),
       indices: u32(indices), ...(lod1Indices ? { lod1Indices: u32(lod1Indices) } : {}) });
   }
-  return { policy: table.policy, pieceCount: table.pieceCount, nextSplitId: table.nextSplitId,
+  return { policy: table.policy, pieceCount: table.pieceCount, ...(table.pagedCount ? { pagedCount: table.pagedCount } : {}), nextSplitId: table.nextSplitId,
     sharedFrameOrigins: table.sharedFrameOrigins, activeBuckets: table.activeBuckets, batches, hostData: table.hostData };
 }

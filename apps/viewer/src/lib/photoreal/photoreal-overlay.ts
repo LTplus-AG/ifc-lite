@@ -43,9 +43,72 @@ export function coverRasterCanvas(rasterCanvas: HTMLCanvasElement): () => void {
   };
 }
 
-/** The viewer's clear colour as CSS, painted behind the traced image's transparent background. */
-export function clearColorCss(clear: readonly number[] | undefined): string {
-  if (!clear) return '';
+/** CSS checkerboard behind a transparent render, as image editors show alpha. */
+export const PHOTOREAL_CHECKERBOARD = 'repeating-conic-gradient(#d9d9d9 0 25%, #f4f4f4 0 50%) 0 0 / 16px 16px';
+
+/**
+ * What the overlay paints where the traced image is transparent: the viewer's
+ * clear colour, a checkerboard for a transparent render, or nothing when the
+ * traced image has its own background (the sky).
+ */
+export function photorealBackdrop(background: 'viewer' | 'sky' | 'transparent', clear: readonly number[] | undefined): string {
+  if (background === 'transparent') return PHOTOREAL_CHECKERBOARD;
+  if (background === 'sky' || !clear) return '';
   const rgb = clear.slice(0, 3).map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255));
   return `rgba(${rgb.join(',')},${clear[3]})`;
+}
+
+/**
+ * The overlay canvas and which finished image it holds. Only a denoised,
+ * complete image is ever shown (no progressive grain); the raster canvas is
+ * covered while it shows so in-canvas annotations never bleed through.
+ *
+ * MuTracer reports no new 'finished' when nothing changed since its last
+ * image, so the presenter remembers the key of the image on the canvas and
+ * `reshow` brings it back whenever the view matches it again.
+ */
+export class PhotorealPresenter {
+  readonly canvas: HTMLCanvasElement;
+  private uncover: (() => void) | null = null;
+  private presented = '';
+  private backdrop = '';
+
+  constructor(private readonly raster: HTMLCanvasElement) {
+    this.canvas = createPhotorealOverlay(raster);
+  }
+
+  get shown(): boolean { return this.canvas.style.opacity === '1'; }
+
+  /** A new finished image for `key` is on the canvas: show it. */
+  present(key: string, backdrop: string): void {
+    this.presented = key;
+    this.show(backdrop);
+  }
+
+  /** Show the canvas again if it still holds the image for `key`. */
+  reshow(key: string, backdrop: string): boolean {
+    if (this.presented === '' || this.presented !== key) return false;
+    this.show(backdrop);
+    return true;
+  }
+
+  show(backdrop: string): void {
+    if (this.backdrop !== backdrop) {
+      this.canvas.style.background = backdrop;
+      this.backdrop = backdrop;
+    }
+    if (!this.shown) this.canvas.style.opacity = '1';
+    this.uncover ??= coverRasterCanvas(this.raster);
+  }
+
+  hide(): void {
+    this.canvas.style.opacity = '0';
+    this.uncover?.();
+    this.uncover = null;
+  }
+
+  dispose(): void {
+    this.hide();
+    this.canvas.remove();
+  }
 }

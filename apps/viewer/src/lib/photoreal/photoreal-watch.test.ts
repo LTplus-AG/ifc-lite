@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import type { SectionPlane } from '@ifc-lite/renderer';
 import { PhotorealContentWatch, photorealBlocker, photorealContentKey } from './photoreal-watch';
 
-const noShift = { x: 0, y: 0 };
 const plane = (enabled: boolean): SectionPlane => ({ axis: 'down', position: 50, enabled } as SectionPlane);
 
 describe('photorealContentKey', () => {
@@ -48,28 +47,25 @@ describe('photorealContentKey', () => {
 
 describe('photorealBlocker', () => {
   it('allows a plain view', () => {
-    assert.equal(photorealBlocker({ sectionPlane: plane(false), extraSectionPlanes: [plane(false)] }, noShift), null);
+    assert.equal(photorealBlocker({ sectionPlane: plane(false), extraSectionPlanes: [plane(false)] }), null);
   });
 
   it('refuses the terrain clip including a height of zero (#12386)', () => {
-    assert.equal(photorealBlocker({ terrainClipY: 0 }, noShift), 'section');
+    assert.equal(photorealBlocker({ terrainClipY: 0 }), 'section');
   });
 
   it('refuses any active section plane or box, which the path tracer cannot cut yet', () => {
-    assert.equal(photorealBlocker({ sectionPlane: plane(true) }, noShift), 'section');
-    assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }, noShift), 'section');
-    assert.equal(photorealBlocker({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }, noShift), 'section');
+    assert.equal(photorealBlocker({ sectionPlane: plane(true) }), 'section');
+    assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }), 'section');
+    assert.equal(photorealBlocker({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }), 'section');
   });
 
-  it('refuses a shifted lens (two-point perspective), which MuTracer cannot project', () => {
-    assert.equal(photorealBlocker({}, { x: 0, y: 0.2 }), 'lens-shift');
-  });
 });
 
 describe('photorealBlocker world context', () => {
   it('refuses the Cesium world context before anything else', () => {
-    assert.equal(photorealBlocker({}, noShift, true), 'world');
-    assert.equal(photorealBlocker({ sectionPlane: plane(true) }, noShift, true), 'world');
-    assert.equal(photorealBlocker({}, noShift, false), null);
+    assert.equal(photorealBlocker({}, true), 'world');
+    assert.equal(photorealBlocker({ sectionPlane: plane(true) }, true), 'world');
+    assert.equal(photorealBlocker({}, false), null);
   });
 });

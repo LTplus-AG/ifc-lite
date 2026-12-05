@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Let an explicit --ruleset-id skip the main-ruleset check so a cutover could write the queue App into a ruleset that does not protect main; the explicit-id test goes red.",
+  "key": "scripts/queue/lib/handback.mjs",
+  "mutation": "tests/evidence/queue-handback-guards/explicit-ruleset.oracle.patch",
+  "test": "scripts/queue/handback.test.mjs"
+}

@@ -344,3 +344,4 @@ nav:
     - Release Process: contributing/release.md
     - Queue Shadow Comparison: contributing/queue-shadow-comparison.md
     - Contributor License Agreement: contributing/cla.md
+    - Native Merge Queue Fallback Drill: contributing/queue-native-fallback-drill.md

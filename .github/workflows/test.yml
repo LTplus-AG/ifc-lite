@@ -109,6 +109,9 @@ concurrency:
   # PRs had no failed job, only runs cancelled 5-28 min in by a later run on
   # the same SHA. The later run now waits behind the first one; the
   # cancel-closed-PR-runs workflow clears it once Mergify merges or closes the draft.
+  # A third run still evicts the second while it is PENDING (see above), but a
+  # pending run never started: it has no jobs and so no check runs, and the
+  # in-flight run's checks, which Mergify reads, are untouched.
   #
   # A QUEUE REF (`queue/**` push) gets ONE group per ref and cancels: the queue
   # bot re-pushes a ref only to rebuild the batch, and the old batch's verdict

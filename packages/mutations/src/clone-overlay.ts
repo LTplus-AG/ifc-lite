@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** A snapshot value the structured clone algorithm refused, with its path. */
-export class OverlayCloneError extends Error {
+class OverlayCloneError extends Error {
   override readonly name = 'OverlayCloneError';
   constructor(readonly path: string, options: { cause: unknown }) {
     super(`IFC overlay value at ${path} cannot be structured-cloned`, options);
@@ -32,8 +32,14 @@ function clones(value: unknown): boolean {
 function refusedPath(value: unknown, path: string, seen: Set<object>): string {
   if (!value || typeof value !== 'object' || seen.has(value)) return path;
   seen.add(value);
-  for (const [key, child] of children(value)) {
-    if (!clones(child)) return refusedPath(child, path + key(), seen);
+  try {
+    for (const [key, child] of children(value)) {
+      if (!clones(child)) return refusedPath(child, path + key(), seen);
+    }
+  } catch {
+    // swallow-ok: a refused value (such as a revoked proxy) can also throw
+    // during inspection. Keep the nearest known path and original clone error.
+    return path;
   }
   return path;
 }

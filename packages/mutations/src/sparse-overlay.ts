@@ -28,6 +28,10 @@ export function materializeOverlay(state: OverlaySnapshot): OverlaySnapshot {
   ])) as OverlaySnapshot;
 }
 
+export function cloneMaterializedOverlay(state: OverlaySnapshot): OverlaySnapshot {
+  return withoutEntityExposure(() => cloneOverlay(materializeOverlay(state)));
+}
+
 function sparseMap<K, V, T extends Map<K, V>>(base: T): { value: T; changes(): Change; dispose(): void } {
   const reads = new Map<K, V>(), removed = new Set<K>(), inserted = new Set<K>();
   const baseEntities = base instanceof NewEntityMap ? base : null;

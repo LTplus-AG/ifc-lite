@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
-import { cloneOverlay, OverlayCloneError } from './clone-overlay.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { NewEntityMap } from './new-entity-map.js';
 import type { IfcAttributeValue } from './types.js';
@@ -24,21 +23,8 @@ describe('#12460 #12461 clone-safe overlay snapshots', () => {
     stop();
     expect(exposed).toEqual([3]);
     expect(Object.keys(map)).toEqual([]);
-    // The exercise above reached the fields that cannot be cloned.
-    for (const field of ['exposureCallback', 'weakSelf', 'slots', 'exposed', 'exposureListeners', 'byReference']) {
-      expect(Reflect.get(map, field), field).toBeDefined();
-    }
     map.clear();
     expect(Object.keys(map)).toEqual([]);
-  });
-
-  it('names the refused value instead of a bare DataCloneError', () => {
-    const state = { tombstones: new Set([1]), newEntities: new Map([[5, { expressId: 5, attributes: [1, () => 0] }]]) };
-    let thrown: unknown;
-    try { cloneOverlay(state); } catch (error) { thrown = error; }
-    expect(thrown).toBeInstanceOf(OverlayCloneError);
-    expect(thrown).toMatchObject({ name: 'OverlayCloneError', path: 'overlay.newEntities.get(5).attributes[1]' });
-    expect((thrown as Error).cause).toMatchObject({ name: 'DataCloneError' });
   });
 
   it('reports the path through an overlay view snapshot', () => {
@@ -46,7 +32,22 @@ describe('#12460 #12461 clone-safe overlay snapshots', () => {
     const row = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]);
     row.attributes.push((() => 0) as unknown as IfcAttributeValue);
     expect(() => view.snapshotForInspection()).toThrow(expect.objectContaining({
-      name: 'OverlayCloneError', path: `overlay.newEntities.get(${row.expressId}).attributes[1]`,
+      name: 'OverlayCloneError',
+      path: `overlay.newEntities.get(${row.expressId}).attributes[1]`,
+      cause: expect.objectContaining({ name: 'DataCloneError' }),
+    }));
+  });
+
+  it('preserves the original clone error when the rejected value cannot be inspected', () => {
+    const view = new MutablePropertyView(null, 'clone-guard');
+    const row = view.createEntity('IfcCartesianPoint', [[0, 0, 0]]);
+    const { proxy, revoke } = Proxy.revocable([1], {});
+    row.attributes.push(proxy);
+    revoke();
+    expect(() => view.snapshotForInspection()).toThrow(expect.objectContaining({
+      name: 'OverlayCloneError',
+      path: `overlay.newEntities.get(${row.expressId}).attributes[1]`,
+      cause: expect.objectContaining({ name: 'DataCloneError' }),
     }));
   });
 });

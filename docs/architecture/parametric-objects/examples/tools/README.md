@@ -1,7 +1,7 @@
 # Example tools
 
 Scripts that generate and check the [examples](../README.md). They implement the
-spec sketch only as far as the examples need: a provisional lowering,
+[spec sketch](../../spec-sketch.md) only as far as the examples need: a provisional lowering,
 the example evaluator (a small scalar one using JavaScript's `Math`), and an illustrative mesh
 bake. They are not a conforming evaluator, and none exists yet. Licence: MPL-2.0, as the rest of the repository.
 
@@ -16,9 +16,9 @@ them.
 | `lower.mjs` | Tokenizer and parser, lowering by position, the load rules below. |
 | `records.mjs` | Evaluation projections, hash preimages, baked nodes, the ifcx-param key table. |
 | `evaluate.mjs` | The example evaluator: scalars, context, datums and the v1.0 builtins, flex cases, ports. It does not expand a `use`, so it runs the root definition's checks only and does not test the values a `use` binds against the nested input's range and step. It evaluates derived values by recursion, so a chain of several thousand derived values loads but overflows the stack when evaluated. |
-| `mesh.mjs` | Illustrative mesh helpers and envelope boxes, as the sketch's Meshes section describes them. |
+| `mesh.mjs` | Illustrative mesh helpers and envelope boxes, as the sketch's [Meshes](../../spec-sketch.md#meshes) section describes them. |
 | `lib.mjs` | Re-exports the six files above; the scripts import from it. |
-| `build.mjs` | Lowers every source definition with the lowering rules, writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
+| `build.mjs` | Lowers every source definition with the [lowering rules](../../spec-sketch.md#lowering), writes the canonical packages and handle, bakes meshes, writes both IFCX files. |
 | `verify.mjs` | Recomputes every digest, path and hash in one IFCX file from that file alone. Exits 1 on any failure. |
 | `selftest.mjs` | Mutation cases on both IFCX files and direct lowering, example evaluator and verifier cases, each named in the file; each must be caught or correctly ignored. Exits 1 on any disagreement. |
 | `check-bsi.mts` | Reference validator, single-file load with schema validation on (`LoadIfcxFile(file, true, true)`), nothing fetched. Exits 1 on any validator error. |
@@ -68,7 +68,7 @@ expression text in `form`, `kind`, `id`, `version`, `language`, `class`, `uri`,
 `frameConvention`, `licence`, `outputGrant`, `context` (but for a declaration's `label` and
 `description`) or a package's `for`, `columns` and `keys`, expression text or an AST node in a
 structural member of any part and an AST node in a literal-only one, after the sketch's
-Member kinds table, a `classification` that is not a list of
+[Member kinds](../../spec-sketch.md#member-kinds) table, a `classification` that is not a list of
 objects, a `flex` that is not a list, a flex case that is not an object, lacks `values` or `expect`,
 or has a `context` that is not an object, a `context`, `inputs` or `tables` that is not a map, an
 input or an input's `ui` that is not an object, a `use` op's `values` or a `properties` that is not
@@ -106,13 +106,13 @@ frame with a member other than `origin`, `axis`, `refDirection` and `rotate`, a 
 member other than `axis` and `angle`, and a mirror plane that is not exactly one of `x`, `y`, `z`.
 
 **Release check.** One table in `lower.mjs`, `SINCE`, holds the Release columns of the sketch's
-tables (Release): for each construct, the release that
+tables ([Release](../../spec-sketch.md#definition-documents)): for each construct, the release that
 first allows it. Its kinds are document and package members, `interface` and representation entry
 members, representation identifiers, input types, ops and their members, builtins, frame, datum and context declaration
 members, context sources, and the names a flex case's `context` binds, plus
 three forms: a field path, a shared `use` in a repeat body and an `element` in a repeat body at any
-depth, whose releases are in the field-path row of Builtins and
-the `repeat` row of Ops. In a document that declares a `language`, a `language` other than
+depth, whose releases are in the field-path row of [Builtins](../../spec-sketch.md#builtins) and
+the `repeat` row of [Ops](../../spec-sketch.md#ops). In a document that declares a `language`, a `language` other than
 `ifcx-param/1.0` to `ifcx-param/1.3` is a load error, and so is a construct with no row or one of a
 later release than the declared one, so every member list is closed in every release. A document
 that declares a later release than its constructs need gets a lint warning, which `lower()`
@@ -156,7 +156,7 @@ nothing else.
 ### What `verify.mjs` checks
 
 It first rejects a file that is not JSON, then one with a duplicate member name anywhere. It then
-recomputes, with the preimages in the sketch: embedded document
+recomputes, with the preimages in the [sketch](../../spec-sketch.md#hashes): embedded document
 paths and project child names, canonical form and identity fields, and that each embedded document
 passes the load rules above unchanged (lowering is a fixed point on it); lookup packages resolved
 and their digests in `dependencies.packages` and `sourceHash`; flex cases of every embedded
@@ -207,7 +207,7 @@ A malformed file gives failed checks and exit 1, not a crash.
   range-checked only where literals and declared input and derived types show it is one.
 - Load rules beyond those listed above: the arity of builtins whose signature is pending,
   undeclared names, typing, and the geometry validity rules listed after the sketch's
-  Ops table.
+  [Ops](../../spec-sketch.md#ops) table.
 - Enumeration membership of `ifc` values against the IFC schema.
 - Value rules on stored values: enum membership of value keys and instance overrides of type-scoped inputs (composition lets the occurrence
   win). Ranges and steps are checked on instances and in flex cases; a value an occurrence inherits

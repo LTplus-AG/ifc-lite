@@ -1,6 +1,6 @@
 # 02: Archicad GDL, PARAM-O, and Allplan PythonParts
 
-Key names and rules proposed in this report are superseded by the spec sketch.
+Key names and rules proposed in this report are superseded by the [spec sketch](../spec-sketch.md).
 
 Research input for an open standard for parametric objects on IFCX in ifc-lite.
 

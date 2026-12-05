@@ -75,7 +75,7 @@ export function assertSafeBypass(list, { deniedAppIds = [] } = {}) {
 
 /** The repository ruleset that protects the default branch (included and not excluded). */
 export function findMainRuleset(rulesets) {
-  const onMain = (list) => list.includes('~DEFAULT_BRANCH') || list.includes('refs/heads/main');
+  const onMain = (list) => list.includes('~DEFAULT_BRANCH') || list.includes('refs/heads/main') || list.includes('~ALL');
   const hits = rulesets.filter((r) => {
     if (r.target !== 'branch' || r.enforcement !== 'active' || r.source_type !== 'Repository') return false;
     return onMain(r.conditions?.ref_name?.include ?? []) && !onMain(r.conditions?.ref_name?.exclude ?? []);
@@ -128,7 +128,10 @@ export function planCutover(current, queueActor, ctx = {}) {
   const cur = cleanActors(current);
   if (cur.length === 1 && sameGrant(cur[0], queueActor)) return { noop: true, previous: [], next: cur };
   // The queue App alone with another bypass mode: rewrite the mode, no other writer involved.
-  if (cur.length === 1 && sameActor(cur[0], queueActor)) return { noop: false, previous: [], next: [queueActor] };
+  if (cur.length === 1 && sameActor(cur[0], queueActor)) {
+    assertSafeBypass([queueActor], ctx);
+    return { noop: false, previous: [], next: [queueActor] };
+  }
   if (cur.some((a) => sameActor(a, queueActor))) {
     throw new HandbackError(`main already lists the queue App next to ${describeActors(cur.filter((a) => !sameActor(a, queueActor)))}: fix by hand, then rerun`);
   }
@@ -190,7 +193,11 @@ export function assertWorkerRepo(status, repo) {
 export function assertNotPaused(status) {
   const p = status?.pause ?? {};
   const set = ['manual', 'safety'].filter((k) => p[k]);
-  if (set.length) throw new HandbackError(`the Worker has a ${set.join(' and ')} pause set (${set.map((k) => JSON.stringify(p[k])).join(', ')}), so no batch would start; check it and send /control resume, then rerun cutover`);
+  if (!set.length) return;
+  const how = [];
+  if (p.manual) how.push('a manual pause clears with /control {"command":"resume"}');
+  if (p.safety) how.push('a safety pause needs human review, then /control {"command":"resume","scope":"safety"}, which adopts the current main');
+  throw new HandbackError(`the Worker has a ${set.join(' and ')} pause set (${set.map((k) => JSON.stringify(p[k])).join(', ')}), so no batch would start; ${how.join('; ')}; then rerun cutover`);
 }
 
 /** True when `status` shows a successful tick after `sinceMs` that read QUEUE_ENABLED as `expected`. */

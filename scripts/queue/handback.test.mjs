@@ -341,6 +341,8 @@ test('findMainRuleset skips a ruleset that excludes main', () => {
   const excl = { ...ruleset([]), id: 5, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/main'] } } };
   assert.throws(() => findMainRuleset([excl]), /found 0/);
   assert.equal(findMainRuleset([excl, ruleset([])]).id, 42);
+  const all = { ...ruleset([]), id: 6, conditions: { ref_name: { include: ['~ALL'], exclude: [] } } };
+  assert.equal(findMainRuleset([all]).id, 6);
 });
 
 test('an explicit ruleset id that does not protect main is refused before any write', async () => {
@@ -353,6 +355,7 @@ test('an explicit ruleset id that does not protect main is refused before any wr
 test('a bypass mode change is a write, not a no-op', () => {
   const exemptQueue = { ...QUEUE, bypass_mode: 'exempt' };
   assert.deepEqual(planCutover([exemptQueue], QUEUE), { noop: false, previous: [], next: [QUEUE] });
+  assert.throws(() => planCutover([exemptQueue], QUEUE, { deniedAppIds: [QUEUE.actor_id] }), /deny list/);
   const alwaysMergify = { ...MERGIFY, bypass_mode: 'always' };
   assert.deepEqual(planRollback([alwaysMergify], QUEUE, [MERGIFY]), { noop: false, fence: [], restore: [MERGIFY] });
 });
@@ -365,8 +368,10 @@ test('every page of queue-labelled PRs reaches the snapshot', async () => {
 
 test('cutover refuses a Worker with a retained pause before any write', async () => {
   const { w, io } = world({ pause: { manual: { by: 'ops' }, safety: null } });
-  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /manual pause/);
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /manual pause.*"command":"resume"\}/);
   assert.deepEqual(writes(w), []);
+  const safety = world({ pause: { manual: null, safety: { reason: 'main moved' } } });
+  await assert.rejects(runHandback(safety.io, { ...base, command: 'cutover', apply: true }), /"scope":"safety".*adopts the current main/);
 });
 
 test('a fence whose read-back differs is not reported as a fence', async () => {

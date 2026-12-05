@@ -30,8 +30,11 @@
  * Worker ticks now instead of on its next alarm). GitHub calls go through
  * `gh api`, which holds its own token.
  *
- * The Worker's /status must name --repo as its repository, or the run stops
- * before any write (a wrong --worker-url would confirm the wrong Worker's tick).
+ * The Worker's /status must name --repo as its repository. A readable mismatch
+ * at the snapshot stops the run before any write (a wrong --worker-url would
+ * confirm the wrong Worker's tick). An unreadable /status at the snapshot
+ * passes (a rollback must still fence a dead Worker), so a mismatch seen only
+ * by a later poll stops the run after the writes made so far; read the report.
  *
  * Exit: 0 done, 1 refused or failed (see the report), 2 usage.
  */

@@ -47,6 +47,8 @@ export interface CacheLookupFacts {
  * - the compact entry, first, when the load is a compact load, the entry exists and the compact code is available
  *   (its meshes page again on reopen, which needs that code; a federated, small-tier or no-pool load never reads it);
  * - the f32 entry, whenever it exists: it holds no compact rows, so any load serves it, as f32 meshes.
+ * The choice is made from what the lookup knows, before any decode: an entry served but then rejected by its decode
+ * (a corrupt payload) is deleted and the load parses (`loadFromCache`); it does not fall back to the next entry.
  * Only a miss writes, under the key of the records its parse returned (`-cg` only if it made compact rows). So an f32
  * entry is never upgraded in place: a compact load keeps serving it until it stops serving (the file changes or fails
  * its source check, the entry fails to decode, the cache format moves, or site data is cleared), and the parse after

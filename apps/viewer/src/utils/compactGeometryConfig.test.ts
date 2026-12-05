@@ -8,7 +8,7 @@ import { GLOBAL_INSTANCING_MIN_BYTES } from '@ifc-lite/geometry';
 import { adoptCompactMeshes, COMPACT_CELL_METRES, type CompactPayload } from '@ifc-lite/geometry/compact';
 import { activePerfFlags, recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { enableCompactGeometry } from './compactGeometryConfig.js';
-import { compactCellSizeForLoad, compactGeometryRequested } from './compactGeometryFlag.js';
+import { compactCellSizeForLoad, compactGeometryExpected, compactGeometryRequested } from './compactGeometryFlag.js';
 
 function setSearch(search: string): void {
   Object.defineProperty(globalThis, 'location', { value: { search }, configurable: true, writable: true });
@@ -68,6 +68,16 @@ function decoderLoaded(): boolean {
     return false;
   }
 }
+
+describe('the cache key discriminator', () => {
+  it('expects compact records exactly when a load would ask for them: primary, past the small-file tier, flag on', () => {
+    assert.equal(compactGeometryExpected('primary', LARGE), false, 'flag off');
+    setSearch('?compactGeom=1');
+    assert.equal(compactGeometryExpected('primary', LARGE), true);
+    assert.equal(compactGeometryExpected('primary', LARGE - 1), false, 'small-file tier');
+    assert.equal(compactGeometryExpected('federated', LARGE), false, 'federated loads stay f32');
+  });
+});
 
 describe('the cell size for a load', () => {
   it('is undefined, and nothing is fetched, with the flag off, for a federated load or a small-file-tier source', async () => {

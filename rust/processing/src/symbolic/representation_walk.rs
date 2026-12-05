@@ -102,10 +102,10 @@ pub(super) fn walk_own_representations(
         // Retain the shared 3D ObjectPlacement frame until plan projection.
         let placement_transform = resolve_object_placement(entity, decoder, unit_scale);
 
-        let context_transform = transform::resolve_context_transform(&shape_rep, decoder, unit_scale);
-        // A small 3D WCS rotation can couple a large local Z into plan
-        // XY. Compose before projection without an approximate identity
-        // shortcut, even when its XY block appears unchanged (#7779).
+        let context_transform = transform::resolve_context_transform(&shape_rep, decoder);
+        // The context contributes no frame (#12531), only the unresolved
+        // sentinel for a dangling or absent reference; compose in 3D before
+        // projection without an approximate identity shortcut (#7779).
         let combined_transform = compose_transforms(&context_transform, &placement_transform);
         emit_shape_representation(
             &shape_rep,

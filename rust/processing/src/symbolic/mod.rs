@@ -40,9 +40,10 @@
 //!   `IfcLinearPlacement` and `IfcGridPlacement`, no depth cap, memoised on
 //!   the decoder) and projected to XY. A symbol therefore lands where the mesh
 //!   of the same product does; under a tilted parent it is foreshortened.
-//! - Per-representation `ContextOfItems.WorldCoordinateSystem` is
-//!   composed in when present (Plan reps occasionally use a different
-//!   WCS than Body).
+//! - Per-representation `ContextOfItems.WorldCoordinateSystem` is NOT
+//!   composed in, matching the 3D placement path, which never reads it
+//!   (#12531). A dangling or absent context or WCS reference still marks the
+//!   symbol unresolved.
 //! - The frame comes from the caller when it has one of its own — the native
 //!   server, whose meshes travel in the same response, hands in
 //!   `ProcessingResult::frame` (#4706) — and from the browser mesh frame

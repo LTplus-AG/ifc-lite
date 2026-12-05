@@ -5,12 +5,24 @@
 use super::IfcAPI;
 use wasm_bindgen::prelude::*;
 
+impl IfcAPI {
+    /// Analyze hosted door topology in a STEP model using the reference graph.
+    pub fn door_topology(
+        &self,
+        content: &[u8],
+        from: Option<u32>,
+        to: Option<u32>,
+    ) -> Result<String, JsValue> {
+        self.door_topology_with_options(content, from, to, None)
+    }
+}
+
 #[wasm_bindgen]
 impl IfcAPI {
     /// Analyze hosted door topology in a STEP model. With both endpoints,
     /// return a minimum-door route in the known graph instead of the graph.
     #[wasm_bindgen(js_name = doorTopology)]
-    pub fn door_topology(
+    pub fn door_topology_with_options(
         &self,
         content: &[u8],
         from: Option<u32>,

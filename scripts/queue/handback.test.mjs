@@ -43,7 +43,7 @@ function ruleset(bypass) {
 }
 
 /** A fake repo + Worker. The Worker ticks on every status() read and reads the variable then. */
-function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused } = {}) {
+function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs = {}, ignorePut = false, workerDown = false, statusFailOnce = false, mergifyPaused, workerRepo = 'o/r', pause = { manual: null, safety: null }, labelled = 1, staleWorkerOnce = false, failGetAfterPuts = Infinity, failPutAt = 0 } = {}) {
   const w = { rs: ruleset(bypass), vars: queueEnabled === null ? {} : { QUEUE_ENABLED: queueEnabled }, calls: [], files: [], logs: [], t: 1_000_000, history: [] };
   w.history.push(structuredClone(w.rs.bypass_actors));
   const io = {
@@ -63,15 +63,25 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
         throw new Error('GET /status answered 503');
       }
       w.t += 1000;
-      return { configured: true, queueEnabled: w.vars.QUEUE_ENABLED === 'true', pause: { manual: null, safety: null }, lastTick: { at: w.t, ok: true, error: null }, batches, prs: [] };
+      const repoField = workerRepo === null ? {} : { repo: workerRepo };
+      if (staleWorkerOnce) {
+        // The last tick predates a variable change: it still read the old value.
+        staleWorkerOnce = false;
+        return { ...repoField, configured: true, queueEnabled: w.vars.QUEUE_ENABLED !== 'true', pause, lastTick: { at: w.t - 500_000, ok: true, error: null }, batches, prs: [] };
+      }
+      return { ...repoField, configured: true, queueEnabled: w.vars.QUEUE_ENABLED === 'true', pause, lastTick: { at: w.t, ok: true, error: null }, batches, prs: [] };
     },
     gh: async (method, path, body) => {
       w.calls.push({ method, path, body: structuredClone(body) });
       w.t += 10;
       if (method === 'GET' && path === 'repos/o/r') return { default_branch: 'main' };
       if (method === 'GET' && path.startsWith('repos/o/r/rulesets?')) return [{ id: 42, target: 'branch' }];
-      if (method === 'GET' && path === 'repos/o/r/rulesets/42') return structuredClone(w.rs);
+      if (method === 'GET' && path === 'repos/o/r/rulesets/42') {
+        if (w.history.length - 1 >= failGetAfterPuts) throw new Error('gh api GET rulesets/42: HTTP 502');
+        return structuredClone(w.rs);
+      }
       if (method === 'PUT' && path === 'repos/o/r/rulesets/42') {
+        if (w.history.length === failPutAt) throw new Error('gh api PUT rulesets/42: Validation Failed (HTTP 422)');
         if (!ignorePut) w.rs.bypass_actors = structuredClone(body.bypass_actors);
         w.history.push(structuredClone(w.rs.bypass_actors));
         return structuredClone(w.rs);
@@ -87,7 +97,11 @@ function world({ bypass = [MERGIFY], queueEnabled = 'false', batches = [], prs =
         return null;
       }
       if (method === 'GET' && path === 'repos/o/r/commits/main') return { sha: 'a'.repeat(40) };
-      if (method === 'GET' && path.startsWith('repos/o/r/issues?')) return [{ number: 7, title: 'seven', labels: [{ name: 'queue' }], pull_request: {} }];
+      if (method === 'GET' && path.startsWith('repos/o/r/issues?')) {
+        const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
+        const all = Array.from({ length: labelled }, (_, i) => ({ number: 7 + i, title: `pr ${7 + i}`, labels: [{ name: 'queue' }], pull_request: {} }));
+        return all.slice((page - 1) * 100, page * 100);
+      }
       const pr = /^repos\/o\/r\/pulls\/(\d+)$/.exec(path);
       if (method === 'GET' && pr) return prs[pr[1]] ?? { state: 'open', merged_at: null, title: `#${pr[1]}`, head: { sha: 'h' } };
       throw new Error(`unexpected ${method} ${path}`);
@@ -194,10 +208,13 @@ test('inFlight keeps one row per batch when a PR sits in two batches', () => {
 });
 
 test('previousFromSnapshot takes the pre-cutover bypass and refuses other files', () => {
-  assert.deepEqual(previousFromSnapshot({ command: 'cutover', ruleset: ruleset([MERGIFY]) }, QUEUE), [MERGIFY]);
-  assert.deepEqual(previousFromSnapshot({ command: 'cutover', ruleset: ruleset([]) }, QUEUE), []);
-  assert.throws(() => previousFromSnapshot({ command: 'rollback', ruleset: ruleset([QUEUE]) }, QUEUE), /cutover snapshot/);
-  assert.throws(() => previousFromSnapshot({ command: 'cutover', ruleset: ruleset([QUEUE]) }, QUEUE), /not a pre-cutover/);
+  const snap = (command, bypass, repo = 'o/r') => ({ command, repo, ruleset: ruleset(bypass) });
+  assert.deepEqual(previousFromSnapshot(snap('cutover', [MERGIFY]), QUEUE, 'o/r'), [MERGIFY]);
+  assert.deepEqual(previousFromSnapshot(snap('cutover', []), QUEUE, 'O/R'), []);
+  assert.throws(() => previousFromSnapshot(snap('rollback', [QUEUE]), QUEUE, 'o/r'), /cutover snapshot/);
+  assert.throws(() => previousFromSnapshot(snap('cutover', [QUEUE]), QUEUE, 'o/r'), /not a pre-cutover/);
+  assert.throws(() => previousFromSnapshot(snap('cutover', [], 'o/sandbox'), QUEUE, 'o/r'), /snapshot of o\/sandbox, not o\/r/);
+  assert.throws(() => previousFromSnapshot({ command: 'cutover', ruleset: ruleset([]) }, QUEUE, 'o/r'), /\(no repo\)/);
 });
 
 test('a dry run writes the snapshot and changes nothing', async () => {
@@ -255,9 +272,19 @@ test('a read-back that differs from the plan stops the run', async () => {
   assert.equal(w.vars.QUEUE_ENABLED, 'false', 'switch left alone');
 });
 
-test('no healthy tick within the timeout fails the run', async () => {
-  const { io } = world({ workerDown: true });
-  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /no healthy Worker tick/);
+test('cutover with an unreadable /status writes nothing', async () => {
+  const { w, io } = world({ workerDown: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /unreadable.*writes nothing/);
+  assert.deepEqual(writes(w), []);
+});
+
+test('a restore GitHub refuses leaves main fenced, ready to rerun', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', failPutAt: 2 });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /422/);
+  const rep = w.files.at(-1).value;
+  assert.equal(rep.leftFenced, true);
+  assert.equal(rep.restoreUnknown, undefined);
+  assert.deepEqual(w.rs.bypass_actors, []);
 });
 
 test('status is read-only', async () => {
@@ -283,4 +310,122 @@ test('an unreadable /status at the snapshot reports the pre-fence queue as unkno
   assert.equal(r.inFlightBefore, null);
   assert.ok(r.notes.some((n) => /unknown/.test(n)));
   assert.deepEqual(r.inFlight, []);
+});
+
+test('the Worker repo check is case-insensitive', async () => {
+  const { io } = world({ workerRepo: 'O/R' });
+  const r = await runHandback(io, { ...base, command: 'cutover', apply: true });
+  assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=true'));
+});
+
+test('a Worker that serves another repo stops the run before any write', async () => {
+  const { w, io } = world({ workerRepo: 'o/sandbox' });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /serves o\/sandbox/);
+  assert.deepEqual(writes(w), []);
+  assert.equal(w.files[0].name, 'cutover-snapshot');
+  assert.match(w.files.at(-1).value.error, /check --worker-url/);
+});
+
+test('a Worker that does not name its repo stops a rollback before the fence', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', workerRepo: null });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /does not name/);
+  assert.deepEqual(writes(w), []);
+});
+
+test('a dead Worker still lets a rollback fence main', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', workerDown: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /no healthy Worker tick/);
+  assert.deepEqual(w.rs.bypass_actors, [], 'fenced, not restored');
+  assert.equal(w.files.at(-1).value.leftFenced, true);
+});
+
+test('the tick timeout must be whole seconds from 30 to 3600', async () => {
+  for (const ok of [30_000, 180_000, 3_600_000]) await runHandback(world().io, { ...base, command: 'cutover', tickTimeoutMs: ok });
+  for (const bad of [0, 29_000, 3_601_000, 1500, Number.NaN, -60_000]) {
+    const { w, io } = world();
+    await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true, tickTimeoutMs: bad }), /tick timeout must be whole seconds/);
+    assert.deepEqual(w.calls, [], 'refused before any call');
+  }
+});
+
+test('findMainRuleset skips a ruleset that excludes main', () => {
+  const excl = { ...ruleset([]), id: 5, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/main'] } } };
+  assert.throws(() => findMainRuleset([excl]), /found 0/);
+  assert.equal(findMainRuleset([excl, ruleset([])]).id, 42);
+  const globExcl = { ...ruleset([]), id: 7, conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: ['refs/heads/ma*'] } } };
+  assert.throws(() => findMainRuleset([globExcl]), /found 0/);
+  const globInc = { ...ruleset([]), id: 8, conditions: { ref_name: { include: ['refs/heads/**'], exclude: ['refs/heads/queue/**'] } } };
+  assert.equal(findMainRuleset([globInc]).id, 8);
+  const embedded = { ...ruleset([]), id: 9, conditions: { ref_name: { include: ['refs/heads**'], exclude: [] } } };
+  assert.throws(() => findMainRuleset([embedded]), /found 0/, 'an embedded ** does not cross /');
+  const all = { ...ruleset([]), id: 6, conditions: { ref_name: { include: ['~ALL'], exclude: [] } } };
+  assert.equal(findMainRuleset([all]).id, 6);
+});
+
+test('an explicit ruleset id that does not protect main is refused before any write', async () => {
+  const { w, io } = world();
+  w.rs.conditions = { ref_name: { include: ['refs/heads/queue/**'], exclude: [] } };
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true, rulesetId: 42 }), /found 0/);
+  assert.deepEqual(writes(w), []);
+});
+
+test('a bypass mode change is a write, not a no-op', () => {
+  const exemptQueue = { ...QUEUE, bypass_mode: 'exempt' };
+  assert.deepEqual(planCutover([exemptQueue], QUEUE), { noop: false, previous: [], next: [QUEUE] });
+  assert.throws(() => planCutover([exemptQueue], QUEUE, { deniedAppIds: [QUEUE.actor_id] }), /deny list/);
+  const alwaysMergify = { ...MERGIFY, bypass_mode: 'always' };
+  assert.deepEqual(planRollback([alwaysMergify], QUEUE, [MERGIFY]), { noop: false, fence: [], restore: [MERGIFY] });
+});
+
+test('every page of queue-labelled PRs reaches the snapshot', async () => {
+  const { w, io } = world({ labelled: 150 });
+  await runHandback(io, { ...base, command: 'status' });
+  assert.equal(w.files[0].value.queueLabelled.length, 150);
+});
+
+test('cutover refuses a Worker with a retained pause before any write', async () => {
+  const { w, io } = world({ pause: { manual: { by: 'ops' }, safety: null } });
+  await assert.rejects(runHandback(io, { ...base, command: 'cutover', apply: true }), /manual pause.*"command":"resume"\}/);
+  assert.deepEqual(writes(w), []);
+  const safety = world({ pause: { manual: null, safety: { reason: 'main moved' } } });
+  await assert.rejects(runHandback(safety.io, { ...base, command: 'cutover', apply: true }), /"scope":"safety".*adopts the current main/);
+});
+
+test('a fence whose read-back differs is not reported as a fence', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', ignorePut: true });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /read-back differs/);
+  const rep = w.files.at(-1).value;
+  assert.equal(rep.fenceVerified, false);
+  assert.equal(rep.leftFenced, undefined);
+  assert.ok(w.logs.some((l) => /may STILL list the queue App/.test(l)));
+});
+
+test('a restore sent but not read back is reported as unknown, not as not restored', async () => {
+  const { w, io } = world({ bypass: [QUEUE], queueEnabled: 'true', failGetAfterPuts: 2 });
+  await assert.rejects(runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true }), /502/);
+  const rep = w.files.at(-1).value;
+  assert.equal(rep.restoreUnknown, true);
+  assert.equal(rep.leftFenced, undefined);
+  assert.deepEqual(w.rs.bypass_actors, [MERGIFY], 'the restore did apply');
+});
+
+test('a handed-back rollback with the switch already off still waits for a report-only tick', async () => {
+  const { io } = world({ bypass: [MERGIFY], queueEnabled: 'false', staleWorkerOnce: true });
+  const r = await runHandback(io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
+  assert.ok(r.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=false'));
+  assert.deepEqual(r.inFlight, []);
+  // queueEnabled:false with no tick recorded is not a confirmed report-only tick either.
+  const fresh = world({ bypass: [MERGIFY], queueEnabled: 'false' });
+  const status = fresh.io.status;
+  let first = true;
+  fresh.io.status = async () => {
+    const s = await status();
+    if (first) {
+      first = false;
+      return { ...s, lastTick: null };
+    }
+    return s;
+  };
+  const r2 = await runHandback(fresh.io, { ...base, command: 'rollback', previous: [MERGIFY], apply: true });
+  assert.ok(r2.steps.some((s) => s.step === 'tick reads QUEUE_ENABLED=false'));
 });

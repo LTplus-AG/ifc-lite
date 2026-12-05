@@ -66,17 +66,20 @@ export function servableCacheEntries({ compactLoad, codeAvailable, compactEntry,
  * the compact entry only for a compact load, asks for the compact code (`compactSize`, the load's one outcome) only
  * when that entry exists, and reads the f32 entry only when the compact one is not served: the f32 entry is last in
  * the order, so it changes nothing before then. A load serving f32 never waits on the compact code unless a compact
- * entry was there to try.
+ * entry was there to try. `rejected` is the key of an entry this load already served and its decode rejected: that
+ * entry counts as absent (and is not read) even if it is still stored, so the next servable entry is found.
  */
 export async function findServableCacheEntry<T>(
   compactLoad: boolean,
   keyFor: (compactRecords: boolean) => string,
   read: (key: string) => Promise<T | null>,
   compactSize: () => Promise<number | undefined>,
+  rejected?: string,
 ): Promise<{ entry: T | null; key: string }> {
-  const compact = compactLoad ? await read(keyFor(true)) : null;
+  const readUnrejected = (key: string) => (key === rejected ? Promise.resolve(null) : read(key));
+  const compact = compactLoad ? await readUnrejected(keyFor(true)) : null;
   const codeAvailable = compact !== null && isCompactCellSize(await compactSize());
-  const f32 = compact !== null && codeAvailable ? null : await read(keyFor(false));
+  const f32 = compact !== null && codeAvailable ? null : await readUnrejected(keyFor(false));
   const [served] = servableCacheEntries({ compactLoad, codeAvailable, compactEntry: compact !== null, f32Entry: f32 !== null });
   if (served === 'compact') return { entry: compact, key: keyFor(true) };
   if (served === 'f32') return { entry: f32, key: keyFor(false) };

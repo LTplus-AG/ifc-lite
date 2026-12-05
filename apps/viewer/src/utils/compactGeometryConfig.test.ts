@@ -157,8 +157,8 @@ const MATRIX: Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key 
   ['stalled', true, 'f32', ['-cg', 'f32'], 'f32', null, null],
   ['stalled', true, 'both', ['-cg', 'f32'], 'f32', null, null],
   // r4813414875: a served -cg entry its decode rejects is deleted, and the lookup runs again for the next servable entry.
-  ['available', true, 'corrupt -cg', ['-cg', '-cg', 'f32'], null, '-cg', 'f32'],
-  ['available', true, 'corrupt -cg + f32', ['-cg', '-cg', 'f32'], 'f32', null, null],
+  ['available', true, 'corrupt -cg', ['-cg', 'f32'], null, '-cg', 'f32'], // the retry skips the rejected key
+  ['available', true, 'corrupt -cg + f32', ['-cg', 'f32'], 'f32', null, null],
   ...(['failed', 'stalled'] as const).flatMap((code): Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key | null]> => [
     [code, true, 'corrupt -cg', ['-cg', 'f32'], null, 'f32', 'f32'], // without the code the corrupt entry is never served, so never decoded
     [code, true, 'corrupt -cg + f32', ['-cg', 'f32'], 'f32', null, null],
@@ -172,6 +172,18 @@ const MATRIX: Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key 
     [code, false, 'corrupt -cg + f32', ['f32'], 'f32', null, null],
   ]),
 ];
+
+describe('a lookup after a rejected entry (findServableCacheEntry, `rejected`)', () => {
+  const keyFor = (compact: boolean) => (compact ? 'k-cg' : 'k');
+  it('counts the rejected entry as absent even if its delete failed, so the next servable entry is served', async () => {
+    const stored: Record<string, string> = { 'k-cg': 'corrupt compact rows, still stored', k: 'f32 meshes' };
+    const reads: string[] = [];
+    const read = async (key: string) => { reads.push(key); return stored[key] ?? null; };
+    const lookup = await findServableCacheEntry(true, keyFor, read, async () => COMPACT_CELL_METRES, 'k-cg');
+    assert.deepEqual(lookup, { entry: 'f32 meshes', key: 'k' }, 'the f32 entry, not the rejected compact one again');
+    assert.deepEqual(reads, ['k'], 'the rejected entry is not read');
+  });
+});
 
 describe('the cache key matrix: lookup order, served entry, write key and compact_records', () => {
   const keyFor = (compact: boolean) => buildGeometryCacheKey(LARGE, 'abc', false, undefined, false, undefined, compact);
@@ -218,12 +230,12 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
           keysRead.length = 0;
           let hit: { entry: string | null; key: string } = { entry: null, key: '' };
           for (let rejected = ''; ;) { // the loader's lookup loop
-            const lookup = await settle(findServableCacheEntry(compactLoad, keyFor, read, sizeForLoad));
-            if (lookup.entry !== null && lookup.key !== rejected) {
+            const lookup = await settle(findServableCacheEntry(compactLoad, keyFor, read, sizeForLoad, rejected));
+            if (lookup.entry !== null) {
               if (lookup.entry !== CORRUPT) { hit = lookup; break; }
               stored.delete(lookup.key); // `loadFromCache` deletes an entry its decode rejects
             }
-            if (lookup.entry === null || lookup.key === rejected || name(lookup.key) !== '-cg') break;
+            if (lookup.entry === null || name(lookup.key) !== '-cg') break;
             rejected = lookup.key;
           }
           const lookup = hit;

@@ -1153,9 +1153,9 @@ export function useIfcLoader() {
         // runs again and serves the next servable entry (a corrupt `-cg` entry falls to the f32 one; only a compact entry has one behind it).
         const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
         for (let rejectedKey = ''; ;) {
-          const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad));
+          const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad, rejectedKey));
           if (removedSinceLookup()) { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; } // parse nothing
-          if (cacheResult && servedKey !== rejectedKey) { // a rejected entry still there was not deleted: it is not tried twice
+          if (cacheResult) { // never the rejected entry, even if its delete failed: the lookup counts it as absent
             // The O(1) spread key only KEYS the lookup — it can't see a
             // byte-length-preserving in-place edit between its sample windows —
             // so BOTH tiers gate on the mtime guard before serving (#4269): a
@@ -1255,7 +1255,7 @@ export function useIfcLoader() {
               }
             }
           }
-          if (!cacheResult || servedKey === rejectedKey || servedKey !== cacheKeyFor(true)) break;
+          if (!cacheResult || servedKey !== cacheKeyFor(true)) break; // only a compact entry has one behind it
           rejectedKey = servedKey;
         }
         trace.milestone('cache.miss'); // Looked up, not served. Gap to geometry.pool includes server, init and source copy.

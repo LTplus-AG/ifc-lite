@@ -1149,6 +1149,11 @@ export function useIfcLoader() {
         loadStage = 'cache-lookup';
         const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookup's awaits: a removal during them supersedes the hit
         const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad));
+        // One guard for a hit and a miss: the model's removal since the lookup began supersedes the load (its reads and any
+        // compact-code wait can take seconds), with or without a newer load. `loadFromCache` also checks its own epoch through its reads;
+        // the federated read checks this one through `isStale`, and its miss after a removal is superseded, not reparsed.
+        const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
+        if (removedSinceLookup()) { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; } // parse nothing
         if (cacheResult) {
           // The O(1) spread key only KEYS the lookup — it can't see a
           // byte-length-preserving in-place edit between its sample windows —
@@ -1175,17 +1180,15 @@ export function useIfcLoader() {
             // IndexedDB read, so a second primary load can own the active
             // slot by the time this resolves.
             let federatedHitStore: IfcDataStore | null = null;
+            // The lookup served only an entry this load can read (a compact one only once its page code loaded); `removedSinceLookup` above.
+            const supersededHit = { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
             const cacheLoadResult = target.kind === 'federated'
-              ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale(), trace, (hit) => {
+              ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, (hit) => {
                 federatedHitStore = hit.dataStore;
                 return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
                   loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
-              })
-              // The lookup served only an entry this load can read (a compact one only once its page code loaded).
-              // The model's epoch is taken before the lookup (`lookupEpoch`), as `loadFromCache` takes it before its own awaits: a discard during either supersedes.
-              : instancedShardSupplyToken(modelId).epoch !== lookupEpoch
-                ? { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }
-                : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
+              }).then((result) => (!result.success && removedSinceLookup() ? supersededHit : result))
+              : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
             // `loadFromCache` returns the SAME `{ success: false }` for a
             // superseded load as for an ordinary miss, so branching on
             // `success` alone would send a superseded load on to a full

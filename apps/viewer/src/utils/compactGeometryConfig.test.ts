@@ -165,6 +165,7 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
   const keyFor = (compact: boolean) => buildGeometryCacheKey(LARGE, 'abc', false, undefined, false, undefined, compact);
   const name = (key: string): Key => (key === keyFor(true) ? '-cg' : 'f32');
   const f32Mesh = () => ({ positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) } as unknown as MeshData);
+  const PAYLOAD: Record<Key, string> = { '-cg': 'compact rows', f32: 'f32 meshes' };
   const LOAD_CODE: Record<Code, () => Promise<number>> = {
     available: async () => COMPACT_CELL_METRES,
     failed: () => Promise.reject(new Error('chunk 404')),
@@ -178,8 +179,8 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
         t.mock.method(console, 'warn', () => {});
         t.mock.timers.enable({ apis: ['setTimeout'] });
         const stored = new Map<string, string>();
-        if (entries === '-cg' || entries === 'both') stored.set(keyFor(true), 'compact rows');
-        if (entries === 'f32' || entries === 'both') stored.set(keyFor(false), 'f32 meshes');
+        if (entries === '-cg' || entries === 'both') stored.set(keyFor(true), PAYLOAD['-cg']);
+        if (entries === 'f32' || entries === 'both') stored.set(keyFor(false), PAYLOAD.f32);
         const keysRead: string[] = [];
         const read = async (key: string) => { keysRead.push(key); return stored.get(key) ?? null; };
 
@@ -215,6 +216,7 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
         const first = await load();
         assert.deepEqual(first.lookupReads, reads, 'lookup order');
         assert.equal(first.lookup.entry === null ? null : name(first.lookup.key), served, 'served entry');
+        assert.equal(first.lookup.entry, served === null ? null : PAYLOAD[served], 'served payload, not only its key');
         assert.equal(first.write, write, 'write key');
         assert.deepEqual(first.telemetry, write === null ? { load_path: 'cache' } : { load_path: 'wasm', compact_records: write === '-cg' }, 'telemetry follows the records returned');
         // The compact code is fetched only by a pool load that needs it (a compact entry to try, or a parse), and waited on at most once.
@@ -222,7 +224,9 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
         assert.equal(first.fetches, needsCode ? 1 : 0, 'compact code fetches');
         assert.equal(first.waits, needsCode && code === 'stalled' ? 1 : 0, 'one 10 s wait at most');
         const reopen = await load();
-        assert.notEqual(reopen.lookup.entry, null, 'the reopen in the same environment is warm');
+        // The reopen in the same environment is warm: the entry the first open served, or the one its parse wrote.
+        assert.equal(name(reopen.lookup.key), served ?? write);
+        assert.equal(reopen.lookup.entry, served === null ? 'the parse\'s entry' : PAYLOAD[served]);
         assert.equal(reopen.write, null);
       });
     }

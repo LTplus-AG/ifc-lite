@@ -46,9 +46,11 @@ export interface CacheLookupFacts {
  * load parses. Every kind returned is one the loader serves, so nothing is picked and then refused:
  * - the compact entry, first, when the load is a compact load, the entry exists and the compact code is available
  *   (its meshes page again on reopen, which needs that code; a federated, small-tier or no-pool load never reads it);
- * - the f32 entry, whenever it exists: it holds no compact rows, so any load serves it (as f32 meshes, until a parse
- *   rewrites it).
- * A miss writes the key of the records its parse returned (`-cg` only if it made compact rows), never the key it looked up.
+ * - the f32 entry, whenever it exists: it holds no compact rows, so any load serves it, as f32 meshes.
+ * Only a miss writes, under the key of the records its parse returned (`-cg` only if it made compact rows). So an f32
+ * entry is never upgraded in place: a compact load keeps serving it until it stops serving (the file changes or fails
+ * its source check, the entry fails to decode, the cache format moves, or site data is cleared), and the parse after
+ * that writes `-cg`.
  */
 export function servableCacheEntries({ compactLoad, codeAvailable, compactEntry, f32Entry }: CacheLookupFacts): CacheEntryKind[] {
   const kinds: CacheEntryKind[] = [];

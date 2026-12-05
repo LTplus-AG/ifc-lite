@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * A model removed while its cache lookup is in flight is not restored from the cache.
+ * A model removed while its cache lookup is in flight is not restored from the cache, on a primary or a federated load.
  *
  * The lookup awaits IndexedDB (twice when a compact load falls back to the f32 key) and may wait on the compact code.
  * A removal during those awaits bumps the model's shard-supply epoch (`discardInstancedShards(modelId)`); the hit
@@ -126,13 +126,17 @@ afterEach(async () => {
 });
 
 /** Seed a servable entry for `name`, load it as `modelId` (removing the model during the lookup when asked), and report whether the hit was served. */
-async function loadSeeded(name: string, modelId: string, removeDuringLookup: boolean): Promise<{ served: boolean; removedInLookup: boolean }> {
+async function loadSeeded(name: string, modelId: string, removeDuringLookup: boolean, kind: 'primary' | 'federated' = 'primary', seed = true): Promise<{ served: boolean; removedInLookup: boolean; registered: boolean; parsed: boolean }> {
   const file = buildStepFile(name, CACHE_SIZE_THRESHOLD + 4096);
   const buffer = await file.arrayBuffer();
-  const entry = await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), undefined, buffer, { includeGeometry: false, omitSourceHash: true });
   const key = cacheKeyFor(buffer);
-  await setCached(key, entry as ArrayBuffer, file.name, buffer.byteLength, buffer);
-  await storePayloadAsArrayBuffer(key, entry as ArrayBuffer);
+  if (seed) {
+    const entry = await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), undefined, buffer, { includeGeometry: false, omitSourceHash: true });
+    await setCached(key, entry as ArrayBuffer, file.name, buffer.byteLength, buffer);
+    await storePayloadAsArrayBuffer(key, entry as ArrayBuffer);
+  }
+  let parsed = false; // the parse a miss falls to announces itself
+  const unsubscribe = useViewerStore.subscribe((state) => { if (state.progress?.phase === 'Starting geometry streaming') parsed = true; });
 
   let removedInLookup = false;
   if (removeDuringLookup) {
@@ -145,10 +149,14 @@ async function loadSeeded(name: string, modelId: string, removeDuringLookup: boo
     };
   }
   const start = captured.length;
-  await act(async () => { await hookApi!.loadFile(file, { kind: 'primary', modelId }); });
-  const servedHit = () => captured.slice(start).some((p) => p.load_path === 'cache');
-  for (let i = 0; i < 200 && !servedHit(); i++) await advance(5);
-  return { served: servedHit(), removedInLookup };
+  try {
+    await act(async () => { await hookApi!.loadFile(file, { kind, modelId }); });
+    const servedHit = () => captured.slice(start).some((p) => p.load_path === 'cache');
+    for (let i = 0; i < (seed ? 200 : 20) && !servedHit() && !parsed; i++) await advance(5);
+    return { served: servedHit(), removedInLookup, registered: useViewerStore.getState().models.has(modelId), parsed };
+  } finally {
+    unsubscribe();
+  }
 }
 
 describe('useIfcLoader: a model removed during its cache lookup', () => {
@@ -161,5 +169,35 @@ describe('useIfcLoader: a model removed during its cache lookup', () => {
     const { served, removedInLookup } = await loadSeeded('lookup-removed.ifc', 'model-removed', true);
     assert.equal(removedInLookup, true, 'the removal landed inside the lookup read');
     assert.equal(served, false, 'the removed model was not adopted from its cache entry');
+  });
+
+  // The federated arm reads its entry through `loadFederatedFromCache`, which takes no epoch of its own: the loader's
+  // one guard (`removedSinceLookup`) covers it, before the read and through it (r4813215826).
+  it('federated: serves the entry when nothing happens during the lookup (the control)', async () => {
+    const { served, registered } = await loadSeeded('lookup-federated-control.ifc', 'model-federated-control', false, 'federated');
+    assert.equal(served, true, 'the seeded entry is a servable federated hit');
+    assert.equal(registered, true);
+  });
+
+  it('federated: is not restored from the cache either', async () => {
+    const { served, removedInLookup, registered } = await loadSeeded('lookup-federated-removed.ifc', 'model-federated-removed', true, 'federated');
+    assert.equal(removedInLookup, true, 'the removal landed inside the lookup read');
+    assert.equal(served, false, 'the removed model was not adopted from its cache entry');
+    assert.equal(registered, false, 'and it was not registered again');
+  });
+
+  // A lookup can miss after a removal (a kept `-cg` entry whose compact code then stalled): the miss is superseded too,
+  // not parsed for the removed model (r4813247549). With no entry, the lookup's one read is a miss.
+  it('a miss parses when nothing happens during the lookup (the control)', async () => {
+    const { served, parsed } = await loadSeeded('lookup-miss-control.ifc', 'model-miss-control', false, 'primary', false);
+    assert.equal(served, false);
+    assert.equal(parsed, true, 'an ordinary miss falls back to the parse');
+  });
+
+  it('a miss after a removal during the lookup parses nothing', async () => {
+    const { served, parsed, removedInLookup } = await loadSeeded('lookup-miss-removed.ifc', 'model-miss-removed', true, 'primary', false);
+    assert.equal(removedInLookup, true, 'the removal landed inside the lookup read');
+    assert.equal(served, false);
+    assert.equal(parsed, false, 'the removed model is not parsed');
   });
 });

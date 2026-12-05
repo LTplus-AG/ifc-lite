@@ -1116,8 +1116,8 @@ export function useIfcLoader() {
       // stays filename-safe and independent of the original filename. Pinned
       // to FORMAT_VERSION so a format bump invalidates stale entries (e.g. v5
       // added the geometryClass tag the Model/Types switch needs).
-      // Compact rows (cache v29) live under their own key (`-cg`): a load with compact off never reads them.
-      // The write keys by what the load produced (`compactCellSize`), so a flag that resolved between lookup and load cannot file compact rows under the f32 key.
+      // Compact rows (cache v29) live under their own key (`-cg`): an f32 load (small-file tier, federated) never reads them.
+      // The write keys by what the load produced (`compactCellSize`), so a load whose compact code failed to fetch files its f32 meshes under the f32 key.
       const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(buffer.byteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
       const compactKey = compactGeometryExpected(target.kind, loadedBufferByteLength);
       const cacheKey = cacheKeyFor(compactKey);

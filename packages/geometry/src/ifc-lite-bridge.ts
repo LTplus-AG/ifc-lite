@@ -424,8 +424,8 @@ export class IfcLiteBridge {
       (api) => (api.diagnoseGeometry(content) as GeometryDiagnostics | undefined) ?? undefined);
   }
 
-  doorTopology(content: Uint8Array, from?: number, to?: number): string {
-    return this.runExport('doorTopology', content, (api) => api.doorTopology(content, from, to));
+  doorTopology(content: Uint8Array, from?: number, to?: number, spatial = false): string {
+    return this.runExport('doorTopology', content, (api) => api.doorTopology(content, from, to, spatial));
   }
 
   /**

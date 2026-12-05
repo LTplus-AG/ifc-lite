@@ -83,11 +83,16 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         features,
         retain_meshes,
         instancing,
+        door_topology,
+        spatial_topology: _,
         entity_ids,
         entity_index,
         cancel,
     } = req;
     // Execution controls first: a request that carries one is not cacheable.
+    if *door_topology {
+        return Err(BypassReason::AnalysisPass);
+    }
     if cancel.is_some() {
         return Err(BypassReason::CancellationArmed);
     }

@@ -1,0 +1,8 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-projection.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-projection.ts
+@@ -15,4 +15,5 @@
+       // clip.xy += shift * clip.w, where clip.w = -z_view.
+       projection[8] -= this.shiftX;
++      projection[9] -= this.shiftY;
+     }
+     return projection;

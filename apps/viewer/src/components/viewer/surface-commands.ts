@@ -28,6 +28,6 @@ export function paletteSurfaceCommands(
       const checkAvailability = () => paletteAvailability(command, fullContext, undefined, state);
       return { ...commandRowFromDefinition(command, fullContext),
         availability: checkAvailability(), checkAvailability,
-        stateKey: paletteToggleState(command.id, useViewerStore.getState()) };
+        stateKey: paletteToggleState(command.id, useViewerStore.getState(), state.renderActive) };
     });
 }

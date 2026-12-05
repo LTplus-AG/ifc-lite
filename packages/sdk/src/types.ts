@@ -354,9 +354,9 @@ export interface SdkEvent {
 export interface ModelBackendMethods {
   list(): ModelInfo[];
   activeId(): string | null;
+  bounds?(ref: EntityRef): Promise<AABB | null>;
   loadIfc(content: string, filename: string): void;
 }
-
 export interface QueryBackendMethods {
   entities(descriptor: QueryDescriptor): EntityData[];
   /** Host-specific: entities matching the active advanced filter, or `null` when none is active (not the same as zero matches). */

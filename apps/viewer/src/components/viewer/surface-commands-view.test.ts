@@ -20,12 +20,12 @@ const VIEW_IDS = [
   'view:orientation:back-left', 'view:orientation:back-right-bottom', 'view:orientation:back-bottom',
   'view:orientation:back-left-bottom', 'view:orientation:right-top', 'view:orientation:right-bottom',
   'view:orientation:left-top', 'view:orientation:left-bottom',
-  'view:basepoints', 'view:centreline', 'view:zoom-in', 'view:zoom-out', 'view:rotate-left',
+  'view:basepoints', 'view:render', 'view:centreline', 'view:zoom-in', 'view:zoom-out', 'view:rotate-left',
   'view:rotate-right', 'view:move-georef', 'view:follow-work',
 ] as const;
 
-const originalCallbacks = useViewerStore.getState().cameraCallbacks;
-afterEach(() => useViewerStore.setState({ cameraCallbacks: originalCallbacks }));
+const originalState = useViewerStore.getState();
+afterEach(() => { useViewerStore.setState(originalState, true); });
 
 describe('shared View palette commands (#5870)', () => {
   it('keeps every View row in browse order and gates the 3D world row on availability', () => {
@@ -46,6 +46,15 @@ describe('shared View palette commands (#5870)', () => {
       assert.equal(row.icon, definition.icon);
       assert.equal(row.shortcut, 'shortcut' in definition ? definition.shortcut : undefined);
     }
+  });
+
+  it('opens the Render settings panel from the palette (#12386)', () => {
+    const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false, renderActive: true }, () => {})
+      .find((command) => command.id === 'view:render');
+    assert.ok(renderCommand);
+    assert.equal(renderCommand.stateKey, 'commandPalette.state.on');
+    renderCommand.action();
+    assert.equal(useViewerStore.getState().sidebarActivePanel, 'render');
   });
 
   it('routes a camera preset through the registered viewport callback', () => {

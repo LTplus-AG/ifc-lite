@@ -4,7 +4,7 @@
 
 /** Ribbon-only view actions. Shared camera and panel commands live in the main table. */
 import { BookmarkPlus, LocateFixed, Move, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
-import { Spatial } from '@/icons';
+import { Render, Spatial } from '@/icons';
 import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
@@ -13,11 +13,12 @@ import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteAndRibbon = ['palette', 'ribbon'] as const;
+
 const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
 type RibbonViewCommandId =
   | 'view:zoom-in' | 'view:zoom-out' | 'view:rotate-left' | 'view:rotate-right'
-  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view';
+  | 'view:move-georef' | 'view:follow-work' | 'view:centreline' | 'view:save-host-view' | 'view:render';
 
 export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & { id: RibbonViewCommandId })[] = [
   {
@@ -34,6 +35,17 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
         console.error('[host view] Save view failed', err);
         toast.error(t('ribbon.view.saveHostViewFailed', { reason: err instanceof Error ? err.message : String(err) }));
       });
+    },
+  },
+  {
+    // Path-traced Render mode (#12386): the session chunk loads on first use.
+    id: 'view:render', labelKey: 'ribbon.view.render',
+    ribbonTooltipKey: 'ribbon.view.renderTooltip',
+    keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Render,
+    surfaces: paletteAndRibbon,
+    enabled: alwaysEnabled,
+    run: ({ surface }) => {
+      useViewerStore.getState().toggleWorkspacePanel('render', surface);
     },
   },
   {

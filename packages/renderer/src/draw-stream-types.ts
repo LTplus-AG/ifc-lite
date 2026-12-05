@@ -80,6 +80,8 @@ export interface StreamFrameInputs {
   projectedPx: (min: Vec3, max: Vec3) => number;
   contribPx: number;
   lodPx: number;
+  /** Draw no HLOD proxies (sun shadows: simplified receivers self-shadow against the full-detail map). */
+  noProxies?: boolean;
   eye: { x: number; y: number; z: number };
   /** Orthographic frame: record colour + depth bundle pairs and replay them through the visibility pass. */
   ortho?: OpaqueVisibilityPass;

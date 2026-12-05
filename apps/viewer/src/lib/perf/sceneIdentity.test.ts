@@ -20,10 +20,10 @@ const mesh = (expressId: number, shift = 0): MeshData => ({
 
 const batch = (key: string, byte: number) => ({
   key, color: [1, 1, 1, 1] as [number, number, number, number], vertexBytes: 16,
-  expressIds: new Uint32Array([7]), ordinals: new Uint32Array([0]),
+  expressIds: new Uint32Array([7]), ordinals: new Uint32Array([0]), pieceIndexCounts: new Uint32Array([3]),
   vertexData: new Uint8Array([byte, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]), indices: new Uint32Array([0, 1, 2]),
 });
-const snapshot = (batches: SceneSnapshot['batches']): SceneSnapshot => ({ policy: 'p', pieceCount: 1, nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches });
+const snapshot = (batches: SceneSnapshot['batches']): SceneSnapshot => ({ policy: 'p', pieceCount: 1, paged: new Uint32Array(0), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches });
 const sceneOf = (pieces: MeshData[]) => ({ forEachMeshData: (visit: (md: MeshData) => void) => pieces.forEach(visit) });
 
 describe('scene identity (scoreboard identity pass)', () => {

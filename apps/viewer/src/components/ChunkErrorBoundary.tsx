@@ -74,6 +74,7 @@ const CHUNK_LABEL_KEYS = {
   'Flow panel': 'viewerShell.chunkLabel.flowPanel',
   'Drawing panel': 'viewerShell.chunkLabel.drawingPanel',
   'Document panel': 'viewerShell.chunkLabel.documentPanel',
+  'Render panel': 'ribbon.view.render',
   'Presentation panel': 'viewerShell.chunkLabel.presentationPanel',
   'InfluxDB 2': 'influx.title',
   'Layers panel': 'viewerShell.chunkLabel.layersPanel',

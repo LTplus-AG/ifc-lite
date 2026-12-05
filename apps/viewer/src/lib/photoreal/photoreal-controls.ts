@@ -11,7 +11,6 @@ export { notifyPhotorealFrame, registerPhotorealHost } from './photoreal-host.js
 
 const RENDER_BLOCKED_KEY = {
   section: 'ribbon.view.renderBlockedSection',
-  'lens-shift': 'ribbon.view.renderBlockedLensShift',
   world: 'ribbon.view.renderBlockedWorld',
   empty: 'ribbon.view.renderBlockedEmpty',
 } as const satisfies Record<PhotorealBlocker, string>;
@@ -25,7 +24,7 @@ function showRenderNotice(notice: PhotorealNotice): void {
 // automation reports its notices the same way.
 setPhotorealNoticeHandler(showRenderNotice);
 
-export async function toggleRenderFromCommand(): Promise<void> {
+export async function toggleRenderWithNotice(): Promise<void> {
   try {
     await togglePhotoreal();
   } catch (error) {

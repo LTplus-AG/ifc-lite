@@ -167,8 +167,10 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.deepEqual(ids(buckets(scene)), [1, 2, 13], 'the blue box shares the blue triangle\'s bucket');
     assert.equal(meshes[4].compact, undefined, 'and was decoded in place, as the cache then stores it');
     assert.equal(captured.snapshot.pieceCount, 3);
-    assert.equal(captured.snapshot.pagedCount, 2, 'the grey boxes it left paged, which a reopen must hand back');
-    assert.equal((await roundTrip(captured.snapshot)).pagedCount, 2);
+    const greyBoxes = [11, 8, 36, 12, 8, 36]; // [expressId, vertexCount, indexCount] of each box it left paged, which a reopen must hand back
+    assert.deepEqual([...captured.snapshot.paged], greyBoxes);
+    assert.deepEqual([...(await roundTrip(captured.snapshot)).paged], greyBoxes);
+    assert.deepEqual([...captured.snapshot.batches.flatMap((batch) => [...batch.pieceIndexCounts])].sort((a, b) => a - b), [3, 3, 36]);
     assert.deepEqual([...captured.sources].map((m) => m.expressId).sort((a, b) => a - b), [1, 2, 13]);
     assert.equal(captured.unchanged(), true);
     scene.demoteCompact();
@@ -211,6 +213,19 @@ describe('finished-scene snapshot of a compact load', () => {
     } finally {
       limits.STREAMING_FRAGMENT_MAX_INDICES = maxIndices;
     }
+  });
+
+  it('a paged mesh traded for another after the swap (same count on pages) changes the captured scene', async () => {
+    const gpu = fakeGpu();
+    const { scene, captured } = await coldLoad(load(), gpu);
+    assert.ok(captured);
+    assert.equal(captured.unchanged(), true);
+    scene['compact']!.demote({ ids: [11] }); // #11 leaves its page for a bucket...
+    scene.queueMeshes(compactBoxes([{ expressId: 99, at: [6, 0, 0], color: GREY }])); // ...and #99 takes a page
+    flushAll(scene, gpu);
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.deepEqual(ids(pages(scene)), [12, 99], 'two meshes on pages, as at the swap');
+    assert.equal(captured.unchanged(), false, 'but not the two the snapshot recorded');
   });
 
   it('reopens with the stored bucket batches and the compact meshes on pages, decoding none, and settles without a finalize', async () => {
@@ -275,6 +290,7 @@ describe('finished-scene snapshot of a compact load', () => {
     // The cache holding #13 compact, where the snapshot has it in a bucket: one piece short.
     const scene = await newScene();
     const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
     assert.equal(scene.hydrateSceneSnapshot(adoption, load()), false);
     assert.equal(scene.getBatchedMeshes().length, 0);
     assert.equal(scene.hasQueuedMeshes(), false, 'no compact mesh was queued');
@@ -285,6 +301,7 @@ describe('finished-scene snapshot of a compact load', () => {
     const { captured } = await coldLoad(load(), gpu);
     const scene = await newScene();
     const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
     const short = reopened().filter((mesh) => mesh.expressId !== 12); // grey box #12, a paged one, absent
     decodedBefore = compactHydrationStats().meshes;
     assert.equal(scene.hydrateSceneSnapshot(adoption, short), false, 'it would draw without #12');
@@ -293,11 +310,41 @@ describe('finished-scene snapshot of a compact load', () => {
     assert.equal(decoded(), 0);
   });
 
+  it('refuses a reopen whose compact meshes number the same but are not the ones it left paged (#11 and #99 for #11 and #12)', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    const swapped = [...reopened().filter((mesh) => mesh.expressId !== 11 && mesh.expressId !== 12),
+      ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 99, at: [2, 0, 0], color: GREY }])];
+    decodedBefore = compactHydrationStats().meshes;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, swapped), false, '#12 missing and #99 never captured, though the count matches');
+    assert.equal(scene.getBatchedMeshes().length, 0);
+    assert.equal(scene.hasQueuedMeshes(), false);
+    assert.equal(decoded(), 0);
+  });
+
+  it('refuses a reopen whose bucket piece is another size than the one captured, though its entity matches', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    // The blue batch's pieces trade sizes (#2 takes the box's 36 indices, #13 the triangle's 3): each entity in its
+    // place and the batch's index total unchanged, so only each piece's own count can tell.
+    const traded = reopened().map((mesh) => mesh.expressId === 2 ? { ...mesh, indices: new Uint32Array(36).map((_, i) => i % 3) } as MeshData
+      : mesh.expressId === 13 ? { ...mesh, indices: new Uint32Array([0, 1, 2]) } as MeshData : mesh);
+    assert.equal(scene.hydrateSceneSnapshot(adoption, traded), false);
+    assert.equal(scene.getBatchedMeshes().length, 0);
+  });
+
   it('refuses a reopen whose pages cannot draw: without quantized pipelines the stored scene is not used', async () => {
     const gpu = fakeGpu();
     const { captured } = await coldLoad(load(), gpu);
     const scene = await newScene();
     const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
     scene['quantizedBatchesEnabled'] = false; // as if admission were withdrawn between adoption and hydration
     const reopen = reopened();
     decodedBefore = compactHydrationStats().meshes;

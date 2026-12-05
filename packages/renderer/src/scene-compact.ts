@@ -111,7 +111,7 @@ export class SceneCompact {
     return true;
   }
   get stats(): CompactStoreStats { return this.store.stats; }
-  get meshCount(): number { return this.members.size; } // meshes currently drawn from pages
+  get meshCount(): number { return this.members.size; } get paged(): Iterable<MeshData> { return this.members.keys(); } // meshes drawn from pages: how many, and which (sources)
   /** A mesh was queued for a page since the last `clear`, though a settle may since have moved it (and every other) to buckets. */ took = false;
 
   /**

@@ -20,7 +20,7 @@ import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { ModelTranslations } from './model-translation.js';
-import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, type MergedBatchBytes } from './scene-snapshot-batches.js';
+import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
 import { sceneSnapshotPolicy, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
 
 interface SnapshotBucket {
@@ -33,7 +33,7 @@ interface SnapshotBucket {
 
 /** The Scene state this module reads and publishes. */
 export interface SceneSnapshotHost {
-  compact: { readonly meshCount: number; readonly settled: boolean } | null;
+  compact: { readonly paged: Iterable<MeshData>; readonly settled: boolean } | null;
   quantizedBatchesEnabled: boolean;
   lodBuildsEnabled: boolean;
   spatialChunking: SpatialChunkingConfig | null;
@@ -133,7 +133,7 @@ export class SceneSnapshotLifecycle {
         sourceOf: (piece) => scene.modelTranslations.sourceMesh(piece),
         pristine: scene.dirtyBuckets.size === 0 && scene.coldBuckets.size === 0 && scene.texturedMeshes.length === 0
           && scene.meshes.length === 0 && x === 0 && y === 0 && z === 0 && scene.compact?.settled !== false, // no page work left that could move a mesh into a bucket
-        pagedCount: scene.compact?.meshCount ?? 0,
+        paged: scene.compact?.paged ?? [],
         sharedFrameOrigins: scene.sharedFrameOrigins,
         activeBuckets: scene.activeBucketKey,
         buckets: scene.buckets.values(),
@@ -156,8 +156,10 @@ export class SceneSnapshotLifecycle {
   private sceneUnchangedSince(snapshot: SceneSnapshot): () => boolean {
     const scene = this.scene;
     const batchIds = snapshot.batches.map((b) => [b.key, scene.buckets.get(b.key)?.batchedMesh?.id] as const);
-    const paged = scene.compact?.meshCount ?? 0; // a mesh that left its page since is in a bucket the snapshot lacks
-    return () => scene.dirtyBuckets.size === 0 && (scene.compact?.meshCount ?? 0) === paged && batchIds.every(([key, id]) => scene.buckets.get(key)?.batchedMesh?.id === id);
+    // The same meshes on pages, by identity: one that left is in a bucket the snapshot lacks, one that arrived is in no record.
+    const paged = new Set(scene.compact?.paged ?? []);
+    const samePaged = (): boolean => { let n = 0; for (const mesh of scene.compact?.paged ?? []) if (++n > paged.size || !paged.has(mesh)) return false; return n === paged.size; };
+    return () => scene.dirtyBuckets.size === 0 && samePaged() && batchIds.every(([key, id]) => scene.buckets.get(key)?.batchedMesh?.id === id);
   }
 
   /**
@@ -210,8 +212,8 @@ export class SceneSnapshotLifecycle {
     const { snapshot } = this.hydration;
     const assigned = assignSnapshotPieces(snapshot, flat.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
     this.hydration = null;
-    // All or nothing, like the pieces: a reopen short of (or past) the compact meshes the capture left paged would draw without them.
-    if (!assigned || paged.length !== (snapshot.pagedCount ?? 0) || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
+    // All or nothing, like the pieces: the reopen's compact meshes must be exactly those the capture left paged (none missing, none extra).
+    if (!assigned || !samePagedIdentities(pagedIdentities(paged), snapshot.paged) || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
       scene.clearFlatGeometry();
       return false;
     }

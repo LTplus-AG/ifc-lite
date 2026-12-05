@@ -86,7 +86,6 @@ export const sharedCommandsIt = {
   "workspacePanels.panel.collab": "Stanza di collaborazione",
   "workspacePanels.panel.layers": "Pila dei layer",
   "workspacePanels.panel.presentation": "Presentazione",
-  "workspacePanels.panel.render": "Render",
   "workspacePanels.bottom.gantt": "Cronoprogramma (Gantt)",
   "workspacePanels.bottom.charts": "Grafici",
   "workspacePanels.bottom.document": "Documento",

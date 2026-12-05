@@ -6,7 +6,7 @@
  * The Render panel (#12386): the switch, status line and settings of the
  * path-traced Render mode. Lazy (#6923): registered by
  * `render-panel.register.ts`, which only the lazily loaded panel imports.
- * The panel's name on the rail is eager (`workspacePanels.panel.render`).
+ * The panel's name on the rail is eager (`ribbon.view.render`).
  */
 export const renderPanelEn = {
   'renderPanel.toggle': 'Render mode',

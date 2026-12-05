@@ -5,7 +5,7 @@
 /**
  * The ribbon export group, live tabs and class-visibility menu read the i18n catalogue
  * (#4918, #5874): `RibbonExportGroup`, the live View/Analyze ribbon
- * tabs, the Render activity-rail item, and `ClassVisibilityMenuContent`.
+ * tabs, and `ClassVisibilityMenuContent`.
  *
  * The oracle is a pseudo-locale that maps every `shared-commands.en.ts` key
  * to a marked copy of its English text. Each surface is mounted (in the
@@ -30,13 +30,11 @@ import {
 import { cleanup, render } from '@/test/render.js';
 import { registerLocale, setLocale, type Catalogue } from '@/i18n';
 import { sharedCommandsEn } from '@/i18n/catalogues/shared-commands.en';
-import { WORKSPACE_PANELS } from '@/lib/panels/registry';
 import { useViewerStore } from '@/store';
 import { seedArtifactModels } from '@/test/artifact-models-fixture';
 import { RibbonExportGroup } from '../ribbon/tabs/RibbonExportGroup.js';
 import { ViewTab } from '../ribbon/tabs/ViewTab.js';
 import { AnalyzeTab } from '../ribbon/tabs/AnalyzeTab.js';
-import { ActivityBarItem } from '../sidebar/ActivityBarItem.js';
 import { EXPORT_COMMANDS, EXPORT_COMMAND_IDS, type ExportIconSet } from './export-commands.js';
 import { ClassVisibilityMenuContent } from './ClassVisibilityMenu.js';
 
@@ -159,32 +157,11 @@ const NOT_RENDERED_IN_THIS_STATE: SharedKey[] = [
 ];
 
 function renderAllSurfaces(): HTMLElement {
-  // The panel title and ribbon command share their English text. Mount the
-  // rail item so its independent translation key is visible to the oracle.
-  const renderPanel = WORKSPACE_PANELS.find((panel) => panel.titleKey === 'workspacePanels.panel.render');
-  const noop = () => {};
   return render(
     <div>
       <RibbonExportGroup icons={STUB_EXPORT_ICONS} />
       <ViewTab />
       <AnalyzeTab />
-      {renderPanel && (
-        <ActivityBarItem
-          id={renderPanel.id}
-          location="closed"
-          open={false}
-          active={false}
-          quiet={false}
-          customizing={false}
-          dragging={false}
-          dropTarget={false}
-          onActivate={noop}
-          onDragStart={noop}
-          onDragEnd={noop}
-          onDragOver={noop}
-          onDrop={noop}
-        />
-      )}
       <DropdownMenu open modal={false}>
         <DropdownMenuTrigger>Visibility</DropdownMenuTrigger>
         <ClassVisibilityMenuContent align="start" />

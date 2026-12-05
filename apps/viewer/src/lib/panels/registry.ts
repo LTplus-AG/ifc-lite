@@ -216,7 +216,7 @@ export const WORKSPACE_PANELS: readonly WorkspacePanelDef[] = [
   // authored before any model is loaded.
   { id: 'influx', titleKey: 'influx.title', Icon: ChartLine, group: 'site', region: 'side' },
   { id: 'idsStudio', titleKey: 'idsStudio.title', Icon: ClipboardPen, group: 'check', region: 'side', prefersWide: true },
-  { id: 'render', titleKey: 'workspacePanels.panel.render', Icon: RenderPanelIcon, group: 'site', region: 'side' },
+  { id: 'render', titleKey: 'ribbon.view.render', Icon: RenderPanelIcon, group: 'site', region: 'side' },
 ];
 
 /** How a panel opened on an empty viewer offers a way to a model

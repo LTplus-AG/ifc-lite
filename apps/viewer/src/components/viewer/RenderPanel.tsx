@@ -74,7 +74,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
       <div className="flex items-center gap-2 border-b p-3">
         {!hostHasHeader && <>
           <RenderPanelIcon className="h-4 w-4 text-muted-foreground" />
-          <span className="flex-1 text-sm font-medium">{t('workspacePanels.panel.render')}</span>
+          <span className="flex-1 text-sm font-medium">{t('ribbon.view.render')}</span>
         </>}
         <Button
           type="button"

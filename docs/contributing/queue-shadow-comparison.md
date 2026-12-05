@@ -117,17 +117,19 @@ node scripts/queue/shadow-compare.mjs --print-sql > /tmp/shadow.sql
 npx -y wrangler@4 d1 execute queue-bot-prod --remote --json --command "$(cat /tmp/shadow.sql)" > /tmp/foreign-d1.json   # Node 22+
 
 node scripts/queue/shadow-compare.mjs \
-  --from 2026-12-03T21:48:00Z --split 2026-12-04T03:59:00Z \
+  --from 2026-12-03T21:48:00Z --to 2026-12-04T12:51:54Z --split 2026-12-04T03:59:00Z \
   --foreign-d1-json /tmp/foreign-d1.json --json /tmp/shadow-compare.json
 ```
 
 For windows after the second Worker's deletion, read the production decision log directly. This needs Cloudflare credentials for its account, through wrangler's login or `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment.
 
+The shadow week counts from the deploy of the fixed Worker, 2026-12-05 04:02:23 UTC. Leave out `--to` to get the end-of-window snapshot as of now:
+
 ```sh
-node scripts/queue/shadow-compare.mjs --from <fix deploy ISO> --prod-d1 e415568a-435c-4a18-b5ae-fe227ddb086e
+node scripts/queue/shadow-compare.mjs --from 2026-12-05T04:02:23Z --prod-d1 e415568a-435c-4a18-b5ae-fe227ddb086e
 ```
 
-The script exits 0 and ends with `TOTAL MISMATCHES: n`. `--json` writes every input and row for review. The end-of-window snapshot needs each PR's labels at the end of the window, and the script reads labels as they are when it runs. It therefore prints the snapshot only when `--to` is not given. The event rows do not depend on current labels. Rerunning this page's window with `--to 2026-12-04T12:51:54Z` reproduces every one of them, and the 7 event mismatches among them. A run over this window takes about 700 `gh` calls and two minutes.
+The script exits 0 and ends with `TOTAL MISMATCHES: n`. `--json` writes every input and row for review. The end-of-window snapshot needs each PR's labels at the end of the window, and the script reads labels as they are when it runs. It therefore prints the snapshot only when `--to` is not given. The event rows do not depend on current labels. The first command above passes `--to 2026-12-04T12:51:54Z`, so it reproduces this page's event rows and their 7 mismatches, not a window that runs up to today. A run over this window takes about 700 `gh` calls and two minutes.
 
 ## Not verified
 

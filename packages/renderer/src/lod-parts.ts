@@ -59,6 +59,14 @@ interface PartsBatch {
  */
 export const NORMAL_MODES_FIRST_INSTANCE = 1;
 
+/**
+ * First instance that tells `vs_main` / `vs_main_quantized` a draw is a LOD1 range. Clustering moves each
+ * corner onto its cell's representative vertex, whose normal belongs to whichever face elected it (on a slab
+ * thinner than a cell: the underside), so a LOD1 face can carry a normal pointing the wrong way. Its fragments
+ * orient the derivative face normal toward the eye instead of by that vertex normal (main.wgsl.ts).
+ */
+export const LOD1_FIRST_INSTANCE = 2;
+
 /** `drawIndexed` over full-detail indices of a `normalModes` batch: with the orientation-mode signal. */
 export function drawWithModes(pass: Pick<GPURenderPassEncoder, 'drawIndexed'>, count: number, first = 0): void {
   pass.drawIndexed(count, 1, first, 0, NORMAL_MODES_FIRST_INSTANCE);
@@ -85,7 +93,8 @@ export function drawLodParts(
       pass.setIndexBuffer(run === PartDraw.Lod1 ? batch.lod1IndexBuffer! : batch.indexBuffer, format);
       bound = run;
     }
-    if (run !== PartDraw.Lod1 && batch.normalModes) drawWithModes(pass, count, start);
+    if (run === PartDraw.Lod1) pass.drawIndexed(count, 1, start, 0, LOD1_FIRST_INSTANCE);
+    else if (batch.normalModes) drawWithModes(pass, count, start);
     else pass.drawIndexed(count, 1, start);
     draws++;
     if (run === PartDraw.Lod1) lod1 = true;
@@ -118,7 +127,7 @@ export function drawBatchIndices(
   if (batch.lodParts) return drawLodParts(pass, batch, batch.lodParts, choose);
   if (lod1) {
     pass.setIndexBuffer(batch.lod1IndexBuffer!, 'uint32');
-    pass.drawIndexed(batch.lod1IndexCount!);
+    pass.drawIndexed(batch.lod1IndexCount!, 1, 0, 0, LOD1_FIRST_INSTANCE);
   } else {
     pass.setIndexBuffer(batch.indexBuffer, batch.indexFormat ?? 'uint32');
     if (batch.normalModes) drawWithModes(pass, batch.indexCount);

@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "ifc-lite-param"
-version = "31.3.0"
+version = "32.0.0"
 
 [[package]]
 name = "ifc-lite-processing"

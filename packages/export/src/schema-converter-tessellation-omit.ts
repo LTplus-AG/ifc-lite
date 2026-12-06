@@ -56,8 +56,14 @@ export function omitResources(
   omitted: Set<number>,
   dropped: Map<string, number>,
   facesOf: (set: number) => number[] | null | undefined,
+  extraListClaims?: ReadonlyMap<number, number>,
 ): number {
   const claims = new Map<number, number>(lists);
+  if (extraListClaims) {
+    for (const [list, n] of extraListClaims) {
+      if (claims.has(list)) claims.set(list, claims.get(list)! + n);
+    }
+  }
   const faces = new Map<number, number>();
   for (const id of consumers) {
     for (const f of new Set(facesOf(id) ?? [])) faces.set(f, (faces.get(f) ?? 0) + 1);

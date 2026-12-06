@@ -54,10 +54,11 @@ export function previewTessellation(
   from: IfcSchemaVersion,
   to: IfcSchemaVersion,
   alreadyHandled?: ReadonlySet<number>,
+  extraListClaims?: ReadonlyMap<number, number>,
 ): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
   if (!tessellationApplies(from, to)) return undefined;
   const conversion = new TessellationConversion();
-  conversion.fromSource(source, from, to);
+  conversion.fromSource(source, from, to, extraListClaims);
   const omitted = conversion.omittedIds();
   const handled = new Set<number>();
   const groups = new Map<string, TessellationGroup>();

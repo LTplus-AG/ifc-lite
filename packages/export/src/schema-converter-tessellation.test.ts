@@ -132,10 +132,24 @@ ${shape(12, '#11,#13')}`;
 ${shape(12, '#11')}`;
     const { step } = await convert(data);
     expect(ofType(step, 'IFCFACE')).toHaveLength(2);
-    expect(ofType(step, 'IFCFACEOUTERBOUND')).toHaveLength(2);
-    expect(ofType(step, 'IFCFACEBOUND')).toHaveLength(1);
+    const outerBounds = ofType(step, 'IFCFACEOUTERBOUND');
+    const innerBounds = ofType(step, 'IFCFACEBOUND');
+    expect(outerBounds).toHaveLength(2);
+    expect(innerBounds).toHaveLength(1);
     expect(ofType(step, 'IFCPOLYLOOP')).toHaveLength(3);
     expect(ofType(step, 'IFCCARTESIANPOINT')).toHaveLength(9);
+    const boundCoords = (line: string): string[] => {
+      const loopId = Number(/#(\d+)/.exec(line.slice(line.indexOf('(')))?.[1]);
+      const loop = record(step, loopId) ?? '';
+      return [...loop.slice(loop.indexOf('(')).matchAll(/#(\d+)/g)].map((m) => {
+        const pt = record(step, Number(m[1])) ?? '';
+        return /\((\([^)]+\))\)/.exec(pt)?.[1] ?? '';
+      });
+    };
+    for (const outer of outerBounds) {
+      expect(boundCoords(outer)).toEqual(['(0.,0.,0.)', '(4.,0.,0.)', '(4.,4.,0.)', '(0.,4.,0.)']);
+    }
+    expect(boundCoords(innerBounds[0])).toEqual(['(1.,1.,0.)', '(2.,1.,0.)', '(2.,2.,0.)', '(1.,2.,0.)']);
     expect(step).not.toMatch(/IFCINDEXEDPOLYGONALFACE|IFCPOLYGONALFACESET|POINTLIST3D/);
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
   });
@@ -492,6 +506,26 @@ ${shape(12, '#11')}`;
     expect(report.hasBlocking).toBe(false);
     expect(report.entries.filter((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toEqual([]);
     expect(exportToStep(store, { schema: 'IFC2X3' })).toContain('#11=IFCPOLYLINE(');
+  });
+
+  it('omits a 3D point list shared by a converted face set and a converted indexed polycurve, and keeps it when a third record names it', async () => {
+    const shared = `${cube('.T.')}
+#20=IFCINDEXEDPOLYCURVE(#10,(IFCLINEINDEX((1,2,3))),$);
+#21=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#20));`;
+    const sharedStore = await parse(model('IFC4', shared));
+    const sharedReport = analyzeConversionLoss(sharedStore, 'IFC4', 'IFC2X3');
+    expect(sharedReport.hasBlocking).toBe(false);
+    expect(sharedReport.entries.filter((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toEqual([]);
+    const { step } = await convert(shared);
+    expect(record(step, 10)).toBeUndefined();
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    expect(record(step, 20)).toMatch(/^#20=IFCPOLYLINE\(/);
+    // An unconverted third consumer still keeps #10 and refuses/blocks both export and preview.
+    const extra = `${shared}
+#22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);`;
+    const extraStore = await parse(model('IFC4', extra));
+    expect(analyzeConversionLoss(extraStore, 'IFC4', 'IFC2X3').hasBlocking).toBe(true);
+    await expect(convert(extra)).rejects.toThrow(/IfcArcIndex/);
   });
 });
 

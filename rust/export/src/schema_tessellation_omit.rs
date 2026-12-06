@@ -95,6 +95,7 @@ pub(crate) fn omit_resources(
     spans: &HashMap<u32, Span>,
     converted: &[Converted],
     kept: &dyn Fn(u32, usize) -> bool,
+    extra_list_claims: &HashMap<u32, usize>,
 ) -> Omitted {
     let done: HashSet<u32> = converted.iter().map(|c| c.id).collect();
     let mut out = Omitted::default();
@@ -104,6 +105,11 @@ pub(crate) fn omit_resources(
         *claims.entry(c.points).or_insert(0) += 1;
         for f in c.faces.iter().collect::<HashSet<_>>() {
             *faces.entry(*f).or_insert(0) += 1;
+        }
+    }
+    for (&list, &n) in extra_list_claims {
+        if let Some(count) = claims.get_mut(&list) {
+            *count += n;
         }
     }
     // The maps over a converted set, with the records each one alone may name.

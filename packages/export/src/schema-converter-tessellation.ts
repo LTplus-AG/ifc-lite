@@ -127,7 +127,7 @@ export class TessellationConversion {
   faceSet(id: number): Readonly<FaceSet> | undefined { return this.sets.get(id); }
 
   /** Reads the source; arms nothing unless it is an IFC4 or IFC4X3 source going to IFC2X3. */
-  fromSource(source: SourceRecords, from: string, to: string): void {
+  fromSource(source: SourceRecords, from: string, to: string, extraListClaims?: ReadonlyMap<number, number>): void {
     if (!tessellationApplies(from, to)) return;
     this.source = source;
     const lists = new Map<number, number>();
@@ -152,7 +152,7 @@ export class TessellationConversion {
     }
     if (this.sets.size + this.refused.size === 0) return;
     this.settleRepresentations(source);
-    this.tagLists = omitResources(source, this.sets, [...this.sets.keys(), ...this.refused.keys()], lists, this.omitted, this.maps, (id) => this.polygonalFaces(source.slots(id)?.[2]));
+    this.tagLists = omitResources(source, this.sets, [...this.sets.keys(), ...this.refused.keys()], lists, this.omitted, this.maps, (id) => this.polygonalFaces(source.slots(id)?.[2]), extraListClaims);
     for (const set of this.sets.values()) {
       if (set.kind === 'brep') this.brep++; else this.surface++;
       if (set.unset) this.unset++;

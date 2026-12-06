@@ -274,7 +274,10 @@ impl ConversionChecks {
             checks.structural.defer_varying = from == "IFC2X3" && to == "IFC4";
             return checks;
         }
-        checks.tessellation = crate::schema_tessellation::Tessellation::scan(content, from, to, kept, &mut *allocate);
+        // #12611: scan indexed curves before tessellation so shared 3D point lists omit once all consumers convert.
+        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, &mut *allocate);
+        checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
+        checks.tessellation = crate::schema_tessellation::Tessellation::scan(content, from, to, kept, &mut *allocate, checks.indexed_curves.list_claims());
         checks.attribute_values_dropped += checks.tessellation.values_dropped();
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
         match (from, to) {
@@ -295,9 +298,6 @@ impl ConversionChecks {
             }
             _ => {}
         }
-        // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
-        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
-        checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
         checks
     }
 

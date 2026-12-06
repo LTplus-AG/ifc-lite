@@ -89,6 +89,7 @@ impl Tessellation {
         to: &str,
         kept: &dyn Fn(u32, usize) -> bool,
         allocate: &mut dyn FnMut() -> Option<u32>,
+        extra_list_claims: &HashMap<u32, usize>,
     ) -> Self {
         if to != "IFC2X3" || !matches!(from, "IFC4" | "IFC4X3") {
             return Self::default();
@@ -124,7 +125,7 @@ impl Tessellation {
                 faces: &s.face_records,
             })
             .collect();
-        let omitted = omit_resources(content, &index.kinds, &index.spans, &converted, kept);
+        let omitted = omit_resources(content, &index.kinds, &index.spans, &converted, kept, extra_list_claims);
         out.omitted = omitted.ids;
         out.maps = omitted.maps;
         out.tag_lists = omitted.tagged;

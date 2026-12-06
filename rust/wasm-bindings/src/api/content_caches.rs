@@ -60,6 +60,9 @@ type StyleFinishes = (
     (usize, u32, u32),
     Arc<rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>>,
 );
+type WireMapSig = (usize, usize, u32, u32, usize, u32, u32);
+type CachedVoidIndex = (WireMapSig, Arc<rustc_hash::FxHashMap<u32, Vec<u32>>>);
+type CachedMaterialColors = (WireMapSig, Arc<rustc_hash::FxHashMap<u32, Vec<[f32; 4]>>>);
 
 content_slots! {
     cached_entity_index: Arc<ColumnarEntityIndex>,
@@ -78,6 +81,8 @@ content_slots! {
     cached_plane_angle_to_radians: f64,
     cached_geometry_styles: GeometryStyles,
     style_finishes: StyleFinishes,
+    cached_void_index: CachedVoidIndex,
+    cached_material_colors: CachedMaterialColors,
 }
 
 /// Inputs survive begin_content_install: CLI installs bytes before prepass;

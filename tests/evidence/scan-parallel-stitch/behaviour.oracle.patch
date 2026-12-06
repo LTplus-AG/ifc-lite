@@ -1,0 +1,12 @@
+diff --git a/rust/processing/src/processor/scan_parallel.rs b/rust/processing/src/processor/scan_parallel.rs
+--- a/rust/processing/src/processor/scan_parallel.rs
++++ b/rust/processing/src/processor/scan_parallel.rs
+@@ -119,7 +119,7 @@
+         }
+         events.push(ev);
+     }
+-    let mut expected_start: Option<usize> = None;
++    let mut expected_start = first.handoff;
+     let mut refused = first.refusals.len();
+     let mut malformed = !first.malformed_starts.is_empty();
+     drop(first);

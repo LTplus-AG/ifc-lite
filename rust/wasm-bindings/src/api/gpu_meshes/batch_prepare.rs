@@ -67,13 +67,12 @@ impl IfcAPI {
             Some(self.get_or_build_material_layer_index(content, &mut decoder))
         } else { None };
 
-        // Reconstruct void_index from the flat wire arrays. Length-guarded so
-        // upstream drift drops the index instead of trapping the whole wasm
-        // instance under panic=abort (see `prepass::voids_from_flat`).
+        // Reconstruct (or reuse per worker) void_index from the flat wire arrays.
+        // Length-guarded inside `prepass::voids_from_flat` under panic=abort.
         let void_index = if self.skip_voids() {
-            Default::default()
+            Arc::default()
         } else {
-            ifc_lite_processing::prepass::voids_from_flat(void_keys, void_counts, void_values)
+            self.batch_voids(void_keys, void_counts, void_values)
         };
 
         // #1097: the wire styles are session-constant, so build the colour map
@@ -121,26 +120,22 @@ impl IfcAPI {
         // substring bail-out for untextured files).
         let texture_index = self.get_or_build_texture_index(content, &mut decoder);
         // #407/#913 §2.3: per-element material colour lists from the prepass
-        // wire, so the canonical producer's transparent/opaque sub-mesh
-        // alternation fires in the browser exactly like on the server.
-        // Absent (older callers) ⇒ empty map ⇒ alternation never fires.
-        let element_material_colors: rustc_hash::FxHashMap<u32, Vec<[f32; 4]>> = match (
+        // wire, cached per worker across batches just like `batch_styles`.
+        let element_material_colors = match (
             material_element_ids.as_deref(),
             material_color_counts.as_deref(),
             material_colors_rgba.as_deref(),
         ) {
-            (Some(ids), Some(counts), Some(rgba)) => {
-                ifc_lite_processing::prepass::material_colors_from_flat(ids, counts, rgba)
-            }
-            _ => rustc_hash::FxHashMap::default(),
+            (Some(ids), Some(counts), Some(rgba)) => self.batch_material_colors(ids, counts, rgba),
+            _ => Arc::default(),
         };
 
-        // One snapshot per batch: session caches shared, the batch's wire maps moved in.
+        // One snapshot per batch: session caches shared, wire maps reused via Arc.
         let ctx = self.content.production_model.snapshot(OwnedMeshProductionData {
-            void_index: std::sync::Arc::new(void_index),
+            void_index,
             geometry_style_index: std::sync::Arc::clone(&style_maps.1),
             indexed_colour_full: std::sync::Arc::clone(&indexed_colour.maps),
-            element_material_colors: std::sync::Arc::new(element_material_colors),
+            element_material_colors,
             texture_index: std::sync::Arc::clone(&texture_index),
             // The browser's axis change (IFC Z-up → WebGL Y-up) happens at the
             // FFI boundary in `MeshDataJs::from_mesh_data`, not here.
@@ -219,5 +214,29 @@ impl IfcAPI {
                 }
             }
         }
+    }
+
+    fn batch_voids(&self, keys: &[u32], counts: &[u32], values: &[u32]) -> Arc<rustc_hash::FxHashMap<u32, Vec<u32>>> {
+        if keys.is_empty() || counts.len() != keys.len() { return Arc::default(); }
+        let sig = (keys.len(), counts.len(), keys[0], *keys.last().unwrap(), values.len(), values.first().copied().unwrap_or(0), values.last().copied().unwrap_or(0));
+        let mut slot = self.content.cached_void_index.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_sig, arc)) = slot.as_ref() {
+            if *cached_sig == sig { return Arc::clone(arc); }
+        }
+        let arc = Arc::new(ifc_lite_processing::prepass::voids_from_flat(keys, counts, values));
+        *slot = Some((sig, Arc::clone(&arc)));
+        arc
+    }
+
+    fn batch_material_colors(&self, ids: &[u32], counts: &[u32], rgba: &[u8]) -> Arc<rustc_hash::FxHashMap<u32, Vec<[f32; 4]>>> {
+        if ids.is_empty() || counts.len() != ids.len() { return Arc::default(); }
+        let sig = (ids.len(), counts.len(), ids[0], *ids.last().unwrap(), rgba.len(), rgba.first().copied().map_or(0, u32::from), rgba.last().copied().map_or(0, u32::from));
+        let mut slot = self.content.cached_material_colors.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_sig, arc)) = slot.as_ref() {
+            if *cached_sig == sig { return Arc::clone(arc); }
+        }
+        let arc = Arc::new(ifc_lite_processing::prepass::material_colors_from_flat(ids, counts, rgba));
+        *slot = Some((sig, Arc::clone(&arc)));
+        arc
     }
 }

@@ -48,8 +48,8 @@ fn warm_derived_slots(api: &IfcAPI, source: &[u8]) {
     // A batch populates the mesh registries, wire styles, units and index through
     // the production path; no source-text or mock assertions stand in for it.
     api.process_geometry_batch(source, &[], 1.0, 0.0, 0.0, 0.0, false,
-        &[], &[], &[], &[48], &[255, 255, 255, 255], None,
-        None, None, None);
+        &[48], &[1], &[49], &[48], &[255, 255, 255, 255], None,
+        Some(vec![48]), Some(vec![1]), Some(vec![255, 255, 255, 255]));
     // The column setters intentionally expire the type plan; warm it again.
     check_rebuilt(api, source, true);
     check_derived_slots(api, true, "warm");
@@ -73,6 +73,7 @@ fn check_derived_slots(api: &IfcAPI, populated: bool, install: &str) {
         cached_type_geometry_plan, cached_mapped_instance_plan,
         cached_texture_index, cached_indexed_colour_maps,
         cached_plane_angle_to_radians, cached_geometry_styles, style_finishes,
+        cached_void_index, cached_material_colors,
         cached_item_dedup, cached_mapped_item, cached_brep_signatures);
 }
 

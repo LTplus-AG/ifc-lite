@@ -38,6 +38,8 @@
 //! debug builds every typed accessor asserts that the entity is the slot's
 //! owner or one of its subtypes.
 
+#[cfg(debug_assertions)]
+use crate::generated::IfcType;
 use crate::generated::SchemaVersion;
 use crate::schema_gen::{AttributeValue, DecodedEntity};
 use std::fmt;

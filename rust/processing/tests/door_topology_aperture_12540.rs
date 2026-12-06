@@ -248,3 +248,73 @@ END-ISO-10303-21;"
         assert_eq!(row.authored_boundaries[0].space, a as u32);
     }
 }
+
+// In a millimetre model, a separator placed via ObjectPlacement 500 mm along
+// the host and flush with its face must stay in metres (0.5 m, not 500 m) so
+// nearby-wall culling retains it and the door probe stops at the partition.
+#[test]
+fn a_millimetre_placed_separator_within_reach_is_not_culled_12691() {
+    let model = "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Millimetre separator placement regression'),'2;1');
+FILE_NAME('mm_door.ifc','2026-12-06T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#2=IFCUNITASSIGNMENT((#1));
+#3=IFCCARTESIANPOINT((0.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#3,$,$);
+#5=IFCLOCALPLACEMENT($,#4);
+#6=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);
+#7=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#6,$,.MODEL_VIEW.,$);
+#8=IFCPROJECT('000000000000000000proj',$,'Project',$,$,$,$,(#6),#2);
+#9=IFCCARTESIANPOINT((0.,0.));
+#10=IFCAXIS2PLACEMENT2D(#9,$);
+#11=IFCDIRECTION((0.,0.,1.));
+#20=IFCCARTESIANPOINT((0.,100.,0.));
+#21=IFCAXIS2PLACEMENT3D(#20,$,$);
+#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,#10,4000.,200.);
+#23=IFCEXTRUDEDAREASOLID(#22,#21,#11,3000.);
+#24=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#23));
+#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));
+#26=IFCWALL('000000000000000000host',$,'Host',$,$,#5,#25,$,.NOTDEFINED.);
+#30=IFCCARTESIANPOINT((0.,100.,0.));
+#31=IFCAXIS2PLACEMENT3D(#30,$,$);
+#32=IFCRECTANGLEPROFILEDEF(.AREA.,$,#10,1000.,300.);
+#33=IFCEXTRUDEDAREASOLID(#32,#31,#11,2000.);
+#34=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#33));
+#35=IFCPRODUCTDEFINITIONSHAPE($,$,(#34));
+#36=IFCOPENINGELEMENT('000000000000000000open',$,'Opening',$,$,#5,#35,$,.OPENING.);
+#37=IFCDOOR('000000000000000000door',$,'Door',$,$,#5,$,$,2000.,1000.,.DOOR.,.NOTDEFINED.,$);
+#38=IFCRELFILLSELEMENT('0000000000000000000fil',$,$,$,#36,#37);
+#39=IFCRELVOIDSELEMENT('0000000000000000000voi',$,$,$,#26,#36);
+#40=IFCCARTESIANPOINT((0.,-1000.,0.));
+#41=IFCAXIS2PLACEMENT3D(#40,$,$);
+#42=IFCRECTANGLEPROFILEDEF(.AREA.,$,#10,4000.,2000.);
+#43=IFCEXTRUDEDAREASOLID(#42,#41,#11,3000.);
+#44=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#43));
+#45=IFCPRODUCTDEFINITIONSHAPE($,$,(#44));
+#46=IFCSPACE('00000000000000000roomA',$,'A',$,$,#5,#45,$,.ELEMENT.,.INTERNAL.,$);
+#50=IFCCARTESIANPOINT((0.,1230.,0.));
+#51=IFCAXIS2PLACEMENT3D(#50,$,$);
+#52=IFCRECTANGLEPROFILEDEF(.AREA.,$,#10,4000.,2000.);
+#53=IFCEXTRUDEDAREASOLID(#52,#51,#11,3000.);
+#54=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#53));
+#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#54));
+#56=IFCSPACE('00000000000000000roomB',$,'B',$,$,#5,#55,$,.ELEMENT.,.INTERNAL.,$);
+#60=IFCCARTESIANPOINT((500.,215.,0.));
+#61=IFCAXIS2PLACEMENT3D(#60,$,$);
+#62=IFCLOCALPLACEMENT($,#61);
+#63=IFCRECTANGLEPROFILEDEF(.AREA.,$,#10,4000.,30.);
+#64=IFCEXTRUDEDAREASOLID(#63,#4,#11,3000.);
+#65=IFCSHAPEREPRESENTATION(#7,'Body','SweptSolid',(#64));
+#66=IFCPRODUCTDEFINITIONSHAPE($,$,(#65));
+#67=IFCWALL('000000000000000000part',$,'Partition',$,$,#62,#66,$,.PARTITIONING.);
+ENDSEC;
+END-ISO-10303-21;";
+    let graph = analyze_door_topology(model.as_bytes(), 1_000_000);
+    assert_eq!(graph.doors.len(), 1);
+    assert_eq!(graph.doors[0].status, DoorStatus::Unresolved);
+    assert_eq!(graph.doors[0].sides, Some([Some(46), None]));
+}

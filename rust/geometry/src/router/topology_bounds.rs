@@ -36,6 +36,8 @@ impl GeometryRouter {
             .map(|reference| decoder.decode_by_id(reference.as_entity_ref()?).ok())
             .collect();
         let representations = representations?;
+        // `GeometryRouter::resolve_object_placement` scales the translation
+        // column to metres, matching `offset * unit` below.
         let world = self.resolve_object_placement(product, decoder).ok()?.transform;
         let unit = self.unit_scale();
         let processor = ExtrudedAreaSolidProcessor::new(self.schema().clone());
@@ -162,5 +164,40 @@ END-ISO-10303-21;", points.join(","));
             assert_eq!(router.topology_extrusion_bounds(&wall, &mut decoder).is_some(), admitted);
             assert_eq!(decoder.get_cached(42).is_some(), admitted);
         }
+    }
+
+    #[test]
+    fn millimetre_object_placement_translation_scales_to_metres_12691() {
+        let router = GeometryRouter::with_scale(0.001);
+        let model = "ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,500.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCCARTESIANPOINT((0.,0.));
+#7=IFCAXIS2PLACEMENT2D(#6,$);
+#8=IFCDIRECTION((0.,0.,1.));
+#9=IFCRECTANGLEPROFILEDEF(.AREA.,$,#7,1000.,200.);
+#10=IFCEXTRUDEDAREASOLID(#9,#5,#8,2000.);
+#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#5,$);
+#12=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#10));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCWALL('0000000000000000000014',$,$,$,$,#3,#13,$,.PARTITIONING.);
+ENDSEC;
+END-ISO-10303-21;";
+        let mut decoder = EntityDecoder::new(model.as_bytes());
+        let wall = decoder.decode_by_id(14).unwrap();
+        let bounds = router.topology_extrusion_bounds(&wall, &mut decoder).unwrap();
+        assert!((bounds.min[0] - -0.5).abs() < 1e-3, "min x = {}", bounds.min[0]);
+        assert!((bounds.max[0] - 0.5).abs() < 1e-3, "max x = {}", bounds.max[0]);
+        assert!((bounds.min[1] - 0.4).abs() < 1e-3, "min y = {}", bounds.min[1]);
+        assert!((bounds.max[1] - 0.6).abs() < 1e-3, "max y = {}", bounds.max[1]);
+        assert!(bounds.min[2].abs() < 1e-3, "min z = {}", bounds.min[2]);
+        assert!((bounds.max[2] - 2.0).abs() < 1e-3, "max z = {}", bounds.max[2]);
     }
 }

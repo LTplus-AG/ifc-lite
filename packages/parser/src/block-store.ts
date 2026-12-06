@@ -30,6 +30,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { inflateSync } from 'fflate';
+import { decompressLz4Block } from './lz4-block.js';
 
 /**
  * Reject a payload that cannot describe a real source.
@@ -141,6 +142,8 @@ export class BlockStore {
   readonly #cache = new Map<number, Uint8Array>();
   readonly #pool: Uint8Array[] = [];
   readonly #maxCachedBlocks: number;
+  #lastIdx = -1;
+  #lastBlock: Uint8Array | null = null;
 
   readonly counters: BlockStoreCounters = {
     inflates: 0, hits: 0, misses: 0, boundaryStitches: 0,
@@ -178,11 +181,14 @@ export class BlockStore {
    * handing it to a caller.
    */
   #block(i: number): Uint8Array {
+    if (i === this.#lastIdx && this.#lastBlock !== null) return this.#lastBlock;
     const cached = this.#cache.get(i);
     if (cached !== undefined) {
       // Refresh recency: delete + re-set moves it to the end of the Map order.
       this.#cache.delete(i);
       this.#cache.set(i, cached);
+      this.#lastIdx = i;
+      this.#lastBlock = cached;
       return cached;
     }
 
@@ -192,23 +198,30 @@ export class BlockStore {
     const length = this.#blockLength(i);
 
     let out: Uint8Array;
-    if (this.#storedMask[i] === 1) {
-      // Stored verbatim: still copied, because the caller-visible bytes must
-      // not alias the compressed backing store. NOT counted as an inflate --
-      // conflating the two would make the dev counter overstate decompression
-      // work on exactly the models with incompressible content.
+    const mode = this.#storedMask[i];
+    if (mode === 1) {
+      if (compressed.byteLength !== length) throw new Error(`BlockStore corrupt verbatim block ${i}: expected ${length}, got ${compressed.byteLength}`);
       out = this.#take(length);
-      out.set(compressed.subarray(0, length));
-    } else {
+      out.set(compressed);
+    } else if (mode === 2) {
+      out = this.#take(length);
+      const decoded = decompressLz4Block(compressed, out);
+      if (decoded !== length) throw new Error(`BlockStore corrupt LZ4 block ${i}: expected ${length}, got ${decoded}`);
+      this.counters.inflates++;
+      this.counters.bytesInflated += decoded;
+    } else if (mode === 0) {
       const reused = this.#takeExact(length);
-      out = reused !== null
-        ? inflateSync(compressed, { out: reused })
-        : inflateSync(compressed);
+      out = reused !== null ? inflateSync(compressed, { out: reused }) : inflateSync(compressed);
+      if (out.byteLength !== length) throw new Error(`BlockStore corrupt deflate block ${i}: expected ${length}, got ${out.byteLength}`);
       this.counters.inflates++;
       this.counters.bytesInflated += out.byteLength;
+    } else {
+      throw new Error(`BlockStore unsupported block mode ${mode} at block ${i}`);
     }
     this.#cache.set(i, out);
     this.#evictIfNeeded();
+    this.#lastIdx = i;
+    this.#lastBlock = out;
     return out;
   }
 
@@ -234,6 +247,7 @@ export class BlockStore {
       const oldest = this.#cache.keys().next().value as number;
       const buf = this.#cache.get(oldest);
       this.#cache.delete(oldest);
+      if (oldest === this.#lastIdx) { this.#lastIdx = -1; this.#lastBlock = null; }
       this.counters.evictions++;
       if (buf !== undefined && this.#pool.length < MAX_POOLED_BUFFERS) this.#pool.push(buf);
     }
@@ -286,6 +300,30 @@ export class BlockStore {
     return out;
   }
 
+  /** Copy `[start, end)` into `dst` at `dstOffset` without allocating a temporary buffer. */
+  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
+    const s = Math.max(0, start);
+    const e = Math.min(this.totalLength, end);
+    if (e <= s) return 0;
+    if (dstOffset < 0 || dstOffset + (e - s) > dst.length) {
+      throw new RangeError(`BlockStore readInto destination out of bounds: dstOffset=${dstOffset}, len=${e - s}, dst=${dst.length}`);
+    }
+    const first = Math.floor(s / this.blockSize);
+    const last = Math.floor((e - 1) / this.blockSize);
+    let written = 0;
+    for (let i = first; i <= last; i++) {
+      const block = this.#block(i);
+      const blockStart = i * this.blockSize;
+      const from = Math.max(s, blockStart) - blockStart;
+      const to = Math.min(e, blockStart + this.#blockLength(i)) - blockStart;
+      if (to > from) {
+        dst.set(block.subarray(from, to), dstOffset + written);
+        written += to - from;
+      }
+    }
+    return written;
+  }
+
   /**
    * UTF-8 decode of `[start, end)`.
    *
@@ -330,6 +368,8 @@ export class BlockStore {
   clearCache(): void {
     this.#cache.clear();
     this.#pool.length = 0;
+    this.#lastIdx = -1;
+    this.#lastBlock = null;
   }
 
   /** The payload, for handing this store to a worker without inflating. */

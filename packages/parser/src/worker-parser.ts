@@ -24,7 +24,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 import type { ParseOptions } from './index.js';
 import { WorkerIndexReceiver, type WorkerStorePayload } from './worker-index-publication.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
-import { contiguousSourceBytes, type IfcSourceBytes } from './source-bytes.js';
+import { contiguousSourceBytes, sourceBytesFromTransferable, type IfcSourceBytes, type IfcSourceTransfer } from './source-bytes.js';
 import type {
   ParserWorkerInputMessage,
   ParserWorkerOutputMessage,
@@ -115,14 +115,8 @@ export class WorkerParser {
     this.workerUrl = options.workerUrl ?? null;
   }
 
-  /**
-   * Parse a SharedArrayBuffer-backed IFC payload in a Web Worker.
-   *
-   * The buffer is shared by reference — the caller may keep a `Uint8Array`
-   * view of the same SAB on the main thread (e.g. for the geometry worker
-   * pre-pass). The worker neither transfers nor mutates the buffer.
-   */
-  parseColumnar(source: SharedArrayBuffer, options: WorkerParserOptions = {}): Promise<IfcDataStore> {
+  /** Parse a SharedArrayBuffer or block-compressed source transfer in a Web Worker. */
+  parseColumnar(source: SharedArrayBuffer | IfcSourceTransfer, options: WorkerParserOptions = {}): Promise<IfcDataStore> {
     if (options.signal?.aborted) {
       return Promise.reject(options.signal.reason ?? makeAbortError('Parse aborted before start'));
     }
@@ -179,7 +173,9 @@ export class WorkerParser {
       const hydrate = (payload: WorkerStorePayload) => {
         // #3983: the worker hashes the source before the first UI publication.
         // Retain one accessor across partial/full stores and compression swaps.
-        sourceBytes ??= contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined);
+        sourceBytes ??= source instanceof SharedArrayBuffer
+          ? contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined)
+          : sourceBytesFromTransferable(source);
         return indexReceiver.hydrate(payload, sourceBytes);
       };
 

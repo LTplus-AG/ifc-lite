@@ -23,17 +23,13 @@ import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
+import { sourceBytesFromTransferable } from './source-bytes.js';
 import { WorkerIndexPublisher } from './worker-index-publication.js';
-import { takeWasmPanicStash } from './wasm-panic-forward.js';
-import { createLogger } from '@ifc-lite/data';
-import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
-import { columnarPhaseSpan, createParserWorkerTrace, finishParseTrace } from './parser-worker-trace.js';
 import type {
   ParserWorkerEntityIndexMessage,
   ParserWorkerInputMessage,
   ParserWorkerOutputMessage,
 } from './parser-worker-messages.js';
-
 export type {
   ParserWorkerCompleteMessage,
   ParserWorkerDiagnosticMessage,
@@ -44,6 +40,10 @@ export type {
   ParserWorkerPartialStoreMessage,
   ParserWorkerProgressMessage,
 } from './parser-worker-messages.js';
+import { takeWasmPanicStash } from './wasm-panic-forward.js';
+import { createLogger } from '@ifc-lite/data';
+import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
+import { columnarPhaseSpan, createParserWorkerTrace, finishParseTrace } from './parser-worker-trace.js';
 
 const parseLiteLog = createLogger('parseLite');
 const trace = createParserWorkerTrace(); // #6979 load-trace spans, off until enabled
@@ -236,20 +236,20 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
+    const sourceInput = source instanceof SharedArrayBuffer ? source : sourceBytesFromTransferable(source);
+    const sourceByteLength = sourceInput.byteLength;
     const chooseContentKey = (store: IfcDataStore): string | null => {
       if (!fingerprintChosen) {
-        const prepassKey = readPrepassFingerprint(data.sourceFingerprint, source.byteLength);
+        const prepassKey = readPrepassFingerprint(data.sourceFingerprint, sourceByteLength);
         publishedContentKey = prepassKey ?? store.source.contentKey;
         fingerprintChosen = true;
         // Report the actual choice, not readiness observed later on the host.
-        parseLiteLog.debug(`source fingerprint: origin=${prepassKey === undefined ? 'parser' : 'prepass'} bytes=${source.byteLength}`);
+        parseLiteLog.debug(`source fingerprint: origin=${prepassKey === undefined ? 'parser' : 'prepass'} bytes=${sourceByteLength}`);
       }
       return publishedContentKey ?? null;
     };
     let georeferencing: ReturnType<typeof extractGeoreferencingOnDemand> | undefined;
-    // `source` is the SAB-backed payload — `parseColumnar` accepts
-    // `ArrayBuffer | SharedArrayBuffer` so no cast is needed.
-    const dataStore: IfcDataStore = await parser.parseColumnar(source, {
+    const dataStore: IfcDataStore = await parser.parseColumnar(sourceInput, {
       // Inside a worker, spawning another worker for scan is wasteful.
       disableWorkerScan: true,
       wasmApi,
@@ -308,7 +308,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const memory: ParserMemorySnapshot = {
       jsHeapBytes: readJsHeapBytes(),
       transportBytes,
-      sourceBytes: source.byteLength,
+      sourceBytes: sourceByteLength,
       parseTimeMs: performance.now() - startedAt,
     };
     finishParseTrace(trace, parseSpan, { entities: dataStore.entityCount });

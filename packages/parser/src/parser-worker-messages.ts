@@ -7,15 +7,16 @@
  */
 
 import type { ParserMemorySnapshot } from './data-store-transport.js';
+import type { IfcSourceTransfer } from './source-bytes.js';
 import type { IndexTransportMode, WorkerStorePayload } from './worker-index-publication.js';
 
-/** Input message: pass the SAB-backed source bytes and an opaque request id. */
+/** Input message: pass either a SAB or a blocked source transfer and an opaque request id. */
 export interface ParserWorkerInputMessage {
   type: 'parse';
   sourceFingerprint?: SharedArrayBuffer;
   indexTransport?: IndexTransportMode;
   id: string;
-  source: SharedArrayBuffer;
+  source: SharedArrayBuffer | IfcSourceTransfer;
   /** Optional yieldIntervalMs override (forwarded to parseColumnar). */
   yieldIntervalMs?: number;
   /** Defer indexing of property atoms (huge-file mode). */

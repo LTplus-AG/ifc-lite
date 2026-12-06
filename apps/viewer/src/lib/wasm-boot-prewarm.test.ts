@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { wasmBootPrewarm } from './wasm-boot-prewarm.js';
+import { wasmBootPrewarm } from '../../vite-plugins/wasm-boot-prewarm.js';
 
 function runTransform(bundle: Record<string, unknown>, base = '/'): string | { html: string; tags: Array<{ tag: string; children: string; injectTo: string }> } {
   const plugin = wasmBootPrewarm();

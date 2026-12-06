@@ -52,8 +52,12 @@ export class PhotorealPreviewScale {
   private last: number | undefined;
   private gaps: number[] = [];
   private smoothWindows = 0;
-  /** Skip the window after a change: rebuilding the preview target costs frames. */
-  private settling = false;
+  /**
+   * Skip the window after a change (rebuilding the preview target costs
+   * frames) and the first of each drag, the very first included: right
+   * after shader compilation previews are slow for reasons the scale cannot fix.
+   */
+  private settling = true;
   private readonly window: number;
 
   constructor(private readonly options: PreviewScaleOptions) {
@@ -85,7 +89,7 @@ export class PhotorealPreviewScale {
     this.last = undefined;
     this.gaps = [];
     this.smoothWindows = 0;
-    this.settling = false;
+    this.settling = true;
   }
 
   /**

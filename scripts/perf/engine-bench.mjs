@@ -270,12 +270,11 @@ function main() {
     };
     results.push(row);
 
-    const nmt = summary.speedupsWarm.ifclite_native_mt ?? summary.speedupsCold.ifclite_native_mt;
-    const wmt = summary.speedupsWarm.ifclite_wasm_mt ?? summary.speedupsCold.ifclite_wasm_mt;
-    const wst = summary.speedupsWarm.ifclite_wasm_st ?? summary.speedupsCold.ifclite_wasm_st;
+    const ratios = opts.warmIters > 0 ? summary.speedupsWarm : summary.speedupsCold;
+    const formatRatio = (engine) => ratios[engine]?.toFixed(3) ?? 'n/a';
     process.stderr.write(
       `  -> ratios vs best(${summary.bestCompetitorWarm?.engine ?? 'n/a'}): `
-      + `natMT=${nmt ?? 'n/a'}x wasmMT=${wmt ?? 'n/a'}x wasmST=${wst ?? 'n/a'}x `
+      + `natMT=${formatRatio('ifclite_native_mt')}x wasmMT=${formatRatio('ifclite_wasm_mt')}x wasmST=${formatRatio('ifclite_wasm_st')}x `
       + `cov=${summary.coverage.ifclite_native_mt?.counts ? 'OK' : summary.coverage.ifclite_native_mt?.reason ?? 'n/a'}\n`,
     );
 

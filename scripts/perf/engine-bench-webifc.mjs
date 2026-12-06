@@ -128,7 +128,7 @@ function measureOnce(WebIFC, api, typeIdToName, bytes, captureForVolume) {
         });
         geom.delete();
       }
-      if (list.length > 0) captured.set(mesh.expressID, list);
+      if (list.some(({ indices }) => indices.length >= 3)) captured.set(mesh.expressID, list);
     });
     let totalVol = 0;
     for (const list of captured.values()) totalVol += computeProductVolumeM3(list);
@@ -142,6 +142,7 @@ function measureOnce(WebIFC, api, typeIdToName, bytes, captureForVolume) {
     tGeomMs,
     tTotalMs: tParseMs + tQueryMs + tGeomMs,
     products,
+    productIds: captured ? [...captured.keys()].sort((a, b) => a - b) : null,
     vertices,
     triangles,
     volumeM3,

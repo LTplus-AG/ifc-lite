@@ -96,7 +96,7 @@ def measure_once(path: str, threads: int, kernel: str, compute_volume: bool) -> 
                 ifc_type = model.by_id(shape.id).is_a()
                 by_type[ifc_type] = by_type.get(ifc_type, 0) + 1
                 if captured is not None:
-                    captured.append((verts, faces, shape.transformation.matrix))
+                    captured.append((shape.id, verts, faces, shape.transformation.matrix))
             if not iterator.next():
                 break
     t_geom_ms = (time.perf_counter() - tg0) * 1000.0
@@ -104,7 +104,7 @@ def measure_once(path: str, threads: int, kernel: str, compute_volume: bool) -> 
     volume_m3 = None
     if captured is not None:
         vol_sum = 0.0
-        for verts, faces, mat in captured:
+        for _, verts, faces, mat in captured:
             v_arr = np.asarray(verts, dtype=np.float64).reshape(-1, 3)
             f_arr = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
             m_arr = np.asarray(mat, dtype=np.float64).reshape(-1)
@@ -117,6 +117,7 @@ def measure_once(path: str, threads: int, kernel: str, compute_volume: bool) -> 
         "tGeomMs": t_geom_ms,
         "tTotalMs": t_parse_ms + t_query_ms + t_geom_ms,
         "products": products,
+        "productIds": sorted({entry[0] for entry in captured}) if captured is not None else None,
         "vertices": vertices,
         "triangles": triangles,
         "volumeM3": volume_m3,

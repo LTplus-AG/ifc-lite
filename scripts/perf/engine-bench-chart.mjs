@@ -36,16 +36,13 @@ function fmtMs(ms) {
 function pickEngineMs(row, engineKey, mode = 'warm') {
   const e = row?.engines?.[engineKey];
   if (!e || e.error) return null;
-  const preferred = mode === 'cold' ? e.coldMs?.total : e.warmMs?.total;
-  const fallback = mode === 'cold' ? e.warmMs?.total : e.coldMs?.total;
-  return typeof preferred === 'number' ? preferred : (typeof fallback === 'number' ? fallback : null);
+  return (mode === 'cold' ? e.coldMs?.total : e.warmMs?.total) ?? null;
 }
 
 function pickSpeedup(row, engineKey, mode = 'warm') {
   const map = mode === 'cold' ? row?.summary?.speedupsCold : row?.summary?.speedupsWarm;
-  const alt = mode === 'cold' ? row?.summary?.speedupsWarm : row?.summary?.speedupsCold;
-  const v = map?.[engineKey] ?? alt?.[engineKey];
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const v = map?.[engineKey];
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
 }
 
 export function buildRatioSvg(rows, options = {}) {
@@ -60,7 +57,7 @@ export function buildRatioSvg(rows, options = {}) {
       row: r,
       ratio: pickSpeedup(r, engineKey, mode),
       beforeRatio: beforeMap ? pickSpeedup(beforeMap.get(r.rel), engineKey, mode) : null,
-      cov: r.summary?.coverage?.[engineKey]?.counts ?? true,
+      cov: r.summary?.coverage?.[engineKey]?.counts ?? false,
     }))
     .filter((d) => d.ratio !== null)
     .sort((a, b) => a.ratio - b.ratio);
@@ -137,7 +134,7 @@ export function renderHtmlReport(report, options = {}) {
   const beforeMap = before ? new Map((before.results ?? []).map((r) => [r.rel, r])) : null;
 
   const ratios = rows
-    .filter((r) => r.summary?.coverage?.[engineKey]?.counts ?? true)
+    .filter((r) => r.summary?.coverage?.[engineKey]?.counts)
     .map((r) => pickSpeedup(r, engineKey, mode))
     .filter((v) => v !== null);
   const gm = roundTo(geoMean(ratios), 2);
@@ -208,7 +205,7 @@ export function renderHtmlReport(report, options = {}) {
   <div class="kpis">
     <div class="kpi"><div class="lbl">Geo-mean speedup</div><div class="val">${gm !== null ? `${gm}x` : '—'}</div></div>
     <div class="kpi"><div class="lbl">Worst-file ratio</div><div class="val">${worst !== null ? `${worst}x` : '—'}</div></div>
-    <div class="kpi"><div class="lbl">Files &ge; ${target}x goal</div><div class="val">${hitTarget}/${ratios.length}</div></div>
+    <div class="kpi"><div class="lbl">Files &ge; ${target}x goal</div><div class="val">${hitTarget}/${rows.length}</div></div>
     <div class="kpi"><div class="lbl">Geometry coverage OK</div><div class="val">${covOk}/${rows.length}</div></div>
   </div>
   <div class="panel">${svg}</div>

@@ -177,11 +177,31 @@ describe('engine-bench-summary & pool helpers', () => {
     const ios = aggregateEngine([
       { version: '0.9', threads: 8, products: 83, vertices: 1000, triangles: 22000, mode: 'warm', tParseMs: 50, tGeomMs: 40, tTotalMs: 90, volumeM3: 310.0 },
     ], null);
-    const summary = computeFileRatios({ ifclite_native_mt: nat, webifc: web, ifcopenshell_mt: ios });
+    const productIds = Array.from({ length: 83 }, (_, index) => index + 1);
+    const summary = computeFileRatios({
+      ifclite_native_mt: { ...nat, productIds },
+      webifc: { ...web, productIds },
+      ifcopenshell_mt: { ...ios, productIds },
+    });
     assert.equal(summary.bestCompetitorWarm.engine, 'ifcopenshell_mt');
     assert.equal(summary.bestCompetitorWarm.ms, 90);
     assert.ok(Math.abs(summary.speedupsWarm.ifclite_native_mt - 90 / 22) < 1e-2);
     assert.equal(summary.coverage.ifclite_native_mt.counts, true);
+  });
+
+  it('requires the same product ids and compares each timing mode independently', () => {
+    const sample = { products: 2, triangles: 24, volumeM3: 2, warmMs: { total: 1 } };
+    const summary = computeFileRatios({
+      ifclite_native_mt: { ...sample, productIds: [1, 2], coldMs: { total: 2 } },
+      webifc: { ...sample, productIds: [1, 2] },
+      ifcopenshell_mt: { ...sample, productIds: [1, 3] },
+    });
+    assert.equal(summary.coverage.ifclite_native_mt.counts, false);
+    assert.match(summary.coverage.ifclite_native_mt.reason, /#3/);
+    assert.equal(summary.bestCompetitorCold, null);
+    assert.equal(summary.speedupsCold.ifclite_native_mt, null);
+    assert.equal(computeCoverageVerdict(sample, null).counts, false);
+    assert.equal(computeCoverageVerdict({ ...sample, volumeM3: null }, sample).counts, false);
   });
 
   it('concatenates Uint32Array job chunks in order', () => {

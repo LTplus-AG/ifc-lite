@@ -188,7 +188,7 @@ export function computeCoverageVerdict(candidate, reference, opts = {}) {
     return { counts: false, reason: 'candidate-failed', productRatio: 0, triangleRatio: 0, volumeRatio: null };
   }
   if (!reference || reference.error) {
-    return { counts: true, reason: 'no-reference', productRatio: null, triangleRatio: null, volumeRatio: null };
+    return { counts: false, reason: 'no-reference', productRatio: null, triangleRatio: null, volumeRatio: null };
   }
   const refProds = reference.products ?? 0;
   const refTris = reference.triangles ?? 0;
@@ -241,6 +241,9 @@ export function computeCoverageVerdict(candidate, reference, opts = {}) {
   }
   if (effectiveRefTris > 0 && triangleRatio < minTriangleRatio) {
     failures.push(`tris ${candTris}/${effectiveRefTris} (${(triangleRatio * 100).toFixed(1)}%)`);
+  }
+  if (typeof effectiveRefVol === 'number' && effectiveRefVol > 1e-4 && volumeRatio === null) {
+    failures.push('missing candidate volume');
   }
   if (volumeRatio !== null && volumeRatio < minVolumeRatio) {
     failures.push(`vol ${candVol.toFixed(2)}/${effectiveRefVol.toFixed(2)}m3 (${(volumeRatio * 100).toFixed(1)}%)`);

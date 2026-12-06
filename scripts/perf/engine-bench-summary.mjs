@@ -7,7 +7,7 @@
  * for `scripts/perf/engine-bench.mjs`.
  */
 
-import { computeCoverageVerdict, median, roundTo } from './engine-bench-metrics.mjs';
+import { computeCoverageVerdict, median } from './engine-bench-metrics.mjs';
 
 export function aggregateEngine(samples, error) {
   if (samples.length === 0) return { error: error || 'no-samples' };
@@ -19,19 +19,20 @@ export function aggregateEngine(samples, error) {
     version: last.version,
     threads: last.threads,
     products: last.products,
+    productIds: withVol?.productIds ?? null,
     vertices: last.vertices,
     triangles: last.triangles,
     volumeM3: withVol ? withVol.volumeM3 : null,
     coldMs: {
-      parse: roundTo(median(cold.map((s) => s.tParseMs)), 2),
-      geom: roundTo(median(cold.map((s) => s.tGeomMs)), 2),
-      total: roundTo(median(cold.map((s) => s.tTotalMs)), 2),
+      parse: median(cold.map((s) => s.tParseMs)),
+      geom: median(cold.map((s) => s.tGeomMs)),
+      total: median(cold.map((s) => s.tTotalMs)),
       n: cold.length,
     },
     warmMs: {
-      parse: roundTo(median(warm.map((s) => s.tParseMs)), 2),
-      geom: roundTo(median(warm.map((s) => s.tGeomMs)), 2),
-      total: roundTo(median(warm.map((s) => s.tTotalMs)), 2),
+      parse: median(warm.map((s) => s.tParseMs)),
+      geom: median(warm.map((s) => s.tGeomMs)),
+      total: median(warm.map((s) => s.tTotalMs)),
       n: warm.length,
     },
     error: error || null,
@@ -40,9 +41,7 @@ export function aggregateEngine(samples, error) {
 
 export function pickTime(entry, preferWarm = true) {
   if (!entry || entry.error) return null;
-  if (preferWarm && typeof entry.warmMs?.total === 'number') return entry.warmMs.total;
-  if (typeof entry.coldMs?.total === 'number') return entry.coldMs.total;
-  return null;
+  return (preferWarm ? entry.warmMs?.total : entry.coldMs?.total) ?? null;
 }
 
 export function computeFileRatios(enginesMap) {
@@ -54,6 +53,10 @@ export function computeFileRatios(enginesMap) {
     || (!enginesMap.webifc?.error && enginesMap.webifc)
     || null;
   const altRef = (ref && ref !== enginesMap.webifc && !enginesMap.webifc?.error && enginesMap.webifc) || null;
+  const successfulReferences = competitors.map((engine) => enginesMap[engine]).filter((entry) => entry && !entry.error);
+  const referenceIds = successfulReferences.length > 0 && successfulReferences.every((entry) => Array.isArray(entry.productIds))
+    ? new Set(successfulReferences.flatMap((entry) => entry.productIds))
+    : null;
 
   const bestFor = (preferWarm) => {
     let bestEngine = null;
@@ -65,7 +68,7 @@ export function computeFileRatios(enginesMap) {
         bestEngine = c;
       }
     }
-    return bestEngine ? { engine: bestEngine, ms: roundTo(bestMs, 2) } : null;
+    return bestEngine ? { engine: bestEngine, ms: bestMs } : null;
   };
 
   const bestWarm = bestFor(true);
@@ -77,11 +80,25 @@ export function computeFileRatios(enginesMap) {
   for (const eng of ours) {
     const e = enginesMap[eng];
     if (!e) continue;
-    coverage[eng] = computeCoverageVerdict(e, ref, { altReference: altRef });
+    const verdict = computeCoverageVerdict(e, ref, { altReference: altRef });
+    if (verdict.counts) {
+      if (!referenceIds || !Array.isArray(e.productIds)) {
+        verdict.counts = false;
+        verdict.reason = 'missing product identity evidence';
+      } else {
+        const candidateIds = new Set(e.productIds);
+        const missingIds = [...referenceIds].filter((id) => !candidateIds.has(id));
+        if (missingIds.length > 0) {
+          verdict.counts = false;
+          verdict.reason = `missing ${missingIds.length} reference products (e.g. #${missingIds.slice(0, 5).join(', #')})`;
+        }
+      }
+    }
+    coverage[eng] = verdict;
     const tw = pickTime(e, true);
     const tc = pickTime(e, false);
-    speedupsWarm[eng] = bestWarm && tw && tw > 0 ? roundTo(bestWarm.ms / tw, 3) : null;
-    speedupsCold[eng] = bestCold && tc && tc > 0 ? roundTo(bestCold.ms / tc, 3) : null;
+    speedupsWarm[eng] = bestWarm && tw > 0 ? bestWarm.ms / tw : null;
+    speedupsCold[eng] = bestCold && tc > 0 ? bestCold.ms / tc : null;
   }
 
   const referenceEngine = ref

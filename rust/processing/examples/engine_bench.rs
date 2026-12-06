@@ -41,6 +41,7 @@ struct RunRow {
     t_geom_ms: f64,
     t_total_ms: f64,
     products: usize,
+    product_ids: Option<Vec<u32>>,
     vertices: usize,
     triangles: usize,
     volume_m3: Option<f64>,
@@ -177,7 +178,18 @@ fn compute_product_volume_m3(meshes: &[&MeshData]) -> f64 {
     (signed / 6.0).abs()
 }
 
-fn summarize_meshes(meshes: &[MeshData], compute_volume: bool) -> (usize, usize, usize, usize, usize, Option<f64>, BTreeMap<String, usize>) {
+struct MeshSummary {
+    products: usize,
+    product_ids: Option<Vec<u32>>,
+    vertices: usize,
+    triangles: usize,
+    walls: usize,
+    slabs: usize,
+    volume_m3: Option<f64>,
+    by_type: BTreeMap<String, usize>,
+}
+
+fn summarize_meshes(meshes: &[MeshData], compute_volume: bool) -> MeshSummary {
     let mut by_type: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_product: FxHashMap<u32, Vec<&MeshData>> = FxHashMap::default();
     let mut vertices = 0usize;
@@ -208,7 +220,21 @@ fn summarize_meshes(meshes: &[MeshData], compute_volume: bool) -> (usize, usize,
         let sum: f64 = by_product.values().map(|ms| compute_product_volume_m3(ms)).sum();
         (sum * 1e6).round() / 1e6
     });
-    (by_product.len(), vertices, triangles, walls, slabs, volume_m3, by_type)
+    let product_ids = compute_volume.then(|| {
+        let mut ids: Vec<_> = by_product.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    });
+    MeshSummary {
+        products: by_product.len(),
+        product_ids,
+        vertices,
+        triangles,
+        walls,
+        slabs,
+        volume_m3,
+        by_type,
+    }
 }
 
 fn main() {
@@ -248,8 +274,7 @@ fn main() {
         let result = process(&bytes, &req, &mut ());
         let wall_ms = t0.elapsed().as_secs_f64() * 1000.0;
         let compute_vol = cli.compute_volume && iter == cli.iters - 1;
-        let (products, vertices, triangles, walls, slabs, volume_m3, by_type) =
-            summarize_meshes(&result.meshes, compute_vol);
+        let summary = summarize_meshes(&result.meshes, compute_vol);
         let mode = cli.mode_label.clone().unwrap_or_else(|| {
             if cli.warmup == 0 && iter == 0 {
                 "cold".to_string()
@@ -269,13 +294,14 @@ fn main() {
             t_query_ms: 0.0,
             t_geom_ms: result.stats.geometry_time_ms as f64,
             t_total_ms: wall_ms,
-            products,
-            vertices,
-            triangles,
-            volume_m3,
-            walls,
-            slabs,
-            by_type,
+            products: summary.products,
+            product_ids: summary.product_ids,
+            vertices: summary.vertices,
+            triangles: summary.triangles,
+            volume_m3: summary.volume_m3,
+            walls: summary.walls,
+            slabs: summary.slabs,
+            by_type: summary.by_type,
         });
     }
 

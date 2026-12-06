@@ -1,4 +1,6 @@
-// SPDX-License-Identifier: MPL-2.0
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 /**
  * Select and score actual reverse patches against a clean control and a disposable checkout.
  *
@@ -18,7 +20,7 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +32,7 @@ const testPath = /(?:^|\/)(?:tests?\.rs|tests?\/|generated\/)|_tests?\.rs$/;
 const isProductionPath = (path) => sourcePath.test(path) && !testPath.test(path);
 const propertyTarget = 'historical_properties';
 const baselineTarget = { core: 'fuzz_regressions', geometry: 'csg_property_test' };
+const defaultSeed = '532742915'; // 0x1fc_10303, matching historical_properties/common.rs.
 const sampleSize = 30;
 
 function git(cwd, ...args) {
@@ -101,14 +104,25 @@ function prepare(input, destination) {
   });
 }
 
-function run(command, args, cwd) {
+export function buildRunEnv(baseEnv, target) {
+  const env = Object.fromEntries(
+    Object.entries(baseEnv).filter(([key]) => !key.startsWith('PROPTEST_')),
+  );
+  env.IFC_PROPERTIES_DEEP = '0';
+  env.PROPTEST_DISABLE_FAILURE_PERSISTENCE = '1';
+  env.CARGO_BUILD_JOBS = baseEnv.CARGO_BUILD_JOBS ?? '4';
+  if (target && target !== propertyTarget) {
+    // Baseline suites do not hardcode an RngSeed; pin them without overriding
+    // historical_properties's compiled-in Config seed.
+    env.PROPTEST_RNG_SEED = defaultSeed;
+  }
+  return env;
+}
+
+function run(command, args, cwd, target) {
   return spawnSync(command, args, {
     cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 600_000,
-    env: {
-      ...process.env, IFC_PROPERTIES_DEEP: '0', PROPTEST_RNG_SEED: '332983043',
-      PROPTEST_DISABLE_FAILURE_PERSISTENCE: '1',
-      CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '4',
-    },
+    env: buildRunEnv(process.env, target),
   });
 }
 
@@ -150,11 +164,12 @@ function runTests(checkout, targets) {
   ], checkout);
   if (build.error && build.error.code !== 'ETIMEDOUT') throw build.error;
   const artifacts = parseCargoMessages(build.stdout ?? '');
-  if (build.status !== 0) {
+  if (build.status !== 0 || build.error || build.signal) {
     const diagnostics = artifacts.filter((entry) => entry.reason === 'compiler-message')
       .map((entry) => entry.message.rendered).join('');
+    const failure = build.error?.message ?? (build.signal ? 'Terminated by signal ' + build.signal : '');
     return Object.fromEntries(targets.map((target) => [target, {
-      verdict: 'inconclusive', output: (diagnostics + '\n' + (build.stderr ?? '')).trim(),
+      verdict: 'inconclusive', output: [failure, diagnostics, build.stderr ?? ''].filter(Boolean).join('\n').trim(),
     }]));
   }
   const results = {};
@@ -162,7 +177,7 @@ function runTests(checkout, targets) {
     const executable = artifacts.find((entry) => entry.reason === 'compiler-artifact'
       && entry.target.name === target && entry.executable)?.executable;
     if (!executable) throw new Error('Cargo did not build ' + target);
-    const test = run(executable, [], checkout);
+    const test = run(executable, [], checkout, target);
     results[target] = classifyLibtest(test);
   }
   return results;
@@ -173,8 +188,17 @@ function score(sample, destination) {
   const commit = git(root, 'rev-parse', 'HEAD');
   // Two controls share one source tree and one compilation. Verify that the
   // branch still has exactly the base's source and pre-existing witnesses.
-  git(root, 'diff', '--exit-code', base, commit, '--', 'Cargo.toml', 'Cargo.lock',
-    'rust/core', 'rust/geometry/src', 'rust/geometry/Cargo.toml', 'rust/geometry/tests/csg_property_test.rs');
+  const controlDiff = spawnSync('git', [
+    'diff', '--exit-code', '--stat', base, commit, '--', 'Cargo.toml', 'Cargo.lock',
+    'rust/core', 'rust/geometry/src', 'rust/geometry/Cargo.toml', 'rust/geometry/tests/csg_property_test.rs',
+  ], { cwd: root, encoding: 'utf8' });
+  if (controlDiff.error) throw controlDiff.error;
+  if (controlDiff.status !== 0) {
+    throw new Error(
+      'HEAD differs from sample base ' + base + ' in production or baseline files:\n'
+      + (controlDiff.stdout || controlDiff.stderr).trim(),
+    );
+  }
   const results = { base, commit, results: [] };
   withCheckout(commit, (checkout) => {
     const selected = records.filter((row) => row.applicable);
@@ -226,17 +250,25 @@ const historicalClasses = new Map([
   ['Boolean topology and openings', 'solid'],
 ]);
 
-function runHistoricalWitness(checkout, commit, witness) {
-  git(checkout, 'checkout', '--quiet', '--detach', commit);
+export function readCommittedWitness(repoRoot, commit, gitPath) {
+  return execFileSync('git', ['show', commit + ':' + gitPath], {
+    cwd: repoRoot, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function runHistoricalWitness(checkout, sourceCommit, targetCommit, witness) {
+  git(checkout, 'checkout', '--quiet', '--detach', targetCommit);
   const entry = join(checkout, witnessDirectory + '.rs');
-  const paths = ['common', witness].map((name) => join(witnessDirectory, name + '.rs'));
-  const targets = paths.map((path) => join(checkout, path));
+  const gitPaths = ['common', witness].map((name) => witnessDirectory + '/' + name + '.rs');
+  const targets = gitPaths.map((path) => join(checkout, path));
   if ([entry, ...targets].some((path) => existsSync(path))) {
     return { verdict: 'inconclusive', output: 'Historical tree already contains a witness path' };
   }
   mkdirSync(join(checkout, witnessDirectory), { recursive: true });
   try {
-    for (const [index, path] of paths.entries()) copyFileSync(join(root, path), targets[index]);
+    for (const [index, gitPath] of gitPaths.entries()) {
+      writeFileSync(targets[index], readCommittedWitness(root, sourceCommit, gitPath));
+    }
     // The per-class entry and witness bytes are identical on both sides.
     writeFileSync(entry, [
       '#[allow(dead_code)]', '#[path = "historical_properties/common.rs"]', 'mod common;',
@@ -284,8 +316,8 @@ function scorePairs(input, destination) {
         } else {
           git(checkout, 'merge-base', '--is-ancestor', landed, control);
           for (const witness of witnesses) {
-            const fixed = runHistoricalWitness(checkout, landed, witness);
-            const before = fixed.verdict === 'passed' ? runHistoricalWitness(checkout, parent, witness) : undefined;
+            const fixed = runHistoricalWitness(checkout, commit, landed, witness);
+            const before = fixed.verdict === 'passed' ? runHistoricalWitness(checkout, commit, parent, witness) : undefined;
             row.witnesses[witness] = { fixed, before, verdict: pairVerdict(fixed, before) };
           }
           const verdicts = Object.values(row.witnesses).map((entry) => entry.verdict);

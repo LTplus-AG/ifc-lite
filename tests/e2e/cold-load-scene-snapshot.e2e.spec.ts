@@ -49,7 +49,8 @@ interface LoadSummary {
 
 /** Open the fixture in a fresh page and wait until the load is complete and the store settled. */
 async function openFixture(page: Page, fixture: string): Promise<void> {
-  if (page.url() === 'about:blank') await page.goto('/?perfTrace=1');
+  // Exercise the legacy IndexedDB W2 scene-snapshot fallback explicitly (`perf.opfsCache=0`).
+  if (page.url() === 'about:blank') await page.goto('/?perfTrace=1&perf.opfsCache=0');
   await page.waitForFunction(() => Boolean((globalThis as Record<string, unknown>).__ifc_lite_viewer_store__));
   // A page that already loaded a file still holds that load's (finished) trace: wait for this one.
   const previous = await page.evaluate(() => (globalThis as Record<string, any>).__IFC_LITE_LOAD_TRACE__?.latest()?.loadId ?? null);

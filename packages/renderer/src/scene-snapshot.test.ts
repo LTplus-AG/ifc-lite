@@ -66,8 +66,49 @@ describe('scene snapshot format', () => {
   // If this fails you changed what a batch's bytes mean: bump
   // SCENE_SNAPSHOT_REVISION as well as these values, or stale snapshots draw garbage.
   it('pins the layout constants behind the revision', () => {
-    assert.deepStrictEqual([SCENE_SNAPSHOT_REVISION, BATCH_CONSTANTS.BYTES_PER_VERTEX, LOD_MIN_TRIANGLES], [4, 28, 500]);
-    assert.strictEqual(sceneSnapshotPolicy(true, false, null), '4|28|q|nolod|nochunk');
-    assert.strictEqual(sceneSnapshotPolicy(false, true, { cellSize: 40 }), `4|28|f|lod${LOD_MIN_TRIANGLES}|40`);
+    assert.deepStrictEqual([SCENE_SNAPSHOT_REVISION, BATCH_CONSTANTS.BYTES_PER_VERTEX, LOD_MIN_TRIANGLES], [5, 28, 500]);
+    assert.strictEqual(sceneSnapshotPolicy(true, false, null), '5|28|q|nolod|nochunk');
+    assert.strictEqual(sceneSnapshotPolicy(false, true, { cellSize: 40 }), `5|28|f|lod${LOD_MIN_TRIANGLES}|40`);
+  });
+
+  it('round-trips optional compact GPU pages with LOD1 buffers and 16-byte aligned zero-copy views', async () => {
+    const base = snapshot();
+    const withCompact: SceneSnapshot = {
+      ...base,
+      compactPages: [{
+        key: 'compact~0,0,0~grey~L10',
+        colorKey: 'compact~0,0,0~grey~L10#c0',
+        color: [0.5, 0.5, 0.5, 1],
+        origin: [0, 0, 0],
+        bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+        quantized: { min: [0, 0, 0], step: 2 ** -10 },
+        normalModes: true,
+        expressIds: new Uint32Array([11, 12]),
+        vertexData: new Uint8Array(36).fill(7),
+        indices: new Uint16Array([0, 1, 2, 0]),
+        lodParts: [{ bounds: { min: [0, 0, 0], max: [1, 1, 1] }, lod0Start: 0, lod0Count: 3, lod1: true, lod1Start: 0, lod1Count: 3 }],
+        lod1Indices: new Uint16Array([0, 1, 2, 0]),
+        lod1VertexData: new Uint8Array(36).fill(3),
+      }],
+    };
+    const raw = await encodeSceneSnapshot(withCompact).arrayBuffer();
+    const decoded = decodeSceneSnapshot(raw);
+    assert.ok(decoded?.compactPages && decoded.compactPages.length === 1);
+    assert.deepStrictEqual(decoded.compactPages[0].expressIds, withCompact.compactPages![0].expressIds);
+    assert.deepStrictEqual(decoded.compactPages[0].vertexData, withCompact.compactPages![0].vertexData);
+    assert.deepStrictEqual(decoded.compactPages[0].indices, withCompact.compactPages![0].indices);
+    assert.deepStrictEqual(decoded.compactPages[0].lodParts, withCompact.compactPages![0].lodParts);
+    assert.deepStrictEqual(decoded.compactPages[0].lod1Indices, withCompact.compactPages![0].lod1Indices);
+    assert.deepStrictEqual(decoded.compactPages[0].lod1VertexData, withCompact.compactPages![0].lod1VertexData);
+    assert.strictEqual(decoded.compactPages[0].normalModes, true);
+
+    // Zero-copy decoding from a 16-byte-aligned Uint8Array subview (OPFS gpu.bin path)
+    const padded = new Uint8Array(raw.byteLength + 32);
+    padded.set(new Uint8Array(raw), 16);
+    const subview = padded.subarray(16, 16 + raw.byteLength);
+    const fromView = decodeSceneSnapshot(subview);
+    assert.ok(fromView?.compactPages && fromView.compactPages.length === 1);
+    assert.strictEqual(fromView.compactPages[0].vertexData.buffer, padded.buffer);
+    assert.strictEqual(decodeSceneSnapshot(padded.subarray(4, 4 + raw.byteLength)), null);
   });
 });

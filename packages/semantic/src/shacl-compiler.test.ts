@@ -255,6 +255,16 @@ SELECT $this WHERE { $this <urn:p> ?v }""" ] .
     expect(relIriSparql.checks[0].query).toContain('<items$this>');
     expect(relIriSparql.checks[0].query).not.toContain('<items?this>');
 
+    // Adjacent variables (`$this$PATH ?v`) are distinct SPARQL tokens and both must be substituted.
+    const adjacentVarsSparql = compileShaclShapes(`${PREFIXES}
+      ex:AdjVars a sh:PropertyShape ;
+        sh:targetNode ex:w1 ;
+        sh:path ex:height ;
+        sh:sparql [ sh:select "SELECT $this WHERE { $this$PATH ?v }" ] .
+    `);
+    expect(adjacentVarsSparql.checks[0].query).toContain('?this<https://example.invalid/code#height>');
+    expect(adjacentVarsSparql.checks[0].query).not.toContain('$PATH');
+
     expect(() => compileShaclShapes(`${PREFIXES}
       ex:NodePathSparql a sh:NodeShape ;
         sh:targetNode ex:w1 ;

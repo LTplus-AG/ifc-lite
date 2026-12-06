@@ -275,4 +275,39 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     const bs = stitch.blockStoreByteSource(blockedSource);
     expect(bs.read(0, file.size)).toEqual(bytes);
   });
+
+  it('produces distinct SHA-256 contentKeys for distinct verbatim files when WebCrypto is unavailable', async () => {
+    expect(stitch.assembleBlockedSource).toBeDefined();
+    const blockSize = stitch.FILE_SHARD_BLOCK_SIZE;
+    const fileA = new Uint8Array(blockSize).fill(0x41);
+    const fileB = new Uint8Array(blockSize).fill(0x42);
+    const a1 = await stitch.assembleBlockedSource([
+      { compressedBlocks: fileA, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
+    ], blockSize);
+    const a2 = await stitch.assembleBlockedSource([
+      { compressedBlocks: fileA, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
+    ], blockSize);
+    const b1 = await stitch.assembleBlockedSource([
+      { compressedBlocks: fileB, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
+    ], blockSize);
+    expect(a1.placementIdentity).toBeUndefined();
+    expect(a1.blockedSource.contentKey).toMatch(/^blocked-sha256-[0-9a-f]{64}$/);
+    expect(a1.blockedSource.contentKey).toBe(a2.blockedSource.contentKey);
+    expect(a1.blockedSource.contentKey).not.toBe(b1.blockedSource.contentKey);
+
+    // Cross-check the pure-JS SHA-256 fallback digest against WebCrypto SHA-256.
+    const header = new Uint8Array(12);
+    const dv = new DataView(header.buffer);
+    dv.setUint32(4, blockSize >>> 0, false);
+    dv.setUint32(8, 1, false);
+    const idx = Uint32Array.from([0, blockSize]);
+    const idxBytes = new Uint8Array(idx.buffer);
+    const combined = new Uint8Array(12 + 1 + idxBytes.byteLength + fileA.byteLength);
+    combined.set(header, 0);
+    combined.set(Uint8Array.from([1]), 12);
+    combined.set(idxBytes, 13);
+    combined.set(fileA, 13 + idxBytes.byteLength);
+    const webHash = Buffer.from(await crypto.subtle.digest('SHA-256', combined)).toString('hex');
+    expect(a1.blockedSource.contentKey).toBe(`blocked-sha256-${webHash}`);
+  });
 });

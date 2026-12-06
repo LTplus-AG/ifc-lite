@@ -9,8 +9,8 @@
 //! classification-relevant entities), and stitches chunks in exact file order
 //! using the validated byte-offset handoff protocol from `parallel_scan::native`.
 
-use super::entity_index::{IndexBuilder, ProcessingIndex};
-use super::scan::{is_texture_map_keyword, Scan};
+use super::super::entity_index::{IndexBuilder, ProcessingIndex};
+use super::{is_texture_map_keyword, Scan};
 use crate::scan::ScanClass;
 use ifc_lite_core::EntityScanner;
 use rayon::prelude::*;

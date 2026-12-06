@@ -123,8 +123,9 @@ export class RendererDrawStream {
    * still draws; otherwise return every batch.
    */
   begin(device: GPUDevice, pipeline: RenderPipeline, batches: readonly BatchedMesh[], revision: number, epoch: string, cell: number, inputs: StreamEligibilityInputs,
-    mode: OpaqueDrawMode): readonly BatchedMesh[] {
+    mode: OpaqueDrawMode, allowEngage = true): readonly BatchedMesh[] {
     this.active = null;
+    if (!allowEngage) return batches;
     // Unsettled (a load, an unload, a model move): free the old arena, proxies and worker now.
     if (!this.gate.settled(batches, this.config, revision, inputs.requestRender)) { this.dropStream(); return batches; }
     const stream = (this.stream ??= new DrawStream(device, pipeline, this.config));

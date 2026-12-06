@@ -55,6 +55,7 @@ export class PickingManager {
     private camera: Camera;
     private scene: Scene;
     private picker: Picker | null;
+    private pickerFactory: (() => Picker | null) | null = null;
     private pickerEpoch = 0;
     private canvas: HTMLCanvasElement;
     private createMeshFromDataFn: (meshData: MeshData) => GpuUploadOutcome<void>;
@@ -106,13 +107,19 @@ export class PickingManager {
         this.pointPickProvider = provider;
     }
 
-    /**
-     * Update the picker reference (e.g., after init)
-     */
+    /** Update the picker reference (e.g., after init) */
     setPicker(picker: Picker | null): void {
         if (this.picker !== picker) this.pickerEpoch++;
         this.picker = picker;
+        if (picker === null) this.pickerFactory = null;
     }
+
+    /** Register a lazy picker builder so Picker pipelines compile on first pick. */
+    setPickerFactory(factory: (() => Picker | null) | null): void {
+        if (this.picker !== null) this.pickerEpoch++;
+        this.picker = null; this.pickerFactory = factory;
+    }
+    private ensurePicker(): Picker | null { return this.picker ?? (this.picker = this.pickerFactory?.() ?? null); }
 
     /**
      * Choose the route for a pick, shared by `pick()` and `pickRect()`, and
@@ -173,11 +180,12 @@ export class PickingManager {
      * These are scaled internally to match the actual canvas pixel dimensions.
      */
     async pick(x: number, y: number, options?: PickOptions, clip?: PickClipState | null): Promise<PickResult | null> {
-        if (!this.picker || !isPointRteFrameAvailable(this.camera)) {
+        if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) {
             return null;
         }
-
-        const picker = this.picker, pickerEpoch = this.pickerEpoch;
+        const picker = this.ensurePicker();
+        if (!picker) return null;
+        const pickerEpoch = this.pickerEpoch;
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         // Scale CSS pixel coordinates to pick-texture texels (see pickViewport).
         const viewport = this.pickViewport();
@@ -288,8 +296,10 @@ export class PickingManager {
         options?: PickOptions,
         clip?: PickClipState | null,
     ): Promise<Set<number>> {
-        if (!this.picker || !isPointRteFrameAvailable(this.camera)) return new Set();
-        const picker = this.picker, pickerEpoch = this.pickerEpoch;
+        if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) return new Set();
+        const picker = this.ensurePicker();
+        if (!picker) return new Set();
+        const pickerEpoch = this.pickerEpoch;
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         const viewport = this.pickViewport();
         if (!viewport) return new Set();

@@ -85,10 +85,10 @@ export class OverlayThemeApplier {
   }
 
   /** Re-apply the current theme to freshly (re)created renderers, e.g. from `init()`. */
-  reapply(sectionPlaneRenderer: SectionPlaneRenderer, section2DOverlayRenderer: Section2DOverlayRenderer): void {
-    section2DOverlayRenderer.setOverlayLineColor(this.theme.overlayLine);
-    sectionPlaneRenderer.setPlaneColor(this.theme.sectionPlane);
-    if (this.clashLinesFollowTheme) section2DOverlayRenderer.setClashBoxLineColor(this.theme.clashOverlap);
+  reapply(sectionPlaneRenderer: SectionPlaneRenderer | null, section2DOverlayRenderer: Section2DOverlayRenderer | null): void {
+    section2DOverlayRenderer?.setOverlayLineColor(this.theme.overlayLine);
+    sectionPlaneRenderer?.setPlaneColor(this.theme.sectionPlane);
+    if (this.clashLinesFollowTheme) section2DOverlayRenderer?.setClashBoxLineColor(this.theme.clashOverlap);
   }
 
   /** The clash box / contact-line colour: `color` when given, else the theme's `clashOverlap`, followed from now on. */

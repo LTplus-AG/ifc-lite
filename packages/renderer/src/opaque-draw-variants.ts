@@ -96,13 +96,13 @@ export class OpaqueDrawVariants {
     private readonly bases: Readonly<Record<OpaqueDrawKind, GPURenderPipelineDescriptor>>,
   ) {}
 
-  /** The ready twin for `mode`, or null (draw with the base pipeline) while it compiles, failed, or `mode` is the base. */
-  get(kind: OpaqueDrawKind, mode: OpaqueDrawMode): GPURenderPipeline | null {
+  /** The ready twin for `mode`, or null (draw with the base pipeline) while it compiles, failed, `allowBuild` is false, or `mode` is the base. */
+  get(kind: OpaqueDrawKind, mode: OpaqueDrawMode, allowBuild = true): GPURenderPipeline | null {
     if (this.destroyed || (!mode.discardFree && mode.objectId)) return null;
     const key = `${kind}:${mode.discardFree ? 1 : 0}${mode.objectId ? 1 : 0}`;
     const ready = this.built.get(key);
     if (ready) return ready;
-    if (!this.requested.has(key)) {
+    if (allowBuild && !this.requested.has(key)) {
       this.requested.add(key);
       this.build(key, kind, mode);
     }

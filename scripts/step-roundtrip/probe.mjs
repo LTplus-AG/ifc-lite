@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MPL-2.0
+
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { compareStep } from './compare.mjs';
+import { byteView, indexStep, StepReadError } from './records.mjs';
+import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './property.mjs';
+
+const [workspace, root, rawEntry] = process.argv.slice(2);
+const entry = JSON.parse(rawEntry);
+const load = (name) => import(join(workspace, 'packages', name, 'dist/index.js'));
+const fail = (cause, error) => ({ status: 'fail', cause, detail: error?.message });
+const blocked = (cause) => ({ status: 'blocked', cause });
+
+async function probe() {
+  const bytes = await readFile(join(root, entry.path));
+  if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
+    return { input: blocked('fixture digest mismatch') };
+  }
+
+  const parser = await load('parser');
+  if (/\.ifcx$/i.test(entry.path)) {
+    // The CLI convert route validates STEP before schema conversion.
+    return { ifcxViaIfc4: await reverseAttempt(parser, bytes) };
+  }
+
+  let store;
+  let source;
+  try {
+    source = await parser.validateStepInput(bytes, entry.path);
+    const buffer = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
+    store = await new parser.IfcParser().parseColumnar(buffer);
+    parser.assertParsedEntities(store, source, entry.path);
+  } catch (error) {
+    return { input: fail('STEP loader refused input', error) };
+  }
+
+  const { StepExporter, Ifc5Exporter } = await load('export');
+  const options = { schema: store.schemaVersion };
+  let save;
+  try {
+    const start = performance.now();
+    const output = new StepExporter(store).export(options).content;
+    const exportMs = performance.now() - start;
+    save = { ...compareStep(source, output, { allowRenumbering: false }), exportMs,
+      originalBytesIdentical: Buffer.compare(bytes, output) === 0 };
+  } catch (error) {
+    save = fail('STEP writer threw', error);
+  }
+
+  let property;
+  try {
+    const model = indexStep(byteView(source));
+    const target = !model.duplicateIds.size && chooseProperty(model);
+    if (target) {
+      const { MutablePropertyView } = await load('mutations');
+      const { PropertyValueType } = await load('data');
+      const view = new MutablePropertyView(null, 'roundtrip-probe');
+      view.setOnDemandExtractor((id) => parser.extractPropertiesOnDemand(store, id));
+      const { hostId, psetName, propName } = target;
+      const effectiveSet = view.getForEntity(hostId).filter((set) => set.name === psetName);
+      const match = effectiveSet.length === 1
+        && effectiveSet[0].properties.filter((prop) => prop.name === propName).length === 1;
+      if (match) {
+        view.setProperty(hostId, psetName, propName, EDIT_VALUE, PropertyValueType.Label);
+        property = comparePropertyEdit(model, new StepExporter(store, view).export(options).content, target);
+      }
+    }
+    property ??= blocked('no unambiguous occurrence IfcLabel edit in probe pool');
+  } catch (error) {
+    property = error instanceof StepReadError
+      ? blocked('property probe cannot frame source')
+      : fail('property edit or writer threw', error);
+  }
+
+  let ifc4ViaIfcx;
+  if (store.schemaVersion === 'IFC4') {
+    try {
+      const { content } = new Ifc5Exporter(store).export({ onlyTreeEntities: false, onlyKnownProperties: false });
+      ifc4ViaIfcx = await reverseAttempt(parser, new TextEncoder().encode(content));
+    } catch (error) {
+      ifc4ViaIfcx = fail('IFCX writer threw', error);
+    }
+  }
+  return { schema: store.schemaVersion, save, property, ifc4ViaIfcx };
+}
+
+async function reverseAttempt(parser, bytes) {
+  try {
+    await parser.validateStepInput(bytes, 'IFCX intermediate');
+    return blocked('IFCX input requires a STEP reconstruction route');
+  } catch (error) {
+    return { ...blocked('CLI convert loader only accepts STEP'), detail: error.message };
+  }
+}
+
+const write = console.log;
+console.log = console.warn = (...values) => console.error(...values);
+try {
+  write(JSON.stringify(await probe()));
+} catch (error) {
+  write(JSON.stringify({ input: fail(error.code === 'ENOENT' ? 'fixture or build missing' : 'probe error', error) }));
+}

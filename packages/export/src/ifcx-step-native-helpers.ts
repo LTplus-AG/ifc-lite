@@ -18,10 +18,8 @@ export interface IfcxGeoref {
   crsName: string; Eastings: number; Northings: number; OrthogonalHeight: number;
   XAxisAbscissa: number; XAxisOrdinate: number; Scale: number;
 }
-type Mat4 = [
-  [number, number, number, number], [number, number, number, number],
-  [number, number, number, number], [number, number, number, number],
-];
+type Vec4 = [number, number, number, number];
+type Mat4 = [Vec4, Vec4, Vec4, Vec4];
 
 let ifc4ClassCache: Map<string, Ifc4ClassInfo> | undefined;
 
@@ -42,11 +40,7 @@ export function getIfc4ClassTable(): Map<string, Ifc4ClassInfo> {
   for (const e of entities) byName.set(e.name, e);
 
   const isDescendantOf = (name: string, root: string): boolean => {
-    let cur = byName.get(name);
-    while (cur) {
-      if (cur.name === root) return true;
-      cur = cur.parent ? byName.get(cur.parent) : undefined;
-    }
+    for (let cur = byName.get(name); cur; cur = cur.parent ? byName.get(cur.parent) : undefined) if (cur.name === root) return true;
     return false;
   };
 
@@ -82,9 +76,19 @@ export function deterministicGuid(seed: string, used: Set<string>): string {
 export function truncateLabel(value: string, maxChars = 255): string {
   if (value.length <= maxChars) return value;
   let end = maxChars;
-  const prev = value.charCodeAt(end - 1);
-  if (prev >= 0xd800 && prev <= 0xdbff) end--;
+  if (value.charCodeAt(end - 1) >= 0xd800 && value.charCodeAt(end - 1) <= 0xdbff) end--;
   return value.slice(0, end);
+}
+
+/** Clamp a label to `<= maxChars` while keeping distinct raw names unique within `used`. */
+export function uniqueTruncatedLabel(raw: string, used: Set<string>, maxChars = 255): string {
+  const base = truncateLabel(raw, maxChars);
+  if (!used.has(base)) { used.add(base); return base; }
+  for (let n = 2; ; n++) {
+    const suffix = `_${n}`;
+    const cand = `${truncateLabel(raw, maxChars - suffix.length)}${suffix}`;
+    if (!used.has(cand)) { used.add(cand); return cand; }
+  }
 }
 
 export const stepText = (value: string | undefined): string =>
@@ -193,22 +197,17 @@ function readLocalMatrix(node: ComposedNode | undefined): Mat4 | undefined {
   return m as Mat4;
 }
 
+export function hasNonIdentityLocalTransform(node: ComposedNode): boolean {
+  const m = readLocalMatrix(node);
+  return m ? m.some((row, r) => row.some((v, c) => Math.abs(v - (r === c ? 1 : 0)) > 1e-12)) : false;
+}
+
 function mulMat4(a: Mat4, b: Mat4): Mat4 {
-  const out: number[][] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
-    }
-  }
-  return out as Mat4;
+  return [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((c) => a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c])) as Mat4;
 }
 
 /** Compose ancestor `usd::xformop` 4x4 row-major matrices (`local * parent`) into a world transform. */
-export function resolveWorldMatrix(
-  path: string | undefined,
-  composed: Map<string, ComposedNode>,
-  parentPathOf: Map<string, string>,
-): Mat4 | undefined {
+export function resolveWorldMatrix(path: string | undefined, composed: Map<string, ComposedNode>, parentPathOf: Map<string, string>): Mat4 | undefined {
   if (path === undefined) return undefined;
   let acc: Mat4 | undefined;
   const seen = new Set<string>();
@@ -223,12 +222,7 @@ export function resolveWorldMatrix(
 }
 
 /** Emit an `IfcLocalPlacement` from a composed 4x4 row-major world matrix (overflow-safe & reusing `originAxis`). */
-export function emitLocalPlacement(
-  mat: Mat4 | undefined,
-  originPt: number,
-  originAxis: number,
-  emit: (body: string) => number,
-): number {
+export function emitLocalPlacement(mat: Mat4 | undefined, originPt: number, originAxis: number, emit: (body: string) => number): number {
   let axisId = originAxis;
   if (mat) {
     const tx = mat[3][0], ty = mat[3][1], tz = mat[3][2];
@@ -258,11 +252,7 @@ export function emitLocalPlacement(
 }
 
 /** Emit native `IfcCartesianPointList3D` + `IfcTriangulatedFaceSet` (and optional `IfcStyledItem`). */
-export function emitStyledTriangleFaceSet(
-  mesh: ExactTriangleMesh,
-  compAttrs: Map<string, unknown> | undefined,
-  emit: (body: string) => number,
-): number {
+export function emitStyledTriangleFaceSet(mesh: ExactTriangleMesh, compAttrs: Map<string, unknown> | undefined, emit: (body: string) => number): number {
   const ptList = mesh.points.map((p) => `(${formatStepReal(p[0])},${formatStepReal(p[1])},${formatStepReal(p[2])})`).join(',');
   const ptsId = emit(`IFCCARTESIANPOINTLIST3D((${ptList}));`);
   const triParts: string[] = [];
@@ -296,10 +286,7 @@ export function encodeStepDocument(lines: string[], stamp: string, author: strin
   const parts: Uint8Array[] = [encoder.encode(`${headerLines.join('\n')}\n`)];
   for (let i = 0; i < lines.length; i += 2048) parts.push(encoder.encode(`${lines.slice(i, i + 2048).join('\n')}\n`));
   parts.push(encoder.encode('ENDSEC;\nEND-ISO-10303-21;\n'));
-  let totalBytes = 0;
-  for (const part of parts) totalBytes += part.byteLength;
-  const content = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const part of parts) { content.set(part, offset); offset += part.byteLength; }
+  const content = new Uint8Array(parts.reduce((sum, p) => sum + p.byteLength, 0));
+  for (let offset = 0, i = 0; i < parts.length; i++) { content.set(parts[i], offset); offset += parts[i].byteLength; }
   return content;
 }

@@ -40,7 +40,7 @@ function makeNativeIfcx(): IfcxFile & { customMeta: string } {
       { path: 'space-1', attributes: { [ATTR.CLASS]: { code: 'IfcSpace', uri: 'u' }, 'bsi::ifc::prop::Name': 'Room', [ATTR.MATERIAL]: { code: 'Air', uri: 'u' } } },
       { path: 'virt-1', attributes: { [ATTR.CLASS]: { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::prop::Name': 'Virt', [ATTR.MATERIAL]: { code: 'Ghost', uri: 'u' } } },
       {
-        path: 'wall-1', inherits: { style: 'style-proto' }, extraField: 'kept-node-field',
+        path: 'wall-1', inherits: { style: 'style-proto' }, children: { shiftedMesh: 'shifted-child' }, extraField: 'kept-node-field',
         attributes: {
           [ATTR.CLASS]: { code: 'IfcWallStandardCase', uri: 'u' }, 'bsi::ifc::prop::Name': longName, 'bsi::ifc::prop::Description': 'Exterior',
           'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true,
@@ -52,6 +52,7 @@ function makeNativeIfcx(): IfcxFile & { customMeta: string } {
         },
       } as IfcxFile['data'][number],
       { path: 'wall-1', attributes: { [ATTR.MESH]: TRI, 'acme::custom::note': null } },
+      { path: 'shifted-child', attributes: { [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [10, 0, 0, 1]] }, [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
       { path: 'open-1', attributes: { [ATTR.CLASS]: { code: 'IfcOpeningElement', uri: 'u' }, [ATTR.MESH]: { $stepMeshRef: 999 } } },
       { path: 'quad-node', attributes: { [ATTR.CLASS]: { code: 'IfcBridgePart', uri: 'u' }, [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2, 3], faceVertexCounts: [4] } } },
     ],
@@ -67,32 +68,33 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
 
     expect(text).toContain("FILE_SCHEMA(('IFC4'));");
     expect(text).toContain("FILE_NAME('model.ifc','2026-06-01T12:00:00'");
-    expect(text).toContain('IFCPROJECT(');
-    expect(text).toContain('IFCWALL(');
-    expect(text).toContain('IFCMAPCONVERSION(');
-    expect(text).toContain('IFCSTYLEDITEM(');
+    expect(text).toContain('IFCPROJECT('); expect(text).toContain('IFCWALL(');
+    expect(text).toContain('IFCMAPCONVERSION('); expect(text).toContain('IFCSTYLEDITEM(');
     expect(text).toContain("'Pset_WallCommon'");
-    // Express guards: no spatial/virtual materials, no float/huge IFCINTEGER, no deleted mesh proxy, no orphan IfcOpeningElement
+    // Both >255-char properties survive with disambiguated labels; translated mesh child keeps its own proxy + composed world transform
+    expect(text).toContain('IFCINTEGER(42)'); expect(text).toContain('IFCINTEGER(99)');
+    expect(text).toContain("'shifted-child'");
+    expect(text).toContain('IFCCARTESIANPOINT((10.5,-2.25,0.))'); expect(text).toContain('IFCCARTESIANPOINT((1.E+161,-2.25,0.))');
     expect(text).toContain("IFCMATERIAL('Concrete',$,$);");
-    expect(text).not.toContain("IFCMATERIAL('Air'");
-    expect(text).not.toContain("IFCMATERIAL('Ghost'");
-    expect(text).not.toContain('IFCINTEGER(3.14)');
-    expect(text).not.toContain('IFCINTEGER(1e+25)');
-    expect(text).toContain('IFCREAL(3.14)');
-    expect(text).not.toContain("'IfcXMeshGeometry'");
-    expect(text).not.toContain('IFCOPENINGELEMENT(');
-    // Mesh floats live only in IFCCARTESIANPOINTLIST3D, never duplicated inside IfcLite_IfcxDocument
+    expect(text).not.toContain("IFCMATERIAL('Air'"); expect(text).not.toContain("IFCMATERIAL('Ghost'");
+    expect(text).not.toContain('IFCINTEGER(3.14)'); expect(text).not.toContain('IFCINTEGER(1e+25)');
+    expect(text).toContain('IFCREAL(3.14)'); expect(text).not.toContain("'IfcXMeshGeometry'"); expect(text).not.toContain('IFCOPENINGELEMENT(');
     const psetIdx = text.indexOf('IfcxChunk_0');
     expect(psetIdx).toBeGreaterThan(0);
-    expect(text.slice(0, psetIdx)).toContain('4.125');
-    expect(text.slice(psetIdx)).not.toContain('4.125');
+    expect(text.slice(0, psetIdx)).toContain('4.125'); expect(text.slice(psetIdx)).not.toContain('4.125');
 
     const store = await parseStep(step.content);
     const restored = new Ifc5Exporter(store).export({ preserveStep: true });
     const after = JSON.parse(restored.content) as IfcxFile & { customMeta?: string };
     expect(after).toEqual(doc);
-    expect(restored.stats.meshCount).toBe(1);
+    expect(restored.stats.meshCount).toBe(2);
     expect(composeIfcx(after).get('open-1')?.attributes.get(ATTR.MESH)).toEqual({ $stepMeshRef: 999 });
+    // Filtering flags (includeGeometry: false, includeProperties: false) are never bypassed by restoration
+    const noGeom = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });
+    expect(noGeom.stats.meshCount).toBe(0);
+    expect((JSON.parse(noGeom.content) as IfcxFile).data.some((n) => n.attributes && ATTR.MESH in n.attributes)).toBe(false);
+    const noProps = JSON.parse(new Ifc5Exporter(store).export({ preserveStep: true, includeProperties: false }).content) as IfcxFile;
+    expect(noProps.data.some((n) => Object.keys(n.attributes ?? {}).some((k) => k.includes('IsExternal')))).toBe(false);
 
     // Re-hydrated PnIndex remapping, IFC4X3 TagList slot, and malformed STEP geometry rejection
     const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));').replace(/IFCCARTESIANPOINTLIST3D\(\(([^;]+)\)\);/, "IFCCARTESIANPOINTLIST3D(($1),('a','b','c','d'));");

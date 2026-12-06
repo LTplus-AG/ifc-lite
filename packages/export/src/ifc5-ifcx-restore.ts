@@ -216,7 +216,7 @@ export function tryRestoreIfcxFromStep(
   mutationView: MutablePropertyView | null,
   options: Ifc5ExportOptions,
 ): Ifc5ExportResult | undefined {
-  if (!options.preserveStep || options.visibleOnly) return undefined;
+  if (!options.preserveStep || options.visibleOnly || options.includeGeometry === false || options.includeProperties === false) return undefined;
   let projectId: number | null = null;
   for (let i = 0; i < dataStore.entities.count; i++) {
     if (dataStore.entities.typeEnum[i] === IfcTypeEnum.IfcProject) { projectId = dataStore.entities.expressId[i]; break; }

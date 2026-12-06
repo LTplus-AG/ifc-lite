@@ -20,9 +20,9 @@ import { ATTR, composeIfcx, parseV5aKey, type ComposedNode, type IfcClass, type 
 import type { IfcxToStepResult } from './ifcx-to-step.js';
 import {
   asExactTriangleMesh, deterministicGuid, emitLocalPlacement, emitStyledTriangleFaceSet,
-  encodeStepDocument, getIfc4ClassTable, normalizeStepTimestamp, readIfcxGeoreference,
-  resolveWorldMatrix, serializePropertyNominal, splitUtf16Safe, STANDARD_CASE_BASE,
-  stepLabel, stepText, truncateLabel,
+  encodeStepDocument, getIfc4ClassTable, hasNonIdentityLocalTransform, normalizeStepTimestamp,
+  readIfcxGeoreference, resolveWorldMatrix, serializePropertyNominal, splitUtf16Safe,
+  STANDARD_CASE_BASE, stepLabel, stepText, truncateLabel, uniqueTruncatedLabel,
 } from './ifcx-step-native-helpers.js';
 
 export const IFCX_DOC_PSET_NAME = 'IfcLite_IfcxDocument';
@@ -157,7 +157,7 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
         const cur = stack.pop()!;
         if (seen.has(cur.path)) continue;
         seen.add(cur.path);
-        if (typeof (cur.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code === 'string') continue;
+        if (typeof (cur.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code === 'string' || hasNonIdentityLocalTransform(cur)) continue;
         const childFs = faceSetByPath.get(cur.path);
         if (childFs !== undefined) { claimedFaceSets.add(childFs); nodeFaceSetSet.add(childFs); }
         for (const kid of cur.children.values()) stack.push(kid);
@@ -197,6 +197,9 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     if (isSpatial) spatialEntityPaths.add(node.path);
 
     const psets = new Map<string, Map<string, string>>();
+    const psetNameByRaw = new Map<string, string>();
+    const usedPsetNames = new Set<string>();
+    const usedPropNamesByPset = new Map<string, Set<string>>();
     for (const [k, v] of node.attributes) {
       if (k === 'bsi::ifc::prop::Name' || k === 'bsi::ifc::prop::Description' || k === 'bsi::ifc::prop::ObjectType') continue;
       const v5a = parseV5aKey(k);
@@ -204,13 +207,13 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
       const rawProp = v5a ? v5a.name : k.startsWith(ATTR.PROP_PREFIX) ? k.slice(ATTR.PROP_PREFIX.length) : undefined;
       if (!rawPset || !rawProp) continue;
       const nominal = serializePropertyNominal(v);
-      if (!nominal) continue;
-      const psetName = truncateLabel(rawPset);
-      const propName = truncateLabel(rawProp);
-      if (psetName.length === 0 || propName.length === 0) continue;
+      if (!nominal || truncateLabel(rawPset).length === 0 || truncateLabel(rawProp).length === 0) continue;
+      let psetName = psetNameByRaw.get(rawPset);
+      if (psetName === undefined) psetNameByRaw.set(rawPset, psetName = uniqueTruncatedLabel(rawPset, usedPsetNames));
       let props = psets.get(psetName);
-      if (!props) psets.set(psetName, props = new Map());
-      props.set(propName, nominal);
+      let usedProps = usedPropNamesByPset.get(psetName);
+      if (!props) { psets.set(psetName, props = new Map()); usedPropNamesByPset.set(psetName, usedProps = new Set()); }
+      props.set(uniqueTruncatedLabel(rawProp, usedProps!), nominal);
     }
     for (const [psetName, props] of psets) {
       if (props.size === 0) continue;

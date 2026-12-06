@@ -126,7 +126,6 @@ async function reverseAttempt(parser, bytes) {
     parser.assertParsedEntities(store, validStep, 'IFCX->IFC4 intermediate');
     const restored = new Ifc5Exporter(store).export({
       preserveStep: true,
-      includeGeometry: false,
       prettyPrint: false,
     });
     const roundtripMs = performance.now() - start;

@@ -156,4 +156,18 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     ]);
     expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
   });
+
+  it('a new property recorded before a predefined set is renamed to share the name stays on the ordinary set (#12375)', () => {
+    let renamed = false;
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: renamed ? 'Twin' : 'Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    view.setProperty(60, 'Twin', 'Added', 'x', PropertyValueType.String);
+    renamed = true;
+    const sets = view.getForEntity(60);
+    expect(sets.find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
+    expect(sets.find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Other', 'Added']);
+  });
 });

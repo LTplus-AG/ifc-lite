@@ -34,16 +34,16 @@ export interface SetClaims<S> {
 export function computeSetClaims<S extends { name: string }>(
   sets: readonly S[],
   membersOf: (set: S) => readonly { name: string }[],
-  /** A set that answers false never claims an existing member's edits; it still counts as the first instance of its name. */
+  /** A set that answers false never claims edits (existing or new members). */
   claimsMembers: (set: S) => boolean = () => true,
 ): SetClaims<S> {
   const claimingInstanceForMember = new Map<string, S>();
   const firstInstanceOfSetName = new Map<string, S>();
   for (const set of sets) {
+    if (!claimsMembers(set)) continue;
     if (!firstInstanceOfSetName.has(set.name)) {
       firstInstanceOfSetName.set(set.name, set);
     }
-    if (!claimsMembers(set)) continue;
     for (const member of membersOf(set)) {
       const claimKey = `${set.name}:${member.name}`;
       if (!claimingInstanceForMember.has(claimKey)) {

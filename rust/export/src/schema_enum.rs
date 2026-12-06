@@ -271,6 +271,7 @@ impl ConversionChecks {
             return checks;
         }
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
+        checks.structural.nesting = crate::schema_port_nesting::PortNesting::scan(content, from, to, kept);
         match (from, to) {
             ("IFC2X3", "IFC4") => {
                 let data = ifc_lite_core::EntityScanner::new(content).position();
@@ -297,7 +298,7 @@ impl ConversionChecks {
 
     /// Whether the writer leaves out this source record: a conversion consumed it.
     pub(crate) fn drops(&self, id: u32) -> bool {
-        self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.values.drops(id)
+        self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.nesting.drops(id) || self.structural.values.drops(id)
     }
 
     /// Append the records a conversion created, then finish `body`; the change in record count.

@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { trackExportCompleted } from '@/lib/analytics';
+import { isFeatureEnabled } from '@/lib/features';
 import { isAbortError } from '@/lib/runs/abort';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { activeModelName, downloadBlob, modelExportFilename } from '@/lib/export/download';
@@ -25,7 +26,7 @@ import {
   exportPhotorealStill, photorealAvailable, photorealExportLimits, photorealViewportSize, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
 import {
-  PHOTOREAL_EXPORT_MIN_DIMENSION, PhotorealExportSizeError, photorealExportSize, photorealExportSizeProblem,
+  PHOTOREAL_EXPORT_MIN_DIMENSION, PHOTOREAL_UNKNOWN_LIMITS, PhotorealExportSizeError, photorealExportSize, photorealExportSizeProblem,
   type PhotorealExportLimits, type PhotorealExportPreset, type PhotorealExportSizeProblem,
 } from '@/lib/photoreal/photoreal-export-size';
 import { PHOTOREAL_QUALITY_PRESETS } from '@/lib/photoreal/photoreal-settings';
@@ -36,10 +37,17 @@ import { useViewerStore } from '@/store';
 import { ExportDialogShell, type ExportDialogShellActivity, type ExportDialogShellResult } from './ExportDialogShell';
 
 const PRESETS: readonly PhotorealExportPreset[] = ['viewport', '1080p', '4k', 'custom'];
-/** Before Render mode starts, only the size's own shape can be checked. */
-const UNKNOWN_LIMITS: PhotorealExportLimits = { maxDimension: Infinity, maxPixels: Infinity };
 
-export function RenderStillExportDialog({ surface, trigger }: { surface: ExportSurface; trigger?: React.ReactNode }) {
+interface RenderExportDialogProps { surface: ExportSurface; trigger?: React.ReactNode }
+
+/** Render exports need export and Render mode on, on every UI surface: the menus gate on export.files, the export registry on view.render. */
+const renderExportsEnabled = (): boolean => isFeatureEnabled('export.files') && isFeatureEnabled('view.render');
+
+export function RenderStillExportDialog(props: RenderExportDialogProps) {
+  return renderExportsEnabled() ? <RenderExportDialog {...props} /> : null;
+}
+
+function RenderExportDialog({ surface, trigger }: RenderExportDialogProps) {
   const { t } = useTranslation();
   const available = useSyncExternalStore(subscribePhotoreal, photorealAvailable, photorealAvailable);
   const settings = useSyncExternalStore(subscribePhotorealSettings, getPhotorealSettings, getPhotorealSettings);
@@ -56,7 +64,7 @@ export function RenderStillExportDialog({ surface, trigger }: { surface: ExportS
   const filename = modelExportFilename(activeModelName(useViewerStore.getState()), 'png', '_render');
   const size = photorealExportSize(preset, viewport, custom);
   // Known once Render mode has started; the worker reports its device limits.
-  const limits = useSyncExternalStore(subscribePhotoreal, photorealExportLimits, photorealExportLimits) ?? UNKNOWN_LIMITS;
+  const limits = useSyncExternalStore(subscribePhotoreal, photorealExportLimits, photorealExportLimits) ?? PHOTOREAL_UNKNOWN_LIMITS;
   const problem = photorealExportSizeProblem(size, limits);
   const describe = (p: PhotorealExportSizeProblem, l: PhotorealExportLimits) => t(`geometryExport.renderStill.problem.${p}`, {
     min: String(PHOTOREAL_EXPORT_MIN_DIMENSION),

@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { photorealDeviceExportLimits, photorealExportSize, photorealExportSizeProblem } from './photoreal-export-size';
+import { PHOTOREAL_UNKNOWN_LIMITS, photorealDeviceExportLimits, photorealExportSize, photorealExportSizeProblem } from './photoreal-export-size';
 
 // WebGPU's default limits: 8192 px textures, 256 MiB buffers, 128 MiB storage bindings.
 const defaults = photorealDeviceExportLimits({
@@ -19,6 +19,9 @@ describe('photoreal still export size (#12437)', () => {
     assert.deepEqual(photorealExportSize('4k', viewport, custom), { width: 3840, height: 2160 });
     assert.deepEqual(photorealExportSize('viewport', viewport, custom), { width: 1440, height: 900 });
     assert.deepEqual(photorealExportSize('custom', viewport, custom), custom);
+    const fractional = photorealExportSize('custom', viewport, { width: 800.5, height: 600 });
+    assert.deepEqual(fractional, { width: 800.5, height: 600 }, 'a typed fraction is not rounded to a size the user did not ask for');
+    assert.equal(photorealExportSizeProblem(fractional, PHOTOREAL_UNKNOWN_LIMITS), 'tooSmall', 'so the dialog refuses it');
   });
 
   it('fits 1080p in the default limits and 4K in a 512 MiB binding', () => {

@@ -22,6 +22,9 @@ export interface PhotorealExportLimits {
   maxPixels: number;
 }
 
+/** Before Render mode reports its device, only the size's own shape can be checked. */
+export const PHOTOREAL_UNKNOWN_LIMITS: PhotorealExportLimits = { maxDimension: Infinity, maxPixels: Infinity };
+
 const PRESETS: Readonly<Record<'1080p' | '4k', PhotorealExportSize>> = {
   '1080p': { width: 1920, height: 1080 },
   '4k': { width: 3840, height: 2160 },
@@ -56,7 +59,7 @@ export function photorealExportSize(
   custom: PhotorealExportSize,
 ): PhotorealExportSize {
   if (preset === 'viewport') return { width: Math.round(viewport.width), height: Math.round(viewport.height) };
-  if (preset === 'custom') return { width: Math.round(custom.width), height: Math.round(custom.height) };
+  if (preset === 'custom') return custom; // as typed: a fraction is refused, not rounded
   return PRESETS[preset];
 }
 

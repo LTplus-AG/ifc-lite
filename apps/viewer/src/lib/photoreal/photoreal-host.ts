@@ -20,7 +20,7 @@
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
 import {
-  PhotorealExportSizeError, photorealExportSizeProblem, photorealTraceSize,
+  PHOTOREAL_UNKNOWN_LIMITS, PhotorealExportSizeError, photorealExportSizeProblem, photorealTraceSize,
   type PhotorealExportLimits, type PhotorealExportSize,
 } from './photoreal-export-size.js';
 import type { PhotorealExportProgress } from './photoreal-worker-protocol.js';
@@ -183,6 +183,9 @@ export async function exportPhotorealStill(
   signal?: AbortSignal,
 ): Promise<Blob> {
   signal?.throwIfAborted();
+  // A size no device takes (a fraction, below the minimum) is refused before Render mode starts.
+  const shape = photorealExportSizeProblem(size, PHOTOREAL_UNKNOWN_LIMITS);
+  if (shape) throw new PhotorealExportSizeError(shape, PHOTOREAL_UNKNOWN_LIMITS);
   const ticket = generation; // a stop, then another start, must not revive this export
   // Stop works while Render mode starts; the start itself carries on.
   let detach = () => {};

@@ -197,6 +197,8 @@ const historicalClasses = new Map([
   ['Placement composition and coordinate frames', 'mapped'],
   ['Profile and surface tessellation', 'solid'],
   ['Mesh normals and winding', 'solid'],
+  ['Mesh indexing and upload', 'solid'],
+  ['Representation traversal', 'mapped'],
   ['Boolean topology and openings', 'solid'],
 ]);
 

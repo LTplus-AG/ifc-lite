@@ -101,4 +101,56 @@ proptest! {
         let expected = 64. * w * h * d - cw * h * cd;
         prop_assert!((mesh_volume(&result) - expected).abs() < 1e-6);
     }
+
+    // #8186: a joint between abutting cutters is internal to their union.
+    // A batch must remove the same volume in either input order.
+    #[test]
+    fn abutting_cutters_remove_their_union(
+        (a_width, b_width, height, depth) in (1u16..8, 1u16..8, 1u16..8, 1u16..8),
+        (x, y) in (-8i16..8, -8i16..8),
+    ) {
+        let [a, b, h, d] = [a_width, b_width, height, depth].map(f64::from);
+        let (x, y) = (f64::from(x), f64::from(y));
+        let host = extrude_profile(&Profile2D::new(rect(x, y, a + b + 2., h + 2.)), d, None).unwrap();
+        let first = extrude_profile(&Profile2D::new(rect(x + 1., y + 1., a, h)), d + 1., None).unwrap();
+        let second = extrude_profile(&Profile2D::new(rect(x + 1. + a, y + 1., b, h)), d + 1., None).unwrap();
+        let expected = ((a + b + 2.) * (h + 2.) - (a + b) * h) * d;
+        for order in [[&first, &second], [&second, &first]] {
+            let mesh_bridge::BatchSubtract::Cut(mesh) = mesh_bridge::subtract_many(&host, &order) else {
+                return Err(TestCaseError::fail("abutting prisms did not produce a conforming cut"));
+            };
+            prop_assert!((mesh_volume(&mesh) - expected).abs() < 1e-6);
+        }
+    }
+
+    // A merged mesh must retain each piece's triangles in its authored
+    // coordinate frame. Vary vertex counts by merging several prisms, in order.
+    #[test]
+    fn merged_mesh_indices_stay_with_their_source_piece(
+        widths in proptest::collection::vec(1u16..10, 2..8),
+        mirror_order in any::<bool>(),
+    ) {
+        let mut widths = widths;
+        if mirror_order {
+            widths.reverse();
+        }
+        let mut merged = ifc_lite_geometry::Mesh::new();
+        let mut expected = 0.;
+        let mut x = 0.;
+        for width in widths {
+            let width = f64::from(width);
+            let piece = extrude_profile(&Profile2D::new(rect(x, 0., width, 2.)), 3., None).unwrap();
+            let start = merged.indices.len();
+            merged.merge(&piece);
+            prop_assert_eq!(merged.indices.len(), start + piece.indices.len());
+            for &index in &merged.indices[start..] {
+                let point = vector(&merged.positions, index);
+                prop_assert!((x..=x + width).contains(&point.x));
+            }
+            x += width + 1.;
+            expected += width * 6.;
+        }
+        prop_assert!((mesh_volume(&merged) - expected).abs() < 1e-6);
+    }
+
 }

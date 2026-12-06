@@ -79,4 +79,64 @@ proptest! {
         prop_assert_eq!([lo.x, lo.y, lo.z], [tx + dx.min(0), ty, tz + dz.min(0)].map(|v| v as f32));
         prop_assert_eq!([hi.x, hi.y, hi.z], [tx + dx.max(0), ty + h * scale, tz + dz.max(0)].map(|v| v as f32));
     }
+
+    // #9186: each authored occurrence of a map contributes geometry.
+    // The same source may be visited repeatedly at distinct target transforms.
+    #[test]
+    fn shared_representation_keeps_every_mapped_occurrence(
+        width in 1i32..8,
+        gap in 1i32..8,
+        count in 2i32..9,
+        reverse in any::<bool>(),
+    ) {
+        use ifc_lite_geometry::GeometryRouter;
+        use std::fmt::Write;
+
+        let mut records = format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n\
+             #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
+             #3=IFCBLOCK(#2,{width}.,2.,3.);\n\
+             #4=IFCSHAPEREPRESENTATION($,'Body','CSG',(#3));\n\
+             #5=IFCREPRESENTATIONMAP(#2,#4);\n"
+        );
+        let stride = width + gap;
+        let mut items = Vec::new();
+        for occurrence in 0..count {
+            let point = 10 + 3 * occurrence;
+            let operator = point + 1;
+            let item = point + 2;
+            let x = occurrence * stride;
+            writeln!(records,
+                "#{point}=IFCCARTESIANPOINT(({x}.,0.,0.));\n\
+                 #{operator}=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#{point},1.,$);\n\
+                 #{item}=IFCMAPPEDITEM(#5,#{operator});"
+            ).unwrap();
+            items.push(format!("#{item}"));
+        }
+        if reverse {
+            items.reverse();
+        }
+        let items = items.join(",");
+        write!(records,
+            "#100=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',({items}));\n\
+             #101=IFCPRODUCTDEFINITIONSHAPE($,$,(#100));\n\
+             #102=IFCBUILDINGELEMENTPROXY('0000000000000000000000',$,$,$,$,$,#101,$,$);"
+        ).unwrap();
+        let file = super::step_file("IFC4", &records);
+        let mut decoder = EntityDecoder::new(&file);
+        let product = decoder.decode_by_id(102).unwrap();
+        let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
+        let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let mut seen = vec![false; count as usize];
+        for triangle in mesh.indices.chunks_exact(3) {
+            let x = [triangle[0], triangle[1], triangle[2]].map(|vertex| mesh.positions[3 * vertex as usize]);
+            let occurrence = (x[0] / stride as f32).floor() as usize;
+            prop_assert!(occurrence < seen.len());
+            let start = occurrence as f32 * stride as f32;
+            prop_assert!(x.iter().all(|x| (start..=start + width as f32).contains(x)));
+            seen[occurrence] = true;
+        }
+        prop_assert!(seen.into_iter().all(|found| found));
+    }
+
 }

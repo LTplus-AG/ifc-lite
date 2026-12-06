@@ -53,4 +53,40 @@ proptest! {
         let expected = Token::List(ids.into_iter().map(Token::EntityRef).collect());
         prop_assert_eq!(values.as_slice(), &[expected]);
     }
+
+    // D18: the leading digit describes unused bits. Byte-aligned binary
+    // values preserve leading zeroes and both spellings of hexadecimal.
+    #[test]
+    fn step_binary_preserves_bytes_without_consuming_the_next_token(
+        bytes in proptest::collection::vec(any::<u8>(), 0..64),
+        lowercase in any::<bool>(),
+        next_id in 1u32..10_000,
+    ) {
+        use ifc_lite_core::step_encoding::decode_step_binary;
+        use std::fmt::Write;
+        let mut hex = String::from("0");
+        for byte in &bytes {
+            if lowercase {
+                write!(hex, "{byte:02x}").unwrap();
+            } else {
+                write!(hex, "{byte:02X}").unwrap();
+            }
+        }
+        let file = format!(
+            "#10000=IFCBLOBTEXTURE(.T.,.T.,$,$,$,'PNG',\"{hex}\");\n\
+             #{next_id}=IFCCARTESIANPOINT((0.,0.,0.));"
+        );
+        let mut scanner = EntityScanner::new(&file);
+        let (id, _, start, end) = scanner.next_entity()
+            .ok_or_else(|| TestCaseError::fail("scanner lost the texture record"))?;
+        prop_assert_eq!(id, 10_000);
+        prop_assert_eq!(scanner.next_entity().map(|record| record.0), Some(next_id));
+        let (_, _, values) = parse_entity(&file.as_bytes()[start..end])
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let Some(Token::Binary(raw)) = values.get(6) else {
+            return Err(TestCaseError::fail("tokenizer lost the binary literal"));
+        };
+        prop_assert_eq!(decode_step_binary(raw), Some(bytes));
+    }
+
 }

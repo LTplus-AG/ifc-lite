@@ -359,6 +359,10 @@ export default defineConfig(({ mode }) => {
             {
               name: legacyManualChunk,
               priority: 0,
+              // Keep the vendor's lazy-only modules separate from dependencies
+              // shared with the viewer entry. Chunk ownership alone does not
+              // imply that the entry needs the vendor (e.g. ECharts + React).
+              entriesAware: true,
             },
           ],
         },

@@ -9,4 +9,4 @@ The parametric object format for IFCX now lives in
 - the reference evaluator, formerly `rust/param` (`ifc-lite-param`), now the `ifcx-param` crate.
 
 ifc-lite keeps the integration work only, such as the RFC 8785 canonicaliser in
-`packages/ifcx/src/param/` and its shared vectors in `tests/vectors/jcs/`.
+`packages/ifcx/src/param/` and its copy of the RFC 8785 vectors in `tests/vectors/jcs/`.

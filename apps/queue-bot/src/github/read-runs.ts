@@ -50,10 +50,12 @@ const FAILED = new Set(['failure', 'timed_out']);
 
 /**
  * Runs and jobs for each batch tip under test, with a log excerpt for the
- * first few failed jobs. Failed jobs the queue requires get excerpts first,
- * then those a required aggregate gates (`failFast`, policy
- * `queue_ref.fail_fast_jobs`): `classify()` decides the failure policy
- * (rerun, breaker, eject) from them, and any other job's log is only context.
+ * first few failed jobs. Bottom-batch failed required jobs get excerpts first,
+ * followed by the bottom batch's unchecked failed fail-fast jobs (`failFast`,
+ * policy `queue_ref.fail_fast_jobs`), then upper stacked batches' failed
+ * required and fail-fast jobs, other failed jobs, and finally already-checked
+ * non-ejecting fail-fast jobs. `classify()` decides the failure policy from
+ * them, and any other job's log is only context.
  */
 export async function readRuns(
   client: GitHubClient,
@@ -62,8 +64,9 @@ export async function readRuns(
   required: readonly string[],
   failFast: readonly string[] = [],
 ): Promise<RunState[]> {
-  const out: Array<{ run: RunState; raws: readonly RawJob[] }> = [];
-  for (const b of memory.batches) {
+  const out: Array<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }> = [];
+  for (let bi = 0; bi < memory.batches.length; bi++) {
+    const b = memory.batches[bi];
     if (b.status !== 'testing' || b.refSha === null) continue;
     const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
     for (const run of res.data.workflow_runs) {
@@ -81,6 +84,7 @@ export async function readRuns(
           jobs: (raws ?? []).map(toJob),
         },
         raws: raws ?? [],
+        bottom: bi === 0,
       });
     }
   }
@@ -95,9 +99,16 @@ export async function readRuns(
       for (const n of names) set.add(n);
     }
   }
-  // Rank 3 places non-ejecting fail-fast jobs already read in an earlier tick behind unread jobs.
-  const rank = (run: RunState, name: string): number =>
-    required.includes(name) ? 0 : jobNameMatches(name, failFast) ? (checked.get(`${run.runId}#${run.attempt}`)?.has(name) ? 3 : 1) : 2;
+  // Bottom-batch required (0) and unchecked fail-fast (1) outrank upper stacked batches (2/3),
+  // other failed jobs (4), and non-ejecting fail-fast jobs already checked in an earlier tick (5).
+  const rank = (run: RunState, bottom: boolean, name: string): number => {
+    if (required.includes(name)) return bottom ? 0 : 2;
+    if (jobNameMatches(name, failFast)) {
+      if (checked.get(`${run.runId}#${run.attempt}`)?.has(name)) return 5;
+      return bottom ? 1 : 3;
+    }
+    return 4;
+  };
   await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
   return out.map((o) => o.run);
 }
@@ -127,22 +138,23 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
 
 /**
  * Spends the tick's `MAX_EXCERPTS` log reads on failed jobs across every run read, lowest
- * `rank` first, then in run and job order. Ranking across runs (not run by run) keeps
- * failed advisory jobs in an earlier run on the tip from using the allowance before a
- * required or fail-fast job in a later run is read. A failed job without an excerpt records
- * why (`logError`), so the classifier and the audit trail can tell "no log" from "log said nothing".
+ * `rank` first, then in run and job order. Ranking bottom-batch required and unchecked
+ * fail-fast jobs ahead of upper stacked batches and advisory failures keeps an upper
+ * batch or earlier advisory failure from starving the bottom batch (the only batch that
+ * can fail fast). A failed job without an excerpt records why (`logError`), so the
+ * classifier and the audit trail can tell "no log" from "log said nothing".
  */
 async function addExcerpts(
-  runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[] }>,
-  rank: (run: RunState, name: string) => number,
+  runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[]; bottom: boolean }>,
+  rank: (run: RunState, bottom: boolean, name: string) => number,
   read: (jobId: number) => Promise<JobLogResult>,
 ): Promise<void> {
-  const failed = runs.flatMap(({ run, raws }, r) =>
+  const failed = runs.flatMap(({ run, raws, bottom }, r) =>
     raws
-      .map((raw, i) => ({ raw, run, job: run.jobs[i], order: r * 1_000_000 + i }))
+      .map((raw, i) => ({ raw, run, bottom, job: run.jobs[i], order: r * 1_000_000 + i }))
       .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion)),
   );
-  failed.sort((a, b) => rank(a.run, a.raw.name) - rank(b.run, b.raw.name) || a.order - b.order);
+  failed.sort((a, b) => rank(a.run, a.bottom, a.raw.name) - rank(b.run, b.bottom, b.raw.name) || a.order - b.order);
   let excerpts = 0;
   for (const { raw, job } of failed) {
     if (excerpts >= MAX_EXCERPTS || raw.id === undefined) {

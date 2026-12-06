@@ -7231,7 +7231,7 @@
     "#82=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#81);",
     "#83=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('x'),$);",
     "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_Dup',$,(#83));",
-    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "#85=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',#5,$,$,(#8),#84);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7287,7 +7287,7 @@
     "#82=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#81);",
     "#83=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('x'),$);",
     "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_TwoRels',$,(#83));",
-    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "#85=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',#5,$,$,(#8),#84);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7343,7 +7343,7 @@
     "#81=IFCPROPERTYSET('5typeSetGlobalId000001',#5,'Pset_Typed',$,(#80));",
     "#83=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('x'),$);",
     "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_Typed',$,(#83));",
-    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "#85=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#84);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7401,8 +7401,8 @@
     "#81=IFCPROPERTYSET('5typeSetGlobalId000001',#5,'Pset_Typed',$,(#80));",
     "#82=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#81);",
     "#83=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('x'),$);",
-    "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_TwoRels',$,(#83));",
-    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "#84=IFCPROPERTYSET('3twoRelSetGlobalId0001',#5,'Pset_TwoRels',$,(#83));",
+    "#85=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',#5,$,$,(#8),#84);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]
@@ -7461,8 +7461,8 @@
     "#62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',#5,$,$,(#8,#9),#61);",
     "#63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',#5,$,$,(#8),#61);",
     "#83=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('x'),$);",
-    "#84=IFCPROPERTYSET('<GUID>',#5,'Pset_Typed',$,(#83));",
-    "#85=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#8),#84);",
+    "#84=IFCPROPERTYSET('5typeSetGlobalId000001',#5,'Pset_Typed',$,(#83));",
+    "#85=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#84);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

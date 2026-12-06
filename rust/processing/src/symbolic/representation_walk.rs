@@ -68,6 +68,7 @@ pub(super) fn emit_shape_representation(
 pub(super) fn walk_own_representations(
     entity: &ifc_lite_core::DecodedEntity,
     id: u32,
+    type_id: Option<u32>,
     ifc_type_name: &str,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
@@ -114,7 +115,11 @@ pub(super) fn walk_own_representations(
         // Retain the shared 3D ObjectPlacement frame until plan projection.
         let placement_transform = resolve_object_placement(entity, decoder, unit_scale);
         let policy = *context_wcs_policy.get_or_insert_with(|| {
-            if valid_product_shape && has_selected_product_body(entity, &representations, decoder) {
+            let own_has_body =
+                valid_product_shape && has_selected_product_body(entity, &representations, decoder);
+            if own_has_body
+                || type_id.is_some_and(|tid| type_id_has_selected_body(entity, tid, decoder))
+            {
                 ContextWcsPolicy::IgnoreForProductBody
             } else {
                 ContextWcsPolicy::Compose
@@ -207,6 +212,23 @@ pub(super) fn context_wcs_policy_for_type_maps(
     } else {
         ContextWcsPolicy::Compose
     }
+}
+
+fn type_id_has_selected_body(
+    entity: &DecodedEntity,
+    type_id: u32,
+    decoder: &mut EntityDecoder,
+) -> bool {
+    let Ok(type_entity) = decoder.decode_by_id(type_id) else {
+        return false;
+    };
+    let Some(maps_attr) = type_entity.attr(slot::IfcTypeProduct::REPRESENTATION_MAPS) else {
+        return false;
+    };
+    let Ok(maps) = decoder.resolve_ref_list(maps_attr) else {
+        return false;
+    };
+    type_maps_have_selected_body(entity, &maps, decoder)
 }
 
 fn type_maps_have_selected_body(

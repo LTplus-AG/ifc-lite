@@ -327,3 +327,41 @@ fn plan_swept_solid_body_and_footprint_on_rotated_model_context_align() {
         );
     }
 }
+
+#[test]
+fn own_footprint_with_type_body_map_ignores_wcs() {
+    // Occurrence #23 carries only FootPrint (#24) in its own ProductShape,
+    // while its type #41 supplies the Body map (#39 -> #18). The own FootPrint
+    // stops the type-symbol fallback from running, so the own-shape walk must
+    // still inspect the type's RepresentationMaps and ignore #5's rotated WCS.
+    let source = MODEL
+        .replace(
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18,#24));",
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#39=IFCREPRESENTATIONMAP(#15,#18);\n\
+             #41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#39),$,$,.NOTDEFINED.);\n\
+             #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
+    let fp = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .expect("occurrence with own FootPrint and type Body map must emit FootPrint");
+    // Context-free 4x1 box vertices in plan (x, -y): (0,0), (4,0), (4,-1), (0,-1).
+    // Composing #5's WCS would shift/rotate them to x in [9, 10], y in [-4, 0].
+    assert!(
+        fp.points[0].abs() < EPS && fp.points[1].abs() < EPS,
+        "origin vertex must stay context-free: {:?}",
+        fp.points
+    );
+    assert!(
+        (fp.points[4] - 4.0).abs() < EPS && (fp.points[5] - -1.0).abs() < EPS,
+        "opposite corner must stay context-free (4, -1), not rotated by WCS: {:?}",
+        fp.points
+    );
+}

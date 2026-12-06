@@ -125,12 +125,20 @@ pub struct SchemaSlot<K> {
 }
 
 impl<K> SchemaSlot<K> {
+    /// Used by older callers and external tests: assumes the owning entity is
+    /// declared in all five bundled schemas. Generated slot tables call
+    /// [`SchemaSlot::with_declared_mask`] to supply the exact 5-bit schema mask.
+    #[doc(hidden)]
+    pub const fn new(by_schema: [u8; 5], owner: u32) -> Self {
+        Self::with_declared_mask(by_schema, 0b1_1111, owner)
+    }
+
     /// Used by the generated slot tables: the position per schema in
     /// [`SchemaVersion`] declaration order ([`ABSENT`] when the schema has no
     /// such attribute), the 5-bit schema-declaration mask of the owning entity,
     /// and the CRC32 id of the owning entity.
     #[doc(hidden)]
-    pub const fn new(by_schema: [u8; 5], declared_mask: u8, owner: u32) -> Self {
+    pub const fn with_declared_mask(by_schema: [u8; 5], declared_mask: u8, owner: u32) -> Self {
         Self {
             by_schema,
             declared_mask,

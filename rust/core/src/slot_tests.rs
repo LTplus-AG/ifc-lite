@@ -418,5 +418,7 @@ impl Slot<kind::Ref> {
 fn schema_slot_is_const_constructible() {
     const AT: Option<Slot<kind::Ref>> = slot::IfcLinearPlacement::CARTESIAN_POSITION.at(SchemaVersion::Ifc4x2);
     assert_eq!(AT.map(Slot::index), Some(4));
+    const LEGACY: SchemaSlot<kind::Ref> = SchemaSlot::new([0; 5], crate::generated::IFCWALL);
+    assert!(LEGACY.entity_declared_in(SchemaVersion::Ifc4x3));
     let _: SchemaSlot<kind::Enum> = slot::IfcAlignment::PREDEFINED_TYPE;
 }

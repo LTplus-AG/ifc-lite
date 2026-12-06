@@ -155,6 +155,13 @@ jobs:
       - name: Mesh-output determinism manifest (wasm32 in Node)
         run: wasm-pack test --node rust/wasm-bindings --test mesh_determinism
 
+      # Geometry op parity for the IFCX parametric evaluator (ifcx-param M0):
+      # the shipping wasm32 target against the native pin in
+      # rust/geometry/tests/wasm32_op_parity.expected.
+      # See docs/architecture/wasm32-op-parity.md.
+      - name: Geometry op parity (wasm32 in Node)
+        run: wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity
+
   report-scheduled-failure:
     needs: [arm64-determinism, wasm32-mesh-determinism]
     if: always() && github.event_name == 'schedule' && (needs.arm64-determinism.result != 'success' || needs.wasm32-mesh-determinism.result != 'success')

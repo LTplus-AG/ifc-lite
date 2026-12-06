@@ -1,0 +1,24 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! wasm32 vs native parity for the geometry ops the IFCX parametric evaluator
+//! needs (ifcx-param M0, W1.18): `extrude_profile`,
+//! `ClippingProcessor::subtract_operand`, `ClippingProcessor::clip_mesh`, both
+//! union entries (`kernel::mesh_bridge::union` and
+//! `ClippingProcessor::union_mesh`), and the production `IfcRevolvedAreaSolid`
+//! revolve. Native and wasm32-wasip1 run this file; wasm32-unknown-unknown
+//! runs the same cases from `rust/wasm-bindings`. Report and commands:
+//! `docs/architecture/wasm32-op-parity.md`.
+//!
+//! One `#[test]` on purpose: the budget cases change the process-global cap,
+//! and wasm32 cannot spawn the child process other budget tests use to
+//! isolate that.
+
+#[path = "wasm32_op_parity/cases.rs"]
+mod cases;
+
+#[test]
+fn geometry_ops_match_the_pinned_native_output_on_every_target() {
+    cases::assert_matches_pin();
+}

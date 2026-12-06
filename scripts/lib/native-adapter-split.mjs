@@ -43,7 +43,7 @@ export const OPT_IN_GATE = "(!inputs.bisect_sha || inputs.bisect_adapter) && ( i
 export const CACHE_WRITER = 'na-native';
 export const CACHE_PREFIX = 'geometry-platform-adapter-v1';
 /** The single job's save condition: main, nightly or a manual run, never a bisect probe. */
-export const CACHE_SAVE_IF = "${{ github.ref == 'refs/heads/main' && !inputs.bisect_sha && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}";
+export const CACHE_SAVE_IF = `\${{ github.ref == 'refs/heads/main' && !inputs.bisect_sha && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}`;
 
 /**
  * Every judged lane and the split's [job, step id] pairs. A lane is green only
@@ -197,14 +197,14 @@ export function splitProblems(text) {
   const viewerUploads = steps(jobBlock(text, 'na-viewer')).filter((t) => /\buses: actions\/upload-artifact@/.test(t));
   const engine = viewerUploads.find((t) => has(t, 'name: cli-retained-engine'));
   const dist = viewerUploads.find((t) => has(t, 'name: cli-dist'));
-  if (!engine || !has(engine, 'include-hidden-files: true') || !has(engine, 'path: ${{ runner.temp }}/cli-retained-engine')) {
+  if (!engine || !has(engine, 'include-hidden-files: true') || !has(engine, `path: \${{ runner.temp }}/cli-retained-engine`)) {
     out.push(`${WORKFLOW}: na-viewer must upload cli-retained-engine (path: \${{ runner.temp }}/cli-retained-engine, include-hidden-files: true); browser-corpus downloads that artifact`);
   }
   if (!dist || !has(dist, 'path: packages/cli/dist')) out.push(`${WORKFLOW}: na-viewer must upload cli-dist (path: packages/cli/dist); browser-corpus downloads that artifact`);
   // An executed run: line, not a comment or an echo that only names the command. Not continue-on-error: the job is the verdict.
   const judge = jobBlock(text, SPLIT_JUDGE) ?? '';
   const judgeStep = steps(judge).find((t) => /^ {8}run: node scripts\/native-adapter-split\.mjs judge\s*$/m.test(t));
-  if (!judgeStep || /^\s*continue-on-error:/m.test(judgeStep) || !has(judgeStep, 'if: always()') || !has(judgeStep, 'NEEDS_JSON: ${{ toJSON(needs) }}')) {
+  if (!judgeStep || /^\s*continue-on-error:/m.test(judgeStep) || !has(judgeStep, 'if: always()') || !has(judgeStep, `NEEDS_JSON: \${{ toJSON(needs) }}`)) {
     out.push(`${WORKFLOW}: ${SPLIT_JUDGE} must run scripts/native-adapter-split.mjs judge in an if: always() step with NEEDS_JSON: \${{ toJSON(needs) }} and no continue-on-error (success only if every lane job succeeded, skipped included)`);
   }
   return out;

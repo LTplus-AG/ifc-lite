@@ -33,7 +33,7 @@ import type { CommandContext } from '../types.js';
 import { STAIR_PLACE } from './stair-place.js';
 import { RAILING_PLACE } from './railing-place.js';
 import type { StairPlaceGesture } from './stair-place-geometry.js';
-import { MAX_RAILING_SEGMENT, pathOf, type RailingPlaceGesture } from './railing-place-geometry.js';
+import { MAX_RAILING_SEGMENT, MIN_RAILING_SEGMENT, pathOf, type RailingPlaceGesture } from './railing-place-geometry.js';
 import { resetStairRailingSettings } from './stair-railing-settings.js';
 
 const at = (x: number, y: number, winner: SnapCandidate | null = null): SnapResult => ({ local: [x, y], winner, guides: [], locked: false });
@@ -349,6 +349,29 @@ describe('railing.place (#6232 D1)', () => {
     assert.equal(gesture<RailingPlaceGesture>().chain.length, 1, 'the click does not place it');
     move(10, 0);
     assert.equal(pathOf(gesture<RailingPlaceGesture>()).length, 2, 'a shorter band still draws');
+  });
+
+  it('a typed length outside the placeable range is rejected, so Finish never drops a typed segment', () => {
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    click(4, 0);
+    move(4, 3);
+    for (const bad of [MAX_RAILING_SEGMENT + 1, MIN_RAILING_SEGMENT / 2, 0]) {
+      type(RAILING_PLACE, 'length', bad);
+      assert.equal(gesture<RailingPlaceGesture>().length, null, `${bad} m is not a typed end`);
+    }
+    const bar = render(<CommandBarContent tier={0} />);
+    const finish = [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Finish') as HTMLButtonElement;
+    act(() => { finish.click(); });
+    assert.deepEqual(railPath(created('IFCRAILING')[0]).map((p) => p.map((v) => round(v))), [[0, 0, 0.975], [4, 0, 0.975]]);
+    cleanup();
+
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    click(4, 0);
+    type(RAILING_PLACE, 'length', MAX_RAILING_SEGMENT);
+    assert.equal(gesture<RailingPlaceGesture>().length, MAX_RAILING_SEGMENT, 'the limit itself is a valid end');
+    assert.equal(pathOf(gesture<RailingPlaceGesture>()).length, 3);
   });
 
   it('Finish leaves a free cursor off the railing and keeps a typed length', () => {

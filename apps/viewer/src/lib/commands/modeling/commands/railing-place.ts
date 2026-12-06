@@ -34,7 +34,14 @@ import { dist } from '@/lib/snap/constraints';
 const MIN_HEIGHT = 0.05;
 
 const FIELDS: readonly CommandField<RailingPlaceGesture>[] = [
-  { id: 'length', labelKey: 'modelingCommand.wall.length', unit: 'm', group: 'segment', read: currentLength, write: (g, v) => ({ ...g, length: Math.abs(v) }) },
+  {
+    id: 'length', labelKey: 'modelingCommand.wall.length', unit: 'm', group: 'segment', read: currentLength,
+    // A typed length outside the placeable range would be a segment `pathOf` leaves off, so Finish would commit a railing without it.
+    write: (g, v) => {
+      const length = Math.abs(v);
+      return length >= MIN_RAILING_SEGMENT && length <= MAX_RAILING_SEGMENT ? { ...g, length } : g;
+    },
+  },
   { id: 'angle', labelKey: 'modelingCommand.wall.angle', unit: 'deg', group: 'segment', read: currentAngle, write: (g, v) => ({ ...g, angle: v }) },
   {
     id: 'height', labelKey: 'modelingCommand.field.height', unit: 'm', group: 'rail',

@@ -174,4 +174,18 @@ describe('DeferredRuntimeProviders', () => {
     assert.ok(ensureViewerRuntime);
     await ensureViewerRuntime();
   });
+
+  it('boots runtime once when indexedDB exists without databases() and hints are unset', async () => {
+    assert.ok(DeferredRuntimeProviders);
+    const prev = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    let loads = 0;
+    Object.defineProperty(globalThis, 'indexedDB', { value: {}, configurable: true, writable: true });
+    try {
+      render(<DeferredRuntimeProviders loadRuntime={() => { loads += 1; return Promise.resolve({ ViewerRuntimeBoot: makeFakeBoot() }); }}><span /></DeferredRuntimeProviders>);
+      await waitFor(() => loads === 1, 'fallback boot triggers when indexedDB.databases() is absent');
+    } finally {
+      if (prev) Object.defineProperty(globalThis, 'indexedDB', prev);
+      else delete (globalThis as { indexedDB?: unknown }).indexedDB;
+    }
+  });
 });

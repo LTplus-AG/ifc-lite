@@ -172,22 +172,28 @@ export function DeferredRuntimeProviders({
     let cancelled = false;
     if (browserNeedsExtensionRuntime()) {
       startLoad();
-    } else if (storageHintsUnset() && typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
-      void indexedDB.databases().then((dbs) => {
-        if (cancelled) return;
-        if (dbs.some((db) => db.name && EXTENSION_IDB_NAMES.has(db.name))) {
-          startLoad();
-        } else {
-          if (readStorageHint(HAS_INSTALLED_EXTENSIONS_KEY) === null) {
-            writeStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, '0');
+    } else if (storageHintsUnset() && typeof indexedDB !== 'undefined') {
+      if (typeof indexedDB.databases === 'function') {
+        void indexedDB.databases().then((dbs) => {
+          if (cancelled) return;
+          if (dbs.some((db) => db.name && EXTENSION_IDB_NAMES.has(db.name))) {
+            startLoad();
+          } else {
+            if (readStorageHint(HAS_INSTALLED_EXTENSIONS_KEY) === null) {
+              writeStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, '0');
+            }
+            if (readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === null) {
+              writeStorageHint(HAS_CUSTOM_FLAVOR_KEY, '0');
+            }
           }
-          if (readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === null) {
-            writeStorageHint(HAS_CUSTOM_FLAVOR_KEY, '0');
-          }
-        }
-      }).catch((error: unknown) => {
-        console.warn('[DeferredRuntimeProviders] Could not inspect IndexedDB extension stores:', error);
-      });
+        }).catch((error: unknown) => {
+          console.warn('[DeferredRuntimeProviders] Could not inspect IndexedDB extension stores:', error);
+        });
+      } else {
+        // Older browsers lacking `indexedDB.databases()` run one boot check so
+        // pre-hint upgrades keep their extensions/flavor and stamp `'0'`/`'1'`.
+        startLoad();
+      }
     }
 
     if (!broadcastReadyRef.current && typeof BroadcastChannel !== 'undefined') {

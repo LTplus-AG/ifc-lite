@@ -4,67 +4,33 @@
 
 /**
  * Boot-light wrappers for extension UI slots (`dock.*`, `toolbar.*`,
- * `keybindings`). While no extension has contributed to a slot (including while
- * the extension host runtime is deferred) these render nothing and keep
- * `@ifc-lite/extensions` (`parseWhen`, `evaluateWhen`, `acorn`),
- * `ExtensionDockBody`, and `WidgetRenderer` off the initial viewer bundle.
+ * `keybindings`): render nothing while no extension contributes, keeping
+ * `@ifc-lite/extensions`, `ExtensionDockBody`, and `WidgetRenderer` off boot.
  */
 
 import { Suspense } from 'react';
-import type {
-  DockContribution,
-  KeybindingContribution,
-  ResolvedToolbarContribution,
-} from '@ifc-lite/extensions';
+import type { DockContribution, KeybindingContribution, ResolvedToolbarContribution } from '@ifc-lite/extensions';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
 
-const ExtensionDockHost = lazyChunk(() =>
-  import('./ExtensionDockHost').then((m) => ({ default: m.ExtensionDockHost })),
-);
-const ExtensionKeyboardBindings = lazyChunk(() =>
-  import('./ExtensionKeyboardBindings').then((m) => ({ default: m.ExtensionKeyboardBindings })),
-);
-const ExtensionToolbarSlot = lazyChunk(() =>
-  import('./ExtensionToolbarSlot').then((m) => ({ default: m.ExtensionToolbarSlot })),
-);
+const ExtensionDockHost = lazyChunk(() => import('./ExtensionDockHost').then((m) => ({ default: m.ExtensionDockHost })));
+const ExtensionKeyboardBindings = lazyChunk(() => import('./ExtensionKeyboardBindings').then((m) => ({ default: m.ExtensionKeyboardBindings })));
+const ExtensionToolbarSlot = lazyChunk(() => import('./ExtensionToolbarSlot').then((m) => ({ default: m.ExtensionToolbarSlot })));
 
-export function DeferredExtensionDockHost({
-  slot,
-  className,
-}: {
-  slot: DockContribution['slot'];
-  className?: string;
-}) {
+export function DeferredExtensionDockHost({ slot, className }: { slot: DockContribution['slot']; className?: string }) {
   const contributions = useSlotContributions<DockContribution>(slot);
   if (contributions.length === 0) return null;
-  return (
-    <Suspense fallback={null}>
-      <ExtensionDockHost slot={slot} className={className} />
-    </Suspense>
-  );
+  return <Suspense fallback={null}><ExtensionDockHost slot={slot} className={className} /></Suspense>;
 }
 
 export function DeferredExtensionKeyboardBindings() {
   const contributions = useSlotContributions<KeybindingContribution>('keybindings');
   if (contributions.length === 0) return null;
-  return (
-    <Suspense fallback={null}>
-      <ExtensionKeyboardBindings />
-    </Suspense>
-  );
+  return <Suspense fallback={null}><ExtensionKeyboardBindings /></Suspense>;
 }
 
-export function DeferredExtensionToolbarSlot({
-  slot,
-}: {
-  slot: 'toolbar.left' | 'toolbar.right' | 'toolbar.center';
-}) {
+export function DeferredExtensionToolbarSlot({ slot }: { slot: 'toolbar.left' | 'toolbar.right' | 'toolbar.center' }) {
   const contributions = useSlotContributions<ResolvedToolbarContribution>(slot);
   if (contributions.length === 0) return null;
-  return (
-    <Suspense fallback={null}>
-      <ExtensionToolbarSlot slot={slot} />
-    </Suspense>
-  );
+  return <Suspense fallback={null}><ExtensionToolbarSlot slot={slot} /></Suspense>;
 }

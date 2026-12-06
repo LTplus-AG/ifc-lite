@@ -2,14 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
-import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
+import { viewerOperation, emptySchema, nativeJsonMeta, nativeJsonOut as out, type ViewerOperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
-import type { ToolHost } from '../types';
 import type { ClashGroupDraft } from '@/lib/assistant/clash-group-draft';
 import type { ClassifyPlan } from '@/lib/assistant/clash-classify-chunks';
 import type { EvidenceSnapshot } from '@/lib/assistant/evidence';
 import type { ApplyRefusal, ClashGroupApplyPlan, UndoRefusal } from '@/lib/clash/group-apply';
-import { evictOldest } from './host-handles';
+import { createHostState, evictOldest } from './host-handles';
 import { internal, invalidInput, stale, unavailable } from './refusals';
 const GROUP_WRITE_REFUSAL: Record<ApplyRefusal | UndoRefusal, (message: string) => ReturnType<typeof stale>> = {
   'stale-run': stale, 'workspace-changed': stale, conflict: stale,
@@ -22,24 +21,11 @@ const GROUP_WRITE_REFUSAL: Record<ApplyRefusal | UndoRefusal, (message: string) 
 function groupWriteRefusal(action: string, reason: ApplyRefusal | UndoRefusal) {
   return GROUP_WRITE_REFUSAL[reason](`Native ${action} refused: ${reason}`);
 }
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
-const meta = (id: string, description: string, network = false) => ({
-  id,
-  owner: 'clash',
-  features: network ? (['ai.assistant'] as const) : [],
-  description,
-  effects: network ? (['network'] as const) : (['configuration'] as const),
-  capability: 'commands-and-edits' as const,
-  implementation: 'native-store' as const,
-  outputSchema,
-  policy: network ? { network: 'native-provider' as const } : undefined,
-});
+const meta = (id: string, description: string, network = false) =>
+  nativeJsonMeta('clash', id, description, network ? ['network'] : ['configuration'], {
+    features: network ? ['ai.assistant'] : [],
+    policy: network ? { network: 'native-provider' } : undefined,
+  });
 interface Review {
   result: NonNullable<ReturnType<typeof useViewerStore.getState>['clashResult']>;
   plan: ClassifyPlan;
@@ -51,17 +37,11 @@ interface Review {
 const REVIEW_CAPACITY = 32;
 const FINDINGS_CHANGED = 'Native classification findings changed.';
 const MODEL_CHANGED = 'Native classification model changed.';
-const hosts = new WeakMap<ToolHost, { reviews: Map<string, Review>; staged: Set<string>; staleTokens: Map<string, string> }>();
-function ownedReviews(c: ViewerOperationContext) {
-  let owned = hosts.get(c.host);
-  if (!owned) {
-    const reviews = new Map<string, Review>(), staged = new Set<string>(), staleTokens = new Map<string, string>();
-    owned = { reviews, staged, staleTokens };
-    hosts.set(c.host, owned);
-    c.host.lifetimeSignal?.addEventListener('abort', () => { reviews.clear(); staged.clear(); staleTokens.clear(); }, { once: true });
-  }
-  return owned;
-}
+const hostReviews = createHostState(
+  () => ({ reviews: new Map<string, Review>(), staged: new Set<string>(), staleTokens: new Map<string, string>() }),
+  ({ reviews, staged, staleTokens }) => { reviews.clear(); staged.clear(); staleTokens.clear(); },
+);
+const ownedReviews = (c: ViewerOperationContext) => hostReviews(c.host);
 function review(c: ViewerOperationContext, token: string) {
   const { reviews, staleTokens } = ownedReviews(c);
   const staleReason = staleTokens.get(token);

@@ -5,6 +5,21 @@ import type { ModelChangeReceipt } from '@/lib/actions/model-change-commit';
 import type { ToolHost } from '../types';
 import { unavailable } from './refusals';
 
+/** Lazily initialize per-host state and clean it up once when the host's lifetime aborts. */
+export function createHostState<T>(create: () => T, onAbort?: (state: T) => void): (host: ToolHost) => T {
+  const hosts = new WeakMap<ToolHost, T>();
+  return (host: ToolHost): T => {
+    let state = hosts.get(host);
+    if (!state) {
+      state = create();
+      hosts.set(host, state);
+      const owned = state;
+      if (onAbort) host.lifetimeSignal?.addEventListener('abort', () => onAbort(owned), { once: true });
+    }
+    return state;
+  };
+}
+
 /**
  * Make room for one more host-owned handle (run, candidate) by dropping the oldest
  * one `canEvict` allows. Agents rarely free handles, so a hard cap would lock the

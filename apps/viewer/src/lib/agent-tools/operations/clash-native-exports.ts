@@ -2,26 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
-import { viewerOperation } from './contract';
+import { viewerOperation, nativeJsonMeta } from './contract';
 import { assertToolActive } from '../cancellation';
 import { clashRuntime } from './clash-native';
 import { internal, invalidInput, stale, unavailable } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const meta = (id: string, description: string) => ({
-  id,
-  owner: 'clash',
-  description,
-  effects: ['artifact'] as const,
-  capability: 'commands-and-edits' as const,
-  implementation: 'native-store' as const,
-  outputSchema,
-  policy: { artifact: 'native-export' as const },
-});
+const meta = (id: string, description: string) =>
+  nativeJsonMeta('clash', id, description, ['artifact'], { policy: { artifact: 'native-export' } });
 export const clashExportOperations = [
   viewerOperation<{ kind: 'csv' | 'presets'; run_seq: number }>(
     meta(

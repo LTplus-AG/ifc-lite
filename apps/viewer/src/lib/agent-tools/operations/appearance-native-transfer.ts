@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { operation } from './contract';
+import { operation, nativeJsonMeta, nativeJsonOut as out } from './contract';
 import { assertToolActive } from '../cancellation';
 import { resolveRef } from '../refs';
 import { nativeScanState, releaseNativeScanTransfer } from './appearance-native-scan-context';
@@ -45,23 +45,8 @@ const settingsSchema: JSONSchemaType<ScanTransferSettings> = {
   ],
   additionalProperties: false,
 };
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
-const meta = (id: string, description: string, model = false) => ({
-  id,
-  owner: 'appearance',
-  description,
-  effects: model ? (['model', 'view'] as const) : (['view'] as const),
-  capability: 'commands-and-edits' as const,
-  implementation: 'native-store' as const,
-  outputSchema,
-  policy: model ? { model: 'native-reviewed' as const } : undefined,
-});
+const meta = (id: string, description: string, model = false) =>
+  nativeJsonMeta('appearance', id, description, model ? ['model', 'view'] : ['view'], model ? { policy: { model: 'native-reviewed' } } : undefined);
 const tokenInput = {
   type: 'object' as const,
   properties: {

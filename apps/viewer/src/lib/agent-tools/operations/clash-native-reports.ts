@@ -3,45 +3,22 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { useViewerStore } from '@/store';
-import { viewerOperation } from './contract';
+import { viewerOperation, nativeJsonMeta, nativeJsonOut as out } from './contract';
 import { assertToolActive } from '../cancellation';
-import type { ToolHost } from '../types';
 import type { SavedClashReport } from '@/lib/clash/saved-report-schema';
-import { evictOldest, retainCandidate } from './host-handles';
+import { createHostState, evictOldest, retainCandidate } from './host-handles';
 import { pageInput, type PageInput } from './result-limit';
 import { libraryPage } from './library-page';
 import { assertRevision, revisionInput, stateRevision } from './state-revision';
 import { internal, invalidInput, stale, unavailable, parseJsonInput } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
-const meta = (id: string, description: string, write = false) => ({
-  id,
-  owner: 'clash',
-  description,
-  effects: write ? (['configuration'] as const) : (['read'] as const),
-  capability: write ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-});
+const meta = (id: string, description: string, write = false) =>
+  nativeJsonMeta('clash', id, description, write ? ['configuration'] : ['read']);
 interface DeleteCandidate {
   report: SavedClashReport;
   signature: string;
   action: ReturnType<typeof useViewerStore.getState>['deleteSavedClashReport'];
 }
-const hosts = new WeakMap<ToolHost, Map<string, DeleteCandidate>>();
-function owned(host: ToolHost) {
-  let map = hosts.get(host);
-  if (!map) {
-    map = new Map();
-    hosts.set(host, map);
-  }
-  return map;
-}
+const owned = createHostState(() => new Map<string, DeleteCandidate>());
 /** Every live and durable dependency, refusing a preview that could not read them all: a reference it
  * cannot see would be broken by the deletion. */
 async function dependencies(id: string) {

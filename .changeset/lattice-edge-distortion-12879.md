@@ -10,6 +10,6 @@ The guard now also counts triangles whose edges the lattice distorts. A triangle
 
 - `@ifc-lite/renderer`: scene routing and the batch gate apply the rule. Scene snapshots move to revision 5, so a reopen does not adopt batches built under the old guard.
 - `@ifc-lite/wasm`: the compact encoder refuses such a mesh, counted under `Collapse`, so it reaches the renderer as an f32 mesh.
-- `@ifc-lite/viewer`: compact cache entries are keyed `-cg2`. An entry written before this release still holds jagged rows, so the next open parses again. Exact f32 entries are kept.
+- `@ifc-lite/viewer`: compact cache entries are keyed `-cg2`. An entry written before this release still holds jagged rows, so the next open misses that compact entry and parses again unless a usable exact f32 entry is already cached (exact f32 entries are kept).
 
-Elements with fine millimetre detail now take 16 more bytes per vertex. Counting triangles rather than edges keeps full weight on bolt holes and 1 mm clearances (one short rim/gap edge per triangle) without triple-counting uniformly fine hardware: across real corpus models this moves up to 14.6% of vertices to f32 (10.9% on skolebygg, 6.0% on dental_clinic, 4.8% on FZK-Haus, and 34.4% on the door-heavy ISSUE_098).
+Elements with fine millimetre detail now take 16 more bytes per vertex. Counting triangles rather than edges keeps full weight on bolt holes and 1 mm clearances (one short rim/gap edge per triangle) without triple-counting uniformly fine hardware: across typical corpus models this moves 2.7–14.6% of vertices to f32 (4.8% on FZK-Haus, 6.0% on dental_clinic, 10.9% on skolebygg, 14.6% on Snowdon-Str), and up to 34.4% on the door-heavy ISSUE_098.

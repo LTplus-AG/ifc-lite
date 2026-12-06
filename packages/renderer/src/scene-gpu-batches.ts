@@ -208,6 +208,7 @@ export class SceneGpuBatches {
     return true;
   }
 
+  /** Per-span bounding-box fallback raycast when GPU lane picking is unavailable (matches `geometryReleased` fidelity for zero-CPU-copy GPU batches). */
   raycast(
     rayOrigin: Vec3, rayDir: Vec3, rayDirInv: Vec3, rayDirSign: [number, number, number],
     hiddenIds?: Set<number>, isolatedIds?: Set<number> | null, clip?: PickClipState | null,

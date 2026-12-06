@@ -173,6 +173,53 @@ function pointNearBox(p: Vec3, box: { min: readonly number[]; max: readonly numb
   return true;
 }
 
+/** Exact squared distance from point `p` to triangle `(a, b, c)` (Ericson, RTCD §5.1.5). */
+function pointToTriangleDistSq(
+  px: number, py: number, pz: number,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+): number {
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const acx = cx - ax, acy = cy - ay, acz = cz - az;
+  const apx = px - ax, apy = py - ay, apz = pz - az;
+  const d1 = abx * apx + aby * apy + abz * apz;
+  const d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz;
+  const bpx = px - bx, bpy = py - by, bpz = pz - bz;
+  const d3 = abx * bpx + aby * bpy + abz * bpz;
+  const d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 > d3 ? d1 / (d1 - d3) : 0;
+    const dx = px - (ax + v * abx), dy = py - (ay + v * aby), dz = pz - (az + v * abz);
+    return dx * dx + dy * dy + dz * dz;
+  }
+  const cpx = px - cx, cpy = py - cy, cpz = pz - cz;
+  const d5 = abx * cpx + aby * cpy + abz * cpz;
+  const d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz;
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 > d6 ? d2 / (d2 - d6) : 0;
+    const dx = px - (ax + w * acx), dy = py - (ay + w * acy), dz = pz - (az + w * acz);
+    return dx * dx + dy * dy + dz * dz;
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 >= d3 && d5 >= d6) {
+    const den = (d4 - d3) + (d5 - d6);
+    const w = den > 0 ? (d4 - d3) / den : 0;
+    const dx = px - (bx + w * (cx - bx)), dy = py - (by + w * (cy - by)), dz = pz - (bz + w * (cz - bz));
+    return dx * dx + dy * dy + dz * dz;
+  }
+  const sum = va + vb + vc;
+  if (!(sum > 0)) return apx * apx + apy * apy + apz * apz;
+  const v = vb / sum, w = vc / sum;
+  const dx = px - (ax + abx * v + acx * w), dy = py - (ay + aby * v + acy * w), dz = pz - (az + abz * v + acz * w);
+  return dx * dx + dy * dy + dz * dz;
+}
+
 function pieceMatchesSurface(
   piece: { positions: Float32Array; indices: Uint32Array; entityIds?: Uint32Array; origin?: readonly [number, number, number] },
   id: number,
@@ -181,6 +228,8 @@ function pieceMatchesSurface(
 ): boolean {
   const pos = piece.positions, idx = piece.indices, eids = piece.entityIds;
   const ox = piece.origin ? piece.origin[0] : 0, oy = piece.origin ? piece.origin[1] : 0, oz = piece.origin ? piece.origin[2] : 0;
+  const pad = worldXYZ ? 1e-3 + 1e-6 * Math.max(Math.abs(worldXYZ.x), Math.abs(worldXYZ.y), Math.abs(worldXYZ.z)) : 0;
+  const padSq = pad * pad;
   for (let t = 0; t + 2 < idx.length; t += 3) {
     const i0 = idx[t]!, i1 = idx[t + 1]!, i2 = idx[t + 2]!;
     if (eids && eids[i0] !== id) continue;
@@ -194,14 +243,7 @@ function pieceMatchesSurface(
     };
     if (!matchBox(triBox)) continue;
     if (!worldXYZ) return true;
-    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const nLen = Math.hypot(nx, ny, nz);
-    if (nLen <= 1e-12) return true;
-    const coordScale = Math.max(Math.abs(worldXYZ.x), Math.abs(worldXYZ.y), Math.abs(worldXYZ.z));
-    const pad = 1e-3 + 1e-6 * coordScale;
-    const planeDist = Math.abs((worldXYZ.x - ax) * nx + (worldXYZ.y - ay) * ny + (worldXYZ.z - az) * nz) / nLen;
-    if (planeDist <= pad) return true;
+    if (pointToTriangleDistSq(worldXYZ.x, worldXYZ.y, worldXYZ.z, ax, ay, az, bx, by, bz, cx, cy, cz) <= padSq) return true;
   }
   return false;
 }

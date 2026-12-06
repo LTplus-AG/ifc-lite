@@ -105,6 +105,40 @@ function isF32AffineInvertible(m: Affine3x4): boolean {
     && Math.abs(det32) > 1e-24 && Math.abs(det64) > 1e-24 && Math.sign(det32) === Math.sign(det64);
 }
 
+/** Verify placed f32 extrusion endpoints retain non-zero 3D volume (and hollow wall/trapezium edges) after translation rounding. */
+function isPlacedExtrusionNonDegenerateInF32(
+  m: Affine3x4, hx: number, hy: number, depth: number, kind: ParametricProfileKind, p: readonly number[],
+): boolean {
+  const m32 = m.map(Math.fround);
+  const tLoX = Math.fround(m[3] - m32[3]!), tLoY = Math.fround(m[7] - m32[7]!), tLoZ = Math.fround(m[11] - m32[11]!);
+  const eval32 = (x: number, y: number, z: number): [number, number, number] => {
+    const x32 = Math.fround(x), y32 = Math.fround(y), z32 = Math.fround(z);
+    const ax = (r: number, tLo: number) =>
+      Math.fround(Math.fround(Math.fround(Math.fround(Math.fround(m32[r]! * x32) + Math.fround(m32[r + 1]! * y32)) + Math.fround(m32[r + 2]! * z32)) + tLo) + m32[r + 3]!);
+    return [ax(0, tLoX), ax(4, tLoY), ax(8, tLoZ)];
+  };
+  const same3 = (a: [number, number, number], b: [number, number, number]) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+  const zMid = depth * 0.5;
+  const pX0 = eval32(-hx, 0, zMid), pX1 = eval32(hx, 0, zMid);
+  const pY0 = eval32(0, -hy, zMid), pY1 = eval32(0, hy, zMid);
+  const pZ0 = eval32(0, 0, 0), pZ1 = eval32(0, 0, depth);
+  const ex = [pX1[0] - pX0[0], pX1[1] - pX0[1], pX1[2] - pX0[2]] as const;
+  const ey = [pY1[0] - pY0[0], pY1[1] - pY0[1], pY1[2] - pY0[2]] as const;
+  const ez = [pZ1[0] - pZ0[0], pZ1[1] - pZ0[1], pZ1[2] - pZ0[2]] as const;
+  const vol = ex[0] * (ey[1] * ez[2] - ey[2] * ez[1]) - ex[1] * (ey[0] * ez[2] - ey[2] * ez[0]) + ex[2] * (ey[0] * ez[1] - ey[1] * ez[0]);
+  if (!(Math.abs(vol) > 0)) return false;
+  if (kind === ParametricProfileKind.CircleHollow) {
+    const rOut = Math.fround(p[0] ?? 0), rIn = Math.fround(rOut - Math.fround(p[1] ?? 0));
+    if (same3(eval32(rOut, 0, zMid), eval32(rIn, 0, zMid))) return false;
+  } else if (kind === ParametricProfileKind.Trapezium) {
+    const f0 = Math.fround(p[0] ?? 0), f1 = Math.fround(p[1] ?? 0), f3 = Math.fround(p[3] ?? 0);
+    const cx = Math.fround(Math.fround(Math.min(0, f3) + Math.max(f0, Math.fround(f3 + f1))) * 0.5);
+    if (same3(eval32(Math.fround(-cx), -hy, zMid), eval32(Math.fround(f0 - cx), -hy, zMid))
+      || same3(eval32(Math.fround(f3 - cx), hy, zMid), eval32(Math.fround(Math.fround(f3 + f1) - cx), hy, zMid))) return false;
+  }
+  return true;
+}
+
 /** Exact upper-bound (vertices, indices, half-extents, resolved segment count) for fast analytic kinds, or `null` for CPU fallback. */
 export function parametricExtrusionBudget(
   kind: ParametricProfileKind, p: readonly number[],
@@ -164,7 +198,8 @@ export function packParametricExtrusions(inputs: readonly ParametricExtrusionInp
     const b = parametricExtrusionBudget(inp.kind, inp.params);
     if (!b) { fallbackIndices.push(i); continue; }
     const [bMin, bMax] = transformAabb(m, -b.hx, -b.hy, 0, b.hx, b.hy, inp.depth);
-    if (!bMin.every(f32Finite) || !bMax.every(f32Finite)) { fallbackIndices.push(i); continue; }
+    if (!bMin.every(f32Finite) || !bMax.every(f32Finite)
+      || !isPlacedExtrusionNonDegenerateInF32(m, b.hx, b.hy, inp.depth, inp.kind, inp.params)) { fallbackIndices.push(i); continue; }
     accepted.push({ input: inp, idx: i, ...b, boundsMin: bMin, boundsMax: bMax });
   }
 

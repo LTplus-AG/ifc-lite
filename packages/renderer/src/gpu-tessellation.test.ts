@@ -186,8 +186,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 305, kind: ParametricProfileKind.Rectangle, params: [1e-40, 2], depth: 2, transform: IDENTITY_3X4 },
       { entityId: 306, kind: ParametricProfileKind.Trapezium, params: [2, 1, 1, 16777216], depth: 2, transform: IDENTITY_3X4 },
       { entityId: 307, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 1, transform: [-1e20, -1e20, 0, 0, 1e20, 1e20 + 1e13, 0, 0, 0, 0, 1, 0] },
+      { entityId: 308, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 1, transform: [1, 0, 0, 1e8, 0, 1, 0, 0, 0, 0, 1, 0] },
     ]);
-    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10, 11, 12]);
+    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10, 11, 12, 13]);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, 0.4])?.segs, 36);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, -5]), null);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.CircleHollow, [1.0, 1e-8, 36]), null);
@@ -469,6 +470,11 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(frontGpuRefined.modelIndex, 11); assert.equal('geometryItemId' in frontGpuRefined, false);
     const frontCpuRefined = refineLaneHit(scene, { expressId: 4322, worldXYZ: { x: 0.8, y: 0.2, z: 4 } }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(frontCpuRefined.modelIndex, 0); assert.equal(frontCpuRefined.geometryItemId, 911);
+    // Point (0.8, 0.8, 0) lies inside the AABB and plane of CPU triangle (0,0,0)-(1,0,0)-(0,1,0) but OUTSIDE the triangle itself: GPU hit at (0.8, 0.8, 0) must keep GPU model 12.
+    scene.addMeshData({ expressId: 4323, modelIndex: 0, geometryItemId: 912, positions: new Float32Array([-100, 0, 0, -99, 0, 0, -100, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
+    scene.addGpuTessellatedBatch(makeBatch(0, [4323], 12), collectSpanEntityBounds([{ entityId: 4323, boundsMin: [0.5, 0.5, -0.5], boundsMax: [1, 1, 0.5] }]));
+    const coplanarOutsideTri = refineLaneHit(scene, { expressId: 4323, worldXYZ: { x: 0.8, y: 0.8, z: 0 } }, { origin: { x: 0.8, y: 0.8, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(coplanarOutsideTri.modelIndex, 12); assert.equal('geometryItemId' in coplanarOutsideTri, false);
     const bModel7Late = makeBatch(0, [7002], 7);
     scene.addGpuTessellatedBatch(bModel7Late, collectSpanEntityBounds([{ entityId: 7002, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     assert.deepEqual(bModel7Late.origin, [100, 0, 0]);
@@ -502,7 +508,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const rec = await r.recoverDevice();
     assert.equal(rec.ok, true); if (rec.ok) assert.ok(rec.omissions.includes('gpu-tessellated-batches'));
     assert.equal(scene.hasGpuTessellatedBatches(), false); assert.equal(scene.getEntityBoundingBox(9999), null);
-    assert.equal(vDestroyed, 16); assert.equal(iDestroyed, 16);
+    assert.equal(vDestroyed, 17); assert.equal(iDestroyed, 17);
     // Released-scene recovery also reports `'gpu-tessellated-batches'` omission and clears GPU bounds, preserving modelIndex on released GPU raycast.
     const r2 = makeLostRenderer(), s2 = r2['scene'];
     s2.addGpuTessellatedBatch(makeBatch(0, [7777], 5), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));

@@ -183,6 +183,35 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(() => view.setProperty(60, 'Twin', 'LiningDepth', 300, PropertyValueType.Real)).toThrow(/predefined property set/);
   });
 
+  it('deleting an ordinary property that shares a name with a predefined attribute can still be undone (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Twin', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 50 }] },
+    ]);
+    const deleted = view.deleteProperty(60, 'Twin', 'LiningDepth');
+    expect(deleted).not.toBeNull();
+    // Premise: deleting the ordinary set's only property removes it from `getForEntity`.
+    expect(view.getForEntity(60).some(s => !s.predefined)).toBe(false);
+    // Undo replays setProperty(..., skipHistory = true) while the ordinary member is masked by DELETE.
+    view.setProperty(60, 'Twin', 'LiningDepth', 50, PropertyValueType.Real, undefined, true);
+    const sets = view.getForEntity(60);
+    expect(sets.find(s => s.predefined)?.properties[0].value).toBe(100);
+    expect(sets.find(s => !s.predefined)?.properties.find(p => p.name === 'LiningDepth')?.value).toBe(50);
+  });
+
+  it('a predefined base set renamed onto a previously deleted ordinary set name still refuses deletePropertySet without predefinedSetNames (#12375)', () => {
+    let renamed = false;
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: renamed ? 'Twin' : 'Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    view.deletePropertySet(60, 'Twin');
+    renamed = true;
+    expect(() => view.deletePropertySet(60, 'Twin')).toThrow(/predefined property set/);
+  });
+
   it('adding a new property succeeds on the ordinary set even when a same-named predefined set comes first (#12375)', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setOnDemandExtractor(() => [

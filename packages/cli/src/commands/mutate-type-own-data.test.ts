@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { extractTypeEntityOwnProperties, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import { loadIfcBytes } from '../loader.js';
 import { mutateCommand } from './mutate.js';
+import { createSourceMutationView } from './mutation-base.js';
 
 import { schemas, source, directlyOwnedSetNames } from './test-fixtures/type-mutation.js';
 
@@ -44,4 +45,23 @@ describe('CLI mutate preserves type-owned siblings and quantities (#8056)', () =
       }
     });
   }
+
+  it('createSourceMutationView refuses edits on a named, all-unset door lining record (#12375)', async () => {
+    const emptyLining = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('0123456789012345678901',$,'P',$,$,$,$,$,$);
+#91= IFCDOORLININGPROPERTIES('0123456789012345678902',$,'Empty Lining',$,$,$,$,$,$,$,$,$,$,$,$,$,$);
+#90= IFCDOORTYPE('0123456789012345678903',$,'DT',$,$,(#91),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await loadIfcBytes(new TextEncoder().encode(emptyLining), 'empty-lining.ifc');
+    const view = createSourceMutationView(store);
+    expect(() => view.setProperty(90, 'Empty Lining', 'LiningDepth', 0.2)).toThrow(/predefined property set/);
+  });
 });

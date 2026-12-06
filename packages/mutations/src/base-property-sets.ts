@@ -52,11 +52,14 @@ export function predefinedSetRefusal(
   predefinedNames?: readonly string[],
 ): string | null {
   const effective = [...sets];
-  // An ordinary base set whose properties were all individually deleted is absent from `getForEntity`
-  // while still claiming new members on `setProperty`; include it so refusal matches `computeSetClaims`.
+  // Include base sets that `getForEntity` hides:
+  // - a predefined base set masked by `deletedPsets` (after deleting an ordinary namesake and renaming) must still refuse edits;
+  // - a non-deleted ordinary base set keeps its base properties so undo can restore a deleted member and emptied ordinary sets still claim new members.
   for (const base of baseSets ?? []) {
-    if (!base.predefined && !isDeletedPset?.(base.name) && !effective.some(set => !set.predefined && set.name === base.name)) {
-      effective.push({ name: base.name, globalId: base.globalId, properties: [] });
+    if (base.predefined) {
+      if (!effective.some(set => set.predefined && set.name === base.name)) effective.push(base);
+    } else if (!isDeletedPset?.(base.name)) {
+      effective.push(base);
     }
   }
   // A predefined record with no valued attribute is absent from the display read, but an edit would still

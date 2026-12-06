@@ -205,7 +205,7 @@ test('CLI: refuses an out-of-range shard and an empty selection instead of print
   }
   const empty = cli('', {});
   assert.equal(empty.status, 1);
-  assert.match(empty.stderr, /selected no test files/);
+  assert.match(empty.stderr, /selected no test files/); // @source-text-assertion-ok subject is the spawned CLI's stderr, not a source file
 });
 
 test('a malformed manifest is refused, naming the problem', () => {

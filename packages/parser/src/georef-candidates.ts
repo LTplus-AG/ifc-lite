@@ -56,7 +56,10 @@ export interface GeoreferenceCandidates {
     projectedCRS: number;
     geographicCRS: number;
   };
-  /** The source {@link extractGeoreferencing} would pick, or undefined when nothing places the model. */
+  /**
+   * The source {@link extractGeoreferencing} would pick, or undefined when nothing places the model:
+   * no georeference at all, or a CRS that won with no placement (#12665).
+   */
   winner: GeoreferenceInfo['source'];
 }
 
@@ -92,7 +95,8 @@ export function extractGeoreferenceCandidates(
   }
 
   // The winner rule of `extractGeoreferencing` / `withGeoreferenceFallbacks`.
-  const winner = ifc4.hasGeoreference ? ifc4.source : (ePSet?.source ?? site?.source);
+  // A CRS-only ePSet reading (#12665) wins with no source, holding the site back.
+  const winner = ifc4.hasGeoreference ? ifc4.source : ePSet ? ePSet.source : site?.source;
 
   return {
     entities: ifc4,

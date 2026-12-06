@@ -4,22 +4,9 @@
 
 name: Revert-oracle selfcheck
 
-# Main pushes use the PR path list: 766 main runs on unrelated commits failed
-# only in one 47-minute burst (2026-09-25), so the unfiltered push re-ran the
-# same probes for no signal. Keep the two path lists identical.
 on:
   push:
     branches: [main]
-    paths:
-      - '.github/actions/setup-revert-oracle/**'
-      - '.github/workflows/revert-oracle-selfcheck.yml'
-      - 'scripts/check-test-revert-oracle.mjs'
-      - 'scripts/lib/revert-oracle.mjs'
-      - 'scripts/lib/revert-oracle-*.mjs'
-      - 'scripts/revert-oracle-selfcheck.mjs'
-      - 'scripts/revert-oracle-selfcheck.test.mjs'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
   pull_request:
     paths:
       - '.github/actions/setup-revert-oracle/**'

@@ -248,8 +248,11 @@ jobs:
       # a digest of every wasm build input, so a hit is this change's planner,
       # not the last release's. A miss, or CI_WASM_CACHE not `on`, builds from
       # source as before.
+      # PR runs only: a scheduled or manual run on main would plan a save this
+      # job never makes, and build the WASM twice.
       - name: Plan the WASM build cache
         id: wasmplan
+        if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           # No PR_BATCH: test.yml's batch run is the one that rebuilds and compares.

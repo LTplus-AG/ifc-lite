@@ -35,7 +35,7 @@ export function generatePropertySetEntities(
   effective: EffectiveEntityIndex,
   typeOwnedPsetNames?: Set<string>,
   random?: RandomSource,
-  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
@@ -59,6 +59,7 @@ export function generatePropertySetEntities(
     if (pset.properties.length === 0) continue;
     const propertyIds: number[] = [];
     const members = sourceMembers?.get(pset.name);
+    const occurrences = new Map<string, number>();
 
     // Create IfcPropertySingleValue for each property
     for (const prop of pset.properties) {
@@ -66,7 +67,10 @@ export function generatePropertySetEntities(
       // it its IFC class: a list, enumerated, bounded, table, reference or
       // complex member re-serialized below would come back as flattened
       // single-value text (#5794).
-      const sourceMemberId = members?.get(prop.name);
+      const sourceIds = members?.get(prop.name);
+      const occurrence = occurrences.get(prop.name) ?? 0;
+      if (sourceIds && sourceIds.length > 1) occurrences.set(prop.name, occurrence + 1);
+      const sourceMemberId = sourceIds?.[occurrence];
       if (sourceMemberId !== undefined && canReferenceSourceMember(sourceMemberId)) {
         propertyIds.push(sourceMemberId);
         continue;

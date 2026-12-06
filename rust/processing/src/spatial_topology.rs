@@ -157,6 +157,7 @@ pub(crate) fn analyze_products(
     products: BTreeMap<u32, ProductKind>,
     meshes: &BTreeMap<u32, Vec<Mesh>>,
     rooms: &Rooms<'_>,
+    landing_finishes: Option<&Rooms<'_>>,
     unavailable: Option<&[Region]>,
     budget: &mut usize,
 ) -> ProductEvidence {
@@ -181,7 +182,7 @@ pub(crate) fn analyze_products(
             ProductKind::Wall => {
                 spatial_wall::shared_wall(id, parts, rooms, budget).map(|row| result.shared_walls.extend(row))
             }
-            ProductKind::Circulation(kind) => circulation(id, kind, parts, rooms, budget).map(|mut row| {
+            ProductKind::Circulation(kind) => circulation(id, kind, parts, rooms, landing_finishes, budget).map(|mut row| {
                 if near_unavailable(parts, unavailable) {
                     [row.lower_space, row.upper_space] = [None, None];
                 }
@@ -242,6 +243,7 @@ fn circulation(
     kind: CirculationKind,
     parts: &[Mesh],
     rooms: &Rooms<'_>,
+    landing_finishes: Option<&Rooms<'_>>,
     budget: &mut usize,
 ) -> Result<Circulation, PortalRefusal> {
     let mut result = Circulation {
@@ -270,6 +272,13 @@ fn circulation(
                 ]
             });
             *side = probe_past_face(path, element, rooms, budget)?;
+            if matches!(side, PortalSide::Room(_)) {
+                if let Some(finishes) = landing_finishes {
+                    if !finishes.clear_path(path, element, budget)? {
+                        *side = PortalSide::NoRoom;
+                    }
+                }
+            }
         }
         if let [PortalSide::Room(a), PortalSide::Room(b), PortalSide::Room(c)] = sides {
             if a == b && b == c {

@@ -137,6 +137,8 @@ const _: () = assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of:
 #[cfg(test)]
 mod ifc_type_table_tests {
     use super::{IfcType, UnknownIfcType};
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
 
     #[test]
     fn unknown_discriminant_equals_known_count_and_enum_stays_compact() {
@@ -144,6 +146,26 @@ mod ifc_type_table_tests {
         assert_eq!(unknown.known_tag_unchecked(), IfcType::KNOWN_COUNT);
         assert_eq!(unknown.known_tag(), None);
         assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+
+        // Boundary known tags (0 and KNOWN_COUNT - 1) round-trip cleanly.
+        let first = unsafe { IfcType::from_known_tag(0) };
+        let last = unsafe { IfcType::from_known_tag(IfcType::KNOWN_COUNT - 1) };
+        assert_eq!(first.known_tag(), Some(0));
+        assert_eq!(last.known_tag(), Some(IfcType::KNOWN_COUNT - 1));
+        assert_eq!(first.clone(), first);
+        assert_eq!(last.clone(), last);
+
+        // Boxed UnknownIfcType preserves Clone, PartialEq, Hash, and Debug formatting.
+        let cloned = unknown.clone();
+        assert_eq!(unknown, cloned);
+        let hash_of = |ty: &IfcType| {
+            let mut h = DefaultHasher::new();
+            ty.hash(&mut h);
+            h.finish()
+        };
+        assert_eq!(hash_of(&unknown), hash_of(&cloned));
+        let dbg = format!("{unknown:?}");
+        assert!(dbg.contains("UnknownIfcType") && dbg.contains("IFC_NONEXISTENT_TEST"), "{dbg}");
     }
 }
 `;

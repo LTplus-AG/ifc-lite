@@ -10,6 +10,19 @@ function fnBody(source, marker, from = 0) {
   return source.slice(start, next === -1 ? undefined : next);
 }
 
+function parseUintArray(raw, label) {
+  const tokens = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return tokens.map((token) => {
+    if (!/^\d+$/.test(token)) {
+      throw new Error(`rust-schema-names: non-integer ${label} entry "${token}"`);
+    }
+    return Number(token);
+  });
+}
+
 /**
  * Uppercase name -> variant for every slot of `IfcType::from_canonical_name`.
  * Supports both the compact tag-table layout (`SLOT_TAGS` + `KNOWN_UPPER_BLOB`
@@ -17,24 +30,44 @@ function fnBody(source, marker, from = 0) {
  * + `as_str()` arms) used by older fixtures (#7914).
  */
 function compactCanonicalNameSlots(schemaSource, lookup) {
-  const slotTagsMatch = lookup.match(/const SLOT_TAGS:\s*\[u16;\s*\d+\]\s*=\s*\[([^\]]+)\];/);
+  const slotTagsMatch = lookup.match(/const SLOT_TAGS:\s*\[u16;\s*(\d+)\]\s*=\s*\[([^\]]*)\];/);
   if (!slotTagsMatch) return null;
-  const blobMatch = schemaSource.match(/const KNOWN_UPPER_BLOB:\s*&'static str\s*=\s*"([^"]+)";/);
-  const offsetsMatch = schemaSource.match(/const KNOWN_NAME_OFFSETS:\s*\[u(?:16|32);\s*\d+\]\s*=\s*\[([^\]]+)\];/);
+  const blobMatch = schemaSource.match(/const KNOWN_UPPER_BLOB:\s*&'static str\s*=\s*"([^"]*)";/);
+  const offsetsMatch = schemaSource.match(
+    /const KNOWN_NAME_OFFSETS:\s*\[u(?:16|32);\s*(\d+)\]\s*=\s*\[([^\]]*)\];/,
+  );
   const enumMatch = schemaSource.match(/\benum IfcType\s*\{([\s\S]*?)\n\}/);
   if (!blobMatch || !offsetsMatch || !enumMatch) {
     throw new Error('rust-schema-names: compact SLOT_TAGS found without matching IfcType table constants');
   }
+  const declaredSlotCount = Number(slotTagsMatch[1]);
+  const declaredOffsetCount = Number(offsetsMatch[1]);
   const blob = blobMatch[1];
-  const offsets = offsetsMatch[1].split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+  const offsets = parseUintArray(offsetsMatch[2], 'KNOWN_NAME_OFFSETS');
   const variants = [...enumMatch[1].matchAll(/^\s+(Ifc[A-Za-z0-9]+),$/gm)].map((match) => match[1]);
-  const slotTags = slotTagsMatch[1].split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+  const slotTags = parseUintArray(slotTagsMatch[2], 'SLOT_TAGS');
+  if (offsets.length !== declaredOffsetCount || offsets.length !== variants.length + 1) {
+    throw new Error(
+      `rust-schema-names: KNOWN_NAME_OFFSETS length ${offsets.length} does not match declared ${declaredOffsetCount} / ${variants.length + 1} variants+1`,
+    );
+  }
+  if (slotTags.length !== declaredSlotCount) {
+    throw new Error(
+      `rust-schema-names: SLOT_TAGS length ${slotTags.length} does not match declared ${declaredSlotCount}`,
+    );
+  }
   const slots = new Map();
   for (const tag of slotTags) {
     const variant = variants[tag];
     const start = offsets[tag];
     const end = offsets[tag + 1];
-    if (variant === undefined || start === undefined || end === undefined) {
+    if (
+      variant === undefined ||
+      start === undefined ||
+      end === undefined ||
+      start >= end ||
+      end > blob.length
+    ) {
       throw new Error(`rust-schema-names: SLOT_TAGS entry ${tag} is out of bounds`);
     }
     slots.set(blob.slice(start, end), variant);

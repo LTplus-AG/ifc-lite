@@ -576,3 +576,62 @@ test('entity-table: a source with zero entities is an error naming the caller, e
   const empty = `const ENCODED_ENTITIES_TEST = ${JSON.stringify(encodeSchemaTable([]))};`;
   assert.throws(() => parseEntityTable(empty, 'caller-y'), /caller-y: no entities parsed/);
 });
+
+test('rust-schema-names: compact SLOT_TAGS ignores trailing commas, handles empty tables, and checks bounds', async () => {
+  const { generatedNames } = await import('./lib/rust-schema-names.mjs');
+  const trailingCommaWithoutZero = `
+pub enum IfcType {
+    IfcBoxedHalfSpace,
+    IfcWall,
+    Unknown(UnknownIfcType),
+}
+impl IfcType {
+    const KNOWN_UPPER_BLOB: &'static str = "IFCBOXEDHALFSPACEIFCWALL";
+    const KNOWN_NAME_OFFSETS: [u16; 3] = [
+        0, 17, 24,
+    ];
+    fn from_canonical_name(s: &str) -> Option<Self> {
+        const SLOT_TAGS: [u16; 1] = [
+            1,
+        ];
+        None
+    }
+    pub fn as_str(&self) -> &str { "" }
+}
+`;
+  assert.deepStrictEqual([...generatedNames(trailingCommaWithoutZero)], ['IFCWALL']);
+
+  const emptyTable = `
+pub enum IfcType {
+    IfcBoxedHalfSpace,
+    Unknown(UnknownIfcType),
+}
+impl IfcType {
+    const KNOWN_UPPER_BLOB: &'static str = "IFCBOXEDHALFSPACE";
+    const KNOWN_NAME_OFFSETS: [u16; 2] = [0, 17];
+    fn from_canonical_name(s: &str) -> Option<Self> {
+        const SLOT_TAGS: [u16; 0] = [ ];
+        None
+    }
+    pub fn as_str(&self) -> &str { "" }
+}
+`;
+  assert.equal(generatedNames(emptyTable).size, 0);
+
+  const reversedOffsets = `
+pub enum IfcType {
+    IfcWall,
+    Unknown(UnknownIfcType),
+}
+impl IfcType {
+    const KNOWN_UPPER_BLOB: &'static str = "IFCWALL";
+    const KNOWN_NAME_OFFSETS: [u16; 2] = [7, 0];
+    fn from_canonical_name(s: &str) -> Option<Self> {
+        const SLOT_TAGS: [u16; 1] = [0];
+        None
+    }
+    pub fn as_str(&self) -> &str { "" }
+}
+`;
+  assert.throws(() => generatedNames(reversedOffsets), /out of bounds/);
+});

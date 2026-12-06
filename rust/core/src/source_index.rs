@@ -124,8 +124,7 @@ impl SourceIndexBuilder {
                 // Scanner spans increase in file order. Sorting ties by start
                 // retains the last authored occurrence without a permutation
                 // array or a stable-sort scratch allocation. Skip the sort when
-                // already ordered (the common STEP case) so `optimize_for_size`
-                // heapsort stays O(N) on sorted files.
+                // already ordered (the common STEP case).
                 if !rows.is_sorted_by_key(|row| (row.0, row.1)) {
                     rows.sort_unstable_by_key(|row| (row.0, row.1));
                 }

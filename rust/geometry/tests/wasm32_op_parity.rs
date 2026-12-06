@@ -14,6 +14,10 @@
 //! One `#[test]` on purpose: the budget cases change the process-global cap,
 //! and wasm32 cannot spawn the child process other budget tests use to
 //! isolate that.
+//!
+//! The pin is the default build's output. The CSG accept gates reject the
+//! near-coplanar host the budget cases use, so the gated CI legs skip it.
+#![cfg(not(any(feature = "csg_manifold_gate", feature = "csg_topology_gate")))]
 
 #[path = "wasm32_op_parity/cases.rs"]
 mod cases;

@@ -26,6 +26,10 @@ The budget cases set the per-boolean escalation cap through
 `kernel::budget::set_cap`. All other cases run at the default cap
 (`DEFAULT_CAP`, the viewer profile).
 
+The pin is the default build's output. Under the opt-in CSG accept gates
+(`csg_manifold_gate`, `csg_topology_gate`) the near-coplanar host is
+rejected, so the native test is compiled out in those builds.
+
 | Leg | Command |
 |---|---|
 | native | `cargo test -p ifc-lite-geometry --test wasm32_op_parity` |

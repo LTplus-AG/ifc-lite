@@ -121,13 +121,18 @@ fn group_cut(cut: &GroupCut) -> String {
     format!("{tag} {}", mesh_fields(m))
 }
 
-/// Run `f` with the per-boolean escalation cap set to `cap`, then restore.
+/// Run `f` with the per-boolean escalation cap set to `cap`, then restore it,
+/// also when `f` panics.
 fn with_cap<T>(cap: Option<u64>, f: impl FnOnce() -> T) -> T {
-    let restore = budget::cap();
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            budget::set_cap(self.0);
+        }
+    }
+    let _restore = Restore(budget::cap());
     budget::set_cap(cap);
-    let out = f();
-    budget::set_cap(restore);
-    out
+    f()
 }
 
 fn extrude_cases(out: &mut String) {

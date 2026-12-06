@@ -116,8 +116,9 @@ use transform::resolve_object_placement;
 // server and browser produce bit-identical symbol streams.
 // ────────────────────────────────────────────────────────────────────────────
 
-/// Scan an IFC file for `IfcGrid` and any product carrying a Plan /
-/// Annotation / FootPrint / Axis representation, and return the full
+/// Scan an IFC file for `IfcGrid` and any product carrying a plan-symbol
+/// representation (Plan / Annotation / FootPrint / Axis, or any rep in a 2D
+/// context or of type Annotation2D), and return the full
 /// symbolic primitive collection. Pure-Rust (no `wasm_bindgen`), so it
 /// works inside the HTTP server.
 ///
@@ -259,8 +260,8 @@ fn extract_symbolic_data_into_frame<T>(
             continue;
         }
 
-        // Standard representation walk: IfcProductDefinitionShape → Plan /
-        // Annotation / FootPrint / Axis IfcShapeRepresentation → items.
+        // Standard representation walk: IfcProductDefinitionShape → plan-symbol
+        // IfcShapeRepresentation (`is_symbolic_representation`) → items.
         let ifc_type_name = entity.ifc_type.name();
         let has_own_symbolic = walk_own_representations(
             &entity,

@@ -18,6 +18,10 @@ use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::time::Duration;
 
+#[path = "finalize_dispose.rs"]
+mod dispose;
+use dispose::{extract_and_dispose, DisposeBag, FinalizedFacts};
+
 /// The per-reason CSG warning: how many cuts failed, how many were accepted
 /// open-topology results rather than dropped cuts.
 fn warn_csg_failures(
@@ -168,14 +172,10 @@ pub(super) fn finish(
         spent: _spent,
     } = passed;
     let PassContext {
-        diag,
-        raw_instance_collector,
-        mapped_item_cache,
-        item_dedup_cache,
-        entity_index,
-        unit_scale,
-        rtc_offset,
-        ..
+        diag, raw_instance_collector, mapped_item_cache, item_dedup_cache, brep_signature_cache,
+        entity_index, unit_scale, rtc_offset, worker_point_caches, worker_decoder_caches,
+        run, geometry_style_index, skipped_entity_ids, material_layers: ctx_material_layers,
+        instancing_plan, indexed_colour_split_ids, ..
     } = ctx;
 
     let CsgFailures {
@@ -240,48 +240,50 @@ pub(super) fn finish(
         "Geometry processing complete"
     );
 
-    let georeferencing = extract_georeferencing(
-        content,
-        decoder,
-        item_dedup_cache,
-        &entity_index,
-        &facts.georeferencing_candidates,
-    );
+    let unit_meta = diagnostics::unit_metadata(&facts.unit_scales, unit_scale);
+    let bag = DisposeBag {
+        decoder, item_dedup_cache, mapped_item_cache, brep_signature_cache,
+        worker_point_caches, worker_decoder_caches, spent: _spent,
+        ctx_heavy: (run, geometry_style_index, skipped_entity_ids, ctx_material_layers, instancing_plan, indexed_colour_split_ids),
+    };
+    let FinalizedFacts {
+        schema_version, total_entities, geometry_entity_count, refused_unit_jobs,
+        site_transform, building_transform, frame, times, georeferencing,
+    } = extract_and_dispose(content, facts, entity_index, bag);
 
-    let frame = facts.frame;
     ProcessingResult {
         meshes,
         instances,
         mesh_coordinate_space: frame.coordinate_space(),
         frame,
-        site_transform: facts.site_transform,
-        building_transform: facts.building_transform,
+        site_transform,
+        building_transform,
         metadata: ModelMetadata {
-            schema_version: facts.schema_version,
-            entity_count: facts.total_entities,
-            geometry_entity_count: facts.geometry_entity_count,
+            schema_version,
+            entity_count: total_entities,
+            geometry_entity_count,
             coordinate_info: CoordinateInfo {
                 origin_shift: [rtc_offset.0, rtc_offset.1, rtc_offset.2],
                 is_geo_referenced: frame.needs_shift(),
             },
             georeferencing,
-            ..diagnostics::unit_metadata(&facts.unit_scales, unit_scale)
+            ..unit_meta
         },
         stats: ProcessingStats {
             total_meshes,
             total_vertices,
             total_triangles,
-            parse_time_ms: facts.times.parse.as_millis() as u64,
-            entity_scan_time_ms: facts.times.entity_scan.as_millis() as u64,
-            lookup_time_ms: facts.times.lookup.as_millis() as u64,
-            preprocess_time_ms: facts.times.preprocess.as_millis() as u64,
+            parse_time_ms: times.parse.as_millis() as u64,
+            entity_scan_time_ms: times.entity_scan.as_millis() as u64,
+            lookup_time_ms: times.lookup.as_millis() as u64,
+            preprocess_time_ms: times.preprocess.as_millis() as u64,
             geometry_time_ms: geometry_time.as_millis() as u64,
             total_time_ms: total_time.as_millis() as u64,
             from_cache: false,
             total_csg_failures: total_csg_failures as u64,
             products_with_failures,
             degenerate_triangles_dropped: backstop_dropped,
-            refused_input_elements: diag.refused_input.into_inner() + facts.refused_unit_jobs,
+            refused_input_elements: diag.refused_input.into_inner() + refused_unit_jobs,
             refused_prepass_records,
             point_cache_hits,
             point_cache_misses,
@@ -289,36 +291,4 @@ pub(super) fn finish(
             geometry_diagnostics,
         },
     }
-}
-
-/// Dispose the warm caches before returning, while extracting metadata on the caller.
-fn extract_georeferencing(
-    content: &[u8],
-    decoder: ifc_lite_core::EntityDecoder<'_>,
-    item_dedup_cache: ifc_lite_geometry::ItemDedupCache,
-    entity_index: &super::entity_index::ProcessingIndex,
-    candidates: &[(u32, ifc_lite_core::IfcType)],
-) -> Option<crate::georeferencing::Georeferencing> {
-    let extract_georeferencing = || {
-        crate::georeferencing::extract_georeferencing_from_candidates(
-            &mut entity_index.decoder(content),
-            candidates,
-        )
-    };
-    // #3987: jobs and instance finalization have finished using these caches.
-    // Keep metadata on the caller thread; join ALL disposal before returning,
-    // including on unwind. No cleanup survives the full-load readiness boundary.
-    #[cfg(not(target_arch = "wasm32"))]
-    let georeferencing = rayon::in_place_scope(|scope| {
-        scope.spawn(move |_| drop(decoder));
-        scope.spawn(move |_| drop(item_dedup_cache));
-        extract_georeferencing()
-    });
-    #[cfg(target_arch = "wasm32")]
-    let georeferencing = {
-        let _ = (&decoder, &item_dedup_cache);
-        extract_georeferencing()
-    };
-
-    georeferencing
 }

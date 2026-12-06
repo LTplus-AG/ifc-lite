@@ -165,8 +165,9 @@ impl PrepassOnceData {
     pub(super) fn into_js(self) -> JsValue {
         let total_jobs = self.total_jobs();
         // Serialize jobs as flat Uint32Array: [id, start, end, id, start, end, ...]
-        let jobs_flat = js_sys::Uint32Array::new_with_length((total_jobs * 3) as u32);
-        self.write_jobs(|idx, value| jobs_flat.set_index(idx, value));
+        let mut jobs_buf = vec![0u32; total_jobs * 3];
+        self.write_jobs(|idx, value| jobs_buf[idx as usize] = value);
+        let jobs_flat = js_sys::Uint32Array::from(jobs_buf.as_slice());
 
         let void_keys = js_sys::Uint32Array::from(self.void_keys.as_slice());
         let void_counts = js_sys::Uint32Array::from(self.void_counts.as_slice());

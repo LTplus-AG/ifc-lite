@@ -42,12 +42,12 @@ impl Candidates {
             segment_bounds(&ilambda_cached(&c.a), &ilambda_cached(&c.b))
         }).collect())
     }
-    pub(super) fn points(points: &[ImplicitPoint]) -> Self {
-        Self::from_boxes(points.iter().map(|p| {
-            if !super::finite(p) { return None; }
-            let lambda = ilambda_cached(p);
-            segment_bounds(&lambda, &lambda)
-        }).collect())
+    pub(super) fn from_point_boxes(boxes: Vec<Option<Aabb>>) -> Self {
+        Self::from_boxes(boxes)
+    }
+    pub(super) fn point_box(p: &ImplicitPoint, lambda: &IvLam) -> Option<Aabb> {
+        if !super::finite(p) { return None; }
+        segment_bounds(lambda, lambda)
     }
     #[cfg(test)]
     fn from_lambdas<'a>(segments: impl Iterator<Item=(&'a IvLam,&'a IvLam)>) -> Self {
@@ -73,6 +73,7 @@ impl Candidates {
         }
         Some(bounds)
     }
+    #[cfg(test)]
     pub(super) fn at(&self, p: &IvLam) -> Vec<usize> {
         self.overlapping(segment_bounds(p, p))
     }

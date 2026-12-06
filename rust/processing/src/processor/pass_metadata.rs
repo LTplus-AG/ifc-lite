@@ -40,19 +40,32 @@ pub(super) fn populate_metadata(
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let entity_index = ctx.entity_index.clone();
         let content = ctx.content;
-        chunk.par_iter_mut().for_each(|job| {
-            if !job.needs_identity() {
-                return;
+        if chunk.len() > 16 && rayon::current_num_threads() > 1 {
+            let entity_index = ctx.entity_index.clone();
+            chunk.par_iter_mut().for_each(|job| {
+                if !job.needs_identity() {
+                    return;
+                }
+                let local_decoder = entity_index.decoder(content);
+                // #3987: this decoder is read once; an entity-cache clone is never reused.
+                let Ok(entity) = local_decoder.decode_at_uncached(job.start, job.end) else {
+                    return;
+                };
+                job.set_identity(&entity);
+            });
+        } else {
+            let local_decoder = ctx.entity_index.decoder(content);
+            for job in chunk.iter_mut() {
+                if !job.needs_identity() {
+                    continue;
+                }
+                let Ok(entity) = local_decoder.decode_at_uncached(job.start, job.end) else {
+                    continue;
+                };
+                job.set_identity(&entity);
             }
-            let local_decoder = entity_index.decoder(content);
-            // #3987: this decoder is read once; an entity-cache clone is never reused.
-            let Ok(entity) = local_decoder.decode_at_uncached(job.start, job.end) else {
-                return;
-            };
-            job.set_identity(&entity);
-        });
+        }
         for job in chunk.iter_mut() {
             appearance.resolve(job, &ctx.geometry_style_index, decoder);
         }

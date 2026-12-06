@@ -78,7 +78,7 @@ pub(super) fn scan_entities(
     inline_index: Option<IndexBuilder>,
 ) -> (ScanOutput, Option<ProcessingIndex>) {
     let out = ScanOutput {
-        entity_jobs: Vec::with_capacity(2000),
+        entity_jobs: Vec::with_capacity((content.len() / 512).clamp(16, 2000)),
         // Styled items / indexed colour maps / material chain / voids / fills /
         // aggregates are span-stashed during the scan and resolved afterwards by
         // the SHARED resolver (`crate::prepass::resolve_prepass`) — the exact code

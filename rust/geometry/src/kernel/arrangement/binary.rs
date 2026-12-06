@@ -76,8 +76,10 @@ fn arrange_scoped(a: &[Tri], b: &[Tri], parent_component_b: &[usize], bands: Vec
     let mut generated = Vec::new();
     let mut ca = mixed::build(a, &raw_a, &cop_a, &mut generated, has_coplanar);
     let mut cb = mixed::build(b, &raw_b, &cop_b, &mut generated, has_coplanar);
-    mixed::propagate(a, &mut ca, &generated, &mut pt_a);
-    mixed::propagate(b, &mut cb, &generated, &mut pt_b);
+    if let Some(prepared) = mixed::prepare_generated(&generated) {
+        mixed::propagate_prepared(a, &mut ca, &prepared, &mut pt_a);
+        mixed::propagate_prepared(b, &mut cb, &prepared, &mut pt_b);
+    }
     // 3. re-triangulate each operand over the SHARED interner ⇒ conforming surfaces
     let mut interner = Interner::new();
     let mut unrecovered = 0usize;

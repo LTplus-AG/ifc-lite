@@ -233,22 +233,50 @@ fn try_resolve_axis2_placement_linear(
     Ok(m)
 }
 
+enum CachedLinearBasis {
+    Gradient {
+        alignment: AlignmentCurve,
+        arc_map: ArcLengthMap,
+    },
+    Polyline(Vec<Point3<f64>>),
+}
+
+impl CachedLinearBasis {
+    fn sample(&self, distance_along: f64) -> Option<(Point3<f64>, Vector3<f64>)> {
+        match self {
+            Self::Gradient { alignment, arc_map } => {
+                let station = arc_map
+                    .horizontal_station(distance_along)
+                    .max(0.0)
+                    .min(alignment.horizontal_length());
+                let frame = alignment.evaluate(station);
+                Some((frame.origin, frame.tangent))
+            }
+            Self::Polyline(samples) => sample_polyline_at_distance(samples, distance_along),
+        }
+    }
+}
+
 /// Existing gradient/polyline sampling, before local orientation and offsets.
 fn sample_basis(
     basis_curve: &DecodedEntity,
     distance_along: f64,
     decoder: &mut EntityDecoder,
 ) -> PlacementResult<Option<(Point3<f64>, Vector3<f64>)>> {
-    if basis_curve.ifc_type == IfcType::IfcGradientCurve {
+    if let Some(cached) = decoder
+        .get_linear_basis_cached(basis_curve.id)
+        .and_then(|any| any.downcast::<CachedLinearBasis>().ok())
+    {
+        return Ok(cached.sample(distance_along));
+    }
+    let built = if basis_curve.ifc_type == IfcType::IfcGradientCurve {
         // DistanceAlong is 3D arc length; keep the existing station rebase.
         let Some(alignment) = sampled(AlignmentCurve::parse(basis_curve, decoder))?.flatten()
         else {
             return Ok(None);
         };
-        let station = ArcLengthMap::new(&alignment).horizontal_station(distance_along);
-        let station = station.max(0.0).min(alignment.horizontal_length());
-        let frame = alignment.evaluate(station);
-        Ok(Some((frame.origin, frame.tangent)))
+        let arc_map = ArcLengthMap::new(&alignment);
+        CachedLinearBasis::Gradient { alignment, arc_map }
     } else {
         let Some(samples) = sampled(ProfileProcessor::new(IfcSchema::new()).get_curve_points(
             basis_curve,
@@ -258,8 +286,11 @@ fn sample_basis(
         .filter(|pts| pts.len() >= 2) else {
             return Ok(None);
         };
-        Ok(sample_polyline_at_distance(&samples, distance_along))
-    }
+        CachedLinearBasis::Polyline(samples)
+    };
+    let result = built.sample(distance_along);
+    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
+    Ok(result)
 }
 
 /// Null/absent offsets default to zero; authored unreadable or nonfinite values

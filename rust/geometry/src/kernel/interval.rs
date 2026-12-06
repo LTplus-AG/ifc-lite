@@ -102,11 +102,12 @@ fn ivec(p: [f64; 3]) -> Iv3 {
 fn isub(a: &Iv3, b: &Iv3) -> Iv3 {
     [a[0].sub(b[0]), a[1].sub(b[1]), a[2].sub(b[2])]
 }
+#[inline]
+fn idot(u: &Iv3, v: &Iv3) -> RnInterval {
+    u[0].mul(v[0]).add(u[1].mul(v[1])).add(u[2].mul(v[2]))
+}
 fn idet3(u: &Iv3, v: &Iv3, w: &Iv3) -> RnInterval {
-    u[0]
-        .mul(v[1].mul(w[2]).sub(v[2].mul(w[1])))
-        .add(u[1].mul(v[2].mul(w[0]).sub(v[0].mul(w[2]))))
-        .add(u[2].mul(v[0].mul(w[1]).sub(v[1].mul(w[0]))))
+    idot(u, &icross(v, w))
 }
 
 #[inline]
@@ -128,8 +129,9 @@ fn lpi_lambda(l: &Lpi) -> (Iv3, RnInterval) {
     let sr = isub(&s, &rr);
     let tr = isub(&t, &rr);
     let pr = isub(&p, &rr);
-    let d = idet3(&qp, &sr, &tr);
-    let n = idet3(&pr, &sr, &tr);
+    let normal = icross(&sr, &tr);
+    let d = idot(&qp, &normal);
+    let n = idot(&pr, &normal);
     // λ = d·P − n·(Q−P)  (see rational::lpi_lambda — the minus is load-bearing).
     let lx = d.mul(p[0]).sub(n.mul(qp[0]));
     let ly = d.mul(p[1]).sub(n.mul(qp[1]));
@@ -206,7 +208,7 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
 
 /// Interval-tier indirect orient2d for one implicit point `(λ/d)`. `None` ⇒ the
 /// `Λ′₂` or `d` interval straddles zero ⇒ escalate to the exact tier.
-fn indirect_orient2d(
+pub(super) fn indirect_orient2d(
     lambda: &Iv3,
     d: RnInterval,
     b: [f64; 3],
@@ -289,9 +291,23 @@ pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Option<Si
 pub(super) fn cmp_lex_from_lam_iv(a: &IvLam, b: &IvLam) -> Option<Sign> {
     let (la, da) = (&a.0, a.1);
     let (lb, db) = (&b.0, b.1);
+    let a_unit = da.lo == 1.0 && da.hi == 1.0;
+    let b_unit = db.lo == 1.0 && db.hi == 1.0;
+    if a_unit && b_unit {
+        for k in 0..3 {
+            if la[k].hi < lb[k].lo { return Some(Sign::Negative); }
+            if la[k].lo > lb[k].hi { return Some(Sign::Positive); }
+            if la[k].lo == la[k].hi && lb[k].lo == lb[k].hi && la[k].lo == lb[k].lo { continue; }
+            return None;
+        }
+        return Some(Sign::Zero);
+    }
+    let sda = da.sign()?;
+    let sdb = db.sign()?;
     for k in 0..3 {
-        let s = la[k].mul(db).sub(lb[k].mul(da));
-        let sg = super::assemble_sign(s.sign()?, &[da.sign()?, db.sign()?]);
+        let lhs = if b_unit { la[k] } else { la[k].mul(db) };
+        let rhs = if a_unit { lb[k] } else { lb[k].mul(da) };
+        let sg = super::assemble_sign(lhs.sub(rhs).sign()?, &[sda, sdb]);
         if sg != Sign::Zero {
             return Some(sg);
         }

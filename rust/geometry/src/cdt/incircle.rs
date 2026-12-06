@@ -27,8 +27,10 @@ use geometry_predicates::predicates::{
 /// `geometry_predicates`' machine epsilon, `2^-53`: the bounds below must match
 /// its private `PARAMS` exactly for stage A and B to decide the same calls.
 const EPSILON: f64 = 0.000_000_000_000_000_111_022_302_462_515_65;
+const RESULT_ERRBOUND: f64 = (3.0 + 8.0 * EPSILON) * EPSILON;
 const ICC_ERRBOUND_A: f64 = (10.0 + 96.0 * EPSILON) * EPSILON;
 const ICC_ERRBOUND_B: f64 = (4.0 + 48.0 * EPSILON) * EPSILON;
+const ICC_ERRBOUND_C: f64 = (44.0 + 576.0 * EPSILON) * EPSILON * EPSILON;
 
 /// Positive when `pd` lies inside the circle through the CCW triangle
 /// `(pa, pb, pc)`, negative outside, zero on it. Bit-identical to
@@ -58,12 +60,27 @@ pub(super) fn incircle(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2]) -
     if det > errbound || -det > errbound {
         return det;
     }
-    stage_b(pa, pb, pc, pd, permanent).unwrap_or_else(|| geometry_predicates::incircle(pa, pb, pc, pd))
+    stage_b_impl(pa, pb, pc, pd, permanent, true)
+        .unwrap_or_else(|| geometry_predicates::incircle(pa, pb, pc, pd))
 }
 
-/// The determinant of the rounded differences as a 96-entry expansion, summed.
-/// `Some` when its sign is certain, as in `incircleadapt`; `None` for stage C.
+#[cfg(test)]
 fn stage_b(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2], permanent: f64) -> Option<f64> {
+    stage_b_impl(pa, pb, pc, pd, permanent, false)
+}
+
+/// The determinant of the rounded differences as a 96-entry expansion, summed,
+/// followed by Shewchuk's Stage-C first-order tail correction when `run_stage_c`
+/// is true. Avoids `geometry_predicates`' 20 KB Stage-D stack zeroing for
+/// nearly-cocircular calls while remaining bit-identical to `incircleadapt`.
+fn stage_b_impl(
+    pa: [f64; 2],
+    pb: [f64; 2],
+    pc: [f64; 2],
+    pd: [f64; 2],
+    permanent: f64,
+    run_stage_c: bool,
+) -> Option<f64> {
     let adx = pa[0] - pd[0];
     let bdx = pb[0] - pd[0];
     let cdx = pc[0] - pd[0];
@@ -80,19 +97,41 @@ fn stage_b(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2], permanent: f6
     let ablen = fast_expansion_sum_zeroelim(&adet[..alen], &bdet[..blen], &mut abdet);
     let mut fin = [0.0; 96];
     let finlength = fast_expansion_sum_zeroelim(&abdet[..ablen], &cdet[..clen], &mut fin);
-    let det: f64 = fin[..finlength].iter().sum();
+    let mut det: f64 = fin[..finlength].iter().sum();
     let errbound = ICC_ERRBOUND_B * permanent;
     if det >= errbound || -det >= errbound {
         return Some(det);
     }
-    let exact_differences = two_diff_tail(pa[0], pd[0], adx) == 0.0
-        && two_diff_tail(pb[0], pd[0], bdx) == 0.0
-        && two_diff_tail(pc[0], pd[0], cdx) == 0.0
-        && two_diff_tail(pa[1], pd[1], ady) == 0.0
-        && two_diff_tail(pb[1], pd[1], bdy) == 0.0
-        && two_diff_tail(pc[1], pd[1], cdy) == 0.0;
-    // With exact differences the expansion IS the determinant.
-    exact_differences.then_some(det)
+    let adxtail = two_diff_tail(pa[0], pd[0], adx);
+    let adytail = two_diff_tail(pa[1], pd[1], ady);
+    let bdxtail = two_diff_tail(pb[0], pd[0], bdx);
+    let bdytail = two_diff_tail(pb[1], pd[1], bdy);
+    let cdxtail = two_diff_tail(pc[0], pd[0], cdx);
+    let cdytail = two_diff_tail(pc[1], pd[1], cdy);
+    if adxtail == 0.0
+        && bdxtail == 0.0
+        && cdxtail == 0.0
+        && adytail == 0.0
+        && bdytail == 0.0
+        && cdytail == 0.0
+    {
+        // With exact differences the expansion IS the determinant.
+        return Some(det);
+    }
+    if !run_stage_c {
+        return None;
+    }
+    let errbound = ICC_ERRBOUND_C * permanent + RESULT_ERRBOUND * abs(det);
+    det += (adx * adx + ady * ady)
+        * (bdx * cdytail + cdy * bdxtail - (bdy * cdxtail + cdx * bdytail))
+        + 2.0 * (adx * adxtail + ady * adytail) * (bdx * cdy - bdy * cdx)
+        + ((bdx * bdx + bdy * bdy)
+            * (cdx * adytail + ady * cdxtail - (cdy * adxtail + adx * cdytail))
+            + 2.0 * (bdx * bdxtail + bdy * bdytail) * (cdx * ady - cdy * adx))
+        + ((cdx * cdx + cdy * cdy)
+            * (adx * bdytail + bdy * adxtail - (ady * bdxtail + bdx * adytail))
+            + 2.0 * (cdx * cdxtail + cdy * cdytail) * (adx * bdy - ady * bdx));
+    (det >= errbound || -det >= errbound).then_some(det)
 }
 
 /// `p*s - q*r` as a 4-entry expansion (`two_two_diff` of two exact products).

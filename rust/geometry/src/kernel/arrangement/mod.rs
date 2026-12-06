@@ -267,8 +267,10 @@ pub fn arrange_many(meshes: &[&[Tri]]) -> MultiArrangement {
     let mut cons: Vec<mixed::Built> = (0..n).map(|k| {
         mixed::build(meshes[k], &raw[k], &cop[k], &mut generated, has_coplanar)
     }).collect();
-    for k in 0..n {
-        mixed::propagate(meshes[k], &mut cons[k], &generated, &mut pts[k]);
+    if let Some(prepared) = mixed::prepare_generated(&generated) {
+        for k in 0..n {
+            mixed::propagate_prepared(meshes[k], &mut cons[k], &prepared, &mut pts[k]);
+        }
     }
     let mut interner = Interner::new();
     let mut subtris = Vec::with_capacity(n);

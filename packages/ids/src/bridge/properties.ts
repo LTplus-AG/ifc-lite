@@ -17,7 +17,12 @@ import { RelationshipType, exactTypeName } from '@ifc-lite/data';
 
 import type { PropertySetInfo } from '../types.js';
 import { idsDataTypeForQuantity } from './data-types.js';
-import { appendPredefinedPropertySets, typePredefinedPropertySets } from './predefined-property-sets.js';
+import {
+  appendPredefinedPropertySets,
+  mergePredefinedPropertySet,
+  projectPropertySetsWithPredefined,
+  typePredefinedPropertySets,
+} from './predefined-property-sets.js';
 import { projectProperty, type RawProp } from './project-property.js';
 import { resolveEntityMeasureScales, type EntityMeasureScales } from './units.js';
 
@@ -89,22 +94,25 @@ function appendInstancePropertySets(
   out: PropertySetInfo[]
 ): void {
   let props = store.properties?.getForEntity?.(expressId) as
-    | Array<{ name: string; properties: RawProp[] }>
+    | Array<{ name: string; properties: RawProp[]; predefined?: true }>
     | undefined;
   if (!props || props.length === 0) {
     props = extractPropertiesOnDemand(store, expressId) as Array<{
       name: string;
       properties: RawProp[];
+      predefined?: true;
     }>;
   }
   if (!props || props.length === 0) return;
 
-  for (const pset of props) {
-    out.push({
+  projectPropertySetsWithPredefined(
+    props,
+    (pset) => ({
       name: pset.name,
       properties: (pset.properties || []).map((p) => projectProperty(p, scales)),
-    });
-  }
+    }),
+    out
+  );
 }
 
 /**
@@ -254,7 +262,7 @@ function inheritedPropertySets(
       : typeQuantitySetsFromTable(store, expressId);
 
   const inherited = typeObjectSets(
-    inheritedPsets.map((pset) => ({
+    projectPropertySetsWithPredefined(inheritedPsets, (pset) => ({
       name: pset.name,
       properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
     })),
@@ -264,14 +272,7 @@ function inheritedPropertySets(
   // inherited the same way (#7395). One sharing a name with an ordinary type
   // set adds the properties that set lacks, rather than being dropped.
   for (const pset of typePredefinedPropertySets(store, expressId, scales)) {
-    const same = inherited.find((p) => p.name === pset.name);
-    if (!same) {
-      inherited.push(pset);
-      continue;
-    }
-    for (const prop of pset.properties) {
-      if (!same.properties.some((p) => p.name === prop.name)) same.properties.push(prop);
-    }
+    mergePredefinedPropertySet(inherited, pset);
   }
   return inherited;
 }
@@ -333,10 +334,13 @@ function typeEntityOwnSets(
   scales: EntityMeasureScales,
   writtenWithoutUnit: Set<object> | undefined
 ): PropertySetInfo[] {
-  const psets = extractTypeEntityOwnProperties(store, expressId).map((pset) => ({
-    name: pset.name,
-    properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
-  }));
+  const psets = projectPropertySetsWithPredefined(
+    extractTypeEntityOwnProperties(store, expressId),
+    (pset) => ({
+      name: pset.name,
+      properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
+    })
+  );
   if (!isTypeObjectClass(typeName)) return psets;
   const qsets = extractTypeEntityOwnQuantities(store, expressId).map((qset) => quantitySetInfo(qset, scales));
   addEntries(qsets, writtenWithoutUnit);

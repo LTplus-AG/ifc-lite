@@ -65,6 +65,50 @@ function hasPropertySetIds(store: IfcDataStore, typeId: number): number[] {
   return Array.isArray(attr) ? attr.filter((id): id is number => typeof id === 'number') : [];
 }
 
+/**
+ * Merge a predefined property set into `out` per property rather than per set.
+ * IDS requires every set matching a facet's `propertySet` name to satisfy it,
+ * so a predefined set sharing a name with an ordinary set adds the properties
+ * that set lacks (with the ordinary set winning a same-name property clash),
+ * rather than being skipped or listed separately without the ordinary properties.
+ */
+export function mergePredefinedPropertySet(out: PropertySetInfo[], pset: PropertySetInfo): void {
+  if (pset.properties.length === 0) return;
+  const existing = pset.name ? out.filter((p) => p.name === pset.name) : [];
+  if (existing.length === 0) {
+    out.push({ name: pset.name, properties: [...pset.properties] });
+    return;
+  }
+  for (const target of existing) {
+    for (const prop of pset.properties) {
+      if (!target.properties.some((p) => p.name === prop.name)) {
+        target.properties.push(prop);
+      }
+    }
+  }
+}
+
+/**
+ * Project a mixed list of ordinary and predefined property sets into
+ * `PropertySetInfo[]`, preserving ordinary sets and merging predefined sets per
+ * property so a same-named ordinary + predefined pair satisfies IDS checks for
+ * both sets' properties.
+ */
+export function projectPropertySetsWithPredefined<T extends { name: string; predefined?: true }>(
+  sets: readonly T[],
+  project: (set: T) => PropertySetInfo,
+  out: PropertySetInfo[] = []
+): PropertySetInfo[] {
+  const predefined: PropertySetInfo[] = [];
+  for (const pset of sets) {
+    const projected = project(pset);
+    if (pset.predefined) predefined.push(projected);
+    else out.push(projected);
+  }
+  for (const pset of predefined) mergePredefinedPropertySet(out, pset);
+  return out;
+}
+
 function appendPredefinedFromIds(
   store: IfcDataStore,
   psetIds: number[],
@@ -81,7 +125,6 @@ function appendPredefinedFromIds(
 
     const set = readPredefinedPropertySet(store, psetId, tu);
     if (!set) continue;
-    if (out.some((p) => p.name === set.name)) continue;
 
     const properties = set.properties.map((a) => {
       // The attribute's declared EXPRESS type is its dataType (PanelOperation
@@ -92,6 +135,6 @@ function appendPredefinedFromIds(
           : a.value;
       return { name: a.name, value, dataType: a.dataType };
     });
-    if (properties.length > 0) out.push({ name: set.name, properties });
+    mergePredefinedPropertySet(out, { name: set.name, properties });
   }
 }

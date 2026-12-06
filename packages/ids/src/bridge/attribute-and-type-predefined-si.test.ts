@@ -121,4 +121,84 @@ describe('a type predefined set sharing a name with an ordinary type set (#7395)
     expect(props.find((p) => p.name === 'FireRating')?.value).toBe('EI30');
     expect(props.find((p) => p.name === 'LiningDepth')?.value).toBeCloseTo(0.1, 12);
   });
+
+  it('passes end-to-end IDS checks for both Reference and LiningDepth on the type and its door when ordinary and predefined sets share a name (#12375)', async () => {
+    const sharedIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#40,#21),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,$,$,$);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'Door Lining',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('D-01'),$);
+#22=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const relDefinedIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,$,$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,120.,$,$,$,$,$,$,$,$,$,$,$,$);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'Door Lining',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('D-02'),$);
+#42=IFCRELDEFINESBYPROPERTIES('6Hj5yT8aQ2lW7uS1rX9fZ6',$,$,$,(#20),#40);
+#43=IFCRELDEFINESBYPROPERTIES('7Ik6zU9bR3mX8vT2sY0gA7',$,$,$,(#20),#21);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const checkProperty = async (ifcText: string, entity: string, baseName: string, value: string) => {
+      const bytes = new TextEncoder().encode(ifcText);
+      const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+      const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Same-name predefined</title></info>
+  <specifications>
+    <specification name="lining" ifcVersion="IFC4">
+      <applicability maxOccurs="unbounded">
+        <entity><name><simpleValue>${entity}</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property>
+          <propertySet><simpleValue>Door Lining</simpleValue></propertySet>
+          <baseName><simpleValue>${baseName}</simpleValue></baseName>
+          <value><simpleValue>${value}</simpleValue></value>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
+`;
+      const report = await validateIDS(parseIDS(xml), createDataAccessor(store), {
+        modelId: 'm1',
+        schemaVersion: 'IFC4',
+        entityCount: 5,
+      });
+      return report.specificationResults[0].status;
+    };
+
+    // HasPropertySets path on both IFCDOORTYPE and inherited IFCDOOR
+    expect(await checkProperty(sharedIfc, 'IFCDOORTYPE', 'LiningDepth', '0.1')).toBe('pass');
+    expect(await checkProperty(sharedIfc, 'IFCDOORTYPE', 'Reference', 'D-01')).toBe('pass');
+    expect(await checkProperty(sharedIfc, 'IFCDOOR', 'LiningDepth', '0.1')).toBe('pass');
+    expect(await checkProperty(sharedIfc, 'IFCDOOR', 'Reference', 'D-01')).toBe('pass');
+
+    // IfcRelDefinesByProperties path (appendPredefinedPropertySets)
+    expect(await checkProperty(relDefinedIfc, 'IFCDOORTYPE', 'LiningDepth', '0.12')).toBe('pass');
+    expect(await checkProperty(relDefinedIfc, 'IFCDOORTYPE', 'Reference', 'D-02')).toBe('pass');
+  });
 });

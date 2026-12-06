@@ -17,12 +17,12 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions } from '@ifc-lite/renderer';
-import { collectMaterialLeaves, resolveMaterialDefId, type IfcDataStore, type MaterialLeaf } from '@ifc-lite/parser';
+import { collectMaterialLeaves, resolveMaterialDefId, type MaterialLeaf } from '@ifc-lite/parser';
 import { viewerEntityStore, viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { photorealPresetForNames, type PhotorealPresetId } from './photoreal-material-presets.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
 
-export type PhotorealEntityStore = (globalId: number) => { dataStore: IfcDataStore; expressId: number } | null;
+export type PhotorealEntityStore = typeof viewerEntityStore;
 
 function agreedPreset(leaves: readonly MaterialLeaf[]): PhotorealPresetId | undefined {
   let agreed: PhotorealPresetId | undefined;
@@ -54,9 +54,10 @@ function leavesFor(md: MeshData, entityStore: PhotorealEntityStore): readonly Ma
 export function createPhotorealPresetLookup(
   entityStore: PhotorealEntityStore = viewerEntityStore,
 ): (md: MeshData) => PhotorealPresetId | undefined {
-  const memo = new Map<string, PhotorealPresetId | undefined>();
+  // Element and material ids share one id space, so one numeric key covers both.
+  const memo = new Map<number, PhotorealPresetId | undefined>();
   return (md) => {
-    const key = md.materialId !== undefined ? `m${md.materialId}` : `e${md.expressId}`;
+    const key = md.materialId ?? md.expressId;
     if (memo.has(key)) return memo.get(key);
     const preset = agreedPreset(leavesFor(md, entityStore));
     memo.set(key, preset);

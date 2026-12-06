@@ -146,8 +146,7 @@ function* collectSteps(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility,
 ): Generator<string | void, PhotorealSceneData> {
-  const pieces: MeshData[] = [];
-  const presets: (PhotorealPresetId | undefined)[] = [];
+  const pieces: Array<{ md: MeshData; preset?: PhotorealPresetId }> = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -160,8 +159,7 @@ function* collectSteps(
     const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
     if (!md) continue;
     const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
-    pieces.push(md);
-    presets.push(preset);
+    pieces.push({ md, preset });
     yield* fingerprint.add(md, preset);
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
@@ -175,13 +173,13 @@ function* collectSteps(
   yield signature;
 
   const pending = new Map<string, PendingGroup[]>();
-  for (const [p, md] of pieces.entries()) {
+  for (const { md, preset } of pieces) {
     yield;
     const material: PhotorealMaterialInput = {
       color: md.color,
       metallic: md.material?.metallic,
       roughness: md.material?.roughness,
-      preset: presets[p],
+      preset,
     };
     const key = photorealMaterialKey(material);
     let chunks = pending.get(key);

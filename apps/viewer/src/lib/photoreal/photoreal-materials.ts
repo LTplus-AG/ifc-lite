@@ -65,22 +65,31 @@ export function srgbToLinear(c: number): number {
   return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
 }
 
+/**
+ * The preset that applies after authored evidence has its say: translucency
+ * is glazing (an opaque preset cannot make it solid again) and an authored
+ * metal is not glass.
+ */
+function effectivePreset(input: PhotorealMaterialInput): PhotorealPresetId | undefined {
+  if (!input.preset) return undefined;
+  const conflicts = PHOTOREAL_PRESETS[input.preset].transmissive
+    ? (input.metallic ?? 0) > 0
+    : clamp01(input.color[3]) < PHOTOREAL_GLASS_ALPHA;
+  return conflicts ? undefined : input.preset;
+}
+
 export function photorealMaterialParams(input: PhotorealMaterialInput): PhotorealMaterialParams {
   const [r, g, b, a] = input.color;
   const linear: [number, number, number] = [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
   const authoredGlass = clamp01(a) < PHOTOREAL_GLASS_ALPHA;
-  const named = input.preset ? PHOTOREAL_PRESETS[input.preset] : undefined;
-  // Authored evidence beats a name: translucency is glazing (an opaque preset
-  // cannot make it solid again) and an authored metal is not glass.
-  const conflicts = named && (named.transmissive ? (input.metallic ?? 0) > 0 : authoredGlass);
-  const preset = conflicts ? undefined : named;
-  const emissive = preset?.emissive === true;
+  const presetId = effectivePreset(input);
+  const preset = presetId ? PHOTOREAL_PRESETS[presetId] : undefined;
   const shared = {
     baseColor: linear,
     baseDiffuseRoughness: preset?.diffuseRoughness ?? 0,
     specularIor: preset?.ior ?? DEFAULT_IOR,
-    emissionColor: emissive ? linear : [1, 1, 1] as [number, number, number],
-    emissionLuminance: emissive ? PHOTOREAL_EMISSION_LUMINANCE : 0,
+    emissionColor: linear,
+    emissionLuminance: preset?.emissive ? PHOTOREAL_EMISSION_LUMINANCE : 0,
     doubleSided: true as const,
   };
   if (authoredGlass || preset?.transmissive) {
@@ -114,5 +123,5 @@ export function photorealMaterialParams(input: PhotorealMaterialInput): Photorea
 export function photorealMaterialKey(input: PhotorealMaterialInput): string {
   const q = (v: number | undefined): number => (v === undefined ? -1 : Math.round(clamp01(v) * 255));
   const [r, g, b, a] = input.color;
-  return `${q(r)},${q(g)},${q(b)},${q(a)},${clamp01(a) < PHOTOREAL_GLASS_ALPHA}|${q(input.metallic)},${q(input.roughness)}|${input.preset ?? ''}`;
+  return `${q(r)},${q(g)},${q(b)},${q(a)},${clamp01(a) < PHOTOREAL_GLASS_ALPHA}|${q(input.metallic)},${q(input.roughness)}|${effectivePreset(input) ?? ''}`;
 }

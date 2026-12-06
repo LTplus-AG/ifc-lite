@@ -43,78 +43,84 @@ export const PHOTOREAL_PRESETS: Readonly<Record<PhotorealPresetId, PhotorealPres
   emissive: { metalness: 0, roughness: 0.9, emissive: true },
 };
 
-interface Lexeme {
-  /** Whole-token keywords. */
-  exact: readonly string[];
-  /** Compound heads, matched at the end of a token. At least four letters. */
-  heads?: readonly string[];
-}
+/** A preset, or `null` to opt the whole name out ("Glass wool" is insulation, not glazing). */
+type Target = PhotorealPresetId | null;
 
-/** Names containing any of these get no preset. */
-const OPT_OUT: Lexeme = {
-  exact: ['insulation', 'insulated', 'isolation', 'isolatie', 'isolant', 'wool', 'glaswol', 'steenwol', 'mineralwol',
-    // "Water resistant plasterboard" names a board, not a body of water.
-    'resistant', 'repellent', 'resistent'],
-  heads: ['wolle', 'dammung', 'dammstoff'],
-};
-
-/** Order breaks ties inside one token only; across tokens the first match wins. */
-const LEXICON: ReadonlyArray<readonly [PhotorealPresetId, Lexeme]> = [
-  ['glass', {
-    exact: ['glass', 'glazing', 'glas', 'verglasung', 'beglazing', 'verre', 'vitrage', 'vetro', 'vidrio'],
+/**
+ * `exact` keywords match a whole token. `heads` also match the end of a
+ * compound token and are at least four letters long. Across tokens, the
+ * first match wins; an opt-out anywhere wins over all of them.
+ */
+const LEXICON: ReadonlyArray<{ target: Target; exact: readonly string[]; heads?: readonly string[] }> = [
+  {
+    target: null,
+    exact: ['insulation', 'insulated', 'isolation', 'isolatie', 'isolant', 'wool', 'glaswol', 'steenwol', 'mineralwol',
+      // "Water resistant plasterboard" names a board, not a body of water.
+      'resistant', 'repellent', 'resistent'],
+    heads: ['wolle', 'dammung', 'dammstoff'],
+  },
+  {
+    target: 'glass',
+    exact: ['glazing', 'beglazing', 'verre', 'vitrage', 'vetro', 'vidrio'],
     heads: ['glas', 'glass', 'verglasung'],
-  }],
-  ['water', { exact: ['water', 'wasser', 'eau', 'acqua', 'agua'] }],
-  ['timber', {
-    exact: ['timber', 'wood', 'lumber', 'plywood', 'osb', 'glulam', 'clt', 'holz', 'hout', 'bois', 'legno', 'madera',
-      'oak', 'eiche', 'pine', 'kiefer', 'spruce', 'fichte', 'beech', 'buche', 'larch', 'larche', 'fir', 'douglas',
-      'tanne', 'esche', 'walnut', 'nussbaum', 'teak', 'birch', 'birke', 'maple', 'ahorn', 'cedar', 'zeder'],
+  },
+  { target: 'water', exact: ['water', 'wasser', 'eau', 'acqua', 'agua'] },
+  {
+    target: 'timber',
+    exact: ['timber', 'lumber', 'plywood', 'osb', 'glulam', 'clt', 'bois', 'legno', 'madera', 'oak', 'eiche', 'pine',
+      'kiefer', 'spruce', 'fichte', 'beech', 'buche', 'larch', 'larche', 'fir', 'douglas', 'tanne', 'esche', 'walnut',
+      'nussbaum', 'teak', 'birch', 'birke', 'maple', 'ahorn', 'cedar', 'zeder'],
     heads: ['holz', 'hout', 'wood'],
-  }],
-  ['concrete', {
-    exact: ['concrete', 'beton', 'cement', 'zement', 'screed', 'estrich', 'calcestruzzo', 'hormigon'],
+  },
+  {
+    target: 'concrete',
+    exact: ['concrete', 'screed', 'calcestruzzo', 'hormigon'],
     heads: ['beton', 'zement', 'cement', 'estrich'],
-  }],
-  ['brick', {
-    exact: ['brick', 'masonry', 'ziegel', 'backstein', 'klinker', 'clinker', 'mauerwerk', 'baksteen', 'metselwerk',
-      'brique', 'mattone', 'ladrillo', 'terracotta'],
+  },
+  {
+    target: 'brick',
+    exact: ['brick', 'masonry', 'backstein', 'clinker', 'metselwerk', 'brique', 'mattone', 'ladrillo', 'terracotta'],
     heads: ['ziegel', 'klinker', 'mauerwerk', 'baksteen'],
-  }],
-  ['metal', {
-    exact: ['metal', 'metall', 'metaal', 'metallo', 'steel', 'stahl', 'staal', 'acier', 'acciaio', 'acero', 'aluminium',
-      'aluminum', 'alu', 'stainless', 'iron', 'eisen', 'copper', 'kupfer', 'cuivre', 'brass', 'messing', 'bronze',
-      'zinc', 'zink', 'chrome', 'chrom', 'titanium', 'titan', 'lead', 'blei'],
+  },
+  {
+    target: 'metal',
+    exact: ['metal', 'metallo', 'steel', 'acier', 'acciaio', 'acero', 'aluminum', 'alu', 'stainless', 'iron', 'copper',
+      'cuivre', 'brass', 'messing', 'bronze', 'zinc', 'zink', 'chrome', 'chrom', 'titanium'],
     heads: ['stahl', 'staal', 'metall', 'metaal', 'eisen', 'kupfer', 'aluminium'],
-  }],
+  },
   // Not "emission" (low-emission glass) and not "luminaire" (whole fixture housings would glow).
-  ['emissive', { exact: ['emissive', 'luminous', 'lamp', 'lampe', 'led', 'neon', 'leuchtmittel'] }],
+  { target: 'emissive', exact: ['emissive', 'luminous', 'lamp', 'lampe', 'led', 'neon', 'leuchtmittel'] },
 ];
+
+const EXACT = new Map<string, Target>(
+  LEXICON.flatMap(({ target, exact, heads = [] }) => [...exact, ...heads].map((word) => [word, target] as const)),
+);
+const HEADS = LEXICON.flatMap(({ target, heads = [] }) => heads.map((head) => [head, target] as const));
 
 function tokens(name: string): string[] {
   return name
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/ß/g, 'ss')
+    .replace(/\u00df/g, 'ss')
     .split(/[^a-z]+/)
     .filter(Boolean);
 }
 
-function matches(lexeme: Lexeme, token: string): 'exact' | 'head' | null {
-  if (lexeme.exact.includes(token)) return 'exact';
-  return lexeme.heads?.some((head) => token.length > head.length && token.endsWith(head)) ? 'head' : null;
+function tokenTarget(token: string): Target | undefined {
+  if (EXACT.has(token)) return EXACT.get(token);
+  return HEADS.find(([head]) => token.length > head.length && token.endsWith(head))?.[1];
 }
 
+/** Material names repeat across thousands of elements; classify each string once. */
+const byName = new Map<string, PhotorealPresetId | undefined>();
+
 function presetForName(name: string): PhotorealPresetId | undefined {
-  const words = tokens(name);
-  if (words.some((word) => matches(OPT_OUT, word))) return undefined;
-  for (const word of words) {
-    const exact = LEXICON.find(([, lexeme]) => matches(lexeme, word) === 'exact');
-    if (exact) return exact[0];
-    const head = LEXICON.find(([, lexeme]) => matches(lexeme, word) === 'head');
-    if (head) return head[0];
-  }
-  return undefined;
+  if (byName.has(name)) return byName.get(name);
+  const targets = tokens(name).map(tokenTarget);
+  const preset = targets.includes(null) ? undefined : targets.find((target) => target !== undefined) ?? undefined;
+  byName.set(name, preset);
+  return preset;
 }
 
 /**

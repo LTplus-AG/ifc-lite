@@ -68,8 +68,8 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
  * `IfcMaterial` records themselves (a rename keeps every layer where it was),
  * or the sets, layers, associations or type links. Unknown kinds are links.
  * The parser's per-definition memo cannot see edits, so this picks between
- * it and a read through the view. Property and description edits on an
- * `IfcMaterial` leave its name alone and do not count.
+ * it and a read through the view. Property and description edits leave
+ * names and links alone and do not count.
  */
 type MaterialEdits = 'none' | 'names' | 'links';
 
@@ -95,15 +95,18 @@ function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): M
   const renamed = new Set<number>();
   if (!view) return { edits: 'none', renamed };
   const retyped = view.getTypeMutations();
+  let links = false;
   for (const change of view.getEffectiveChanges()) {
+    if (keepsName(change)) continue;
     const { entityId } = change;
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
     const kind = editKind(store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,
       retyped.get(entityId)?.newType);
-    if (kind === 'links') return { edits: kind, renamed };
-    if (kind === 'names' && !keepsName(change)) renamed.add(entityId);
+    // Keep walking after a link edit: a source-less store still needs every renamed id.
+    if (kind === 'links') links = true;
+    if (kind === 'names') renamed.add(entityId);
   }
-  return { edits: renamed.size ? 'names' : 'none', renamed };
+  return { edits: links ? 'links' : renamed.size ? 'names' : 'none', renamed };
 }
 
 /** Presets of one model at one mutation revision. A model without material edits keeps them across unrelated edits. */

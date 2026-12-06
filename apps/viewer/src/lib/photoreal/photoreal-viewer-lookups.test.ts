@@ -206,6 +206,8 @@ it('reads live material edits, every association, and no set it cannot open (#12
   assert.equal(kept({ expressId: 10 } as MeshData), 'glass');
   view.setAttribute(40, 'Name', 'Oak');
   assert.equal(kept({ expressId: 10 } as MeshData), 'timber');
+  view.setAttribute(51, 'Description', 'Partition');
+  assert.equal(slice(50), 'glass', 'glass over oak studs still: a description edit on the layer set moves no layer');
   view.setAttribute(42, 'Name', 'Reassigned');
   assert.equal(slice(50), undefined, 'an association edit reads the element whole: glass over oak studs disagree');
   assert.equal(slice(10), 'timber', 'and keys each element apart');

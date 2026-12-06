@@ -260,7 +260,15 @@ function evalCondExpr(
     while (peek() === '==' || peek() === '!=') {
       const op = next();
       const right = parseUnary();
-      left = left === 'unknown' || right === 'unknown' ? 'unknown' : op === '==' ? left === right : left !== right;
+      if (left === 'unknown' || right === 'unknown' || typeof left !== typeof right) {
+        left = 'unknown';
+        continue;
+      }
+      const eq =
+        typeof left === 'string' && typeof right === 'string'
+          ? left.toLowerCase() === right.toLowerCase()
+          : left === right;
+      left = op === '==' ? eq : !eq;
     }
     return left;
   };
@@ -473,5 +481,6 @@ describe('runsOnBatchCall', () => {
     expect(runsOnBatchCall('orTrue', { if: 'inputs.batch != true || inputs.batch == true' })).toBe(true);
     expect(runsOnBatchCall('andFalse', { if: 'inputs.batch == true && inputs.batch != true' })).toBe(false);
     expect(() => runsOnBatchCall('ambiguous', { if: "vars.SOME_FLAG == 'on'" })).toThrow(/cannot establish/);
+    expect(() => runsOnBatchCall('coerced', { if: 'inputs.batch == 1' })).toThrow(/cannot establish/);
   });
 });

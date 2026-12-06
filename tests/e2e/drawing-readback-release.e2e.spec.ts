@@ -142,12 +142,13 @@ async function oracleDrawing(page: Page, plane: Plane) {
     type OutlineFn = Parameters<typeof createMeshOutlineProvider>[0];
     const candidates = [...new Set([...performance.getEntriesByType('resource').map((e) => e.name)
       .filter((n) => /\/wasm\/pkg\/ifc-lite\.js(\?|$)/.test(n)), `/@fs${p.root}/packages/wasm/pkg/ifc-lite.js`])];
-    let wasm: { meshOutline2d?: OutlineFn } = {};
+    let wasm: { meshOutline2d?: OutlineFn; initExtras?: () => Promise<void> } = {};
     let wasmUrl: string | null = null;
     for (const url of candidates) {
-      const module = await import(url) as { meshOutline2d?: OutlineFn };
+      const module = await import(url) as { meshOutline2d?: OutlineFn; initExtras?: () => Promise<void> };
       if (typeof module.meshOutline2d === 'function') { wasm = module; wasmUrl = url; break; }
     }
+    if (p.projection && typeof wasm.initExtras === 'function') await wasm.initExtras();
     const indices = modelIndices(state.models);
     const flat: MeshData[] = [];
     for (const [id, model] of state.models) {

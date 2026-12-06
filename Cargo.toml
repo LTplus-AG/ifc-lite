@@ -114,3 +114,61 @@ opt-level = 3
 
 [profile.dev.package.ifc-lite-geometry]
 opt-level = 3
+
+# Slim single-thread browser WASM core profile (`packages/wasm/pkg` and
+# `pkg-core`): keeps our own engine crates (`ifc-lite-*`) at `-O3` so Fat LTO
+# runs full inlining/speed optimization, sets cold external leaf crates to
+# `-Oz`, and strips debug/name sections cleanly (`strip = true`) while keeping
+# `panic = "abort"` so `#1196/#2527` panic location telemetry stays intact.
+[profile.wasm-core]
+inherits = "release"
+strip = true
+
+[profile.wasm-core.package."*"]
+opt-level = 3
+strip = true
+
+[profile.wasm-core.package.png]
+opt-level = "z"
+[profile.wasm-core.package.jpeg-decoder]
+opt-level = "z"
+[profile.wasm-core.package.flate2]
+opt-level = "z"
+[profile.wasm-core.package.miniz_oxide]
+opt-level = "z"
+[profile.wasm-core.package.fdeflate]
+opt-level = "z"
+[profile.wasm-core.package.num-bigint]
+opt-level = "z"
+[profile.wasm-core.package.num-rational]
+opt-level = "z"
+[profile.wasm-core.package.bnum]
+opt-level = "z"
+[profile.wasm-core.package.sha2]
+opt-level = "z"
+[profile.wasm-core.package.regex]
+opt-level = "z"
+[profile.wasm-core.package.regex-automata]
+opt-level = "z"
+[profile.wasm-core.package.regex-syntax]
+opt-level = "z"
+[profile.wasm-core.package.chrono]
+opt-level = "z"
+[profile.wasm-core.package.js-sys]
+opt-level = "z"
+[profile.wasm-core.package.wasm-bindgen]
+opt-level = "z"
+[profile.wasm-core.package.web-sys]
+opt-level = "z"
+
+# Lazy secondary WASM extras profile (`packages/wasm/pkg-extras`): exporters,
+# LandXML, clash, scan, appearance, and 2D/zone tools. Size-optimized (`-Oz`)
+# since it loads on demand off the cold-start IFC load path.
+[profile.wasm-extras]
+inherits = "release"
+opt-level = "z"
+strip = true
+
+[profile.wasm-extras.package."*"]
+opt-level = "z"
+strip = true

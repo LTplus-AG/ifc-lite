@@ -55,7 +55,6 @@ tools = ["dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
 debug_geometry = ["ifc-lite-geometry/debug_geometry"]
 # Nightly wasm size/speed split: compile geometry/processing/wasm at opt-level="z"
 # while keeping profiled hot loops at #[optimize(speed)]. Off by default (stable-safe).
-wasm-size-opt = ["ifc-lite-geometry/wasm-size-opt", "ifc-lite-processing/wasm-size-opt"]
 # Threaded WASM bundle: in-instance rayon pool via wasm-bindgen-rayon. Built
 # separately with atomics/shared-memory flags (build-wasm.sh BUILD_THREADED=1).
 # Off by default — the default bundle stays single-threaded.

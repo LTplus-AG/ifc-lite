@@ -15,7 +15,6 @@ use nalgebra::{Point3, Vector3};
 /// zero-padded and the glTF exporter dropped — while the same model loaded
 /// via wasm had real normals (alignment audit).
 #[inline]
-#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub fn calculate_normals(mesh: &mut Mesh) {
     let vertex_count = mesh.vertex_count();
     if vertex_count == 0 {

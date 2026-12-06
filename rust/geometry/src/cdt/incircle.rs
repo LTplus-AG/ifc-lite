@@ -34,7 +34,6 @@ const ICC_ERRBOUND_B: f64 = (4.0 + 48.0 * EPSILON) * EPSILON;
 /// `(pa, pb, pc)`, negative outside, zero on it. Bit-identical to
 /// [`geometry_predicates::incircle`] for every input.
 #[inline]
-#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(super) fn incircle(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2]) -> f64 {
     let adx = pa[0] - pd[0];
     let bdx = pb[0] - pd[0];

@@ -9,7 +9,6 @@
 //!
 // The example unwraps an .ifcZIP, so it exists where `unwrap_ifczip` does.
 #![cfg_attr(all(feature = "ifczip", not(target_arch = "wasm32")), doc = include_str!("worked_example.md"))]
-#![cfg_attr(feature = "wasm-size-opt", feature(optimize_attribute))]
 
 pub mod appearance;
 pub mod data_model;

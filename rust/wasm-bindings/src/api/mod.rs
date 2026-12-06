@@ -38,7 +38,7 @@
 #[cfg(all(feature = "export", feature = "landxml"))] mod export_landxml;
 #[cfg(feature = "export")] mod export_obj;
 #[cfg(feature = "export")] mod export_step;
-#[cfg(feature = "tools")] mod extract_profiles;
+#[cfg(feature = "core")] mod extract_profiles;
 #[cfg(feature = "core")] mod gpu_meshes;
 #[cfg(feature = "core")] mod grid_lines;
 #[cfg(feature = "landxml")] mod landxml;

@@ -141,6 +141,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
     let mapping: ReturnType<typeof extractGlbMapping>;
     try {
       await gp.init();
+      await gp.ensureExtras();
       const geom = await processGeometryAdaptive(gp, buffer);
 
       // Assemble the GLB in Rust over the meshes (no re-meshing); extractGlbMapping
@@ -193,6 +194,7 @@ export async function generateLod1(input: LodInput, options: GenerateLod1Options
     let glb: Uint8Array | null;
     try {
       await gp.init();
+      await gp.ensureExtras();
       glb = gp.exportGlbFromMeshes(meshes, true);
     } finally {
       gp.dispose();

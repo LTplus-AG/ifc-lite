@@ -185,7 +185,6 @@ thread_local! {
 /// Because the decision is purely "did any key collide", the funnel stays
 /// uniform — no per-geometry-type branching. The weld is idempotent: welding a
 /// welded mesh returns `None`.
-#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub fn weld_indexed(
     positions: &[f32],
     normals: &[f32],

@@ -207,7 +207,6 @@ fn checked_sub_limbs<const K: usize>(a: &FixedInt<K>, b: &FixedInt<K>) -> Option
 /// Both prechecks are one-sided/conservative, so a wrong `Some` is impossible;
 /// the differential fuzz pins agreement with `bnum` on value and verdict.
 #[inline]
-#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 fn checked_mul_limbs<const K: usize>(a: &FixedInt<K>, b: &FixedInt<K>) -> Option<FixedInt<K>> {
     let (ma, sa) = magnitude(a);
     let (mb, sb) = magnitude(b);

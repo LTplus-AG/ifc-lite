@@ -78,7 +78,7 @@ export abstract class AnalyticProductCache<Result, Product> {
   protected async ready(): Promise<GeometryProcessor> {
     if (!this.initialization) {
       const processor = new GeometryProcessor({ preferNative: false });
-      const initialization = processor.init().then(() => processor);
+      const initialization = processor.init().then(() => processor.ensureExtras()).then(() => processor);
       this.initialization = initialization;
       void initialization.catch((error: unknown) => {
         if (this.initialization === initialization) this.initialization = null;

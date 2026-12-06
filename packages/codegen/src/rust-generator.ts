@@ -13,10 +13,11 @@
  */
 
 import type { ExpressSchema, EntityDefinition } from './generator-schema.js';
-import { crc32, formatCRC32TableLiteral } from './crc32.js';
+import { formatCRC32TableLiteral } from './crc32.js';
 import { getInheritanceChain } from './generator-schema.js';
 import { generateSchemaQueries, mergeTypeUniverse } from './rust-schema-queries.js';
-import { generateCanonicalNameHash, generateTypeNameParser } from './rust-type-name-parser.js';
+import { generateCanonicalNameHash } from './rust-type-name-parser.js';
+import { generateCompactIfcTypeImpl } from './rust-ifc-type-tables.js';
 import { generateTypeTraits } from './rust-type-traits.js';
 import { generateUnknownIfcType } from './rust-unknown-ifc-type.js';
 import { generateTypeIdConstants } from './rust-type-id-generator.js';
@@ -96,151 +97,8 @@ ${visibility} enum IfcType {
 ${generateTypeTraits()}
 `;
 
-  // Compact static tables indexed by enum tag (replaces 1,021-arm matches that
-  // generated ~100 KB of wasm jump-table code across from_id/as_str/name/Clone/parent).
-  const offsets: number[] = [0];
-  let upperBlob = '';
-  let nameBlob = '';
-  const knownIds: number[] = [];
-  const idPairs: { id: number; tag: number }[] = [];
-  const knownParents: number[] = [];
-
-  for (let tag = 0; tag < orderedEntities.length; tag++) {
-    const entity = orderedEntities[tag];
-    const upper = entity.name.toUpperCase();
-    if (upper.length !== entity.name.length) {
-      throw new Error(`non-ASCII length change on ${entity.name}`);
-    }
-    upperBlob += upper;
-    nameBlob += entity.name;
-    offsets.push(upperBlob.length);
-    const id = crc32(entity.name);
-    knownIds.push(id);
-    idPairs.push({ id, tag });
-    const parentTag = entity.supertype !== undefined ? tagByName.get(entity.supertype) : undefined;
-    knownParents.push(parentTag ?? 0xffff);
-  }
-  const offsetType = upperBlob.length <= 0xffff ? 'u16' : 'u32';
-  idPairs.sort((a, b) => a.id - b.id);
-  const sortedIdKeys = idPairs.map((p) => p.id);
-  const sortedIdTags = idPairs.map((p) => p.tag);
-
-  code += `impl IfcType {
-    const KNOWN_COUNT: u16 = ${knownCount};
-    const KNOWN_UPPER_BLOB: &'static str = "${upperBlob}";
-    const KNOWN_NAME_BLOB: &'static str = "${nameBlob}";
-    const KNOWN_NAME_OFFSETS: [${offsetType}; ${offsets.length}] = [${offsets.join(', ')}];
-    const KNOWN_IDS: [u32; ${knownIds.length}] = [${knownIds.join(', ')}];
-    const KNOWN_ID_KEYS: [u32; ${sortedIdKeys.length}] = [${sortedIdKeys.join(', ')}];
-    const KNOWN_ID_TAGS: [u16; ${sortedIdTags.length}] = [${sortedIdTags.join(', ')}];
-    const KNOWN_PARENTS: [u16; ${knownParents.length}] = [${knownParents.join(', ')}];
-
-    #[inline]
-    fn known_tag_unchecked(&self) -> u16 {
-        // SAFETY: \`IfcType\` is \`#[repr(C, u16)]\`, so its discriminant sits at
-        // offset 0 as a \`u16\`.
-        unsafe { *(self as *const Self as *const u16) }
-    }
-
-    #[inline]
-    fn known_tag(&self) -> Option<u16> {
-        let tag = self.known_tag_unchecked();
-        (tag < Self::KNOWN_COUNT).then_some(tag)
-    }
-
-    #[inline]
-    fn from_known_tag(tag: u16) -> Self {
-        debug_assert!(tag < Self::KNOWN_COUNT);
-        // SAFETY: \`IfcType\` is \`#[repr(C, u16)]\` and every discriminant in
-        // \`0..KNOWN_COUNT\` is a fieldless unit variant whose representation is
-        // the \`u16\` tag at offset 0.
-        unsafe {
-            let mut out = core::mem::MaybeUninit::<Self>::zeroed();
-            out.as_mut_ptr().cast::<u16>().write(tag);
-            out.assume_init()
-        }
-    }
-
-    #[inline]
-    fn known_upper_by_tag(tag: u16) -> &'static str {
-        let i = tag as usize;
-        let start = Self::KNOWN_NAME_OFFSETS[i] as usize;
-        let end = Self::KNOWN_NAME_OFFSETS[i + 1] as usize;
-        &Self::KNOWN_UPPER_BLOB[start..end]
-    }
-
-    #[inline]
-    fn known_name_by_tag(tag: u16) -> &'static str {
-        let i = tag as usize;
-        let start = Self::KNOWN_NAME_OFFSETS[i] as usize;
-        let end = Self::KNOWN_NAME_OFFSETS[i + 1] as usize;
-        &Self::KNOWN_NAME_BLOB[start..end]
-    }
-
-${generateTypeNameParser(typeUniverse, tagByUpper)}
-    /// Parse a known schema type from a CRC32 type ID.
-    ///
-    /// Unknown keywords cannot be reconstructed from a hash.
-    pub fn from_id(id: u32) -> Option<Self> {
-        Self::KNOWN_ID_KEYS
-            .binary_search(&id)
-            .ok()
-            .map(|i| Self::from_known_tag(Self::KNOWN_ID_TAGS[i]))
-    }
-
-    /// Get CRC32 type ID
-    pub fn id(&self) -> u32 {
-        match self {
-            Self::Unknown(unknown) => unknown.id(),
-            known => Self::KNOWN_IDS[known.known_tag_unchecked() as usize],
-        }
-    }
-
-    /// Get string representation (uppercase)
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Unknown(unknown) => unknown.as_str(),
-            known => Self::known_upper_by_tag(known.known_tag_unchecked()),
-        }
-    }
-
-    /// Static schema keyword for a known type, or None for an owned unknown.
-    pub fn known_as_str(&self) -> Option<&'static str> {
-        self.known_tag().map(Self::known_upper_by_tag)
-    }
-
-    /// Get display name (PascalCase)
-    pub fn name(&self) -> &str {
-        match self {
-            Self::Unknown(unknown) => unknown.as_str(),
-            known => Self::known_name_by_tag(known.known_tag_unchecked()),
-        }
-    }
-
-    /// Get parent type (if any)
-    pub fn parent(&self) -> Option<Self> {
-        let parent = Self::KNOWN_PARENTS[self.known_tag()? as usize];
-        (parent < Self::KNOWN_COUNT).then(|| Self::from_known_tag(parent))
-    }
-
-    /// Check if this type is a subtype of another
-    pub fn is_subtype_of(&self, parent: Self) -> bool {
-        let (Some(mut cur), Some(target)) = (self.known_tag(), parent.known_tag()) else {
-            return self == &parent;
-        };
-        loop {
-            if cur == target {
-                return true;
-            }
-            let next = Self::KNOWN_PARENTS[cur as usize];
-            if next >= Self::KNOWN_COUNT {
-                return false;
-            }
-            cur = next;
-        }
-    }
-
-    /// Check if this is an abstract type
+  code += generateCompactIfcTypeImpl(typeUniverse, orderedEntities, tagByName, tagByUpper);
+  code += `    /// Check if this is an abstract type
     #[allow(clippy::match_like_matches_macro)]
     pub fn is_abstract(&self) -> bool {
         match self {

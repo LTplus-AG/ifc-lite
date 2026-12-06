@@ -58,6 +58,8 @@ import type { FileSourceProviderFactory } from './services/sources/source-host';
 // After the pairing-fragment strip, like every module that may report (pairing-fragment.boot.test.ts).
 import './lib/analytics';
 import { applyRuntimeConfig } from './lib/features/runtime-start';
+import { isFeatureEnabled } from './lib/features';
+import { setPhotorealProject } from './lib/photoreal/photoreal-settings-store';
 import {
   applyProcessingConfig,
   effectiveFederation,
@@ -185,6 +187,12 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
   prepareViewer();
   // The feature set and analytics, then the locale, before anything renders.
   const config = applyRuntimeConfig(options.config);
+  if (isFeatureEnabled('view.render')) {
+    setPhotorealProject(useViewerStore.getState().models.values());
+    useViewerStore.subscribe((state, previous) => {
+      if (state.models !== previous.models) setPhotorealProject(state.models.values());
+    });
+  }
   void startLocales(config?.locale);
   // The processing server and a start model; the viewer's autoload takes the request once it mounts.
   const handle: ViewerHandle = { ...applyProcessingConfig(config, options.processedModel), onClashRunComplete, onClashDecision, applyClashDecisions, applyView, captureView, onViewSaved };

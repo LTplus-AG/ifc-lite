@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -20,9 +21,9 @@ function PageBandEditor({ document, band, onChange }: { document: DocumentSpec; 
   const latest = useRef({ document, onChange });
   latest.current = { document, onChange };
   const uploadVersion = useRef(0);
-  useEffect(() => { uploadVersion.current++; setBusy(false);
-    return () => { uploadVersion.current++; };
-  }, [document.id]);
+  if (useChanged([document.id])) setBusy(false);
+  // Invalidate the outstanding read when leaving a document or unmounting.
+  useEffect(() => () => { uploadVersion.current++; }, [document.id]);
   const spec = document[band] ?? {};
   const key = band === 'pageHeading' ? 'document.pageHeading' : 'document.pageFooter';
   const cancelLogoRead = () => { uploadVersion.current++; setBusy(false); };

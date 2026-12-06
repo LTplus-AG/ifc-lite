@@ -70,6 +70,7 @@ import { deriveGroups } from './clash-result-projection';
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
 import { notifyClashDecision } from '@/lib/clash/host-decisions';
 
+import type { HostClashRules } from '@/lib/clash/host-rules';
 export type ClashGroupBy = ClashSettingsGroupBy;
 export type { ClashPreset, ClashGlobalSettings, SaveResult };
 export type { ClashExclusionRule };
@@ -145,6 +146,11 @@ export interface ClashSlice {
   clashFocusMode: ClashFocusMode;
   /** Built-in + custom rule presets (persisted). */
   clashPresets: ClashPreset[];
+  /**
+   * Rules the host's configuration defines (`ViewerRuntimeConfig.clash`, e.g. a round's
+   * matrix), with the user's selection in `enabled`. For this page only, never persisted.
+   */
+  clashHostRules: HostClashRules | null;
   /**
    * Per-clash REVIEW state (status + optional comment), keyed by the durable
    * `clashReviewKey` from `@ifc-lite/clash` so it survives reloads, re-runs and
@@ -349,6 +355,10 @@ export interface ClashSlice {
   // blocked entirely) would undo on the next reload. Callers surface the
   // failure via `result.message`.
   createClashPreset: (input: NewClashPreset) => SaveResult;
+  /** Set once at start from the configuration. */
+  setClashHostRules: (rules: HostClashRules | null) => void;
+  /** Select or deselect one host rule for the next "Run project rules". */
+  setClashHostRuleEnabled: (id: string, enabled: boolean) => void;
   updateClashPreset: (id: string, patch: Partial<Omit<ClashPreset, 'id' | 'builtin'>>) => SaveResult;
   /** No-op (and `{ ok: true }`) for a built-in or unknown id: nothing to persist. */
   deleteClashPreset: (id: string) => SaveResult;
@@ -519,6 +529,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     // in #1466. The user can still switch to Highlight / Isolate in the panel.
     clashFocusMode: 'ghost',
     clashPresets: buildInitialPresets(),
+    clashHostRules: null,
     clashReviews: loadReviews(),
     clashReviewsSaveRefused: false,
     clashStatusFilter: new Set(CLASH_REVIEW_STATUSES),
@@ -677,6 +688,12 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         ...CLASH_FOCUS_RESET,
         clashSolidRequestSeq: s.clashSolidRequestSeq + 1,
       })),
+
+    setClashHostRules: (clashHostRules) => set({ clashHostRules }),
+    setClashHostRuleEnabled: (id, enabled) =>
+      set((s) => (s.clashHostRules
+        ? { clashHostRules: { ...s.clashHostRules, rules: s.clashHostRules.rules.map((rule) => (rule.id === id ? { ...rule, enabled } : rule)) } }
+        : {})),
 
     createClashPreset: (input) => {
       const name = validatePresetName(input.name);

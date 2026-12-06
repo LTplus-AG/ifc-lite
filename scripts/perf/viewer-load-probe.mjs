@@ -18,6 +18,7 @@
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
+import { interactiveProbeIfcx, isIfcxOpen } from './viewer-load-probe-ifcx.mjs';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
@@ -155,7 +156,7 @@ function armLoadClock(count) {
   };
   const isPublished = (s) => { const models = modelsOf(s); return models.length >= count && models.every((m) => m.ifcDataStore); };
   const frame = (key) => requestAnimationFrame(() => { st[key] = performance.now(); });
-  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null };
+  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null, before: [...(store.getState().models?.keys?.() ?? [])] };
   st.unsub = store.subscribe((s) => {
     const ok = isSettled(s);
     if (ok && !st.prev) { st.at = performance.now(); st.settlePaint = null; frame('settlePaint'); }
@@ -267,12 +268,15 @@ export function interactiveProbe(count) {
  * fully interactive. Timings are relative to the input event on the page clock.
  */
 export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000 } = {}) {
-  const t0 = await page.evaluate(armLoadClock, files.length);
+  // IFCX emits neither milestone the IFC rule waits for, so it has its own rule (viewer-load-probe-ifcx.mjs); several
+  // IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
+  const ifcx = isIfcxOpen(files), count = ifcx ? 1 : files.length;
+  const t0 = await page.evaluate(armLoadClock, count);
   await page.locator('#file-input-open').setInputFiles(files);
-  const handle = await page.waitForFunction(interactiveProbe, files.length, { timeout: timeoutMs, polling: 100 });
+  const handle = await page.waitForFunction(ifcx ? interactiveProbeIfcx : interactiveProbe, count, { timeout: timeoutMs, polling: 100 });
   const value = await handle.jsonValue();
   await page.evaluate(() => globalThis.__benchSettle?.unsub?.());
-  // A load whose scene never settles is a failed sample with its reason, never a silent mark.
+  if (value.error) throw new Error(value.error); // a failed sample with its reason, never a silent mark: also a scene that never settles
   if (value.sceneSettleTimedOut) throw new Error(`scene never settled: the viewer still reported an unsettled scene ${value.sceneSettleHeldMs} ms after the load was otherwise ready`);
   return { ...value, t0 };
 }

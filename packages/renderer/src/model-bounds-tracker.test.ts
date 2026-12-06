@@ -150,13 +150,12 @@ describe('ModelBoundsTracker.expandForPointClouds', () => {
 });
 
 describe('ModelBoundsTracker.updateFromMeshes', () => {
-  it('seeds from +/-Infinity on first write, so a mesh with no finite vertex leaves it at Infinity (mutation target: the seeded Infinity initializer)', () => {
+  it('creates no box until a finite vertex folds in (#12668)', () => {
     const tracker = new ModelBoundsTracker(makeSources());
-    tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([]) })]);
-    const b = tracker.get();
-    assert.ok(b, 'bounds object is created even with no vertices to fold');
-    assert.strictEqual(b!.min.x, Infinity);
-    assert.strictEqual(b!.max.x, -Infinity);
+    tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([]) }), makeMesh({ positions: new Float32Array([NaN, 0, 0]) })]);
+    assert.strictEqual(tracker.get(), null, 'no bounds, not an inverted +/-Infinity box');
+    tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([2, 2, 2]) })]);
+    assert.deepStrictEqual(tracker.get(), box([2, 2, 2], [2, 2, 2]), 'the seed folds the next finite vertex');
   });
 
   it('folds per-mesh origin into world-space positions (mutation target: `const ox = o ? o[0] : 0` / the position+origin sum)', () => {
@@ -178,6 +177,15 @@ describe('ModelBoundsTracker.updateFromMeshes', () => {
     assert.deepStrictEqual(tracker.get(), box([1, 1, 1], [1, 1, 1]));
   });
 
+  it('skips a mesh whose placed origin the scene cannot draw (#12668)', () => {
+    const tracker = new ModelBoundsTracker(makeSources());
+    tracker.updateFromMeshes([
+      makeMesh({ positions: new Float32Array([0, 0, 0, 1, 1, 1]) }),
+      makeMesh({ positions: new Float32Array([0, 0, 0]), origin: [1e39, 0, 0] }),
+    ]);
+    assert.deepStrictEqual(tracker.get(), box([0, 0, 0], [1, 1, 1]));
+  });
+
   it('accumulates across calls IN PLACE (same identity) and never shrinks (mutation target: reusing `this.bounds` instead of reseeding on every call)', () => {
     const tracker = new ModelBoundsTracker(makeSources());
     tracker.updateFromMeshes([makeMesh({ positions: new Float32Array([0, 0, 0, 1, 1, 1]) })]);
@@ -190,6 +198,13 @@ describe('ModelBoundsTracker.updateFromMeshes', () => {
 });
 
 describe('ModelBoundsTracker.expandWithFlatVertices', () => {
+  it('keeps the placeholder cube when an overlay buffer holds no finite vertex (#12668)', () => {
+    const tracker = new ModelBoundsTracker(makeSources());
+    tracker.set(box([-100, -100, -100], [100, 100, 100]));
+    tracker.expandWithFlatVertices(new Float32Array([NaN, 0, 0, Infinity, 1, 1]), 3);
+    assert.deepStrictEqual(tracker.get(), box([-100, -100, -100], [100, 100, 100]));
+  });
+
   it('is a no-op on an empty buffer (mutation target: `if (positions.length === 0) return;`)', () => {
     const tracker = new ModelBoundsTracker(makeSources());
     tracker.expandWithFlatVertices(new Float32Array([]), 3);

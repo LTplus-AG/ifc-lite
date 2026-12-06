@@ -65,17 +65,24 @@ test('#9668 Axis: exact EXPRESS first, fallback retained, same name with wrong v
 
 test('#9668 CI: ratchet runs in built fixture job even in fast PR lane', () => {
   const wf = parse(readFileSync(join(root, '.github/workflows/test.yml'), 'utf8'));
-  const build = wf.jobs.build;
+  // `build-checks` runs beside the test lanes on `build`'s artifact, under the same `if:` as `build`.
+  const build = wf.jobs['build-checks'];
+  assert.deepEqual(build.needs, ['changes', 'build']);
+  assert.equal(build.if, wf.jobs.build.if);
+  assert.ok(wf.jobs.test.needs.includes('build-checks'), 'the aggregate must require build-checks'); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
+  const download = build.steps.findIndex((s) => s.uses?.startsWith('actions/download-artifact') && s.with?.name === 'build-output'); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
+  assert.ok(download >= 0, 'build-checks downloads build-output');
   const commands = build.steps.map((s) => s.run ?? '');
   const i = commands.findIndex((s) => s.includes('tests/structural-coverage/score.mjs --check tests/structural-coverage/baseline/')); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
   // CI ratchets against the newest frozen baseline, the one the ledger renders.
   const newest = Math.max(...readdirSync(join(root, 'tests/structural-coverage/baseline')).map((f) => /^r(\d+)\.json$/.exec(f)?.[1]).filter(Boolean).map(Number)); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
   assert.ok(commands[i].trim().endsWith(`baseline/r${newest}.json`), commands[i]); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
-  for (const before of ['pnpm build', 'pnpm fixtures:check']) {
-    const j = commands.indexOf(before); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
-    assert.ok(j >= 0 && i > j, before);
-  }
+  assert.ok(i > download, 'the ratchet runs after the build-output download');
+  const j = commands.indexOf('pnpm fixtures:check'); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
+  assert.ok(j >= 0 && i > j, 'pnpm fixtures:check');
+  assert.ok(wf.jobs.build.steps.some((s) => s.run === 'pnpm build'), 'build runs pnpm build');
   assert.equal(build.steps[i].if, undefined);
+  assert.equal(build.steps[i].env?.STRUCTURAL_COVERAGE_PREBUILT, '1');
   assert.ok(!build.if.includes("lane != 'fast'")); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
   const filter = wf.jobs.changes.steps.find((s) => s.uses?.startsWith('dorny/paths-filter')); // @source-text-assertion-ok parsed workflow configuration or probe verdict, not source text
   const paths = parse(filter.with.filters).frontend;
@@ -92,6 +99,20 @@ test('#9668 stale dist: rebuild failure aborts before importing old output', asy
       writeFileSync(join(dir, 'packages', p, 'dist/index.js'), 'throw new Error("STALE OUTPUT IMPORTED");');
     }
     await assert.rejects(loadPackages(dir), /structural coverage package build failed/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('prebuilt dist: STRUCTURAL_COVERAGE_PREBUILT=1 scores dist/ on disk without a build, and refuses a missing one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'structural-prebuilt-'));
+  try {
+    const env = { ...process.env, STRUCTURAL_COVERAGE_PREBUILT: '1' };
+    await assert.rejects(loadPackages(dir, env), /STRUCTURAL_COVERAGE_PREBUILT=1 found no dist\/index\.js for @ifc-lite\/parser/);
+    for (const p of ['parser', 'mutations', 'create', 'export', 'geometry']) {
+      mkdirSync(join(dir, 'packages', p, 'dist'), { recursive: true });
+      writeFileSync(join(dir, 'packages', p, 'dist/index.js'), 'throw new Error("PREBUILT OUTPUT IMPORTED");');
+    }
+    // No build ran (a build in this empty tree fails): the dist on disk is what gets imported.
+    await assert.rejects(loadPackages(dir, env), /PREBUILT OUTPUT IMPORTED/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

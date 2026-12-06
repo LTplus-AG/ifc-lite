@@ -19,9 +19,11 @@
  * Rare extras: write-permission checks for new `/queue` authors, run
  * approval for fork PRs, the REST file list when GraphQL truncated it.
  *
- * Switches fail safe: an unreadable `QUEUE_ENABLED` is report-only, an
- * unreadable kill switch or halt listing is `unknown` (the core treats that
- * as on). A missing or invalid policy throws: no tick runs without policy.
+ * Switches fail safe: an unset (404) `QUEUE_ENABLED` is report-only, while a
+ * transient read error throws so the tick fails cleanly instead of flapping
+ * into shadow mode; an unreadable kill switch or halt listing stays `unknown`
+ * (the core treats that as on). A missing or invalid policy throws: no tick
+ * runs without policy.
  */
 
 import { stagingPrefix } from '../core/plan.js';
@@ -291,14 +293,21 @@ async function readVariable(client: GitHubClient, api: string, name: string): Pr
   try {
     const res = await client.get<{ value: string }>(`${api}/actions/variables/${name}`);
     return typeof res.data.value === 'string' ? res.data.value.trim().toLowerCase() : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof GitHubApiError && error.status === 404) return null;
+    throw error;
   }
 }
 
 async function readSwitches(client: GitHubClient, api: string, policy: QueuePolicy): Promise<World['switches']> {
   const queue = await readVariable(client, api, 'QUEUE_ENABLED');
-  const kill = await readVariable(client, api, 'GROK_BOT_KILL_SWITCH');
+  let kill: string | null = null;
+  try {
+    kill = await readVariable(client, api, 'GROK_BOT_KILL_SWITCH');
+  } catch {
+    // Fail closed for Grok: an unreadable kill switch stays unknown (treated as on).
+    kill = null;
+  }
   let grokKill: World['switches']['grokKill'] = kill === 'off' ? 'off' : kill === 'on' ? 'on' : 'unknown';
   if (grokKill === 'off') {
     try {

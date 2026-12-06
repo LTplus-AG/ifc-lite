@@ -202,7 +202,7 @@ export const MAX_MERGE_REFUSALS = 3;
 /** Maximum time a partly merged batch may wait between entries (e.g. pending PR signal) before dropping. */
 export const LANDING_TIMEOUT_MS = 15 * 60_000;
 
-/** Spacing after a refused merge: 30 s, 60 s, then 120 s. */
+/** Spacing after a refused merge: 30 s on the 1st refusal, 60 s on the 2nd (3rd drops the batch). */
 export function mergeRetryMs(refused: number): number {
   return 30_000 * 2 ** Math.min(Math.max(refused - 1, 0), 2);
 }
@@ -214,7 +214,7 @@ const PASSED_WAIT_GRACE_MS = 15 * 60_000;
 export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
   const { world, mem, policy } = ctx;
   const kept: BatchMemory[] = [];
-  /** Batches whose required checks passed this tick (or that are already landing). */
+  /** Batches whose required checks passed AND every batch below them passed this tick. */
   const passed = new Set<string>();
   let broken = false;
 
@@ -307,7 +307,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       broken = true;
       continue;
     }
-    if (landing) {
+    if (landing && !mem.pause.safety && (notYet.size > 0 || result?.state !== 'passed')) {
       const landingSince = b.lastMergedAt ?? since + timeoutMs;
       if (world.now - landingSince > LANDING_TIMEOUT_MS) {
         ctx.emit({
@@ -322,7 +322,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     }
 
     if (result) {
-      if (result.state === 'passed') passed.add(b.id);
+      if (result.state === 'passed' && (!prev || passed.has(prev.id))) passed.add(b.id);
       if (result.state === 'failed' && prev && !passed.has(prev.id)) {
         // A stacked batch carries every PR below it, so a failure here may be
         // theirs: judge it only once the batch below has passed. If that one

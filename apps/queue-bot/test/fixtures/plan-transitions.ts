@@ -1628,6 +1628,34 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['eject', 'deleteRef'],
     memory: (m) => expect(m.batches).toHaveLength(3),
   },
+  {
+    name: 'a 3-level stack where the bottom is pending, middle passed, and top failed keeps the top unjudged',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0003'), { runId: 300 }), redRun(sha('tip-b-0004'), 400)],
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(20);
+          [p1, p2, p3].forEach((p, i) => {
+            admitted(m, p, T0 - 240_000 + i);
+            m.entries[String(p.number)].group = `b-0001/${i}`;
+          });
+          m.batches = [
+            batch('b-0002', p1),
+            batch('b-0003', p2, { baseSha: sha('tip-b-0002') }),
+            batch('b-0004', p3, { baseSha: sha('tip-b-0003') }),
+          ];
+          m.counters.batchSeq = 4;
+        }),
+      }),
+    includes: [{ kind: 'queueCheck', pr: 3, title: 'Failed on queue/main/b-0004; waiting for queue/main/b-0003 below before judging it' }],
+    excludes: ['eject', 'deleteRef'],
+    memory: (m) => {
+      expect(m.batches).toHaveLength(3);
+      expect(m.recentOutcomes).toEqual(outcomes(20));
+    },
+  },
   // --- merge refusals and the timeout while landing ----------------------
   {
     name: 'a refused merge inside its backoff is not asked again yet, and the batch is kept',

@@ -442,6 +442,68 @@ describe('fail fast: never early', () => {
       }),
     );
   });
+
+  it('keeps a failed stacked batch unjudged while bottom fail-fast waits, then drops both without ejecting stacked PR on early pr', () => {
+    const p2 = pr(2);
+    const b2 = batch('b-0002', p2, { baseSha: TIP });
+    const redStack = run(b2.refSha ?? '', [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed' })], { runId: 200 });
+    const stackMem = testing((m) => {
+      admitted(m, p2);
+      m.batches.push(structuredClone(b2));
+      m.counters.batchSeq = 2;
+    });
+
+    const tick1 = step(world({ prs: [p1, p2], runs: [running([realJob]), redStack], memory: stackMem }));
+    expect(kinds(tick1.actions)).toContain('requestDecision');
+    expect(kinds(tick1.actions)).not.toContain('eject');
+    expect(kinds(tick1.actions)).not.toContain('deleteRef');
+    expect(tick1.memory.batches).toHaveLength(2);
+
+    const m = structuredClone(tick1.memory);
+    m.decisions[0].answer = 'pr';
+    const tick2 = step(world({ now: T0 + 60_000, prs: [p1, p2], runs: [running([realJob]), redStack], memory: m }));
+    expect(tick2.actions).toContainEqual(expect.objectContaining({ kind: 'eject', pr: 1, reason: 'ci-failure' }));
+    expect(tick2.actions.filter((a) => a.kind === 'eject')).toHaveLength(1);
+    expect(tick2.actions).toContainEqual({ kind: 'deleteRef', name: b1.ref });
+    expect(tick2.actions).toContainEqual({ kind: 'deleteRef', name: b2.ref });
+    expect(tick2.actions).toContainEqual({ kind: 'cancelRuns', batchId: 'b-0001', ref: b1.ref, sha: TIP });
+    expect(tick2.actions).toContainEqual({ kind: 'cancelRuns', batchId: 'b-0002', ref: b2.ref, sha: b2.refSha });
+    expect(tick2.memory.entries['2'].ejectedHead).toBeNull();
+  });
+
+  it('bisects a multi-PR bottom batch on attempt 2 after an early flake verdict reruns attempt 1', () => {
+    const p2 = pr(2);
+    const multiBatch = {
+      ...b1,
+      entries: [
+        { pr: p1.number, headSha: p1.headSha, tree: 'tree-1', merged: false },
+        { pr: p2.number, headSha: p2.headSha, tree: 'tree-12', merged: false },
+      ],
+      tipTree: 'tree-12',
+    };
+    const multiMem = testing((m) => {
+      admitted(m, p2);
+      m.batches = [multiBatch];
+    });
+    const tick1 = step(world({ prs: [p1, p2], runs: [running([unknownJob])], memory: multiMem }));
+    const m = structuredClone(tick1.memory);
+    m.decisions[0].answer = 'flake';
+
+    const done1 = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const tick2 = step(world({ now: T0 + 120_000, prs: [p1, p2], runs: [done1], memory: m }));
+    expect(tick2.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(kinds(tick2.actions)).not.toContain('eject');
+
+    const red2 = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success')], {
+      runId: 100,
+      attempt: 2,
+    });
+    const tick3 = step(world({ now: T0 + 180_000, prs: [p1, p2], runs: [red2], memory: tick2.memory }));
+    expect(kinds(tick3.actions)).not.toContain('eject');
+    expect(kinds(tick3.actions)).toEqual(expect.arrayContaining(['deleteRef', 'cancelRuns', 'buildBatch']));
+    expect(tick3.memory.entries['1'].group).toBe('b-0001/0');
+    expect(tick3.memory.entries['2'].group).toBe('b-0001/1');
+  });
 });
 
 describe('jobNameMatches', () => {

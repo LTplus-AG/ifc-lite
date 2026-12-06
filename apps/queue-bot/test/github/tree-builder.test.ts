@@ -212,6 +212,27 @@ describe('buildBatch', () => {
     expect(refs.size).toBe(0);
   });
 
+  it('aborts on first conflict and deletes staging without publishing queue/ when stopOnConflict is true', async () => {
+    const { gh, client } = harness();
+    const refs = gitModel(gh, { [HEAD_A]: { tree: sha('tA') }, [HEAD_B]: 'conflict', [HEAD_C]: { tree: sha('tAC') } });
+    const result = await buildBatch(client, {
+      repo: REPO,
+      batchId: 'b-stop',
+      baseSha: BASE,
+      stopOnConflict: true,
+      entries: [
+        { pr: 1, headSha: HEAD_A, title: 'a' },
+        { pr: 2, headSha: HEAD_B, title: 'b' },
+        { pr: 3, headSha: HEAD_C, title: 'c' },
+      ],
+    });
+    expect(result.kind).toBe('nothingApplied');
+    expect(result.record.entries.map((e) => e.status)).toEqual(['applied', 'conflict']);
+    expect(gh.calls('POST', `${API}/merges`)).toHaveLength(2);
+    expect(writesUnder(gh, 'queue/')).toHaveLength(0);
+    expect(refs.size).toBe(0);
+  });
+
   it('records an already-contained head (204) as empty without a commit', async () => {
     const { gh, client } = harness();
     gitModel(gh, { [HEAD_A]: 'empty' });

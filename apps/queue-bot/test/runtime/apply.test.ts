@@ -311,6 +311,38 @@ describe('buildBatch', () => {
     expect(out.effects).toEqual([{ kind: 'build', batchId: 'b-0003', result: { ok: false, conflictPr: 5, detail: 'Merge conflict' } }]);
   });
 
+  it('does not publish queue/ (or trigger CI) when a multi-PR batch conflicts on entry 2', async () => {
+    const h = harness();
+    const base = sha('base');
+    h.gh.on('GET', `${API}/git/commits/${base}`, { status: 200, body: { sha: base, tree: { sha: sha('basetree') } } });
+    h.gh.on('POST', `${API}/git/refs`, { status: 201, body: {} });
+    let mergeCalls = 0;
+    h.gh.on('POST', `${API}/merges`, () => {
+      mergeCalls += 1;
+      return mergeCalls === 1
+        ? { status: 201, body: { sha: sha('m1'), commit: { tree: { sha: sha('t1') } } } }
+        : { status: 409, body: { message: 'Merge conflict' } };
+    });
+    h.gh.on('POST', `${API}/git/commits`, { status: 201, body: { sha: sha('squash1'), tree: { sha: sha('t1') } } });
+    h.gh.on('PATCH', /\/git\/refs\/heads\//, { status: 200, body: {} });
+    h.gh.on('DELETE', /\/git\/refs\/heads\//, { status: 204 });
+
+    const out = await executeAction(
+      {
+        key: 'k',
+        action: { kind: 'buildBatch', batchId: 'b-0004', ref: 'queue/main/b-0004', base, prs: [5, 6] },
+        entries: [
+          { pr: 5, headSha: sha('h5'), title: 'feat: five', body: null },
+          { pr: 6, headSha: sha('h6'), title: 'feat: six', body: null },
+        ],
+      },
+      ctx(h),
+    );
+    expect(out.effects).toEqual([{ kind: 'build', batchId: 'b-0004', result: { ok: false, conflictPr: 6, detail: 'Merge conflict' } }]);
+    expect(h.gh.calls('POST', `${API}/git/refs`).map((r) => (r.body as { ref: string }).ref)).toEqual(['refs/heads/queue-build/main/b-0004']);
+    expect(h.gh.calls('DELETE', /queue-build\/main\/b-0004$/)).toHaveLength(1);
+  });
+
   it('cleans up and abandons the batch when the build fails part-way', async () => {
     const h = harness();
     const out = await executeAction(buildPrepared(scriptBuild(h.gh, { failMerge: true })), ctx(h));

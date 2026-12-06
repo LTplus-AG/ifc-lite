@@ -300,10 +300,10 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
   }
 }
 
-/** ` with #1, #2` for a batch of several PRs (unmerged ones), empty for one. */
+/** ` with #1, #2` when more than one PR remains unmerged in the batch, empty otherwise. */
 function membersNote(b: BatchMemory): string {
   const open = b.entries.filter((e) => !e.merged);
-  return b.entries.length > 1 ? ` with #${open.map((e) => e.pr).join(', #')}` : '';
+  return open.length > 1 ? ` with #${open.map((e) => e.pr).join(', #')}` : '';
 }
 
 function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number, pr: number): Display {

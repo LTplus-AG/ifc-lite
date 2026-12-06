@@ -223,6 +223,7 @@ async function build(
       entries: entries.map((e) => ({ pr: e.pr, headSha: e.headSha, title: e.title, body: e.body })),
       refPrefix: prefix,
       ...(ctx.stagingPrefix ? { stagingPrefix: ctx.stagingPrefix } : {}),
+      stopOnConflict: true,
     });
     if (result.kind === 'publishFailed') result = await publishBatch(ctx.client, ctx.repo, result.record);
   } catch (error) {

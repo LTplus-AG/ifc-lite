@@ -515,9 +515,9 @@ describe('DXFExporter coincident geometry (#12666)', () => {
   const lineCount = (dxf: string) => parseDxf(dxf).entities.filter(e => e.kind === 'line').length;
   const polyCount = (dxf: string) => parseDxf(dxf).entities.filter(e => e.kind === 'polyline').length;
 
-  it('does not repeat a cut polygon ring whose every edge is already an IFC-CUT line', () => {
+  it('does not repeat an explicitly closed cut polygon ring whose every edge is already an IFC-CUT line', () => {
     const drawing = emptyDrawing();
-    drawing.cutPolygons = [makePolygon({ polygon: { outer: square, holes: [] } })];
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: [...square, square[0]], holes: [] } })];
     // Cut lines run the other way round for two edges: coincidence is undirected.
     drawing.lines = edgeLines(square).map((l, i) => i % 2 ? { ...l, line: { start: l.line.end, end: l.line.start } } : l);
     const dxf = exportToDXF(drawing);
@@ -541,11 +541,18 @@ describe('DXFExporter coincident geometry (#12666)', () => {
 
   it('keeps a ring that is only partly covered by IFC-CUT lines', () => {
     const drawing = emptyDrawing();
-    drawing.cutPolygons = [makePolygon({ polygon: { outer: square, holes: [] } })];
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: [...square, square[0]], holes: [] } })];
     drawing.lines = edgeLines(square).slice(0, 3);
     const dxf = exportToDXF(drawing);
     expect(lineCount(dxf)).toBe(3);
     expect(polyCount(dxf)).toBe(1);
+  });
+
+  it('keeps a ring that collapses to one point at the written precision', () => {
+    const drawing = emptyDrawing();
+    const outer = [{ x: 0, y: 0 }, { x: 1e-8, y: 0 }, { x: 0, y: 1e-8 }];
+    drawing.cutPolygons = [makePolygon({ polygon: { outer, holes: [] } })];
+    expect(polyCount(exportToDXF(drawing))).toBe(1);
   });
 
   it('judges each ring on its own: a covered outer drops, an uncovered hole stays', () => {

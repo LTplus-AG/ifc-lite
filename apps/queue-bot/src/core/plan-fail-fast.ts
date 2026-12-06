@@ -50,7 +50,7 @@
 
 import { classifyBatch } from './classify.js';
 import { jobNameMatches } from './glob.js';
-import { latestJobs } from './plan-batches.js';
+import { latestJobs, settledJob } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { EARLY_KEY_PREFIX, decisionVerdict, ejectCulprit, openUnknownDecision, verdictClass, type FailureOutcome } from './plan-failure.js';
 import type { BatchMemory, JobState } from './world.js';
@@ -70,9 +70,13 @@ export function earlyFailure(ctx: PlanContext, refSha: string): EarlyFailure | n
   if (failFastJobs.length === 0) return null;
   const failed: JobState[] = [];
   const runs = new Map<number, number>();
-  for (const [name, { job, run }] of latestJobs(refSha, ctx.world.runs)) {
+  for (const [name, hit] of latestJobs(refSha, ctx.world.runs)) {
+    const { run } = hit;
     if (run.status === 'completed' || requiredChecks.includes(name)) continue;
-    if (job.status !== 'completed' || !EARLY_FAILING.has(job.conclusion)) continue;
+    // A conclusion is final even while GitHub still reports the job `in_progress`:
+    // settledJob reads it as completed, as the aggregate's own evaluation does.
+    const job = settledJob(hit.job, run);
+    if (job === null || !EARLY_FAILING.has(job.conclusion)) continue;
     if (!jobNameMatches(name, failFastJobs)) continue;
     failed.push(job);
     runs.set(run.runId, run.attempt);

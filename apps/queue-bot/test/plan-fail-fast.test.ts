@@ -105,6 +105,15 @@ describe('fail fast: an early unknown failure', () => {
   });
 });
 
+describe('fail fast: a conclusion before the job settles', () => {
+  it('acts on a failing conclusion GitHub already reports while the job still reads in_progress', () => {
+    const early = { ...realJob, status: 'in_progress' as const };
+    const r = step(world({ prs: [p1], runs: [running([early])], memory: testing() }));
+    expect(kinds(r.actions)).toContain('requestDecision');
+    expect(r.memory.batches[0].failures?.['early:100#1']).toBeDefined();
+  });
+});
+
 describe('fail fast: never early', () => {
   it('does nothing when the policy lists no fail-fast jobs', () => {
     const r = step(baseWorld({ policy: policy((p) => (p.queueRef.failFastJobs = [])), switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([realJob])], memory: testing() }));

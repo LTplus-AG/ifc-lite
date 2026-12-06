@@ -10,6 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import { LINE_STYLES } from './styles.js';
 import {
   DEFAULT_SECTION_CONFIG,
   type Drawing2D,
@@ -521,6 +522,7 @@ describe('DXF pen colours (#12698)', () => {
       [makeLine({ category: 'projection', ifcType: 'IfcFurniture' }), 0.13],
       [makeLine({ category: 'annotation', ifcType: 'IfcAnnotation' }), 0.13],
       [makeLine({ category: 'projection', ifcType: 'IfcSpace' }), 0.13], // 0.09 mm rounds to the nearest pen.
+      [makeLine({ category: 'boundary' }), 1],
     ];
     const drawing = {
       ...emptyDrawing(),
@@ -528,7 +530,17 @@ describe('DXF pen colours (#12698)', () => {
         ...line, entityId: y + 1, line: { start: { x: 0, y }, end: { x: 5, y } },
       })),
     };
-    const doc = parseDxf(exportToDXF(drawing));
+    // The current built-in styles use six pens. Exercise the 1 mm pen with a
+    // customized boundary width through the same export path.
+    const originalWeight = LINE_STYLES.boundary.weight;
+    let dxf: string;
+    try {
+      LINE_STYLES.boundary.weight = 1;
+      dxf = exportToDXF(drawing);
+    } finally {
+      LINE_STYLES.boundary.weight = originalWeight;
+    }
+    const doc = parseDxf(dxf);
     const written = doc.entities.filter((e): e is DxfLineEntity => e.kind === 'line');
     expect(written).toHaveLength(lines.length);
     const penOf = new Map<number, number>();
@@ -541,7 +553,7 @@ describe('DXF pen colours (#12698)', () => {
     }
     expect(new Set(penOf.values()).size, 'one ACI per weight class').toBe(penOf.size);
     // The pen table in docs/guide/drawing-2d.md, which a CTB is built from.
-    expect(Object.fromEntries(penOf)).toEqual({ 0.7: 6, 0.5: 4, 0.35: 3, 0.25: 7, 0.18: 1, 0.13: 8 });
+    expect(Object.fromEntries(penOf)).toEqual({ 0.7: 6, 0.5: 4, 0.35: 3, 0.25: 7, 0.18: 1, 0.13: 8, 1: 5 });
   });
 });
 

@@ -281,7 +281,8 @@ Lines use the weight for their category and IFC type. Cut polygon boundaries
 use the material's hatch weight. A weight between classes takes the nearest
 pen, with ties going to the thinner one. A CAD reader shows the pen colours.
 Extra `polylineLayers`, `textLayers` and underlays retain their supplied
-colours. Black maps to the 0.25 mm pen in this table.
+colours. The CTB also applies to any of their colours that share a pen index.
+Black maps to the 0.25 mm pen in this table.
 
 A polyline layer can give each polyline its own colour (`colors`, by index)
 and draw `dashed`; a `textLayers` entry (`DXFText`) takes an optional

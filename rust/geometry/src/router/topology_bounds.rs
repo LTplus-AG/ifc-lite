@@ -8,7 +8,7 @@ use nalgebra::{Matrix4, Point3};
 use crate::{
     math::aabb::Aabb3,
     processors::extrusion::{extrusion_local_transform, plan::ExtrusionPlan, ExtrudedAreaSolidProcessor},
-    representation::{product_shape, rep_items},
+    representation::product_shape_id,
     GeometryRouter,
 };
 
@@ -21,7 +21,16 @@ impl GeometryRouter {
         product: &DecodedEntity,
         decoder: &mut EntityDecoder<'_>,
     ) -> Option<Aabb3> {
-        let shape = product_shape(product, decoder).ok()??;
+        // This optional prepass has its own small budget for all list entries,
+        // including repeated references. Charge each list before decoding its
+        // members. A refusal leaves the product to the normal mesh walk.
+        const MAX_BOUNDS_ENTRIES: usize = 64;
+        let shape = decoder.decode_by_id(product_shape_id(product)?).ok()?;
+        if shape.ifc_type != IfcType::IfcProductDefinitionShape {
+            return None;
+        }
+        let representations = shape.get_list(slot::IfcProductDefinitionShape::REPRESENTATIONS.index())?;
+        let mut remaining = MAX_BOUNDS_ENTRIES.checked_sub(representations.len())?;
         let world = self.resolve_object_placement(product, decoder).ok()?.transform;
         let unit = self.unit_scale();
         let processor = ExtrudedAreaSolidProcessor::new(self.schema().clone());
@@ -29,7 +38,8 @@ impl GeometryRouter {
         let mut magnitude: f64 = 1.0;
         // Every possible body tier must be enclosed in case a preferred
         // representation fails meshing. Known auxiliary curves draw no body.
-        for rep in shape.representations() {
+        for reference in representations {
+            let rep = decoder.decode_by_id(reference.as_entity_ref()?).ok()?;
             if rep.ifc_type != IfcType::IfcShapeRepresentation {
                 return None;
             }
@@ -40,7 +50,10 @@ impl GeometryRouter {
             {
                 continue;
             }
-            for item in rep_items(rep, decoder).ok()? {
+            let items = rep.get_list(slot::IfcRepresentation::ITEMS.index())?;
+            remaining = remaining.checked_sub(items.len())?;
+            for reference in items {
+                let item = decoder.decode_by_id(reference.as_entity_ref()?).ok()?;
                 if item.ifc_type != IfcType::IfcExtrudedAreaSolid {
                     return None;
                 }

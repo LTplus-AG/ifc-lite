@@ -49,6 +49,7 @@ import {
 import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { splitMeshDataForBufferLimit, cachedWorldAabb, worldAabbFromPieces, worldAabbOfPieceLists, unionOfBoxes, destroyGpuResources, topologySafeBatchOrigin } from './scene-geometry.js';
 import { MODEL_FRAME, meshesNearFrame, originPreservesTriangleTopology, TopologyMemo } from './scene-precision.js';
+import { drawableOrigin, filterRefusedMeshes } from './renderable-coordinates.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import { mergeSameColorPieces } from './scene-mesh-pieces.js';
 import type { ColdResidencyHost } from './scene-cold-residency.js';
@@ -108,7 +109,7 @@ function prepareColdResidency(): Promise<void> {
     });
 }
 const coldResidencyDeps = {
-  selectEvictions, hashGeometry, copyMeshShell, repartitionHydratedRecoveryBucket,
+  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
   latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
 };
 
@@ -319,6 +320,7 @@ export class Scene {
   private readonly snapshots = new SceneSnapshotLifecycle(this as unknown as SceneSnapshotHost);
   /** Meshes drawn from compact pages instead of buckets, and the way back (scene-compact.ts); null until `loadCompactPages` resolved and a mesh was queued. */
   private compact: SceneCompact | null = null;
+  private compactPages(): SceneCompact | null { return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost)); } // also scene-snapshot-lifecycle.ts's host
   private nextSplitId: number = 0; // Monotonic counter for sub-bucket keys
   private nextBatchId: number = 0; // Monotonic counter for unique batch identifiers
   // Per-model shared origins keep all colours and highlights bit-coincident
@@ -1070,9 +1072,14 @@ export class Scene {
     return colorKey(color, material);
   }
 
-  /** Whether `appendToBatches` refuses `meshData`: no topology-safe f32 frame holds it. */
-  refusesBucketPath(meshData: MeshData, topology: TopologyMemo = new TopologyMemo()): boolean {
-    return !this.bucketFrame(meshData, topology);
+  /**
+   * Whether `appendToBatches` skips `meshData` (placed): its placed origin cannot be drawn (#12668).
+   * The origin alone decides: for one mesh with a drawable origin the authored frame shifts by exactly
+   * 0, so `topologySafeBatchOrigin` always finds a frame. Model bounds apply the same rule.
+   */
+  refusesBucketPath(meshData: MeshData, _topology?: TopologyMemo): boolean {
+    const o = meshData.origin;
+    return !drawableOrigin(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0);
   }
 
   /**
@@ -1102,14 +1109,13 @@ export class Scene {
   appendToBatches(meshDataArray: MeshData[], device: GPUDevice, pipeline: RenderPipeline, isStreaming: boolean = false, sourceCounted: boolean = false): void {
     // Only `queueMeshes` admits a compact mesh to a page: one appended directly is an ordinary f32 mesh here.
     meshDataArray = materializeCompactMeshes(materializeCompactMeshes(meshDataArray).map((mesh) => this.modelTranslations.placeMesh(mesh))); // a placed copy made while the mesh was paged is compact too
-    // One verdict per (mesh, frame) for the whole append: the validation below
-    // and bucket routing ask the same question about the same placed mesh.
+    // One verdict per (mesh, frame) for the whole append: bucket routing and
+    // the batch build ask the same question about the same placed mesh.
     const topology = isStreaming && !this.ephemeralStreamingMode ? this.streamWork.streamTopology() : new TopologyMemo(); // ephemeral keeps no geometry alive
-    // Validate every input before cancelling appearance work, publishing a
-    // bucket, or touching GPU state. A single impossible f32 frame must leave
-    // an already-valid scene usable and allow the next safe append.
-    for (const meshData of meshDataArray) {
-      if (this.refusesBucketPath(meshData, topology)) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
+    // Skip undrawable origins before changing scene state (#12668).
+    if (meshDataArray.length > 0) {
+      meshDataArray = filterRefusedMeshes(meshDataArray, (mesh) => this.refusesBucketPath(mesh));
+      if (meshDataArray.length === 0) return;
     }
     if (this.appearanceController) for (const part of meshDataArray) this.appearanceController.cancelFor(part.expressId);
     // Cache max buffer size on first call
@@ -1819,7 +1825,7 @@ export class Scene {
    */
   queueMeshes(meshes: MeshData[]): void {
     this.triangleCounts.noteSources(meshes, true); this.geometryChanges.changed();
-    meshes = (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.take(meshes) ?? materializeCompactMeshes(meshes);
+    meshes = this.compactPages()?.take(meshes) ?? materializeCompactMeshes(meshes);
     for (let i = 0; i < meshes.length; i++) {
       const fragments = this.splitMeshForStreaming(meshes[i]);
       for (let j = 0; j < fragments.length; j++) {
@@ -2061,7 +2067,8 @@ export class Scene {
       return Promise.resolve();
     }
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) { trace?.end(span); return Promise.resolve(); }
+    // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
+    if (!this.hasStreamingFragments()) { if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.

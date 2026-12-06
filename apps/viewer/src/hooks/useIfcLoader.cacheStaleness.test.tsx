@@ -61,6 +61,7 @@ import { CACHE_SIZE_THRESHOLD } from '@/utils/ifcConfig.js';
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { getCached, setCached } from '../services/cacheService.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { settle } from '@/test/render.js';
@@ -112,7 +113,7 @@ function cacheKeyFor(buffer: ArrayBuffer): string {
   const state = useViewerStore.getState();
   const skipSmallCuts = state.geometryMode === 'fast';
   const tessellationTier = resolveLoadTessellationTier(buffer.byteLength / (1024 * 1024), state.geometryMode);
-  return buildGeometryCacheKey(buffer.byteLength, hex, state.mergeLayers, undefined, skipSmallCuts, tessellationTier);
+  return buildGeometryCacheKey(buffer.byteLength, hex, state.mergeLayers, undefined, skipSmallCuts, tessellationTier, compactGeometryExpected('primary', buffer.byteLength));
 }
 
 // ─── Harness: the real hook, rendered ────────────────────────────────────

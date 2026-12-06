@@ -12,14 +12,18 @@ import type { DxfPair, DxfTextEntity } from './types.js';
 // TEXT DECODING
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Decode DXF special sequences (%%d, %%p, %%c, \U+XXXX). */
-export function decodeDxfText(raw: string): string {
+const PERCENT_CODES: Record<string, string> = { d: '°', p: '±', c: 'Ø', u: '', o: '' }; // u/o: underline/overline toggles
+
+/** `%%%` is a literal `%` in TEXT only; MTEXT shows it as typed (#12704). Matched whole either way, left to right. */
+function decodeSpecials(raw: string, literalPercent: string): string {
   return raw
-    .replace(/%%[dD]/g, '°')
-    .replace(/%%[pP]/g, '±')
-    .replace(/%%[cC]/g, 'Ø')
-    .replace(/%%[uUoO]/g, '') // underline/overline toggles
+    .replace(/%%([dpcuo%])/gi, (_, code: string) => (code === '%' ? literalPercent : PERCENT_CODES[code.toLowerCase()]))
     .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/** Decode TEXT special sequences (%%d, %%p, %%c, %%% for a literal %, \U+XXXX), left to right. */
+export function decodeDxfText(raw: string): string {
+  return decodeSpecials(raw, '%');
 }
 
 /** Strip MTEXT inline formatting down to plain text. Best-effort. */
@@ -34,7 +38,7 @@ export function stripMtextFormatting(raw: string): string {
   s = s.replace(/[{}]/g, '');
   // eslint-disable-next-line no-control-regex
   s = s.replace(/\u0001/g, '\\');
-  return decodeDxfText(s);
+  return decodeSpecials(s, '%%%');
 }
 
 export function parseText(body: DxfPair[]): DxfTextEntity {

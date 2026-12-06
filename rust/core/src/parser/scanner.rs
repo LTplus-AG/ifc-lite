@@ -112,7 +112,9 @@ impl<'a> EntityScanner<'a> {
 
     /// Next `(entity_id, keyword, line_start, line_end)`. The keyword is the RAW slice as the file wrote it
     /// (`IfcWall` stays `IfcWall`); STEP keyword case is not significant, so compare it with [`super::keyword_eq`], never `==`.
-    #[inline]
+    // Share the scanner body across the WASM parser and STEP conversion passes.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
     pub fn next_entity(&mut self) -> Option<(u32, &'a str, usize, usize)> {
         // Find a '#' that actually starts an entity. A '#' is legal inside
         // STEP-encoded quoted strings (e.g. CATIA writes filenames like

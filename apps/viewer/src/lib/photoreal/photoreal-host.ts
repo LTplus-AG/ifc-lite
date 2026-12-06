@@ -21,7 +21,10 @@ import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
 import type { PhotorealStats } from './photoreal-types.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
-import { photorealActive, publishPhotorealStatus } from './photoreal-state.js';
+import {
+  getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings,
+} from './photoreal-settings-store.js';
+import { cancelPhotorealStartRequest, photorealActive, publishPhotorealStatus } from './photoreal-state.js';
 
 export { photorealActive, photorealAvailable, subscribePhotoreal } from './photoreal-state.js';
 
@@ -44,6 +47,7 @@ let lastStats: PhotorealStats | null = null;
 /** Bumped by every stop, so a start that is still loading knows it was cancelled. */
 let generation = 0;
 let noticeHandler: ((notice: PhotorealNotice) => void) | null = null;
+let unsubscribeSettings: (() => void) | null = null;
 
 function notify(): void {
   publishPhotorealStatus(registration !== null, session !== null || starting !== null);
@@ -65,14 +69,21 @@ export function startPhotoreal(): Promise<void> {
   const current = registration;
   if (!current) return Promise.reject(new Error('photoreal: no viewer renderer registered'));
   const ticket = generation;
+  lastStats = null;
   const attempt: Promise<void> = (async () => {
-    const { PhotorealSession } = await import('./photoreal-session.js');
+    const [{ PhotorealSession }] = await Promise.all([
+      import('./photoreal-session.js'),
+      // A persisted HDRI is restored before the first image, not after it.
+      getPhotorealSettings().environment === 'hdri' ? loadPhotorealHdri() : null,
+    ]);
     if (registration !== current || generation !== ticket) return;
     const next = new PhotorealSession({
       renderer: current.renderer,
       renderOptions: current.renderOptions,
       worldContext: current.worldContext,
-      onStats: (stats) => { lastStats = stats; },
+      settings: getPhotorealSettings,
+      hdri: getPhotorealHdri,
+      onStats: (stats) => { lastStats = stats; notify(); },
       onInvalidated: (blocker) => {
         if (session === next) stopWithNotice({ kind: 'blocked', blocker });
       },
@@ -83,11 +94,23 @@ export function startPhotoreal(): Promise<void> {
       },
     });
     session = next;
+    unsubscribeSettings = subscribePhotorealSettings(() => {
+      if (session !== next) return;
+      next.applySettings();
+      // Switched to an HDRI that is still in IndexedDB: apply again once restored.
+      if (getPhotorealSettings().environment === 'hdri' && !getPhotorealHdri()) {
+        void loadPhotorealHdri().then(() => { if (session === next) next.refreshEnvironment(); });
+      }
+    });
     try {
       await next.start();
     } catch (error) {
       next.dispose();
-      if (session === next) session = null;
+      if (session === next) {
+        session = null;
+        unsubscribeSettings?.();
+        unsubscribeSettings = null;
+      }
       throw error;
     }
   })().catch((error: unknown) => {
@@ -102,8 +125,11 @@ export function startPhotoreal(): Promise<void> {
 }
 
 export function stopPhotoreal(): void {
+  cancelPhotorealStartRequest();
   generation++;
   starting = null;
+  unsubscribeSettings?.();
+  unsubscribeSettings = null;
   session?.dispose();
   session = null;
   notify();
@@ -118,9 +144,12 @@ export function togglePhotoreal(): Promise<void> {
   return startPhotoreal();
 }
 
-/** Latest session stats, for diagnostics and automation. */
+/**
+ * Latest session stats. The same object until the session reports again, so
+ * it doubles as the `useSyncExternalStore` snapshot for the panel's status.
+ */
 export function photorealStats(): PhotorealStats | null {
-  return session?.getStats() ?? lastStats;
+  return lastStats;
 }
 
 /** Called each viewer frame so the session follows sun/time-of-day edits. */

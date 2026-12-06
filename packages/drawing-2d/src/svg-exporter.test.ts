@@ -92,6 +92,21 @@ describe('SVGExporter cut polygon rings (#11467)', () => {
   });
 });
 
+describe('SVGExporter patterned cut fills are drawn once', () => {
+  const wall = [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 3 }, { x: 1, y: 3 }];
+  const hatchLayer = (): string => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [{ polygon: { outer: wall, holes: [] }, ifcType: 'IfcWall', entityId: 7, modelIndex: 0, isCut: true }];
+    return /<g id="hatching"[^>]*>([\s\S]*?)<\/g>/.exec(exportToSVG(drawing))?.[1] ?? '';
+  };
+
+  it('does not stack explicit hatch lines on a polygon already filled by a hatch pattern', () => {
+    const layer = hatchLayer();
+    expect(layer).toMatch(/fill="url\(#hatch-[a-z-]+\)"/);
+    expect(layer).not.toContain('<line');
+  });
+});
+
 describe('SVGExporter underlays', () => {
   it('scales underlay text height by the placement scale (PR #1794 review)', () => {
     // 1:100 → 10 mm per metre. height 2 m × scale 0.5 → 10 mm font.

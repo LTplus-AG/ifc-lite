@@ -259,7 +259,7 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(mock.dispatches.some((d) => d.pass === 'index-rebase-pass'), 'rebases second run indices on GPU');
     const indexWrites = mock.writes.filter((w) => w.label !== 'mesh-uniform-arena');
     const written = indexWrites.reduce((s, w) => s + w.bytes, 0);
-    assert.ok(written < rawIndexBytes || mock.dispatches.some((d) => d.pass === 'index-rebase-pass'));
+    assert.ok(written < rawIndexBytes, `expected GPU rebase uploads (${written} B) < raw u32 indices (${rawIndexBytes} B)`);
     assert.ok(mock.writes.every((w) => w.bytes !== rawIndexBytes), 'must not re-upload full u32 index array');
   });
 
@@ -369,7 +369,7 @@ describe('GPU write reduction pipeline', () => {
     for (let d = 0; d < descCount; d++) {
       const o = d * 8;
       const srcOff = descU32[o]!, dstEnd = descU32[o + 1]!, dstOff = descU32[o + 2]!, lane = descU32[o + 3]!;
-      const offX = descF32[o + 4]!, offY = descF32[o + 5]!, offZ = descF32[o + 6]!, mode = descU32[o + 7]!;
+      const offX = descF32[o + 4]!, offY = descF32[o + 5]!, offZ = descF32[o + 6]!, mode = descU32[o + 7]! & 3;
       for (let i = dstOff; i < dstEnd; i++) {
         const local = i - dstOff, out = i * 3;
         if (mode === 1) {
@@ -387,8 +387,99 @@ describe('GPU write reduction pipeline', () => {
         }
       }
     }
+    const patchParamW = mock.writes.find((w) => w.label === 'vert-patch-params');
+    if (patchParamW) {
+      const pp = new Uint32Array(patchParamW.data.buffer, patchParamW.data.byteOffset, 4);
+      const patchCount = pp[0]!, patchOff = pp[3]!;
+      for (let p = 0; p < patchCount; p++) gpuOut[rawU32[patchOff + p * 2]!] = rawU32[patchOff + p * 2 + 1]!;
+    }
     const cpuOut = new Uint32Array(cpuQuant.vertexData);
     assert.deepEqual(gpuOut, cpuOut, 'GPU-expanded 12B vertices must be bit-identical to quantizeInterleaved');
+  });
+
+  it('reproduces mergeGeometry f32 positions bit-for-bit across translated copies via ULP deltas and scalar patches', () => {
+    const mock = createComputeMockDevice();
+    const origin: [number, number, number] = [13.37, -7.123, 4.987];
+    // 10 translated copies with slight non-power-of-two float shifts (forces ULP deltas & patches!)
+    const meshes = Array.from({ length: 10 }, (_, k) => makeBox(50 + k, 13.5 + k * 0.317, -7.0 + k * 0.123, 5.1 - k * 0.271));
+    // Add one tiny 2e-5 pertubation on copy 3 vertex 1 to exercise ULP delta + near-zero patch
+    meshes[3]!.positions[3] = meshes[3]!.positions[3]! + 2e-5;
+    const cpuMerged = mergeGeometry(meshes, origin);
+    const cpuU32 = new Uint32Array(cpuMerged.vertexData.buffer, cpuMerged.vertexData.byteOffset, cpuMerged.vertexData.length);
+
+    createSceneBatch(meshes, GREY, mock.device, fakePipeline, {
+      id: 10, colorKey: 'f32-exact', origin, quantized: 'off', lod: false,
+    }, 'f32-exact');
+
+    const dictW = mock.writes.find((w) => w.label === 'vert-dict-16b');
+    const rawW = mock.writes.find((w) => w.label === 'vert-raw-16b');
+    const descW = mock.writes.find((w) => w.label === 'vert-expand-descs');
+    assert.ok(dictW && descW, 'uses f32 dictionary expansion');
+    const rawCpuBytes = meshes.length * 24 * 16;
+    assert.ok(mock.totalBytes() < rawCpuBytes * 0.65, `expected compressed f32 writes (${mock.totalBytes()} B) < 65% of compact raw (${rawCpuBytes} B)`);
+
+    // Simulate WGSL expand_f32 + patch_words in exact IEEE-754 f32 arithmetic.
+    const dictF32 = new Float32Array(dictW.data.buffer, dictW.data.byteOffset, dictW.bytes / 4);
+    const rawU32 = rawW ? new Uint32Array(rawW.data.buffer, rawW.data.byteOffset, rawW.bytes / 4) : new Uint32Array(0);
+    const descU32 = new Uint32Array(descW.data.buffer, descW.data.byteOffset, descW.bytes / 4);
+    const descF32 = new Float32Array(descW.data.buffer, descW.data.byteOffset, descW.bytes / 4);
+    const totalVerts = cpuMerged.vertexData.length / 7;
+    const gpuOut = new Uint32Array(totalVerts * 7);
+    const fBuf = new Float32Array(1), uBuf = new Uint32Array(fBuf.buffer);
+    const applyUlp = (f: number, delta: number): number => {
+      fBuf[0] = f;
+      const u = uBuf[0]!;
+      const ord = ((u & 0x80000000) !== 0 ? ~u : (u | 0x80000000)) >>> 0;
+      const o2 = (ord + delta) >>> 0;
+      return ((o2 & 0x80000000) !== 0 ? (o2 & 0x7fffffff) : ~o2) >>> 0;
+    };
+    const descCount = descW.bytes / 32;
+    for (let d = 0; d < descCount; d++) {
+      const o = d * 8;
+      const srcOff = descU32[o]!, dstEnd = descU32[o + 1]!, dstOff = descU32[o + 2]!, lane = descU32[o + 3]!;
+      const offX = descF32[o + 4]!, offY = descF32[o + 5]!, offZ = descF32[o + 6]!, md = descU32[o + 7]!;
+      const mode = md & 3, deltaOff = md >>> 2;
+      for (let i = dstOff; i < dstEnd; i++) {
+        const local = i - dstOff, out = i * 7;
+        if (mode === 1) {
+          const r = (srcOff + local) * 4;
+          gpuOut[out] = rawU32[r]!; gpuOut[out + 1] = rawU32[r + 1]!; gpuOut[out + 2] = rawU32[r + 2]!;
+        } else {
+          const s = (srcOff + local) * 4;
+          const px = Math.fround(dictF32[s]! + offX), py = Math.fround(dictF32[s + 1]! + offY), pz = Math.fround(dictF32[s + 2]! + offZ);
+          if (mode === 2) {
+            const dw = rawU32[deltaOff + (local >> 1)]!;
+            const p = (local & 1) !== 0 ? (dw >>> 16) : (dw & 0xffff);
+            gpuOut[out] = applyUlp(px, (p & 31) - 15);
+            gpuOut[out + 1] = applyUlp(py, ((p >>> 5) & 31) - 15);
+            gpuOut[out + 2] = applyUlp(pz, ((p >>> 10) & 31) - 15);
+          } else if (mode === 3) {
+            const p = rawU32[deltaOff + local]!;
+            gpuOut[out] = applyUlp(px, (p & 1023) - 511);
+            gpuOut[out + 1] = applyUlp(py, ((p >>> 10) & 1023) - 511);
+            gpuOut[out + 2] = applyUlp(pz, ((p >>> 20) & 1023) - 511);
+          } else {
+            fBuf[0] = px; gpuOut[out] = uBuf[0]!;
+            fBuf[0] = py; gpuOut[out + 1] = uBuf[0]!;
+            fBuf[0] = pz; gpuOut[out + 2] = uBuf[0]!;
+          }
+        }
+        gpuOut[out + 6] = lane;
+      }
+    }
+    const patchParamW = mock.writes.find((w) => w.label === 'vert-patch-params');
+    if (patchParamW) {
+      const pp = new Uint32Array(patchParamW.data.buffer, patchParamW.data.byteOffset, 4);
+      const patchCount = pp[0]!, patchOff = pp[3]!;
+      for (let p = 0; p < patchCount; p++) gpuOut[rawU32[patchOff + p * 2]!] = rawU32[patchOff + p * 2 + 1]!;
+    }
+    for (let v = 0; v < totalVerts; v++) {
+      const b = v * 7;
+      assert.equal(gpuOut[b], cpuU32[b], `vertex ${v} x bit-exact`);
+      assert.equal(gpuOut[b + 1], cpuU32[b + 1], `vertex ${v} y bit-exact`);
+      assert.equal(gpuOut[b + 2], cpuU32[b + 2], `vertex ${v} z bit-exact`);
+      assert.equal(gpuOut[b + 6], cpuU32[b + 6], `vertex ${v} entityLane bit-exact`);
+    }
   });
 
   it('preserves zero normals via sentinel on f32 batches and keeps f32 snapshot capture exact', () => {

@@ -279,10 +279,12 @@ fn revolve_cases(out: &mut String) {
 ///
 /// Run on one thread: the budget cases change the process-global cap.
 pub fn assert_matches_pin() {
-    // Both env overrides beat `budget::set_cap`, which the budget cases use.
-    for var in ["IFC_LITE_CSG_BUDGET", "IFC_LITE_CSG_ELEMENT_BUDGET"] {
-        assert!(std::env::var_os(var).is_none(), "unset {var}: it overrides the caps this test sets");
-    }
+    // The env override beats `budget::set_cap`, which the budget cases use.
+    // (The element cap's override needs `begin_element`, which no case calls.)
+    assert!(
+        std::env::var_os("IFC_LITE_CSG_BUDGET").is_none(),
+        "unset IFC_LITE_CSG_BUDGET: it overrides the cap this test sets"
+    );
     let mut actual = String::new();
     extrude_cases(&mut actual);
     subtract_cases(&mut actual);

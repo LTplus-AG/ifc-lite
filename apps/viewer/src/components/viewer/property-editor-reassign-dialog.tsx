@@ -12,7 +12,7 @@
  * `id`/`aria-*` directly onto it).
  */
 
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Check, Replace, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -65,6 +65,8 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
     () => (target.trim() ? getPredefinedTypes(schema, target.trim()) : []),
     [schema, target],
   );
+  // Drop a predefined type that the newly-chosen class doesn't define.
+  if (predefinedType && !predefinedOptions.includes(predefinedType)) setPredefinedType('');
   const quickTargets = useMemo(
     () => COMMON_REASSIGN_TARGETS.filter((t) => t.toUpperCase() !== entityType.toUpperCase()),
     [entityType],
@@ -79,11 +81,6 @@ export function ReassignClassDialog({ modelId, entityId, entityType, schemaVersi
   const canApply = validKeyword && (targetChanged || (trimmedTarget.length > 0 && predefinedType.length > 0));
 
   const reset = useCallback(() => { setTarget(''); setPredefinedType(''); }, []);
-
-  // Drop a predefined type that the newly-chosen class doesn't define.
-  useEffect(() => {
-    if (predefinedType && !predefinedOptions.includes(predefinedType)) setPredefinedType('');
-  }, [predefinedOptions, predefinedType]);
 
   const handleApply = useCallback(() => {
     if (!canApply) return;

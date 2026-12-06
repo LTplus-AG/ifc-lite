@@ -13,7 +13,8 @@
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useState, useCallback, useLayoutEffect, cloneElement, isValidElement, type MouseEvent, type ReactNode } from 'react';
+import { useState, useCallback, cloneElement, isValidElement, type MouseEvent, type ReactNode } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Download, Check, AlertCircle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { zipArtifacts } from '@/lib/export/artifact-bundle';
@@ -146,17 +147,14 @@ export function useReviewGroups(
   // `setGroups` directly on a mismatch so the screen actually reflects what
   // was just detected (maintainer finding on #1967).
   //
-  // `useLayoutEffect`, not `useEffect` (CodeRabbit finding on #1967, and a
-  // regression from the `useState` change above): a passive effect commits
-  // AFTER the browser paints, so opening the review would render one frame
-  // with `groups` still at its initial `[]` — `isEmpty` in
-  // `ExportChangesReviewDialog` treats an empty `groups` array as "nothing to
-  // export" (`[].every(...)` is vacuously `true`), so that frame flashes the
-  // empty-state copy and a disabled Export button before the real list
-  // appears. A layout effect commits synchronously, in the same browser task
-  // as the paint, before the user sees anything — the refused-confirm refresh
-  // this state exists for is unaffected, since `setGroups` is still called
-  // from ordinary event handlers there, not from this effect.
+  // Adjusted during render via `useChanged` rather than in an effect (#1967,
+  // #12305): a passive effect commits AFTER the browser paints, so opening the
+  // review would render one frame with `groups` still at its initial `[]` —
+  // `isEmpty` in `ExportChangesReviewDialog` treats an empty `groups` array as
+  // "nothing to export" (`[].every(...)` is vacuously `true`), flashing the
+  // empty-state copy and a disabled Export button before the real list appears.
+  // Render-time adjustment commits the populated list on the very first commit,
+  // while leaving `setGroups` available to the refused-confirm event handler.
   // `revision` (#4918 review finding, macroscope on this PR): `describeEntity`
   // resolves its labels through the module-level `resolve` at BUILD time, so
   // a locale switch while the review is open needs this effect to rebuild
@@ -168,10 +166,11 @@ export function useReviewGroups(
   // `setLocale` call) also triggers a rebuild, matching what `useTranslation`
   // itself documents as its own re-render trigger.
   const { revision } = useTranslation();
-  const [groups, setGroups] = useState<ModelReviewGroup[]>([]);
-  useLayoutEffect(() => {
+  const [groups, setGroups] = useState<ModelReviewGroup[]>(() =>
+    reviewOpen ? buildReviewGroups(useViewerStore.getState().mutationViews, changed) : []);
+  if (useChanged([reviewOpen, changed, revision])) {
     setGroups(reviewOpen ? buildReviewGroups(useViewerStore.getState().mutationViews, changed) : []);
-  }, [reviewOpen, changed, revision]);
+  }
   return [groups, setGroups];
 }
 
@@ -201,8 +200,8 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
   // synchronously at click time and compares, to catch a mutation that landed
   // while the review was open without bumping `mutationVersion` (a direct
   // mutation of the same `MutablePropertyView` instance, bypassing the
-  // store's tracked `set()`). See `useReviewGroups` above for why this is
-  // `useState` + `useLayoutEffect`, not `useMemo` or a passive `useEffect`.
+  // store's tracked `set()`). See `useReviewGroups` above for why this uses
+  // `useState` + render-time adjustment rather than `useMemo` or a passive effect.
   const [groups, setGroups] = useReviewGroups(reviewOpen, changed);
 
   const handleExport = useCallback(async (reviewedGroups: ModelReviewGroup[]) => {

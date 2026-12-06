@@ -13,7 +13,8 @@ import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { render, cleanup, click, waitFor, mouseDown, press, advance } from '@/test/render.js';
+import { render, renderCommits, cleanup, click, waitFor, mouseDown, press, advance } from '@/test/render.js';
+import { openMeasurementDestination, useMeasurementDestination } from '@/lib/panels/measurement-destination.js';
 import { loadDialogs } from '@/test/dialog-host.js';
 import { useViewerStore } from '@/store/index.js';
 import type { MeasurePoint } from '@/store/types.js';
@@ -185,5 +186,27 @@ describe('Measurements panel (#5502)', () => {
     }
     click(container.querySelector('button[aria-label="Delete distance measurement 2"]')!);
     assert.deepEqual(useViewerStore.getState().measurements.map((m) => m.id), ['m1']);
+  });
+
+  it('#12305 switches to List on the first commit when a touch polyline opens and consumes explicit destinations', () => {
+    useMeasurementDestination.setState({ tab: null, revision: 0 });
+    useViewerStore.setState({ measureMode: 'point', pointerInput: 'touch' });
+    const activeTabLabel = (el: HTMLElement) =>
+      el.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() ?? null;
+    const ui = renderCommits(<MeasurementsPanel />, activeTabLabel);
+    assert.equal(activeTabLabel(ui.container), 'Point');
+
+    const touchCommits = ui.during(() => {
+      useViewerStore.setState({ measureMode: 'polyline', activePolyline: { points: [START, END] } });
+    });
+    assert.ok(touchCommits.length > 0, 'expected a commit when touch polyline opens');
+    assert.equal(touchCommits[0], 'List', 'first commit must already show List instead of flashing Point');
+
+    const destCommits = ui.during(() => {
+      openMeasurementDestination('quantities');
+    });
+    assert.ok(destCommits.length > 0, 'expected a commit for an explicit destination');
+    assert.equal(destCommits[0], 'Qty', 'first commit must already show Qty for the explicit destination');
+    assert.equal(useMeasurementDestination.getState().tab, null, 'consumed destination must be cleared from the store');
   });
 });

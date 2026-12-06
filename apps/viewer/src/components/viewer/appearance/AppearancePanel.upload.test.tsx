@@ -6,7 +6,8 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { act } from 'react';
-import { render, cleanup, advance } from '@/test/render.js';
+import { render, renderCommits, cleanup, advance } from '@/test/render.js';
+import { fixtureModel } from '@/test/store-fixture.js';
 import { AppearancePanel } from './AppearancePanel.js';
 import { useViewerStore } from '@/store';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
@@ -74,3 +75,42 @@ for (const failure of ['thumbnail', 'catalog', 'published', 'duplicate'] as cons
     }
   });
 }
+
+it('#12305 selecting a model without an appearance source never commits preparing state', () => {
+  const initial = useViewerStore.getState();
+  const model = {
+    ...fixtureModel('m1'),
+    ifcDataStore: { sourceKind: 'step' } as never,
+    schemaVersion: 'IFC4' as const,
+    loadState: 'complete' as const,
+  };
+  useViewerStore.setState({
+    models: new Map(),
+    activeModelId: null,
+    appearanceSources: [],
+    appearanceDraft: null,
+    collabRoomId: null,
+    selectedEntityId: null,
+    selectedEntityIds: new Set(),
+  });
+  try {
+    const read = (container: HTMLElement) => ({
+      ariaBusy: container.querySelector('[aria-busy]')?.getAttribute('aria-busy') ?? null,
+      statusText: container.querySelector('[role="status"]')?.textContent ?? '',
+      discardDisabled: [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Discard')?.disabled ?? null,
+    });
+    const ui = renderCommits(<AppearancePanel />, read);
+    const commits = ui.during(() => {
+      useViewerStore.setState({ models: new Map([['m1', model]]), activeModelId: 'm1' });
+    });
+    assert.ok(commits.length > 0, 'selecting a model must commit');
+    for (const commit of commits) {
+      assert.equal(commit.ariaBusy, 'false', 'a model without sourceId must not commit preparing/busy state');
+      assert.equal(commit.discardDisabled, true, 'Discard must remain disabled when no source preview can run');
+      assert.doesNotMatch(commit.statusText, /Preparing/i, 'status must not report Preparing without a source');
+    }
+  } finally {
+    cleanup();
+    useViewerStore.setState(initial, true);
+  }
+});

@@ -16,6 +16,7 @@
  * Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §6.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';

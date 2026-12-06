@@ -4,6 +4,7 @@
 
 /** IDS and information-report rings use the manual report's exact SVG
  * renderer, including its segment colours, order and gaps (#6552). */
+import '@/i18n/catalogues/document.register';
 import { useTranslation } from '@/i18n';
 import { reportRingCounts, requirementRingCounts, type ReportSummary } from '@/lib/validation/report-summary';
 import type { ManualCounts } from '@/lib/validation/manual/checklist-summary';

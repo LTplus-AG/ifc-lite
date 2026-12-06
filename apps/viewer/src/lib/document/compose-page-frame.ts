@@ -4,6 +4,7 @@
 
 /** Repeated page furniture is measured before the body, then receives its
  * truthful total after the existing document paginator finishes (#6610). */
+import '@/i18n/catalogues/document.register';
 import { HEADER_HEIGHT, FOOTER_HEIGHT } from './compose-scale.js';
 import { REPORT_MARGIN } from '../export/report/compose.js';
 import type { ComposeDocumentInput, DrawnItem } from './compose.js';

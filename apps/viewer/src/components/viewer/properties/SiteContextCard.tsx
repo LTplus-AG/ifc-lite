@@ -11,6 +11,7 @@
  * "terms unverified" caveat), verbatim.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { useState } from 'react';
 import { Mountain } from 'lucide-react';
 import { useTranslation } from '@/i18n';

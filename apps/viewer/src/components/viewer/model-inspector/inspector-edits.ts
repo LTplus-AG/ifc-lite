@@ -16,6 +16,7 @@
  * `recordModellingEdit`, so there is no inspector-only mutation path.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';
 import { runTransaction } from '@/lib/commands/modeling/transaction';

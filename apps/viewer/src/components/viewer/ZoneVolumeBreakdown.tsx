@@ -17,6 +17,7 @@
  * wall are not comparable, so the label is not decoration.
  */
 
+import '@/i18n/catalogues/zones-panel.register';
 import { useMemo, useState } from 'react';
 import { Scissors, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';

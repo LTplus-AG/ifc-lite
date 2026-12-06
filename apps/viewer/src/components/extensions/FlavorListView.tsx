@@ -22,6 +22,7 @@
  * no path forward.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useId, useState } from 'react';
 import { Camera, Copy, Download, FilePlus, Pencil, RefreshCcw, Upload, X, Check } from 'lucide-react';
 import type { Flavor } from '@ifc-lite/extensions';

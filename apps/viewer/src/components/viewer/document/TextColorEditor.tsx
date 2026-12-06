@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/document.register';
 import { useTranslation } from '@/i18n';
 import { OptionalColorPicker } from './OptionalColorPicker';
 import { TEXT_STYLES } from '@/lib/document/compose';

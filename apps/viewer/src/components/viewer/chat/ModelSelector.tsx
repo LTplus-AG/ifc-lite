@@ -10,6 +10,7 @@
  * inline key prompt in ChatPanel.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Key } from 'lucide-react';
 import {

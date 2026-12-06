@@ -9,6 +9,7 @@
  * and charts travel as metadata only, never data URLs or rendered output.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { templatePaths } from '@/lib/document/bindings';
 import { reportBlockSourceKind, type DocumentBlock, type DocumentSpec, type TableSource } from '@/lib/document/types';
 import type { PageBand } from '@/lib/document/page-band';

@@ -9,6 +9,7 @@
  * piece of state still lives in `ExportDialog.tsx`.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import { ArrowUp, ArrowDown } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';

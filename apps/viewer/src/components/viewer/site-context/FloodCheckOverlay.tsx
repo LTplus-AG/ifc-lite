@@ -14,6 +14,7 @@
  * closing.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { useEffect } from 'react';
 import { BAFU_CLASSES, BAFU_LEGEND } from '@ifc-lite/flood-check';
 import { useTranslation } from '@/i18n';

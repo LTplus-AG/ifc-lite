@@ -17,6 +17,7 @@
  * wall. Escape (or a double-click) stops chaining; a second Escape leaves.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { WallPlaceBar } from '@/components/viewer/tools/command/PlacementBars';
 import { WallPlaceScene } from '@/components/viewer/tools/command/WallPlaceScene';
 import { WallPlacePlan } from '@/components/viewer/tools/command/WallPlacePlan';

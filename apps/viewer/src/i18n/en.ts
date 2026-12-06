@@ -2,32 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { errorReportEn } from './catalogues/error-report.en';
-import { newIfcEn } from './catalogues/new-ifc.en';
 import type { DeferredEnglishCatalogues } from './deferred-english-catalogues';
 import type { LazyTranslationKey } from './lazy-catalogues';
 import { spaceEnvelopeEn } from './catalogues/space-envelope.en';
 import { flowStartupEn } from './catalogues/flow-startup.en';
 import { analysisPanelEn } from './catalogues/analysis-panel.en';
-import { resultViewEn } from './catalogues/result-view.en';
 import { activityTrayEn } from './catalogues/activity-tray.en';
 import type { reviewWorkspaceEn } from './catalogues/review-workspace.en';
 import { panelNoModelEn } from './catalogues/panel-no-model.en';
 import { annotationsEn } from './catalogues/annotations.en';
-import { anonymizedExportEn } from './catalogues/anonymized-export.en';
-import { changeSetsEn } from './catalogues/change-sets.en';
-import { ionUploadEn } from './catalogues/ion-upload.en';
 import { cesiumGeoEn } from './catalogues/cesium-geo.en';
-import { chatEn } from './catalogues/chat.en';
-import { assistantSourcesEn } from './catalogues/assistant-sources.en';
-import { assistantPackChecksEn } from './catalogues/assistant-pack-checks.en';
-import { assistantPackCoordinationEn } from './catalogues/assistant-pack-coordination.en';
-import { assistantPackSiteEn } from './catalogues/assistant-pack-site.en';
-import { assistantPackTablesEn } from './catalogues/assistant-pack-tables.en';
-import { assistantPackMeasureEn } from './catalogues/assistant-pack-measure.en';
-import { assistantPackAutomationEn } from './catalogues/assistant-pack-automation.en';
 import { workspaceMigrationEn } from './catalogues/workspace-migration.en';
-import { flowAssistantEn } from './catalogues/flow-assistant.en';
 import type { TranslationValue } from './types';
 import type { semanticAssistEn } from './catalogues/semantic-assist.en';
 import type { landXmlGeorefAssumptionsEn } from './catalogues/landxml-georef-assumptions.en';
@@ -35,20 +20,10 @@ import type { ifcFederationAssumptionsEn } from './catalogues/ifc-federation-ass
 import type { renderPanelEn } from './catalogues/render-panel.en';
 import { commandPaletteEn } from './catalogues/command-palette.en';
 import { commandsEn } from './catalogues/commands.en';
-import { exportDialogEn } from './catalogues/export-dialog.en';
-import { extensionsFlavorsEn } from './catalogues/extensions-flavors.en';
-import { geometryExportDialogsEn } from './catalogues/geometry-export-dialogs.en';
 import { filterOperatorsEn } from './catalogues/filter-operators.en';
-import { documentEn } from './catalogues/document.en';
 import { hierarchyEn } from './catalogues/hierarchy.en';
-import { flowPanelEn } from './catalogues/flow-panel.en';
-import { keyboardShortcutsEn } from './catalogues/keyboard-shortcuts.en';
 import { settingsEn } from './catalogues/settings.en';
 import { landXmlEn } from './catalogues/landxml.en';
-import { terrainImageryEn } from './catalogues/terrain-imagery.en';
-import { siteContextEn } from './catalogues/site-context.en';
-import { floodCheckEn } from './catalogues/flood-check.en';
-import { propertyEditorEn } from './catalogues/property-editor.en';
 import { measureEn } from './catalogues/measure.en';
 import { mutationPermissionEn } from './catalogues/mutation-permission.en';
 import { mergeLayersBannerEn } from './catalogues/merge-layers-banner.en';
@@ -56,17 +31,13 @@ import { miscPanelsBEn } from './catalogues/misc-panels-b.en';
 import { miscPanelsAEn } from './catalogues/misc-panels-a.en';
 import { propertiesEn } from './catalogues/properties.en';
 import { gaussianCaptureEn } from './catalogues/gaussian-capture.en';
-import { georeferencingEn } from './catalogues/georeferencing.en';
 import { propertiesPanelEn } from './catalogues/properties-panel.en';
 import { attributeEditorEn } from './catalogues/attribute-editor.en';
 import { propertiesSelectionEn } from './catalogues/properties-selection.en';
-import { sweptDiskInspectionEn } from './catalogues/swept-disk-inspection.en';
-import { extrusionInspectionEn } from './catalogues/extrusion-inspection.en';
 import { relationshipCardEn } from './catalogues/relationship-card.en';
 import { ribbonToolbarEn } from './catalogues/ribbon-toolbar.en';
 import { sectionToolEn } from './catalogues/section-tool.en';
 import { sectionPlanesEn } from './catalogues/section-planes.en';
-import { sheetsPdfEn } from './catalogues/sheets-pdf.en';
 import { searchModalEn } from './catalogues/search-modal.en';
 import { visibilityReasonsEn } from './catalogues/visibility-reasons.en';
 import { sharedCommandsEn } from './catalogues/shared-commands.en';
@@ -75,17 +46,13 @@ import { toursEn } from './catalogues/tours.en';
 import { viewerShellEn } from './catalogues/viewer-shell.en';
 import { viewportLightingEn } from './catalogues/viewport-lighting.en';
 import { splitToolEn } from './catalogues/split-tool.en';
-import { modelingCommandEn } from './catalogues/modeling-command.en';
 import { modelWorkspaceEn } from './catalogues/model-workspace.en';
 import { roomToolEn } from './catalogues/room-tool.en';
 import { curtainGridEn } from './catalogues/curtain-grid.en';
 import { copyArrayEn } from './catalogues/copy-array.en';
 import { moveRotateEn } from './catalogues/move-rotate.en';
-import { modelInspectorEn } from './catalogues/model-inspector.en';
 import { hostedPlaceEn } from './catalogues/hosted-place.en';
 import { stairRailingEn } from './catalogues/stair-railing.en';
-import { profileSectionEn } from './catalogues/profile-section.en';
-import { planHandlesEn } from './catalogues/plan-handles.en';
 import { multiSplitEn } from './catalogues/multi-split.en';
 import { pushPullAlignEn } from './catalogues/push-pull-align.en';
 import { trimExtendEn } from './catalogues/trim-extend.en';
@@ -93,14 +60,10 @@ import { remeshEn } from './catalogues/remesh.en';
 import { storeyContextEn } from './catalogues/storey-context.en';
 import { storeyManagerEn } from './catalogues/storey-manager.en';
 import { webgpuTroubleshootingEn } from './catalogues/webgpu-troubleshooting.en';
-import { zonesPanelEn } from './catalogues/zones-panel.en';
 
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
-  ...newIfcEn,
-  ...errorReportEn,
   ...analysisPanelEn,
-  ...resultViewEn,
   ...activityTrayEn,
   // Panel titles & shell strings for lazily registered feature catalogues.
   'reviewWorkspace.title': 'Review',
@@ -145,84 +108,98 @@ export const en = {
   'costPanel.title': 'Cost',
   'placementPanel.title': 'Placement',
   'changesPanel.title': 'Changes',
+  'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenced by an IFC4X3 IfcRigidOperation or IfcWellKnownText CRS definition. This view is read-only.',
+  'extensionsFlavors.extensionsPanel.heading': 'Extensions',
+  'extensionsFlavors.flavorIndicator.activeAriaLabel': 'Active profile: {name}. Click to manage profiles.',
+  'extensionsFlavors.flavorIndicator.inactiveAriaLabel': 'No active profile. Click to manage profiles.',
+  'extensionsFlavors.flavorIndicator.activeTitle':
+    'Profiles bundle your extensions, lenses, queries, and overlay.\nActive: {name}\nClick to switch / export / import / merge.',
+  'extensionsFlavors.flavorIndicator.activeTitleWithDescription':
+    'Profiles bundle your extensions, lenses, queries, and overlay.\nActive: {name}\n{description}\nClick to switch / export / import / merge.',
+  'extensionsFlavors.flavorIndicator.inactiveTitle':
+    'Profiles bundle your extensions, lenses, and settings.\nClick to manage.',
+  'extensionsFlavors.flavorIndicator.defaultLabel': 'Default',
+  'assistant.title': 'Assistant',
+  'assistant.explain': 'Discuss with AI',
+  'assistant.evidence': 'Inspect evidence sent to the model',
+  'zonesPanel.header.title': 'Location zones',
+  'zonesPanel.volumeBreakdown.inheritedUnavailable': 'Inherited type quantities are unavailable ({reason}).',
+  'zonesPanel.volumeBreakdown.quantityUnitsUnavailable': 'Current quantity units are unavailable ({reason}).',
+  'flowPanel.title': 'Flow',
+  'flowPanel.status.restored': 'restored',
+  'zonesPanel.writeBack.emitZonesLabel': 'Write zones to IFC',
+  'zonesPanel.writeBack.emitZonesTitle': 'Emit the zones themselves as IfcSpatialZone entities, each referencing the elements it contains',
+  'modelingCommand.closeAria': 'Leave the command',
+  'modelingCommand.slab.mode': 'Outline',
+  'modelingCommand.slab.polygon': 'Polygon',
+  'properties.georef.degUnit': 'deg',
+  'properties.georef.reloadModels': 'Reload models',
+  'modelInspector.panel.title': 'Model inspector',
+  'modelInspector.layers.title': 'Material layers',
+  'changeSets.panel.title': 'Change sets',
+  'changeSets.rail.label': 'Change sets',
+  'changeSets.rail.active': 'Active: {name}',
+  'changeSets.rail.none': 'No active change set',
+  'resultView.actions': 'Result actions',
+  'siteContext.ribbon.label': 'Site context',
+  'siteContext.ribbon.tooltip': 'Terrain, parcel and neighbouring buildings from swisstopo around a georeferenced Swiss model',
+  'siteContext.palette.label': 'Load site context',
+  'floodCheck.palette.label': 'Surface runoff check',
+  'floodCheck.ribbon.label': 'Runoff',
+  'floodCheck.ribbon.tooltip': 'Screen doors, windows and openings near the ground against the federal overland flow map',
+  'keyboardShortcuts.header.title': 'Info',
+  'keyboardShortcuts.tabs.about': 'About',
+  'keyboardShortcuts.tabs.whatsNew': "What's New",
+  'keyboardShortcuts.tabs.shortcuts': 'Shortcuts',
+  'keyboardShortcuts.privacy.banner': 'Local model viewing runs on your device.',
+  'ionUpload.noModel': 'Load a STEP IFC model to upload. IFCX and LandXML are not supported.',
   ...panelNoModelEn,
   ...annotationsEn,
-  ...anonymizedExportEn,
-  ...exportDialogEn,
   ...cesiumGeoEn,
-  ...ionUploadEn,
   ...mergeLayersBannerEn,
   ...sectionToolEn,
   ...sectionPlanesEn,
   ...ribbonToolbarEn,
   ...relationshipCardEn,
-  ...propertyEditorEn,
   ...sharedCommandsEn,
   ...commandPaletteEn,
   ...commandsEn,
   ...filterOperatorsEn,
-  ...changeSetsEn,
   ...toursEn,
   ...viewerShellEn,
   ...shellChromeEn,
   ...measureEn,
   ...mutationPermissionEn,
   ...splitToolEn,
-  ...modelingCommandEn,
   ...modelWorkspaceEn,
   ...roomToolEn,
   ...curtainGridEn,
   ...copyArrayEn,
   ...moveRotateEn,
-  ...modelInspectorEn,
   ...hostedPlaceEn,
   ...stairRailingEn,
-  ...profileSectionEn,
-  ...planHandlesEn,
   ...multiSplitEn,
   ...pushPullAlignEn,
   ...trimExtendEn,
   ...remeshEn,
   ...storeyContextEn,
   ...storeyManagerEn,
-  ...documentEn,
-  ...keyboardShortcutsEn,
   ...settingsEn,
   ...hierarchyEn,
   ...propertiesEn,
   ...gaussianCaptureEn,
-  ...georeferencingEn,
   ...propertiesPanelEn,
   ...attributeEditorEn,
   ...propertiesSelectionEn,
-  ...sweptDiskInspectionEn,
-  ...extrusionInspectionEn,
   ...landXmlEn,
-  ...terrainImageryEn,
-  ...siteContextEn,
-  ...floodCheckEn,
-  ...extensionsFlavorsEn,
   ...flowStartupEn,
-  ...flowPanelEn,
-  ...chatEn,
-  ...assistantSourcesEn,
-  ...assistantPackChecksEn,
-  ...assistantPackCoordinationEn,
-  ...assistantPackSiteEn,
-  ...assistantPackTablesEn,
-  ...assistantPackMeasureEn,
-  ...assistantPackAutomationEn,
   ...workspaceMigrationEn,
-  ...flowAssistantEn,
   ...searchModalEn,
   ...visibilityReasonsEn,
   ...webgpuTroubleshootingEn,
-  ...zonesPanelEn,
-  ...geometryExportDialogsEn,
   ...miscPanelsBEn,
   ...viewportLightingEn,
   ...miscPanelsAEn,
-  ...sheetsPdfEn,
   ...spaceEnvelopeEn,
 } as const;
 

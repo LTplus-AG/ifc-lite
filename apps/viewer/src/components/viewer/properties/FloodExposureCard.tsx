@@ -10,6 +10,7 @@
  * group label says so, and the card renders read-only.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { FloodPropertySet, FloodPropertyType } from '@ifc-lite/flood-check';
 import type { ProjectUnits } from '@ifc-lite/parser';

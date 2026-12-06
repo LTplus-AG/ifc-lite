@@ -8,6 +8,7 @@
  * published. Lazy-loaded by the Georeferencing panel's world-view section.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';

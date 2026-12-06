@@ -12,6 +12,7 @@
  * the same defaults, so what is shown is what is placed.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { useSyncExternalStore } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from '@/i18n';

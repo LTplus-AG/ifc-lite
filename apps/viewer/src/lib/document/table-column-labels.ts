@@ -9,6 +9,7 @@
  * measures them. Callers omitting labels retain `resolve-validation-table.ts`'s
  * plain-English `VALIDATION_COLUMN_LABEL` (#6610).
  */
+import '@/i18n/catalogues/document.register';
 import type { TranslationKey } from '@/i18n';
 import type { TableColumnId } from '@/lib/document/types';
 

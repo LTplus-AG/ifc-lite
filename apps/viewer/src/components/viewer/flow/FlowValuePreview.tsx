@@ -9,6 +9,7 @@
  * special-case each producer).
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import { validateTable, type FlowData, type Table } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';
 

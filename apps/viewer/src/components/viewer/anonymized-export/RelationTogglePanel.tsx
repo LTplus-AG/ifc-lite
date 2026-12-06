@@ -10,6 +10,7 @@
  * ancestor" role) has no row: `useAnonymizedExportSet` always includes it.
  */
 
+import '@/i18n/catalogues/anonymized-export.register';
 import type { RelatedEntities, RelatedEntityOptions } from '@ifc-lite/export';
 import { Switch } from '@/components/ui/switch';
 import {

@@ -11,6 +11,7 @@
  *
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { hostPlanFrame } from '@ifc-lite/create';
 import { PlanMoveLayer } from '@/components/viewer/plan/PlanMoveLayer';
 import { useViewerStore } from '@/store';

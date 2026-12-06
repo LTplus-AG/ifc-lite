@@ -9,6 +9,7 @@
  * `change-set-actions`, so the mutation slice owns the data.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ChevronDown, ChevronRight, Download, GitBranch, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';

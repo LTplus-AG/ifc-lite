@@ -14,6 +14,7 @@
  * that is draped.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';

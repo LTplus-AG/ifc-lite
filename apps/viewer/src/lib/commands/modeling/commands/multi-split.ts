@@ -23,6 +23,7 @@
  * points fix the line and it runs on through everything.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { toast } from '@/components/ui/toast';
 import { MultiSplitBar } from '@/components/viewer/tools/command/MultiSplitBar';
 import { MultiSplitPlanLayer } from '@/components/viewer/plan/MultiSplitPlanLayer';

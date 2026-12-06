@@ -10,6 +10,7 @@
  * unchanged from before the split.
  */
 
+import '@/i18n/catalogues/keyboard-shortcuts.register';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { ChevronDown, ChevronRight, Zap, Wrench, Plus } from 'lucide-react';
 import { useTranslation } from '@/i18n';

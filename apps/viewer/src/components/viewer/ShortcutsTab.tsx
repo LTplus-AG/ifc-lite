@@ -9,6 +9,7 @@
  * formatted for the platform the viewer runs on.
  */
 
+import '@/i18n/catalogues/keyboard-shortcuts.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { useTranslation, type TranslationKey, type TranslationParameters } from '@/i18n';
 import { ALT_SHORTCUT_PANELS, altShortcutDigit } from '@/lib/panels/registry';

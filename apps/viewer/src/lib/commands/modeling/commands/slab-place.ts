@@ -15,6 +15,7 @@
  * Each outline is one transaction, one undo step.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { roofGhostMeshes } from './roof-place-ghost.js';
 import { nextRoof, roofEdgeSlopes } from './roof-place-params.js';
 import { SlabPlaceBar } from '@/components/viewer/tools/command/PlacementBars';

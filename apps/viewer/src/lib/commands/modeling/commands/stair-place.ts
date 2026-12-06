@@ -15,6 +15,7 @@
  * relationships, re-meshed (#6391), one undo step.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { useViewerStore } from '@/store';
 import { addStairIn } from '@/store/slices/mutation-stair-railing';
 import { StairPlaceBar } from '@/components/viewer/tools/command/StairRailingBars';

@@ -14,6 +14,7 @@
  * this panel) and are restored the next time this graph opens in Player.
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import '@/i18n/catalogues/automation-editor.register';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';

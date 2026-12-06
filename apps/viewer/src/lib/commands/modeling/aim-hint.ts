@@ -8,6 +8,7 @@
  * Nothing for a command whose pointer never aims through.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import type { TranslationKey } from '@/i18n';
 import type { SnapResult } from '@/lib/snap/types';
 import { pointerAim } from './snap-solve.js';

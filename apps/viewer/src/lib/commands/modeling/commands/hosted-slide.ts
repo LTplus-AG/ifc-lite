@@ -15,6 +15,7 @@
  * `wall.moveEndpoint` from an end handle.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { placedBodyExtent, readHostedFill } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import type { ViewerState } from '@/store';

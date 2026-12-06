@@ -10,6 +10,7 @@
  * should the layer's provenance name.
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import type { FlowDocument, NodeRegistry, RunResult } from '@ifc-lite/flow';
 import type { TranslationKey } from '@/i18n/en';
 

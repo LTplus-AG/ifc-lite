@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { ViewerState } from '@/store';
 import { summarizeChecklist } from '@/lib/validation/manual/checklist-summary';
 import { answersForModel, manualModelOptions, type ManualModelOption } from '@/lib/validation/manual/manual-model';

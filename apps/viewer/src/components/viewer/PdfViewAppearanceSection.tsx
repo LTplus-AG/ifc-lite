@@ -29,6 +29,7 @@
  * print being read as a mis-scaled one.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { useMemo } from 'react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';

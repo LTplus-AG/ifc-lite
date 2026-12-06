@@ -19,6 +19,7 @@
  * lose and nothing to sync when the dialog closes.
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import { Suspense, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { Maximize2 } from 'lucide-react';

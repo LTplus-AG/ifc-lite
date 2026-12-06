@@ -8,6 +8,7 @@
  * precedence the bars use), milestone flag, parent and assigned products.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { ScheduleExtraction, ScheduleTaskInfo } from '@ifc-lite/parser';
 import { taskProductExpressIds, taskProductGlobalIds } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';

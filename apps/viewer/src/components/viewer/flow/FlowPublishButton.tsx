@@ -15,6 +15,7 @@
  * federated composition's undo stacks, not a per-run buffer).
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import { useCallback, useMemo, useState } from 'react';
 import { UploadCloud } from 'lucide-react';
 import type { NodeRegistry, RunResult } from '@ifc-lite/flow';

@@ -10,6 +10,7 @@
  * and is passed in as props.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import { Label } from '@/components/ui/label';
 import {
   Select,

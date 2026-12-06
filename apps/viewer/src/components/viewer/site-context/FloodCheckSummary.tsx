@@ -10,6 +10,7 @@
  * Those sit in disclosures, closed, but always present.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { BAFU_ATTRIBUTION, BAFU_DATASET_DATE, BAFU_DISCLAIMER, BAFU_LIMITS } from '@ifc-lite/flood-check';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

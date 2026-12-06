@@ -14,6 +14,7 @@
  * text, guidance and comment move together) unless it is taller than a page.
  */
 
+import '@/i18n/catalogues/document.register';
 import { blockTitle, blockTitleStyle } from './block-title.js';
 import { blockTitleItems } from './compose-block-title.js';
 import { resolveEnglish } from '@/i18n/registry';

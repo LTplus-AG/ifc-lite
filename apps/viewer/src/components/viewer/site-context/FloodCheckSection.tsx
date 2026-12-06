@@ -16,6 +16,7 @@
  * caveats with every result.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { useMemo, useRef, useState } from 'react';
 import { Droplets, X } from 'lucide-react';
 import { useTranslation } from '@/i18n';

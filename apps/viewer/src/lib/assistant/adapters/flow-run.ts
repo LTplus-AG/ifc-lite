@@ -15,6 +15,7 @@
  * so a `flow.patch` with a diagnosis can be reviewed against this run.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { countItems, type FlowData, type FlowDocument, type GraphOutputValue, type NodeReport, type RunLogEntry, type RunResult } from '@ifc-lite/flow';
 import { analysisStampOf } from '@/hooks/useAnalysisStaleness';
 import type { ViewerState } from '@/store';

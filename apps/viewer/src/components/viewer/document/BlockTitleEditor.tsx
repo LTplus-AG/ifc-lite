@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/document.register';
 import { chartFontScale } from '@ifc-lite/charts';
 import { useTranslation } from '@/i18n';
 import { BLOCK_TITLE_SIZE_DEFAULT, BLOCK_TITLE_SIZE_MAX, BLOCK_TITLE_SIZE_MIN, blockTitleContrast, blockTitleStyle, type BlockTitle } from '@/lib/document/block-title';

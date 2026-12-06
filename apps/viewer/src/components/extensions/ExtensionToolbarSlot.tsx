@@ -15,6 +15,7 @@
  * a minimal viewer context — model loaded / selection count / etc).
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { ResolvedToolbarContribution } from '@ifc-lite/extensions';
 import { evaluateWhen, parseWhen } from '@ifc-lite/extensions';

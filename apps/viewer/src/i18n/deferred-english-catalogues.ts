@@ -87,6 +87,41 @@ import { validationEditorEn } from './catalogues/validation-editor.en';
 import { validationPanelEn } from './catalogues/validation-panel.en';
 import { zoneEmissionEn } from './catalogues/zone-emission.en';
 
+import { documentEn } from './catalogues/document.en';
+import { georeferencingEn } from './catalogues/georeferencing.en';
+import { extensionsFlavorsEn } from './catalogues/extensions-flavors.en';
+import { chatEn } from './catalogues/chat.en';
+import { zonesPanelEn } from './catalogues/zones-panel.en';
+import { geometryExportDialogsEn } from './catalogues/geometry-export-dialogs.en';
+import { sheetsPdfEn } from './catalogues/sheets-pdf.en';
+import { propertyEditorEn } from './catalogues/property-editor.en';
+import { errorReportEn } from './catalogues/error-report.en';
+import { exportDialogEn } from './catalogues/export-dialog.en';
+import { flowPanelEn } from './catalogues/flow-panel.en';
+import { anonymizedExportEn } from './catalogues/anonymized-export.en';
+import { flowAssistantEn } from './catalogues/flow-assistant.en';
+import { modelInspectorEn } from './catalogues/model-inspector.en';
+import { modelingCommandEn } from './catalogues/modeling-command.en';
+import { assistantSourcesEn } from './catalogues/assistant-sources.en';
+import { assistantPackChecksEn } from './catalogues/assistant-pack-checks.en';
+import { assistantPackCoordinationEn } from './catalogues/assistant-pack-coordination.en';
+import { assistantPackSiteEn } from './catalogues/assistant-pack-site.en';
+import { assistantPackTablesEn } from './catalogues/assistant-pack-tables.en';
+import { assistantPackMeasureEn } from './catalogues/assistant-pack-measure.en';
+import { assistantPackAutomationEn } from './catalogues/assistant-pack-automation.en';
+import { extrusionInspectionEn } from './catalogues/extrusion-inspection.en';
+import { sweptDiskInspectionEn } from './catalogues/swept-disk-inspection.en';
+import { terrainImageryEn } from './catalogues/terrain-imagery.en';
+import { newIfcEn } from './catalogues/new-ifc.en';
+import { profileSectionEn } from './catalogues/profile-section.en';
+import { planHandlesEn } from './catalogues/plan-handles.en';
+import { changeSetsEn } from './catalogues/change-sets.en';
+import { resultViewEn } from './catalogues/result-view.en';
+import { siteContextEn } from './catalogues/site-context.en';
+import { floodCheckEn } from './catalogues/flood-check.en';
+import { keyboardShortcutsEn } from './catalogues/keyboard-shortcuts.en';
+import { ionUploadEn } from './catalogues/ion-upload.en';
+
 export const deferredEnglishCatalogues = {
   ...aiReportsEn,
   ...alignmentSectionEn,
@@ -161,6 +196,40 @@ export const deferredEnglishCatalogues = {
   ...validationEditorEn,
   ...validationPanelEn,
   ...zoneEmissionEn,
+  ...documentEn,
+  ...georeferencingEn,
+  ...extensionsFlavorsEn,
+  ...chatEn,
+  ...zonesPanelEn,
+  ...geometryExportDialogsEn,
+  ...sheetsPdfEn,
+  ...propertyEditorEn,
+  ...errorReportEn,
+  ...exportDialogEn,
+  ...flowPanelEn,
+  ...anonymizedExportEn,
+  ...flowAssistantEn,
+  ...modelInspectorEn,
+  ...modelingCommandEn,
+  ...assistantSourcesEn,
+  ...assistantPackChecksEn,
+  ...assistantPackCoordinationEn,
+  ...assistantPackSiteEn,
+  ...assistantPackTablesEn,
+  ...assistantPackMeasureEn,
+  ...assistantPackAutomationEn,
+  ...extrusionInspectionEn,
+  ...sweptDiskInspectionEn,
+  ...terrainImageryEn,
+  ...newIfcEn,
+  ...profileSectionEn,
+  ...planHandlesEn,
+  ...changeSetsEn,
+  ...resultViewEn,
+  ...siteContextEn,
+  ...floodCheckEn,
+  ...keyboardShortcutsEn,
+  ...ionUploadEn,
 } as const;
 
 export type DeferredEnglishCatalogues = typeof deferredEnglishCatalogues;

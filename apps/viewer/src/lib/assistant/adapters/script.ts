@@ -10,6 +10,7 @@
  * travel.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { analysisStampOf } from '@/hooks/useAnalysisStaleness';
 import type { ViewerState } from '@/store';
 import type { LogEntry, ScriptResult } from '@/store/slices/scriptSlice';

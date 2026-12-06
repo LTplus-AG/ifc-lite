@@ -4,6 +4,7 @@
 
 /** Shared recipe presentation and native step execution for the Assistant and Ideas panels. */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useEffect, useMemo, useState } from 'react';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation, type TranslationKey } from '@/i18n';

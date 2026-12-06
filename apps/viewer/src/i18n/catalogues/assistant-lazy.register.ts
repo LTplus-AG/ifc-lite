@@ -23,4 +23,15 @@ import { sceneActionsEn } from './scene-actions.en';
 import { modelChangesEn } from './model-changes.en';
 import { capturedArtifactsEn } from './captured-artifacts.en';
 
-registerEnglish({ ...assistantReuseEn, ...assistantArtifactsEn, ...assistantUsageEn, ...assistantWorkbenchEn, ...clashGroupApplyEn, ...tableCorrectionsEn, ...roomReviewEn, ...chatByokEn, ...aiReportsEn, ...idsAgentEn, ...structuralReviewEn, ...costReviewEn, ...groupReviewEn, ...zoneEmissionEn, ...modelAuthoringEn, ...checkAuthoringEn, ...sceneActionsEn, ...modelChangesEn, ...capturedArtifactsEn });
+import { chatEn } from './chat.en';
+import { flowAssistantEn } from './flow-assistant.en';
+import { assistantSourcesEn } from './assistant-sources.en';
+import { assistantPackChecksEn } from './assistant-pack-checks.en';
+import { assistantPackCoordinationEn } from './assistant-pack-coordination.en';
+import { assistantPackSiteEn } from './assistant-pack-site.en';
+import { assistantPackTablesEn } from './assistant-pack-tables.en';
+import { assistantPackMeasureEn } from './assistant-pack-measure.en';
+import { assistantPackAutomationEn } from './assistant-pack-automation.en';
+import { newIfcEn } from './new-ifc.en';
+
+registerEnglish({ ...assistantReuseEn, ...assistantArtifactsEn, ...assistantUsageEn, ...assistantWorkbenchEn, ...clashGroupApplyEn, ...tableCorrectionsEn, ...roomReviewEn, ...chatByokEn, ...aiReportsEn, ...idsAgentEn, ...structuralReviewEn, ...costReviewEn, ...groupReviewEn, ...zoneEmissionEn, ...modelAuthoringEn, ...checkAuthoringEn, ...sceneActionsEn, ...modelChangesEn, ...capturedArtifactsEn, ...chatEn, ...flowAssistantEn, ...assistantSourcesEn, ...assistantPackChecksEn, ...assistantPackCoordinationEn, ...assistantPackSiteEn, ...assistantPackTablesEn, ...assistantPackMeasureEn, ...assistantPackAutomationEn, ...newIfcEn });

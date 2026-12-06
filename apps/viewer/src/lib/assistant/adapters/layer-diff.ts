@@ -14,6 +14,7 @@
  * and any edit still makes the snapshot stale through the context stamp.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { ViewerState } from '@/store';
 import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
 import { resolveEntityRef } from '@/store/resolveEntityRef';

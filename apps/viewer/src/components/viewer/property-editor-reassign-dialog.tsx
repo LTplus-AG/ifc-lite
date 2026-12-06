@@ -12,6 +12,7 @@
  * `id`/`aria-*` directly onto it).
  */
 
+import '@/i18n/catalogues/property-editor.register';
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import { Check, Replace, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';

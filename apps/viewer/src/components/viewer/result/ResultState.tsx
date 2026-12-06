@@ -18,6 +18,7 @@
  * explanation, which only it can word truthfully.
  */
 
+import '@/i18n/catalogues/result-view.register';
 import type { ComponentType, ReactNode } from 'react';
 import { AlertTriangle, Ban, CheckCircle2, Filter, SearchX, XCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';

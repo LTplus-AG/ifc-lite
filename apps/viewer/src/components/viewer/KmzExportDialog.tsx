@@ -12,6 +12,7 @@
  * this component keeps only its own options and export logic.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { useCallback, useMemo, useState } from 'react';
 import { Globe2, AlertCircle } from 'lucide-react';

@@ -10,6 +10,7 @@
  * of different kinds (and units) are never summed together.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { ViewerState } from '@/store';
 import { distanceComponents } from '@/components/viewer/tools/measure-modes/components';
 import { angleMeasurementOutcome } from '@/components/viewer/tools/measure-modes/readouts';

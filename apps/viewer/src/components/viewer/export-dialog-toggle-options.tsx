@@ -10,6 +10,7 @@
  * in `ExportDialog.tsx`.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import { AlertCircle } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';

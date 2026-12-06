@@ -16,6 +16,7 @@
  * rather than cut, `compact` is one row per check / requirement with a
  * coloured percent bar.
  */
+import '@/i18n/catalogues/document.register';
 import { blockTitle, blockTitleStyle } from './block-title.js';
 import { blockTitleItems } from './compose-block-title.js';
 import { resolveEnglish } from '@/i18n/registry';

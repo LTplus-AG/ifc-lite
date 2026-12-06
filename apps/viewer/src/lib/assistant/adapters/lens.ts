@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { isGhostColor, type Lens } from '@ifc-lite/lens';
 import type { ViewerState } from '@/store';
 import { entityRefOf } from './checks-entity-ref';

@@ -10,6 +10,7 @@
  * (`./georef-diagnosis-gate`, #10608, #10659) live in their own modules so this file, over the ~400-line guideline, does not grow.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { Suspense, useState, useCallback, useMemo } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';

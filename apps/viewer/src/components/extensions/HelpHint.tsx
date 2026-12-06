@@ -19,6 +19,7 @@
  * and focus return to the trigger.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { type ReactNode, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from '@/components/ui/popover';

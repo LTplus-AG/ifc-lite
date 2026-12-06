@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { DUPLICATES_RULE, groupDuplicateSets, type Clash, type ClashElementRef, type ClashResult } from '@ifc-lite/clash';
 import { analysisStampOf } from '@/hooks/useAnalysisStaleness';
 import { duplicateSetSections, type DuplicateSetSection } from '@/lib/clash/duplicate-set-sections';

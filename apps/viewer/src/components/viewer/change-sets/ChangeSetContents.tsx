@@ -4,6 +4,7 @@
 
 /** One change set's edits, grouped by element; a click selects the element (#6232 D4). */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { useMemo } from 'react';
 import { Focus } from 'lucide-react';
 import type { ChangeSet, Mutation } from '@ifc-lite/mutations';

@@ -5,6 +5,7 @@
 /** Paper preview uses the existing resolved-block/PDF composer (#6610).
  * Text, tables and reports overflow onto actual pages; explicit sections do
  * not stand in for page numbers. Selection still targets the authored block. */
+import '@/i18n/catalogues/document.register';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Aggregation } from '@ifc-lite/charts';
 import type { BCFTopic } from '@ifc-lite/bcf';

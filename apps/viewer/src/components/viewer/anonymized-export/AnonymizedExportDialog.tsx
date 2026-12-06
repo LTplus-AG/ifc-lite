@@ -26,6 +26,7 @@
  * open this same controlled shell.
  */
 
+import '@/i18n/catalogues/anonymized-export.register';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { useCallback, useState } from 'react';
 import { EyeOff, Download } from 'lucide-react';

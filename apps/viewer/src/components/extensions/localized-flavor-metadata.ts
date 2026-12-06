@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { DEFAULT_FLAVOR_ID, type Flavor } from '@ifc-lite/extensions';
 import type { UseTranslationResult } from '@/i18n';
 import {

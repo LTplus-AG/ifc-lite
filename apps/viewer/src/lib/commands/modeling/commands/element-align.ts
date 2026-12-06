@@ -19,6 +19,7 @@
  * session workplane; targets must be on that storey.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import type { SnapProfile } from '@/lib/snap/types';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';

@@ -12,6 +12,7 @@
  * Spec: docs/architecture/ai-customization/01-extension-model.md §6.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useMemo, useState } from 'react';
 import { Copy } from 'lucide-react';
 import type { Bundle, BundleFile } from '@ifc-lite/extensions';

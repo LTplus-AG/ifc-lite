@@ -15,6 +15,7 @@
  * rather than silently changing the user's view.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';

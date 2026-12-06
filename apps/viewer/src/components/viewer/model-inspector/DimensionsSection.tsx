@@ -13,6 +13,7 @@
  * so a handle and a typed value cannot disagree.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { WallTopRow, readWallTop, setWallHeightFixed } from './WallTopRow';
 import { resolveWallTop, typeWallHeight } from '@/lib/commands/modeling/wall-top';
 import { getCommandRuntime } from '@/lib/commands/modeling/runtime';

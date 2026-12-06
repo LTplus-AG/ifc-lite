@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Inputs the block editors share (#4940, #5142): the field class, the width picker, the clamped number. */
+import '@/i18n/catalogues/document.register';
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';

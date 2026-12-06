@@ -15,6 +15,7 @@
  * intersections once placed.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { GridPlaceBar } from '@/components/viewer/tools/command/GridPlaceBar';
 import { GridPlacePlan } from '@/components/viewer/tools/command/GridPlacePlan';
 import { GridPlaceScene } from '@/components/viewer/tools/command/GridPlaceScene';

@@ -9,6 +9,7 @@
  * hidden). It is the live undo history, not a model comparison.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { Mutation, PropertyValue } from '@ifc-lite/mutations';
 import { useViewerStore, type ViewerState } from '@/store';
 import { changeOperations } from '@/lib/changes/change-operations';

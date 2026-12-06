@@ -11,6 +11,7 @@
  * "all matching" cannot run on a page-sized or still-loading subset.
  */
 
+import '@/i18n/catalogues/result-view.register';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';

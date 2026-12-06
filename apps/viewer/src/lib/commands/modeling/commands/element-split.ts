@@ -23,6 +23,7 @@
  * a click reports that same reason.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { toast } from '@/components/ui/toast';
 import type { TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';

@@ -19,6 +19,7 @@
  * undo step, so a later level edit lays it out again; a typed height makes it fixed.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { CurtainWallPlaceBar } from '@/components/viewer/tools/command/CurtainWallPlaceBar';
 import { CurtainWallPlaceScene } from '@/components/viewer/tools/command/CurtainWallPlaceScene';
 import { CurtainWallPlacePlan } from '@/components/viewer/tools/command/CurtainWallPlacePlan';

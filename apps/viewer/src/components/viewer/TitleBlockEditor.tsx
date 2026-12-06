@@ -12,19 +12,14 @@
  * - Add revision entries
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import React, { useCallback, useState, useMemo } from 'react';
 import { Plus, Trash2, Upload, Calendar, Hash, FileText, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useViewerStore } from '@/store';
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
 import { useTranslation } from '@/i18n';

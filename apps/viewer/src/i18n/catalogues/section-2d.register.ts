@@ -7,4 +7,6 @@ import { section2dEn } from './section-2d.en';
 import { drawingUnderlayEn } from './drawing-underlay.en';
 import { alignmentSectionEn } from './alignment-section.en';
 
-registerEnglish({ ...section2dEn, ...drawingUnderlayEn, ...alignmentSectionEn });
+import { sheetsPdfEn } from './sheets-pdf.en';
+
+registerEnglish({ ...section2dEn, ...drawingUnderlayEn, ...alignmentSectionEn, ...sheetsPdfEn });

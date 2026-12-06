@@ -23,6 +23,7 @@
  * this component keeps only its own options and export logic.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useState, useCallback, useMemo } from 'react';

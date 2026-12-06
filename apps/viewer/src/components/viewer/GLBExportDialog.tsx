@@ -16,6 +16,7 @@
  * this component keeps only its own options and export logic.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import { Download } from 'lucide-react';

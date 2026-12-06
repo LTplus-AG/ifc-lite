@@ -9,6 +9,7 @@
  * events of their own.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';

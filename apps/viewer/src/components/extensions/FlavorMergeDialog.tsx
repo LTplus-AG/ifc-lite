@@ -24,6 +24,7 @@
  * Phase 3 T13. Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §5.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useEffect, useMemo, useState } from 'react';
 import { Check, GitMerge, X } from 'lucide-react';
 import {

@@ -12,6 +12,7 @@
  * the next one only.
  */
 
+import '@/i18n/catalogues/result-view.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

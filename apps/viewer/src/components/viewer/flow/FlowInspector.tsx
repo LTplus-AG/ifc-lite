@@ -8,6 +8,7 @@
  * run's report and port values.
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import { useState } from 'react';
 import type { FlowDocument, Lacing, NodeDef, NodeRegistry, ParamDef, RunResult, TrackingMode } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';

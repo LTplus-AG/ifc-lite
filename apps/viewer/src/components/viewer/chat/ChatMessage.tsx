@@ -8,6 +8,7 @@
  * Streaming messages show a blinking cursor at the end.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { memo, Suspense, useCallback, useMemo, type ReactNode } from 'react';
 import { User, Bot, Paperclip } from 'lucide-react';
 import { cn } from '@/lib/utils';

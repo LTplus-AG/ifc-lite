@@ -5,4 +5,6 @@
 import { registerEnglish } from '../registry';
 import { extensionsPanelsEn } from './extensions-panels.en';
 
-registerEnglish({ ...extensionsPanelsEn });
+import { extensionsFlavorsEn } from './extensions-flavors.en';
+
+registerEnglish({ ...extensionsPanelsEn, ...extensionsFlavorsEn });

@@ -7,7 +7,7 @@ import {
   type PatchScriptDiagnostic,
   type PreflightScriptDiagnostic,
 } from './script-diagnostics.js';
-import { validateScriptPreflightDetailed } from './script-preflight.js';
+import { validateDetachedSnippetScope } from './script-detached-scope.js';
 
 export type ScriptMutationIntent = 'create' | 'repair' | 'explicit_rewrite';
 export type ScriptReplacementSource = 'replaceAll' | 'code_block_fallback' | 'manual_replace_all';
@@ -72,9 +72,7 @@ export function validateScriptReplacementCandidate(params: {
   const candidateLineCount = countMeaningfulLines(candidateContent);
   const shrinkRatio = previousLineCount > 0 ? candidateLineCount / previousLineCount : 1;
   const droppedAnchors = getDroppedAnchors(previousContent, candidateContent);
-  const detachedDiagnostics = validateScriptPreflightDetailed(candidateContent).filter(
-    (diagnostic): diagnostic is PreflightScriptDiagnostic => diagnostic.code === 'detached_snippet_scope',
-  );
+  const detachedDiagnostics = validateDetachedSnippetScope(candidateContent);
 
   const baseData = {
     intent: params.intent,

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/property-editor.register';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 /**
  * "Add Classification" and "Add Material" as real IFC entities (#5876).

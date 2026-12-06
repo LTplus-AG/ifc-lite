@@ -69,6 +69,28 @@ export type {
   NetworkRequestInit,
   NetworkResponse,
 } from './network-request.js';
+export {
+  hasSemanticEvaluateGrant,
+  validateSemanticRuleRequest,
+  SemanticDeniedError,
+  SEMANTIC_RULE_DEFAULTS,
+  SEMANTIC_RULE_CEILINGS,
+} from './semantic-rules.js';
+export type {
+  SemanticRdfFormat,
+  SemanticRdfInput,
+  SemanticRuleOperation,
+  SemanticSelectQuery,
+  SemanticRuleLimits,
+  SemanticRuleRequest,
+  SemanticRuleStepResult,
+  SemanticShaclFinding,
+  SemanticTerm,
+  SemanticQueryResult,
+  SemanticRuleMetrics,
+  SemanticRuleResult,
+  SemanticRuleRunner,
+} from './semantic-rules.js';
 
 export type {
   SandboxConfig,

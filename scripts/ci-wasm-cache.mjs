@@ -65,6 +65,7 @@ export const OUTPUT_DIRS = [
   'packages/wasm/pkg-diff',
   'packages/wasm/pkg-rhino',
   'packages/wasm/pkg-geoparquet',
+  'packages/wasm/pkg-semantic',
   'packages/wasm/pkg-diff-decode-test',
 ];
 const MANIFEST_DIR = '.ci-wasm-cache';
@@ -84,6 +85,9 @@ export const REQUIRED_OUTPUTS = [
   'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet_bg.wasm',
   'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js',
   'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts',
+  'packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm',
+  'packages/wasm/pkg-semantic/ifc-lite-semantic.js',
+  'packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts',
   'packages/wasm/pkg-diff-decode-test/ifc-lite-diff_bg.wasm',
   'packages/wasm/pkg-diff-decode-test/ifc-lite-diff.js',
 ];

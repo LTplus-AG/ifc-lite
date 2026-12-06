@@ -122,6 +122,7 @@ MCP's `run_flow`); the browser never grants this scope any authority (see
 | `storage.local` | Read/write extension-scoped storage. |
 | `network.fetch:<host-pattern>` | Fetch from URLs matching pattern. **Always reviewed.** |
 | `network.ai` | Send graph data to the AI model provider the host is configured with. Red tier. |
+| `semantic.evaluate` | Run bounded host-side SPARQL and SHACL rule evaluation on extension-supplied RDF datasets inside a disposable metered WebAssembly worker. Yellow tier. |
 | `secret.read:<NAME>` | Read the named env var, headless callers only. Exact target, no glob. **Always reviewed.** |
 | `command.invoke:<id-pattern>` | Invoke another extension's commands by id pattern. |
 | `ui.dock` `ui.toolbar` `ui.contextMenu` `ui.statusBar` | UI slot occupancy. Implicit when contributing; never grants logic capability. |

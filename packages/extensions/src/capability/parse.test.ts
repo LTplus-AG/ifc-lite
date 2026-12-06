@@ -61,7 +61,7 @@ describe('parseCapability — happy path', () => {
   it('parses each scope', () => {
     // `secret` is excluded: unlike the others, `secret.read` always
     // requires a target (see the dedicated `secret` grammar tests below).
-    const scopes = ['model', 'viewer', 'export', 'storage', 'network', 'command', 'ui'];
+    const scopes = ['model', 'viewer', 'export', 'storage', 'network', 'semantic', 'command', 'ui'];
     for (const s of scopes) {
       const r = parseCapability(`${s}.read`);
       expect(r.ok, `expected ${s}.read to parse`).toBe(true);

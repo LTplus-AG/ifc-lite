@@ -367,5 +367,14 @@ build_payload "Rhino scene" rust/rhino-wasm pkg-rhino ifc-lite-rhino
 # @ifc-lite/wasm/geoparquet: the GeoParquet footprint writer (Arrow + Parquet),
 # fetched only when a GeoParquet export runs.
 build_payload GeoParquet rust/geoparquet-wasm pkg-geoparquet ifc-lite-geoparquet
+# @ifc-lite/wasm/semantic: bounded, fuel-metered Oxigraph RDF/SPARQL runtime for
+# extension rule evaluation, fetched only when an extension with semantic.evaluate runs.
+build_payload semantic rust/semantic-wasm pkg-semantic ifc-lite-semantic
+echo "Metering semantic WebAssembly binary (fuel + bulk ops + 32 MiB linear memory cap)"
+env -u CARGO_UNSTABLE_BUILD_STD -u CARGO_UNSTABLE_TRIM_PATHS -u CARGO_PROFILE_RELEASE_TRIM_PATHS \
+  cargo run --release -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm -- \
+    packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm \
+    packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm \
+    --max-memory-pages 512 --default-fuel 1000000000
 
 echo "✨ Build complete!"

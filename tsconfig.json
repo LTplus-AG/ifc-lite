@@ -26,6 +26,9 @@
       "@ifc-lite/wasm": [
         "./packages/wasm/pkg/ifc-lite.d.ts"
       ],
+      "@ifc-lite/wasm/semantic": [
+        "./packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts"
+      ],
       "@ifc-lite/wasm/*": [
         "./packages/wasm/pkg/*"
       ],

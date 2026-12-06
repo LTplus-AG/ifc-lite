@@ -204,7 +204,7 @@ function addCargoComponents(add, inputs, data) {
     for (const entry of closure) {
       const key = JSON.stringify(entry);
       if (!selected.has(key)) selected.set(key, { entry, scopes: [] });
-      const scope = { 'ifc-lite-diff-wasm': 'pkg-diff', 'ifc-lite-rhino-wasm': 'pkg-rhino', 'ifc-lite-geoparquet-wasm': 'pkg-geoparquet' }[rootName] ?? 'default pkg + pkg-retained';
+      const scope = { 'ifc-lite-diff-wasm': 'pkg-diff', 'ifc-lite-rhino-wasm': 'pkg-rhino', 'ifc-lite-geoparquet-wasm': 'pkg-geoparquet', 'ifc-lite-semantic-wasm': 'pkg-semantic' }[rootName] ?? 'default pkg + pkg-retained';
       selected.get(key).scopes.push(scope);
     }
   }

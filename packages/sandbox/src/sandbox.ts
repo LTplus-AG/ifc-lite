@@ -188,6 +188,7 @@ export class Sandbox {
       limits: { ...DEFAULT_LIMITS, ...config.limits },
       jsonBridgeArguments: config.jsonBridgeArguments ?? false,
       network: config.network ?? { grants: [] },
+      semantic: config.semantic ?? { grants: [] },
     };
   }
 
@@ -234,6 +235,7 @@ export class Sandbox {
       this.bridge = buildBridge(
         this.vm, this.sdk, this.config.permissions, { sandboxSessionId: this.sessionId, jsonBridgeArguments: this.config.jsonBridgeArguments },
         this.config.network.grants, this.config.network.transport, this.config.limits.maxDumpDepth,
+        this.config.semantic.grants, this.config.semantic.runner,
       );
     } catch (err) {
       // dispose() is idempotent — it clears each field before freeing it, so

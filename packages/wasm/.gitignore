@@ -18,3 +18,6 @@ pkg-rhino/
 
 # Generated GeoParquet runtime; same as pkg-diff.
 pkg-geoparquet/
+
+# Generated semantic rule-engine runtime; same as pkg-diff.
+pkg-semantic/

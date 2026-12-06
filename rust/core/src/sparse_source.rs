@@ -219,6 +219,7 @@ impl SparseSource {
     pub fn stats(&self) -> SparseStats { self.stats }
     pub fn contains(&self, id: u32) -> bool { self.index.peek(id).is_some() }
     /// True when `id` was marked absent via [`Self::mark_absent`] and is not installed.
+    /// Cleared alongside `walked` when [`Self::reset`] runs.
     pub fn is_absent(&self, id: u32) -> bool { self.walked.contains(&id) && self.index.peek(id).is_none() }
 
     /// Walk references from `ids` through the installed records and append

@@ -32,16 +32,16 @@ pub(crate) fn fill_style_from_styled_item(
     styled: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<super::GeometryStyleInfo> {
-    let item = decoder.decode_by_id(styled.get_ref(0)?).ok()?;
-    if item.ifc_type != IfcType::IfcAnnotationFillArea {
-        return None;
-    }
+    let item_ref = styled.get_ref(0)?;
     let refs = styled.get_refs(1)?;
     if refs.len() > 64 {
         return None;
     }
-    // An unresolved reference (dangling in a partial export) is skipped, as
-    // `symbolic::color` skips it, never fatal for the whole styled item.
+    // Resolve `IfcFillAreaStyle` from attr 1 BEFORE decoding attr 0 (`Item`):
+    // ordinary `IfcCurveStyle`/`IfcTextStyle`/empty `IfcStyledItem`s return
+    // `None` here without touching geometry records (preventing miss storms on
+    // sparse-arena pre-pass and unnecessary geometry decodes on whole-file).
+    let mut found = None;
     for style_ref in refs {
         let Ok(style) = decoder.decode_by_id(style_ref) else { continue };
         if decoder.get_raw_bytes(style.id).and_then(|raw| {
@@ -57,14 +57,21 @@ pub(crate) fn fill_style_from_styled_item(
             for fill_ref in inner {
                 let Ok(fill) = decoder.decode_by_id(fill_ref) else { continue };
                 if let Some(info) = fill_info(&fill, decoder) {
-                    return Some(info);
+                    found = Some(info);
+                    break;
                 }
             }
+            if found.is_some() {
+                break;
+            }
         } else if let Some(info) = fill_info(&style, decoder) {
-            return Some(info);
+            found = Some(info);
+            break;
         }
     }
-    None
+    let info = found?;
+    let item = decoder.decode_by_id(item_ref).ok()?;
+    (item.ifc_type == IfcType::IfcAnnotationFillArea).then_some(info)
 }
 fn fill_info(
     style: &DecodedEntity,

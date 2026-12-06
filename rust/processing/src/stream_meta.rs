@@ -136,19 +136,29 @@ pub fn resolve_stream_meta(
     }
 }
 
-/// [`resolve_stream_meta`] for a sparse-arena pre-pass: runs the identical
-/// unit-scale, RTC-anchor and site-rotation resolvers, returning whether the
-/// canonical anchor sampler found at least one usable placement (`bool`).
+/// [`resolve_stream_meta`] for a sparse-arena pre-pass: resolves unit scales
+/// directly through the caller's sparse `decoder` (preserving `SparseIndex`
+/// miss tracking across `IfcConversionBasedUnit` / `IfcMeasureWithUnit` /
+/// `IfcSIUnit`), samples RTC placements over caller-supplied file-ordered
+/// `rtc_candidate_ids` (up to 50 usable samples), and returns
+/// `(StreamMeta, rtc_sample_count)`.
+///
 /// Only runs `scan_placement_bounds` when `allow_placement_fallback` is true
-/// (after the caller has exhausted its candidate geometry batches).
+/// and `rtc_sample_count == 0` (after all candidate geometry batches have been
+/// exhausted).
 pub fn resolve_stream_meta_sparse(
     content: &[u8],
     project_id: Option<u32>,
     site_position: Option<(u32, usize, usize)>,
+    rtc_candidate_ids: &[u32],
     decoder: &mut EntityDecoder,
     allow_placement_fallback: bool,
-) -> (StreamMeta, bool) {
-    let unit_scales = crate::prepass::resolve_unit_scales(content, project_id, decoder);
+) -> (StreamMeta, usize) {
+    let resolved_pid = project_id.or_else(|| ifc_lite_core::find_project_id(content));
+    let unit_scales = match resolved_pid {
+        Some(pid) => ifc_lite_core::UnitScales::resolve_complete(decoder, pid),
+        None => ifc_lite_core::UnitScales::default(),
+    };
     let length_unit_scale = unit_scales.geometry_length_scale();
     decoder.seed_unit_scales(length_unit_scale, unit_scales.plane_angle_to_radians);
 
@@ -157,7 +167,7 @@ pub fn resolve_stream_meta_sparse(
         router.refuse_length_unit();
     }
 
-    let anchor = router.detect_rtc_anchor_for_file(content, decoder);
+    let (anchor, sample_count) = router.sample_rtc_anchor_for_ids(rtc_candidate_ids, decoder);
     let detected = anchor.map(ifc_lite_core::RtcVerdict::of_anchor).or_else(|| {
         allow_placement_fallback
             .then(|| ifc_lite_core::scan_placement_bounds(content, length_unit_scale).rtc_offset(length_unit_scale))
@@ -175,7 +185,7 @@ pub fn resolve_stream_meta_sparse(
             building_rotation,
             length_unit_refused: unit_scales.length_unit_refused,
         },
-        anchor.is_some(),
+        sample_count,
     )
 }
 

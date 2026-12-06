@@ -48,11 +48,19 @@ impl UnitScales {
     /// in `length_unit_scale` while flagging `length_unit_refused` (D13: data
     /// never refuses, geometry does).
     pub fn resolve_complete(decoder: &mut EntityDecoder, project_id: u32) -> Self {
+        // Data-path lossless real admission (#7678 D13): an overflowing
+        // ConversionFactor (`1.E400`) must parse as `f64::INFINITY` so
+        // `length_unit_refused` is set cleanly without mutating strict-real
+        // refusal counters, while still routing every lookup through `decoder`
+        // (preserving `SparseIndex` miss tracking on sparse-arena decoders).
+        let prev_strict = decoder.replace_strict_reals(false);
         let unit = resolve_length_unit(decoder, project_id).ok();
+        let plane_angle_to_radians = extract_plane_angle_to_radians(decoder, project_id).unwrap_or(1.0);
+        decoder.replace_strict_reals(prev_strict);
         Self {
             length_unit_scale: unit.map_or(1.0, |unit| unit.scale),
             length_unit_refused: unit.and_then(|unit| unit.unusable_factor),
-            plane_angle_to_radians: extract_plane_angle_to_radians(decoder, project_id).unwrap_or(1.0),
+            plane_angle_to_radians,
             project_id: Some(project_id),
         }
     }

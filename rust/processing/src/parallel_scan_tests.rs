@@ -808,6 +808,23 @@ ENDSEC;\nEND-ISO-10303-21;\n";
 }
 
 #[test]
+fn scan_shard_with_types_keeps_exactly_u16_max_plus_one_distinct_types() {
+    let mut content = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+    for i in 0..=u16::MAX as u32 {
+        content.push_str(&format!("#{}=CUSTOMTYPE{i}($);\n", i + 1));
+    }
+    content.push_str("ENDSEC;\n");
+    let shard = super::scan_shard_with_types(content.as_bytes(), 0, content.len());
+    assert_eq!(shard.records.len(), 65_536);
+    let indices = shard.type_indices.expect("65,536 distinct names fit in u16");
+    let strings = shard.type_strings.expect("65,536 distinct names fit in u16");
+    assert_eq!(indices.len(), 65_536);
+    assert_eq!(strings.len(), 65_536);
+    assert_eq!(indices[65_535], u16::MAX);
+    assert_eq!(strings[u16::MAX as usize], "CUSTOMTYPE65535");
+}
+
+#[test]
 fn scan_shard_with_types_drops_type_columns_cleanly_past_u16_capacity() {
     let mut content = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
     for i in 0..=65_536u32 {

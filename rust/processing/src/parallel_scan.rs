@@ -195,7 +195,7 @@ fn scan_shard_inner(
     let mut classes = classified.then(Vec::new);
     let mut type_indices = intern_types.then(Vec::new);
     let mut type_strings: Option<Vec<String>> = intern_types.then(Vec::new);
-    let mut type_table: rustc_hash::FxHashMap<String, u16> = rustc_hash::FxHashMap::default();
+    let mut type_table: rustc_hash::FxHashMap<&str, u16> = rustc_hash::FxHashMap::default();
     let mut handoff = None;
     while let Some((id, type_name, start, entity_end)) = scanner.next_entity() {
         if start >= range_end {
@@ -213,14 +213,13 @@ fn scan_shard_inner(
             let idx = if let Some(&existing) = type_table.get(type_name) {
                 existing
             } else if let Ok(next) = u16::try_from(strings.len()) {
-                let owned = type_name.to_string();
-                type_table.insert(owned.clone(), next);
-                strings.push(owned);
+                type_table.insert(type_name, next);
+                strings.push(type_name.to_string());
                 next
             } else {
                 type_indices = None;
                 type_strings = None;
-                type_table.clear();
+                type_table = rustc_hash::FxHashMap::default();
                 continue;
             };
             indices.push(idx);

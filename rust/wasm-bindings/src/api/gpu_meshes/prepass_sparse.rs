@@ -14,7 +14,10 @@
 //! whole-file pre-pass.
 
 use crate::api::IfcAPI;
-use ifc_lite_core::{parser::StepRecord, EntityDecoder, SparseIndex};
+use ifc_lite_core::{
+    parser::{parse_ref, StepListItems, StepRecord},
+    EntityDecoder, SparseIndex,
+};
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -96,9 +99,10 @@ impl IfcAPI {
     /// indices of already-installed `ids` in the sparse arena, returning every
     /// referenced id not yet present in the arena (sorted, deduplicated).
     ///
-    /// Lets the sparse pre-pass follow `ObjectPlacement` (attr 5),
-    /// `IfcStyledItem.Styles` (attr 1), `IfcRelAssociatesMaterial.RelatingMaterial`
-    /// (attr 5), etc. without traversing into full geometry representations.
+    /// Extracts single `#id` attributes and flat `(#id, ...)` lists (not nested
+    /// lists or typed wrappers), matching the documented IFC slots such as
+    /// `ObjectPlacement` (attr 5), `IfcStyledItem.Styles` (attr 1), and
+    /// `IfcRelAssociatesMaterial.RelatingMaterial` (attr 5).
     #[wasm_bindgen(js_name = sparseExpandRecordAttrs)]
     pub fn sparse_expand_record_attrs(&self, ids: &[u32], attr_indices: &[u32]) -> Vec<u32> {
         self.with_sparse(|session| {
@@ -113,11 +117,22 @@ impl IfcAPI {
                     missing.insert(id);
                     continue;
                 };
-                let Some(slice) = bytes.get(start..end) else {
+                let Some(record) = bytes.get(start..end).and_then(StepRecord::parse) else {
                     continue;
                 };
                 for &slot in attr_indices {
-                    for target in ifc_lite_processing::discovery::record_refs_at(slice, slot as usize) {
+                    let Some(token) = record.attr(slot as usize) else {
+                        continue;
+                    };
+                    if let Some(items) = StepListItems::of_list(token) {
+                        for item in items {
+                            if let Some(target) = parse_ref(item) {
+                                if !session.source.contains(target) && !session.source.is_absent(target) {
+                                    missing.insert(target);
+                                }
+                            }
+                        }
+                    } else if let Some(target) = parse_ref(token) {
                         if !session.source.contains(target) && !session.source.is_absent(target) {
                             missing.insert(target);
                         }
@@ -131,15 +146,18 @@ impl IfcAPI {
         .unwrap_or_default()
     }
 
-    /// Sparse pre-pass Stage 1: resolve unit scales, RTC frame, site rotation/origin,
-    /// sparse preamble, and inverse colour/texture edges from the sparse arena.
-    /// Returns `{ meta, sparseFacts, rtcResolved, misses }`.
+    /// Sparse pre-pass Stage 1: resolve unit scales, RTC frame (sampled in exact
+    /// file order from `rtc_candidate_ids`), site rotation/origin, sparse preamble
+    /// (install preamble roots in file order when multiple exist), and inverse
+    /// colour/texture edges from the sparse arena.
+    /// Returns `{ meta, sparseFacts, rtcSampleCount, rtcResolved, misses }`.
     #[wasm_bindgen(js_name = sparsePrepassMetaAndFacts)]
     #[allow(clippy::too_many_arguments)]
     pub fn sparse_prepass_meta_and_facts(
         &self,
         project_id: Option<u32>,
         site_id: Option<u32>,
+        rtc_candidate_ids: &[u32],
         closure_roots: &[u32],
         record_roots: &[u32],
         colour_map_ids: &[u32],
@@ -153,10 +171,11 @@ impl IfcAPI {
         let site_pos = site_id.and_then(|id| index.lookup(id).map(|(s, e)| (id, s, e)));
 
         let mut decoder = EntityDecoder::with_sparse_index(&*bytes, Arc::clone(&index)).with_strict_reals();
-        let (meta_res, rtc_resolved) = ifc_lite_processing::stream_meta::resolve_stream_meta_sparse(
+        let (meta_res, rtc_sample_count) = ifc_lite_processing::stream_meta::resolve_stream_meta_sparse(
             &bytes,
             project_id,
             site_pos,
+            rtc_candidate_ids,
             &mut decoder,
             allow_placement_fallback,
         );
@@ -199,7 +218,8 @@ impl IfcAPI {
         let out = js_sys::Object::new();
         crate::api::set_js_prop(&out, "meta", &meta_obj);
         crate::api::set_js_prop(&out, "sparseFacts", &facts_obj);
-        crate::api::set_js_prop(&out, "rtcResolved", &rtc_resolved.into());
+        crate::api::set_js_prop(&out, "rtcSampleCount", &(rtc_sample_count as u32).into());
+        crate::api::set_js_prop(&out, "rtcResolved", &(rtc_sample_count >= 50).into());
         crate::api::set_js_prop(&out, "misses", &js_sys::Uint32Array::from(misses.as_slice()));
         Ok(out.into())
     }
@@ -284,6 +304,8 @@ impl IfcAPI {
         type_candidate_ids: &[u32],
         referenced_repmaps: &[u32],
         instantiated_type_ids: &[u32],
+        length_unit_scale: f64,
+        plane_angle_to_radians: f64,
     ) -> Result<JsValue, JsValue> {
         let (bytes, index) = self.sparse_snapshot()?;
         let mut candidates = Vec::new();
@@ -306,6 +328,7 @@ impl IfcAPI {
             ifc_lite_processing::element::TypeGeometryMode::EmitTagged,
         );
         let mut decoder = EntityDecoder::with_sparse_index(&*bytes, Arc::clone(&index)).with_strict_reals();
+        decoder.seed_unit_scales(length_unit_scale, plane_angle_to_radians);
         let omitted = plan.decode_products_reporting(&bytes, &candidates, &mut decoder);
         let misses = self.take_sparse_misses();
         if misses.is_empty() {

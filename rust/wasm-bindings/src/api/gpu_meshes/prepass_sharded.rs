@@ -96,8 +96,11 @@ impl IfcAPI {
     /// concatenate without rewriting. Returns a plain object:
     ///   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
     ///      classes: Uint8Array, handoff: number,
-    ///      oversizedIdStarts: Uint32Array }`
-    /// where `classes` is the parallel per-record prepass class byte
+    ///      oversizedIdStarts: Uint32Array, malformedStart?: number,
+    ///      typeIndices?: Uint16Array, typeStrings?: string[] }`
+    /// where `typeIndices` / `typeStrings` carry scan-time interned STEP type
+    /// names (omitted if a shard exceeds 65,536 distinct keywords), `classes`
+    /// is the parallel per-record prepass class byte
     /// (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
     /// type-candidate flags) the host filters on to rebuild pre-pass span
     /// lists, and `handoff` is the global start of the first entity at/after

@@ -254,6 +254,11 @@ impl<'a> EntityDecoder<'a> {
         self.strict_reals
     }
 
+    /// Temporarily toggle `strict_reals`, returning the previous setting (internal unit-resolution helper).
+    pub(crate) fn replace_strict_reals(&mut self, strict: bool) -> bool {
+        std::mem::replace(&mut self.strict_reals, strict)
+    }
+
     /// [`Self::decode_by_id`] read losslessly whatever the mode, for the one
     /// geometry seam that must still see the infinity (D14, see
     /// `ifc_lite_geometry::processors::helpers`). Not cached when it holds one.

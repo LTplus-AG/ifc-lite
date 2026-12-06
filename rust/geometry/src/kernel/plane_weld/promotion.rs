@@ -10,15 +10,11 @@ use super::selection::Face;
 use crate::kernel::{arrangement::Tri, near_band::NearBand};
 
 pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(cutter: &mut [Tri], host: &[Tri]) -> usize {
-    if cutter.is_empty() || host.is_empty() {
-        return 0;
-    }
+    if cutter.is_empty() || host.is_empty() { return 0; }
     let (mut welded, mut band) = (0usize, NearBand::default());
     [cutter as &[Tri], host].into_iter().for_each(|t| band.observe_tris(t));
     let host_verts = crate::kernel::near_band::exact_vertex_set(host); // #3353 N-ary half
-
     let faces: Vec<Face> = host.iter().filter_map(|&t| Face::new(t, &band)).collect();
-
     let mut guard = separate_incidence::Guard::new(&faces, host);
     let mut axis_planes: Option<Vec<AxisPlane>> = None;
     let mut selected_cache: rustc_hash::FxHashMap<[u64; 3], Option<(f64, &Face)>> = Default::default();
@@ -27,10 +23,8 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
         for (vi, v) in t.iter().enumerate() {
             let vbits = crate::kernel::near_band::vertex_bits(v);
             if host_verts.contains(&vbits) { continue; } // #3353
-            // Begin with the nearest noisy plane. Covering-face preference
-            // only revises an admitted noncorner lift on a distinct plane.
-            let best = *selected_cache
-                .entry(vbits)
+            // Begin with the nearest noisy plane; covering-face preference revises an admitted lift.
+            let best = *selected_cache.entry(vbits)
                 .or_insert_with(|| selection::select(*v, &faces, &band, &host_verts));
             // EXACT-PLANE LIFT (the crack-family fix): re-express the foot of
             // the perpendicular in the host triangle's EDGE BASIS and recombine

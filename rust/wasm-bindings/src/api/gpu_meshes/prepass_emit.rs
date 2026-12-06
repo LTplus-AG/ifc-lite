@@ -124,7 +124,7 @@ pub(super) fn emit_scanned(
             super::affinity_chunks::emit_affinity_chunks(
                 rest,
                 chunk_size,
-                |&(id, _s, _e, _)| match akey_decoder.decode_by_id(id) {
+                |&(id, s, e, _)| match akey_decoder.decode_at_with_id(id, s, e) {
                     Ok(ent) => akey_router
                         .geometry_routing_key(&ent, &mut akey_decoder)
                         .map(fold_u128_to_u32)

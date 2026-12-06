@@ -4,8 +4,10 @@
 
 /**
  * Active-batch evaluation for `plan`: validity (head, label, readiness, base,
- * conflict, timeout), test results and the merge decision. Batches are a
- * stack, so once one is discarded every batch above it is rebuilt.
+ * conflict), then test results, then timeout. A batch whose required checks
+ * have already passed is not discarded for age, unless a pending PR-side
+ * signal holds the merge past a short grace. Batches are a stack, so once
+ * one is discarded every batch above it is rebuilt.
  */
 
 import { isQueueLabelled } from './order.js';
@@ -95,6 +97,9 @@ function discard(ctx: PlanContext, b: BatchMemory): void {
   ctx.deleteRef(b.ref);
 }
 
+/** Grace window past `batch_timeout_min` for a green batch held only by a pending PR-side readiness signal. */
+const PASSED_WAIT_GRACE_MS = 15 * 60_000;
+
 /** Validates and advances every active batch. Returns the batches still active, in stack order. */
 export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
   const { world, mem, policy } = ctx;
@@ -157,10 +162,30 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       continue;
     }
 
+    const result =
+      b.status === 'testing' && b.refSha !== null
+        ? evaluateRuns(b.refSha, world.runs, policy.queueRef.requiredChecks)
+        : null;
+
     const timeoutMs = policy.queueRef.batchTimeoutMin * 60_000;
     // A batch stuck in `building` (the runtime never recorded the build) times out from creation.
     const since = b.testingSince ?? b.createdAt;
-    if (world.now - since > timeoutMs) {
+    const age = world.now - since;
+    // A green batch with nothing holding the merge is not discarded for age: the
+    // bottom one merges, a stacked one waits for `prev`, and a safety pause keeps it.
+    // One held by a pending PR-side signal gets a short grace, then is dropped
+    // (the PR keeps its place and is rebuilt once that signal clears).
+    if (result?.state === 'passed' && notYet.size > 0 && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
+      ctx.emit({
+        kind: 'alert',
+        severity: 'info',
+        text: `${b.ref} passed but remained waiting on a pending PR check past ${policy.queueRef.batchTimeoutMin} min + ${Math.round(PASSED_WAIT_GRACE_MS / 60_000)} min grace; rebuilding (PRs keep their place)`,
+      });
+      discard(ctx, b);
+      broken = true;
+      continue;
+    }
+    if (result?.state !== 'passed' && age > timeoutMs) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
@@ -171,8 +196,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       continue;
     }
 
-    if (b.status === 'testing' && b.refSha !== null) {
-      const result = evaluateRuns(b.refSha, world.runs, policy.queueRef.requiredChecks);
+    if (result) {
       if (result.state === 'failed') {
         // C-5: rerun a flake suspect once, trip the breaker on repeated infra,
         // ask about `unknown`, eject a real failure (plan-failure.ts).

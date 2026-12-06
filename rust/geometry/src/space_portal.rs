@@ -39,7 +39,7 @@ pub enum PortalRefusal {
 
 impl SpacePortal {
     /// The caller supplies bounded candidate volumes, all in the portal frame.
-    /// Each candidate is billed for a whole-volume query, even on an AABB miss.
+    /// The budget covers bounding-box visits and triangle tests.
     pub fn probe(
         &self,
         rooms: &[(u32, SpaceVolume<'_>)],
@@ -143,13 +143,21 @@ fn probe_side(
     })
 }
 
-fn probe_point(
+/// Locate a unique containing room within the supplied work budget.
+pub fn probe_point(
     point: [f64; 3],
     rooms: &[(u32, SpaceVolume<'_>)],
     budget: &mut usize,
 ) -> Result<PortalSide, PortalRefusal> {
+    if point.iter().any(|value| !value.is_finite()) {
+        return Err(PortalRefusal::InvalidPortal);
+    }
     let mut room = None;
     for (id, solid) in rooms {
+        *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        if !solid.bounds_contains(point) {
+            continue;
+        }
         *budget = budget
             .checked_sub(solid.triangle_count().saturating_mul(3))
             .ok_or(PortalRefusal::WorkLimit)?;

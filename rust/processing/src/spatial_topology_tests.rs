@@ -1,0 +1,337 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+
+fn block(low: [f32; 3], high: [f32; 3]) -> Mesh {
+    let [x, y, z] = low;
+    let [a, b, c] = high;
+    Mesh {
+        positions: vec![
+            x, y, z, a, y, z, a, b, z, x, b, z, x, y, c, a, y, c, a, b, c, x, b, c,
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7,
+            6, 3, 0, 4, 3, 4, 7,
+        ],
+        ..Mesh::default()
+    }
+}
+
+#[test]
+fn occupancy_distinguishes_room_samples_from_crossing_geometry() {
+    let a = block([0., 0., 0.], [3., 2., 3.]);
+    let b = block([0., 2.2, 0.], [3., 4., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&a).unwrap()),
+        (2, SpaceVolume::new(&b).unwrap()),
+    ];
+    let chair = block([1., 0.5, 0.1], [1.5, 1., 1.]);
+    let rows = occupancy(10, &[chair], &rooms, &mut 10_000).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].element, 10);
+    assert_eq!(rows[0].space, 1);
+    assert_eq!(rows[0].samples_inside, rows[0].samples_tested);
+
+    let crossing = block([1., 1.5, 0.1], [1.5, 2.7, 1.]);
+    let rows = occupancy(20, &[crossing], &rooms, &mut 10_000).unwrap();
+    assert_eq!(rows.iter().map(|row| row.space).collect::<Vec<_>>(), [1, 2]);
+    assert!(rows
+        .iter()
+        .all(|row| row.samples_inside < row.samples_tested));
+}
+
+#[test]
+fn shared_wall_requires_rooms_at_both_actual_faces() {
+    let a = block([0., 0., 0.], [4., 2., 3.]);
+    let b = block([0., 2.2, 0.], [4., 4., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&a).unwrap()),
+        (2, SpaceVolume::new(&b).unwrap()),
+    ];
+    let wall = block([0., 2., 0.], [4., 2.2, 3.]);
+    let row = shared_wall(10, std::slice::from_ref(&wall), &rooms, &mut 10_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.spaces, [1, 2]);
+    assert!(shared_wall(10, &[wall], &rooms[..1], &mut 10_000)
+        .unwrap()
+        .is_none());
+}
+
+// Discussion #12430. Straight flights still establish routes through their landings.
+#[test]
+fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 2.], [6., 2., 4.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let flight = slope([0., 0.25, -0.2], [4., 1.75, 0.], 2.);
+    for kind in [CirculationKind::Stair, CirculationKind::Ramp] {
+        let result =
+            circulation(20, kind, std::slice::from_ref(&flight), &rooms, &mut 10_000).unwrap();
+        assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
+        assert_eq!(result.kind, kind);
+        let mut graph = SpatialTopology {
+            doors: DoorTopology {
+                spaces: vec![1, 2],
+                doors: vec![],
+                unavailable_spaces: vec![],
+            },
+            occupancy: vec![],
+            shared_walls: vec![],
+            circulation: vec![result],
+            work_limit_reached: false,
+        };
+        for work_limit_reached in [false, true] {
+            graph.work_limit_reached = work_limit_reached;
+            assert_eq!(
+                serde_json::to_value(graph.route(2, 1)).unwrap(),
+                serde_json::json!({
+                    "status": "found",
+                    "spaces": [2, 1],
+                    "connectors": [20],
+                    "work_limit_reached": work_limit_reached,
+                })
+            );
+        }
+    }
+    let result = circulation(
+        20,
+        CirculationKind::Ramp,
+        &[flight],
+        &rooms[..1],
+        &mut 10_000,
+    )
+    .unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [Some(1), None]);
+}
+
+fn slope(low: [f32; 3], high: [f32; 3], rise: f32) -> Mesh {
+    let mut mesh = block(low, high);
+    for point in mesh.positions.chunks_exact_mut(3) {
+        point[2] += rise * (point[0] - low[0]) / (high[0] - low[0]);
+    }
+    mesh
+}
+
+fn stair_endpoints(body: &[Mesh], first_room: Mesh, second_room: Mesh) -> [Option<u32>; 2] {
+    let rooms = [
+        (1, SpaceVolume::new(&first_room).unwrap()),
+        (2, SpaceVolume::new(&second_room).unwrap()),
+    ];
+    let result = circulation(20, CirculationKind::Stair, body, &rooms, &mut 10_000).unwrap();
+    [result.lower_space, result.upper_space]
+}
+
+// Discussion #12430. Parallel room-facing landings do not supply an intervening flight.
+#[test]
+fn detached_landings_in_one_stair_body_have_no_endpoints() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 2.], [6., 2., 4.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let mut body = block([0., 0.25, -0.2], [1., 1.75, 0.]);
+    let upper = block([3., 0.25, 1.8], [4., 1.75, 2.]);
+    body.indices
+        .extend(upper.indices.iter().map(|index| index + 8));
+    body.positions.extend(upper.positions);
+
+    let result = circulation(20, CirculationKind::Stair, &[body], &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. Touching in plan does not bridge a two-metre step.
+#[test]
+fn touching_landings_with_an_impassable_rise_have_no_run() {
+    let body = [
+        block([0., 0., -0.2], [2., 1., 0.]),
+        block([2., 0., 1.8], [4., 1., 2.]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([4., 0., 2.], [6., 1., 4.]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
+// Discussion #12430. Long runs keep short bins, so one bin cannot hide a storey step.
+#[test]
+fn long_touching_slabs_with_a_storey_step_have_no_run() {
+    let body = [
+        block([0., 0., -0.2], [20., 1., 0.]),
+        block([20., 0., 1.8], [40., 1., 2.]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([40., 0., 2.], [42., 1., 4.]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
+// Discussion #12430. A run longer than the bin cap is refused rather than
+// sampled with bins wide enough to pass a 0.6 m step.
+#[test]
+fn overlong_touching_slabs_with_a_step_have_no_run() {
+    let body = [
+        block([0., 0., -0.2], [100., 1., 0.]),
+        block([100., 0., 0.4], [200., 1., 0.6]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([200., 0., 0.6], [202., 1., 2.6]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
+// Discussion #12430. The upper flight hides the lower one in the center section.
+#[test]
+fn stacked_switchback_has_no_run_from_the_turn_landing() {
+    let body = [
+        slope([0., 0., -0.2], [3., 1., 0.], 1.),
+        block([3., 0., 0.8], [4., 1., 1.]),
+        slope([0., 0., 1.8], [3., 1., 2.], -1.),
+    ];
+    let upper_room = block([-2., 0., 2.], [0., 1., 4.]);
+    let turn_room = block([4., 0., 1.], [6., 1., 3.]);
+    assert_eq!(stair_endpoints(&body, upper_room, turn_room), [None, None]);
+}
+
+// Discussion #12430. Independent solids can form one continuous stair run.
+#[test]
+fn touching_tread_boxes_allow_normal_risers() {
+    let body: Vec<_> = (0..10)
+        .map(|step| {
+            let x = step as f32 * 0.3;
+            let z = step as f32 * 0.18;
+            block([x, 0., z - 0.2], [x + 0.3, 1., z])
+        })
+        .collect();
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([3., 0., 1.6], [5., 1., 3.6]);
+    assert_eq!(stair_endpoints(&body, low, high), [Some(1), Some(2)]);
+}
+
+// Discussion #12430. Section slicing uses the work budget even without rooms to probe.
+#[test]
+fn stair_section_exhaustion_marks_product_evidence_partial() {
+    let stair = slope([0., 0., -0.2], [4., 1., 0.], 2.);
+    let triangles = stair.indices.len() / 3;
+    let meshes = BTreeMap::from([(20, vec![stair])]);
+    let products = BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]);
+    for mut budget in [0, triangles, 2 * triangles - 1] {
+        let evidence = analyze_products(products.clone(), &meshes, &[], Some(&[]), &mut budget);
+        assert!(evidence.work_limit_reached);
+        assert!(evidence.circulation.is_empty());
+    }
+    let mut budget = 2 * triangles;
+    let evidence = analyze_products(products, &meshes, &[], Some(&[]), &mut budget);
+    assert!(!evidence.work_limit_reached);
+    assert_eq!(evidence.circulation.len(), 1);
+    assert_eq!(budget, 0);
+}
+
+// Discussion #12430. Continuous material alone does not establish a rising run.
+#[test]
+fn a_body_that_rises_and_falls_has_no_endpoints() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 1.], [6., 2., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let body = [
+        slope([0., 0.25, -0.2], [2., 1.75, 0.], 2.),
+        slope([2., 0.25, 1.8], [4., 1.75, 2.], -1.),
+    ];
+    let result = circulation(20, CirculationKind::Ramp, &body, &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. The plan fit's long axis points across the ramp.
+#[test]
+fn wide_short_ramp_uses_the_axis_that_rises() {
+    let low = block([-2., 0., 0.], [0., 4., 2.]);
+    let high = block([2., 0., 0.2], [4., 4., 2.2]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let ramp = slope([0., 0., -0.1], [2., 4., 0.], 0.2);
+    let result = circulation(20, CirculationKind::Ramp, &[ramp], &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
+}
+
+// Discussion #12430. A plan fit points toward the intermediate landing at one end.
+#[test]
+fn switchback_body_has_no_straight_run() {
+    let upper_room = block([-2., 0., 2.], [0., 2.2, 4.]);
+    let middle_room = block([4., 0., 1.], [6., 2.2, 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&upper_room).unwrap()),
+        (2, SpaceVolume::new(&middle_room).unwrap()),
+    ];
+    let body = [
+        slope([0., 0., -0.2], [3., 1., 0.], 1.),
+        block([3., 0., 0.8], [4., 2.2, 1.]),
+        slope([0., 1.2, 1.8], [3., 2.2, 2.], -1.),
+    ];
+    let result = circulation(20, CirculationKind::Stair, &body, &rooms, &mut 10_000).unwrap();
+    assert_eq!([result.lower_space, result.upper_space], [None, None]);
+}
+
+// Discussion #12430. An unavailable space only withholds the stairs and ramps
+// whose landings could reach it.
+#[test]
+fn unrelated_unavailable_space_keeps_a_vertical_link_12430() {
+    let low = block([-2., 0., 0.], [0., 2., 2.]);
+    let high = block([4., 0., 2.], [6., 2., 4.]);
+    let rooms = [
+        (1, SpaceVolume::new(&low).unwrap()),
+        (2, SpaceVolume::new(&high).unwrap()),
+    ];
+    let flight = slope([0., 0.25, -0.2], [4., 1.75, 0.], 2.);
+    let mut open_far = block([20., 20., 0.], [24., 24., 3.]);
+    open_far.indices.truncate(30);
+    let mut open_at_landing = block([4., 0., 2.], [6., 2., 4.]);
+    open_at_landing.indices.truncate(30);
+    let ends = |space: Option<Mesh>| {
+        let mut meshes = BTreeMap::from([(20, vec![flight.clone()])]);
+        if let Some(space) = space {
+            meshes.insert(3, vec![space]);
+        }
+        let unavailable = unavailable_regions(&[3], &meshes);
+        let evidence = analyze_products(
+            BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]),
+            &meshes,
+            &rooms,
+            unavailable.as_deref(),
+            &mut 10_000,
+        );
+        let row = &evidence.circulation[0];
+        [row.lower_space, row.upper_space]
+    };
+    assert_eq!(ends(Some(open_far)), [Some(1), Some(2)]);
+    assert_eq!(ends(Some(open_at_landing)), [None, None]);
+    assert_eq!(ends(None), [None, None]);
+
+    let graph = SpatialTopology {
+        doors: DoorTopology {
+            spaces: vec![1, 2, 3],
+            doors: vec![],
+            unavailable_spaces: vec![3],
+        },
+        occupancy: vec![],
+        shared_walls: vec![],
+        circulation: vec![Circulation {
+            element: 20,
+            kind: CirculationKind::Stair,
+            lower_space: Some(1),
+            upper_space: Some(2),
+        }],
+        work_limit_reached: false,
+    };
+    assert_eq!(
+        serde_json::to_value(graph.route(1, 2)).unwrap()["connectors"],
+        serde_json::json!([20])
+    );
+}

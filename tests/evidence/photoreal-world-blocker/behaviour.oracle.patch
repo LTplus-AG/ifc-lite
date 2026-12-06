@@ -1,7 +1,7 @@
 --- a/apps/viewer/src/lib/photoreal/photoreal-watch.ts
 +++ b/apps/viewer/src/lib/photoreal/photoreal-watch.ts
-@@ -120,6 +120,7 @@
-   activeLensShift: { x: number; y: number },
+@@ -136,6 +136,7 @@
+   frame: WatchedOptions,
    worldContext = false,
  ): PhotorealBlocker | null {
 +  if (worldContext) return 'world';

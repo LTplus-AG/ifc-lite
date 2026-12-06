@@ -12,6 +12,7 @@ use ifc_lite_geometry::{
 };
 use serde::Serialize;
 
+use crate::spatial_topology::SpatialTopology;
 use crate::{process, Features, ProcessingRequest};
 
 #[derive(Debug, Serialize)]
@@ -61,7 +62,15 @@ use inputs::unique_id;
 
 /// Analyze using the canonical processing pass. Host vertex visits and probe
 /// triangle tests share one budget across doors, in ascending EXPRESS ID order.
-pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> DoorTopology {
+pub fn analyze_door_topology(content: &[u8], triangle_budget: usize) -> DoorTopology {
+    analyze_topology(content, triangle_budget, false).doors
+}
+
+pub(crate) fn analyze_topology(
+    content: &[u8],
+    mut triangle_budget: usize,
+    spatial: bool,
+) -> SpatialTopology {
     let mut inputs = DoorTopologyInputs::default();
     let mut request = ProcessingRequest::default()
         .features(
@@ -71,6 +80,7 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
         )
         .retain_meshes(true);
     request.door_topology = true;
+    request.spatial_topology = spatial;
     let result = process(content, &request, &mut inputs);
 
     let mut meshes = BTreeMap::new();
@@ -136,10 +146,28 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
             evidence
         })
         .collect();
-    DoorTopology {
+    let doors = DoorTopology {
         spaces,
         doors,
         unavailable_spaces,
+    };
+    let unavailable = crate::spatial_topology::unavailable_regions(&doors.unavailable_spaces, &meshes);
+    let evidence = crate::spatial_topology::analyze_products(
+        inputs.products,
+        &meshes,
+        &rooms,
+        unavailable.as_deref(),
+        &mut triangle_budget,
+    );
+    // A door that stopped at the work limit also makes the graph partial,
+    // even when every later product finished within the remaining budget.
+    let work_limit_reached = evidence.work_limit_reached || doors.work_limit_reached();
+    SpatialTopology {
+        doors,
+        occupancy: evidence.occupancy,
+        shared_walls: evidence.shared_walls,
+        circulation: evidence.circulation,
+        work_limit_reached,
     }
 }
 
@@ -179,7 +207,7 @@ fn unique_mesh(meshes: Option<&Vec<Mesh>>) -> Option<&Mesh> {
     }
 }
 
-fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
+pub(crate) fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
     let origin = parts.first()?.origin;
     // Express each part in the first part's frame before fitting the opening.
     let points = || {

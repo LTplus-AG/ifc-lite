@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the more-than-one-bypass-actor refusal so the never-simultaneous-merge-authority tests go red.",
+  "key": "scripts/queue/lib/handback-plan.mjs",
+  "mutation": "tests/evidence/queue-handback/single-writer.oracle.patch",
+  "test": "scripts/queue/handback.test.mjs"
+}

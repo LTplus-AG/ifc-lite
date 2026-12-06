@@ -278,10 +278,6 @@ test('palette static registry is discoverable once and toggles expose live state
   for (const definition of SURFACE_COMMANDS) {
     const declared = definition.surfaces.some(surface => surface === 'palette');
     if (!declared || definition.id === 'panel:collab') continue;
-    if (definition.id === 'view:render') {
-      assert.ok(!ids.includes(definition.id), 'Render requires a registered viewport host');
-      continue;
-    }
     const searchQuery = searchOnlyWhenIdle.get(definition.id);
     if (searchQuery) {
       assert.equal(ids.filter(id => id === definition.id).length, 0, 'inactive contextual action stays out of browse');

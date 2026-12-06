@@ -53,6 +53,9 @@ patchedDependencies:
   '@luma.gl/splats@9.4.2':
     hash: 62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2
     path: patches/@luma.gl__splats@9.4.2.patch
+  '@meimu/mutracer@0.4.0':
+    hash: 8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f
+    path: patches/@meimu__mutracer@0.4.0.patch
   '@radix-ui/react-popover@1.1.23':
     hash: fe213643c8f6f0681916d1b1e8e6853f5c4f70f0b6b2b9a8f27de5eb8a3a2506
     path: patches/@radix-ui__react-popover@1.1.23.patch
@@ -464,7 +467,7 @@ importers:
         version: link:../../packages/wasm
       '@meimu/mutracer':
         specifier: 0.4.0
-        version: 0.4.0(@types/three@0.187.0)(three@0.187.0)
+        version: 0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)
       '@playcanvas/splat-transform':
         specifier: 3.12.0
         version: 3.12.0(playcanvas@2.24.3)
@@ -2306,7 +2309,7 @@ importers:
         version: 2.4.0
       cross-spawn:
         specifier: ^7.0.6
-        version: 7.1.0
+        version: 7.1.1
       ws:
         specifier: ^8.23.0
         version: 8.23.1
@@ -6478,8 +6481,8 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
-  cross-spawn@7.1.0:
-    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   cross-spawn@7.1.2:
@@ -9959,7 +9962,7 @@ snapshots:
 
   '@math.gl/types@4.1.0': {}
 
-  '@meimu/mutracer@0.4.0(@types/three@0.187.0)(three@0.187.0)':
+  '@meimu/mutracer@0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)':
     dependencies:
       '@webgpu/types': 0.1.74
       oidn-webgpu: 0.6.1
@@ -11917,7 +11920,7 @@ snapshots:
 
   crelt@1.0.7: {}
 
-  cross-spawn@7.1.0:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0

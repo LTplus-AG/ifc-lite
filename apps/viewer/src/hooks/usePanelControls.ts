@@ -26,6 +26,7 @@ import {
 import { BOTTOM_PANEL_SETTER, isBottomPanel, isBottomPanelOpen } from '@/lib/panels/bottom-panels';
 import { useBottomPanelFlags } from './useBottomPanelFlags';
 import { openPanelWindow, closePanelWindow } from '@/services/panel-windows';
+import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 
 export type PanelLocation = 'docked' | 'floating' | 'popped' | 'closed';
 
@@ -191,6 +192,9 @@ export function usePanelControls(): PanelControls {
     }
     useViewerStore.getState().closeFloatingPanel(id);
     closePanelWindow(id);
+    // Render traces while its panel is open; a host header that closes it
+    // (the phone sheet, a floating window) stops it like the panel's own X.
+    if (id === 'render') stopPhotorealLazily();
     if (isAnalysisPanel(id)) setDockedVisible(id, false);
   }, []);
 

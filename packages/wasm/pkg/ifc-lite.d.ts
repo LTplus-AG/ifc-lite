@@ -687,7 +687,7 @@ export class IfcAPI {
      * Analyze hosted door topology in a STEP model. With both endpoints,
      * return a minimum-door route in the known graph instead of the graph.
      */
-    doorTopology(content: Uint8Array | number[], from?: number | null, to?: number | null): string;
+    doorTopology(content: Uint8Array | number[], from?: number | null, to?: number | null, spatial?: boolean | null): string;
     /**
      * Export tabular **CSV**. `mode` ∈ {`"entities"`, `"properties"`, `"quantities"`,
      * `"spatial"`}. `delimiter` defaults to `,` when empty; `include_properties` adds
@@ -2891,7 +2891,7 @@ export interface InitOutput {
     readonly ifcapi_clearPrePassCache: (a: number) => void;
     readonly ifcapi_createLandXmlTinStreamSession: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_diagnoseGeometry: (a: number, b: number, c: number) => any;
-    readonly ifcapi_doorTopology: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly ifcapi_doorTopology: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_exportCsv: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportDfjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportGlb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;

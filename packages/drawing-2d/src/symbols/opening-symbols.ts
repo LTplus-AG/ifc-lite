@@ -119,8 +119,10 @@ export function buildOpeningSymbols(
     // The doorway uses its full span. A window needs a real section segment,
     // even when disconnected components share one mesh and one bounding box.
     if (!isDoor && (!footprint.hasCutPiece || !group.some(mesh => cutter.cutSingleMesh(mesh).segments.length > 0))) continue;
-    const operation = isDoor ? parseDoorOperation(info?.operationType) ?? 'SINGLE_SWING_LEFT' : undefined;
-    if (operation && !SYMBOLIZED_DOOR_OPERATIONS.has(operation)) continue;
+    // A door stating no operation (NOTDEFINED, `$`, absent) has "a lining, but no panels" (IFC4.3),
+    // so there is no hinge or swing to draw and it keeps its body (#12633).
+    const operation = isDoor ? parseDoorOperation(info?.operationType) : undefined;
+    if (isDoor && !(operation && SYMBOLIZED_DOOR_OPERATIONS.has(operation))) continue;
     const width = positiveOr(info?.width, footprint.width);
     const opening: OpeningInfo = {
       type: isDoor ? 'door' : 'window',

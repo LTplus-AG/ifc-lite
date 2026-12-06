@@ -252,12 +252,12 @@ export function audit(root, exclude = BATCH_EXCLUDE, keep = BATCH_KEEP) {
 
   // The opt-in label gate must not silently vanish (it would put the lane back on every PR).
   const mainJob = jobBlock(text, 'native-adapter') ?? '';
-  if (!/^ {4}if: >-\s*\n\s+\(!inputs\.bisect_sha \|\| inputs\.bisect_adapter\) && \(\s*\n\s+inputs\.batch == true \|\|\s*\n\s+github\.event_name != 'pull_request' \|\|\s*\n\s+\(contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci:native-adapter'\) &&\s*\n\s+\(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci:native-adapter'\)\)\)\s*$/m.test(mainJob)) {
-    failures.push(`${WORKFLOW}: the native-adapter job must keep its opt-in gate: a merge-queue batch call and non-PR events run, a PR only with the ci:native-adapter label (and only that label's event restarts it), a bisect probe only with bisect_adapter`);
+  if (!/^ {4}if: >-\s*\n\s+\(!inputs\.bisect_sha \|\| inputs\.bisect_adapter\) && \(\s*\n\s+inputs\.batch == true \|\|\s*\n\s+github\.event_name != 'pull_request' \|\|\s*\n\s+\(contains\(github\.event\.pull_request\.labels\.\*\.name, 'ci:native-adapter'\) &&\s*\n\s+github\.event\.pull_request\.draft != true &&\s*\n\s+\(github\.event\.action != 'labeled' \|\| github\.event\.label\.name == 'ci:native-adapter'\)\)\)\s*$/m.test(mainJob)) {
+    failures.push(`${WORKFLOW}: the native-adapter job must keep its opt-in gate: a merge-queue batch call and non-PR events run, a PR only with the ci:native-adapter label and not as a draft (and only that label's event restarts it), a bisect probe only with bisect_adapter`);
   }
-  if (!/^ {4}types: \[[^\]]*\blabeled\b[^\]]*\]\s*$/m.test(text.slice(text.indexOf('  pull_request:'), text.indexOf('  schedule:')))) {
-    failures.push(`${WORKFLOW}: on.pull_request.types must include labeled so applying the label starts the job`);
-  }
+  const prOn = text.slice(text.indexOf('  pull_request:'), text.indexOf('  schedule:'));
+  for (const [type, why] of [['labeled', 'applying the label starts the job'], ['ready_for_review', 'a labelled PR leaving draft starts the job (drafts skip it)']])
+    if (!new RegExp(`^ {4}types: \\[[^\\]]*\\b${type}\\b[^\\]]*\\]\\s*$`, 'm').test(prOn)) failures.push(`${WORKFLOW}: on.pull_request.types must include ${type} so ${why}`);
   // Job level (#8460): a workflow-level group lets a skipped run cancel the running qualification.
   if (/^concurrency:/m.test(text)) failures.push(`${WORKFLOW}: concurrency must be set on the native-adapter job, not the workflow (a skipped run would cancel a running one)`);
   if (!/^ {4}concurrency:\s*\n {6}group: geometry-platform-\$\{\{ !inputs\.batch && github\.event\.pull_request\.number \|\| github\.run_id \}\}\s*\n {6}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' && !inputs\.batch \}\}\s*$/m.test(mainJob)) {

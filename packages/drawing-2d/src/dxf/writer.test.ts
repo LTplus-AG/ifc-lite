@@ -21,6 +21,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DxfWriter, sanitizeDxfLayerName } from './writer.js';
 import { cssToAci, aciToCss } from './aci-colors.js';
 import { parseDxf } from './parser.js';
+import { encodeDxfCp1252 } from './encoding.js';
 import type { DxfLineEntity, DxfPolylineEntity, DxfTextEntity } from './types.js';
 
 describe('DxfWriter BYLAYER colour (#12667)', () => {
@@ -341,5 +342,123 @@ describe('DxfWriter layer names are case-insensitive (#11460)', () => {
     expect(parseDxf(dxf).entities[0].layer).toBe('defpoints_2');
     expect(names.filter(n => n.toUpperCase() === '0')).toHaveLength(1);
     expect(z).toBe('0');
+  });
+});
+
+describe('DxfWriter coincident lines (#12666)', () => {
+  const count = (w: DxfWriter) => parseDxf(w.toString()).entities.filter(e => e.kind === 'line').length;
+
+  it('writes a repeated LINE once, in either direction, but keeps one with another colour or layer', () => {
+    const w = new DxfWriter();
+    const a = w.layer('A', '#000000');
+    const b = w.layer('B', '#000000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, a, '#ff0000');
+    w.addLine({ x: 1, y: 0 }, { x: 0, y: 0 }, a, '#ff0000');
+    expect(count(w)).toBe(1);
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, a, '#0000ff');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, b, '#ff0000');
+    expect(count(w)).toBe(3);
+  });
+  it('skips a reversed line with a coordinate that serializes as negative zero', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#000000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+    w.addLine({ x: 1, y: 0 }, { x: 0, y: -4e-7 }, layer);
+    expect(count(w)).toBe(1);
+  });
+
+  it('keeps the queued coordinates and dedupe key in agreement after endpoint mutation', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#000000');
+    const start = { x: 0, y: 0 };
+    const end = { x: 1, y: 0 };
+    w.addLine(start, end, layer);
+    start.y = 2;
+    end.y = 2;
+    w.addLine(start, end, layer);
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+    const lines = parseDxf(w.toString()).entities.filter((e): e is DxfLineEntity => e.kind === 'line');
+    expect(lines.map(({ y1, y2 }) => [y1, y2])).toEqual([[0, 0], [2, 2]]);
+  });
+
+  it('warns once for a skipped non-finite duplicate and once for truncated TEXT (#12704)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const w = new DxfWriter();
+      const layer = w.layer('L', '#000000');
+      w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+      const start = { x: NaN, y: 0 };
+      w.addLine(start, { x: 1, y: 0 }, layer);
+      w.addLine(start, { x: 1, y: 0 }, layer);
+      const text = '%%'.repeat(100);
+      w.addText({ x: 0, y: 1 }, text, 1, layer);
+      w.addText({ x: 0, y: 2 }, text, 1, layer);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('non-finite coordinate'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('R12 255-byte limit'));
+      expect(count(w)).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('DxfWriter %% control codes (#12704)', () => {
+  it('writes text that reads back as typed, %% sequences included', () => {
+    const typed = ['Rev %%u2, 50%%c', '100%', '%%%', 'a%%', '45%%d'];
+    const w = new DxfWriter();
+    const layer = w.layer('T', '#000000');
+    typed.forEach((text, i) => w.addText({ x: 0, y: i }, text, 0.25, layer));
+    const dxf = w.toString();
+    const read = parseDxf(dxf).entities.filter((e): e is DxfTextEntity => e.kind === 'text').map((e) => e.text);
+    expect(read).toEqual(typed);
+    expect(dxf).toContain('\n1\n100%\n'); // a lone percent is literal already
+  });
+
+  it('keeps escaped TEXT within the R12 255-byte string limit, cut between whole codes', () => {
+    const typed = ['%%'.repeat(100), 'a%%'.repeat(100), 'ș'.repeat(100), '\\U+'.repeat(100)];
+    const w = new DxfWriter();
+    const layer = w.layer('T', '#000000');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      typed.forEach((text, i) => w.addText({ x: 0, y: i }, text, 0.25, layer));
+      expect(warn).toHaveBeenCalledTimes(1); // once per document
+    } finally {
+      warn.mockRestore();
+    }
+    const dxf = w.toString();
+    const lines = dxf.split('\n');
+    const written = lines.filter((_, i) => i % 2 === 1 && lines[i - 1] === '1' && lines[i - 3] === '40');
+    expect(written).toHaveLength(typed.length);
+    for (const value of written) expect(encodeDxfCp1252(value).bytes.length).toBeLessThanOrEqual(255);
+    const read = parseDxf(dxf).entities.filter((e): e is DxfTextEntity => e.kind === 'text').map((e) => e.text);
+    read.forEach((text, i) => {
+      expect(typed[i].startsWith(text)).toBe(true); // a clean prefix: no half-written `%%%`
+      expect(text.length).toBeGreaterThan(30);
+    });
+  });
+
+  it('cuts padding before content, so a label padded past the limit keeps its text', () => {
+    const w = new DxfWriter();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      w.addText({ x: 0, y: 0 }, ' '.repeat(260) + 'Room 101', 0.25, w.layer('T', '#000000'), { fitTo: { x: 10, y: 0 } });
+      expect(warn).not.toHaveBeenCalled(); // only padding was lost
+    } finally {
+      warn.mockRestore();
+    }
+    const read = parseDxf(w.toString()).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(read.map((e) => [e.text, e.fitWidth])).toEqual([['Room 101', undefined]]); // not stretched over the padding's span
+  });
+
+  it('writes a label cut to the R12 limit unfitted, not stretched over the full label\'s span', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('T', '#000000');
+    w.addText({ x: 0, y: 0 }, 'a'.repeat(300), 0.25, layer, { fitTo: { x: 10, y: 0 } });
+    w.addText({ x: 0, y: 1 }, 'a'.repeat(30), 0.25, layer, { fitTo: { x: 10, y: 1 } });
+    const [cut, kept] = parseDxf(w.toString()).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(cut.text).toBe('a'.repeat(255));
+    expect(cut.fitWidth).toBeUndefined();
+    expect(kept.fitWidth).toBeCloseTo(10);
   });
 });

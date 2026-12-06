@@ -175,8 +175,8 @@ describe('armColdSceneCapture (W2)', () => {
       getCamera: () => ({ getSceneBounds: () => BOUNDS, getOrbitAnchorBounds: () => null }) } as unknown as Renderer;
     takeSceneSnapshotGeometry([], 0, big, refs() as never, true);
     const huge = { byteLength: SNAPSHOT_CAPTURE_MAX_BYTES + 1 } as Uint8Array;
-    onCaptured!({ policy: 'p', pieceCount: 1, nextSplitId: 1, sharedFrameOrigins: [], activeBuckets: [], batches: [{ key: 'k', color: RED, vertexBytes: 0,
-      expressIds: new Uint32Array(1), ordinals: new Uint32Array(1), vertexData: huge, indices: new Uint32Array(3) }] }, [], () => true);
+    onCaptured!({ policy: 'p', pieceCount: 1, paged: new Uint32Array(0), nextSplitId: 1, sharedFrameOrigins: [], activeBuckets: [], batches: [{ key: 'k', color: RED, vertexBytes: 0,
+      expressIds: new Uint32Array(1), ordinals: new Uint32Array(1), pieceIndexCounts: new Uint32Array([3]), vertexData: huge, indices: new Uint32Array(3) }] }, [], () => true);
     assert.deepEqual(outcomes(), ['not-captured:over-cap']);
   });
 

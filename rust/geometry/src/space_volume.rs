@@ -59,16 +59,24 @@ impl<'a> SpaceVolume<'a> {
         self.mesh.indices.len() / 3
     }
 
+    pub(crate) fn bounds_contains(&self, point: [f64; 3]) -> bool {
+        self.local_bounds_contains(Vector3::from(point) - Vector3::from(self.mesh.origin))
+    }
+
+    fn local_bounds_contains(&self, point: Vector3<f64>) -> bool {
+        (0..3).all(|axis| {
+            point[axis] >= self.low[axis] - SPATIAL_PROBE_SURFACE_EPS_M
+                && point[axis] <= self.high[axis] + SPATIAL_PROBE_SURFACE_EPS_M
+        })
+    }
+
     /// Tests a point in the same rebased frame as the mesh origin.
     pub fn classify(&self, point: [f64; 3]) -> SpaceMembership {
         if point.iter().any(|value| !value.is_finite()) {
             return SpaceMembership::Indeterminate;
         }
         let point = Vector3::from(point) - Vector3::from(self.mesh.origin);
-        if (0..3).any(|axis| {
-            point[axis] < self.low[axis] - SPATIAL_PROBE_SURFACE_EPS_M
-                || point[axis] > self.high[axis] + SPATIAL_PROBE_SURFACE_EPS_M
-        }) {
+        if !self.local_bounds_contains(point) {
             return SpaceMembership::Outside;
         }
 

@@ -62,6 +62,14 @@ describe('takeSceneSnapshotGeometry', () => {
     assert.equal(again.cameraFittedRef.current, false);
   });
 
+  it('a committed hydration keeps the written load\'s fit box for Home, not the full scene box (type-hidden elements stay unframed)', () => {
+    const fitBounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 0.5, y: 0.5, z: 0.5 } };
+    setPendingSceneSnapshot(adoption, () => {}, { fitBounds, sceneBounds: bounds, orbitAnchorBounds: null });
+    const claimed = refs();
+    assert.equal(take([mesh()], 0, claimed), true);
+    assert.equal(claimed.geometryBoundsRef.current, fitBounds);
+  });
+
   it('#10937 a committed hydration records exactly what the scene now draws (the route step never sees it)', () => {
     const geometry = [mesh(), mesh()];
     noteSceneGeometry([]);

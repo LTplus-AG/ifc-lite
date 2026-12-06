@@ -106,6 +106,7 @@ fn collect_door_topology(
     content: &[u8],
     scanned: &mut Scanned<'_>,
     sink: &mut dyn ProcessingSink,
+    spatial: bool,
 ) {
     let mut inputs = crate::door_topology::DoorTopologyInputs::default();
     inputs.collect(
@@ -113,6 +114,7 @@ fn collect_door_topology(
         &scanned.spans.fills_rels,
         &scanned.spans.void_rels,
         &mut scanned.decoder,
+        spatial,
     );
     inputs.collect_boundaries(content, &mut scanned.decoder);
     scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
@@ -150,7 +152,7 @@ pub(super) fn resolve<'c>(
 
     let (skipped_entity_ids, filtered_void_index) = filter_phase(req, &mut scanned);
     if req.door_topology {
-        collect_door_topology(content, &mut scanned, sink);
+        collect_door_topology(content, &mut scanned, sink, req.spatial_topology);
     }
     let schema_version = detect_schema_version(content).to_string();
     let geometry_entity_count = scanned.jobs.len();

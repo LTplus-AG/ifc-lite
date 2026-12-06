@@ -44,13 +44,15 @@ export function sunDirectionForTimeOfDay(hours: number): SunTimeResult {
   const f = (clamped - SUN_DAY_START) / (SUN_DAY_END - SUN_DAY_START);
   const altitudeDeg = Math.max(MIN_ALTITUDE_DEG, MAX_ALTITUDE_DEG * Math.sin(Math.PI * f));
   const el = (altitudeDeg * Math.PI) / 180;
-  // a: 0 (east, +X) → π (west, −X); the noon lean is toward −Z ("south").
+  // a: 0 (east, +X) → π (west, −X); the noon lean is toward +Z, south. The
+  // georeferenced study maps north to −Z (geo/solar-direction.ts), so a
+  // northern-hemisphere noon sun stands over +Z; this arc must agree with it.
   const a = Math.PI * f;
   const cosEl = Math.cos(el);
   const sunDirection: [number, number, number] = [
     cosEl * Math.cos(a),
     Math.sin(el),
-    -cosEl * Math.sin(a),
+    cosEl * Math.sin(a),
   ];
   return { sunDirection, altitudeDeg };
 }

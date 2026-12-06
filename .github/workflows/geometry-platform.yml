@@ -33,7 +33,10 @@ name: Geometry platform (native adapter)
 on:
   pull_request:
     # `labeled` lets the label start the job on the current commit.
-    types: [opened, synchronize, reopened, labeled]
+    # `ready_for_review`: the labelled-PR branch of every job's `if:` skips
+    # drafts (runner capacity for the merge queue), so leaving draft starts it.
+    # A batch call from test.yml (`inputs.batch`) never reaches that branch.
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       # Every crate in the retained engine's path-dependency closure, derived from
       # the Cargo manifests and held by scripts/check-native-adapter-triggers.mjs.
@@ -228,6 +231,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')))
     # At job level, because a workflow-level group would let a skipped run cancel
     # this one. A new commit makes the PR's running job worthless; nightly and
@@ -696,6 +700,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -905,6 +910,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1059,6 +1065,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1148,6 +1155,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1328,6 +1336,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1470,6 +1479,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1639,6 +1649,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1694,6 +1705,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:

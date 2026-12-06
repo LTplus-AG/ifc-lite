@@ -85,11 +85,24 @@ describe('the catalogue a build publishes', () => {
     assert.equal(new Set(FEATURE_GROUPS.map((group) => group.id)).size, FEATURE_GROUPS.length);
   });
 
-  it('is the features.json document a host reads: version, groups and four keys per feature', () => {
+  it('is the features.json document a host reads: version, groups and the keys of each feature', () => {
     const document = featureCatalogueDocument();
     assert.equal(document.version, 1);
-    assert.deepEqual(Object.keys(document.features[0]).sort(), ['description', 'group', 'id', 'label']);
+    assert.deepEqual(Object.keys(document.features[0]).sort(), ['description', 'group', 'id', 'label', 'translations']);
     assert.deepEqual(document.groups.map((group) => group.id), FEATURE_GROUPS.map((group) => group.id));
+  });
+
+  it('carries German text for every group and feature', () => {
+    const document = featureCatalogueDocument();
+    for (const group of document.groups) assert.ok(group.translations.de.label.trim(), `${group.id} has a German label`);
+    for (const feature of document.features) {
+      assert.ok(feature.translations.de.label.trim() && feature.translations.de.description.trim(), `${feature.id} has German text`);
+    }
+  });
+
+  it('marks the features that concern the deployment rather than the users\' work', () => {
+    const deployment = featureCatalogueDocument().features.filter((feature) => feature.audience === 'deployment').map((feature) => feature.id);
+    assert.deepEqual(deployment, ['privacy.analytics', 'privacy.vercel-analytics', 'privacy.notice', 'privacy.third-party', 'help.product-links']);
   });
 });
 

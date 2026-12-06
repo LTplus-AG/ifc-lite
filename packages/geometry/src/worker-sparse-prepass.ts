@@ -96,7 +96,7 @@ export function runSparsePrepass(
   msg: GeometryWorkerPrePassSparseMessage,
   emit: (event: Record<string, unknown>) => void,
 ): void {
-  const api = ifcApi as unknown as SparsePrepassApi;
+  const api: SparsePrepassApi = ifcApi;
   const source = byteSourceFromBacking(msg.source, 16 * 1024 * 1024);
   const index: OutOfCoreIndex = {
     ids: msg.sortedIds,

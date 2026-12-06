@@ -839,6 +839,7 @@ let batchSizing: BatchSizingConfig = DEFAULT_BATCH_SIZING;
 let adaptiveBatchJobs = batchSizing.maxJobs;
 
 const inCallHeartbeat = createInCallHeartbeat(postWorkerHeartbeat);
+const postWorkerMessage = (msg: unknown): void => { (self as unknown as Worker).postMessage(msg); };
 
 function startSession(input: {
   sharedBuffer?: SharedArrayBuffer;
@@ -1515,7 +1516,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
 
     if (e.data.type === 'prepass-streaming-sparse') {
       const ifcApi = await ensureInit();
-      (self as unknown as Worker).postMessage({ type: 'prepass-progress', phase: 'parsing' });
+      postWorkerMessage({ type: 'prepass-progress', phase: 'parsing' });
       runSparsePrepass(ifcApi, e.data, (event) => {
         annotatePrepassComplete(ifcApi, event);
         postPrepassEvent(event);
@@ -1526,7 +1527,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'scan-file-shard') {
       const ifcApi = await ensureInit();
       sourcePreparedForStream = false;
-      const res = await scanFileShard(ifcApi as unknown as ShardScanApi, e.data.file, e.data.rangeStart, e.data.rangeEnd);
+      const res = await scanFileShard(ifcApi, e.data.file, e.data.rangeStart, e.data.rangeEnd);
       postShardResult(e.data.shardIndex, res);
       return;
     }
@@ -1593,7 +1594,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
       } else {
         await ensureInit();
       }
-      (self as unknown as Worker).postMessage({ type: 'ready' });
+      postWorkerMessage({ type: 'ready' });
       return;
     }
 

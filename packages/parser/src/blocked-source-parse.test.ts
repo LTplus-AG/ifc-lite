@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { BlockStore } from './block-store.js';
-import { ColumnarParser, extractPropertiesOnDemand } from './columnar-parser.js';
+import { extractPropertiesOnDemand } from './columnar-parser.js';
+import { IfcParser } from './ifc-parser.js';
 import { sourceBytesFromTransferable } from './source-bytes.js';
 
 const SAMPLE_IFC = `ISO-10303-21;
@@ -94,9 +95,9 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       contentKey: 'test-lz4-key',
     });
 
-    const parser = new ColumnarParser();
-    const contiguous = await parser.parse(raw.buffer.slice(0));
-    const blocked = await parser.parse(blockedSource);
+    const parser = new IfcParser();
+    const contiguous = await parser.parseColumnar(raw.buffer.slice(0));
+    const blocked = await parser.parseColumnar(blockedSource);
 
     expect(blocked.entityCount).toBe(contiguous.entityCount);
     expect(blocked.entities.count).toBe(contiguous.entities.count);

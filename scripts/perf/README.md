@@ -13,10 +13,11 @@ bundles left the tree in #9054.
 **Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**
 Keeping the renderer's existing 12-byte quantized / 28-byte f32 vertex, u32
 index, and 88-byte instance draw layouts while compressing CPU→GPU staging cut
-Snowdon's streaming-load `GPUQueue.writeBuffer` payload by roughly an order of
-magnitude, shortened streaming-load main-thread time, and cut orbit GPU writes
-by more than an order of magnitude, while preserving pixel parity on home and
-post-orbit framebuffers and keeping eager viewer JS under the bundle ceiling.
+Snowdon's streaming-load `GPUQueue.writeBuffer` payload by well over half an
+order of magnitude (under 5 MiB), shortened streaming-load main-thread time,
+and cut orbit GPU writes by more than an order of magnitude, while preserving
+bit-exact vertex/matrix reconstruction, pixel parity on home and post-orbit
+framebuffers, and eager viewer JS under the bundle ceiling.
 
 What drove the gain:
 - **Gating streaming fragments while quantized pipelines validate** and awaiting

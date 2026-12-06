@@ -237,12 +237,13 @@ export function analyzeConversionLoss(
   if (fromSchema !== toSchema) {
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
+    const prePasses = options.sourcePrePasses !== false;
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
-    try { tessellated = inventory && options.sourcePrePasses !== false && previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
+    try { if (inventory && prePasses) tessellated = previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
       console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
       inventory = undefined; // the other record readers would fail the same way
     }
-    const curves = inventory && options.sourcePrePasses !== false && previewIndexedCurves(inventory, fromSchema, toSchema); // #12611: as the export reads them
+    const curves = inventory && prePasses ? previewIndexedCurves(inventory, fromSchema, toSchema) : undefined; // #12611: as the export reads them
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).

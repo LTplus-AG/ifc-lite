@@ -226,9 +226,9 @@ export function createExpandedTemplateIndexBuffer(
 
 /** Encode an exact `{0, ±1}` basis column as 3 bits `(row | (neg << 2))`, or -1 if non-basis. */
 function colAxisCode(a: number, b: number, c: number): number {
-  if ((a === 1 || a === -1) && b === 0 && c === 0) return a < 0 ? 4 : 0;
-  if (a === 0 && (b === 1 || b === -1) && c === 0) return b < 0 ? 5 : 1;
-  if (a === 0 && b === 0 && (c === 1 || c === -1)) return c < 0 ? 6 : 2;
+  if ((a === 1 || a === -1) && Object.is(b, 0) && Object.is(c, 0)) return a < 0 ? 4 : 0;
+  if (Object.is(a, 0) && (b === 1 || b === -1) && Object.is(c, 0)) return b < 0 ? 5 : 1;
+  if (Object.is(a, 0) && Object.is(b, 0) && (c === 1 || c === -1)) return c < 0 ? 6 : 2;
   return -1;
 }
 
@@ -279,7 +279,7 @@ export function encodeExpandInstanceRecords(
   const perms = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
     const o = i * 22;
-    if (sf[o + 3] !== 0 || sf[o + 7] !== 0 || sf[o + 11] !== 0 || sf[o + 15] !== 1) return false;
+    if (!Object.is(sf[o + 3], 0) || !Object.is(sf[o + 7], 0) || !Object.is(sf[o + 11], 0) || sf[o + 15] !== 1) return false;
     const r = sf[o + 17], g = sf[o + 18], b = sf[o + 19], a = sf[o + 20];
     if (!(r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1 && a >= 0 && a <= 1)) return false;
     const ua = Math.round(a * 65535);

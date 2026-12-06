@@ -17,6 +17,7 @@ import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
 import { Scene } from './scene.js';
 import { createSceneBatch } from './scene-batch-upload.js';
+import { uploadInstancedTemplate, type InstanceUploadHost } from './scene-instance-upload.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import {
   createInstancedRteDeltaStream,
@@ -47,7 +48,7 @@ interface MockBuffer {
 function createComputeMockDevice() {
   const writes: Array<{ label: string; bytes: number; offset: number; data: Uint8Array; buffer: MockBuffer }> = [];
   const copies: Array<{ src: MockBuffer; dst: MockBuffer; size: number }> = [];
-  const dispatches: Array<{ pass: string; wx: number; wy: number }> = [];
+  const dispatches: Array<{ pass: string; wx: number; wy: number; buffers: MockBuffer[] }> = [];
   const buffers: MockBuffer[] = [];
   let submits = 0;
 
@@ -72,17 +73,20 @@ function createComputeMockDevice() {
     createBindGroupLayout: (desc: { label?: string }) => ({ label: desc.label ?? '' }),
     createPipelineLayout: () => ({}),
     createComputePipeline: (desc: { label?: string }) => ({ label: desc.label ?? '' }),
-    createBindGroup: () => ({}),
+    createBindGroup: (desc: GPUBindGroupDescriptor) => ({
+      buffers: Array.from(desc.entries, (e) => (e.resource as GPUBufferBinding).buffer as unknown as MockBuffer),
+    }),
     createCommandEncoder: () => ({
       copyBufferToBuffer(src: GPUBuffer, _so: number, dst: GPUBuffer, _do: number, size: number) {
         copies.push({ src: src as unknown as MockBuffer, dst: dst as unknown as MockBuffer, size });
       },
       beginComputePass(desc?: { label?: string }) {
         const label = desc?.label ?? '';
+        let boundBuffers: MockBuffer[] = [];
         return {
           setPipeline() {},
-          setBindGroup() {},
-          dispatchWorkgroups(wx: number, wy = 1) { dispatches.push({ pass: label, wx, wy }); },
+          setBindGroup(_idx: number, bg: { buffers?: MockBuffer[] }) { boundBuffers = bg?.buffers ?? []; },
+          dispatchWorkgroups(wx: number, wy = 1) { dispatches.push({ pass: label, wx, wy, buffers: boundBuffers }); },
           end() {},
         };
       },
@@ -189,8 +193,9 @@ describe('GPU write reduction pipeline', () => {
     // codec runtime is preloaded through the real public entry point.
     const canvas = { width: 64, height: 64, getBoundingClientRect: () => ({ width: 64, height: 64 }) } as unknown as HTMLCanvasElement;
     const renderer = new Renderer(canvas);
-    const dev = renderer['device'] as unknown as { init: () => Promise<void> };
-    dev.init = async () => { throw new Error('preload-only'); };
+    const dev = renderer['device'] as unknown as { init: () => Promise<void>; getMaxTextureDimension: () => number };
+    dev.init = async () => {};
+    dev.getMaxTextureDimension = () => { throw new Error('preload-only'); };
     await renderer.init().catch(() => {});
     renderer.destroy();
   });
@@ -236,6 +241,13 @@ describe('GPU write reduction pipeline', () => {
     const assembly = new StreamAssembly();
     const m1 = makeBox(1, 0);
     const m2 = makeBox(2, 3);
+    // Give m2 a distinct valid triangle order so frag2's index payload differs from frag1's.
+    const revIdx = new Uint32Array(m2.indices.length);
+    for (let t = 0; t < m2.indices.length; t += 3) {
+      const src = m2.indices.length - 3 - t;
+      revIdx[t] = m2.indices[src]!; revIdx[t + 1] = m2.indices[src + 1]!; revIdx[t + 2] = m2.indices[src + 2]!;
+    }
+    m2.indices = revIdx;
     const lattice = assembly.latticeFor('b');
     const frag1 = createSceneBatch([m1], GREY, mock.device, fakePipeline, {
       id: 1, colorKey: 'f1', origin: [0, 0, 0], quantized: 'auto', lod: false, copySource: true, lattice,
@@ -254,7 +266,9 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(assembled, 'fragments assemble cleanly');
     const rawIndexBytes = 2 * 36 * 4;
     assert.ok(mock.copies.length >= 3, 'copies both vertex runs and zero-base index run on GPU');
-    assert.ok(mock.dispatches.some((d) => d.pass === 'index-rebase-pass'), 'rebases second run indices on GPU');
+    const rebaseDispatch = mock.dispatches.find((d) => d.pass === 'index-rebase-pass');
+    assert.ok(rebaseDispatch, 'rebases second run indices on GPU');
+    assert.equal(rebaseDispatch.buffers[1], frag2.indexBuffer as unknown, 'rebase pass binds frag2 indexBuffer, not frag1');
     const indexWrites = mock.writes.filter((w) => w.label !== 'mesh-uniform-arena');
     const written = indexWrites.reduce((s, w) => s + w.bytes, 0);
     assert.ok(written < rawIndexBytes, `expected GPU rebase uploads (${written} B) < raw u32 indices (${rawIndexBytes} B)`);
@@ -286,6 +300,36 @@ describe('GPU write reduction pipeline', () => {
     scene.addInstancedShard(mock.device, scaled, 0);
     assert.ok(mock.writes.some((w) => w.label === 'inst-rec-64b'), 'sub-1e-6 scale falls back to bit-exact 64B affine');
     assert.ok(!mock.writes.some((w) => w.label === 'inst-rec-32b'), 'does not quantize scaled matrix to axis-aligned code');
+
+    // Negative zero (-0) in an off-axis entry must fall back to 64B affine so float bits stay exact.
+    mock.resetCounters();
+    const box = makeBox(1, 0, 0, 0);
+    const negInstBuf = new ArrayBuffer(88);
+    const nf = new Float32Array(negInstBuf);
+    const nu = new Uint32Array(negInstBuf);
+    nf.set([1, -0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    nu[16] = 777;
+    nf.set([0.5, 0.6, 0.7, 1], 17);
+    uploadInstancedTemplate(
+      scene as unknown as InstanceUploadHost,
+      mock.device,
+      {
+        templateIndex: 0,
+        positions: box.positions,
+        normals: box.normals,
+        indices: box.indices,
+        origin: [0, 0, 0],
+        instanceBuffer: negInstBuf,
+        instanceCount: 1,
+        entityIds: new Uint32Array([777]),
+        canonicalAnchors: new Float64Array([0, 0, 0]),
+        canonicalMatrixTranslations: new Float32Array([0, 0, 0]),
+      },
+      0,
+      { selected: new Set(), overridden: new Set() },
+    );
+    assert.ok(mock.writes.some((w) => w.label === 'inst-rec-64b'), 'off-axis -0 falls back to bit-exact 64B affine');
+    assert.ok(!mock.writes.some((w) => w.label === 'inst-rec-32b'), 'does not collapse -0 to +0 in 32B axis code');
   });
 
   it('scopes dictionary release on Scene.clear() strictly to that scene device', () => {
@@ -462,6 +506,7 @@ describe('GPU write reduction pipeline', () => {
     };
     for (let d = 0; d < descW.bytes / 32; d++) {
       const o = d * 8;
+      assert.equal(descU32[o + 7]! & 3, 0, 'half-step repeated boxes must use dictionary mode 0, not raw mode 1');
       const srcOff = descU32[o]!, dstEnd = descU32[o + 1]!, dstOff = descU32[o + 2]!, lane = descU32[o + 3]!;
       const offX = descF32[o + 4]!, offY = descF32[o + 5]!, offZ = descF32[o + 6]!;
       for (let i = dstOff; i < dstEnd; i++) {
@@ -633,15 +678,32 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(boundBeforeSubmit[0]?.destroyed, true, 'retired failed vertex buffer is destroyed after submit');
     assert.equal(origBuf.destroyed, true, 'committed grow destroys old backing after copy submit');
 
-    // Now test submit failure during grow: old live backing must stay alive and be restored.
+    // Now test submit failure during grow + plain template: old live backing stays alive,
+    // no stale instancedEntityMap entries are published, and failed plain template is not exposed.
     mock.device.createBuffer = origCreate;
     const preFailBuf = liveBefore.instanceBuffer as unknown as MockBuffer;
     const preFailCount = liveBefore.instanceCount;
+    const preFailTemplateLen = scene['instancedTemplates'].length;
+    const preFailMapSize = scene['instancedEntityMap'].size;
     mock.device.queue.submit = () => { throw new Error('boom-submit'); };
-    assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(1, 20, false, 'grow-key'), 0), /boom-submit/);
+    const failKeyed = makeInstancedShard(1, 20, false, 'grow-key');
+    const failPlain = makeInstancedShard(1, 2, false);
+    const failShard = {
+      templates: [...failKeyed.templates, ...failPlain.templates],
+      instances: [
+        ...failKeyed.instances.map((inst, idx) => ({ ...inst, entityId: 90000 + idx })),
+        ...failPlain.instances.map((inst, idx) => ({ ...inst, templateIndex: 1, entityId: 95000 + idx })),
+      ],
+      templateKeys: ['grow-key', ''],
+    } as unknown as DecodedInstancedShard;
+    assert.throws(() => scene.addInstancedShard(mock.device, failShard, 0), /boom-submit/);
     assert.equal(liveBefore.instanceBuffer as unknown, preFailBuf, 'restores original live instanceBuffer when grow submit fails');
     assert.equal(preFailBuf.destroyed, false, 'keeps original live instanceBuffer alive on submit failure');
     assert.equal(liveBefore.instanceCount, preFailCount, 'restores pre-grow instanceCount on submit failure');
+    assert.equal(scene['instancedTemplates'].length, preFailTemplateLen, 'does not publish plain template when submit fails');
+    assert.equal(scene['instancedEntityMap'].size, preFailMapSize, 'does not leak stale instancedEntityMap entries on submit failure');
+    assert.equal(scene['instancedEntityMap'].has(90000), false, 'failed keyed grow append entity is absent from instancedEntityMap');
+    assert.equal(scene['instancedEntityMap'].has(95000), false, 'failed plain template entity is absent from instancedEntityMap');
   });
 
   it('flushes already-registered templates in addInstancedShard when a later template throws', () => {

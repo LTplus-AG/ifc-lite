@@ -18,7 +18,7 @@ export function beginInstancedUploadBatch(device: GPUDevice): InstancedUploadBat
 }
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
-import { createInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
+import { createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
 import {
   foldOccurrenceWorldBox,
   INSTANCE_COLOR_OFFSET,
@@ -147,28 +147,43 @@ export function uploadInstancedTemplate(
     }
     throw error;
   }
-  const templateIndex = host.instancedTemplates.length;
-  const template: InstancedTemplateGPU = {
-    modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
-    canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
+  const finalIndexBuffer = indexBuffer!;
+  const finalInstanceBuffer = instanceBuffer!;
+  const commit = (): void => {
+    const templateIndex = host.instancedTemplates.length;
+    const template: InstancedTemplateGPU = {
+      modelIndex, vertexBuffer, indexBuffer: finalIndexBuffer, indexCount: t.indices.length, instanceBuffer: finalInstanceBuffer, instanceCount: t.instanceCount,
+      canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
+    };
+    host.instancedTemplates[templateIndex] = template;
+    const box = templateLocalBox(t.positions);
+    // Retain the compact CPU geometry + the packed instance records (mat4 per
+    // occurrence) so CPU consumers can reach instanced geometry without a full
+    // per-occurrence MeshData each. These are references into the decoded shard.
+    // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
+    host.instancedTemplateCpu[templateIndex] = {
+      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
+      canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
+      localMin: box.min, localMax: box.max,
+    };
+    const pool = host.instancePool.ensure(device);
+    const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
+    const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
+    registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
+    if (pool && poolRadii) {
+      template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer: finalIndexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
+    }
   };
-  host.instancedTemplates[templateIndex] = template;
-  const box = templateLocalBox(t.positions);
-  // Retain the compact CPU geometry + the packed instance records (mat4 per
-  // occurrence) so CPU consumers can reach instanced geometry without a full
-  // per-occurrence MeshData each. These are references into the decoded shard.
-  // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
-  host.instancedTemplateCpu[templateIndex] = {
-    modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
-    canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
-    localMin: box.min, localMax: box.max,
-  };
-  const pool = host.instancePool.ensure(device);
-  const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
-  const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
-  registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
-  if (pool && poolRadii) {
-    template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
+  if (batch) {
+    batch.onCommitted.push(commit);
+    batch.onSubmitFailed.push(() => {
+      vertexBuffer.destroy();
+      finalIndexBuffer.destroy();
+      finalInstanceBuffer.destroy();
+      destroyInstancedRteDeltaStream(rteDeltas);
+    });
+  } else {
+    commit();
   }
 }
 

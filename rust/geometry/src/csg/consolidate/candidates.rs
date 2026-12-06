@@ -36,18 +36,8 @@ use nalgebra::Vector3;
 // bucket's kept corners unconditionally cost +61% geometry time on
 // ISSUE_129 (1014 -> 1634 ms) for a map that ~85% of hosts never consult.
 pub(super) fn emit(planned: &mut Planned, buckets: &Buckets, supported: &supported_cells::Supported) -> Option<Mesh> {
-    emit_with_baseline_hook(planned, buckets, supported, |_, _| {})
-}
-
-pub(super) fn emit_with_baseline_hook(
-    planned: &mut Planned,
-    buckets: &Buckets,
-    supported: &supported_cells::Supported,
-    mut on_baseline_ready: impl FnMut(&[super::conform::PlanBucket], &rustc_hash::FxHashSet<u32>),
-) -> Option<Mesh> {
     let Planned { plans, supported_bids, retained_cells } = planned;
     let (mut output, base_complete) = emit_plans(plans, false);
-    on_baseline_ready(plans, supported_bids);
     supported_cells::append_mesh(&mut output, retained_cells);
     // A region that failed to triangulate is skipped, so an incomplete baseline
     // can be missing a whole closed component while still reading as watertight.

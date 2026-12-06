@@ -61,8 +61,10 @@ impl Interner {
             _ => None,
         };
         if let Some(key) = exp_key {
-            if let Some(&vid) = self.explicit_map.get(&key) {
-                return vid;
+            if !self.explicit_map.is_empty() {
+                if let Some(&vid) = self.explicit_map.get(&key) {
+                    return vid;
+                }
             }
         }
         let new_lam_iv = interval::ilambda_cached(&p);
@@ -89,7 +91,9 @@ impl Interner {
             Ok(idx) => {
                 let vid = self.sorted[idx];
                 if let Some(key) = exp_key {
-                    self.explicit_map.insert(key, vid);
+                    if self.points.len() >= 16 {
+                        self.explicit_map.insert(key, vid);
+                    }
                 }
                 vid
             }
@@ -100,7 +104,9 @@ impl Interner {
                 self.lambdas_iv.push(new_lam_iv);
                 self.sorted.insert(idx, vid);
                 if let Some(key) = exp_key {
-                    self.explicit_map.insert(key, vid);
+                    if self.points.len() >= 16 {
+                        self.explicit_map.insert(key, vid);
+                    }
                 }
                 vid
             }

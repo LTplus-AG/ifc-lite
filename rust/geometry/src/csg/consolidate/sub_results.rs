@@ -46,7 +46,6 @@ struct SharedState {
 pub(super) struct SubResults {
     results: Vec<((bool, bool, bool), Mesh)>,
     shared: Option<SharedState>,
-    reused: bool,
 }
 
 impl SubResults {
@@ -81,17 +80,13 @@ impl SubResults {
         self.shared.as_ref().map_or(&[], |s| s.baseline_plans.as_slice())
     }
 
-    /// Snapshot newly-computed non-supported baseline plans (post-CDT, pre-conform)
-    /// when recursive sub-passes may reuse them.
+    /// Snapshot non-supported baseline plans (post-CDT, with conformed copies
+    /// reset to their untouched baseline rings) lazily right before recursing.
     pub(super) fn record_baseline_plans(
         &mut self,
         plans: &[PlanBucket],
         supported_bids: &FxHashSet<u32>,
-        may_recurse: bool,
     ) {
-        if !may_recurse && !self.reused {
-            return;
-        }
         let Some(shared) = self.shared.as_mut() else { return; };
         for plan in plans {
             if supported_bids.contains(&plan.bid) {
@@ -99,7 +94,16 @@ impl SubResults {
             }
             if let Some(slot) = shared.baseline_plans.get_mut(plan.bid as usize) {
                 if slot.is_none() {
-                    *slot = Some(plan.clone());
+                    let mut clean = plan.clone();
+                    clean.raw_conformed = None;
+                    for r in &mut clean.regions {
+                        if r.changed {
+                            r.outer_conformed = r.outer.clone();
+                            r.holes_conformed = r.holes.clone();
+                            r.changed = false;
+                        }
+                    }
+                    *slot = Some(clean);
                 }
             }
         }
@@ -116,7 +120,6 @@ impl SubResults {
         usage: ConsolidationUse,
         preserve_connected: bool,
     ) -> Mesh {
-        self.reused = true;
         let key = (preserve_supported, preserve_folds, preserve_connected);
         if let Some((_, known)) = self.results.iter().find(|(seen, _)| *seen == key) {
             return known.clone();

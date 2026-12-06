@@ -11,7 +11,9 @@
  * slices in file order with first-wins precedence.
  */
 
-export const SHARD_MIN_BYTES = 2 * 1024 * 1024;
+// Match `packages/geometry/src/geometry-parallel.ts` (`SHARD_MIN_BYTES = 8 MiB`)
+// so small/medium files skip multi-round-trip worker shard IPC overhead.
+export const SHARD_MIN_BYTES = 8 * 1024 * 1024;
 
 const PREPASS_CLASS_CODE_MASK = 0x3f;
 export const PREPASS_CLASS_STYLED_ITEM = 4;

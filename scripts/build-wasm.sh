@@ -127,10 +127,15 @@ if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --release \
   $FEATURES \
   -- --config 'profile.release.package.ifc-lite-export.opt-level="s"' \
-    --config 'profile.release.package.ifc-lite-landxml.opt-level="s"' \
+    --config 'profile.release.package.ifc-lite-landxml.opt-level="z"' \
     --config 'profile.release.package.ifc-lite-clash.opt-level="s"' \
     --config 'profile.release.package.quick-xml.opt-level="s"' \
     --config 'profile.release.package.png.opt-level="s"' \
+    --config 'profile.release.package.fdeflate.opt-level="s"' \
+    --config 'profile.release.package.flate2.opt-level="s"' \
+    --config 'profile.release.package.miniz_oxide.opt-level="s"' \
+    --config 'profile.release.package.serde_json.opt-level="s"' \
+    --config 'profile.release.package.serde-wasm-bindgen.opt-level="s"' \
     --config 'profile.release.package.jpeg-decoder.opt-level="s"'
 then
   if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then

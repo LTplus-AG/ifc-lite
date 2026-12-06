@@ -24,6 +24,7 @@ pub(super) fn aperture_faces(
     let height_limit = portal.height / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut closest_jamb = f64::INFINITY;
+    let (mut skin_low, mut skin_high) = (f64::INFINITY, f64::NEG_INFINITY);
     for mesh in host {
         if mesh.indices.is_empty()
             || !mesh.indices.len().is_multiple_of(3)
@@ -39,15 +40,21 @@ pub(super) fn aperture_faces(
             let normal = (b - a).cross(&(c - a));
             let along_normal = x * normal.x + y * normal.y;
             let depth_normal = x * normal.y - y * normal.x;
-            // A jamb faces along the doorway's width. The host's broad
-            // faces and the opening head cannot establish its cut depth.
-            if along_normal.abs() <= depth_normal.abs().max(normal.z.abs()) {
-                continue;
-            }
             let triangle = [a, b, c].map(|point| {
                 let [dx, dy, dz] = std::array::from_fn(|i| point[i] + offset[i]);
                 [x * dx + y * dy, x * dy - y * dx, dz]
             });
+            // A jamb faces along the aperture width. The planar void-cut
+            // fallback may leave only the cut edges of the host skins.
+            if along_normal.abs() <= depth_normal.abs().max(normal.z.abs()) {
+                if depth_normal.abs() > along_normal.abs().max(normal.z.abs()) {
+                    for depth in skin_edge_depths(triangle, jamb, height_limit, across_limit) {
+                        skin_low = skin_low.min(depth);
+                        skin_high = skin_high.max(depth);
+                    }
+                }
+                continue;
+            }
             let section = clip(&clip(&triangle, 2, -height_limit, 1.0), 2, height_limit, -1.0);
             let from = |sign: f64| {
                 clip(
@@ -79,7 +86,33 @@ pub(super) fn aperture_faces(
     // The faces need not straddle the cutter's centre: an opening can
     // straddle a host face (as in the Archicad fixture) or lie mostly
     // outside the host. The caller clears from between the faces.
+    if high - low <= SPATIAL_PROBE_SURFACE_EPS_M {
+        (low, high) = (skin_low, skin_high);
+    }
     Ok((high - low > SPATIAL_PROBE_SURFACE_EPS_M).then_some([low, high]))
+}
+
+fn skin_edge_depths(
+    triangle: [[f64; 3]; 3],
+    jamb: f64,
+    height_limit: f64,
+    depth_limit: f64,
+) -> impl Iterator<Item = f64> {
+    let eps = SPATIAL_PROBE_SURFACE_EPS_M;
+    (0..3).filter_map(move |index| {
+        let [a, b, outside] = std::array::from_fn(|offset| triangle[(index + offset) % 3]);
+        let sign = a[0].signum();
+        // A vertical edge at the fitted jamb with the face extending into
+        // the wall. Edges running across the hole cannot locate the skins.
+        ((a[0].abs() - jamb).abs() <= eps
+            && (b[0] - a[0]).abs() <= eps
+            && (b[1] - a[1]).abs() <= eps
+            && outside[0] * sign > jamb + eps
+            && a[2].min(b[2]) <= height_limit
+            && a[2].max(b[2]) >= -height_limit
+            && a[1].abs() <= depth_limit)
+            .then_some(a[1])
+    })
 }
 
 /// Project all contacts through the aperture onto the width axis at the

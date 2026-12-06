@@ -187,11 +187,15 @@ fn flat_slabs_cannot_hide_a_large_step_at_a_bin_boundary_12540() {
 // #12540: an inclined underside stops below the upper walking surface.
 #[test]
 fn a_sloping_underside_does_not_connect_two_flat_treads_12540() {
-    let mut upper = block([2.2, 0., -0.02], [4.2, 1., 0.4]);
+    let mut upper = block([2.2, 0., -0.02], [2.38, 1., 0.4]);
     for index in [1, 2] {
         upper.positions[index * 3 + 2] = 0.16;
     }
-    let body = [block([0., 0., -0.2], [2.2, 1., 0.]), upper];
+    let body = [
+        block([0., 0., -0.2], [2.2, 1., 0.]),
+        upper,
+        block([2.38, 0., 0.16], [4.2, 1., 0.4]),
+    ];
     let low = block([-2., 0., 0.], [0., 1., 2.]);
     let high = block([4.2, 0., 0.4], [6., 1., 2.4]);
     assert_eq!(stair_endpoints(&body, low, high), [None, None]);

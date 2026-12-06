@@ -9,20 +9,32 @@
  * it `needs` has finished, and fails if any of them failed. A job that failed
  * in minute 10 therefore held the batch (and every batch stacked on it) until
  * the slowest job finished, an hour later. `queue_ref.fail_fast_jobs` lists the
- * jobs that aggregate gates; once one of them ends `failure` or `timed_out` on
- * the batch tip, the outcome of the aggregate is known, and this module acts
- * on it the way plan-failure.ts would act on the aggregate:
+ * jobs that aggregate gates (absent or empty: this module does nothing). Once
+ * one of them ends `failure` or `timed_out` on the tip of the bottom batch,
+ * the aggregate is certain to fail, and this module acts on it the way
+ * plan-failure.ts acts on the aggregate:
  *
- * - `pr`: eject the culprit and discard the batch now (batches above rebuild).
- * - `unknown`: ask `classify_unknown` now; an answer (or default) of `pr`
- *   ejects now. Any other answer waits for the run to finish.
- * - `flake-suspect`, `infra`: wait for the run to finish, as before. GitHub
- *   reruns failed jobs only once a run has completed. Cancelling the run to
- *   rerun it sooner would also restart every long job still going from
- *   scratch (no time saved for the slowest lane), and would turn the rerun
- *   into a cancelled-then-rerun attempt the failure policy never had to judge.
- *   The run's own result then goes through plan-failure.ts unchanged: single
- *   rerun, breaker, eject.
+ * - `pr` or `unknown`: ask `classify_unknown` now (with the kill switch on, its
+ *   default applies at once). An answer or default of `pr` ejects the culprit
+ *   and discards the batch now; any other answer waits for the run. `pr` goes
+ *   through the decision too: the aggregate's failure reaches C-5 as its
+ *   "Gate on dependencies" step, which is `unknown`, so a gated job's failure
+ *   has always been decided by `classify_unknown`. classify.ts has no `pr`
+ *   signatures; its only `pr` is the catch-all "a named step failed", which is
+ *   no stronger evidence here than there. When the run finishes, C-5 reuses
+ *   this decision instead of asking again (plan-failure.ts `askUnknown`).
+ * - `flake-suspect`, `infra`: nothing early. The run finishes and C-5 judges
+ *   the aggregate unchanged: "Gate on dependencies" is `unknown`, so a
+ *   `classify_unknown` decision, and a `flake` answer reruns the failed jobs
+ *   once. GitHub reruns failed jobs only once a run has completed. Cancelling
+ *   the run to rerun it sooner would restart every long job still going from
+ *   scratch (no time saved for the slowest lane) and add a cancelled-then-
+ *   rerun attempt the failure policy was never built to judge.
+ *
+ * Only the bottom batch (the one on `main`) fails fast. A stacked batch holds
+ * the PRs below it, so its gated job can fail because of a PR in a batch that
+ * is still testing; acting on it would eject the wrong PR. Upper batches wait
+ * for their aggregate, or are rebuilt when the batch below fails, as before.
  *
  * What counts: only jobs matching the policy list, whose latest attempt reads
  * `completed` with conclusion `failure` or `timed_out`, in a run still going
@@ -33,18 +45,17 @@
  * PR's doing.
  *
  * Records go in `batch.failures` under `early:<runId>#<attempt>`, apart from
- * the keys plan-failure.ts uses, so the aggregate's own result is still
- * judged exactly as before when the run finishes.
+ * the keys plan-failure.ts uses.
  */
 
 import { classifyBatch } from './classify.js';
 import { jobNameMatches } from './glob.js';
 import { latestJobs } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
-import { decisionVerdict, ejectCulprit, openUnknownDecision, verdictClass, type FailureOutcome } from './plan-failure.js';
+import { EARLY_KEY_PREFIX, decisionVerdict, ejectCulprit, openUnknownDecision, verdictClass, type FailureOutcome } from './plan-failure.js';
 import type { BatchMemory, JobState } from './world.js';
 
-export const EARLY_KEY_PREFIX = 'early:';
+export { EARLY_KEY_PREFIX } from './plan-failure.js';
 
 const EARLY_FAILING = new Set<JobState['conclusion']>(['failure', 'timed_out']);
 
@@ -74,7 +85,7 @@ export function earlyKey(e: EarlyFailure): string {
   return EARLY_KEY_PREFIX + e.runs.map((r) => `${r.runId}#${r.attempt}`).join(',');
 }
 
-/** Acts on an early real failure of a testing batch whose required checks are still pending. */
+/** Acts on an early real failure of the bottom testing batch, whose required checks are still pending. */
 export function handleEarlyFailure(ctx: PlanContext, b: BatchMemory): FailureOutcome {
   if (b.refSha === null) return 'keep';
   const early = earlyFailure(ctx, b.refSha);
@@ -86,24 +97,24 @@ export function handleEarlyFailure(ctx: PlanContext, b: BatchMemory): FailureOut
   if (prior?.action === 'decide') {
     const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
     if (verdict === null || verdictClass(verdict) !== 'pr') return 'keep';
-    return ejectCulprit(ctx, b, early, key, { class: 'pr', rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` }, note);
+    return ejectCulprit(ctx, b, early, key, { class: 'pr', rule: `${prior.rule}; classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` }, note);
   }
   if (prior) return 'keep';
 
-  const cls = classifyBatch(early.failed, ctx.policy);
-  if (cls.class === 'pr') return ejectCulprit(ctx, b, early, key, cls, note);
   // A job whose log excerpt was not read this tick (per-tick budget) may classify
   // differently once read: wait for it rather than open a decision on no evidence.
   if (early.failed.some((j) => j.logError?.stage === 'not-read')) return 'keep';
-  if (cls.class !== 'unknown') return 'keep';
+  const cls = classifyBatch(early.failed, ctx.policy);
+  if (cls.class !== 'pr' && cls.class !== 'unknown') return 'keep';
+  const rule = cls.class === 'pr' ? `${cls.rule}, no signature (gated by the required aggregate)` : cls.rule;
 
   const hp = ctx.policy.hooks.classifyUnknown;
   const culprit = b.entries.find((e) => !e.merged);
   // Kill switch on: nobody can answer, the default applies now.
   if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
     if (verdictClass(hp.default) !== 'pr') return 'keep';
-    return ejectCulprit(ctx, b, early, key, { class: 'pr', rule: `unknown (${cls.rule}); classify_unknown default ${hp.default}` }, note);
+    return ejectCulprit(ctx, b, early, key, { class: 'pr', rule: `${rule}; classify_unknown default ${hp.default}` }, note);
   }
-  openUnknownDecision(ctx, b, key, cls.rule, culprit);
+  openUnknownDecision(ctx, b, key, rule, culprit);
   return 'keep';
 }

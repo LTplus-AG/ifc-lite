@@ -56,7 +56,7 @@ export interface QueuePolicy {
      * acts on it before the aggregate reports (core/plan-fail-fast.ts). Only
      * jobs whose failure the aggregate turns into its own failure belong here,
      * never advisory or continue-on-error ones; test/fail-fast-jobs.test.ts
-     * checks the committed list against test.yml's `needs:`.
+     * derives the list from test.yml's `needs:` and holds the key to it.
      */
     failFastJobs: string[];
   };

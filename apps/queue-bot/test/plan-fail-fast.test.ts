@@ -13,8 +13,11 @@ import { describe, expect, it } from 'vitest';
 import { jobNameMatches } from '../src/core/glob.js';
 import { step } from '../src/core/plan.js';
 import type { Action, DoMemory, JobState, RunState, Verdict } from '../src/core/world.js';
-import { REQUIRED, T0, admitted, batch, job, memory, policy, pr, run, world } from './helpers.js';
+import { failFastPolicy } from './fixtures/fail-fast-jobs.js';
+import { REQUIRED, T0, admitted, batch, job, memory, pr, run, world as baseWorld } from './helpers.js';
 
+/** Worlds here run with fail fast on (the committed policy leaves `fail_fast_jobs` out). */
+const world: typeof baseWorld = (over = {}) => baseWorld({ policy: failFastPolicy(), ...over });
 const p1 = pr(1);
 const b1 = batch('b-0001', p1);
 const TIP = b1.refSha ?? '';
@@ -68,22 +71,43 @@ describe('fail fast: an early unknown failure', () => {
     expect(kinds(second.actions)).not.toContain('eject');
   });
 
-  it('waits for the run when the decision answers flake; the finished run then goes through the failure policy unchanged', () => {
+  it('waits for the run when the decision answers flake; the finished run then reuses the answer: one rerun, no second decision', () => {
     const { second } = answered('flake');
     expect(kinds(second.actions)).not.toContain('eject');
     expect(second.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
-    // The run finishes and the aggregate fails because of the gated job: C-5 judges the aggregate under its own key.
+    // The run finishes and the aggregate fails because of the gated job ("Gate on dependencies": unknown).
     const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
     const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
-    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ class: 'unknown', action: 'decide', decisionId: 'd-0002' });
-    expect(third.memory.batches[0].failures?.['early:100#1']).toMatchObject({ decisionId: 'd-0001' });
+    expect(kinds(third.actions)).not.toContain('requestDecision');
+    expect(third.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ class: 'flake-suspect', action: 'rerun' });
+  });
+
+  it('a decision still open when the run fails is waited on under both keys, then its pr answer ejects', () => {
+    const { first } = answered(null);
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const second = step(world({ now: T0 + 60_000, prs: [p1], runs: [done], memory: first.memory }));
+    expect(kinds(second.actions)).not.toContain('requestDecision');
+    expect(second.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0001' });
+    const m = structuredClone(second.memory);
+    m.decisions[0].answer = 'pr';
+    const third = step(world({ now: T0 + 90_000, prs: [p1], runs: [done], memory: m }));
+    expect(kinds(third.actions)).toEqual(expect.arrayContaining(['eject', 'deleteRef', 'cancelRuns']));
+  });
+
+  it('a reused early answer never overrides a real failure the finished run shows: a red required job is judged on its own', () => {
+    const { second } = answered('flake');
+    const real = job(REQUIRED[1], 'failure', { failedStep: 'Run viewer tests', logExcerpt: 'AssertionError: expected 3 to be 4' });
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), real, job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
+    expect(kinds(third.actions)).toContain('eject');
+    expect(kinds(third.actions)).not.toContain('rerunFailed');
   });
 });
 
 describe('fail fast: never early', () => {
-  it('does nothing when the policy lists no fail-fast jobs', () => {
-    const off = policy((p) => (p.queueRef.failFastJobs = []));
-    const r = step(world({ policy: off, prs: [p1], runs: [running([realJob])], memory: testing() }));
+  it('does nothing with the committed policy, which lists no fail-fast jobs', () => {
+    const r = step(baseWorld({ switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([realJob])], memory: testing() }));
     expect(kinds(r.actions)).not.toContain('eject');
     expect(kinds(r.actions)).not.toContain('cancelRuns');
   });
@@ -114,10 +138,18 @@ describe('fail fast: never early', () => {
     expect(kinds(r.actions)).not.toContain('eject');
   });
 
-  it('acts on a real failure even when an unread one sits beside it (pr outranks)', () => {
+  it('waits a tick for an unread excerpt even beside a no-signature failure: that one is only decided, never ejected outright', () => {
     const notRead = job('Lint', 'failure', { failedStep: 'oxlint', logError: { stage: 'not-read', status: null } });
     const r = step(world({ prs: [p1], runs: [running([notRead, realJob])], memory: testing() }));
-    expect(kinds(r.actions)).toContain('eject');
+    expect(kinds(r.actions)).not.toContain('requestDecision');
+    expect(kinds(r.actions)).not.toContain('eject');
+  });
+
+  it('never ejects a no-signature failure without classify_unknown while Grok can answer', () => {
+    const r = step(world({ prs: [p1], runs: [running([realJob])], memory: testing() }));
+    expect(kinds(r.actions)).toContain('requestDecision');
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.batches[0].failures?.['early:100#1']?.rule).toContain('no signature');
   });
 });
 

@@ -5,15 +5,18 @@
 import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import {
-  holdPhotoreal, photorealActive, photorealRequested, requestPhotorealStart, subscribePhotoreal, type PhotorealStartOutcome,
+  holdPhotoreal, photorealActive, photorealRequested, photorealStartTicket, requestPhotorealStart, subscribePhotoreal,
+  type PhotorealStartOutcome,
 } from '@/lib/photoreal/photoreal-state';
 
 /**
  * The automatic start still on its way, shared across panel mounts: a
  * StrictMode replay or a re-docked panel takes it over instead of reading
  * its "rendering" status as a settled start and missing an 'empty' reply.
+ * Only while it is still the live request: a stop in between (the panel
+ * closed, then reopened) cancelled it, and the new panel starts afresh.
  */
-let pendingAutoStart: Promise<PhotorealStartOutcome> | null = null;
+let pendingAutoStart: { attempt: Promise<PhotorealStartOutcome>; ticket: number } | null = null;
 
 /**
  * Render traces while its panel is shown (#12386).
@@ -83,7 +86,7 @@ export function useRenderAutoStart(
         else record.done = true;
       });
     };
-    if (!record.done && !record.trying && pendingAutoStart) follow(pendingAutoStart);
+    if (!record.done && !record.trying && pendingAutoStart?.ticket === photorealStartTicket()) follow(pendingAutoStart.attempt);
     // Rendering while shown, whoever started it, settles this panel's start:
     // after a Stop, a visibility change must not start it again. Its own try
     // reads active while it loads, before it knows the scene is empty; that
@@ -92,9 +95,10 @@ export function useRenderAutoStart(
     if (record.done || !available || models.size === 0 || photorealRequested()) return;
     if (record.scene?.every((value, i) => value === scene[i])) return;
     const attempt = startRequest({ quietWhenEmpty: true });
-    pendingAutoStart = attempt;
+    const pending = { attempt, ticket: photorealStartTicket() };
+    pendingAutoStart = pending;
     // Registered before follow's handler, so a retry it triggers sees no pending try.
-    void attempt.finally(() => { if (pendingAutoStart === attempt) pendingAutoStart = null; });
+    void attempt.finally(() => { if (pendingAutoStart === pending) pendingAutoStart = null; });
     follow(attempt);
   }, [
     record, startRequest, active, available, models, geometry, hidden, isolated,

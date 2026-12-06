@@ -137,6 +137,33 @@ describe('Render panel automatic start (#12386)', () => {
     await flush();
   });
 
+  it('a panel closed and reopened before its start settles starts afresh instead of taking over the cancelled try', async () => {
+    useViewerStore.setState(fixtureModels(fixtureModel('m1')));
+    const replies: ((outcome: 'cancelled' | 'empty') => void)[] = [];
+    const slowStart = () => {
+      publishPhotorealStatus(true, true);
+      return new Promise<'cancelled' | 'empty'>((resolve) => { replies.push(resolve); });
+    };
+    function Panel() {
+      useRenderAutoStart(true, slowStart);
+      return null;
+    }
+    const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    render(<Panel />);
+    cleanup();
+    await flush(); // the closed panel's stop lands and cancels its start
+    publishPhotorealStatus(true, false);
+    render(<Panel />);
+    await flush();
+    assert.equal(replies.length, 2, 'the reopened panel asked for its own start');
+    await act(async () => {
+      replies[0]('cancelled');
+      publishPhotorealStatus(true, false);
+      replies[1]('empty');
+    });
+    await flush();
+  });
+
   describe('after an empty start, through the panel button (component level)', () => {
     function setup() {
       useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), hiddenEntities: new Set<number>() });

@@ -97,6 +97,9 @@ export function requestPhotorealStart(options: { quietWhenEmpty?: boolean } = {}
     .finally(() => { if (ticket === startRequest) setStartPending(false); });
 }
 
+/** The latest start request: any stop moves past it, so a start whose ticket is not this one is cancelled. */
+export function photorealStartTicket(): number { return startRequest; }
+
 /** Called by every stop: a pending start no longer counts as rendering. */
 export function cancelPhotorealStartRequest(): void {
   startRequest++;

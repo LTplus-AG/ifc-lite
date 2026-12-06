@@ -153,7 +153,7 @@ export function useStoreyLevelEditing(modelId: string | null) {
   }, [revertPreview]);
 
   // Leaving the manager (or the model) never leaves a provisional edit behind.
-  useEffect(() => () => { clearTimer(); previewed.current = null; revertPreview(); }, [modelId, revertPreview]);
+  useEffect(() => () => { clearTimer(); revertPreview(); previewed.current = null; }, [modelId, revertPreview]);
   // Express ids repeat across models, so the new model cannot inherit the draft.
   if (useChanged([modelId])) setDraft(null);
 

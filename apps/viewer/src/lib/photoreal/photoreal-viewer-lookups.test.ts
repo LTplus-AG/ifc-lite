@@ -173,16 +173,24 @@ it('reads live material edits, every association, and no set it cannot open (#12
   const view = new MutablePropertyView(store.properties ?? null, 'presets');
   view.setAttribute(10, 'Name', 'Renamed proxy');
   assert.equal(preset(10, store, view), 'metal', 'an unrelated edit changes nothing');
-  // A slice keeps its geometry's layer material until an edit could have reassigned it.
-  const slice = (view: MutablePropertyView | null) => createPhotorealPresetLookup(
-    (globalId) => ({ dataStore: store, expressId: globalId, view }))({ expressId: 10, materialId: 54 } as MeshData);
-  assert.equal(slice(view), undefined, 'Plasterboard');
+  // A slice keeps its geometry's layer material, read through renames, until an edit could move a layer.
+  const lookup = () => createPhotorealPresetLookup((globalId) => ({ dataStore: store, expressId: globalId, view }));
+  const slice = (expressId: number, materialId = 54) => lookup()({ expressId, materialId } as MeshData);
+  assert.equal(slice(50), undefined, 'Plasterboard');
   view.setAttribute(40, 'Name', 'Glass');
   assert.equal(preset(10, store, view), 'glass');
-  assert.equal(slice(view), 'glass', 'the edited element is read whole');
-  const shared = createPhotorealPresetLookup((globalId) => ({ dataStore: store, expressId: globalId, view }));
-  assert.equal(shared({ expressId: 10, materialId: 54 } as MeshData), 'glass');
-  assert.equal(shared({ expressId: 50, materialId: 54 } as MeshData), undefined, 'another element cut from the same material');
+  assert.equal(slice(50), undefined, 'renaming another material leaves the slice alone');
+  assert.equal(slice(50, 40), 'glass', 'the stud layer reads its renamed material, not the whole wall');
+  view.setAttribute(54, 'Name', 'Glass');
+  assert.equal(slice(50), 'glass', 'the renamed layer material');
+  // One lookup kept across an edit reads the new revision.
+  const kept = lookup();
+  assert.equal(kept({ expressId: 10 } as MeshData), 'glass');
+  view.setAttribute(40, 'Name', 'Oak');
+  assert.equal(kept({ expressId: 10 } as MeshData), 'timber');
+  view.setAttribute(42, 'Name', 'Reassigned');
+  assert.equal(slice(50), undefined, 'an association edit reads the element whole: glass over oak studs disagree');
+  assert.equal(slice(10), 'timber', 'and keys each element apart');
 });
 
 it('gives no preset, once logged, when the material graph cannot be read (#12436)', async (t) => {

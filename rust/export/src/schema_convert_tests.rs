@@ -18,6 +18,17 @@
 
 use super::*;
 
+/// Convert an entity type name between schemas (with multi-step chaining).
+/// This owned test helper uses the same [`rename_type`] as the schema plan.
+pub(crate) fn convert_entity_type(entity_type: &str, from: &str, to: &str) -> String {
+    let (from, to) = (canon(from), canon(to));
+    if from == to {
+        return entity_type.to_string();
+    }
+    let u = entity_type.to_uppercase();
+    rename_type(&u, from, to).map_or(u, str::to_string)
+}
+
 /// A fill with no owner history to write: the conversion itself, unchanged.
 fn none() -> Ifc2x3SlotFill {
     Ifc2x3SlotFill::new(None)

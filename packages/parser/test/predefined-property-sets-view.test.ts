@@ -8,7 +8,13 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand } from '../src/index.js';
+import {
+  IfcParser,
+  extractPredefinedPropertySetNames,
+  extractPropertiesOnDemand,
+  extractTypeEntityOwnProperties,
+  extractTypePropertiesOnDemand,
+} from '../src/index.js';
 import { EntityExtractor } from '../src/entity-extractor.js';
 import { extractPsetsFromIds } from '../src/on-demand-extractors.js';
 import { readPropertySets } from '../src/current-property-sets.js';
@@ -85,5 +91,49 @@ describe('predefined property sets read through a metadata view (#12375)', () =>
     expect(readPropertySets(store, 30, view)).toEqual([]);
     // The type's own lining set is still read through the same view.
     expect(readPropertySets(store, 20, view).map((set) => set.name)).toEqual(['Door Lining']);
+    // The edit-guard name lookup still sees occurrence-attached lining records so edits cannot duplicate them.
+    expect(extractPredefinedPropertySetNames(store, 30, view)).toEqual(['Own Lining']);
+  });
+
+  it('reads a door or window type\'s predefined lining/panel set attached only through IfcRelDefinesByProperties', async () => {
+    const relOnly = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-06T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,$,$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,$,$,$);
+#22=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Empty Lining',$,$,$,$,$,$,$,$,$,$,$,$,$,$);
+#23=IFCRELDEFINESBYPROPERTIES('2Df1uP4wM8hS3qO7nT5bV1',$,$,$,(#20),#21);
+#24=IFCRELDEFINESBYPROPERTIES('2Df1uP4wM8hS3qO7nT5bV9',$,$,$,(#20),#22);
+#27=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+#40=IFCWINDOW('0Bd9sN2uK6fQ1oM5lR3zT1',$,'W1',$,$,$,$,$,1200.,900.,$,$,$);
+#41=IFCWINDOWTYPE('2Yv7qL0sH4bN9mK3jP1xR9',$,'WT',$,$,$,$,$,$,.WINDOW.,.SINGLE_PANEL.,$,$);
+#42=IFCWINDOWLININGPROPERTIES('3Eg2vQ5xN9iT4rP8oU6cW1',$,'Window Lining',$,60.,30.,$,$,$,$,$,$,$,$,$,$);
+#43=IFCRELDEFINESBYPROPERTIES('2Df1uP4wM8hS3qO7nT5bV3',$,$,$,(#41),#42);
+#44=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV4',$,$,$,(#40),#41);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(relOnly).buffer as ArrayBuffer);
+    const view = viewEditing(99, {});
+
+    // View reads and predefined-name lookup include IfcRelDefinesByProperties-attached records on types.
+    expect(readPropertySets(store, 20, view).map((s) => [s.name, s.predefined])).toEqual([['Door Lining', true]]);
+    expect(extractPredefinedPropertySetNames(store, 20, view)).toEqual(['Door Lining', 'Empty Lining']);
+    expect(readPropertySets(store, 41, view).map((s) => [s.name, s.predefined])).toEqual([['Window Lining', true]]);
+    expect(extractPredefinedPropertySetNames(store, 41, view)).toEqual(['Window Lining']);
+
+    // Source (non-view) type extractors match the view path.
+    expect(extractTypeEntityOwnProperties(store, 20).map((s) => [s.name, s.predefined])).toEqual([['Door Lining', true]]);
+    expect(extractTypePropertiesOnDemand(store, 10)?.properties.map((s) => [s.name, s.predefined])).toEqual([['Door Lining', true]]);
+    expect(extractTypeEntityOwnProperties(store, 41).map((s) => [s.name, s.predefined])).toEqual([['Window Lining', true]]);
+    expect(extractTypePropertiesOnDemand(store, 40)?.properties.map((s) => [s.name, s.predefined])).toEqual([['Window Lining', true]]);
   });
 });

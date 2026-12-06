@@ -11,7 +11,7 @@ import { propertyRecord, propertyReference, type PropertyReadView } from './curr
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
-import { PREDEFINED_PROPERTY_SET_CLASSES } from './predefined-property-set.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames } from './predefined-property-set.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
@@ -63,10 +63,13 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? []);
   }
   const defs = definitions(store, occurrenceId, view);
-  // Only a type's own HasPropertySets carries a predefined set; the source
-  // path's relationship index keeps IfcPropertySet only, so a lining set
-  // assigned through IfcRelDefinesByProperties stays out of this path too.
-  const related = new Set(defs.related.filter(set => {
+  // Types carry predefined lining/panel sets through HasPropertySets or
+  // IfcRelDefinesByProperties. Occurrences keep the source path's
+  // IfcPropertySet-only scope for display reads, while the predefined-name
+  // guard still sees occurrence-attached records so edits cannot export a
+  // duplicate ordinary set beside them.
+  const keepPredefinedRelated = defs.type || isReadingPredefinedSetNames();
+  const related = new Set(keepPredefinedRelated ? defs.related : defs.related.filter(set => {
     const className = propertyRecord(store, set, view)?.type.toUpperCase();
     return !className || !PREDEFINED_PROPERTY_SET_CLASSES.has(className);
   }));
@@ -74,6 +77,12 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     // An alias inherits the immutable source baseline, not sets assigned to
     // the original after the copy was made. Its own live relations come first.
     for (const source of store.onDemandPropertyMap?.get(id) ?? []) related.add(source);
+    if (keepPredefinedRelated) {
+      for (const source of store.relationships?.getRelated(id, RelationshipType.DefinesByProperties, 'inverse') ?? []) {
+        const className = getEntityRefFromStore(store, source)?.type.toUpperCase();
+        if (className && PREDEFINED_PROPERTY_SET_CLASSES.has(className)) related.add(source);
+      }
+    }
   }
   const extractor = new EntityExtractor(store.source);
   const ownIds = new Set(defs.own);

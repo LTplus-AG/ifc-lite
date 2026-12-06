@@ -75,6 +75,11 @@ export function readPredefinedPropertySet(
  */
 let keepEmptyPredefinedSets = false;
 
+/** True while `readPredefinedPropertySetNames` is collecting record names for the edit guard. */
+export function isReadingPredefinedSetNames(): boolean {
+  return keepEmptyPredefinedSets;
+}
+
 /**
  * Names of the predefined property sets `id` carries, INCLUDING a set with no
  * valued attribute, which {@link extractedPredefinedSet} leaves out of the

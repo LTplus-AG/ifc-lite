@@ -158,6 +158,17 @@ export function extractPsetsFromIds(
 // Type Property Extraction
 // ============================================================================
 
+function typeRelatedPropertyIds(store: IfcDataStore, typeId: number): number[] {
+    const fromMap = store.onDemandPropertyMap?.get(typeId) ?? [];
+    const fromRel = store.relationships?.getRelated(typeId, RelationshipType.DefinesByProperties, 'inverse') ?? [];
+    if (fromRel.length === 0) return fromMap;
+    const ids = [...fromMap];
+    for (const id of fromRel) {
+        if (!ids.includes(id)) ids.push(id);
+    }
+    return ids;
+}
+
 /**
  * Extract type-level properties for a single entity ON-DEMAND.
  * Finds the element's type via IfcRelDefinesByType, then extracts property sets from:
@@ -208,9 +219,9 @@ export function extractTypePropertiesOnDemand(
         }
     }
 
-    // Source 2: onDemandPropertyMap for the type entity (IFC4: via IFCRELDEFINESBYPROPERTIES)
-    const typePsetIds = store.onDemandPropertyMap?.get(typeId);
-    if (typePsetIds && typePsetIds.length > 0) {
+    // Source 2: IfcRelDefinesByProperties -> type (ordinary via onDemandPropertyMap + predefined via relationships)
+    const typePsetIds = typeRelatedPropertyIds(store, typeId);
+    if (typePsetIds.length > 0) {
         appendSetsFromSecondSource(allPsets, ownPsetIds, seenPsetKeys, typePsetIds,
             (ids) => extractPsetsFromIds(store, extractor, ids));
     }
@@ -257,9 +268,9 @@ export function extractTypeEntityOwnProperties(
         }
     }
 
-    // Source 2: onDemandPropertyMap (IFC4: via IFCRELDEFINESBYPROPERTIES)
-    const typePsetIds = store.onDemandPropertyMap?.get(typeEntityId);
-    if (typePsetIds && typePsetIds.length > 0) {
+    // Source 2: IfcRelDefinesByProperties -> type (ordinary via onDemandPropertyMap + predefined via relationships)
+    const typePsetIds = typeRelatedPropertyIds(store, typeEntityId);
+    if (typePsetIds.length > 0) {
         appendSetsFromSecondSource(allPsets, ownPsetIds, seenPsetKeys, typePsetIds,
             (ids) => extractPsetsFromIds(store, extractor, ids));
     }

@@ -25,65 +25,121 @@ import {
 } from './shard-stitch-index.js';
 import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
 
-const LOCALITY_FIRST_WAVE_MAX_JOBS = 2048;
-const LOCALITY_BLOCK_JOBS = 2048;
+const LOCALITY_FIRST_WAVE_MAX_JOBS = 1024;
+const LOCALITY_SLICE_JOBS = 512;
+const MAX_IN_FLIGHT_SLICES_PER_WORKER = 2;
+
+export interface SparseLocalityWorkQueue {
+  /** Enqueue a chunk of flat `[id, start, end]` jobs (small waves interleave immediately; large chunks queue contiguous 512-job slices). */
+  enqueue(jobs: Uint32Array): void;
+  /** Notify that worker `workerIndex` finished a slice and can pull the next locality slice. */
+  onSliceDone(workerIndex: number): void;
+  /**
+   * Hold `stream-end` while queued slices remain; returns `true` if deferred
+   * (in which case `onDrained` fires once the last queued slice is dispatched).
+   */
+  deferStreamEnd(): boolean;
+}
 
 /**
- * Partition `jobs` across `workerCount` sparse workers.
- * Small first-wave chunks interleave for fast TTFG; larger chunks split into
- * contiguous ~2,048-job runs assigned round-robin so every worker reads a
- * tight byte locality (minimizing 64 KiB block re-inflation and arena resets)
- * while still balancing CSG-heavy clusters.
+ * Demand-driven locality dispatcher for sparse OOC workers.
+ *
+ * Small first-wave / tail chunks (`<= 1,024` jobs) interleave immediately for
+ * fast TTFG and zero tail skew. Larger chunks split into contiguous 512-job
+ * file-order slices pulled on demand (`<= 2` in flight per worker): each worker
+ * keeps tight 64 KiB block-cache & sparse-arena locality without static
+ * straggler pile-ups when CSG/B-rep clusters land on one worker.
  */
-export function dispatchSparseLocalityChunk(
-  jobs: Uint32Array,
+export function createSparseLocalityQueue(
   workerCount: number,
   postChunk: (workerIndex: number, sub: Uint32Array) => void,
-): void {
-  const totalSubJobs = Math.floor(jobs.length / 3);
-  if (workerCount <= 0 || totalSubJobs === 0) return;
+  onDrained: () => void,
+): SparseLocalityWorkQueue {
+  const pending: Uint32Array[] = [];
+  let head = 0;
+  const inFlight = new Int32Array(Math.max(0, workerCount));
+  let endDeferred = false;
 
-  if (totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS || workerCount === 1) {
-    for (let i = 0; i < workerCount; i++) {
-      const subJobs = Math.floor((totalSubJobs - i + workerCount - 1) / workerCount);
-      if (subJobs === 0) continue;
-      const sub = new Uint32Array(subJobs * 3);
-      for (let j = 0, src = i * 3; j < subJobs * 3; j += 3, src += workerCount * 3) {
-        sub[j] = jobs[src];
-        sub[j + 1] = jobs[src + 1];
-        sub[j + 2] = jobs[src + 2];
+  const maybeDrainEnd = () => {
+    if (endDeferred && head >= pending.length) {
+      endDeferred = false;
+      pending.length = 0;
+      head = 0;
+      onDrained();
+    }
+  };
+
+  const pumpWorker = (w: number) => {
+    while (head < pending.length && inFlight[w] < MAX_IN_FLIGHT_SLICES_PER_WORKER) {
+      const slice = pending[head++];
+      inFlight[w]++;
+      postChunk(w, slice);
+    }
+    if (head >= pending.length && pending.length > 0) {
+      pending.length = 0;
+      head = 0;
+    }
+    maybeDrainEnd();
+  };
+
+  const pumpAll = () => {
+    for (let round = 0; round < MAX_IN_FLIGHT_SLICES_PER_WORKER; round++) {
+      let progressed = false;
+      for (let w = 0; w < workerCount && head < pending.length; w++) {
+        if (inFlight[w] < MAX_IN_FLIGHT_SLICES_PER_WORKER) {
+          const slice = pending[head++];
+          inFlight[w]++;
+          postChunk(w, slice);
+          progressed = true;
+        }
       }
-      postChunk(i, sub);
+      if (!progressed) break;
     }
-    return;
-  }
-
-  const blockJobs = Math.max(
-    512,
-    Math.min(LOCALITY_BLOCK_JOBS, Math.ceil(totalSubJobs / (workerCount * 4))),
-  );
-  const ranges: Array<Array<[number, number]>> = Array.from({ length: workerCount }, () => []);
-  const totals = new Int32Array(workerCount);
-  let blockIdx = 0;
-  for (let start = 0; start < totalSubJobs; start += blockJobs, blockIdx++) {
-    const end = Math.min(totalSubJobs, start + blockJobs);
-    const w = blockIdx % workerCount;
-    ranges[w].push([start, end]);
-    totals[w] += end - start;
-  }
-
-  for (let w = 0; w < workerCount; w++) {
-    const count = totals[w];
-    if (count === 0) continue;
-    const sub = new Uint32Array(count * 3);
-    let dst = 0;
-    for (const [start, end] of ranges[w]) {
-      const slice = jobs.subarray(start * 3, end * 3);
-      sub.set(slice, dst);
-      dst += slice.length;
+    if (head >= pending.length && pending.length > 0) {
+      pending.length = 0;
+      head = 0;
     }
-    postChunk(w, sub);
-  }
+    maybeDrainEnd();
+  };
+
+  return {
+    enqueue(jobs) {
+      const totalSubJobs = Math.floor(jobs.length / 3);
+      if (workerCount <= 0 || totalSubJobs === 0) return;
+      if (totalSubJobs <= LOCALITY_FIRST_WAVE_MAX_JOBS || workerCount === 1) {
+        for (let i = 0; i < workerCount; i++) {
+          const subJobs = Math.floor((totalSubJobs - i + workerCount - 1) / workerCount);
+          if (subJobs === 0) continue;
+          const sub = new Uint32Array(subJobs * 3);
+          for (let j = 0, src = i * 3; j < subJobs * 3; j += 3, src += workerCount * 3) {
+            sub[j] = jobs[src];
+            sub[j + 1] = jobs[src + 1];
+            sub[j + 2] = jobs[src + 2];
+          }
+          inFlight[i]++;
+          postChunk(i, sub);
+        }
+        return;
+      }
+      for (let start = 0; start < totalSubJobs; start += LOCALITY_SLICE_JOBS) {
+        const end = Math.min(totalSubJobs, start + LOCALITY_SLICE_JOBS);
+        pending.push(jobs.slice(start * 3, end * 3));
+      }
+      pumpAll();
+    },
+    onSliceDone(workerIndex) {
+      if (workerIndex < 0 || workerIndex >= inFlight.length) return;
+      if (inFlight[workerIndex] > 0) inFlight[workerIndex]--;
+      pumpWorker(workerIndex);
+    },
+    deferStreamEnd() {
+      if (head < pending.length) {
+        endDeferred = true;
+        return true;
+      }
+      return false;
+    },
+  };
 }
 
 export interface SparsePrepassDispatchInput {

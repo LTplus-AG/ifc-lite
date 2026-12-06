@@ -37,13 +37,8 @@ import { planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
-import {
-  dispatchSparseLocalityChunk,
-  dispatchWorkerShardScans,
-  launchSparsePrepass,
-  materializeFileToSab,
-  unpackShardResultMessage,
-} from './geometry-parallel-ooc-dispatch.js';
+import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, materializeFileToSab, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
+import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
@@ -374,6 +369,7 @@ export async function* processParallel(
       }
       if (msg.type === 'slice-done') {
         ledger.onSliceDone(workerIndex, msg.seq, performance.now());
+        sparseWorkQueue?.onSliceDone(workerIndex);
         return;
       }
       if (msg.type === 'batch') {
@@ -543,8 +539,10 @@ export async function* processParallel(
     console.warn(`[stream] worker[${index}] replaced: silent past its #4902 ${reason} bound`);
   }
 
+  let sparseWorkQueue: SparseLocalityWorkQueue | null = null;
   const sendStreamEnd = () => {
     if (endSentToWorkers) return;
+    if (sparseWorkQueue?.deferStreamEnd()) return;
     endSentToWorkers = true;
     for (const w of workers) {
       try {
@@ -672,7 +670,8 @@ export async function* processParallel(
         return;
       }
       if (sparse && sparse.refused === null) {
-        dispatchSparseLocalityChunk(jobs, workers.length, postChunk);
+        sparseWorkQueue ??= createSparseLocalityQueue(workers.length, postChunk, sendStreamEnd);
+        sparseWorkQueue.enqueue(jobs);
         return;
       }
       // Fallback (no affinity array): INTERLEAVED split — worker i takes jobs i,

@@ -53,6 +53,8 @@ export function blockStoreByteSource(
   const maxCachedBlocks = Math.max(1, Math.floor(cacheBytes / blockSize));
   const cache = new Map<number, Uint8Array>();
   const pool: Uint8Array[] = [];
+  let lastIdx = -1;
+  let lastBlock: Uint8Array | null = null;
 
   const blockLength = (i: number): number => Math.min(blockSize, totalLength - i * blockSize);
 
@@ -68,10 +70,15 @@ export function blockStoreByteSource(
   };
 
   const getBlock = (i: number): Uint8Array => {
+    if (i === lastIdx && lastBlock !== null) return lastBlock;
     const cached = cache.get(i);
     if (cached !== undefined) {
-      cache.delete(i);
-      cache.set(i, cached);
+      if (cache.size >= maxCachedBlocks) {
+        cache.delete(i);
+        cache.set(i, cached);
+      }
+      lastIdx = i;
+      lastBlock = cached;
       return cached;
     }
     const compressed = blocks.subarray(index[i], index[i + 1]);
@@ -93,8 +100,11 @@ export function blockStoreByteSource(
       const oldest = cache.keys().next().value as number;
       const evicted = cache.get(oldest);
       cache.delete(oldest);
+      if (oldest === lastIdx) { lastIdx = -1; lastBlock = null; }
       if (evicted !== undefined && pool.length < MAX_POOLED_BUFFERS) pool.push(evicted);
     }
+    lastIdx = i;
+    lastBlock = out;
     return out;
   };
 

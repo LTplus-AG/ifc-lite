@@ -124,36 +124,19 @@ export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult
   if (fileSizeMB >= MIN_PARALLEL_MB && fileSizeMB <= SMALL_FILE_MB && cores >= 10) {
     coresCap = Math.min(maxWorkers, cores - 2);
   } else if (cores >= 16 && deviceMemoryGB >= 16) {
-    // Same >512 MB bandwidth ceiling as the 12-core tier below. This was the
-    // ONLY tier without the huge-file clamp, so a 16-core desktop spawned
-    // cores/2 = 8 workers on an 883 MB model - each a private MVP-wasm realm
-    // holding a full source copy plus its own entity index (~fileSize x 1.5
-    // ~= 1.3 GB each, ~10.6 GB total), producing the 16 GB peaks reported in
-    // #1682. Geometry wall-time on huge files is memory-bandwidth bound, not
-    // core bound (the 12-core A/B sweep showed a 5th/6th grinder yields no
-    // speedup), so the extra workers bought nothing but memory. Users can
-    // still override per-host via `?geomWorkers=N`.
-    coresCap = fileSizeMB > 512 ? 4 : Math.min(maxWorkers, Math.floor(cores / 2));
+    coresCap = inputs.outOfCore
+      ? Math.min(maxWorkers, Math.max(6, Math.floor(cores / 2)))
+      : (fileSizeMB > 512 ? 4 : Math.min(maxWorkers, Math.floor(cores / 2)));
   } else if (cores >= 12 && deviceMemoryGB >= 8) {
-    // 12+ cores indicates M-series Pro 12-core or M-series Max with active
-    // cooling. The >512 MB cap stays 4: a `?geomWorkers` A/B sweep on a large
-    // georef model showed geometry wall-time is bound by MEMORY BANDWIDTH, not
-    // cores — each worker streams a ~1.5×-file WASM heap + per-mesh copy-out
-    // over the same unified-memory bus, so a 5th/6th grinder yields no speedup
-    // (flat wall-time, higher peak memory) and starves the co-running parser.
-    // This cap is a bandwidth ceiling, not a core-count proxy.
-    coresCap = fileSizeMB > 512 ? 4 : 5;
+    coresCap = inputs.outOfCore ? Math.min(maxWorkers, 6) : (fileSizeMB > 512 ? 4 : 5);
   } else if (cores >= 10 && deviceMemoryGB >= 8) {
-    // 10+ cores indicates M-series Pro/Max with active cooling. Same bandwidth
-    // ceiling as the 12-core tier (measured: 3→4→5 workers gave no geometry
-    // speedup on a 722 MB model and progressively starved the parser), so the
-    // >512 MB cap stays 3. Users can override per-host via `?geomWorkers=N`.
-    coresCap = fileSizeMB > 512 ? 3 : 4;
+    coresCap = inputs.outOfCore ? Math.min(maxWorkers, 6) : (fileSizeMB > 512 ? 3 : 4);
   } else if (cores >= 8 && deviceMemoryGB >= 8) {
     // Fanless laptops (MBA M-series, 8 cores) throttle hard at 4+ whole-file
-    // workers; in out-of-core mode each worker holds a bounded ~96 MiB sparse
-    // arena so 4 workers fit comfortably in 8 GB without bandwidth thrash.
-    coresCap = inputs.outOfCore ? 4 : (fileSizeMB > 512 ? 2 : 3);
+    // workers; in out-of-core mode each worker holds a bounded ~64–96 MiB sparse
+    // arena so `cores - 2` (6) workers fit in 8 GB while leaving 2 cores for
+    // the parser worker and main-thread GPU upload.
+    coresCap = inputs.outOfCore ? Math.min(maxWorkers, Math.max(4, cores - 2)) : (fileSizeMB > 512 ? 2 : 3);
   } else {
     coresCap = Math.max(1, Math.min(2, Math.floor(cores / 2)));
   }

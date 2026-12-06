@@ -301,4 +301,22 @@ describe('computeWorkerCount', () => {
     expect(r.count).toBeGreaterThanOrEqual(1);
     expect(r.count).toBeLessThanOrEqual(8);
   });
+
+  it('out-of-core 8-core 8 GB laptop on 1 GB file uses cores-2 (6) bounded-arena workers', () => {
+    const r = computeWorkerCount({
+      fileSizeMB: 1000, cores: 8, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    });
+    expect(r.count).toBe(6);
+    expect(r.reason).toBe('cores');
+  });
+
+  it('out-of-core low-end 4-core 4 GB laptop on 1 GB file stays bounded at 2 workers', () => {
+    const r = computeWorkerCount({
+      fileSizeMB: 1000, cores: 4, deviceMemoryGB: 4, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    });
+    expect(r.count).toBe(2);
+    expect(r.reason).toBe('cores');
+  });
 });

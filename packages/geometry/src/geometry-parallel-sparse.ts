@@ -161,7 +161,7 @@ export class SparsePool {
     const summary: OutOfCoreStats = { workers: this.stats.length, sourceBytes, poolMs, ...total, perWorker: this.stats };
     (globalThis as { __IFC_LITE_OOC_STATS__?: OutOfCoreStats }).__IFC_LITE_OOC_STATS__ = summary;
     const mib = (bytes: number): string => (bytes / 1048576).toFixed(1);
-    console.log(`[stream][ooc] workers=${summary.workers} read ${mib(total.bytesRead)}MiB of ${mib(sourceBytes)}MiB in ${total.reads} reads (${total.records} records, ${total.rounds} rounds), fetch ${Math.round(total.fetchMs)}ms, retries=${total.retries} resets=${total.resets} peakArena=${mib(total.peakArenaBytes)}MiB`);
+    console.log(`[stream][ooc] workers=${summary.workers} read ${mib(total.bytesRead)}MiB of ${mib(sourceBytes)}MiB in ${total.reads} reads (${total.records} records, ${total.rounds} rounds), fetch ${Math.round(total.fetchMs)}ms (read ${Math.round(total.readMs)}ms), retries=${total.retries} resets=${total.resets} peakArena=${mib(total.peakArenaBytes)}MiB`);
     return summary;
   }
 }

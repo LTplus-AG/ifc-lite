@@ -235,7 +235,11 @@ export function installSparseIds(
   }
   if (rows.length > 0) {
     const { starts, lengths, ids } = index;
-    rows.sort((a, b) => starts[a] - starts[b]);
+    let sortedByStart = true;
+    for (let i = 1; i < rows.length; i++) {
+      if (starts[rows[i]] < starts[rows[i - 1]]) { sortedByStart = false; break; }
+    }
+    if (!sortedByStart) rows.sort((a, b) => starts[a] - starts[b]);
     const buf = scratch ?? createSparseInstallScratch(
       Math.min(DEFAULT_PACK_CHUNK_BYTES, Math.max(64 * 1024, rows.length * 128)),
       Math.min(DEFAULT_PACK_MAX_SPANS, Math.max(256, rows.length)),

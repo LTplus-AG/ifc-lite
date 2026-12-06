@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { deflateSync } from 'fflate';
 import { blockStoreByteSource } from './blocked-source.js';
-import { dispatchSparseLocalityChunk } from './geometry-parallel-ooc-dispatch.js';
+import { createSparseLocalityQueue } from './geometry-parallel-ooc-dispatch.js';
 import { compressLz4Block, createLz4CompressScratch } from './lz4-block.js';
 import { alignFileShardRanges, FILE_SHARD_ALIGN_BYTES, FILE_SHARD_BLOCK_SIZE } from './shard-file-scan.js';
 import { assembleBlockedSource, buildSortedSabIndex } from './shard-stitch-index.js';
@@ -96,8 +96,8 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
   });
 });
 
-describe('dispatchSparseLocalityChunk', () => {
-  it('preserves every job across workers for both small wave-1 and large locality chunks', () => {
+describe('createSparseLocalityQueue', () => {
+  it('delivers every job in contiguous slices, steals work from slow workers, and defers stream-end until drained', () => {
     for (const count of [17, 1024, 12_000]) {
       const jobs = new Uint32Array(count * 3);
       for (let i = 0; i < count; i++) {
@@ -106,10 +106,40 @@ describe('dispatchSparseLocalityChunk', () => {
         jobs[i * 3 + 2] = i * 10 + 9;
       }
       const seen = new Set<number>();
-      dispatchSparseLocalityChunk(jobs, 4, (_w, sub) => {
-        for (let i = 0; i < sub.length; i += 3) seen.add(sub[i]);
-      });
+      const inFlight = [0, 0, 0, 0];
+      const byWorker = [0, 0, 0, 0];
+      let drained = 0;
+      const queue = createSparseLocalityQueue(
+        4,
+        (w, sub) => {
+          inFlight[w]++;
+          for (let i = 0; i < sub.length; i += 3) {
+            seen.add(sub[i]);
+            byWorker[w]++;
+          }
+        },
+        () => { drained++; },
+      );
+      queue.enqueue(jobs);
+      const deferred = queue.deferStreamEnd();
+      if (count > 1024) {
+        expect(deferred).toBe(true);
+        expect(drained).toBe(0);
+      }
+      // Simulate worker 0 stalled while workers 1..3 drain the queue.
+      while (inFlight[1] + inFlight[2] + inFlight[3] > 0) {
+        for (const w of [1, 2, 3]) {
+          if (inFlight[w] > 0) {
+            inFlight[w]--;
+            queue.onSliceDone(w);
+          }
+        }
+      }
       expect(seen.size).toBe(count);
+      if (count > 1024) {
+        expect(drained).toBe(1);
+        expect(byWorker[1]).toBeGreaterThan(byWorker[0]);
+      }
     }
   });
 });

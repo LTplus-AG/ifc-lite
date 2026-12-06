@@ -9,17 +9,18 @@ use oxigraph::model::{GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Ter
 use std::collections::HashMap;
 
 /// XSD 1.1 canonical lexical form of `xsd:decimal` / `xsd:integer` without rounding.
+/// Rejects leading/trailing whitespace (RDF 1.1 lexical space does not apply XML
+/// whitespace collapsing, so whitespace-padded literals must remain ill-typed).
 pub fn canonical_decimal_or_integer(lex: &str, integer: bool) -> Option<String> {
-    let trimmed = lex.trim();
-    if trimmed.is_empty() {
+    if lex.is_empty() {
         return None;
     }
-    let (negative, rest) = if let Some(r) = trimmed.strip_prefix('-') {
+    let (negative, rest) = if let Some(r) = lex.strip_prefix('-') {
         (true, r)
-    } else if let Some(r) = trimmed.strip_prefix('+') {
+    } else if let Some(r) = lex.strip_prefix('+') {
         (false, r)
     } else {
-        (false, trimmed)
+        (false, lex)
     };
     let (int_part, frac_part) = match rest.split_once('.') {
         Some((a, b)) => {

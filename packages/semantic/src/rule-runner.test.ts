@@ -358,6 +358,7 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
       @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
       ex:n1 ex:num "1"^^xsd:integer ;
         ex:badInt "abc"^^xsd:integer ;
+        ex:nbspInt "1\u00A0"^^xsd:integer ;
         ex:goodInt "42"^^xsd:integer ;
         ex:bigInt "9223372036854775808"^^xsd:integer ;
         ex:maxU64 "18446744073709551615"^^xsd:unsignedLong ;
@@ -374,6 +375,7 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
         sh:targetNode ex:n1 ;
         sh:property [ sh:path ex:num ; sh:in ( "1"^^xsd:decimal ) ] ;
         sh:property [ sh:path ex:badInt ; sh:datatype xsd:integer ] ;
+        sh:property [ sh:path ex:nbspInt ; sh:datatype xsd:integer ] ;
         sh:property [ sh:path ex:goodInt ; sh:datatype xsd:integer ] ;
         sh:property [ sh:path ex:bigInt ; sh:datatype xsd:integer ] ;
         sh:property [ sh:path ex:maxU64 ; sh:datatype xsd:unsignedLong ] ;
@@ -381,16 +383,19 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
     `;
     const res = await evaluateSemanticRules({
       inputs: [{ content: data, format: 'turtle' }],
+      canonicalizeNumbers: true,
       shapes,
     });
-    // Expect 4 findings: NodeHasDecimalOne (int 1 != decimal 1), InDecimalOne (int 1 not in [decimal 1]),
-    // badInt ("abc" invalid xsd:integer), overU64 (> u64::MAX).
+    // Expect 5 findings: NodeHasDecimalOne (int 1 != decimal 1), InDecimalOne (int 1 not in [decimal 1]),
+    // badInt ("abc" invalid xsd:integer), nbspInt ("1\u00A0" must stay invalid under canonicalizeNumbers),
+    // overU64 (> u64::MAX).
     // goodInt ("42"), bigInt (> i64::MAX), and maxU64 (u64::MAX) must conform.
-    expect(res.findings).toHaveLength(4);
+    expect(res.findings).toHaveLength(5);
     expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#goodInt')).toBe(false);
     expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#bigInt')).toBe(false);
     expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#maxU64')).toBe(false);
     expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#badInt')).toBe(true);
+    expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#nbspInt')).toBe(true);
     expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#overU64')).toBe(true);
     expect(res.findings.some((f) => f.sourceConstraintComponent?.endsWith('HasValueConstraintComponent'))).toBe(true);
     expect(res.findings.some((f) => f.sourceConstraintComponent?.endsWith('InConstraintComponent'))).toBe(true);

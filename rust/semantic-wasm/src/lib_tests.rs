@@ -14,6 +14,11 @@ fn canonicalizes_xsd_decimals_and_integers() {
     assert_eq!(canonical_decimal_or_integer("-0", true).as_deref(), Some("0"));
     assert_eq!(canonical_decimal_or_integer("1.5", true), None);
     assert_eq!(canonical_decimal_or_integer("abc", false), None);
+    // Whitespace (ASCII or Unicode such as U+00A0 NBSP) is not in RDF lexical space.
+    assert_eq!(canonical_decimal_or_integer("1\u{00A0}", true), None);
+    assert_eq!(canonical_decimal_or_integer(" 1", true), None);
+    assert_eq!(canonical_decimal_or_integer("1.5 ", false), None);
+    assert_eq!(canonical_decimal_or_integer("\u{00A0}1.5", false), None);
 }
 
 #[test]

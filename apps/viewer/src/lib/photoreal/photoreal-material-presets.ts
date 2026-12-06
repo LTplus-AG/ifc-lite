@@ -54,13 +54,15 @@ type Target = PhotorealPresetId | OptOut;
 
 const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
 
+const KEEP_GLASS: ReadonlySet<PhotorealPresetId> = new Set(ALL_PRESETS.filter((preset) => preset !== 'glass'));
+
 /** The presets each opt-out rules out for every name of the element. */
 const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
   // Mineral wool and cellular glass are never glazing, metal or anything else here.
   wool: new Set(ALL_PRESETS),
   // An insulation word also names insulating glazing ("Isolatie glas"), so only glass is kept.
-  insulation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
-  isolation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
+  insulation: KEEP_GLASS,
+  isolation: KEEP_GLASS,
   // The opaque matrix shows, not the glass or steel fibres (a GRP water tank is not water).
   composite: new Set(['glass', 'water', 'metal']),
 };

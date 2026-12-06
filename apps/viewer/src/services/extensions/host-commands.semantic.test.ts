@@ -218,3 +218,48 @@ test('#12420 mounted extension command enforces semantic.evaluate grant, runs me
   assert.equal(recValue.type, 'fulfilled');
   assert.equal(recValue.value.findings.length, 2);
 });
+
+test('createSemanticWorkerRunner enforces concurrent worker admission cap and releases slots on abort', async () => {
+  let created = 0;
+  let terminated = 0;
+  const runner = createSemanticWorkerRunner({
+    maxConcurrent: 2,
+    workerFactory: () => {
+      created += 1;
+      let active = true;
+      const worker: SemanticWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage() {},
+        terminate() {
+          if (active) { active = false; terminated += 1; }
+        },
+      };
+      return worker;
+    },
+  });
+
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+  const req = { inputs: [{ content: '<urn:a> <urn:p> "1" .', format: 'ntriples' as const }] };
+  const p1 = runner(req, ac1.signal);
+  const p2 = runner(req, ac2.signal);
+  // 3rd concurrent call is rejected BEFORE creating a 3rd worker.
+  await assert.rejects(runner(req), /Too many concurrent semantic rule evaluations/);
+  assert.equal(created, 2);
+
+  ac1.abort();
+  await assert.rejects(p1, /cancelled/);
+  assert.equal(terminated, 1);
+
+  // Slot released: another job can now be admitted.
+  const ac3 = new AbortController();
+  const p3 = runner(req, ac3.signal);
+  assert.equal(created, 3);
+  ac2.abort();
+  ac3.abort();
+  await assert.rejects(p2, /cancelled/);
+  await assert.rejects(p3, /cancelled/);
+  assert.equal(terminated, 3);
+});

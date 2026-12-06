@@ -116,11 +116,11 @@ fn append_helper_bodies(code: &mut CodeSection, helpers: &HelperFns, fuel_global
     }
 }
 
-fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Result<Vec<u8>, String> {
-    let parsed = parse_module(bytes)?;
-    let bulk = scan_bulk_ops(&parsed)?;
-    let mut re = RoundtripReencoder;
-
+fn build_types_and_helpers(
+    parsed: &parse::ParsedSections<'_>,
+    bulk: &parse::BulkSummary,
+    re: &mut RoundtripReencoder,
+) -> Result<(TypeSection, FunctionSection, HelperFns), String> {
     let mut types = TypeSection::new();
     for group in &parsed.types {
         re.parse_recursive_type_group(types.ty(), group.clone())
@@ -136,22 +136,13 @@ fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Re
 
     let charge_ty = push_ty(&[], &[]);
     let charge_bulk_ty = push_ty(&[ValType::I64], &[]);
-    let mem_copy_ty = bulk
-        .has_mem_copy
-        .then(|| push_ty(&[ValType::I32, ValType::I32, ValType::I32], &[]));
-    let mem_fill_ty = bulk
-        .has_mem_fill
-        .then(|| push_ty(&[ValType::I32, ValType::I32, ValType::I32], &[]));
-    let mem_grow_ty = bulk
-        .has_mem_grow
-        .then(|| push_ty(&[ValType::I32], &[ValType::I32]));
+    let mem_copy_ty = bulk.has_mem_copy.then(|| push_ty(&[ValType::I32, ValType::I32, ValType::I32], &[]));
+    let mem_fill_ty = bulk.has_mem_fill.then(|| push_ty(&[ValType::I32, ValType::I32, ValType::I32], &[]));
+    let mem_grow_ty = bulk.has_mem_grow.then(|| push_ty(&[ValType::I32], &[ValType::I32]));
     let mut table_grow_tys = BTreeMap::new();
     for (&table_idx, &elem_ty) in &bulk.table_grows {
         let enc_ref = re.ref_type(elem_ty).map_err(|e| e.to_string())?;
-        table_grow_tys.insert(
-            table_idx,
-            push_ty(&[ValType::Ref(enc_ref), ValType::I32], &[ValType::I32]),
-        );
+        table_grow_tys.insert(table_idx, push_ty(&[ValType::Ref(enc_ref), ValType::I32], &[ValType::I32]));
     }
 
     let mut next_func = parsed.imported_func_count + parsed.functions.len() as u32;
@@ -168,7 +159,6 @@ fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Re
         mem_grow: mem_grow_ty.map(|_| alloc_fn()),
         table_grows: table_grow_tys.keys().map(|&idx| (idx, alloc_fn())).collect(),
     };
-    let fuel_global = parsed.imported_global_count + parsed.globals.len() as u32;
 
     let mut functions = FunctionSection::new();
     for &ty in &parsed.functions {
@@ -182,7 +172,10 @@ fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Re
     for &ty in table_grow_tys.values() {
         functions.function(ty);
     }
+    Ok((types, functions, helpers))
+}
 
+fn build_memories(parsed: &parse::ParsedSections<'_>, max_memory_pages: u64) -> Result<MemorySection, String> {
     let mut memories = MemorySection::new();
     for mem in &parsed.memories {
         if mem.initial > max_memory_pages {
@@ -200,25 +193,17 @@ fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Re
             page_size_log2: mem.page_size_log2,
         });
     }
+    Ok(memories)
+}
 
-    let mut globals = GlobalSection::new();
-    for g in &parsed.globals {
-        re.parse_global(&mut globals, g.clone()).map_err(|e| e.to_string())?;
-    }
-    globals.global(
-        GlobalType { val_type: ValType::I64, mutable: true, shared: false },
-        &ConstExpr::i64_const(default_fuel),
-    );
-
-    let mut exports = ExportSection::new();
-    for exp in &parsed.exports {
-        re.parse_export(&mut exports, *exp).map_err(|e| e.to_string())?;
-    }
-    exports.export(FUEL_EXPORT_NAME, ExportKind::Global, fuel_global);
-
+fn rewrite_code_section(
+    parsed: &parse::ParsedSections<'_>,
+    helpers: &HelperFns,
+    fuel_global: u32,
+    re: &mut RoundtripReencoder,
+) -> Result<(CodeSection, usize, usize), String> {
     let mut code = CodeSection::new();
-    let mut loop_count = 0usize;
-    let mut bulk_rewrites = 0usize;
+    let (mut loop_count, mut bulk_rewrites) = (0usize, 0usize);
     for body in &parsed.bodies {
         let mut locals = Vec::new();
         for pair in body.get_locals_reader().map_err(|e| e.to_string())? {
@@ -258,7 +243,35 @@ fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Re
         }
         code.function(&f);
     }
-    append_helper_bodies(&mut code, &helpers, fuel_global);
+    append_helper_bodies(&mut code, helpers, fuel_global);
+    Ok((code, loop_count, bulk_rewrites))
+}
+
+fn instrument_wasm(bytes: &[u8], max_memory_pages: u64, default_fuel: i64) -> Result<Vec<u8>, String> {
+    let parsed = parse_module(bytes)?;
+    let bulk = scan_bulk_ops(&parsed)?;
+    let mut re = RoundtripReencoder;
+
+    let (types, functions, helpers) = build_types_and_helpers(&parsed, &bulk, &mut re)?;
+    let memories = build_memories(&parsed, max_memory_pages)?;
+    let fuel_global = parsed.imported_global_count + parsed.globals.len() as u32;
+
+    let mut globals = GlobalSection::new();
+    for g in &parsed.globals {
+        re.parse_global(&mut globals, g.clone()).map_err(|e| e.to_string())?;
+    }
+    globals.global(
+        GlobalType { val_type: ValType::I64, mutable: true, shared: false },
+        &ConstExpr::i64_const(default_fuel),
+    );
+
+    let mut exports = ExportSection::new();
+    for exp in &parsed.exports {
+        re.parse_export(&mut exports, *exp).map_err(|e| e.to_string())?;
+    }
+    exports.export(FUEL_EXPORT_NAME, ExportKind::Global, fuel_global);
+
+    let (code, loop_count, bulk_rewrites) = rewrite_code_section(&parsed, &helpers, fuel_global, &mut re)?;
 
     let mut module = Module::new();
     let (mut emitted_globals, mut emitted_exports) = (false, false);

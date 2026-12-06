@@ -351,4 +351,60 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
       'https://example.invalid/ex#part',
     ]);
   });
+
+  it('enforces RDF term identity on sh:hasValue/sh:in, lexical sh:datatype validity, duplicate skolemPrefix, and cumulative SELECT cap', async () => {
+    const data = `
+      @prefix ex: <https://example.invalid/ex#> .
+      @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+      ex:n1 ex:num "1"^^xsd:integer ;
+        ex:badInt "abc"^^xsd:integer ;
+        ex:goodInt "42"^^xsd:integer .
+    `;
+    const shapes = `
+      @prefix sh: <http://www.w3.org/ns/shacl#> .
+      @prefix ex: <https://example.invalid/ex#> .
+      @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+      ex:NodeHasDecimalOne a sh:NodeShape ;
+        sh:targetObjectsOf ex:num ;
+        sh:hasValue "1"^^xsd:decimal .
+      ex:InDecimalOne a sh:NodeShape ;
+        sh:targetNode ex:n1 ;
+        sh:property [ sh:path ex:num ; sh:in ( "1"^^xsd:decimal ) ] ;
+        sh:property [ sh:path ex:badInt ; sh:datatype xsd:integer ] ;
+        sh:property [ sh:path ex:goodInt ; sh:datatype xsd:integer ] .
+    `;
+    const res = await evaluateSemanticRules({
+      inputs: [{ content: data, format: 'turtle' }],
+      shapes,
+    });
+    // Expect 3 findings: NodeHasDecimalOne (int 1 != decimal 1), InDecimalOne (int 1 not in [decimal 1]), badInt ("abc" invalid xsd:integer).
+    // goodInt ("42"^^xsd:integer) must conform.
+    expect(res.findings).toHaveLength(3);
+    expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#goodInt')).toBe(false);
+    expect(res.findings.some((f) => f.path === 'https://example.invalid/ex#badInt')).toBe(true);
+    expect(res.findings.some((f) => f.sourceConstraintComponent?.endsWith('HasValueConstraintComponent'))).toBe(true);
+    expect(res.findings.some((f) => f.sourceConstraintComponent?.endsWith('InConstraintComponent'))).toBe(true);
+
+    // Duplicate skolemPrefix across operations is refused before execution.
+    await expect(evaluateSemanticRules({
+      inputs: [{ content: '<urn:a> <urn:p> "1" .', format: 'ntriples' }],
+      operations: [
+        { id: 'op1', skolemPrefix: 'dup', query: 'CONSTRUCT { _:b <urn:x> "1" } WHERE { <urn:a> <urn:p> ?v }' },
+        { id: 'op2', skolemPrefix: 'dup', query: 'CONSTRUCT { _:b <urn:y> "2" } WHERE { <urn:a> <urn:p> ?v }' },
+      ],
+    })).rejects.toThrow(/Duplicate skolemPrefix/);
+
+    // Cumulative SELECT output byte cap rejects before returning oversized aggregate results.
+    const bigLiteral = 'x'.repeat(25_000);
+    const bigInput = Array.from({ length: 16 }, (_, i) => `<urn:s${i}> <urn:big> "${bigLiteral}" .`).join('\n');
+    const manyQueries = Array.from({ length: 6 }, (_, i) => ({
+      id: `q${i}`,
+      query: 'SELECT ?s ?o WHERE { ?s <urn:big> ?o }',
+    }));
+    await expect(evaluateSemanticRules({
+      inputs: [{ content: bigInput, format: 'ntriples' }],
+      queries: manyQueries,
+      limits: { maxOutputBytes: 512 * 1024 },
+    })).rejects.toThrow(/cumulative SELECT output byte limit/);
+  });
 });

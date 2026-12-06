@@ -82,9 +82,15 @@ export function compileShaclShapes(
   const checks: CompiledShaclCheck[] = [];
   const nextVar = createVarGen();
 
+const MAX_COMPILED_QUERY_BYTES = 64 * 1024;
+const UTF8_ENCODER = new TextEncoder();
+
   const pushCheck = (check: CompiledShaclCheck) => {
     if (checks.length >= MAX_COMPILED_CHECKS) {
       throw new Error(`Compiled SHACL check count exceeds the ${MAX_COMPILED_CHECKS} check limit`);
+    }
+    if (UTF8_ENCODER.encode(check.query).byteLength > MAX_COMPILED_QUERY_BYTES) {
+      throw new Error(`Compiled SHACL query exceeds the ${MAX_COMPILED_QUERY_BYTES} byte limit`);
     }
     checks.push(check);
   };
@@ -112,7 +118,9 @@ export function compileShaclShapes(
       compileClosedConstraint(store, shape, distinctFocus, shapeId, defaultSeverity, defaultMessage, pushCheck);
 
       for (const propObj of store.getObjects(shape, SH + 'property', null)) {
-        if (propObj.termType !== 'NamedNode' && propObj.termType !== 'BlankNode') continue;
+        if (propObj.termType !== 'NamedNode' && propObj.termType !== 'BlankNode') {
+          throw new Error('SHACL sh:property must reference a resource');
+        }
         if (isDeactivated(store, propObj)) continue;
         assertSupportedShapePredicates(store, propObj, PROPERTY_SHAPE_PREDICATES, 'sh:property shape');
         const propPath = store.getObjects(propObj, SH + 'path', null)[0];
@@ -125,8 +133,11 @@ export function compileShaclShapes(
       }
     }
 
+    const sparqlPathIri = (pathNode && pathNode.termType === 'NamedNode') ? pathNode.value : undefined;
     for (const sparqlObj of store.getObjects(shape, SH + 'sparql', null)) {
-      if (sparqlObj.termType !== 'NamedNode' && sparqlObj.termType !== 'BlankNode') continue;
+      if (sparqlObj.termType !== 'NamedNode' && sparqlObj.termType !== 'BlankNode') {
+        throw new Error('SHACL sh:sparql constraint must reference a resource');
+      }
       if (isDeactivated(store, sparqlObj)) continue;
       const selectLit = store.getObjects(sparqlObj, SH + 'select', null)[0];
       if (!selectLit || selectLit.termType !== 'Literal') {
@@ -134,11 +145,12 @@ export function compileShaclShapes(
       }
       const prefixes = readPrefixesForSparql(store, sparqlObj);
       const targetForThis = buildTargetPattern(store, shape, '?this')!;
-      const query = rewriteShaclSelect(selectLit.value, prefixes, targetForThis);
+      const query = rewriteShaclSelect(selectLit.value, prefixes, targetForThis, sparqlPathIri);
       const severity = store.getObjects(sparqlObj, SH + 'severity', null).length > 0 ? readSeverity(store, sparqlObj) : defaultSeverity;
       const message = readMessage(store, sparqlObj) ?? defaultMessage;
       pushCheck({
         sourceShape: shapeId,
+        ...(sparqlPathIri ? { path: sparqlPathIri } : {}),
         severity,
         message,
         sourceConstraintComponent: SH + 'SPARQLConstraintComponent',

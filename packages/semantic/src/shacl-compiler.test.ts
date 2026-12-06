@@ -193,5 +193,57 @@ describe('compileShaclShapes — fail-closed rejections', () => {
           sh:qualifiedMinCount 1 ;
         ] .
     `)).toThrow(/Unsupported SHACL constraint/);
+
+    // Reject missing $this projection, global LIMIT, non-resource sh:sparql, and invalid $PATH
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:NoThis a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "SELECT ?v WHERE { BIND(1 AS ?v) }" ] .
+    `)).toThrow(/project \$this/);
+
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:WithLimit a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "SELECT $this WHERE { $this <urn:p> ?v } LIMIT 1" ] .
+    `)).toThrow(/LIMIT\/OFFSET/);
+
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:BadSparqlObj a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql "not a constraint node" .
+    `)).toThrow(/sh:sparql constraint must reference a resource/);
+
+    // Leading comment containing WHERE { must not capture target-pattern injection
+    const commentWhere = compileShaclShapes(`${PREFIXES}
+      ex:CommentWhere a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select """# comment WHERE {
+SELECT $this WHERE { $this <urn:p> ?v }""" ] .
+    `);
+    expect(commentWhere.checks[0].query).toMatch(/SELECT \?this WHERE \{ \{ SELECT DISTINCT \?this/);
+
+    // $PATH resolved on targeted sh:PropertyShape and rejected on sh:NodeShape
+    const propPathSparql = compileShaclShapes(`${PREFIXES}
+      ex:PropSparql a sh:PropertyShape ;
+        sh:targetNode ex:w1 ;
+        sh:path ex:height ;
+        sh:sparql [ sh:select "SELECT $this WHERE { $this $PATH ?v . FILTER(?v < 0) }" ] .
+    `);
+    expect(propPathSparql.checks[0].query).toContain('<https://example.invalid/code#height>');
+    expect(propPathSparql.checks[0].query).not.toContain('$PATH');
+
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:NodePathSparql a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "SELECT $this WHERE { $this $PATH ?v }" ] .
+    `)).toThrow(/\$PATH/);
+
+    // Generated query exceeding 64 KiB rejected during compilation
+    const manyTargets = Array.from({ length: 1800 }, (_, i) => `<https://example.invalid/very-long-target-node-identifier/${i}>`).join(', ');
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:HugeTargets a sh:NodeShape ;
+        sh:targetNode ${manyTargets} ;
+        sh:property [ sh:path ex:p ; sh:minCount 1 ] .
+    `)).toThrow(/65536 byte limit/);
   });
 });

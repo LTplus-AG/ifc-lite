@@ -17,7 +17,6 @@
 
 import { Parser, Store, type Quad_Object, type Quad_Subject } from 'n3';
 import { assertBoundedPattern } from './profiles.js';
-import { assertReadOnlyQuery } from './query.js';
 import { LIMITS } from './types.js';
 
 export const SH = 'http://www.w3.org/ns/shacl#';
@@ -276,51 +275,4 @@ export function readPrefixesForSparql(store: Store, constraintNode: Quad_Subject
   return [...declarations.entries()].map(([p, ns]) => `PREFIX ${p}: <${ns}>`).join('\n');
 }
 
-/** Rewrite `$this` -> `?this` outside string literals and `<IRIs>`, then verify read-only SELECT. */
-export function rewriteShaclSelect(selectText: string, extraPrefixes: string, targetPattern: string): string {
-  const rewritten = replaceDollarThis(selectText);
-  const fullForCheck = extraPrefixes ? `${extraPrefixes}\n${rewritten}` : rewritten;
-  const kind = assertReadOnlyQuery(fullForCheck);
-  if (kind !== 'select') throw new Error('SHACL sh:select must be a read-only SELECT query');
-  const whereMatch = /\bWHERE\s*\{/i.exec(fullForCheck);
-  if (!whereMatch) throw new Error('SHACL sh:select requires an explicit WHERE { ... } clause');
-  const insertPos = whereMatch.index + whereMatch[0].length;
-  return `${fullForCheck.slice(0, insertPos)} { SELECT DISTINCT ?this WHERE { ${targetPattern} } } ${fullForCheck.slice(insertPos)}`;
-}
-
-function replaceDollarThis(source: string): string {
-  let out = '';
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === '<') {
-      const end = source.indexOf('>', i + 1);
-      if (end === -1) { out += source.slice(i); break; }
-      out += source.slice(i, end + 1);
-      i = end + 1;
-    } else if (ch === '"' || ch === "'") {
-      const triple = source.slice(i, i + 3) === ch.repeat(3);
-      const quote = triple ? ch.repeat(3) : ch;
-      let j = i + quote.length;
-      while (j < source.length) {
-        if (source[j] === '\\') { j += 2; continue; }
-        if (source.startsWith(quote, j)) { j += quote.length; break; }
-        j += 1;
-      }
-      out += source.slice(i, j);
-      i = j;
-    } else if (ch === '#') {
-      const nl = source.indexOf('\n', i);
-      if (nl === -1) { out += source.slice(i); break; }
-      out += source.slice(i, nl + 1);
-      i = nl + 1;
-    } else if (ch === '$' && source.startsWith('$this', i) && !/[A-Za-z0-9_]/.test(source[i + 5] ?? '')) {
-      out += '?this';
-      i += 5;
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-  return out;
-}
+export { rewriteShaclSelect } from './shacl-compiler-sparql.js';

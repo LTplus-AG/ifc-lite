@@ -166,7 +166,11 @@ impl BoundedGraph {
         let mut count = self.store.len().map_err(|e| e.to_string())?;
         let mut loaded = 0usize;
         let mut added = 0usize;
-        for quad in RdfParser::from_format(rdf_format).for_slice(input.as_bytes()) {
+        let mut parser = RdfParser::from_format(rdf_format);
+        if matches!(skolem, SkolemMode::None) {
+            parser = parser.rename_blank_nodes();
+        }
+        for quad in parser.for_slice(input.as_bytes()) {
             let quad = quad.map_err(|e| e.to_string())?;
             let quad = normalize_quad(quad, &mut skolem, canonicalize_numbers)?;
             loaded += 1;
@@ -181,11 +185,7 @@ impl BoundedGraph {
             added += 1;
         }
         self.failed = false;
-        Ok(LoadSummary {
-            loaded,
-            added,
-            total: count,
-        })
+        Ok(LoadSummary { loaded, added, total: count })
     }
 
     pub fn construct(

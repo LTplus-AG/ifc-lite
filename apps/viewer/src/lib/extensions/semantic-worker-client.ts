@@ -30,8 +30,12 @@ export interface SemanticWorkerLike {
 
 export interface SemanticWorkerClientOptions {
   workerFactory?: () => SemanticWorkerLike;
+  /** Maximum concurrent in-flight workers admitted (clamped to host cap). */
+  maxConcurrent?: number;
 }
 
+const HOST_MAX_CONCURRENT_SEMANTIC_WORKERS = 2;
+let activeSemanticWorkers = 0;
 let nextJobId = 1;
 
 function defaultWorkerFactory(): SemanticWorkerLike {
@@ -49,17 +53,35 @@ export function createSemanticWorkerRunner(
   options: SemanticWorkerClientOptions = {},
 ): SemanticRuleRunner {
   const factory = options.workerFactory ?? defaultWorkerFactory;
+  const maxConcurrent = Math.min(
+    Math.max(1, Math.floor(options.maxConcurrent ?? HOST_MAX_CONCURRENT_SEMANTIC_WORKERS)),
+    HOST_MAX_CONCURRENT_SEMANTIC_WORKERS,
+  );
 
   return (request: SemanticRuleRequest, signal?: AbortSignal): Promise<SemanticRuleResult> => {
     if (signal?.aborted) {
       return Promise.reject(new Error('semantic rule evaluation cancelled'));
     }
+    if (activeSemanticWorkers >= maxConcurrent) {
+      return Promise.reject(
+        new Error(`Too many concurrent semantic rule evaluations (limit: ${maxConcurrent})`),
+      );
+    }
+    activeSemanticWorkers += 1;
+    let released = false;
+    const releaseSlot = () => {
+      if (released) return;
+      released = true;
+      activeSemanticWorkers = Math.max(0, activeSemanticWorkers - 1);
+    };
+
     const id = nextJobId++;
     return new Promise<SemanticRuleResult>((resolve, reject) => {
       let worker: SemanticWorkerLike;
       try {
         worker = factory();
       } catch (err) {
+        releaseSlot();
         reject(new Error(`Cannot start semantic rules worker: ${err instanceof Error ? err.message : String(err)}`));
         return;
       }
@@ -71,6 +93,7 @@ export function createSemanticWorkerRunner(
         worker.onerror = null;
         worker.onmessageerror = null;
         worker.terminate();
+        releaseSlot();
       };
       const finish = (err?: Error, result?: SemanticRuleResult) => {
         if (settled) return;
@@ -112,6 +135,8 @@ export function createSemanticWorkerRunner(
   };
 }
 
+let sharedBrowserRunner: SemanticRuleRunner | undefined;
+
 /**
  * Default host runner: uses a disposable Web Worker whenever `Worker` exists
  * (browser / viewer), and falls back to lazy `@ifc-lite/semantic` evaluation
@@ -119,7 +144,8 @@ export function createSemanticWorkerRunner(
  */
 export const defaultSemanticRuleRunner: SemanticRuleRunner = async (request, signal) => {
   if (typeof Worker !== 'undefined') {
-    return createSemanticWorkerRunner()(request, signal);
+    sharedBrowserRunner ??= createSemanticWorkerRunner();
+    return sharedBrowserRunner(request, signal);
   }
   const { evaluateSemanticRules } = await import('@ifc-lite/semantic');
   return evaluateSemanticRules(request, { signal });

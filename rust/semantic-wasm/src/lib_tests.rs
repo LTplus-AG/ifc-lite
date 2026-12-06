@@ -128,3 +128,15 @@ fn select_json_streams_and_caps_rows_and_bytes() {
         .unwrap_err();
     assert!(err.contains("query row limit"), "{err}");
 }
+
+#[test]
+fn separate_loads_do_not_merge_blank_node_labels() {
+    let mut graph = BoundedGraph::new(100, 64 * 1024).unwrap();
+    graph.load("_:x <urn:p> <urn:a> .", "ntriples", None, false).unwrap();
+    graph.load("_:x <urn:p> <urn:b> .", "ntriples", None, false).unwrap();
+    let json = graph
+        .select_json("SELECT ?s WHERE { ?s <urn:p> <urn:a>, <urn:b> }", 10, 4096)
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["rows"].as_array().unwrap().len(), 0);
+}

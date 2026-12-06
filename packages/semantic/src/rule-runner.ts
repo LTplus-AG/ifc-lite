@@ -61,6 +61,28 @@ type SemanticWasmBindings = typeof import('@ifc-lite/wasm/semantic');
 
 let cachedModule: WebAssembly.Module | undefined;
 let cachedBindings: Promise<SemanticWasmBindings> | undefined;
+let inRealmQueue: Promise<void> = Promise.resolve();
+
+interface NodeModuleLike {
+  createRequire(url: string): { resolve(id: string): string };
+}
+interface NodeFsLike {
+  readFile(path: string): Promise<Uint8Array>;
+}
+
+async function readNodeSemanticWasmModule(): Promise<WebAssembly.Module | undefined> {
+  const proc = (globalThis as { process?: { versions?: { node?: string } } }).process;
+  if (!proc?.versions?.node || typeof window !== 'undefined') return undefined;
+  const moduleSpec = 'node:module';
+  const fsSpec = 'node:fs/promises';
+  const nodeModule = await (import(/* @vite-ignore */ moduleSpec) as Promise<NodeModuleLike>);
+  const nodeFs = await (import(/* @vite-ignore */ fsSpec) as Promise<NodeFsLike>);
+  const wasmPath = nodeModule.createRequire(import.meta.url).resolve('@ifc-lite/wasm/semantic_bg.wasm');
+  const raw = await nodeFs.readFile(wasmPath);
+  const copy = new Uint8Array(raw.byteLength);
+  copy.set(raw);
+  return new WebAssembly.Module(copy);
+}
 
 async function loadSemanticWasmBindings(): Promise<SemanticWasmBindings> {
   if (!cachedBindings) {
@@ -89,8 +111,14 @@ async function instantiateMeteredWasm(
     const mod = new WebAssembly.Module(copy);
     return initSync({ module: mod }) as MeteredOutput;
   }
-  if (wasmSource === undefined && cachedModule) {
-    return initSync({ module: cachedModule }) as MeteredOutput;
+  if (wasmSource === undefined) {
+    if (!cachedModule) {
+      const nodeMod = await readNodeSemanticWasmModule();
+      if (nodeMod) cachedModule = nodeMod;
+    }
+    if (cachedModule) {
+      return initSync({ module: cachedModule }) as MeteredOutput;
+    }
   }
   const output = (await initSemanticWasm(wasmSource ? { module_or_path: wasmSource } : undefined)) as MeteredOutput;
   return output;
@@ -137,7 +165,9 @@ function executeCompiledCheck(
   const out: SemanticShaclFinding[] = [];
   for (const row of parsed.rows) {
     const focusTerm = check.isSparqlConstraint ? row.this : row.focus;
-    if (!focusTerm) continue;
+    if (!focusTerm) {
+      throw new Error('SHACL constraint query returned a row without a focus node binding');
+    }
     if (out.length >= remainingFindings) {
       throw new Error('SHACL report finding limit');
     }
@@ -169,9 +199,21 @@ export async function evaluateSemanticRules(
   const request = validateSemanticRuleRequest(rawRequest);
   const limits = resolveLimits(request);
 
-  // Validate all SPARQL operations, SELECT queries, and SHACL shapes BEFORE
-  // touching WebAssembly memory.
+  // Validate all SPARQL operations, SELECT queries, SHACL shapes, and skolem
+  // prefix uniqueness BEFORE touching WebAssembly memory.
+  const usedSkolemPrefixes = new Set<string>();
+  const claimSkolemPrefix = (prefix: string | undefined, label: string) => {
+    if (!prefix) return;
+    if (usedSkolemPrefixes.has(prefix)) {
+      throw new Error(`Duplicate skolemPrefix "${prefix}" in ${label} is not permitted`);
+    }
+    usedSkolemPrefixes.add(prefix);
+  };
+  for (let i = 0; i < request.inputs.length; i++) {
+    claimSkolemPrefix(request.inputs[i].skolemPrefix, `inputs[${i}]`);
+  }
   for (const op of request.operations ?? []) {
+    claimSkolemPrefix(op.skolemPrefix, `operation "${op.id}"`);
     const kind = assertReadOnlyQuery(op.query);
     if (kind !== 'construct') {
       throw new Error(`Operation "${op.id}" must be a read-only CONSTRUCT query`);
@@ -187,6 +229,26 @@ export async function evaluateSemanticRules(
     ? compileShaclShapes(request.shapes, request.shapesFormat ?? 'turtle')
     : undefined;
 
+  // Serialize in-realm execution so concurrent callers in one JS realm do not
+  // overwrite the module-scoped Wasm instance while another call is active.
+  const prevTurn = inRealmQueue;
+  let releaseTurn!: () => void;
+  inRealmQueue = new Promise<void>((resolve) => { releaseTurn = resolve; });
+  await prevTurn;
+  try {
+    return await executeEvaluatedJob(request, limits, compiledShacl, startedAt, options);
+  } finally {
+    releaseTurn();
+  }
+}
+
+async function executeEvaluatedJob(
+  request: SemanticRuleRequest,
+  limits: ReturnType<typeof resolveLimits>,
+  compiledShacl: ReturnType<typeof compileShaclShapes> | undefined,
+  startedAt: number,
+  options: SemanticRuleEvalOptions,
+): Promise<SemanticRuleResult> {
   checkAborted(options.signal);
   const wasmBindings = await loadSemanticWasmBindings();
   const instance = await instantiateMeteredWasm(wasmBindings, options.wasmSource);
@@ -252,10 +314,16 @@ export async function evaluateSemanticRules(
     }
 
     const queries: SemanticQueryResult[] = [];
+    let returnedSelectBytes = 0;
     for (const q of request.queries ?? []) {
       checkAborted(options.signal);
       const qStart = performance.now();
-      const parsed = JSON.parse(graph.select_json(q.query, limits.maxRows, limits.maxOutputBytes)) as SelectResultJson;
+      const raw = graph.select_json(q.query, limits.maxRows, limits.maxOutputBytes);
+      returnedSelectBytes += new TextEncoder().encode(raw).byteLength;
+      if (returnedSelectBytes > SEMANTIC_RULE_DEFAULTS.maxTotalSelectBytes) {
+        throw new Error('cumulative SELECT output byte limit');
+      }
+      const parsed = JSON.parse(raw) as SelectResultJson;
       queries.push({
         id: q.id,
         columns: parsed.columns,

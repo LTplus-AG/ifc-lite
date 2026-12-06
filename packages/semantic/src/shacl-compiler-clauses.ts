@@ -11,6 +11,7 @@ import {
   RDF,
   RDFS,
   SH,
+  XSD,
   isDeactivated,
   readRdfList,
   serializeSparqlTerm,
@@ -52,6 +53,48 @@ export function assertSupportedShapePredicates(
   }
 }
 
+const DIRECT_CASTABLE_XSD = new Set([
+  XSD + 'integer', XSD + 'decimal', XSD + 'double', XSD + 'float',
+  XSD + 'boolean', XSD + 'dateTime', XSD + 'date',
+]);
+
+const INTEGER_SUBTYPE_BOUNDS: Record<string, [string | null, string | null]> = {
+  [XSD + 'nonNegativeInteger']: ['0', null],
+  [XSD + 'positiveInteger']: ['1', null],
+  [XSD + 'nonPositiveInteger']: [null, '0'],
+  [XSD + 'negativeInteger']: [null, '-1'],
+  [XSD + 'byte']: ['-128', '127'],
+  [XSD + 'short']: ['-32768', '32767'],
+  [XSD + 'int']: ['-2147483648', '2147483647'],
+  [XSD + 'long']: ['-9223372036854775808', '9223372036854775807'],
+  [XSD + 'unsignedByte']: ['0', '255'],
+  [XSD + 'unsignedShort']: ['0', '65535'],
+  [XSD + 'unsignedInt']: ['0', '4294967295'],
+  [XSD + 'unsignedLong']: ['0', '18446744073709551615'],
+};
+
+function datatypeValidExpr(v: string, dtIri: string, dtTerm: string): string {
+  const base = `isLiteral(${v}) && DATATYPE(${v}) = ${dtTerm}`;
+  if (DIRECT_CASTABLE_XSD.has(dtIri)) {
+    return `${base} && COALESCE(ISLITERAL(<${dtIri}>(STR(${v}))), false)`;
+  }
+  const intBounds = INTEGER_SUBTYPE_BOUNDS[dtIri];
+  if (intBounds) {
+    const cast = `<${XSD}integer>(STR(${v}))`;
+    const checks = [`ISLITERAL(${cast})`];
+    if (intBounds[0] !== null) checks.push(`${cast} >= ${intBounds[0]}`);
+    if (intBounds[1] !== null) checks.push(`${cast} <= ${intBounds[1]}`);
+    return `${base} && COALESCE(${checks.join(' && ')}, false)`;
+  }
+  return base;
+}
+
+function sameTermMembershipExpr(v: string, items: string[], negated: boolean): string {
+  if (items.length === 0) return negated ? 'true' : 'false';
+  const disj = `(${items.map((item) => `sameTerm(${v}, ${item})`).join(' || ')})`;
+  return negated ? `!${disj}` : disj;
+}
+
 export function negatedNodeKindExpr(v: string, kindIri: string): string {
   switch (kindIri) {
     case SH + 'IRI': return `!isIRI(${v})`;
@@ -87,11 +130,11 @@ export function compileValueConstraints(
 
   if (!pathIri) {
     for (const reqVal of store.getObjects(shape, SH + 'hasValue', null)) {
-      emit('HasValueConstraintComponent', `FILTER(?value != ${serializeSparqlTerm(reqVal)})`);
+      emit('HasValueConstraintComponent', `FILTER(!sameTerm(?value, ${serializeSparqlTerm(reqVal)}))`);
     }
   }
   for (const dt of store.getObjects(shape, SH + 'datatype', null)) {
-    emit('DatatypeConstraintComponent', `FILTER(!isLiteral(?value) || DATATYPE(?value) != ${serializeSparqlTerm(dt)})`);
+    emit('DatatypeConstraintComponent', `FILTER(!(${datatypeValidExpr('?value', dt.value, serializeSparqlTerm(dt))}))`);
   }
   for (const cls of store.getObjects(shape, SH + 'class', null)) {
     emit('ClassConstraintComponent', `FILTER(isLiteral(?value) || NOT EXISTS { ?value <${RDF}type>/<${RDFS}subClassOf>* ${serializeSparqlTerm(cls)} })`);
@@ -117,7 +160,7 @@ export function compileValueConstraints(
   }
   for (const listRoot of store.getObjects(shape, SH + 'in', null)) {
     const items = readRdfList(store, listRoot, new Set()).map(serializeSparqlTerm);
-    emit('InConstraintComponent', items.length === 0 ? 'FILTER(true)' : `FILTER(?value NOT IN (${items.join(', ')}))`);
+    emit('InConstraintComponent', `FILTER(${sameTermMembershipExpr('?value', items, true)})`);
   }
   for (const listRoot of store.getObjects(shape, SH + 'languageIn', null)) {
     const tags = readRdfList(store, listRoot, new Set()).map((t) => {
@@ -141,7 +184,7 @@ export function buildConformanceClause(
   const parts: string[] = [];
 
   for (const dt of store.getObjects(shape, SH + 'datatype', null)) {
-    parts.push(`FILTER(isLiteral(${nodeVar}) && DATATYPE(${nodeVar}) = ${serializeSparqlTerm(dt)})`);
+    parts.push(`FILTER(${datatypeValidExpr(nodeVar, dt.value, serializeSparqlTerm(dt))})`);
   }
   for (const cls of store.getObjects(shape, SH + 'class', null)) {
     parts.push(`FILTER(!isLiteral(${nodeVar})) ${nodeVar} <${RDF}type>/<${RDFS}subClassOf>* ${serializeSparqlTerm(cls)} .`);
@@ -162,7 +205,7 @@ export function buildConformanceClause(
   }
   for (const listRoot of store.getObjects(shape, SH + 'in', null)) {
     const items = readRdfList(store, listRoot, new Set()).map(serializeSparqlTerm);
-    parts.push(items.length === 0 ? 'FILTER(false)' : `FILTER(${nodeVar} IN (${items.join(', ')}))`);
+    parts.push(`FILTER(${sameTermMembershipExpr(nodeVar, items, false)})`);
   }
   for (const listRoot of store.getObjects(shape, SH + 'languageIn', null)) {
     const tags = readRdfList(store, listRoot, new Set()).map((t) => {
@@ -178,7 +221,7 @@ export function buildConformanceClause(
     parts.push(`FILTER(!isBlank(${nodeVar}) && REGEX(STR(${nodeVar}), ${JSON.stringify(pat.value)}, ${JSON.stringify(flags)}))`);
   }
   for (const hasVal of store.getObjects(shape, SH + 'hasValue', null)) {
-    parts.push(`FILTER(${nodeVar} = ${serializeSparqlTerm(hasVal)})`);
+    parts.push(`FILTER(sameTerm(${nodeVar}, ${serializeSparqlTerm(hasVal)}))`);
   }
 
   for (const propObj of store.getObjects(shape, SH + 'property', null)) {
@@ -207,7 +250,7 @@ export function buildConformanceClause(
       else throw new Error('Nested qualifiedValueShape maxCount > 0 is not supported');
     }
     for (const dt of store.getObjects(propObj, SH + 'datatype', null)) {
-      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(!isLiteral(${vVar}) || DATATYPE(${vVar}) != ${serializeSparqlTerm(dt)}) }`);
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(!(${datatypeValidExpr(vVar, dt.value, serializeSparqlTerm(dt))})) }`);
     }
     for (const cls of store.getObjects(propObj, SH + 'class', null)) {
       parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(isLiteral(${vVar}) || NOT EXISTS { ${vVar} <${RDF}type>/<${RDFS}subClassOf>* ${serializeSparqlTerm(cls)} }) }`);
@@ -234,8 +277,7 @@ export function buildConformanceClause(
     }
     for (const listRoot of store.getObjects(propObj, SH + 'in', null)) {
       const items = readRdfList(store, listRoot, new Set()).map(serializeSparqlTerm);
-      const cond = items.length === 0 ? 'true' : `${vVar} NOT IN (${items.join(', ')})`;
-      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(${cond}) }`);
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(${sameTermMembershipExpr(vVar, items, true)}) }`);
     }
     for (const listRoot of store.getObjects(propObj, SH + 'languageIn', null)) {
       const tags = readRdfList(store, listRoot, new Set()).map((t) => {

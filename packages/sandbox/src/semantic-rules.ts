@@ -141,6 +141,7 @@ export const SEMANTIC_RULE_DEFAULTS = Object.freeze({
   maxOperations: 256,
   maxQueries: 64,
   maxTotalReturnedTripleBytes: 2 * 1024 * 1024,
+  maxTotalSelectBytes: 2 * 1024 * 1024,
 });
 
 export const SEMANTIC_RULE_CEILINGS = Object.freeze({

@@ -214,21 +214,12 @@ impl SparseSource {
         }
     }
 
-    pub fn bytes(&self) -> Arc<Vec<u8>> {
-        Arc::clone(&self.bytes)
-    }
-
-    pub fn index(&self) -> Arc<SparseIndex> {
-        Arc::clone(&self.index)
-    }
-
-    pub fn stats(&self) -> SparseStats {
-        self.stats
-    }
-
-    pub fn contains(&self, id: u32) -> bool {
-        self.index.peek(id).is_some()
-    }
+    pub fn bytes(&self) -> Arc<Vec<u8>> { Arc::clone(&self.bytes) }
+    pub fn index(&self) -> Arc<SparseIndex> { Arc::clone(&self.index) }
+    pub fn stats(&self) -> SparseStats { self.stats }
+    pub fn contains(&self, id: u32) -> bool { self.index.peek(id).is_some() }
+    /// True when `id` was marked absent via [`Self::mark_absent`] and is not installed.
+    pub fn is_absent(&self, id: u32) -> bool { self.walked.contains(&id) && self.index.peek(id).is_none() }
 
     /// Walk references from `ids` through the installed records and append
     /// every id that is needed and not installed to `missing` (deduplicated,

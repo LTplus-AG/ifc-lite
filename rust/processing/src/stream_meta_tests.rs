@@ -433,3 +433,52 @@ fn site_origin_is_absent_without_a_site() {
     assert_eq!(resolve_site_origin(&meta, None, &mut decoder), None);
     assert_eq!(meta.building_rotation, None);
 }
+
+#[test]
+fn resolve_stream_meta_sparse_matches_single_file_and_gates_placement_fallback() {
+    let content = IFC_SITE_ORIGIN.as_bytes();
+    let full_index = ifc_lite_core::build_entity_index(content);
+    let site = *full_index.get(&20).expect("site #20 in fixture");
+
+    let mut dec_full = EntityDecoder::with_index(content, full_index.clone());
+    let expected = resolve_stream_meta(
+        MetaMode::SmallFileSingle,
+        content,
+        Some(1),
+        Some((20, site.0, site.1)),
+        &mut dec_full,
+    );
+
+    let mut dec_sparse = EntityDecoder::with_index(content, full_index);
+    let (got, anchor_found) = resolve_stream_meta_sparse(
+        content,
+        Some(1),
+        Some((20, site.0, site.1)),
+        &mut dec_sparse,
+        true,
+    );
+    assert_eq!(got, expected);
+    assert_eq!(got.length_unit_scale, expected.length_unit_scale);
+    assert_eq!(got.building_rotation, expected.building_rotation);
+    assert_eq!(got.frame, expected.frame);
+
+    // Without any geometry products (only raw large IfcCartesianPoint), anchor_found is false
+    // and placement-bounds fallback only fires when allow_placement_fallback is true.
+    let points_only = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0001',$,'P',$,$,$,$,$,#3);\n\
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#3=IFCUNITASSIGNMENT((#2));\n\
+#10=IFCCARTESIANPOINT((500000.,600000.,0.));\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let idx = ifc_lite_core::build_entity_index(points_only);
+    let mut dec_no_fb = EntityDecoder::with_index(points_only, idx.clone());
+    let (meta_no_fb, found_no_fb) = resolve_stream_meta_sparse(points_only, Some(1), None, &mut dec_no_fb, false);
+    assert!(!found_no_fb);
+    assert!(!meta_no_fb.frame.needs_shift(), "fallback must not fire when disabled");
+
+    let mut dec_fb = EntityDecoder::with_index(points_only, idx);
+    let (meta_fb, found_fb) = resolve_stream_meta_sparse(points_only, Some(1), None, &mut dec_fb, true);
+    assert!(!found_fb);
+    assert!(meta_fb.frame.needs_shift(), "placement-bounds fallback fires when enabled");
+    let _ = anchor_found;
+}

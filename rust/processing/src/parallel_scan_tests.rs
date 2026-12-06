@@ -778,3 +778,44 @@ fn stray_apostrophe_pair_stitches_like_the_serial_scan_at_every_cut_7541() {
     }
     assert!(covered >= 5 + 5 + 6, "the sweep must cover every boundary and Name byte, got {covered}");
 }
+
+#[test]
+fn scan_shard_with_types_interns_every_record_type_matching_serial_scanner() {
+    let content = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0001',$,'P',$,$,$,$,$,#2);\n\
+#2=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#3=IFCCARTESIANPOINT((1.,0.,0.));\n\
+#4=IFCWALL('0004',$,'W',$,$,$,$,$);\n\
+#5=IFCWALL('0005',$,'W2',$,$,$,$,$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    let shard = super::scan_shard_with_types(content, 0, content.len());
+    let indices = shard.type_indices.expect("type_indices populated");
+    let strings = shard.type_strings.expect("type_strings populated");
+    assert_eq!(indices.len(), shard.records.len());
+    assert_eq!(strings.len(), 3, "only 3 distinct types interned");
+
+    let mut scanner = EntityScanner::new(content);
+    let mut expected = Vec::new();
+    while let Some((id, ty, start, end)) = scanner.next_entity() {
+        expected.push((id, ty.to_string(), start, end));
+    }
+    assert_eq!(shard.records.len(), expected.len());
+    for (i, (id, ty, start, end)) in expected.iter().enumerate() {
+        assert_eq!(shard.records[i], (*id, *start, *end));
+        assert_eq!(&strings[indices[i] as usize], ty);
+    }
+}
+
+#[test]
+fn scan_shard_with_types_drops_type_columns_cleanly_past_u16_capacity() {
+    let mut content = String::from("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n");
+    for i in 0..=65_536u32 {
+        content.push_str(&format!("#{}=CUSTOMTYPE{i}($);\n", i + 1));
+    }
+    content.push_str("ENDSEC;\n");
+    let shard = super::scan_shard_with_types(content.as_bytes(), 0, content.len());
+    assert_eq!(shard.records.len(), 65_537);
+    assert!(shard.type_indices.is_none(), "must drop type_indices past 65,536 distinct names");
+    assert!(shard.type_strings.is_none(), "must drop type_strings past 65,536 distinct names");
+}

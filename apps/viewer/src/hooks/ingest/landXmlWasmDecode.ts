@@ -2,10 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Strict decoders and WASM lifecycle helpers shared by LandXML WASM adapters. */
+/** Strict decoders shared by LandXML WASM adapters (kept WASM-free for pure tests). */
 
-import { IfcAPI } from '@ifc-lite/wasm';
-import { initLandXmlWasm } from './landXmlWasmInit.js';
 import type { LandXmlCapabilityDiagnostic, LandXmlSuperelevation } from './landXmlSemantics.js';
 
 export function record(value: unknown, context: string): Record<string, unknown> {
@@ -87,11 +85,4 @@ export function decodeSuperelevations(value: unknown, prefix: string, nestedEven
       }),
     };
   });
-}
-
-export async function withLandXmlWasmApi<T>(fn: (api: IfcAPI) => T): Promise<T> {
-  await initLandXmlWasm();
-  const api = new IfcAPI();
-  try { return fn(api); }
-  finally { api.free(); }
 }

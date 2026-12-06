@@ -7,7 +7,8 @@
 import type { IfcAPI } from '@ifc-lite/wasm';
 import type { LandXmlSourceBuffer } from './landXmlIngest.js';
 import { decodeLandXmlCantStation } from './landXmlAlignmentDocumentWasm.js';
-import { array, decodeSuperelevations, finite, record, string, withLandXmlWasmApi } from './landXmlWasmDecode.js';
+import { array, decodeSuperelevations, finite, record, string } from './landXmlWasmDecode.js';
+import { withLandXmlWasmApi } from './landXmlWasmInit.js';
 import type { LandXmlCantStation, LandXmlSuperelevation } from './landXmlSemantics.js';
 
 export interface LandXmlAlignmentProbeResult {

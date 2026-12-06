@@ -150,9 +150,9 @@ export function readWithoutGeoreferencing(store: IfcDataStore, modelId: string, 
   if (!store.entityIndex) return emptyGeoreferencingState(modelId, schema);
   // The IfcSite fallback is what is left to read, so a site the session deleted must not count.
   const live = isDeleted ? withoutDeletedGeorefRecords(store, isDeleted) : store;
-  // @raw-entity-enumeration-ok `live` already omits deleted IfcSites; the georeferencing classes (and convention sets) are dropped wholesale below
   const deleted = new Map<string, number[] | null>();
   for (const t of withPropertySets ? [...GEOREF_RECORD_TYPES, 'IFCPROPERTYSET'] : GEOREF_RECORD_TYPES) deleted.set(t, null);
+  // @raw-entity-enumeration-ok `live` already omits deleted IfcSites; the georeferencing classes (and convention sets) are dropped wholesale below
   const byType = overlayByTypeMap(live.entityIndex.byType, deleted);
   const view = Object.create(store) as IfcDataStore;
   Object.defineProperty(view, 'georeferencing', { value: undefined, enumerable: true });

@@ -103,11 +103,11 @@ function packIndex(
   preferColumnsByType: boolean,
 ): PackedIndex | ColumnsByTypeIndex {
   // @raw-entity-enumeration-ok Parser worker packs its source index before any session overlay exists.
-  if (preferColumnsByType && isMatchingLazyByType(store.entityIndex.byType, byId)) {
-    return { format: 'columns-by-type-v1', byId, names: store.entityIndex.byType.getOrderedKeys() };
+  const byType = store.entityIndex.byType;
+  if (preferColumnsByType && isMatchingLazyByType(byType, byId)) {
+    return { format: 'columns-by-type-v1', byId, names: byType.getOrderedKeys() };
   }
-  // @raw-entity-enumeration-ok Parser worker packs its source index before any session overlay exists.
-  const entries = [...store.entityIndex.byType];
+  const entries = [...byType];
   let count = 0;
   let u32 = true;
   for (const [, values] of entries) {
@@ -169,7 +169,9 @@ export class WorkerIndexPublisher {
     // @raw-entity-enumeration-ok Worker publication copies source index columns to the transport payload.
     const byId = compactEntityIndexToColumns(store.entityIndex.byId);
     const previous = this.published;
-    const lazyByType = isMatchingLazyByType(store.entityIndex.byType, byId) ? store.entityIndex.byType : null;
+    // @raw-entity-enumeration-ok Worker publication compares the immutable source type index with its prior payload.
+    const byType = store.entityIndex.byType;
+    const lazyByType = isMatchingLazyByType(byType, byId) ? byType : null;
     let reference = false;
     if (final && previous && previous.index === store.entityIndex
       && previous.columns.expressIds === byId.expressIds
@@ -183,9 +185,8 @@ export class WorkerIndexPublisher {
         reference = currentKeys.length === previous.lazyKeys.length
           && currentKeys.every((k, i) => k === previous.lazyKeys![i]);
       } else if (!lazyByType && previous.entries) {
-        // @raw-entity-enumeration-ok Worker publication compares the immutable source type index with its prior payload.
-        const entries = [...store.entityIndex.byType];
-        reference = previous.entries.length === store.entityIndex.byType.size
+        const entries = [...byType];
+        reference = previous.entries.length === byType.size
           && previous.entries.every(([name, values, length], i) => entries[i][0] === name && entries[i][1] === values && values.length === length);
       }
     }
@@ -240,18 +241,20 @@ export class WorkerIndexPublisher {
     if (!this.enabled || !(store.entityIndex.byId instanceof CompactEntityIndex)) return;
     // @raw-entity-enumeration-ok Published partial retains the immutable parsed index for final transfer.
     const columns = compactEntityIndexToColumns(store.entityIndex.byId);
-    if (isMatchingLazyByType(store.entityIndex.byType, columns)) {
+    // @raw-entity-enumeration-ok Published partial records the immutable source type index snapshot.
+    const byType = store.entityIndex.byType;
+    if (isMatchingLazyByType(byType, columns)) {
       this.published = {
         index: store.entityIndex,
         columns,
-        lazyKeys: store.entityIndex.byType.getOrderedKeys(),
+        lazyKeys: byType.getOrderedKeys(),
       };
       return;
     }
     this.published = {
       index: store.entityIndex,
       columns,
-      entries: [...store.entityIndex.byType].map(([name, values]) => [name, values, values.length]),
+      entries: [...byType].map(([name, values]) => [name, values, values.length]),
     };
   }
 }

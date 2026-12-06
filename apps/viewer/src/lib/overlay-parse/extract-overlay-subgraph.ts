@@ -202,7 +202,9 @@ export function extractOverlaySubgraph(
   if (source.byteLength === 0 || source.byteLength < minBytes) return null;
   // Subgraph offsets come from `store.entityIndex`, which describes `store.source`.
   if (store.source !== source) return null;
+  // @raw-entity-enumeration-ok extracts raw source STEP byte ranges for overlay WASM parse; live edits are applied on top separately.
   const byId = store.entityIndex?.byId;
+  // @raw-entity-enumeration-ok extracts raw source STEP overlay root classes before overlay worker parsing.
   const byType = store.entityIndex?.byType;
   if (!byId || !byType) return null;
 

@@ -47,13 +47,14 @@ export function* authoredKeyOwnerIds(store: IfcDataStore): Generator<number> {
   const seen = new Set<number>();
   const extractor = new EntityExtractor(store.source);
   // @raw-entity-enumeration-ok Compare hands this the EFFECTIVE store (effectiveCompareStore bakes unsaved edits in), so the source index is the edited model
-  for (const typeKey of store.entityIndex.byType.keys()) {
+  const byType = store.entityIndex.byType;
+  for (const typeKey of byType.keys()) {
     const upper = typeKey.toUpperCase();
     const chain = getInheritanceChainAcrossSchemas(upper);
     const knownOwner = chain.includes('IfcObjectDefinition');
     const unknownRoot = chain.length === 0 && !upper.startsWith('IFCREL');
     if (!knownOwner && !unknownRoot) continue;
-    const ids = store.entityIndex.byType.get(typeKey);
+    const ids = byType.get(typeKey);
     if (!ids) continue;
     for (const expressId of ids) {
       if (seen.has(expressId)) continue;
@@ -107,9 +108,10 @@ export function isProductClass(ifcType: string): boolean {
  */
 export function* comparableObjectIds(store: IfcDataStore): Generator<number> {
   // @raw-entity-enumeration-ok Compare hands this the EFFECTIVE store (effectiveCompareStore bakes unsaved edits in), so the source index is the edited model
-  for (const typeKey of store.entityIndex.byType.keys()) {
+  const byType = store.entityIndex.byType;
+  for (const typeKey of byType.keys()) {
     if (!isProductClass(typeKey) && !isTypeObjectClass(typeKey)) continue;
-    const ids = store.entityIndex.byType.get(typeKey);
+    const ids = byType.get(typeKey);
     if (!ids) continue;
     for (const expressId of ids) {
       if (!store.entities.getGlobalId(expressId)) continue;

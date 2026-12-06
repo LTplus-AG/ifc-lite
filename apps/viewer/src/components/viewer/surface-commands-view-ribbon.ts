@@ -65,7 +65,8 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     // One press renders: it opens the Render panel, which starts tracing as
     // it appears (a panel already shown but stopped starts again). While
     // rendering, or while a start is on its way, it stops and gives the right
-    // pane back to Properties. Only a shown panel starts, so switching away
+    // pane back: to Properties, or by closing the lower split half when
+    // Render sits there. Only a shown panel starts, so switching away
     // before it appears leaves nothing tracing.
     run: ({ surface }) => {
       const store = useViewerStore.getState();

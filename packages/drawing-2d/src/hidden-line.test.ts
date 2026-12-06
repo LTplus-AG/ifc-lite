@@ -62,6 +62,50 @@ describe('HiddenLineClassifier depth test (sampleVisibility)', () => {
   });
 });
 
+describe('HiddenLineClassifier own-element occlusion of nearest-extent lines (#12711)', () => {
+  const plane = { axis: 'z' as const, position: 0, flipped: false };
+  /** A quad at view depth `viewDepth` belonging to element `id`. */
+  const quad = (id: number, viewDepth: number): MeshData => ({ ...occluderMesh(-viewDepth), expressId: id });
+  /** The window case: the line is a profile edge (nearest extent of its profile). */
+  const extentLine = (depth: number, entityId = 1): DrawingLine => ({ ...makeLine(depth), entityId, nearestExtent: true });
+  const classify = (meshes: MeshData[], line: DrawingLine) => {
+    const classifier = new HiddenLineClassifier({ resolution: 64 });
+    classifier.buildDepthBuffer(meshes, plane, 10);
+    return classifier.classifyLines([line])[0].overallVisibility;
+  };
+
+  it('is not hidden by another part of its own element in front of it', () => {
+    // A sash at depth 3 in front of the frame profile edge at depth 5, both id 1.
+    expect(classify([quad(1, 3), quad(1, 5)], extentLine(5))).toBe('visible');
+  });
+
+  it('is still hidden by a different element in front of it', () => {
+    expect(classify([quad(2, 3), quad(1, 5)], extentLine(5))).toBe('hidden');
+  });
+
+  it('sees past its own part to the next element, whatever the rasterization order', () => {
+    // own sash 2, other wall 4, own frame 6; the edge sits at 6, behind the wall.
+    const own = quad(1, 2);
+    const wall = quad(2, 4);
+    const frame = quad(1, 6);
+    for (const order of [[own, wall, frame], [frame, wall, own], [wall, frame, own], [own, frame, wall]]) {
+      expect(classify(order, extentLine(6))).toBe('hidden');
+    }
+    // and in front of that wall it is visible.
+    expect(classify([own, wall, frame], extentLine(3))).toBe('visible');
+  });
+
+  it('keeps hiding a line with true per-edge depth behind its own element', () => {
+    // No nearestExtent: a silhouette edge behind its own surface is occluded.
+    expect(classify([quad(1, 3)], makeLine(5))).toBe('hidden');
+  });
+
+  it('separates elements by model index, not express id alone', () => {
+    const otherModel: MeshData = { ...quad(1, 3), modelIndex: 1 };
+    expect(classify([otherModel, quad(1, 5)], extentLine(5))).toBe('hidden');
+  });
+});
+
 describe('HiddenLineClassifier with no in-window occluder and no bounds (issue #2639)', () => {
   it('classifies lines visible when nothing rasterizes into the kept half', () => {
     const classifier = new HiddenLineClassifier({ resolution: 64 });

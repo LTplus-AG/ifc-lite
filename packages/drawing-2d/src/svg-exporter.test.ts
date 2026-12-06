@@ -92,6 +92,21 @@ describe('SVGExporter cut polygon rings (#11467)', () => {
   });
 });
 
+describe('SVGExporter patterned cut fills are drawn once', () => {
+  const wall = [{ x: 1, y: 1 }, { x: 9, y: 1 }, { x: 9, y: 3 }, { x: 1, y: 3 }];
+  const hatchLayer = (): string => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [{ polygon: { outer: wall, holes: [] }, ifcType: 'IfcWall', entityId: 7, modelIndex: 0, isCut: true }];
+    return /<g id="hatching"[^>]*>([\s\S]*?)<\/g>/.exec(exportToSVG(drawing))?.[1] ?? '';
+  };
+
+  it('does not stack explicit hatch lines on a polygon already filled by a hatch pattern', () => {
+    const layer = hatchLayer();
+    expect(layer).toMatch(/fill="url\(#hatch-[a-z-]+\)"/);
+    expect(layer).not.toContain('<line');
+  });
+});
+
 describe('SVGExporter underlays', () => {
   it('scales underlay text height by the placement scale (PR #1794 review)', () => {
     // 1:100 → 10 mm per metre. height 2 m × scale 0.5 → 10 mm font.
@@ -575,5 +590,47 @@ describe('SVG exporter: non-finite coordinates', () => {
     expect(svg).toContain('y1="178.500"');
     expect(svg).toContain('x2="210.000"');
     expect(svg).toContain('y2="148.500"');
+  });
+});
+
+describe('SVGExporter hidden lines are dashed (overhead band #979, #12617)', () => {
+  const lineTags = (svg: string): string[] =>
+    (svg.match(/<line [^]*?\/>/g) ?? []).filter((el) => el.includes('data-entity-id'));
+
+  const drawingWith = (category: DrawingLine['category'], visibility: DrawingLine['visibility'], ifcType = 'IfcBeam') => {
+    const drawing = emptyDrawing();
+    drawing.lines = [{
+      line: { start: { x: 1, y: 1 }, end: { x: 5, y: 1 } },
+      category, visibility, entityId: 9, ifcType, modelIndex: 0, depth: 0,
+    }];
+    return drawing;
+  };
+  const exportWith = (...args: Parameters<typeof drawingWith>) => lineTags(exportToSVG(drawingWith(...args)))[0] ?? '';
+
+  it('draws an overhead projection line (visibility hidden) with the dashed hidden style, not the solid projection pen', () => {
+    // The projection-band stage emits above-cut edges as category 'projection'
+    // + visibility 'hidden', relying on "the existing hidden-line styling".
+    const tag = exportWith('projection', 'hidden');
+    expect(tag).toContain('stroke-dasharray="2 1"');
+    expect(tag).toContain('stroke="#666666"');
+    expect(tag).toContain('stroke-width="0.18"');
+  });
+
+  it('keeps a visible projection line solid at the projection weight', () => {
+    const tag = exportWith('projection', 'visible', 'IfcCovering');
+    expect(tag).not.toContain('stroke-dasharray');
+    expect(tag).toContain('stroke-width="0.25"');
+  });
+
+  it('draws a hidden cut line once, in the hidden layer, and not at all without hidden lines', () => {
+    const drawing = drawingWith('cut', 'hidden', 'IfcWall');
+    const shown = lineTags(exportToSVG(drawing));
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toContain('stroke-dasharray="2 1"');
+    expect(lineTags(exportToSVG(drawing, { showHiddenLines: false }))).toEqual([]);
+  });
+
+  it('keeps a visible per-type cut line at its cut weight', () => {
+    expect(exportWith('cut', 'visible', 'IfcWall')).toContain('stroke-width="0.7"');
   });
 });

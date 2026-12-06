@@ -235,6 +235,20 @@ describe('model_convert', () => {
     const reloaded = await loadIfcModel(out, { modelId: 'c' });
     expect(reloaded.store.schemaVersion).toBe('IFC2X3');
   });
+
+  it('says how many indexed poly curves became polylines, though nothing was lost (#12611)', async () => {
+    const source = join(tmp, 'curve.ifc');
+    await writeFile(source, model('C', 'Level 1', '#90= IFCCARTESIANPOINTLIST2D(((0.,0.),(1.,0.)));\n#91= IFCINDEXEDPOLYCURVE(#90,$,$);\n'), 'utf-8');
+    ctx.registry.add(await loadIfcModel(source, { modelId: 'c' }));
+    const res = await call('model_convert', { model_id: 'c', schema: 'IFC2X3', file_path: join(tmp, 'curve-x3.ifc') });
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining('1 × IFCINDEXEDPOLYCURVE (#91) will be written as IFCPOLYLINE, nothing lost.') });
+    expectMatchesOutputSchema('model_convert', res.structuredContent);
+    expect(res.structuredContent.lossReport).toEqual([]);
+    expect(res.structuredContent.converted).toEqual([{ type: 'IFCINDEXEDPOLYCURVE', targetType: 'IFCPOLYLINE', kind: 'renamed', count: 1, droppedAttributes: [] }]);
+    const written = await readFile(join(tmp, 'curve-x3.ifc'), 'utf-8'); // the report describes this payload
+    expect(written).toMatch(/^#91=\s*IFCPOLYLINE\(\(#\d+,#\d+\)\);$/m);
+    expect(written).not.toMatch(/IFCINDEXEDPOLYCURVE|IFCCARTESIANPOINTLIST2D/);
+  });
 });
 
 it('protects an output registered by model_load during transform preparation (#11583)', async () => {

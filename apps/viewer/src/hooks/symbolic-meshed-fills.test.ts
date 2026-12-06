@@ -109,7 +109,7 @@ it('retains uploaded identity after actual bounded CPU geometry release (#4459)'
 
 it('reads a compact mesh\'s counts from its row, without decoding it (lane L9)', async () => {
   // A compact mesh's arrays decode on first read and stay decoded: this lookup runs over every mesh of a
-  // load, so reading `indices` here decoded the whole `?compactGeom` model (+7 to +106 MiB JS heap).
+  // load, so reading `indices` here decoded the whole compact model (+7 to +106 MiB JS heap).
   await loadCompactGeometry();
   const payload: CompactPayload = { records: new Uint8Array(36), indices: Uint16Array.from([0, 1, 2]),
     table: Uint32Array.from([0, 0, 3, 0, 3, 10, 9]), windows: new Float64Array(3), bounds: new Float64Array(6), cells: new Int32Array(3) };

@@ -221,6 +221,8 @@ pub(crate) struct ConversionChecks {
     pub(crate) forms: crate::schema_value_forms::ValueForms,
     /// The IfcMaterial a downgraded IfcMaterialProperties names (#10763).
     pub(crate) materials: crate::schema_material_referent::MaterialReferents,
+    /// Indexed poly curves written as polylines for IFC2X3 (#12611).
+    pub(crate) indexed_curves: crate::schema_indexed_curves::IndexedCurves,
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
@@ -253,6 +255,7 @@ impl ConversionChecks {
             typed_properties: Default::default(),
             georef: Default::default(),
             plans: Default::default(),
+            indexed_curves: Default::default(),
             merged: false,
             attribute_values_dropped: 0,
         }
@@ -272,8 +275,9 @@ impl ConversionChecks {
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
         match (from, to) {
             ("IFC2X3", "IFC4") => {
-                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, kept);
-                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc2x3(content, kept);
+                let data = ifc_lite_core::EntityScanner::new(content).position();
+                checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc2x3(content, data, kept);
+                checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc2x3(content, data, kept);
                 checks.structural.allocate(&mut *allocate);
                 checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, false, allocate);
                 checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, false, allocate);
@@ -288,6 +292,9 @@ impl ConversionChecks {
             _ => {}
         }
         checks.georef = crate::schema_georef_psets::GeorefPsets::scan(content, from, to, kept, allocate, opts.property_mutations.is_empty()); // #12564
+        // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
+        checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
+        checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
         checks
     }
 
@@ -317,6 +324,7 @@ impl ConversionChecks {
         use std::io::Write as _;
         let mut added = self.structural.added();
         added.extend(self.structural.values.added());
+        added.extend(self.indexed_curves.added());
         added.extend(self.structural.axes.added());
         added.extend(self.georef.added());
         let count = added.len() as isize;
@@ -359,9 +367,10 @@ impl ConversionChecks {
         self.typed_properties.finish(text, ids, &mut self.ifc4_slots, &mut self.attribute_values_dropped, &mut self.structural)
     }
 
-    pub(crate) fn finish_temporal_values(&mut self, text: &mut String) -> isize {
-        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(text, &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
-            *text = rewritten;
+    /// Rewrite the DATA section of `text`, a whole file whose records start at `data`.
+    pub(crate) fn finish_temporal_values(&mut self, text: &mut String, data: usize) -> isize {
+        if let Some((rewritten, delta)) = self.forms.finish_temporal_values(&text[data..], &mut self.attribute_values_dropped, &mut |ty| self.plans.forget_verbatim(ty)) {
+            crate::step_text::put_data_section(text, data, rewritten);
             delta
         } else {
             0
@@ -377,6 +386,7 @@ impl ConversionChecks {
         out.extend(self.materials.warnings());
         out.extend(self.boundaries.warnings());
         out.extend(self.structural.warnings());
+        out.extend(self.indexed_curves.warnings());
         out.extend(self.plans.warnings());
         out.extend(self.upgrade_omissions.iter().cloned());
         out.extend(self.typed_properties.warning());
@@ -386,14 +396,5 @@ impl ConversionChecks {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::enum_member;
-
-    #[test]
-    fn enum_member_reads_only_enum_tokens() {
-        assert_eq!(enum_member(" .turnstile. ").as_deref(), Some("TURNSTILE"));
-        assert_eq!(enum_member("$"), None);
-        assert_eq!(enum_member("'.X.'"), None);
-        assert_eq!(enum_member(".."), None);
-    }
-}
+#[path = "schema_enum_tests.rs"]
+mod tests;

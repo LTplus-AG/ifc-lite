@@ -1,0 +1,370 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A finished scene with compact pages, out of one Scene and into another. The
+ * snapshot holds the bucket batches only; a hydrating reopen queues its compact
+ * meshes for pages again, with the verdicts the cold load's settle reached, and
+ * neither side decodes a paged mesh.
+ */
+
+import { beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
+import { adoptCompactMeshes, compactHydrationStats, loadCompactGeometry, type CompactPayload } from '@ifc-lite/geometry/compact';
+import { loadCompactPages } from './compact-page-deps.js';
+import { Scene } from './scene.js';
+import type { RenderPipeline } from './pipeline.js';
+import { colorSaltByte, packEntityLane } from './scene-geometry.js';
+import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
+import type { BatchedMesh } from './types.js';
+
+Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 } });
+
+type Rgba = [number, number, number, number];
+const GREY: Rgba = [0.5, 0.5, 0.5, 1];
+const RED: Rgba = [1, 0, 0, 1];
+const BLUE: Rgba = [0, 0, 1, 1];
+
+interface FakeBuffer { size: number; data: Uint8Array; destroy(): void }
+
+function fakeGpu(): { device: GPUDevice; pipeline: RenderPipeline } {
+  const device = {
+    limits: { maxBufferSize: 1 << 30, maxStorageBufferBindingSize: 1 << 30 },
+    createBuffer(descriptor: GPUBufferDescriptor): FakeBuffer {
+      return { size: descriptor.size, data: new Uint8Array(descriptor.size), destroy() {} };
+    },
+    createBindGroup() { return {}; },
+    createCommandEncoder() {
+      const copies: Array<() => void> = [];
+      return {
+        copyBufferToBuffer(src: FakeBuffer, srcOffset: number, dst: FakeBuffer, dstOffset: number, size: number) {
+          copies.push(() => dst.data.set(src.data.subarray(srcOffset, srcOffset + size), dstOffset));
+        },
+        finish: () => copies,
+      };
+    },
+    queue: {
+      writeBuffer(buffer: FakeBuffer, offset: number, data: ArrayBufferView | ArrayBuffer, dataOffset = 0, size?: number) {
+        const view = ArrayBuffer.isView(data) ? data : new Uint8Array(data);
+        const width = 'BYTES_PER_ELEMENT' in view ? (view as Uint8Array).BYTES_PER_ELEMENT : 1;
+        const from = view.byteOffset + dataOffset * width;
+        const length = size === undefined ? view.byteLength - dataOffset * width : size * width;
+        buffer.data.set(new Uint8Array(view.buffer, from, length), offset);
+      },
+      submit(commands: Array<Array<() => void>>) { for (const copies of commands) for (const copy of copies) copy(); },
+    },
+  } as unknown as GPUDevice;
+  return { device, pipeline: { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline };
+}
+
+interface Box { expressId: number; at: [number, number, number]; color: Rgba }
+const BOX_TRIANGLES = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+const corner = (box: Box, c: number, axis: number): number => box.at[axis] + ((c >> axis) & 1);
+
+/** Unit boxes as a geometry worker sends them: one compact batch (level 10, cell 0), lanes stamped. */
+function compactBoxes(boxes: readonly Box[]): MeshData[] {
+  const scale = 1024, windowOf = (v: number): number => (Math.abs(v) < 32 ? 0 : Math.floor(v) * scale) - 16 * scale; // a far box gets its own window
+  const payload: CompactPayload = {
+    records: new Uint8Array(boxes.length * 96), indices: new Uint16Array(boxes.length * 36),
+    table: new Uint32Array(boxes.length * 7), windows: new Float64Array(boxes.flatMap((box) => box.at.map((v) => windowOf(v)))),
+    bounds: new Float64Array(boxes.length * 6), cells: new Int32Array(boxes.length * 3),
+  };
+  const view = new DataView(payload.records.buffer);
+  boxes.forEach((box, row) => {
+    payload.table.set([row, row * 8, 8, row * 36, 36, 10, 24], row * 7);
+    payload.bounds.set([...box.at, box.at[0] + 1, box.at[1] + 1, box.at[2] + 1], row * 6);
+    payload.indices.set(BOX_TRIANGLES, row * 36);
+    for (let c = 0; c < 8; c++) {
+      const at = (row * 8 + c) * 12;
+      for (let axis = 0; axis < 3; axis++) view.setUint16(at + axis * 2, Math.round(corner(box, c, axis) * scale) - windowOf(box.at[axis]), true);
+      view.setUint16(at + 6, 0x8080, true);
+      view.setUint32(at + 8, packEntityLane(box.expressId, colorSaltByte(box.color)), true);
+    }
+  });
+  const meshes = boxes.map((box, row) => ({
+    expressId: box.expressId, modelIndex: 0, color: box.color,
+    positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0), compact: { batch: 0, row },
+  })) as unknown as MeshData[];
+  adoptCompactMeshes(meshes, [payload]);
+  return meshes;
+}
+
+/** A unit box as the cache reads back a compact mesh the cold load decoded: ordinary f32 arrays. */
+function f32Box(box: Box): MeshData {
+  const positions = new Float32Array(24), normals = new Float32Array(24).fill(Math.SQRT1_2);
+  for (let c = 0; c < 8; c++) for (let axis = 0; axis < 3; axis++) positions[c * 3 + axis] = corner(box, c, axis);
+  return { expressId: box.expressId, modelIndex: 0, color: box.color, positions, normals, indices: new Uint32Array(BOX_TRIANGLES) } as MeshData;
+}
+
+/** The reopen's meshes as the cache reads them back: the f32 ones (#13 decoded at the cold settle), the paged ones compact. */
+const reopened = (): MeshData[] => [triangle(1, 0, RED), triangle(2, 2, BLUE),
+  ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }]), f32Box({ expressId: 13, at: [4, 0, 0], color: BLUE })];
+
+function triangle(expressId: number, x: number, color: Rgba): MeshData {
+  return { expressId, modelIndex: 0, color, positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) } as MeshData;
+}
+
+/** Each triangle of `mesh` as its three vertices' coordinates, in index order. */
+const triangleCoords = (mesh: MeshData): string[] => Array.from({ length: mesh.indices.length / 3 }, (_, t) =>
+  [0, 1, 2].map((k) => Array.from(mesh.positions.subarray(mesh.indices[t * 3 + k] * 3, mesh.indices[t * 3 + k] * 3 + 3)).join(',')).join(' '));
+
+/** A load: two f32 triangles (red, blue), two grey compact boxes, and one blue compact box whose bucket holds an f32 mesh too. */
+const load = (): MeshData[] => [
+  triangle(1, 0, RED), triangle(2, 2, BLUE),
+  ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }, { expressId: 13, at: [4, 0, 0], color: BLUE }]),
+];
+
+async function newScene(): Promise<Scene> {
+  const scene = new Scene();
+  scene.setQuantizedBatches(true);
+  await loadCompactPages();
+  return scene;
+}
+
+function flushAll(scene: Scene, gpu: ReturnType<typeof fakeGpu>): void {
+  for (let pass = 0; scene.hasQueuedMeshes(); pass++) {
+    assert.ok(pass < 1000, 'the mesh queue never drained');
+    scene.flushPending(gpu.device, gpu.pipeline, 0);
+  }
+}
+
+const pages = (scene: Scene): BatchedMesh[] => scene.getBatchedMeshes().filter((batch) => batch.indexFormat === 'uint16');
+const buckets = (scene: Scene): BatchedMesh[] => scene.getBatchedMeshes().filter((batch) => batch.indexFormat === undefined);
+const ids = (batches: readonly BatchedMesh[]): number[] => batches.flatMap((batch) => batch.expressIds).sort((a, b) => a - b);
+const roundTrip = async (snapshot: SceneSnapshot) => decodeSceneSnapshot(await encodeSceneSnapshot(snapshot).arrayBuffer())!;
+
+let decodedBefore = 0;
+const decoded = (): number => compactHydrationStats().meshes - decodedBefore;
+
+await loadCompactGeometry();
+
+/** The cold load: queue, drain, finalize with a capture armed. Returns the snapshot, its sources and the scene. */
+async function coldLoad(meshes: MeshData[], gpu: ReturnType<typeof fakeGpu>) {
+  const scene = await newScene();
+  const out: { captured: { snapshot: SceneSnapshot; sources: readonly MeshData[]; unchanged: () => boolean } | null; dropped: string | null } = { captured: null, dropped: null };
+  scene.captureNextFinalize((snapshot, sources, unchanged) => { out.captured = { snapshot, sources, unchanged }; }, (reason) => { out.dropped = reason; });
+  scene.clearFlatGeometry();
+  scene.queueMeshes(meshes);
+  flushAll(scene, gpu);
+  await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+  flushAll(scene, gpu);
+  return { scene, ...out };
+}
+
+describe('finished-scene snapshot of a compact load', () => {
+  beforeEach(() => { decodedBefore = compactHydrationStats().meshes; });
+
+  it('captures the bucket batches, with the compact mesh settle moved into a bucket as a queued piece', async () => {
+    const gpu = fakeGpu();
+    const meshes = load();
+    const { scene, captured, dropped } = await coldLoad(meshes, gpu);
+    assert.equal(dropped, null);
+    assert.ok(captured, 'a scene with pages is captured');
+    assert.deepEqual(ids(pages(scene)), [11, 12], 'the grey boxes stay paged');
+    assert.deepEqual(ids(buckets(scene)), [1, 2, 13], 'the blue box shares the blue triangle\'s bucket');
+    assert.equal(meshes[4].compact, undefined, 'and was decoded in place, as the cache then stores it');
+    assert.equal(captured.snapshot.pieceCount, 3);
+    const greyBoxes = [11, 8, 36, 12, 8, 36]; // [expressId, vertexCount, indexCount] of each box it left paged, which a reopen must hand back
+    assert.deepEqual([...captured.snapshot.paged], greyBoxes);
+    assert.deepEqual([...(await roundTrip(captured.snapshot)).paged], greyBoxes);
+    assert.deepEqual([...captured.snapshot.batches.flatMap((batch) => [...batch.pieceIndexCounts])].sort((a, b) => a - b), [3, 3, 36]);
+    assert.deepEqual([...captured.sources].map((m) => m.expressId).sort((a, b) => a - b), [1, 2, 13]);
+    assert.equal(captured.unchanged(), true);
+    scene.demoteCompact();
+    assert.equal(captured.unchanged(), false, 'a paged mesh moved to a bucket since the swap');
+  });
+
+  it('captures a compact mesh demoted mid-stream as the pieces it split into, and a reopen hydrates them all', async () => {
+    const gpu = fakeGpu();
+    const limits = Scene as unknown as { STREAMING_FRAGMENT_MAX_INDICES: number };
+    const maxIndices = limits.STREAMING_FRAGMENT_MAX_INDICES;
+    limits.STREAMING_FRAGMENT_MAX_INDICES = 18; // a box (36 indices) splits in two
+    try {
+      const scene = await newScene();
+      const out: { captured: { snapshot: SceneSnapshot } | null; dropped: string | null } = { captured: null, dropped: null };
+      scene.captureNextFinalize((snapshot) => { out.captured = { snapshot }; }, (reason) => { out.dropped = reason; });
+      scene.clearFlatGeometry();
+      scene.queueMeshes([triangle(1, 0, RED), ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }])]);
+      flushAll(scene, gpu);
+      assert.deepEqual(ids(pages(scene)), [11], 'paged while the stream is still open');
+      assert.equal(scene.demoteCompact(), true); // joins the open stream as fragments
+      flushAll(scene, gpu);
+      await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+      flushAll(scene, gpu);
+      assert.equal(out.dropped, null);
+      assert.ok(out.captured, 'the demoted mesh\'s pieces are the bucket\'s pieces');
+      assert.equal(out.captured.snapshot.pieceCount, 3, 'the triangle and both halves of #11');
+      assert.deepEqual(ids(buckets(scene)), [1, 11, 11]);
+      assert.deepEqual(pages(scene), []);
+
+      const reopen = await newScene();
+      const adoption = reopen.adoptSceneSnapshot(await roundTrip(out.captured.snapshot), gpu.device, gpu.pipeline)!;
+      assert.ok(adoption);
+      // The cache stores #11 as the settle decoded it: f32, split again by the hydration.
+      assert.equal(reopen.hydrateSceneSnapshot(adoption, [triangle(1, 0, RED), f32Box({ expressId: 11, at: [0, 0, 0], color: GREY })]), true);
+      assert.deepEqual(ids(buckets(reopen)), [1, 11, 11]);
+      const halves = reopen['meshDataMap'].get(11) ?? [];
+      assert.equal(halves.length, 2, 'both pieces registered for picking');
+      // Their triangles together are the box's, each once: a duplicated half with the other missing fails here.
+      assert.deepEqual(halves.flatMap(triangleCoords).sort(), triangleCoords(f32Box({ expressId: 11, at: [0, 0, 0], color: GREY })).sort());
+    } finally {
+      limits.STREAMING_FRAGMENT_MAX_INDICES = maxIndices;
+    }
+  });
+
+  it('a paged mesh traded for another after the swap (same count on pages) changes the captured scene', async () => {
+    const gpu = fakeGpu();
+    const { scene, captured } = await coldLoad(load(), gpu);
+    assert.ok(captured);
+    assert.equal(captured.unchanged(), true);
+    scene['compact']!.demote({ ids: [11] }); // #11 leaves its page for a bucket...
+    scene.queueMeshes(compactBoxes([{ expressId: 99, at: [6, 0, 0], color: GREY }])); // ...and #99 takes a page
+    flushAll(scene, gpu);
+    scene.rebuildPendingBatches(gpu.device, gpu.pipeline);
+    assert.deepEqual(ids(pages(scene)), [12, 99], 'two meshes on pages, as at the swap');
+    assert.equal(captured.unchanged(), false, 'but not the two the snapshot recorded');
+  });
+
+  it('reopens with the stored bucket batches and the compact meshes on pages, decoding none, and settles without a finalize', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption);
+    const reopen = reopened();
+    decodedBefore = compactHydrationStats().meshes;
+    const adopted = buckets(scene);
+    assert.equal(scene.hydrateSceneSnapshot(adoption, reopen), true);
+    flushAll(scene, gpu);
+    assert.ok(buckets(scene).length === adopted.length && buckets(scene).every((batch, i) => batch === adopted[i]), 'the adopted batches are drawn as stored');
+    assert.deepEqual(ids(pages(scene)), [11, 12]);
+    assert.equal(decoded(), 0, 'no paged mesh decoded');
+    assert.equal(scene.hasStreamingFragments(), false, 'pages trimmed at their upload: nothing left for a finalize');
+    assert.deepEqual(scene.getCompactStats()?.decodes, {}, 'the cold load\'s verdicts kept: nothing moved again');
+    assert.deepEqual(scene.getEntityBoundingBox(12), { min: { x: 2, y: 0, z: 0 }, max: { x: 3, y: 1, z: 1 } });
+  });
+
+  it('an all-compact load (nothing to rebuild) ends its capture with a drop, never leaving it armed for a later finalize', async () => {
+    const gpu = fakeGpu();
+    const grey = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [2, 0, 0], color: GREY }] as const satisfies readonly Box[];
+    const { scene, captured, dropped } = await coldLoad(compactBoxes(grey), gpu);
+    assert.equal(captured, null, 'a snapshot needs bucket pieces');
+    assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
+    assert.deepEqual(ids(pages(scene)), [11, 12]);
+    assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
+  });
+
+  it('an all-compact load whose every group moves to buckets (exact f32, LOD builds off) ends its capture at that finalize', async () => {
+    const gpu = fakeGpu();
+    // One grey group spanning 101 m: past the quantized extent, so its bucket batch stays exact f32 and the settle moves it.
+    const far = [{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 12, at: [100, 0, 0], color: GREY }] as const satisfies readonly Box[];
+    const { scene, captured, dropped } = await coldLoad(compactBoxes(far), gpu);
+    assert.equal(scene.getCompactStats()?.decodes.exact, 2, 'the settle moved both');
+    assert.deepEqual(pages(scene), []);
+    assert.deepEqual(ids(buckets(scene)), [11, 12]);
+    assert.equal(captured, null);
+    assert.equal(dropped, 'not-exact', 'its owner is told at this finalize');
+    assert.equal(scene['snapshots'].capturing, false, 'nothing left armed for a later finalize to complete');
+  });
+
+  it('an all-compact load whose meshes are still queued for pages (admission pending) also ends its capture', async () => {
+    const gpu = fakeGpu();
+    const scene = await newScene();
+    const out: { dropped: string | null } = { dropped: null };
+    scene.captureNextFinalize(() => assert.fail('captured a scene whose meshes never reached a page'), (reason) => { out.dropped = reason; });
+    scene.clearFlatGeometry();
+    scene['quantizedBatchesEnabled'] = false;
+    scene.beginQuantizedProbe();
+    scene.queueMeshes(compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }]));
+    await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+    assert.equal(out.dropped, 'not-exact');
+    assert.equal(scene['snapshots'].capturing, false);
+  });
+
+  it('refuses a reopen whose compact meshes are not the ones the snapshot left out, and adopts nothing paged', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    // The cache holding #13 compact, where the snapshot has it in a bucket: one piece short.
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    assert.equal(scene.hydrateSceneSnapshot(adoption, load()), false);
+    assert.equal(scene.getBatchedMeshes().length, 0);
+    assert.equal(scene.hasQueuedMeshes(), false, 'no compact mesh was queued');
+  });
+
+  it('refuses a reopen missing one of the compact meshes the snapshot left on pages, though every bucket piece is there', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    const short = reopened().filter((mesh) => mesh.expressId !== 12); // grey box #12, a paged one, absent
+    decodedBefore = compactHydrationStats().meshes;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, short), false, 'it would draw without #12');
+    assert.equal(scene.getBatchedMeshes().length, 0, 'the adopted batches are dropped for the fallback');
+    assert.equal(scene.hasQueuedMeshes(), false, 'no compact mesh was queued');
+    assert.equal(decoded(), 0);
+  });
+
+  it('refuses a reopen whose compact meshes number the same but are not the ones it left paged (#11 and #99 for #11 and #12)', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    const swapped = [...reopened().filter((mesh) => mesh.expressId !== 11 && mesh.expressId !== 12),
+      ...compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }, { expressId: 99, at: [2, 0, 0], color: GREY }])];
+    decodedBefore = compactHydrationStats().meshes;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, swapped), false, '#12 missing and #99 never captured, though the count matches');
+    assert.equal(scene.getBatchedMeshes().length, 0);
+    assert.equal(scene.hasQueuedMeshes(), false);
+    assert.equal(decoded(), 0);
+  });
+
+  it('refuses a reopen whose bucket piece is another size than the one captured, though its entity matches', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    // The blue batch's pieces trade sizes (#2 takes the box's 36 indices, #13 the triangle's 3): each entity in its
+    // place and the batch's index total unchanged, so only each piece's own count can tell.
+    const traded = reopened().map((mesh) => mesh.expressId === 2 ? { ...mesh, indices: new Uint32Array(36).map((_, i) => i % 3) } as MeshData
+      : mesh.expressId === 13 ? { ...mesh, indices: new Uint32Array([0, 1, 2]) } as MeshData : mesh);
+    assert.equal(scene.hydrateSceneSnapshot(adoption, traded), false);
+    assert.equal(scene.getBatchedMeshes().length, 0);
+  });
+
+  it('refuses a reopen whose pages cannot draw: without quantized pipelines the stored scene is not used', async () => {
+    const gpu = fakeGpu();
+    const { captured } = await coldLoad(load(), gpu);
+    const scene = await newScene();
+    const adoption = scene.adoptSceneSnapshot(await roundTrip(captured!.snapshot), gpu.device, gpu.pipeline)!;
+    assert.ok(adoption, 'adopted, so a refusal below is the hydration\'s own');
+    scene['quantizedBatchesEnabled'] = false; // as if admission were withdrawn between adoption and hydration
+    const reopen = reopened();
+    decodedBefore = compactHydrationStats().meshes;
+    assert.equal(scene.hydrateSceneSnapshot(adoption, reopen), false);
+    assert.equal(decoded(), 0);
+  });
+
+  it('captures nothing while compact work could still move a mesh into a bucket', async () => {
+    const gpu = fakeGpu();
+    const scene = await newScene();
+    const out: { dropped: string | null } = { dropped: null };
+    scene.captureNextFinalize(() => assert.fail('captured an unsettled scene'), (reason) => { out.dropped = reason; });
+    scene.clearFlatGeometry();
+    scene.queueMeshes([triangle(1, 0, RED)]);
+    flushAll(scene, gpu);
+    // A paged box arrives after the f32 stream drained, and the finalize meets it still queued (probe in flight).
+    scene['quantizedBatchesEnabled'] = false;
+    scene.beginQuantizedProbe();
+    scene.queueMeshes(compactBoxes([{ expressId: 11, at: [0, 0, 0], color: GREY }]));
+    await scene.finalizeStreamingAsync(gpu.device, gpu.pipeline);
+    assert.equal(out.dropped, 'not-exact');
+  });
+});

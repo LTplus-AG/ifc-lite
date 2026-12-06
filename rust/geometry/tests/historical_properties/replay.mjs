@@ -19,6 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
 const sourcePath = /^rust\/(?:core|geometry)\/src\/[a-zA-Z0-9_/-]+\.rs$/;
+const testPath = /(?:^|\/)(?:tests?\.rs|tests?\/|generated\/)|_tests?\.rs$/;
+const isProductionPath = (path) => sourcePath.test(path) && !testPath.test(path);
 const propertyTarget = 'historical_properties';
 const baselineTarget = { core: 'fuzz_regressions', geometry: 'csg_property_test' };
 const sampleSize = 30;
@@ -55,8 +57,7 @@ function getPatch(repository, pr) {
     'api', '--paginate', '--slurp', '-X', 'GET', 'repos/' + repository + '/pulls/' + pr + '/files',
     '-F', 'per_page=100',
   ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  const paths = JSON.parse(raw).flat().filter((file) => sourcePath.test(file.filename)
-    && !/(?:_tests?|generated\/)/.test(file.filename));
+  const paths = JSON.parse(raw).flat().filter((file) => isProductionPath(file.filename));
   if (!paths.length || paths.some((file) => file.status !== 'modified' || !file.patch)) return undefined;
   return {
     paths: paths.map((file) => file.filename),
@@ -98,6 +99,7 @@ function run(command, args, cwd) {
     cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 600_000,
     env: {
       ...process.env, IFC_PROPERTIES_DEEP: '0', PROPTEST_RNG_SEED: '332983043',
+      PROPTEST_DISABLE_FAILURE_PERSISTENCE: '1',
       CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '4',
     },
   });
@@ -130,7 +132,8 @@ function runTests(checkout, targets) {
       : summary?.[1] === 'FAILED' && Number(summary[3]) > 0 && /Test failed:|assertion failed|assertion `left == right` failed/.test(output)
         ? 'caught'
         : 'inconclusive';
-    results[target] = { verdict, output };
+    const failedTests = [...output.matchAll(/^test (.+) \.\.\. FAILED$/gm)].map((match) => match[1]);
+    results[target] = { verdict, failedTests, output };
   }
   return results;
 }
@@ -152,7 +155,7 @@ function score(sample, destination) {
     }
     for (const record of selected) {
       if (!Number.isSafeInteger(record.pr) || record.pr <= 0) throw new Error('Invalid pull request number');
-      if (!record.paths.every((path) => sourcePath.test(path))) throw new Error('Invalid production path');
+      if (!record.paths.every(isProductionPath)) throw new Error('Invalid production path');
       const patch = join(sample, record.pr + '.patch');
       const baseline = record.paths.some((path) => path.startsWith('rust/core/')) ? baselineTarget.core : baselineTarget.geometry;
       // Keep baseline support code and all branch witnesses intact.

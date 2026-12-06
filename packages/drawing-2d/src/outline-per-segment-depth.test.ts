@@ -64,6 +64,7 @@ function slopedSlabMesh(
   zFront0: number,
   zFront1: number,
   depthThick: number,
+  origin?: [number, number, number],
 ): MeshData {
   return hexMesh(expressId, ifcType, [
     // Front face (nearer the viewer for unflipped -Z look): 0,1,5,4
@@ -75,7 +76,7 @@ function slopedSlabMesh(
     [x1, y1, zFront1],
     [x1, y1, zFront1 - depthThick],
     [x0, y1, zFront1 - depthThick],
-  ]);
+  ], origin);
 }
 
 /**
@@ -95,7 +96,8 @@ function rectOutlineProvider(
   let maxV = -Infinity;
   let axisMin = Infinity;
   let axisMax = -Infinity;
-  for (let i = 0; i < mesh.positions.length; i += 3) {
+  for (let k = 0; k < mesh.indices.length; k++) {
+    const i = mesh.indices[k] * 3;
     const world = {
       x: mesh.positions[i] + o[0],
       y: mesh.positions[i + 1] + o[1],
@@ -181,6 +183,26 @@ describe('outline per-segment depth (#12702)', () => {
     }
     for (const l of hidden) {
       expect(Math.min(l.line.start.y, l.line.end.y)).toBeGreaterThanOrEqual(4.95);
+    }
+
+    // Check each long side (x = 2.0 and x = 2.2) spans y = 3..7 with visible
+    // and hidden runs meeting contiguously near y = 5 (no truncated gap).
+    for (const sideX of [2.0, 2.2]) {
+      const side = lines.filter(
+        (l) => Math.abs(l.line.start.x - sideX) < 1e-5 && Math.abs(l.line.end.x - sideX) < 1e-5,
+      );
+      const sideVis = side.filter((l) => l.visibility === 'visible');
+      const sideHid = side.filter((l) => l.visibility === 'hidden');
+      expect(sideVis).toHaveLength(1);
+      expect(sideHid).toHaveLength(1);
+      const visMin = Math.min(sideVis[0].line.start.y, sideVis[0].line.end.y);
+      const visMax = Math.max(sideVis[0].line.start.y, sideVis[0].line.end.y);
+      const hidMin = Math.min(sideHid[0].line.start.y, sideHid[0].line.end.y);
+      const hidMax = Math.max(sideHid[0].line.start.y, sideHid[0].line.end.y);
+      expect(visMin).toBeCloseTo(3, 5);
+      expect(hidMax).toBeCloseTo(7, 5);
+      expect(visMax).toBeCloseTo(hidMin, 6);
+      expect(Math.abs(visMax - 5)).toBeLessThanOrEqual(0.05);
     }
   });
 
@@ -302,6 +324,24 @@ describe('outline per-segment depth (#12702)', () => {
       expect(Math.min(seg.line.start.x, seg.line.end.x)).toBeGreaterThanOrEqual(2.4);
       expect(Math.max(seg.line.start.x, seg.line.end.x)).toBeLessThanOrEqual(7.6);
     }
+    // Verify the hidden-left, visible-middle, and hidden-right runs cover [0, 10]
+    // contiguously and meet near x = 2.5 and x = 7.5.
+    const sortedSouth = southClassified
+      .map((l) => ({
+        min: Math.min(l.line.start.x, l.line.end.x),
+        max: Math.max(l.line.start.x, l.line.end.x),
+        vis: l.visibility,
+      }))
+      .sort((a, b) => a.min - b.min);
+    expect(sortedSouth[0].min).toBeCloseTo(0, 5);
+    expect(sortedSouth[sortedSouth.length - 1].max).toBeCloseTo(10, 5);
+    for (let i = 1; i < sortedSouth.length; i++) {
+      expect(sortedSouth[i].min).toBeCloseTo(sortedSouth[i - 1].max, 5);
+    }
+    const visSpanMin = Math.min(...visibleMid.map((l) => Math.min(l.line.start.x, l.line.end.x)));
+    const visSpanMax = Math.max(...visibleMid.map((l) => Math.max(l.line.start.x, l.line.end.x)));
+    expect(Math.abs(visSpanMin - 2.5)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(visSpanMax - 7.5)).toBeLessThanOrEqual(0.05);
   });
 
   it('handles a stepped depth jump along one outline edge with non-zero mesh origin', async () => {
@@ -368,9 +408,10 @@ describe('outline per-segment depth (#12702)', () => {
     }
   });
 
-  it('does not widen the edge tolerance onto off-edge surfaces when mesh origin is large', () => {
-    // Large world origin (1e6) must not expand the quantization band onto a
-    // nearer surface sitting 2 m off the sampled outline edge.
+  it('does not widen the edge tolerance onto off-edge surfaces or unreferenced outlier vertices at large origin', () => {
+    // Large world origin (1e6) with a fractional local y = 0.01 AND an
+    // unreferenced outlier vertex at (1_000_000, 0, 0) must still match the
+    // Float32Array outline contour without expanding tol onto the depth-1 face 2 m away.
     const origin: [number, number, number] = [1_000_000, 500_000, -20];
     const mesh: MeshData = {
       expressId: 25,
@@ -378,12 +419,14 @@ describe('outline per-segment depth (#12702)', () => {
       modelIndex: 0,
       origin,
       positions: new Float32Array([
-        // Main panel along y in [0, 4] at local z = -8 (view depth 8)
-        0, 0, -8, 10, 0, -8, 10, 4, -8, 0, 4, -8,
-        // Nearer off-edge surface sitting 2 m above y=0 (y in [2, 4]) at local z = -1 (view depth 1)
+        // Main panel along y in [0.01, 4] at local z = -8 (view depth 8)
+        0, 0.01, -8, 10, 0.01, -8, 10, 4, -8, 0, 4, -8,
+        // Nearer off-edge surface sitting ~2 m above (y in [2, 4]) at local z = -1 (view depth 1)
         0, 2, -1, 10, 2, -1, 10, 4, -1, 0, 4, -1,
+        // Unreferenced outlier vertex — must not inflate localMaxCoord / tol
+        1_000_000, 0, 0,
       ]),
-      normals: new Float32Array(24),
+      normals: new Float32Array(27),
       indices: new Uint32Array([
         0, 1, 2, 0, 2, 3,
         4, 5, 6, 4, 6, 7,
@@ -400,14 +443,41 @@ describe('outline per-segment depth (#12702)', () => {
       undefined,
       mesh,
     );
+    const expectedBottomY = Math.fround(500_000 + 0.01);
     const bottomEdge = lines.filter(
-      (l) => Math.abs(l.line.start.y - 500_000) < 1e-5 && Math.abs(l.line.end.y - 500_000) < 1e-5,
+      (l) => Math.abs(l.line.start.y - expectedBottomY) < 1e-5
+        && Math.abs(l.line.end.y - expectedBottomY) < 1e-5,
     );
     expect(bottomEdge.length).toBeGreaterThan(0);
     for (const seg of bottomEdge) {
       expect(seg.depth).toBeCloseTo(8, 3);
       expect(seg.depthEnd ?? seg.depth).toBeCloseTo(8, 3);
     }
+  });
+
+  it('still hides a Float32-rounded sloped rafter behind a roof slab at a fractional large origin', async () => {
+    // At origin [1_000_000.03, 500_000.03, 0], Float32Array rounds world X/Y by
+    // several centimetres; matching Float32 projection keeps the rafter sides
+    // attached to its triangles so they do not fall back to scalar depth 9.5 m.
+    const origin: [number, number, number] = [1_000_000.03, 500_000.03, 0];
+    const slope = 5.5 / 4;
+    const roof = slopedSlabMesh(1, 'IfcRoof', 0, 6, 2.8, 7.2, -9.42 + 0.2 * slope, -14.92 - 0.2 * slope, 0.06, origin);
+    const rafter = slopedSlabMesh(2, 'IfcMember', 2.0, 2.2, 3, 7, -9.5, -15.0, 0.2, origin);
+
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const drawing = await generator.generate([roof, rafter], elevationConfig(0, false), {
+      useGPU: false,
+      includeHiddenLines: true,
+      includeProjection: true,
+      includeEdges: true,
+      mergeLines: false,
+      outlineProvider: rectOutlineProvider,
+    });
+
+    const lines = rafterLines(drawing.lines, 2);
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(lines.every((l) => l.visibility === 'hidden')).toBe(true);
   });
 
   it('hides a subdivided sloped rafter (>64 triangles, spatial grid path) behind a roof slab', async () => {

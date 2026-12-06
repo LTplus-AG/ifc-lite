@@ -274,11 +274,12 @@ export function outlineToProjectionLines(
   // sloped member (e.g. a roof rafter) carries its true depth instead of its
   // single nearest end.
   const fallbackDepth = Math.max(0, -Math.max(dMin, dMax));
+  const quantizeF32 = outline.contours.some((ring) => ring instanceof Float32Array);
   const depthIndex = visibility === 'visible' && mesh
     ? OutlineDepthIndex.build(mesh, {
       project: (x, y, z) => projectPointForPlane({ x, y, z }, plane),
       viewDepth: (x, y, z) => -signedDepth({ x, y, z }, plane),
-    })
+    }, quantizeF32)
     : null;
 
   const lines: DrawingLine[] = [];

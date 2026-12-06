@@ -111,8 +111,10 @@ const CHANNEL_EXPANDS_MODEL_BOUNDS: Record<LineOverlayChannel, boolean> = {
 
 export class RendererOverlays {
     readonly annotationPicker = new AnnotationPicker();
+    private gpuConfig: { device: GPUDevice; format: GPUTextureFormat; sampleCount: number } | null = null;
     private sectionPlaneRenderer: SectionPlaneRenderer | null = null;
     private section2DOverlayRenderer: Section2DOverlayRenderer | null = null;
+    private symbolicInitialized = false;
     // The overlay theme (#5484) — see overlay-theme-uniforms.ts.
     private readonly themeApplier = new OverlayThemeApplier();
     private readonly symbolic: SymbolicOverlays;
@@ -139,29 +141,42 @@ export class RendererOverlays {
         return omissions;
     }
 
-    /**
-     * Create the overlay GPU objects. Called from `Renderer.init()` once the
-     * device and the main pipeline (for its sample count) exist.
-     */
+    /** Record GPU parameters; overlay pipelines compile lazily on first use. */
     init(device: GPUDevice, format: GPUTextureFormat, sampleCount: number): void {
-        this.sectionPlaneRenderer = new SectionPlaneRenderer(device, format, sampleCount);
-        this.section2DOverlayRenderer = new Section2DOverlayRenderer(device, format, sampleCount);
-        // Re-apply any theme set before this (re)creation so it isn't lost.
-        this.themeApplier.reapply(this.sectionPlaneRenderer, this.section2DOverlayRenderer);
-        this.symbolic.init(device, format, sampleCount);
-        this.clashSolidPipeline = new ClashSolidPipeline(device, format, sampleCount);
+        this.destroy();
+        this.gpuConfig = { device, format, sampleCount };
+    }
+
+    private ensureSectionPlane(): SectionPlaneRenderer | null {
+        if (!this.sectionPlaneRenderer && this.gpuConfig) {
+            this.sectionPlaneRenderer = new SectionPlaneRenderer(this.gpuConfig.device, this.gpuConfig.format, this.gpuConfig.sampleCount);
+            this.themeApplier.reapply(this.sectionPlaneRenderer, null);
+        }
+        return this.sectionPlaneRenderer;
+    }
+    private ensureSection2D(): Section2DOverlayRenderer | null {
+        if (!this.section2DOverlayRenderer && this.gpuConfig) {
+            this.section2DOverlayRenderer = new Section2DOverlayRenderer(this.gpuConfig.device, this.gpuConfig.format, this.gpuConfig.sampleCount);
+            this.themeApplier.reapply(null, this.section2DOverlayRenderer);
+        }
+        return this.section2DOverlayRenderer;
+    }
+    private ensureSymbolic(): boolean {
+        if (!this.symbolicInitialized && this.gpuConfig) { this.symbolic.init(this.gpuConfig.device, this.gpuConfig.format, this.gpuConfig.sampleCount); this.symbolicInitialized = true; }
+        return this.symbolicInitialized;
+    }
+    private ensureClashSolid(): ClashSolidPipeline | null {
+        if (!this.clashSolidPipeline && this.gpuConfig) this.clashSolidPipeline = new ClashSolidPipeline(this.gpuConfig.device, this.gpuConfig.format, this.gpuConfig.sampleCount);
+        return this.clashSolidPipeline;
     }
 
     /** Release every overlay GPU resource. Idempotent, like `Renderer.destroy()`. */
     destroy(): void {
-        this.annotationPicker.clear();
-        this.sectionPlaneRenderer?.destroy();
-        this.sectionPlaneRenderer = null;
-        this.section2DOverlayRenderer?.dispose();
-        this.section2DOverlayRenderer = null;
+        this.gpuConfig = null; this.symbolicInitialized = false; this.annotationPicker.clear();
+        this.sectionPlaneRenderer?.destroy(); this.sectionPlaneRenderer = null;
+        this.section2DOverlayRenderer?.dispose(); this.section2DOverlayRenderer = null;
         this.symbolic.destroy();
-        this.clashSolidPipeline?.destroy();
-        this.clashSolidPipeline = null;
+        this.clashSolidPipeline?.destroy(); this.clashSolidPipeline = null;
     }
 
     /**
@@ -170,8 +185,11 @@ export class RendererOverlays {
      */
     draw(pass: GPURenderPassEncoder, ctx: OverlayDrawContext): void {
         const { viewProj, camera } = ctx;
-
-        drawSectionOverlays(pass, this.sectionPlaneRenderer, this.section2DOverlayRenderer, ctx);
+        const needsSection = Boolean(ctx.options.sectionPlane?.enabled || (ctx.extraPlanes && ctx.extraPlanes.length > 0));
+        const sectionPlane = needsSection ? this.ensureSectionPlane() : this.sectionPlaneRenderer;
+        if (sectionPlane || this.section2DOverlayRenderer) {
+            drawSectionOverlays(pass, sectionPlane, this.section2DOverlayRenderer, ctx);
+        }
 
         // Standalone IFC annotation overlay (issue #653). The line
         // vertices were pre-lifted to world space at upload time, so
@@ -239,9 +257,8 @@ export class RendererOverlays {
         },
         planeId?: string,
     ): void {
-        const overlay = this.section2DOverlayRenderer;
+        const overlay = polygons.length > 0 || lines.length > 0 ? this.ensureSection2D() : this.section2DOverlayRenderer;
         if (overlay && uploadSectionCap(overlay, this.host.getModelBounds(), planeId, polygons, lines, axis, position, sectionRange, flipped, customPlane)) {
-            // Dirty-flag gated rendering: a change to overlay geometry must ask for a frame (#2442).
             this.host.requestRender();
         }
     }
@@ -272,9 +289,16 @@ export class RendererOverlays {
 
     /** See `Renderer.setLineOverlay` for the published contract. */
     setLineOverlay(channel: LineOverlayChannel, vertices: LineVertices | null, options?: LineOverlayOptions): void {
-        if (!this.section2DOverlayRenderer) return;
+        const overlay = vertices ? this.ensureSection2D() : this.section2DOverlayRenderer;
+        if (!overlay) {
+            if (!this.gpuConfig) return;
+            if (channel === 'annotation') this.annotationPicker.setLines(null, false);
+            this.sectionClippedChannels.delete(channel);
+            this.host.requestRender();
+            return;
+        }
         if (channel === 'annotation') this.annotationPicker.setLines(null, false);
-        this.section2DOverlayRenderer.setLineOverlay(channel, vertices);
+        overlay.setLineOverlay(channel, vertices);
         if (channel === 'annotation') this.annotationPicker.setLines(vertices, options?.sectionClipped === true);
         // The flag belongs to this upload: a later upload without it, or a clear, draws unclipped again.
         if (vertices && options?.sectionClipped === true) this.sectionClippedChannels.add(channel);
@@ -306,14 +330,11 @@ export class RendererOverlays {
     setClashOverlapBox(
         box: { min: [number, number, number]; max: [number, number, number]; color?: [number, number, number, number] } | null,
     ): void {
-        if (!this.section2DOverlayRenderer) return;
-        if (!box) {
-            this.section2DOverlayRenderer.clearClashBoxLines3D();
-            this.host.requestRender();
-            return;
-        }
-        this.section2DOverlayRenderer.setClashBoxLineColor(this.themeApplier.clashLineColor(box.color));
-        this.section2DOverlayRenderer.uploadClashBoxLines3D(anchoredAabbEdgeLineList(box.min, box.max));
+        const overlay = box ? this.ensureSection2D() : this.section2DOverlayRenderer;
+        if (!overlay) { if (this.gpuConfig && !box) this.host.requestRender(); return; }
+        if (!box) { overlay.clearClashBoxLines3D(); this.host.requestRender(); return; }
+        overlay.setClashBoxLineColor(this.themeApplier.clashLineColor(box.color));
+        overlay.uploadClashBoxLines3D(anchoredAabbEdgeLineList(box.min, box.max));
         this.host.requestRender();
     }
 
@@ -324,36 +345,39 @@ export class RendererOverlays {
     setClashContactLines(
         lines: { vertices: LineVertices; color?: [number, number, number, number] } | null,
     ): void {
-        if (!this.section2DOverlayRenderer) return;
-        if (!lines || lineVertexFloatCount(lines.vertices) === 0) {
-            this.section2DOverlayRenderer.clearClashBoxLines3D();
-            this.host.requestRender();
-            return;
-        }
-        this.section2DOverlayRenderer.setClashBoxLineColor(this.themeApplier.clashLineColor(lines.color));
-        this.section2DOverlayRenderer.uploadClashBoxLines3D(lines.vertices);
+        const hasLines = Boolean(lines && lineVertexFloatCount(lines.vertices) > 0);
+        const overlay = hasLines ? this.ensureSection2D() : this.section2DOverlayRenderer;
+        if (!overlay) { if (this.gpuConfig && !hasLines) this.host.requestRender(); return; }
+        if (!hasLines || !lines) { overlay.clearClashBoxLines3D(); this.host.requestRender(); return; }
+        overlay.setClashBoxLineColor(this.themeApplier.clashLineColor(lines.color));
+        overlay.uploadClashBoxLines3D(lines.vertices);
         this.host.requestRender();
     }
 
     /** See `Renderer.setClashIntersectionSolid` for the published contract. */
     setClashIntersectionSolid(input: ThemedClashSolidInput | null): void {
-        if (!this.clashSolidPipeline) return;
-        this.clashSolidPipeline.upload(this.themeApplier.clashSolid(input));
+        const clash = input ? this.ensureClashSolid() : this.clashSolidPipeline;
+        if (!clash) { if (this.gpuConfig && !input) this.host.requestRender(); return; }
+        clash.upload(this.themeApplier.clashSolid(input));
         this.host.requestRender();
     }
 
     /** See `Renderer.uploadAnnotationFills3D` for the published contract. */
     uploadAnnotationFills3D(fills: readonly SymbolicFillInput[]): void {
-        if (!this.section2DOverlayRenderer) return;
+        if (!this.gpuConfig && !this.section2DOverlayRenderer) return;
         this.annotationPicker.setFills([]);
+        if (fills.length === 0 && !this.symbolicInitialized && !this.section2DOverlayRenderer) return;
+        if (this.gpuConfig) this.ensureSymbolic();
         this.symbolic.uploadFills(fills);
         this.annotationPicker.setFills(fills);
     }
 
     /** See `Renderer.uploadAnnotationTexts3D` for the published contract. */
     uploadAnnotationTexts3D(texts: readonly SymbolicTextInput[]): void {
-        if (!this.section2DOverlayRenderer) return;
+        if (!this.gpuConfig && !this.section2DOverlayRenderer) return;
         this.annotationPicker.setGlyphs([]);
+        if (texts.length === 0 && !this.symbolicInitialized && !this.section2DOverlayRenderer) return;
+        if (this.gpuConfig) this.ensureSymbolic();
         this.symbolic.uploadTexts(texts);
         this.annotationPicker.setGlyphs(this.symbolic.getPickGlyphs());
     }

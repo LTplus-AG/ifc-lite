@@ -7299,6 +7299,14 @@
     "ScanVec3: type",
     "segmentScan: function"
   ],
+  "@ifc-lite/geometry/scout": [
+    "PrefixScoutHandle: interface",
+    "PrefixScoutOptions: interface",
+    "PrefixScoutResult: interface",
+    "prewarmGeometryWorkers: function",
+    "releaseWarmGeometryWorkers: function",
+    "startPrefixGeometryScout: function"
+  ],
   "@ifc-lite/geometry/world-frame": [
     "FrameCandidate: interface",
     "RenderFrameInfo: type",

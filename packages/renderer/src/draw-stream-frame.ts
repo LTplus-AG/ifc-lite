@@ -14,6 +14,7 @@ import type { RenderPipeline } from './pipeline.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import type { OpaqueDrawMode } from './opaque-draw-variants.js';
 import { DrawStream, type StreamFrameInputs, type StreamFrameStats } from './draw-stream.js';
+import { StreamPipelines } from './draw-stream-pipelines.js';
 import { DEFAULT_DRAW_STREAM_CONFIG, type DrawStreamConfig } from './draw-stream-config.js';
 import { batchEntities } from './batch-entities.js';
 import { batchEntityIdAnchor, batchHasColorOverride, packOverrideParams } from './entity-color-table.js';
@@ -102,6 +103,7 @@ export class DrawStreamGate {
 export class RendererDrawStream {
   private config: Readonly<DrawStreamConfig> = DEFAULT_DRAW_STREAM_CONFIG;
   private stream: DrawStream | null = null;
+  private sharedPipelines: StreamPipelines | null = null;
   private active: DrawStream | null = null;
   /** The mode the engaged stream draws this frame (`StreamPipelines.resolve`). */
   private mode: OpaqueDrawMode | null = null;
@@ -123,14 +125,20 @@ export class RendererDrawStream {
    * still draws; otherwise return every batch.
    */
   begin(device: GPUDevice, pipeline: RenderPipeline, batches: readonly BatchedMesh[], revision: number, epoch: string, cell: number, inputs: StreamEligibilityInputs,
-    mode: OpaqueDrawMode): readonly BatchedMesh[] {
+    mode: OpaqueDrawMode, allowEngage = true): readonly BatchedMesh[] {
     this.active = null;
+    if (!allowEngage) { this.gate.cancel(); return batches; }
     // Unsettled (a load, an unload, a model move): free the old arena, proxies and worker now.
     if (!this.gate.settled(batches, this.config, revision, inputs.requestRender)) { this.dropStream(); return batches; }
-    const stream = (this.stream ??= new DrawStream(device, pipeline, this.config));
+    const shared = (this.sharedPipelines ??= new StreamPipelines(device, pipeline));
+    const stream = (this.stream ??= new DrawStream(device, pipeline, this.config, shared));
+    let f32 = false, quantized = false;
+    for (const b of batches) { if (b.quantized) quantized = true; else f32 = true; }
+    const layouts = f32 || quantized ? { f32, quantized } : { f32: true, quantized: false };
+    stream.setLayouts(layouts);
     this.gate.sync(stream, batches, epoch, cell, inputs);
     // Still compiling: the loop draws this frame, and the landed build asks for the next one.
-    this.mode = stream.pipelines.resolve(mode);
+    this.mode = stream.pipelines.resolve(mode, layouts);
     if (!this.mode) return batches;
     this.active = stream;
     return stream.legacy;
@@ -152,6 +160,8 @@ export class RendererDrawStream {
   destroy(): void {
     this.gate.cancel();
     this.dropStream();
+    this.sharedPipelines?.clear();
+    this.sharedPipelines = null;
   }
 
   private dropStream(): void {

@@ -250,7 +250,7 @@ export class Renderer {
     private pipeline: RenderPipeline | null = null;
     private camera: Camera;
     private scene: Scene;
-    private picker: Picker | null = null;
+    private picker: Picker | null = null; private pickerInit: { width: number; height: number } | null = null;
     private depthProbe: FrameDepthProbe | null = null; // #8769: the last frame's depth under a point
     private canvas: HTMLCanvasElement; private readonly canvasCssSize: CanvasCssSize; // frame-loop layout reads (renderer-viewport.ts)
     // The overlay theme (#5484), kept so a pre-init `setOverlayTheme` call
@@ -306,7 +306,7 @@ export class Renderer {
         radiusPx: 1,
         highQuality: true,
     };
-    private pointCloudRenderer: PointCloudRenderer | null = null;
+    private pointCloudRenderer: PointCloudRenderer | null = null; private pointCloudInit: { format: GPUTextureFormat; sampleCount: number } | null = null; private pendingPointCloudOptions: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions | null = null;
     private pointCloudStreamEpoch = 0;
     private pointCloudStreamEpochs = new Map<number, number>(); // handle id → epoch; cleanup rebuilds `{ id }`, cleared per epoch
     private pointCloudNextHandleId = 1; // watermark carried across teardown() so a replacement never reissues an id
@@ -671,31 +671,14 @@ export class Renderer {
         // Re-apply any theme set before this (re)creation, or set by a prior
         // init() before a device-loss re-init, so it isn't lost (#5484).
         this.pipeline.selectionColorUniform.update(this.overlayTheme.selection);
-        this.picker = new Picker(this.device, width, height);
-        this.picker.setInstancePoolProvider(() => this.scene.getGpuInstancePool());
+        this.picker = null; this.pickerInit = { width, height };
         this.depthProbe?.destroy(); this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), this.pipeline);
-        this.overlays.init(
-            this.device.getDevice(),
-            sceneFormat,
-            this.pipeline.getSampleCount(),
-        );
+        this.overlays.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
         this.referenceImages.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
-        // Null under `@ifc-lite/renderer/core`, which ships no point-cloud pipeline.
-        this.pointCloudRenderer = pointCloudSupport()?.createPointCloudRenderer(
-            this.device.getDevice(),
-            sceneFormat,
-            'depth24plus-stencil8',
-            this.pipeline.getSampleCount(),
-            this.pointCloudNextHandleId,
-        ) ?? null;
-        // Compute pipeline for the BIM↔scan deviation heatmap. Lazily
-        // owns the per-triangle BVH GPU buffers; idle until the first
-        // `computeDeviations` call.
+        this.pointCloudRenderer = null; this.pointCloudInit = { format: sceneFormat, sampleCount: this.pipeline.getSampleCount() };
         this.deviationComputer?.init(this.device.getDevice());
         this.camera.setAspect(width / height);
-
-        // Update picking manager with initialized picker
-        this.pickingManager.setPicker(this.picker);
+        this.pickingManager.setPickerFactory(() => this.ensurePicker());
         // Provide a snapshot of pickable point nodes per pick. The
         // sizing must mirror the live splat shader so click hit-testing
         // matches what the user actually sees on screen.
@@ -1015,24 +998,42 @@ export class Renderer {
         }
     }
 
+    private ensurePicker(): Picker | null {
+        if (!this.picker && this.pickerInit && this.device.isInitialized()) {
+            this.picker = new Picker(this.device, this.pickerInit.width, this.pickerInit.height);
+            this.picker.setInstancePoolProvider(() => this.scene.getGpuInstancePool());
+        }
+        return this.picker;
+    }
+
+    private ensurePointCloudRenderer(): PointCloudRenderer | null {
+        if (!this.pointCloudRenderer && this.pointCloudInit && this.device.isInitialized()) {
+            this.pointCloudRenderer = pointCloudSupport()?.createPointCloudRenderer(this.device.getDevice(), this.pointCloudInit.format, 'depth24plus-stencil8', this.pointCloudInit.sampleCount, this.pointCloudNextHandleId) ?? null;
+            if (this.pointCloudRenderer && this.pendingPointCloudOptions) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, this.pendingPointCloudOptions);
+        }
+        return this.pointCloudRenderer;
+    }
+
     /** Replace the embedded clouds with single-chunk inline IFCx `assets` (`pcd::base64`, `points::array`, `points::base64`); streamed scans stay. */
     setPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
-        if (!this.pointCloudRenderer) {
+        const pcr = this.ensurePointCloudRenderer();
+        if (!pcr) {
             throw pointCloudSupport() ? new Error('Renderer not initialized. Call init() first.') : pointCloudsUnavailableError();
         }
-        for (const asset of assets) this.pointCloudRenderer.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        this.pickSources.setEmbeddedClouds(this.pointCloudRenderer, assets);
+        for (const asset of assets) pcr.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
+        this.pickSources.setEmbeddedClouds(pcr, assets);
         this.refreshPlacementBounds();
     }
 
     /** Append additional point clouds without clearing existing ones. */
     addPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
-        if (!this.pointCloudRenderer) {
+        const pcr = this.ensurePointCloudRenderer();
+        if (!pcr) {
             throw pointCloudSupport() ? new Error('Renderer not initialized. Call init() first.') : pointCloudsUnavailableError();
         }
         this.pickSources.noteEmbeddedChanged(); // first, so an upload that throws partway still counts
-        for (const asset of assets) this.pointCloudRenderer.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        this.pointCloudRenderer.addAssets(assets);
+        for (const asset of assets) pcr.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
+        pcr.addAssets(assets);
         this.modelBoundsTracker.expandForPointClouds();
         this.camera.setSceneBounds(this.modelBounds);
         this.requestRender();
@@ -1061,6 +1062,7 @@ export class Renderer {
      */
     beginPointCloudStream(meta: { expressId: number; ifcType?: string; modelIndex?: number }): PointCloudAssetHandle {
         if (!pointCloudSupport()) throw pointCloudsUnavailableError();
+        this.ensurePointCloudRenderer();
         return beginPointCloudStreamImpl(this as unknown as PointCloudStreamHost, meta);
     }
 
@@ -1100,6 +1102,7 @@ export class Renderer {
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
+        this.pendingPointCloudOptions = opts;
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
         this.requestRender();
     }
@@ -1646,14 +1649,12 @@ export class Renderer {
         // jank unrelated to steady-state cost — exclude them from the
         // governor's verdict so early navigation can't degrade a session.
         const timingUnstable = options.isStreaming === true || this.scene.hasQueuedMeshes();
-        const effectsLive = this.interactionEffects.frame(
+        const governorEffectsLive = this.interactionEffects.frame(
             interacting,
             performance.now(),
             timingUnstable,
             options.interactionFrameIntervalMs ?? 0,
         );
-        // Only the edge pass reads the object-id attachment after the pass.
-        const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges;
 
         // Check if visibility filtering is active
         const hasHiddenFilter = options.hiddenIds && options.hiddenIds.size > 0;
@@ -1809,6 +1810,9 @@ export class Renderer {
                 : { r: 0.1, g: 0.1, b: 0.1, a: 1 };
 
             colorCapture = beginRendererColorFrameCapture(this, currentTexture, this.canvas.width, this.canvas.height, this.device.getFormat());
+            const deferPost = options.deferPostPasses === true && colorCapture === null;
+            const effectsLive = governorEffectsLive && !deferPost;
+            const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges;
             const canvasView = currentTexture.createView();
             const sceneColorView = this.rasterResolve?.sceneView(this.canvas.width, this.canvas.height) ?? canvasView;
             const sceneFormat = this.rasterResolve ? 'rgba16float' : this.device.getFormat();
@@ -2293,7 +2297,7 @@ export class Renderer {
                         visibility: (b) => (hasVisibilityFiltering ? this._batchVisibility.classify(b, this._visibilityVersion, options.hiddenIds, options.isolatedIds) : 'all'),
                         alpha: (b) => alphaForBatch(b, b.color[3]), colorOverrides, colorOverrideGen, emphasize: options.emphasizeOverrides === true, xrayActive: xray.active,
                         forEachPiece: (visit) => this.scene.forEachFlatMeshData(visit), requestRender: () => this.requestRender(),
-                    }, flatMode);
+                    }, flatMode, !deferPost);
                 const fullDetail = lodScreenPx > 0 || this.drawStream.engaged ? this.fullDetail.resolve(allBatchedMeshes, this.scene.getPickGeometryRevision(), selectedExpressIds, options.hoverOutline?.id ?? null, indexedBatchesHolding(this.scene)) : undefined; frameBatchesFullDetail = fullDetail?.size ?? 0;
                 for (let batch of loopBatches) {
                     // Frustum culling: skip batches entirely outside the camera view
@@ -2451,7 +2455,7 @@ export class Renderer {
                 // the f32 fallback is type-safety (`flatMode`: see the draw stream above).
                 const filteredMode = { ...flatMode, discardFree: false }; // the visibility test discards
                 const pipeFor = (batch: typeof allBatchedMeshes[0], kind: 'opaque' | 'transparent'): GPURenderPipeline => {
-                    if (kind === 'opaque') return this.pipeline!.opaquePipeline(batch.quantized ? 'quantized' : 'flat', filtered.has(batch) ? filteredMode : flatMode);
+                    if (kind === 'opaque') return this.pipeline!.opaquePipeline(batch.quantized ? 'quantized' : 'flat', filtered.has(batch) ? filteredMode : flatMode, !deferPost);
                     const ghost = xray.isGhostBatch(drawnPart(batch)) ? this.pipeline!.getGhostPipeline(!!batch.quantized, () => this.requestRender()) : null;
                     return ghost ?? (batch.quantized ? this.pipeline!.getQuantizedPipelineVariant('transparent') : null) ?? this.pipeline!.getTransparentPipeline();
                 };
@@ -2534,7 +2538,7 @@ export class Renderer {
                     // Same uniforms, pipeline and shaders as below; the pool binds each
                     // draw group's compacted region and draws it indirect.
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard())));
+                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard()), !deferPost));
                     pass.setBindGroup(0, this.pipeline.getBindGroup());
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
@@ -2548,7 +2552,7 @@ export class Renderer {
                     // draw here; translucent ones (lens/x-ray/compare overrides) are
                     // discarded and drawn in the transparent sub-pass below.
                     this.pipeline.writeRawUniforms(tpl, MESH_FLAG_RTE_DRAWABLE | 0x4);
-                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard())));
+                    bindPipeline(this.pipeline.opaquePipeline('instanced', opaqueMode(this.scene.instancedMayDiscard()), !deferPost));
                     pass.setBindGroup(0, this.pipeline.getBindGroup());
                     pass.setBindGroup(1, this.pipeline.getEnvironmentBindGroup());
                     bindSectionExclusions(pass, device, 2);
@@ -2877,26 +2881,20 @@ export class Renderer {
                 instancedHovered: hoverId != null ? this.scene.getInstancedTemplatesOf(hoverId, hoverModel) : [],
                 instancePool,
             });
-            // Created lazily like the sky/shadow passes; each pass inside is too.
-            this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
+            // Created lazily on the first non-empty frame (empty frames skip compiling AO/edge/outline pipelines).
+            const postEdl = this.edlOptions.enabled && this.pointCloudRenderer?.hasAssets() ? this.edlOptions : null;
+            const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
             this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'));
-            this.postPasses.encode({
-                encoder,
-                targetView: canvasView,
-                width: this.canvas.width,
-                height: this.canvas.height,
-                // Depth-only: depth24plus-stencil8 cannot be sampled as texture_depth_* with aspect 'all'.
-                depthView: this.pipeline.getDepthOnlyTextureView(),
-                maskDepthView: this.pipeline.getDepthTextureView(),
-                objectIdView,
-                projection: this.camera.getProjMatrix(),
-                enhancement: visualEnhancement,
-                effectsLive,
-                pixelRatio: this.pixelRatio,
-                // EDL only when point clouds are loaded and the user enabled it.
-                edl: this.edlOptions.enabled && this.pointCloudRenderer?.hasAssets() ? this.edlOptions : null,
-                selectionOutline, geometricVisibility: this.pipeline.visibility.getBinding(), entityColorTable: this.scene.getEntityColorTable().getBuffer(),
-            });
+            if (this.postPasses || frameDrawCalls > 0 || hasSelectionOutline || postEdl) {
+                this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
+                this.postPasses.encode({
+                    encoder, targetView: canvasView, width: this.canvas.width, height: this.canvas.height,
+                    depthView: this.pipeline.getDepthOnlyTextureView(), maskDepthView: this.pipeline.getDepthTextureView(),
+                    objectIdView, projection: this.camera.getProjMatrix(), enhancement: visualEnhancement, effectsLive,
+                    pixelRatio: this.pixelRatio, edl: postEdl, selectionOutline,
+                    geometricVisibility: this.pipeline.visibility.getBinding(), entityColorTable: this.scene.getEntityColorTable().getBuffer(),
+                });
+            }
 
             // Internal opt-in witness metadata: snapshot synchronously alongside the submitted copy.
             if (colorCapture?.pending.diagnostic) colorCapture.metadata = { ...colorCapture.metadata,
@@ -3536,9 +3534,7 @@ export class Renderer {
         // that too — otherwise its `if (!this.picker) return null` guard keeps
         // pointing at a destroyed picker and a stray click still drives dead
         // GPU resources (#1901).
-        this.picker?.destroy();
-        this.picker = null;
-        this.pickingManager.setPicker(null);
+        this.picker?.destroy(); this.picker = null; this.pickerInit = null; this.pickingManager.setPicker(null);
         this.depthProbe?.destroy(); this.depthProbe = null;
 
         this.postPasses?.destroy();
@@ -3560,7 +3556,7 @@ export class Renderer {
         // Point cloud GPU resources
         this.pointCloudNextHandleId = this.pointCloudRenderer?.handleIds?.current() ?? this.pointCloudNextHandleId;
         this.pointCloudStreamEpoch++; this.pointCloudStreamEpochs.clear(); this.pointCloudRenderer?.clear(); this.pickSources.noteEmbeddedChanged([]);
-        this.pointCloudRenderer = null;
+        this.pointCloudRenderer = null; this.pointCloudInit = null;
 
         // BIM ↔ scan deviation pipeline + cached BVH GPU buffers.
         // Done before queue.destroy() so the GPU calls inside

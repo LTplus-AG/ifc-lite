@@ -9,6 +9,8 @@
  */
 
 import { compileSharedWasmModule, DEFAULT_GEOM_HASH_TOLERANCE } from '@ifc-lite/geometry';
+import { prewarmGeometryWorkers, releaseWarmGeometryWorkers } from '@ifc-lite/geometry/scout';
+import { installEarlyGeometryScout } from '@/hooks/ingest/earlyGeometryScout';
 import { hasSpareParserWorker, isSpareParserWorkerWarming, prepareSpareParser, releaseSpareParserWorker } from '@ifc-lite/parser/browser';
 import { useViewerStore } from '@/store';
 import { getGeomWorkerOverride, resolveLoadTessellationTier } from '@/store/constants';
@@ -17,6 +19,7 @@ import { serverUploadsEnabled } from '@/lib/processing-server';
 import { getPerfFlagDefinition, readPerfFlag } from '@/lib/perf/flags';
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import { mayWarmUp, scheduleWhenIdle } from '@/lib/warm-runtime-gate';
+import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { registerPickStarter } from '@/hooks/ingest/pickStart';
 import { setFastGeometryClaimer } from '@/hooks/ingest/fastPath';
 import { createFastPathRuntime, type FastPathRuntime } from './fastPathRuntime';
@@ -63,10 +66,24 @@ export function pageCanOpenModels(): boolean {
 
 // The request may precede React mount, or wait for the WebGPU probe. The loader
 // then owns its loading state and releases the warm-up when the attempt settles.
-const isLoading = () => processedModelRequested() || useViewerStore.getState().loading;
+const isLoading = () => processedModelRequested() || !isSceneSettled(useViewerStore.getState());
+
+/** Pre-spawn standby geometry workers as soon as the shared WASM compiles at boot. */
+export function prewarmStandbyGeometryPool(count = 1): Promise<number> {
+  installEarlyGeometryScout();
+  if (typeof Worker === 'undefined' || typeof document === 'undefined' || document.visibilityState !== 'visible') {
+    return Promise.resolve(0);
+  }
+  if (isLoading() || serverUploadsEnabled() || !pageCanOpenModels() || !mayWarmUp(fastPathSwitch())) {
+    return Promise.resolve(0);
+  }
+  if (fastPathSwitch() === 'parser') return Promise.resolve(0);
+  return prewarmGeometryWorkers(count);
+}
 
 /** Start the fast-path runtime once (idempotent). Returns whether it runs. */
 export function startFastPath(): boolean {
+  installEarlyGeometryScout();
   if (runtime) return true;
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return false;
   runtime = createFastPathRuntime({
@@ -78,17 +95,30 @@ export function startFastPath(): boolean {
     isLoading,
     subscribeLoading: (listener) => {
       let previous = isLoading();
-      const onChange = () => {
-        const loading = isLoading();
+      let cancelSettle: (() => void) | null = null;
+      const emit = (loading: boolean) => {
         if (loading === previous) return;
         previous = loading;
         listener(loading);
       };
+      const onChange = () => {
+        const busy = isLoading();
+        if (busy) {
+          cancelSettle?.(); cancelSettle = null;
+          emit(true);
+          if (!processedModelRequested() && !useViewerStore.getState().loading) {
+            cancelSettle = afterSceneSettled(() => { cancelSettle = null; if (!isLoading()) emit(false); });
+          }
+        } else {
+          cancelSettle?.(); cancelSettle = null;
+          emit(false);
+        }
+      };
       const offStore = useViewerStore.subscribe((state, previousState) => {
-        if (state.loading !== previousState.loading) onChange();
+        if (state.loading !== previousState.loading || state.geometryStreamingActive !== previousState.geometryStreamingActive) onChange();
       });
       const offPending = onPendingProcessedModelChange(onChange);
-      return () => { offStore(); offPending(); };
+      return () => { cancelSettle?.(); offStore(); offPending(); };
     },
     isHidden: () => document.visibilityState !== 'visible',
     onVisibilityChange: (listener) => {
@@ -104,6 +134,10 @@ export function startFastPath(): boolean {
     compileModule: () => compileSharedWasmModule(),
     warmSamples: fetchWarmSamples,
     spawnGeometryWorker: () => new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }),
+    standbyPool: {
+      prepare: () => prewarmGeometryWorkers(4).then(() => undefined),
+      release: releaseWarmGeometryWorkers,
+    },
     parser: { prepare: prepareSpareParser, has: hasSpareParserWorker, warming: isSpareParserWorkerWarming, release: releaseSpareParserWorker },
     settingsAtPick: (file) => {
       const { mergeLayers, geometryMode } = useViewerStore.getState();

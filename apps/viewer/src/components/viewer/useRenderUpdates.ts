@@ -71,6 +71,7 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
   const inactiveSectionPlanes = useViewerStore((s) => s.inactiveSectionPlanes);
   const extraCaps = useViewerStore((s) => s.sectionExtraCaps);
   const geometryHeld = useViewerStore((s) => isGeometryHeld(s));
+  const loading = useViewerStore((s) => s.loading);
   const {
     rendererRef,
     isInitialized,
@@ -182,13 +183,13 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     renderer.requestRender();
   }, [extraCaps, inactiveSectionPlanes, boxCapPlanes, boxFillMode, activeTool, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, fillMode, geometryHeld]);
 
-  // Re-render when visibility, selection, or section plane changes
+  // Re-render when visibility, selection, or section plane changes (and when loading settles so deferred post-passes engage).
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
 
     renderer.requestRender();
-  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld]);
+  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading]);
 }
 
 export default useRenderUpdates;

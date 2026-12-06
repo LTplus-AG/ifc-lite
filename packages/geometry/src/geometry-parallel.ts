@@ -43,6 +43,7 @@ import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from 
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
+import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { stitchShards, type ShardColumns } from './shard-stitch.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
@@ -171,7 +172,7 @@ export async function* processParallel(
   // `geometry.worker.ts` (one `@ifc-lite/wasm` instance per worker).
   // #6957: `accountWorkerMessages` counts each pool's messages per direction (identity when counters are off).
   const acquireWorker = (role: 'geometry' | 'prepass', thread: string): Worker => enableWorkerTrace(
-    accountWorkerMessages(spawnGeometryWorker(), role), trace, thread);
+    accountWorkerMessages(takeWarmGeometryWorker(role === 'prepass') ?? spawnGeometryWorker(), role), trace, thread);
   const makeGeometryWorker = () => acquireWorker('geometry', `geom-${tracedWorkers++}`);
   const makePrepassWorker = () => acquireWorker('prepass', 'prepass');
 
@@ -479,43 +480,29 @@ export async function* processParallel(
   const { cores, ...workerCountResult } = planLoadWorkerCount(fileSizeMB, options?.workerCountOverride);
   const workerCount = workerCountResult.count;
 
-  // Await the ONE shared compile (started up-front) so every worker instantiates
-  // the SAME module via `initSync` instead of recompiling the binary N+1 times.
-  // `null` (URL unresolved / compile failed) keeps the legacy per-worker `init`.
-  const sharedWasmModule = await wasmModulePromise;
-  if (sharedWasmModule) {
-    console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
-  }
-
   const workers: Worker[] = [];
-  // Hung-call recovery (#4884): unfinished slices per worker, and every per-load
-  // state message in order (never per-worker work) to rebuild a replacement.
-  // Opt-in: without a budget nothing is recorded, so the pool costs what it did.
   const hungJobTimeoutMs = Math.max(0, options?.hungJobTimeoutMs ?? 0);
   const ledger = new WorkerJobLedger(workerCount, performance.now(), hungJobTimeoutMs > 0);
-  // Always recorded (#4902 review): a pre-worker phase bound below may need
-  // to replace a worker regardless of whether #4884's in-call recovery is
-  // enabled, and replaying this log is how a replacement reaches the same
-  // state every other worker is in.
   const setupLog = new PoolSetupBroadcast(workers, holdsPoolUntilPrepassEnds(sharedBuffer.byteLength, workerCount));
   const broadcastSetup = (setup: (w: Worker) => void) => setupLog.broadcast(setup); // held until the pre-pass ends on large 1-worker loads (#10264)
-  let heldPlanReport: boolean | null = null; // the plan's outcome while its columns wait in a held setup
-  let prepassColumnsFailed = false; // a worker never received the plan's columns: the load is not armed
+  let heldPlanReport: boolean | null = null;
+  let prepassColumnsFailed = false;
+  // Spawn workers BEFORE awaiting wasmModulePromise so Worker thread creation
+  // and JS bundle load overlap the shared WASM download/compile.
+  let sharedWasmModule: WebAssembly.Module | null = null;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
-  setupLog.record(postInitMessages);
-  // This loop runs BEFORE the try/finally below (which owns teardown for the
-  // rest of the pipeline), so it needs its own: `postInitMessages` can throw
-  // (e.g. a `wasmModule` structured-clone failure — the same class of error
-  // `dispatchJobsChunkInternal` already guards against further down), and
-  // without this try/catch any worker already pushed to `workers` before the
-  // throw would never be terminated — a spawned-worker-per-failed-load leak.
   try {
     for (let i = 0; i < workerCount; i++) {
       const worker = makeGeometryWorker();
       workers.push(worker);
       installWorkerHandlers(worker, i);
-      postInitMessages(worker);
     }
+    sharedWasmModule = await wasmModulePromise;
+    if (sharedWasmModule) {
+      console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
+    }
+    setupLog.record(postInitMessages);
+    for (const worker of workers) postInitMessages(worker);
   } catch (err) {
     for (const w of workers) terminateWorkerQuietly(w, 'process worker (init)');
     throw err;

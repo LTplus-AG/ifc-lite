@@ -7,7 +7,7 @@ import { useFederatedGeometry } from './useFederatedGeometry';
 import { useFilteredGeometry } from './useFilteredGeometry';
 import { withTypeHidden } from './type-hidden-index.js';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { Suspense, useMemo, useRef, useState, useCallback, useEffect, useSyncExternalStore } from 'react';
+import { Suspense, useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
@@ -41,7 +41,7 @@ import { CesiumOverlay } from './CesiumOverlay';
 import { CesiumPlacementGizmo } from './placement/CesiumPlacementGizmo';
 import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
 import { useSolarSweep } from '@/hooks/useSolarSweep';
-import { getViewerStoreApi, useViewerStore, LiveViewerScope } from '@/store';
+import { useViewerStore, LiveViewerScope } from '@/store';
 import { isMeshTypeVisible } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from '@/hooks/useViewerSelectors';
 import { hasInstancedShards } from '@/store/instancedShardModels';
@@ -138,19 +138,10 @@ function ViewportContainerLive() {
   // (review on #5086).
   const { t } = useTranslation();
 
-  const viewerStoreApi = getViewerStoreApi();
-  const viewportStoreState = useSyncExternalStore(
-    viewerStoreApi.subscribe,
-    viewerStoreApi.getState,
-    viewerStoreApi.getState,
-  );
-
-  const {
-    geometryResult,
-    ifcDataStore,
-    models,
-    geometryContentVersion,
-  } = viewportStoreState;
+  const geometryResult = useViewerStore((s) => s.geometryResult);
+  const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const models = useViewerStore((s) => s.models);
+  const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const storeModels = models;
 
   // Multi-model: create mapping from modelId to modelIndex (stable order)
@@ -343,7 +334,7 @@ function ViewportContainerLive() {
     // not replaced (#4476 review).
     // Every branch's load is refused under a workflow lease; say so before any clear.
     if (refuseWhileWorkflowBusy(t)) return;
-    const current = viewerStoreApi.getState();
+    const current = useViewerStore.getState();
     const hasModelsLoaded = current.models.size > 0 || (current.geometryResult?.meshes?.length ?? 0) > 0;
     if (hasModelsLoaded) {
       // Models already loaded - add new files sequentially (federate).
@@ -357,7 +348,7 @@ function ViewportContainerLive() {
       clearAllModels();
       void loadFilesSequentially(files, handles);
     }
-  }, [loadFile, loadFilesSequentially, resetViewerState, clearAllModels, viewerStoreApi, t]);
+  }, [loadFile, loadFilesSequentially, resetViewerState, clearAllModels, t]);
 
   const prepareAndRoute = usePreparedModelFileRoute(routeLoad, setRecentFiles);
   // The welcome card's recent files and demo load straight through loadFile.
@@ -795,18 +786,10 @@ function ViewportContainerLive() {
         <ToolOverlays />
       </SceneOverlayRoot>
       <ViewportOverlays />
-      {/* Issue #540: non-modal "reload to apply" banner anchored to the
-          top of the canvas. Only renders when the user has flipped the
-          merge-layers toggle while a model is in scope. `onReload` re-loads the
-          model in place (full page reload would drop it — no boot auto-restore). */}
       <MergeLayersBanner onReload={handleGeometrySettingsReload} />
       <GeometryModeBanner onReload={handleGeometrySettingsReload} />
-      {/* #7955 M2: the retained chip + panel; `null` (nothing) in a default build. */}
       {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
-      {/* #5175: offers a retry with a user-chosen linear unit when a LandXML
-          load refuses because the source declares no <Units>. */}
       <LandXmlUnitsRefusalPrompt />
-      {/* A federated LandXML that would align under an assumption the user can choose. */}
       <LandXmlAssumptionRefusalPromptSlot />
       <VisibilityChips />
       <EmptyVisibilityNotice visible={visibleResultEmpty} />

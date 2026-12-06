@@ -758,11 +758,7 @@ export class GeometryProcessor {
     /** See `ProcessParallelOptions.stallPhaseHandle` (#4902). */
     stallPhaseHandle?: StallPhaseHandle, trace?: ProcessParallelOptions['trace'], // #6956
   ): AsyncGenerator<StreamingGeometryEvent> {
-    // Initialize if needed
-    if (!this.bridge?.isInitialized()) {
-      await this.init();
-    }
-
+    // Workers compile/share the WASM module via compileSharedWasmModule — no main-thread IfcAPI needed.
     yield* processParallel(buffer, this.coordinateHandler, sharedRtcOffset, existingSab, {
       onEntityIndex,
       sourceFingerprint,
@@ -833,13 +829,12 @@ export class GeometryProcessor {
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
     const batchConfig = options.batchSize ?? 25;
+    const useParallel = !this.isNative && buffer.length >= sizeThreshold && canRunWorkerPool();
 
-    // Initialize if needed
+    // Initialize main-thread bridge only when not delegating straight to workers.
     if (this.isNative) {
-      if (!this.platformBridge) {
-        await this.init();
-      }
-    } else if (!this.bridge?.isInitialized()) {
+      if (!this.platformBridge) await this.init();
+    } else if (!useParallel && !this.bridge?.isInitialized()) {
       await this.init();
     }
 
@@ -885,8 +880,6 @@ export class GeometryProcessor {
       yield { type: 'complete', totalMeshes: allMeshes.length, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
     } else {
       // Large files: parallel or streaming
-      const useParallel = canRunWorkerPool();
-
       if (useParallel) {
         yield* this.processParallel(
           buffer,

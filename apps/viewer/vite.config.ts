@@ -20,6 +20,7 @@ import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
 import { brandMark } from './vite-plugins/brand-mark';
+import { wasmBootPrewarm } from './vite-plugins/wasm-boot-prewarm';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -237,24 +238,8 @@ export default defineConfig(({ mode }) => {
     // thread when it runs, inside the app-start task. The worker build below
     // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
-    cesiumStaticAssets(),
-    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
-    oauthCallbackRoutes(),
-    // features.json beside index.html, and the hosted entry when a config URL is set.
-    viewerHostConfig(),
-    // Dalux's API sends no CORS headers, so it must go through a same-origin
-    // relay. Dev runs the SAME handler production does (#2792), rather than a
-    // second proxy config that can drift from it.
-    daluxRelayRoute(),
-    bimcollabRelayRoute(),
-    // buildagil's API and token endpoint send CORS headers only to origins
-    // buildagil allowlisted (not previews or localhost); the
-    // token route forwards grants for the deployment's client (adding a
-    // secret server-side only for a confidential one).
-    buildagilRelayRoute(),
-    // Confidential-client token exchange for BIMcollab (#4919): the same
-    // handler as api/bcf/oauth/token.ts, secret from .env.local or the shell.
-    bcfTokenRelayRoute(),
+    cesiumStaticAssets(), brandMark(), wasmBootPrewarm(), oauthCallbackRoutes(),
+    viewerHostConfig(), daluxRelayRoute(), bimcollabRelayRoute(), buildagilRelayRoute(), bcfTokenRelayRoute(),
   ],
   define: {
     ...(env.IFC_REGISTRY_TARGET ? {

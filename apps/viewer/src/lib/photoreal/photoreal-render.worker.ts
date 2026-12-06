@@ -10,6 +10,7 @@ import { PhotorealCamera } from './photoreal-projection.js';
 import { PhotorealEnvironment } from './photoreal-environment.js';
 import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
+import { photorealLoopSettingsKey, photorealRunOutcome } from './photoreal-run-outcome.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerView } from './photoreal-worker-protocol.js';
 
 const post = (message: PhotorealWorkerEvent) => self.postMessage(message);
@@ -20,6 +21,7 @@ let scene: Pick<PhotorealSceneData, 'anchor' | 'bounds'> | null = null;
 let revision = 0;
 let finishedRevision = 0;
 let lastView: PhotorealWorkerView | null = null;
+let settingsKey = '';
 let failed = false;
 let hdri: PhotorealHdri | null = null;
 const camera = new PhotorealCamera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
@@ -72,19 +74,34 @@ function run(view: PhotorealWorkerView): void {
   if (!engine || !loop || !scene || !engine.scene) return;
   if (view.revision !== revision) {
     loop.stop();
-    if (view.width !== lastView?.width || view.height !== lastView?.height) {
-      engine.display.setSize(view.width, view.height);
-    }
-    environment.apply(engine.scene, view.settings, view.sun, hdri);
+    const resized = view.width !== lastView?.width || view.height !== lastView?.height;
+    if (resized) engine.display.setSize(view.width, view.height);
+    const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
+    const nextSettingsKey = photorealLoopSettingsKey(view.settings);
+    const sameLoopSettings = nextSettingsKey === settingsKey;
+    settingsKey = nextSettingsKey;
     Object.assign(loop.final, photorealRenderSettings(view.settings));
     Object.assign(engine.display, photorealDisplaySettings(view.settings));
     // Commit before tagging events with the new revision. MuTracer invalidates
     // old samples and pending denoise work on commit.
-    if (!engine.update()) loop.final.restart();
+    const outcome = photorealRunOutcome({
+      committed: engine.update(), environmentChanged, resized, sameLoopSettings, finished: finishedRevision === revision,
+    });
+    if (outcome === 'restart') loop.final.restart();
     revision = view.revision;
     lastView = view;
     post({ type: 'environment', revision, ...environment.state });
+    if (outcome === 'keep') {
+      // Nothing MuTracer traces changed, so no new 'finished' would come:
+      // the completed image is this revision's image. Present it again so
+      // grading from this revision applies.
+      engine.display.present(loop.final);
+      finishedRevision = revision;
+      post({ type: 'sample', revision, samples: loop.samples });
+      post({ type: 'status', revision, status: 'finished' });
+      return;
+    }
   } else if (finishedRevision === revision) {
     // A pause can finish its last in-flight work without emitting a fresh
     // status transition when the viewer comes back to the identical view.

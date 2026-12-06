@@ -17,7 +17,9 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportContainer } from './ViewportContainer';
 import { ModelToolRail } from './model/ModelToolRail';
 import { ModelWorkspaceSplit } from './model/ModelWorkspaceSplit';
-import { KeyboardShortcutsDialog, useKeyboardShortcutsDialog } from './KeyboardShortcutsDialog';
+import { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { SettingsDialogHost } from './settings/SettingsDialog';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -44,6 +46,7 @@ import { loadBottomStripOrientation, persistBottomStripOrientation } from '@/lib
 import { useModelHierarchyWidth } from './model/useModelHierarchyWidth';
 import { LEFT_PANEL_DEFAULT_SIZE } from '@/store/layoutReset';
 
+const KeyboardShortcutsDialog = lazyChunk(() => import('./KeyboardShortcutsDialog').then(m => ({ default: m.KeyboardShortcutsDialog })));
 const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentBridgeHost').then(m => ({ default: m.AgentBridgeHost })));
 
 /** Hierarchy's minimum width, % of the main row. */
@@ -234,7 +237,16 @@ export function ViewerLayout() {
             </span>
           </div>
         )}
-        <KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} />
+        {shortcutsDialog.requested && <ChunkErrorBoundary label="Viewer help" renderFallback={fallback => (
+          <Dialog open={shortcutsDialog.open} onOpenChange={open => { if (!open) shortcutsDialog.close(); }}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>{t('keyboardShortcuts.header.title')}</DialogTitle>
+              {fallback}
+            </DialogContent>
+          </Dialog>
+        )}>
+          <Suspense fallback={null}><KeyboardShortcutsDialog open={shortcutsDialog.open} onClose={shortcutsDialog.close} initialTab={shortcutsDialog.tab} /></Suspense>
+        </ChunkErrorBoundary>}
         <SettingsDialogHost />
         <FlavorDialogHost />
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>

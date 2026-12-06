@@ -16,30 +16,92 @@ use ifc_lite_core::{
 use crate::step_map_transform::preflight;
 
 /// The target `IfcProjectedCRS`'s attributes, trimmed, blank as `None`.
-/// The LandXML export writes `name` and the datums; CityJSON and the
-/// GeoParquet footprints read the EPSG code from all of them
-/// (`crs_epsg`, compiled with the `cityjson` feature only).
+/// The LandXML export writes `name` and the datums and compares all of them
+/// across terrains; CityJSON and the GeoParquet footprints read the EPSG code
+/// from all of them (`crs_epsg`, compiled with the `cityjson` feature only).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CrsDeclaration {
     pub name: String,
     pub geodetic_datum: Option<String>,
     pub vertical_datum: Option<String>,
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub description: Option<String>,
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub map_projection: Option<String>,
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub map_zone: Option<String>,
     /// `IfcWellKnownText.WellKnownText` attached to the CRS (IFC4X3).
-    #[cfg_attr(not(feature = "cityjson"), allow(dead_code))]
     pub well_known_text: Option<String>,
+    /// Metres per `MapUnit`; IFC reads an omitted MapUnit as the project
+    /// length unit, so it is resolved before comparing. The map frame
+    /// converts with this same factor.
+    pub map_unit_metres: f64,
+}
+
+impl CrsDeclaration {
+    /// The first attribute on which two declarations differ, as its
+    /// `Entity.Attribute` name, with both values, or `None` when two WKT
+    /// definitions are both set and too long to quote. Every field is
+    /// destructured, so a field added later must be compared here.
+    ///
+    /// `Description` is free text and takes part only through a compound
+    /// code it states (see [`compound_code`]): two that state different
+    /// compounds differ; a remark, or a compound on one side only, does not.
+    pub fn first_difference(&self, other: &Self) -> Option<(&'static str, Option<[String; 2]>)> {
+        let Self { name, description, geodetic_datum, vertical_datum, map_projection, map_zone, well_known_text, map_unit_metres } = self;
+        let texts = [
+            ("IfcProjectedCRS.Name", Some(name.as_str()), Some(other.name.as_str())),
+            ("IfcProjectedCRS.GeodeticDatum", geodetic_datum.as_deref(), other.geodetic_datum.as_deref()),
+            ("IfcProjectedCRS.VerticalDatum", vertical_datum.as_deref(), other.vertical_datum.as_deref()),
+            ("IfcProjectedCRS.MapProjection", map_projection.as_deref(), other.map_projection.as_deref()),
+            ("IfcProjectedCRS.MapZone", map_zone.as_deref(), other.map_zone.as_deref()),
+        ];
+        let quoted = |value: Option<&str>| value.map_or_else(|| "unset".to_string(), |value| format!("'{value}'"));
+        if let Some((attribute, a, b)) = texts.into_iter().find(|(_, a, b)| a != b) {
+            return Some((attribute, Some([quoted(a), quoted(b)])));
+        }
+        if let (Some(a), Some(b)) = (description.as_deref().and_then(compound_code), other.description.as_deref().and_then(compound_code)) {
+            if a != b {
+                return Some(("IfcProjectedCRS.Description", Some([quoted(description.as_deref()), quoted(other.description.as_deref())])));
+            }
+        }
+        if !same_factor(*map_unit_metres, other.map_unit_metres) {
+            return Some(("IfcProjectedCRS.MapUnit", Some([format!("{map_unit_metres} m"), format!("{} m", other.map_unit_metres)])));
+        }
+        // A WKT definition is too long to quote; say only which side has one.
+        let present = |text: &Option<String>| if text.is_some() { "set" } else { "unset" }.to_string();
+        (*well_known_text != other.well_known_text).then(|| {
+            let values = (well_known_text.is_some() != other.well_known_text.is_some())
+                .then(|| [present(well_known_text), present(&other.well_known_text)]);
+            ("IfcWellKnownText.WellKnownText", values)
+        })
+    }
+}
+
+/// The `(horizontal, vertical)` codes of a Description whose whole value is
+/// a compound EPSG identifier: `EPSG:<h>+<v>`, `EPSG:<h>+EPSG:<v>`, or the
+/// OGC URN `urn:ogc:def:crs,crs:EPSG::<h>,crs:EPSG::<v>` (with or without a
+/// version). Case and spaces are ignored. Anything else is a remark and
+/// states no compound.
+fn compound_code(description: &str) -> Option<(u32, u32)> {
+    let text: String = description.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    // A positive EPSG code: digits only, not zero.
+    let code = |text: &str| text.parse::<u32>().ok().filter(|code| *code > 0 && text.bytes().all(|b| b.is_ascii_digit()));
+    if let Some(components) = text.strip_prefix("urn:ogc:def:crs,") {
+        let (horizontal, vertical) = components.split_once(',')?;
+        let component = |part: &str| part.strip_prefix("crs:epsg:").and_then(|rest| code(rest.rsplit(':').next()?));
+        return Some((component(horizontal)?, component(vertical)?));
+    }
+    let (horizontal, vertical) = text.strip_prefix("epsg:")?.split_once('+')?;
+    Some((code(horizontal)?, code(vertical.strip_prefix("epsg:").unwrap_or(vertical))?))
+}
+
+/// Two metres-per-unit factors that name the same unit, whatever route
+/// (SI prefix or conversion factor) resolved them.
+fn same_factor(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-12 * a.max(b)
 }
 
 /// Local (project-unit) coordinates to map metres for one context.
 pub(crate) struct MapFrame {
     georef: GeoReference,
-    /// Metres per map unit (`IfcProjectedCRS.MapUnit`, else the project unit).
-    map_metres: f64,
     pub crs: CrsDeclaration,
 }
 
@@ -47,7 +109,8 @@ impl MapFrame {
     /// `(northing, easting, elevation)` in metres.
     pub fn to_map_metres(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
         let (e, n, h) = self.georef.local_to_map(x, y, z);
-        [n * self.map_metres, e * self.map_metres, h * self.map_metres]
+        let metres = self.crs.map_unit_metres;
+        [n * metres, e * metres, h * metres]
     }
 }
 
@@ -132,7 +195,7 @@ impl ModelFacts {
         // Scale is the combined local-to-map unit conversion. Defaulting it to
         // 1 across a unit change would misplace every vertex by that ratio.
         let scale_omitted = conversion.attr(slot::IfcMapConversion::SCALE).is_none_or(AttributeValue::is_null);
-        if scale_omitted && (map_metres - self.project_metres).abs() > 1e-12 * map_metres.max(self.project_metres) {
+        if scale_omitted && !same_factor(map_metres, self.project_metres) {
             return Err(format!("IfcMapConversion #{conversion_id} omits Scale while the project and map length units differ; Scale is required, the exporter will not infer it"));
         }
         let mut entities = vec![(conversion_id, kind), (crs_id, IfcType::IfcProjectedCRS)];
@@ -149,8 +212,9 @@ impl ModelFacts {
             map_projection: text(&target, slot::IfcProjectedCRS::MAP_PROJECTION),
             map_zone: text(&target, slot::IfcProjectedCRS::MAP_ZONE),
             well_known_text: details.well_known_text,
+            map_unit_metres: map_metres,
         };
-        Ok(MapFrame { georef, map_metres, crs })
+        Ok(MapFrame { georef, crs })
     }
 }
 
@@ -215,7 +279,7 @@ impl MapFrame {
 
     /// Metres per map unit.
     pub fn map_metres(&self) -> f64 {
-        self.map_metres
+        self.crs.map_unit_metres
     }
 }
 

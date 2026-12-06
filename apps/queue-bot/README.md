@@ -1,8 +1,6 @@
 # @ifc-lite/queue-bot
 
-This private workspace package holds the self-built merge queue that will replace Mergify.
-`docs/contributing/grok-bot-pipeline-build-plan.md` describes it, in workstreams WS-C and WS-D.
-Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and Mergify still runs the queue.
+This private workspace package implements a merge queue as a Cloudflare Worker. Its readiness rules and batching policy are configured in [the queue policy](../../.github/queue-bot.yml). The [deployment workflow](../../.github/workflows/queue-bot-deploy.yml) is gated by the repository variable `QUEUE_BOT_DEPLOY_ENABLED`.
 
 ## What exists
 
@@ -17,7 +15,7 @@ Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and M
 | C-10 | `scripts/queue/replay.mjs`, `collect-history.mjs`, `metrics.mjs` | Replays a recorded Mergify week through `step()` and reports the differences. See "Replay" below. |
 
 `src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
-The GitHub side lives in `src/github/` (client, tree builder, merge path). It comes in a separate PR stacked on this one.
+The GitHub side lives in `src/github/` (client, tree builder, merge path).
 
 ## How a tick works
 
@@ -48,6 +46,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **Batches.** Each batch holds one PR. Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
   A batch is built only once the batch below it has a tip.
 - **Singletons.** A PR touching `singletons.paths` (for example `tests/perf-ratchets/**`) runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
+- **Release trains.** A release-train PR (head branch `changeset-release/*`) is only built on `main` itself, never stacked on another batch. It waits at the head of the queue until the running batches finish, holding the freed slot so nothing behind it starts first. Ordinary PRs may stack on it. Stacked on a batch that adds a changeset, its tree would carry a changeset it did not consume, and test.yml's late-changeset gate (`scripts/check-release-late-changesets.mjs`) would refuse it. Mergify gets the same result by interrupting the running checks (`allow_checks_interruption`); the bot waits instead, so no lane's work is thrown away.
 - **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree the batch tested (`expectTree`).
   After a merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid.
 - **Ejection.** These events eject a PR, delete the batch's ref and rebuild every batch stacked above it:
@@ -59,7 +58,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **No ejection.** In these cases the batch is dropped and the PR goes back to WAITING without an eject:
   - a head push or `queue:hold` mid-test;
   - unlabelling or closing the PR (its `Queue` check gets one closing update);
-  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert);
+  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert). A batch whose required checks have already passed is not timed out, unless a pending PR-side readiness signal holds the merge past a 15-minute grace, after which the batch is dropped and the PR keeps its place;
   - a stale base.
 
   Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.
@@ -111,7 +110,7 @@ Readiness reads what Mergify gates on today (`.mergify.yml` `merge_protections_s
 Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:
 
 - `CLA` reports two check runs on every head, one `SKIPPED` and one `SUCCESS`. Duplicates fold to the worst state, and `skipped` now ranks below `success`, so a skipped duplicate no longer hides the success (before, no ifc-lite PR could ever become ready). `skipped` alone is still not green.
-- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages). A check it never reads stays missing, which is not green.
+- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages) in batches shared across PRs. Follow-up pages are skipped for draft and held PRs that are not in an active batch, because readiness stops before it reads checks. A check it never reads stays missing, which is not green.
 
 ### Failure classes (C-4)
 
@@ -259,7 +258,7 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 
 ## Runtime
 
-The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `wrangler.toml` holds placeholders and `.github/workflows/queue-bot-deploy.yml` stays inert until the repository variable `QUEUE_BOT_DEPLOY_ENABLED` is `true`.
+The Worker entry point and environment-specific bindings are in [wrangler.toml](wrangler.toml).
 
 | Module | What it does |
 |---|---|
@@ -275,7 +274,7 @@ The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `
 - `QUEUE_ENABLED` (repo variable): only `true` enables mutations. Missing or unreadable means report-only (shadow).
 - `GROK_BOT_KILL_SWITCH` (repo variable): `off` lets Grok traffic through, `on` blocks it, and anything else, including an unreadable value, is `unknown`. An open `grok-bot:halt` item counts as `on`.
 - `GROK_MANAGER_ENABLED` (Worker variable): anything but `true` forces the kill switch on inside the Worker. `/control grok-halt` does the same until a maintainer sends `grok-enable`.
-- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded less than 10 minutes ago, and that tick read the kill switch as `off`. `scripts/grok-bot/check-kill-switch.sh` reads this field.
+- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker is configured, the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded within the past 10 minutes, and that tick read the kill switch as `off`. When the field is false, `grokHaltReasons` lists the failed conditions.
 
 ### Which head a comment was made on
 

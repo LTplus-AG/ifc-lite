@@ -267,7 +267,7 @@ export function useDrawingGeneration({
           // over those arrays.
           //
           // `'all'`, not the overlay's IfcAnnotation/IfcGridAxis filter: the
-          // drawing renders the symbolic representation of every product type.
+          // drawing renders every product type's plan symbol (not its Axis, #12671).
           // Single-model (legacy) mode, so model index is always 0. Multi-model
           // symbolic parsing would require iterating over each model separately.
           const symbolic = await roomDrawingSymbolic(ifcDataStore!, drawingRtcContext!);

@@ -1,5 +1,28 @@
 # @ifc-lite/renderer
 
+## 8.1.0
+
+### Minor Changes
+
+- [#12400](https://github.com/LTplus-AG/ifc-lite/pull/12400) [`69ff56a`](https://github.com/LTplus-AG/ifc-lite/commit/69ff56a752561400395e9c5a1734511b6ba3df4f) Thanks [@louistrue](https://github.com/louistrue)! - Expose a lazy CPU mesh iterator so viewer consumers can schedule geometry collection and instanced mesh materialization across multiple main-thread tasks.
+
+- [#12446](https://github.com/LTplus-AG/ifc-lite/pull/12446) [`55b2b1a`](https://github.com/LTplus-AG/ifc-lite/commit/55b2b1ae180aaaa55e5675deacf3291c351841c9) Thanks [@louistrue](https://github.com/louistrue)! - Add an opt-in floating-point raster scene target and SDR resolve via the `rasterHdr` constructor option.
+
+### Patch Changes
+
+- [#12492](https://github.com/LTplus-AG/ifc-lite/pull/12492) [`c49ed65`](https://github.com/LTplus-AG/ifc-lite/commit/c49ed65ce055038f6af92dd4f7333965bdb83a0d) Thanks [@louistrue](https://github.com/louistrue)! - Keep click and marquee picking available when an instanced occurrence lies outside the renderer's supported source-coordinate range.
+
+- [#12388](https://github.com/LTplus-AG/ifc-lite/pull/12388) [`42990b9`](https://github.com/LTplus-AG/ifc-lite/commit/42990b9d626dac88a31e50422190f04358681b17) Thanks [@louistrue](https://github.com/louistrue)! - `Scene.isGeometryDataReleased()` stays true while a released scene waits for
+  its device-recovery rebuild, as long as the scene holds no CPU geometry.
+  Queued CPU geometry can make it return false. A failed attempt's reset, or a
+  reshape between attempts, cleared the flag, so the scene read as holding CPU
+  geometry it did not have.
+
+- [#12713](https://github.com/LTplus-AG/ifc-lite/pull/12713) [`12ede56`](https://github.com/LTplus-AG/ifc-lite/commit/12ede56f30911bc6400fa1d4e74416b2217f04be) Thanks [@louistrue](https://github.com/louistrue)! - Moving geometry no longer leaves a bucket that cannot be rebuilt. An element move or rotation now routes the moved mesh again when its bucket's f32 frame no longer holds it, and a model placement moves its buckets' routing frames with it. Before, the next rebuild could find no frame holding every member and threw "Unable to resolve a topology-safe GPU frame for mesh geometry".
+- Updated dependencies [[`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632)]:
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/spatial@1.16.2
+
 ## 8.0.1
 
 ### Patch Changes

@@ -15,6 +15,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { compactDecodedArrays } from '@ifc-lite/geometry/compact';
 import type { ColdGeometryProvider } from '@ifc-lite/renderer';
 import { decodeGeometryChunk, type GeometryChunkInfo } from '@ifc-lite/cache';
 
@@ -31,7 +32,12 @@ function heldBytes(lists: Iterable<readonly MeshData[]>): number {
   const buffers = new Set<ArrayBufferLike>();
   for (const meshes of lists) for (const mesh of meshes) {
     const source = mesh.appearanceSource;
-    for (const view of [mesh.positions, mesh.normals, mesh.indices, mesh.entityIds,
+    // A compact mesh (cache v29) holds its payload (records, indices, per-row arrays) and any decode a read left on its shell;
+    // reading its f32 arrays here would decode it.
+    const p = mesh.compact?.payload;
+    const geometry = p ? [p.records, p.indices, p.table, p.windows, p.bounds, p.cells, p.anchors, p.lodNormals, ...compactDecodedArrays(mesh)]
+      : [mesh.positions, mesh.normals, mesh.indices];
+    for (const view of [...geometry, mesh.entityIds,
       mesh.uvs, mesh.texture?.rgba, source?.indices, source?.sourceIndices, source?.cornerIndices]) {
       if (view) buffers.add(view.buffer);
     }
@@ -78,6 +84,12 @@ export function makeColdGeometryProvider(input: {
   }
   // Tiny decoded-chunk LRU keyed by chunk index.
   const lru = new Map<number, MeshData[]>();
+  /** Evict oldest-first to the count and byte bounds. Re-measured on every access, not only on insertion: a cached
+   *  compact mesh grows after it entered when a caller decodes it or a copy (cold restore), and `heldBytes` sees that
+   *  through `compactDecodedArrays` without reading a getter. A chunk alone over budget is evicted too (still returned). */
+  function trim(): void {
+    while (lru.size > DECODED_LRU_MAX || (lru.size > 0 && heldBytes(lru.values()) > budget)) lru.delete(lru.keys().next().value as number);
+  }
 
   async function loadChunk(index: number): Promise<MeshData[]> {
     const hit = lru.get(index);
@@ -85,19 +97,18 @@ export function makeColdGeometryProvider(input: {
       // Refresh recency
       lru.delete(index);
       lru.set(index, hit);
+      trim();
       return hit;
     }
     const info = chunks[index];
     const start = geometrySectionOffset + info.byteOffset;
     const stored = await readRange(source, start, start + info.byteLength);
     const meshes = await decodeGeometryChunk(stored, info, version, { sharedArena: true });
-    // Do not evict useful neighbours for a chunk that cannot itself be retained.
-    if (budget === 0 || heldBytes([meshes]) > budget) return meshes;
+    // Do not evict useful neighbours for a chunk that cannot itself be retained; the cache is still re-measured,
+    // since a cached compact chunk may have grown past the budget by a decode since its last access.
+    if (budget === 0 || heldBytes([meshes]) > budget) { trim(); return meshes; }
     lru.set(index, meshes);
-    while (lru.size > DECODED_LRU_MAX || heldBytes(lru.values()) > budget) {
-      const oldest = lru.keys().next().value as number;
-      lru.delete(oldest);
-    }
+    trim();
     return meshes;
   }
 

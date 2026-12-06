@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { Button } from '@/components/ui/button';
@@ -30,9 +30,8 @@ export function CityJsonExportDialog({ surface, trigger }: { surface: ExportSurf
   const [selectedId, setSelectedId] = useState('');
   const [sequence, setSequence] = useState(false);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!modelList.some((m) => m.id === selectedId)) setSelectedId(modelList[0]?.id ?? '');
-  }, [modelList, selectedId]);
+  const fallbackId = modelList[0]?.id ?? '';
+  if (selectedId !== fallbackId && !modelList.some((m) => m.id === selectedId)) setSelectedId(fallbackId);
   const model = modelList.find((m) => m.id === selectedId);
   // Session georeferencing edits are written into the STEP the exporter reads when the model can take them, so
   // the notices then follow the effective georeferencing: the file's own with this session's edits applied.

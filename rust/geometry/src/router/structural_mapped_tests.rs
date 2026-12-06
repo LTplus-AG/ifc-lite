@@ -227,9 +227,7 @@ fn georeferenced_mapped_curve_member_under_a_rotating_target_keeps_its_width() {
     let router = GeometryRouter::with_rtc((-5_000_000.0, 5_000_000.0, 0.0));
     for (mesh, what) in [(merged(&router, &source, 31), "merged"), (styled(&router, &source, 31), "styled")] {
         assert!(!mesh.is_empty(), "{what}");
-        let (min, max) = mesh.bounds();
-        let world = |p: nalgebra::Point3<f32>| [0, 1, 2].map(|axis| p[axis] as f64 + mesh.origin[axis]);
-        let (low, high) = (world(min), world(max));
+        let (low, high) = rtc_bounds(&mesh);
         assert!((low[1]).abs() < 1e-3 && (high[1] - 4.0).abs() < 1e-3, "{what}: along +Y from the RTC: {low:?} {high:?}");
         assert!((low[0] + 0.05).abs() < 1e-4 && (high[0] - 0.05).abs() < 1e-4, "{what}: 10 cm across x at x = 0: {low:?} {high:?}");
         assert!((high[2] - low[2] - 0.1).abs() < 1e-4, "{what}: tube height: {low:?} {high:?}");
@@ -251,4 +249,91 @@ fn georeferenced_mapped_curve_member_topology_votes_its_edge() {
     let mut decoder = EntityDecoder::new(&source);
     let anchor = GeometryRouter::new().detect_rtc_anchor_for_file(source.as_bytes(), &mut decoder);
     assert_eq!(anchor, Some((-5_000_000.0, 5_000_000.0, 0.0)), "the 90° map takes source (5e6, 5e6) to world (-5e6, 5e6)");
+}
+
+/// [`mapped_edges`] with its edge at `source` (x, y) inside the map, running
+/// 4 m along +X, under a MappingTarget that only translates by `target`.
+fn translated_mapped_edge(source: (f64, f64), target: (f64, f64)) -> String {
+    let (x, y) = source;
+    mapped_edges()
+        .replace("#2=IFCVERTEXPOINT(#1);", &format!("#40=IFCCARTESIANPOINT(({x:.1},{y:.1},0.));#2=IFCVERTEXPOINT(#40);"))
+        .replace("#3=IFCCARTESIANPOINT((4.,0.,0.));", &format!("#3=IFCCARTESIANPOINT(({:.1},{y:.1},0.));", x + 4.0))
+        .replace("IFCCARTESIANTRANSFORMATIONOPERATOR3D(#9,#10,#1,$,$)", "IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#41,$,$)")
+        .replace("#1=IFCCARTESIANPOINT((0.,0.,0.));", &format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#41=IFCCARTESIANPOINT(({:.1},{:.1},0.));", target.0, target.1))
+}
+
+/// The world bounds of `mesh` relative to the model RTC: its f32 box carried
+/// by its f64 origin.
+fn rtc_bounds(mesh: &crate::Mesh) -> ([f64; 3], [f64; 3]) {
+    let (min, max) = mesh.bounds();
+    let world = |p: nalgebra::Point3<f32>| [0, 1, 2].map(|axis| p[axis] as f64 + mesh.origin[axis]);
+    (world(min), world(max))
+}
+
+/// A MappingTarget with a large translation moves the source away from where
+/// its raw coordinates sit, so the model RTC is not the source's offset: the
+/// rebase takes the target's translation into account, once (#12201 follow-up).
+/// Source at 1e7 moved back to 5e6, and source at 5e6 moved on to 1e7; the
+/// source near the origin moved to 5e6 is the control (#5792 keeps it).
+#[test]
+fn georeferenced_mapped_curve_member_under_a_translating_target_keeps_its_width() {
+    for (source, target, rtc) in [
+        ((10_000_000.0, 10_000_000.0), (-5_000_000.0, -5_000_000.0), (5_000_000.0, 5_000_000.0, 0.0)),
+        ((5_000_000.0, 5_000_000.0), (5_000_000.0, 5_000_000.0), (10_000_000.0, 10_000_000.0, 0.0)),
+        ((0.0, 0.0), (5_000_000.0, 5_000_000.0), (5_000_000.0, 5_000_000.0, 0.0)),
+    ] {
+        let model = translated_mapped_edge(source, target);
+        let router = GeometryRouter::with_rtc(rtc);
+        for (mesh, what) in [(merged(&router, &model, 31), "merged"), (styled(&router, &model, 31), "styled")] {
+            assert!(!mesh.is_empty(), "{source:?} {what}");
+            let (low, high) = rtc_bounds(&mesh);
+            assert!(low[0].abs() < 1e-3 && (high[0] - 4.0).abs() < 1e-3, "{source:?} {what}: along +X from the RTC: {low:?} {high:?}");
+            assert!((low[1] + 0.05).abs() < 1e-4 && (high[1] - 0.05).abs() < 1e-4, "{source:?} {what}: 10 cm across y at y = 0: {low:?} {high:?}");
+            assert!((high[2] - low[2] - 0.1).abs() < 1e-4, "{source:?} {what}: tube height: {low:?} {high:?}");
+        }
+    }
+}
+
+/// [`mapped_face`] grown to 10.25 m along x, with its corner at `corner`
+/// inside the map, on a member with no thickness, under a MappingTarget with
+/// `axes` (`$,$` or `#42,#43`, a 90° turn about Z) and `LocalOrigin` `target`.
+fn transformed_mapped_face(corner: f64, axes: &str, target: (f64, f64)) -> String {
+    let far = corner + 10.25;
+    mapped_face()
+        .replace("#1=IFCCARTESIANPOINT((0.,0.,0.));", &format!("#1=IFCCARTESIANPOINT(({corner:.1},0.,0.));#18=IFCCARTESIANPOINT((0.,0.,0.));"))
+        .replace("#2=IFCCARTESIANPOINT((10.,0.,0.));", &format!("#2=IFCCARTESIANPOINT(({far:.2},0.,0.));"))
+        .replace("#3=IFCCARTESIANPOINT((10.,10.,0.));", &format!("#3=IFCCARTESIANPOINT(({far:.2},10.,0.));"))
+        .replace("#4=IFCCARTESIANPOINT((0.,10.,0.));", &format!("#4=IFCCARTESIANPOINT(({corner:.1},10.,0.));"))
+        .replace("#11=IFCREPRESENTATIONMAP(#7,#10);", "#19=IFCAXIS2PLACEMENT3D(#18,$,$);#11=IFCREPRESENTATIONMAP(#19,#10);")
+        .replace("#12=IFCCARTESIANPOINT((0.,0.,5.));", &format!(
+            "#12=IFCCARTESIANPOINT(({:.1},{:.1},0.));#42=IFCDIRECTION((0.,1.,0.));#43=IFCDIRECTION((-1.,0.,0.));", target.0, target.1))
+        .replace("IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#12,$,$)", &format!("IFCCARTESIANTRANSFORMATIONOPERATOR3D({axes},#12,$,$)"))
+        .replace(",.SHELL.,0.2);", ",.SHELL.,$);")
+}
+
+/// A mapped face keeps its precision at 5e6 m under a translating or a
+/// rotating MappingTarget: the rebase is taken in the source's frame, so the
+/// face is meshed near zero in f64, not at its raw magnitude, where the f32
+/// grid is 0.5 to 1 m and 10.25 m rounds away (#12201 follow-up).
+#[test]
+fn georeferenced_mapped_face_keeps_its_precision_under_a_moving_target() {
+    // Each puts the face's corner on the RTC: (1e7, 0) moved back by 5e6, and
+    // (5e6, 0) turned 90° about Z onto (0, 5e6), the face running along +Y
+    // and -X from there.
+    for (corner, axes, target, rtc, low_x, span) in [
+        (10_000_000.0, "$,$", (-5_000_000.0, 0.0), (5_000_000.0, 0.0, 0.0), 0.0, [10.25, 10.0]),
+        (5_000_000.0, "#42,#43", (0.0, 0.0), (0.0, 5_000_000.0, 0.0), -10.0, [10.0, 10.25]),
+    ] {
+        let model = transformed_mapped_face(corner, axes, target);
+        let router = GeometryRouter::with_rtc(rtc);
+        for (mesh, what) in [(merged(&router, &model, 17), "merged"), (styled(&router, &model, 17), "styled")] {
+            assert!(!mesh.is_empty(), "{axes} {what}");
+            let (low, high) = rtc_bounds(&mesh);
+            assert!((low[0] - low_x).abs() < 1e-4 && (high[0] - low[0] - span[0]).abs() < 1e-4,
+                "{axes} {what}: x span {span:?}: {low:?} {high:?}");
+            assert!(low[1].abs() < 1e-4 && (high[1] - low[1] - span[1]).abs() < 1e-4,
+                "{axes} {what}: y span {span:?}: {low:?} {high:?}");
+        }
+    }
 }

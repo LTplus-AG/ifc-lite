@@ -24,12 +24,11 @@ fn awkward(copies: u32) -> Vec<u8> {
     section
 }
 
-/// Plain records past the scanner's header window, so a section that starts
-/// with them is cut after it as a production section is.
+/// Plain records, a few chunks of them, so what follows lands in a later chunk.
 fn filler() -> Vec<u8> {
     let mut section = Vec::new();
     let mut id = 100_000;
-    while section.len() <= MAX_HEADER_BYTES + 256 {
+    while section.len() <= 4 * CHUNK {
         section.extend_from_slice(format!("#{id}=IFCCARTESIANPOINT((0.,0.,0.));\n").as_bytes());
         id += 1;
     }
@@ -137,19 +136,25 @@ fn a_record_cut_after_a_string_that_reads_as_a_record_is_not_cut_inside() {
     assert_eq!((out, change), expected);
 }
 
-/// The scanner starts a section past a `DATA` marker in its header window,
-/// and a later chunk is not a section: a `DATA(...)` record past the window is
-/// read as the whole section reads it, and so is one inside it.
+/// A section has no HEADER, so a `DATA` keyword in one of its records is not
+/// a marker to skip to: the pass reads the records before it, and the slab
+/// that shares the wall's placement gets its own.
 #[test]
-fn a_data_keyword_is_read_as_the_whole_section_reads_it_wherever_it_falls() {
-    let past = after_filler(b"#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL('a',$,$,$,$,#1,$,$);\n#7=DATA('x');\n#9=IFCSLAB('s',$,$,$,$,#1,$,$);\n");
-    let mut inside = b"#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL('a',$,$,$,$,#1,$,$);\n#7=DATA('x');\n".to_vec();
-    inside.extend_from_slice(&after_filler(b"#9=IFCSLAB('s',$,$,$,$,#1,$,$);\n"));
-    for section in [past, inside] {
+fn a_data_keyword_in_a_record_hides_no_record_before_it() {
+    let head = b"#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL('a',$,$,$,$,#1,$,$);\n";
+    let slab = b"#9=IFCSLAB('s',$,$,$,$,#1,$,$);\n";
+    for keyword in [b"#7=DATA('x');\n".as_slice(), b"#7=IFCLABEL('x') DATA;\n"] {
+        let section = [head.as_slice(), keyword, slab].concat();
         let expected = whole_pass(&section);
-        for piece in [40, 4096] {
+        assert_eq!(expected.1, 1, "the slab gets its own placement");
+        for piece in [1, 40, 4096] {
             assert_eq!(held_through_body(&section, piece), expected, "written {piece} bytes at a time");
         }
+        // Past a few chunks of records, the section is still cut.
+        let late = after_filler(&section);
+        let (written, cuts, stopped) = held_and_cut(&late, 64);
+        assert!(cuts > 4 && !stopped, "cut {cuts} times");
+        assert_eq!(written, whole_pass(&late));
     }
 }
 
@@ -172,13 +177,13 @@ fn a_malformed_record_stops_the_cuts_and_changes_nothing() {
     assert_eq!(written, expected);
 }
 
-/// A first chunk whose records after the first are ones the scanner refuses
-/// (an id past u32) gives up cutting rather than scanning back to its start
-/// every chunk.
+/// A section whose records after the first are ones the scanner refuses (an
+/// id past u32) gives up cutting rather than scanning back to its start every
+/// chunk.
 #[test]
-fn a_first_chunk_with_nothing_to_cut_after_gives_up() {
+fn a_section_with_nothing_to_cut_after_gives_up() {
     let mut section = b"#1=IFCLOCALPLACEMENT($,$);\n".to_vec();
-    while section.len() <= MAX_HEADER_BYTES + 8192 {
+    while section.len() <= 2 * STUCK {
         section.extend_from_slice(b"#99999999999=IFCCARTESIANPOINT((0.,0.,0.));\n");
     }
     let (written, _, stopped) = held_and_cut(&section, 64);
@@ -186,40 +191,22 @@ fn a_first_chunk_with_nothing_to_cut_after_gives_up() {
     assert_eq!(written, whole_pass(&section));
 }
 
-/// A `DATA` marker in the header window, whose reach in bytes depends on how
-/// the rest of the section is read, stops the cuts; one past the window does
-/// not.
-#[test]
-fn a_data_keyword_in_the_header_window_stops_the_cuts() {
-    let mut inside = b"#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL('a',$,$,$,$,#1,$,$);\n#7=DATA('x');\n".to_vec();
-    inside.extend_from_slice(&after_filler(b"#9=IFCSLAB('s',$,$,$,$,#1,$,$);\n"));
-    let (written, _, stopped) = held_and_cut(&inside, 64);
-    assert!(stopped, "a marker inside the window stops the cuts");
-    assert_eq!(written, whole_pass(&inside));
-    let past = after_filler(b"#7=DATA('x');\n#9=IFCSLAB('s',$,$,$,$,#1,$,$);\n");
-    assert!(!held_and_cut(&past, 64).2, "one past it does not");
-}
-
-/// One Latin-1 byte late in a section has the whole section read one char
-/// per byte, which moves the header window: the first chunk is read the same
-/// way, not as the UTF-8 it is on its own.
+/// One Latin-1 byte late in a section has the whole section read one char per
+/// byte: the chunks before it, UTF-8 on their own, are read the same way.
 #[test]
 fn a_section_read_one_char_per_byte_is_read_so_in_every_chunk() {
     let mut section = b"#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL($,$,$,$,$,#1,$,$);\n".to_vec();
-    let accents = "\u{e9}".repeat(100);
-    let mut id = 300_000;
-    while section.len() < 200 * 1024 {
+    let accents = "\u{e9}".repeat(10);
+    for id in 300_000..300_020 {
         section.extend_from_slice(format!("#{id}=IFCLABEL('{accents}');\n").as_bytes());
-        id += 1;
     }
-    // Before the window in the bytes, past it once each byte is a char.
-    section.extend_from_slice(b"#7=DATA('x');\n");
-    section.extend_from_slice(&filler());
     section.extend_from_slice(b"#8=IFCLABEL('\xe9');\n#9=IFCSLAB($,$,$,$,$,#1,$,$);\n");
     let expected = whole_pass(&section);
     assert_eq!(expected.1, 1, "the slab gets its own placement");
     for piece in [64, 4096] {
-        assert_eq!(held_through_body(&section, piece), expected, "written {piece} bytes at a time");
+        let (written, cuts, _) = held_and_cut(&section, piece);
+        assert!(piece > 64 || cuts > 4, "written {piece} bytes at a time, cut {cuts} times");
+        assert_eq!(written, expected, "written {piece} bytes at a time");
     }
 }
 

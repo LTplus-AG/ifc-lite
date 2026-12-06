@@ -146,3 +146,24 @@ fn a_section_found_to_need_no_work_is_one_the_pass_leaves_alone() {
     let work: Vec<bool> = bodies.iter().map(|b| users(&[*b]).has_work()).collect();
     assert_eq!(work, [true, true, true, false, false, true, false, false, false, false, true, false]);
 }
+
+/// Where `finish_output` says a merged file's records start.
+fn past_header(text: &str) -> usize {
+    ifc_lite_core::EntityScanner::new(text).position()
+}
+
+/// A whole file is placed from past its `DATA` marker: a record named in a
+/// header string is not read as one, and a `DATA` keyword in a record hides
+/// nothing before it.
+#[test]
+fn a_whole_file_is_placed_past_its_header() {
+    let header = "ISO-10303-21;\nHEADER;\nFILE_NAME('a #9=IFCSLAB($,$,$,$,$,#1,$,$); b','',(''),(''),'','','');\nENDSEC;\nDATA;\n";
+    let data = "#1=IFCLOCALPLACEMENT($,$);\n#2=IFCWALL('a',$,$,$,$,#1,$,$);\n#7=DATA('x');\n";
+    let mut alone = format!("{header}{data}");
+    let at = past_header(&alone);
+    assert_eq!(place_text_for_schema("IFC2X3", &mut alone, at), 0, "the header's slab is not a record");
+    let mut shared = format!("{header}{data}#9=IFCSLAB('s',$,$,$,$,#1,$,$);\n");
+    let at = past_header(&shared);
+    assert_eq!(place_text_for_schema("IFC2X3", &mut shared, at), 1, "the slab gets its own placement");
+    assert!(shared.starts_with(header));
+}

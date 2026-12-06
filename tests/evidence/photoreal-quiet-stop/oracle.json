@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Show a red error toast when the user turns Render off while it is still preparing.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-host.ts",
+  "mutation": "tests/evidence/photoreal-quiet-stop/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-host.test.ts"
+}

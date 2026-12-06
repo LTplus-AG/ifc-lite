@@ -292,6 +292,7 @@
     "extrude_profile": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "extrude_profile_lofted": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "extrude_profile_with_voids": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "fold_aggregate_rels": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "format_unsupported_breakdown": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "hash_mesh_world": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "instance_rel_row_major_f32": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

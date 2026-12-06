@@ -11,7 +11,7 @@
  */
 
 import { SelectorUnsupportedError } from '@ifc-lite/sdk';
-import { createHeadlessContext } from '../loader.js';
+import { createReadContext } from '../type-inherited-values.js';
 import { printJson, getFlag, hasFlag, fatal, validateLimit, positionals } from '../output.js';
 import { STANDARD_QTO_MAP, sortEntities } from './query-aggregation.js';
 import { QUERY_VALUE_FLAGS } from './query-flags.js';
@@ -80,7 +80,7 @@ export async function queryCommand(args: string[]): Promise<void> {
     type = normalizeTypeName(type);
   }
 
-  const { bim } = await createHeadlessContext(filePath);
+  const { bim } = await createReadContext(filePath);
 
   // --quantity-names: list available quantities per entity type
   if (quantityNames) {

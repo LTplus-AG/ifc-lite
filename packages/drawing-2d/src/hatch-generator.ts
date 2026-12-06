@@ -49,6 +49,16 @@ export interface CustomHatchSettings {
   secondaryAngle?: number;
 }
 
+/**
+ * Convert a paper dimension (millimetres on the printed sheet) to model metres
+ * at a drawing scale (`scale` = 100 for 1:100). The one place hatch spacing
+ * changes unit: `HatchPattern.spacing` is paper millimetres, and the hatch
+ * geometry is generated in model space (metres).
+ */
+export function paperMmToModelMetres(paperMm: number, scale: number): number {
+  return (paperMm * scale) / 1000;
+}
+
 export class HatchGenerator {
   /**
    * Generate hatch lines for a polygon
@@ -77,8 +87,8 @@ export class HatchGenerator {
       return { lines: [], pattern, polygon };
     }
 
-    // Adjust spacing for drawing scale
-    const spacing = pattern.spacing * (scale / 100);
+    // Pattern spacing is paper mm; hatch lines are generated in model metres.
+    const spacing = paperMmToModelMetres(pattern.spacing, scale);
 
     let lines: HatchLine[] = [];
 

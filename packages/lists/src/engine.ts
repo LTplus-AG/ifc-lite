@@ -13,6 +13,7 @@ import { isWhollyNumeric, numberUnlessBlank, parsePropertyValue } from '@ifc-lit
 import { resolveSourceSet } from './source-set.js';
 import { compileNameMatcher } from './name-pattern.js';
 import { getWorldCoordinateValue, extractGeometryColumnValue } from './geometry-column.js';
+import { openingDimensionQuantity } from './opening-dimension.js';
 import { withAggregateInheritance } from './condition-inherit.js';
 import { getAttributeValue } from './entity-attributes.js';
 import type {
@@ -534,7 +535,7 @@ function extractColumnValues(
       }
       case 'quantity': {
         let quant = findQuantityEntry(qsets ?? [], col.psetName ?? '', col.propertyName);
-        if (!quant) quant = findQuantityEntry(getTypeQsets(), col.psetName ?? '', col.propertyName);
+        if (!quant) quant = findQuantityEntry(getTypeQsets(), col.psetName ?? '', col.propertyName) ?? openingDimensionQuantity(entityId, col.psetName ?? '', col.propertyName, provider);
         values[i] = quant ? formatQuantityValue(quant.value, quant.type) : null;
         if (quant && columnMeta[i].quantityType === undefined) columnMeta[i].quantityType = quant.type;
         break;
@@ -598,7 +599,7 @@ function getQuantityValue(
   provider: ListDataProvider,
 ): CellValue {
   const quant = findQuantityEntry(provider.getQuantitySets(entityId), qsetName, quantName)
-    ?? findQuantityEntry(provider.getTypeQuantitySets?.(entityId) ?? [], qsetName, quantName);
+    ?? findQuantityEntry(provider.getTypeQuantitySets?.(entityId) ?? [], qsetName, quantName) ?? openingDimensionQuantity(entityId, qsetName, quantName, provider);
   return quant ? formatQuantityValue(quant.value, quant.type) : null;
 }
 

@@ -3,6 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store';
+import { toast } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
+import { mutationDenialKey, transientMutationDenialReason } from '@/store/mutation-permission';
 import { compareOperations } from './operation-order';
 
 /** Replay every model at the top of the same federated Bulk run. Each model's
@@ -24,7 +27,13 @@ function replayFederatedMutationRun(state: ViewerState, modelId: string, directi
 /** Preserve active-model authoring scope, interleaving workspace translations
  * by commit order. Redo reverses undo's order (oldest undone operation first). */
 export function replayWorkspaceHistory(state: ViewerState, direction: 'undo' | 'redo'): void {
-  if (state.modelPlacement.preview?.delta.some((value) => value !== 0)) {
+  const hasPreview = state.modelPlacement.preview?.delta.some((value) => value !== 0);
+  const denial = transientMutationDenialReason();
+  if (denial) {
+    if (hasPreview || hasWorkspaceHistory(state, direction)) toast.info(resolve(mutationDenialKey(denial)));
+    return;
+  }
+  if (hasPreview) {
     state.closeReposition();
     return;
   }

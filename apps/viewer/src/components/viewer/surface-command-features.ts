@@ -27,6 +27,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
 
   // Panel commands without a `panelId` take their panel's feature from PANEL_FEATURE.
   'view:lighting': PANEL_FEATURE.environment,
+  'view:render': 'view.render',
   'vis:save-view': PANEL_FEATURE.presentation,
   'vis:toggle-presentation': PANEL_FEATURE.presentation,
 

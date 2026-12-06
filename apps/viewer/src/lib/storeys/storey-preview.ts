@@ -27,6 +27,7 @@
 import { planStoreyLevelEdit, readStoreyInventory, type StoreyLevelEdit, type StoreyLevelPlan } from '@ifc-lite/create';
 import type { TransactionStore } from '@/lib/commands/modeling/transaction';
 import type { ViewerState } from '@/store';
+import { mutationDenialMessage, transientMutationDenialReason } from '@/store/mutation-permission';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { commitStoreyOp, type StoreyOpOutcome } from '@/store/slices/mutation-storey';
 
@@ -100,6 +101,8 @@ export function revertStoreyPreview(store: TransactionStore): StoreyOpOutcome | 
   if (!active) return null;
   const { modelId, batchId, redoBefore, inverse } = active;
   active = null;
+  const denial = transientMutationDenialReason();
+  if (denial) return { ok: false, reason: mutationDenialMessage(denial), refusals: [] };
   const state = store.getState();
   const top = state.undoStacks.get(modelId)?.at(-1);
   if (!top || state.mutationBatchTags.get(top.id) !== batchId) {

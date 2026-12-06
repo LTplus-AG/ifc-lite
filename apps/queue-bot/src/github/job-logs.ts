@@ -62,13 +62,27 @@ export type JobLogResult =
   | { ok: true; excerpt: string; marker: string | null; truncated: boolean }
   | { ok: false; stage: LogFetchStage; status: number | null; detail: string };
 
+/**
+ * Email redaction in linear time. The plain `[local]+@domain` pattern is
+ * retried from every position inside a run of local-part characters that is
+ * not followed by `@`, and each retry rescans the rest of the run: quadratic
+ * in the run length. A 1 KB alphanumeric line cost ~0.6 ms, a 100 KB one
+ * (base64, minified output, no newlines) ~6 s, past the Worker's CPU budget.
+ * Here the whole run is consumed once and the `@domain` part is optional, so
+ * the engine never backtracks into the run; runs without a domain are put
+ * back unchanged. `@` is not a local-part character, so an email can only
+ * start at the beginning of such a run, and the matches are exactly those of
+ * the plain pattern.
+ */
+const EMAIL_RUN = /[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?/g;
+
 /** Removes credentials and personal data a log line might carry. */
 export function scrub(line: string): string {
   return line
     .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})/g, '***')
     .replace(/\b(Bearer|token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 ***')
     .replace(/([?&](?:sig|se|sp|sv|sr|skoid|sktid|skt|ske|sks|skv)=)[^&\s"']+/gi, '$1***')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>');
+    .replace(EMAIL_RUN, (run: string, domain: string | undefined) => (domain === undefined ? run : '<email>'));
 }
 
 function clean(line: string): string {

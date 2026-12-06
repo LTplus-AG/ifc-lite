@@ -11,6 +11,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { BookOpen, Plus, Check, ExternalLink, ChevronDown, ChevronRight, ArrowRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { IconButton } from '@/components/ui/icon-button';
@@ -151,9 +152,7 @@ export function BsddCard({
   // leaves `entityType` (and the fetch above) unchanged. Without this the "N
   // added · Edit in Properties" bar and the per-row check marks leak onto the
   // next element (issue #1107 review).
-  useEffect(() => {
-    setAddedKeys(new Set());
-  }, [entityId, modelId]);
+  if (useChanged([entityId, modelId])) setAddedKeys(new Set());
 
   // Group properties by property set name
   const groupedProps = useMemo(() => {

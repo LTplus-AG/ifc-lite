@@ -17,8 +17,8 @@
  * with `glas`), which covers German and Dutch compounds. Short keywords never
  * match as suffixes (`clamp` is not a lamp). Opt-out words rule presets
  * out for the whole element: mineral wool rules out all of them, so
- * `Glaswolle` is not glazing; a generic insulation word rules out the opaque
- * ones, so a foil-faced board is not metal but `Insulation glass` is glazing;
+ * `Glaswolle` is not glazing; any other insulation word rules out all but
+ * glass, so a foil-faced board is not metal but `Insulation glass` is glazing;
  * a glass- or steel-fibre composite rules out the look of its fibres, so
  * `Glass fibre reinforced concrete` is concrete.
  */
@@ -56,28 +56,32 @@ const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
 const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
   // Mineral wool and cellular glass are never glazing, metal or anything else here.
   wool: new Set(ALL_PRESETS),
-  // "Insulation" also names insulating glazing ("Isolatie glas"), so only the opaque looks go.
-  insulation: new Set(ALL_PRESETS.filter((preset) => !PHOTOREAL_PRESETS[preset].transmissive)),
-  // The matrix shows, not the glass or steel fibres.
-  composite: new Set(['glass', 'metal']),
+  // An insulation word also names insulating glazing ("Isolatie glas"), so only glass is kept.
+  insulation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
+  // The opaque matrix shows, not the glass or steel fibres (a GRP water tank is not water).
+  composite: new Set(['glass', 'water', 'metal']),
 };
 
 const isOptOut = (target: Target): target is OptOut => target in RULES_OUT;
 
 /**
  * `exact` keywords match a whole token. `heads` also match the end of a
- * compound token and are at least four letters long. `unless` words anywhere
- * in the name cancel that target only. Across tokens, the first match wins.
+ * compound token and are at least four letters long. `stems` match the start
+ * of a token that no head matched (`Dämmplatten`, but `Isolierglas` stays
+ * glass). `unless` words anywhere in the name cancel that target only. Across
+ * tokens, the first match wins.
  */
 const LEXICON: ReadonlyArray<{
-  target: Target; exact: readonly string[]; heads?: readonly string[]; unless?: readonly string[];
+  target: Target; exact: readonly string[]; heads?: readonly string[]; stems?: readonly string[];
+  unless?: readonly string[];
 }> = [
+  { target: 'wool', exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'], heads: ['wolle'] },
   {
-    target: 'wool',
-    exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'],
-    heads: ['wolle', 'dammung', 'dammstoff', 'dammplatte'],
+    target: 'insulation',
+    exact: ['insulation', 'insulating', 'isolatie', 'isolant'],
+    heads: ['dammung', 'dammstoff'],
+    stems: ['damm', 'isolier', 'isolatie'],
   },
-  { target: 'insulation', exact: ['insulation', 'insulating', 'isolation', 'isolatie', 'isolant', 'isolierung'] },
   { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'] },
   {
     target: 'glass',
@@ -117,6 +121,7 @@ const EXACT = new Map<string, Target>(
   LEXICON.flatMap(({ target, exact, heads = [] }) => [...exact, ...heads].map((word) => [word, target] as const)),
 );
 const HEADS = LEXICON.flatMap(({ target, heads = [] }) => heads.map((head) => [head, target] as const));
+const STEMS = LEXICON.flatMap(({ target, stems = [] }) => stems.map((stem) => [stem, target] as const));
 const UNLESS = LEXICON.flatMap(({ target, unless = [] }) => unless.map((word) => [word, target] as const));
 
 function tokens(name: string): string[] {
@@ -131,7 +136,8 @@ function tokens(name: string): string[] {
 
 function tokenTarget(token: string): Target | undefined {
   if (EXACT.has(token)) return EXACT.get(token);
-  return HEADS.find(([head]) => token.length > head.length && token.endsWith(head))?.[1];
+  return HEADS.find(([head]) => token.length > head.length && token.endsWith(head))?.[1]
+    ?? STEMS.find(([stem]) => token.length > stem.length && token.startsWith(stem))?.[1];
 }
 
 /** Material names repeat across thousands of elements; classify each string once. */

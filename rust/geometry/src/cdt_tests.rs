@@ -6,6 +6,7 @@
 //! ratchet measures production code only, matching `extrusion_watertight_tests.rs`.
 
 use super::*;
+use std::collections::BTreeMap;
 
     fn pt(x: f64, y: f64) -> Point2<f64> {
         Point2::new(x, y)

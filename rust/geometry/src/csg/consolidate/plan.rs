@@ -31,6 +31,7 @@ use nalgebra::Vector3;
 
 mod disjoint;
 
+#[derive(Clone)]
 pub(super) struct RetryGeometry {
     subject: Vec<Vec<[f64; 2]>>,
     clip: Vec<Vec<[f64; 2]>>,

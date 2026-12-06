@@ -131,6 +131,38 @@ function tallyMesh(mesh, seen, byType, counts, captured) {
   }
 }
 
+function runLocalBatch(api, bytes, jobs, pre, computeVolume, seen, byType, counts, captured) {
+  if (jobs.length === 0 || !pre.meta || !pre.styles) return;
+  const m = pre.meta;
+  const s = pre.styles;
+  const collection = api.processGeometryBatch(
+    bytes, jobs, m.unitScale, m.rtcX, m.rtcY, m.rtcZ, m.needsShift,
+    s.voidKeys, s.voidCounts, s.voidValues, s.styleIds, s.styleColors,
+    m.planeAngleToRadians, s.materialElementIds, s.materialColorCounts, s.materialColors,
+  );
+  try {
+    const len = collection.length;
+    for (let i = 0; i < len; i++) {
+      const mesh = collection.takeMesh(i);
+      if (!mesh) continue;
+      try {
+        if (mesh.geometryClass === 2) continue;
+        const ifcType = mesh.ifcType || 'Unknown';
+        if (isExcludedType(ifcType)) continue;
+        const positions = mesh.positions;
+        const indices = mesh.indices;
+        if (positions.length === 0 || indices.length < 3) continue;
+        const origin = computeVolume ? mesh.origin : null;
+        tallyMesh({ expressId: mesh.expressId, ifcType, positions, indices, origin }, seen, byType, counts, captured);
+      } finally {
+        mesh.free();
+      }
+    }
+  } finally {
+    collection.free();
+  }
+}
+
 function measureSingleThread(api, bytes, computeVolume) {
   const seen = new Set();
   const byType = {};
@@ -159,36 +191,7 @@ function measureSingleThread(api, bytes, computeVolume) {
   const tg0 = performance.now();
   try {
     const jobs = concatU32(pre.jobChunks);
-    if (jobs.length > 0 && pre.meta && pre.styles) {
-      const m = pre.meta;
-      const s = pre.styles;
-      const collection = api.processGeometryBatch(
-        bytes, jobs, m.unitScale, m.rtcX, m.rtcY, m.rtcZ, m.needsShift,
-        s.voidKeys, s.voidCounts, s.voidValues, s.styleIds, s.styleColors,
-        m.planeAngleToRadians, s.materialElementIds, s.materialColorCounts, s.materialColors,
-      );
-      try {
-        const len = collection.length;
-        for (let i = 0; i < len; i++) {
-          const mesh = collection.takeMesh(i);
-          if (!mesh) continue;
-          try {
-            if (mesh.geometryClass === 2) continue;
-            const ifcType = mesh.ifcType || 'Unknown';
-            if (isExcludedType(ifcType)) continue;
-            const positions = mesh.positions;
-            const indices = mesh.indices;
-            if (positions.length === 0 || indices.length < 3) continue;
-            const origin = computeVolume ? mesh.origin : null;
-            tallyMesh({ expressId: mesh.expressId, ifcType, positions, indices, origin }, seen, byType, counts, captured);
-          } finally {
-            mesh.free();
-          }
-        }
-      } finally {
-        collection.free();
-      }
-    }
+    runLocalBatch(api, bytes, jobs, pre, computeVolume, seen, byType, counts, captured);
   } finally {
     api.clearPrePassCache();
   }
@@ -218,14 +221,42 @@ async function measureMultiThread(api, pool, bytes, computeVolume) {
   const captured = computeVolume ? new Map() : null;
 
   const t0 = performance.now();
-  const pre = runPrepass(api, bytes);
-  api.clearPrePassCache();
+  let pre;
+  let jobsAll;
+  let totalJobs;
+  let runLocal;
+  try {
+    pre = runPrepass(api, bytes);
+    jobsAll = concatU32(pre.jobChunks);
+    totalJobs = jobsAll.length / 3;
+    // Match the native small-file serial threshold: avoid SAB copies and worker
+    // IPC setup overhead when there is only 1 job or a tiny few-job model.
+    runLocal = totalJobs <= 1 || (totalJobs <= 8 && bytes.byteLength < 64 * 1024);
+    if (!runLocal) {
+      api.clearPrePassCache();
+    } else if (pre.columns) {
+      const c = pre.columns;
+      api.setReferencedRepmaps(c.referencedRepmaps);
+      api.setInstantiatedTypeIds(c.instantiatedTypeIds);
+      api.setMaterialLayerIndex(
+        c.mliElementIds, c.mliAxis, c.mliLayerCounts,
+        c.mliDirectionSense, c.mliOffset, c.mliLayerMaterialIds, c.mliLayerThicknesses,
+      );
+    }
+  } catch (err) {
+    api.clearPrePassCache();
+    throw err;
+  }
   const tParseMs = performance.now() - t0;
 
   const tg0 = performance.now();
-  const jobsAll = concatU32(pre.jobChunks);
-  const totalJobs = jobsAll.length / 3;
-  if (totalJobs > 0 && pre.meta && pre.styles && pre.entityIndex) {
+  if (runLocal) {
+    try {
+      runLocalBatch(api, bytes, jobsAll, pre, computeVolume, seen, byType, counts, captured);
+    } finally {
+      api.clearPrePassCache();
+    }
+  } else if (totalJobs > 0 && pre.meta && pre.styles && pre.entityIndex) {
     const sourceSab = new SharedArrayBuffer(bytes.byteLength);
     new Uint8Array(sourceSab).set(bytes);
     const indexIdsSab = toSabU32(pre.entityIndex.ids);

@@ -103,8 +103,8 @@ impl IfcAPI {
 
         // The worker columns, from this scan's spans: the type-plan sets and
         // material-layer index this `IfcAPI`'s batches would otherwise rebuild
-        // with their own full-file walks. The layer gate is the lazy build's.
-        let has_layer_set = crate::api::content_lazy::has_material_layer_set(content);
+        // with their own full-file walks. `has_layer_set` was observed inline.
+        let has_layer_set = pre_pass.has_layer_set;
         let mut columns = super::prepass_columns::PrepassColumns::build(
             content,
             &pre_pass.prepass_spans,

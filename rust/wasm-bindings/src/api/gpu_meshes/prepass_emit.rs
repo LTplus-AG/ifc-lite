@@ -91,6 +91,7 @@ pub(super) fn emit_scanned(
     }
 
     let want_types = !skip_type_geometry
+        && !discovery.type_candidate_spans.is_empty()
         && ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
     let mut type_plan =
         super::prepass_columns::emit_columns(api, on_event, content, &discovery, &mut decoder)?;

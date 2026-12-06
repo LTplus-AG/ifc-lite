@@ -13,7 +13,7 @@ use nalgebra::Vector3;
 use rustc_hash::FxHashSet;
 use std::collections::HashSet;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConsolidationUse {
     ClosedOutput,
     BooleanOperand,
@@ -60,6 +60,17 @@ pub(super) fn build(
     length_unit_scale: f64,
     usage: ConsolidationUse,
 ) -> Planned {
+    build_with_cache(buckets, merged_bucket_keys, supported, length_unit_scale, usage, &[])
+}
+
+pub(super) fn build_with_cache(
+    buckets: &Buckets,
+    merged_bucket_keys: &HashSet<BucketKey>,
+    supported: &supported_cells::Supported,
+    length_unit_scale: f64,
+    usage: ConsolidationUse,
+    cached_baselines: &[Option<PlanBucket>],
+) -> Planned {
     let mut supported_bids = FxHashSet::default();
     let mut retained_cells = Mesh::new();
     let mut plans: Vec<PlanBucket> = Vec::with_capacity(buckets.len());
@@ -72,6 +83,10 @@ pub(super) fn build(
         crate::progress::tick();
         let bid = bid as u32;
         if !supported.buckets.contains(bucket_key) {
+            if let Some(Some(cached)) = cached_baselines.get(bid as usize) {
+                plans.push(cached.clone());
+                continue;
+            }
             let mut next_bid = bid;
             super::plan::append_baseline_plan(tris, merged_bucket_keys.contains(bucket_key),
                 &mut next_bid, length_unit_scale, &mut plans, usage);

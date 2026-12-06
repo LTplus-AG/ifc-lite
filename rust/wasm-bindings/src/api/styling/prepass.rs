@@ -31,6 +31,8 @@ pub(crate) struct PrePassData {
     /// `IfcTypeProduct` candidates, collected only when the file authors an
     /// `IfcRepresentationMap` (type geometry cannot exist otherwise).
     pub type_candidate_spans: Vec<(u32, usize, usize, ifc_lite_core::IfcType)>,
+    /// Whether any `IfcMaterialLayerSet` entity was seen during the scan.
+    pub has_layer_set: bool,
 }
 
 /// Single EntityScanner pass that collects everything needed before geometry
@@ -52,9 +54,8 @@ pub(crate) fn combined_pre_pass(content: &[u8], decoder: &mut ifc_lite_core::Ent
 
     let mut mapped_item_spans = Vec::new();
     let mut type_candidate_spans = Vec::new();
-    // Fast gate: type geometry can only exist when the file authors at least
-    // one IfcRepresentationMap, so most files collect no type candidates.
-    let want_types = ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
+    let mut has_rep_map = false;
+    let mut has_layer_set = false;
 
     let mut scanner = EntityScanner::new(content);
 
@@ -64,9 +65,18 @@ pub(crate) fn combined_pre_pass(content: &[u8], decoder: &mut ifc_lite_core::Ent
         if class == ifc_lite_processing::scan::ScanClass::Site {
             site_position.get_or_insert((id, start, end));
         }
+        if class == ifc_lite_processing::scan::ScanClass::MaterialLayerSet {
+            has_layer_set = true;
+        }
         if class == ifc_lite_processing::scan::ScanClass::MappedItem {
             mapped_item_spans.push((id, start, end));
-        } else if want_types {
+        } else {
+            if !has_rep_map
+                && type_name.len() == 20
+                && ifc_lite_core::keyword_eq(type_name, "IFCREPRESENTATIONMAP")
+            {
+                has_rep_map = true;
+            }
             if let Some(ty) = ifc_lite_core::type_product_ifc_type(type_name) {
                 type_candidate_spans.push((id, start, end, ty));
             }
@@ -79,6 +89,9 @@ pub(crate) fn combined_pre_pass(content: &[u8], decoder: &mut ifc_lite_core::Ent
             };
             jobs.push((id, start, end, ty));
         }
+    }
+    if !has_rep_map {
+        type_candidate_spans.clear();
     }
     let spans = discovery.prepass_spans;
     let project_id = discovery.project_id;
@@ -107,6 +120,7 @@ pub(crate) fn combined_pre_pass(content: &[u8], decoder: &mut ifc_lite_core::Ent
         prepass_spans: spans,
         mapped_item_spans,
         type_candidate_spans,
+        has_layer_set,
     }
 }
 

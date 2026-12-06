@@ -195,10 +195,9 @@ impl ClippingProcessor {
         if mesh.indices.len() < 6 {
             return ConsolidationOutcome::established(mesh);
         }
-        let mut buckets = buckets::build(&mesh);
-        // Stitch only the adjacent rounding splits certified by the kernel tags.
-        let merged_bucket_keys = plane_merge::merge_rounding_split_buckets(&mut buckets);
-        let mut supported = supported_cells::find_with_policy(&buckets, preserve_folds, preserve_connected);
+        let shared = subs.shared_geometry(&mesh, length_unit_scale, usage);
+        let buckets = &shared.buckets;
+        let mut supported = supported_cells::find_with_policy(buckets, preserve_folds, preserve_connected);
         if !preserve_supported {
             // Healthy folds have a separate exact source-topology certificate.
             // Keep their finite surface in the ordinary baseline while still
@@ -208,21 +207,26 @@ impl ClippingProcessor {
             supported.buckets.extend(supported.folded_buckets.iter().copied());
             supported.buckets.extend(supported.fold_support_buckets.iter().copied());
         }
-        let mut planned = plans::build(&buckets, &merged_bucket_keys, &supported, length_unit_scale, usage);
-        let Some(output) = candidates::emit(&mut planned, &buckets, &supported) else {
+        let may_recurse = !supported.cells.is_empty() || !supported.folded_buckets.is_empty();
+        let mut planned = plans::build_with_cache(
+            buckets, &shared.merged_bucket_keys, &supported, length_unit_scale, usage, subs.baseline_plans(),
+        );
+        let Some(output) = candidates::emit_with_baseline_hook(&mut planned, buckets, &supported, |plans, bids| {
+            subs.record_baseline_plans(plans, bids, may_recurse);
+        }) else {
             return ConsolidationOutcome::established(mesh);
         };
         if output.is_empty() {
             return ConsolidationOutcome::established(mesh);
         }
-        let output = candidates::prefer_raw_if_cleaner(&mesh, output, &buckets, &supported);
+        let output = candidates::prefer_raw_if_cleaner(&mesh, output, buckets, &supported);
         // Fold retention may leave the fold's own boundary open, never the rest
         // of the host: where it does, the fold-free result is the better one.
         // The fold-free consolidation is the same call in both checks below, so
         // it runs at most once.
         let mut fold_free: Option<Mesh> = None;
         if !supported.folded_buckets.is_empty()
-            && preservation::tears_beyond_folds(&output, &buckets, &supported)
+            && preservation::tears_beyond_folds(&output, buckets, &supported)
         {
             let ordinary = subs.run(&mesh, length_unit_scale, preserve_supported, false, usage, preserve_connected);
             // Only a fully closed fold-free host replaces the fold output; one
@@ -294,7 +298,7 @@ impl ClippingProcessor {
             }
         }
         let mut output = recovery::retry_closed_input(
-            &mesh, output, &buckets, planned, length_unit_scale, &supported, prism_host,
+            &mesh, output, buckets, planned, length_unit_scale, &supported, prism_host,
         );
         // Carry the input's placement / frame metadata (`origin` local-frame
         // translation, `rtc_applied`, and the #1474 world-capture `local_bounds` /

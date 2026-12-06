@@ -21,13 +21,17 @@ pub(super) fn promote<const KEEP_INCIDENCE: bool, const FINITE_INCIDENCE: bool>(
 
     let mut guard = separate_incidence::Guard::new(&faces, host);
     let mut axis_planes: Option<Vec<AxisPlane>> = None;
+    let mut selected_cache: rustc_hash::FxHashMap<[u64; 3], Option<(f64, &Face)>> = Default::default();
     let mut proposals = Vec::new();
     for (ti, t) in cutter.iter().enumerate() {
         for (vi, v) in t.iter().enumerate() {
-            if host_verts.contains(&crate::kernel::near_band::vertex_bits(v)) { continue; } // #3353
+            let vbits = crate::kernel::near_band::vertex_bits(v);
+            if host_verts.contains(&vbits) { continue; } // #3353
             // Begin with the nearest noisy plane. Covering-face preference
             // only revises an admitted noncorner lift on a distinct plane.
-            let best = selection::select(*v, &faces, &band, &host_verts);
+            let best = *selected_cache
+                .entry(vbits)
+                .or_insert_with(|| selection::select(*v, &faces, &band, &host_verts));
             // EXACT-PLANE LIFT (the crack-family fix): re-express the foot of
             // the perpendicular in the host triangle's EDGE BASIS and recombine
             // it with EXACT f64 arithmetic, so the welded vertex lies EXACTLY on

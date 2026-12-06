@@ -2,4 +2,4 @@
 "@ifc-lite/wasm": patch
 ---
 
-Door-only topology skips meshing walls with known bounds outside the reach of every door probe.
+Native door-only topology skips meshing walls with known bounds outside the reach of every door probe.

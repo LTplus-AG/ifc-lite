@@ -155,8 +155,13 @@ pub(super) fn resolve<'c>(
         ))
     });
     // Spatial probes and refused units need the original list of geometry
-    // records as evidence, even when none will be meshed.
-    let filter_nearby = req.door_topology && !req.spatial_topology && unit_scales.length_unit_refused.is_none();
+    // records as evidence, even when none will be meshed. Skip the optional
+    // bounds prepass on wasm32 so the browser engine stays under its raw-byte
+    // bundle ratchet; door topology outputs remain identical.
+    let filter_nearby = cfg!(not(target_arch = "wasm32"))
+        && req.door_topology
+        && !req.spatial_topology
+        && unit_scales.length_unit_refused.is_none();
     if req.door_topology && !filter_nearby {
         collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
     }
@@ -165,7 +170,7 @@ pub(super) fn resolve<'c>(
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
     if filter_nearby {
-        collect_door_topology(content, &mut scanned, sink, Some((&router, frame)), false);
+        collect_door_topology(content, &mut scanned, sink, Some((&router, &frame)), false);
         geometry_entity_count = scanned.jobs.len();
     }
     tracing::info!(target: "ifc_lite_processing::processor",

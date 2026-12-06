@@ -121,25 +121,22 @@ pub(crate) fn admit_product_pass(
     router: &crate::GeometryRouter,
     fallback: Option<Box<super::walk::ProductFallback>>,
 ) -> ProductItems {
-    let select = mesh_product_selection(element, decoder, router.reference_openings());
+    let select = if router.reference_openings() && is_reference_only_opening(element, decoder) {
+        Select::Where(|_, _, ty| ty == Some("Reference"))
+    } else {
+        Select::Meshed
+    };
     admit(decoder, allowance, router, select, |walk, decoder, plan| {
         walk.product_admission(element, decoder, plan, fallback)
     })
 }
 
-pub(super) fn mesh_product_selection(
+pub(super) fn is_reference_only_opening(
     element: &DecodedEntity,
     decoder: &mut EntityDecoder<'_>,
-    reference_openings: bool,
-) -> Select {
-    if reference_openings
-        && element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
+) -> bool {
+    element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
         && super::structural::reference_only_opening(element.id, decoder) == Some(true)
-    {
-        Select::Where(|_, _, ty| ty == Some("Reference"))
-    } else {
-        Select::Meshed
-    }
 }
 
 /// [`admit_product`] of the body tier predicted to draw alone, never a later

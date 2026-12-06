@@ -196,26 +196,28 @@ impl DoorTopologyInputs {
 
     /// A probe lies within the fitted opening's diagonal plus its reach
     /// beyond the host. Keep unknown bodies rather than guessing their extent.
+    #[inline(never)]
     pub(crate) fn keep_nearby_separators(
         &mut self,
         router: &ifc_lite_geometry::GeometryRouter,
-        frame: MeshFrame,
+        frame: &MeshFrame,
         decoder: &mut EntityDecoder<'_>,
     ) {
         if self.spaces.is_empty() {
             self.separators.clear();
             return;
         }
-        let openings: Option<Vec<_>> = self.openings.iter().filter(|id| {
-            self.hosts.get(id).and_then(unique_id).is_some() && !self.recesses.contains(id)
-        }).map(|&id| {
-            let product = decoder.decode_by_id(id).ok()?;
-            let world = router.topology_extrusion_bounds(&product, decoder)?;
-            let mut bounds = bounds_in_probe_frame(world, frame)?;
+        let mut openings = Vec::new();
+        for &id in &self.openings {
+            if self.hosts.get(&id).and_then(unique_id).is_none() || self.recesses.contains(&id) {
+                continue;
+            }
+            let Some(mut bounds) = product_probe_bounds(router, frame, id, decoder) else {
+                return;
+            };
             extend_door_reach(&mut bounds);
-            Some(bounds)
-        }).collect();
-        let Some(openings) = openings else { return };
+            openings.push(bounds);
+        }
         if openings.is_empty() {
             self.separators.clear();
             return;
@@ -224,12 +226,16 @@ impl DoorTopologyInputs {
         if openings.len().saturating_mul(self.separators.len()) > MAX_BOUNDS_COMPARISONS {
             return;
         }
-        self.separators.retain(|id| {
-            self.host_mesh_ids.contains(id) || decoder.decode_by_id(*id).ok()
-                .and_then(|product| router.topology_extrusion_bounds(&product, decoder))
-                .and_then(|world| bounds_in_probe_frame(world, frame))
-                .is_none_or(|wall| openings.iter().any(|opening| opening.overlaps(&wall)))
-        });
+        let mut kept = BTreeSet::new();
+        for &id in &self.separators {
+            if self.host_mesh_ids.contains(&id)
+                || product_probe_bounds(router, frame, id, decoder)
+                    .is_none_or(|wall| openings.iter().any(|opening| opening.overlaps(&wall)))
+            {
+                kept.insert(id);
+            }
+        }
+        self.separators = kept;
     }
 
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
@@ -241,32 +247,55 @@ impl DoorTopologyInputs {
     }
 }
 
+#[inline(never)]
+fn product_probe_bounds(
+    router: &ifc_lite_geometry::GeometryRouter,
+    frame: &MeshFrame,
+    id: u32,
+    decoder: &mut EntityDecoder<'_>,
+) -> Option<Aabb3> {
+    let product = decoder.decode_by_id(id).ok()?;
+    let world = router.topology_extrusion_bounds(&product, decoder)?;
+    bounds_in_probe_frame(world, frame)
+}
+
 /// Enclose the world bounds in the frame where the published meshes are
 /// probed. The RTC subtraction can increase the values cast to f32. Site
 /// rotation can add a second cast, including for vertices with mesh origins.
-fn bounds_in_probe_frame(world: Aabb3, frame: MeshFrame) -> Option<Aabb3> {
-    if frame == MeshFrame::RawIfc {
+#[inline(never)]
+fn bounds_in_probe_frame(world: Aabb3, frame: &MeshFrame) -> Option<Aabb3> {
+    if *frame == MeshFrame::RawIfc {
         return Some(world);
     }
-    let (x, y, z) = frame.rtc_offset();
-    let anchor = [x, y, z];
-    let lo: [f64; 3] = std::array::from_fn(|axis| world.min[axis] - anchor[axis]);
-    let hi: [f64; 3] = std::array::from_fn(|axis| world.max[axis] - anchor[axis]);
-    let mut bounds = Aabb3::EMPTY;
+    let (ax, ay, az) = frame.rtc_offset();
+    let lo = [world.min[0] - ax, world.min[1] - ay, world.min[2] - az];
+    let hi = [world.max[0] - ax, world.max[1] - ay, world.max[2] - az];
+    let mut bounds = Aabb3 { min: lo, max: hi };
     let mut magnitude = 1.0_f64;
-    for x in [lo[0], hi[0]] {
-        for y in [lo[1], hi[1]] {
-            for z in [lo[2], hi[2]] {
-                let point = frame.rotate_into_frame([x, y, z]);
-                if !point.iter().all(|coordinate| coordinate.is_finite()) {
+    for axis in 0..3 {
+        magnitude = magnitude.max(lo[axis].abs()).max(hi[axis].abs());
+    }
+    if let Some(p) = frame.site_placement() {
+        for r in 0..3 {
+            let (mut bmin, mut bmax) = (0.0, 0.0);
+            for c in 0..3 {
+                let m = p[r * 4 + c];
+                let (a, b) = (m * lo[c], m * hi[c]);
+                if !a.is_finite() || !b.is_finite() {
                     return None;
                 }
-                bounds.extend(point);
-                for coordinate in point.into_iter().chain([x, y, z]) {
-                    magnitude = magnitude.max(coordinate.abs());
-                }
+                bmin += a.min(b);
+                bmax += a.max(b);
             }
+            bounds.min[r] = bmin;
+            bounds.max[r] = bmax;
         }
+    }
+    for axis in 0..3 {
+        if !bounds.min[axis].is_finite() || !bounds.max[axis].is_finite() {
+            return None;
+        }
+        magnitude = magnitude.max(bounds.min[axis].abs()).max(bounds.max[axis].abs());
     }
     // Also covers the f32 cast of a vertex expressed relative to the mesh
     // origin, which may span the full width of the object.
@@ -302,93 +331,5 @@ pub(super) fn unique_id(ids: &BTreeSet<u32>) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nearby_walls_are_kept_and_distant_walls_are_not_meshed_12691() {
-        let model = "ISO-10303-21;
-HEADER;
-FILE_SCHEMA(('IFC4'));
-ENDSEC;
-DATA;
-#1=IFCCARTESIANPOINT((0.,0.,0.));
-#2=IFCAXIS2PLACEMENT3D(#1,$,$);
-#3=IFCAXIS2PLACEMENT2D(#1,$);
-#4=IFCLOCALPLACEMENT($,#2);
-#5=IFCCARTESIANPOINT((25.,0.,0.));
-#6=IFCAXIS2PLACEMENT3D(#5,$,$);
-#7=IFCLOCALPLACEMENT($,#6);
-#8=IFCDIRECTION((0.,0.,1.));
-#9=IFCRECTANGLEPROFILEDEF(.AREA.,$,#3,1.,0.20);
-#10=IFCEXTRUDEDAREASOLID(#9,#2,#8,2.);
-#11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);
-#12=IFCSHAPEREPRESENTATION(#11,'Body',$,(#10));
-#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12,#30));
-#14=IFCOPENINGELEMENT('0000000000000000000014',$,$,$,$,#4,#13,$,.OPENING.);
-#15=IFCWALL('0000000000000000000015',$,$,$,$,#4,#13,$,.PARTITIONING.);
-#16=IFCWALL('0000000000000000000016',$,$,$,$,#7,#13,$,.PARTITIONING.);
-#17=IFCWALL('0000000000000000000017',$,$,$,$,#7,$,$,.PARTITIONING.);
-#21=IFCEXTRUDEDAREASOLID(#9,#6,#8,2.);
-#22=IFCBOOLEANRESULT(.DIFFERENCE.,#10,#21);
-#23=IFCSHAPEREPRESENTATION(#11,'Body','CSG',(#22));
-#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
-#25=IFCWALL('0000000000000000000025',$,$,$,$,#7,#24,$,.PARTITIONING.);
-#26=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(@ITEMS@));
-#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
-#28=IFCWALL('0000000000000000000028',$,$,$,$,#7,#27,$,.PARTITIONING.);
-#30=IFCSHAPEREPRESENTATION(#11,'Clearance','CSG',(#22));
-#31=IFCSHAPEREPRESENTATION(#11,'Body-FallBack','SweptSolid',(#35));
-#32=IFCPRODUCTDEFINITIONSHAPE($,$,(#12,#31));
-#33=IFCWALL('0000000000000000000033',$,$,$,$,#7,#32,$,.PARTITIONING.);
-#34=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#9,#9),$);
-#35=IFCEXTRUDEDAREASOLID(#34,#2,#8,2.);
-ENDSEC;
-END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
-        let mut decoder = EntityDecoder::new(model.as_bytes());
-        let mut inputs = DoorTopologyInputs {
-            spaces: BTreeSet::from([18]),
-            doors: BTreeMap::from([(19, BTreeSet::from([14]))]),
-            openings: BTreeSet::from([14]),
-            hosts: BTreeMap::from([(14, BTreeSet::from([20]))]),
-            host_mesh_ids: BTreeSet::from([20]),
-            separators: BTreeSet::from([15, 16, 17, 25, 28, 33]),
-            ..DoorTopologyInputs::default()
-        };
-        let router = ifc_lite_geometry::GeometryRouter::new();
-        inputs.keep_nearby_separators(&router, MeshFrame::RawIfc, &mut decoder);
-        assert!(inputs.needs_mesh(15), "nearby wall");
-        assert!(!inputs.needs_mesh(16), "distant wall with known bounds");
-        assert!(inputs.needs_mesh(17), "wall whose bounds could not be read");
-        assert!(inputs.needs_mesh(25), "wall whose boolean meshing can change its bounds");
-        assert!(inputs.needs_mesh(28), "wall whose repeated items exceed the bounds work budget");
-        assert!(inputs.needs_mesh(33), "wall whose fallback profile expansion was refused");
-        assert!(inputs.needs_mesh(20), "door host");
-    }
-
-    #[test]
-    fn reach_follows_the_horizontal_axes_of_a_tilted_site_12691() {
-        let frame = MeshFrame::SiteLocal { placement: [
-            1., 0., 0., 0.,
-            0., 0., 1., 0.,
-            0., -1., 0., 0.,
-            1., 0., 10., 1.,
-        ] };
-        let opening = Aabb3 { min: [1.04, 0., 10.], max: [1.10, 1., 10.21] };
-        let wall = Aabb3 { min: [1.04, 0., 10.23], max: [1.10, 1., 10.24] };
-        let mut opening = bounds_in_probe_frame(opening, frame).unwrap();
-        let wall = bounds_in_probe_frame(wall, frame).unwrap();
-        // World Z becomes a horizontal probe axis after site rotation.
-        extend_door_reach(&mut opening);
-        assert!(opening.overlaps(&wall));
-    }
-
-    #[test]
-    fn bounds_include_rounding_from_a_distant_rtc_anchor_12691() {
-        let frame = MeshFrame::ModelRtc { anchor: (900_000., 0., 0.) };
-        let wall = Aabb3 { min: [1.03, 0., 0.], max: [1.04, 1., 1.] };
-        let wall = bounds_in_probe_frame(wall, frame).unwrap();
-        let published = [f64::from((1.04_f64 - 900_000.0) as f32), 0., 0.];
-        assert!(wall.overlaps(&Aabb3 { min: published, max: published }));
-    }
-}
+#[path = "door_topology_inputs_tests.rs"]
+mod tests;

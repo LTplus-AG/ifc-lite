@@ -7,11 +7,12 @@ use crate::{mesh_frame::MeshFrame, ProcessingSink};
 use ifc_lite_geometry::GeometryRouter;
 
 /// Collects door topology evidence and keeps only the bodies it needs.
+#[inline(never)]
 pub(super) fn collect_door_topology(
     content: &[u8],
     scanned: &mut Scanned<'_>,
     sink: &mut dyn ProcessingSink,
-    probe_frame: Option<(&GeometryRouter, MeshFrame)>,
+    probe_frame: Option<(&GeometryRouter, &MeshFrame)>,
     spatial: bool,
 ) {
     let mut inputs = crate::door_topology::DoorTopologyInputs::default();

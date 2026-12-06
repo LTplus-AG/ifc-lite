@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use nalgebra::{Matrix4, Point3};
+use nalgebra::{Matrix4, Point2};
 
 use crate::{
     math::aabb::Aabb3,
@@ -16,6 +16,7 @@ impl GeometryRouter {
     /// Conservative probe bounds in world metres for products whose bodies
     /// consist of extrusions of rectangles or short polyline rings. Bodies
     /// without certified bounds stay in the mesh pass.
+    #[inline(never)]
     pub fn topology_extrusion_bounds(
         &self,
         product: &DecodedEntity,
@@ -30,12 +31,12 @@ impl GeometryRouter {
         if shape.ifc_type != IfcType::IfcProductDefinitionShape {
             return None;
         }
-        let representations = shape.get_list(slot::IfcProductDefinitionShape::REPRESENTATIONS.index())?;
-        let mut remaining = MAX_BOUNDS_ENTRIES.checked_sub(representations.len())?;
-        let representations: Option<smallvec::SmallVec<[_; 2]>> = representations.iter()
-            .map(|reference| decoder.decode_by_id(reference.as_entity_ref()?).ok())
-            .collect();
-        let representations = representations?;
+        let rep_refs = shape.get_list(slot::IfcProductDefinitionShape::REPRESENTATIONS.index())?;
+        let mut remaining = MAX_BOUNDS_ENTRIES.checked_sub(rep_refs.len())?;
+        let mut representations = Vec::with_capacity(rep_refs.len());
+        for reference in rep_refs {
+            representations.push(decoder.decode_by_id(reference.as_entity_ref()?).ok()?);
+        }
         // `GeometryRouter::resolve_object_placement` scales the translation
         // column to metres, matching `offset * unit` below.
         let world = self.resolve_object_placement(product, decoder).ok()?.transform;
@@ -61,25 +62,19 @@ impl GeometryRouter {
                 let ExtrusionPlan::Regions { regions, direction, depth, position, .. } = plan else {
                     return None;
                 };
-                let shear = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
-                let position = position.unwrap_or_else(Matrix4::identity);
-                for region in regions {
+                let shear = extrusion_local_transform(&direction, depth);
+                for region in &regions {
                     // The mesher emits sides for every ring, including an
                     // inner ring supplied outside the outer boundary.
-                    for vertex in region.outer.into_iter().chain(region.holes.into_iter().flatten()) {
-                        for z in [0.0, depth] {
-                            let raw = Point3::new(vertex.x, vertex.y, z);
-                            let offset = position.transform_point(&shear.transform_point(&raw));
-                            let point = world.transform_point(&(offset * unit));
-                            if point.coords.iter().any(|value| !value.is_finite()) {
-                                return None;
-                            }
-                            // Bound error in intermediate f32 vertices as well
-                            // as final published positions.
-                            magnitude = magnitude.max(raw.coords.amax() * unit)
-                                .max(offset.coords.amax() * unit).max(point.coords.amax());
-                            bounds.extend(point.into());
-                        }
+                    extend_ring_bounds(
+                        &region.outer, depth, unit, shear.as_ref(), position.as_ref(), &world,
+                        &mut bounds, &mut magnitude,
+                    )?;
+                    for hole in &region.holes {
+                        extend_ring_bounds(
+                            hole, depth, unit, shear.as_ref(), position.as_ref(), &world,
+                            &mut bounds, &mut magnitude,
+                        )?;
                     }
                 }
             }
@@ -88,14 +83,67 @@ impl GeometryRouter {
             return None;
         }
         let pad = 16.0 * f64::from(f32::EPSILON) * magnitude;
-        bounds.min.iter_mut().for_each(|value| *value -= pad);
-        bounds.max.iter_mut().for_each(|value| *value += pad);
+        for axis in 0..3 {
+            bounds.min[axis] -= pad;
+            bounds.max[axis] += pad;
+        }
         Some(bounds)
     }
 }
 
+#[inline(never)]
+fn mul34(m: &Matrix4<f64>, p: [f64; 3]) -> [f64; 3] {
+    [
+        m[(0, 0)] * p[0] + m[(0, 1)] * p[1] + m[(0, 2)] * p[2] + m[(0, 3)],
+        m[(1, 0)] * p[0] + m[(1, 1)] * p[1] + m[(1, 2)] * p[2] + m[(1, 3)],
+        m[(2, 0)] * p[0] + m[(2, 1)] * p[1] + m[(2, 2)] * p[2] + m[(2, 3)],
+    ]
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn extend_ring_bounds(
+    ring: &[Point2<f64>],
+    depth: f64,
+    unit: f64,
+    shear: Option<&Matrix4<f64>>,
+    position: Option<&Matrix4<f64>>,
+    world: &Matrix4<f64>,
+    bounds: &mut Aabb3,
+    magnitude: &mut f64,
+) -> Option<()> {
+    for vertex in ring {
+        for step in 0..2u8 {
+            let raw = [vertex.x, vertex.y, if step == 0 { 0.0 } else { depth }];
+            let mut offset = raw;
+            if let Some(s) = shear {
+                offset = mul34(s, offset);
+            }
+            if let Some(pos) = position {
+                offset = mul34(pos, offset);
+            }
+            let scaled = [offset[0] * unit, offset[1] * unit, offset[2] * unit];
+            let point = mul34(world, scaled);
+            for axis in 0..3 {
+                if !point[axis].is_finite() {
+                    return None;
+                }
+                // Bound error in intermediate f32 vertices as well
+                // as final published positions.
+                *magnitude = (*magnitude)
+                    .max(raw[axis].abs() * unit)
+                    .max(scaled[axis].abs())
+                    .max(point[axis].abs());
+            }
+            bounds.extend(point);
+        }
+    }
+    Some(())
+}
+
 /// Certify the work before lowering. Composite profiles and curved rings
 /// can expand far beyond the size of the representation's Items list.
+#[inline(never)]
 fn admit_profile(
     extrusion: &DecodedEntity,
     decoder: &mut EntityDecoder<'_>,
@@ -115,14 +163,20 @@ fn admit_profile(
     };
     let outer = profile.get_ref(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE.index())?;
     *remaining = remaining.checked_sub(holes.len().saturating_add(1))?;
-    for curve in std::iter::once(Some(outer)).chain(holes.iter().map(|hole| hole.as_entity_ref())) {
-        let curve = decoder.decode_by_id(curve?).ok()?;
-        if curve.ifc_type != IfcType::IfcPolyline {
-            return None;
-        }
-        let points = curve.get_list(slot::IfcPolyline::POINTS.index())?;
-        *remaining = remaining.checked_sub(points.len())?;
+    admit_polyline(outer, decoder, remaining)?;
+    for hole in holes {
+        admit_polyline(hole.as_entity_ref()?, decoder, remaining)?;
     }
+    Some(())
+}
+
+fn admit_polyline(curve_id: u32, decoder: &mut EntityDecoder<'_>, remaining: &mut usize) -> Option<()> {
+    let curve = decoder.decode_by_id(curve_id).ok()?;
+    if curve.ifc_type != IfcType::IfcPolyline {
+        return None;
+    }
+    let points = curve.get_list(slot::IfcPolyline::POINTS.index())?;
+    *remaining = remaining.checked_sub(points.len())?;
     Some(())
 }
 

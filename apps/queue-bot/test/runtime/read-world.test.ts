@@ -391,8 +391,11 @@ describe('readWorld', () => {
   it('spends the next excerpts on failed fail-fast jobs (queue_ref.fail_fast_jobs), before any other failed job', async () => {
     const { gh, client } = harness();
     const tip = sha('tip1');
-    const withFailFast = POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
-    expect(withFailFast).not.toBe(POLICY_TEXT);
+    // The committed policy, with fail fast on whether or not it already sets the key.
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    expect(withFailFast).toContain('fail_fast_jobs');
     scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
     gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } });
     const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });

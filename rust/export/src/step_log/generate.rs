@@ -119,7 +119,18 @@ fn pset_lines(
             }
             let id = pass.allocate()?;
             let value = serialize_nominal_value(&prop.value, prop.ty, prop.data_type.as_deref());
-            let unit = unit_token(pass, prop.unit.as_deref());
+            // A unit the edit did not name stays the source member's own
+            // `Unit` reference; `unit_token` resolves length units only. The
+            // collector only records such members, whatever symbol the overlay carries.
+            let source_unit = reuse.units
+                .get(&pset.name)
+                .and_then(|m| m.get(&prop.name))
+                .copied()
+                .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
+            let unit = match source_unit {
+                Some(u) => format!("#{u}"),
+                None => unit_token(pass, prop.unit.as_deref()),
+            };
             // A list value is an `IfcPropertyListValue`; `()` is `$` (#5794).
             let (entity, value) = match value.as_str() {
                 "()" => ("IFCPROPERTYLISTVALUE", "$".to_string()),

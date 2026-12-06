@@ -50,7 +50,9 @@ function door(expressId: number, at: V3, width = 0.9): MeshData[] {
 }
 
 const baseOptions = { useGPU: false, includeHiddenLines: false } as const;
-const options = { ...baseOptions, openingSymbols: true } as const;
+const leftHinged = { operationType: 'SINGLE_SWING_LEFT' };
+/** Door 20 states SINGLE_SWING_LEFT; a door stating no operation keeps its body (#12633). */
+const options = { ...baseOptions, openingSymbols: true, openings: new Map([[makeEntityKey(0, 20), leftHinged]]) } as const;
 const host = box(1, [0, 0, -0.1], [6, 2.7, 0]);
 const symbolsOf = (d: Drawing2D, kind: string) => (d.planSymbols ?? []).filter((s) => s.kind === kind);
 const isDoorSwing = (p: SymbolParameters | undefined): p is DoorSwingParameters =>
@@ -146,7 +148,7 @@ describe('headless plans draw door and window symbols (#10932)', () => {
   });
 
   it('prefers the authored OverallWidth over the mesh extent', async () => {
-    const drawing = await generateFloorPlan([host, ...door(20, [1, 0, 0], 1.0)], 1.2, { ...options, openings: new Map([[makeEntityKey(0, 20), { width: 0.885 }]]) });
+    const drawing = await generateFloorPlan([host, ...door(20, [1, 0, 0], 1.0)], 1.2, { ...options, openings: new Map([[makeEntityKey(0, 20), { ...leftHinged, width: 0.885 }]]) });
     expect(swing(drawing, 20).width).toBeCloseTo(0.885, 6);
   });
 
@@ -258,7 +260,7 @@ describe('headless plans draw door and window symbols (#10932)', () => {
     const [c, s, k] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), 0.6];
     const swingTo = vec3(s * k, c * k, -Math.sqrt(1 - k * k));
     const localToWorld = frame(vec3(c, -s, 0), vec3Scale(swingTo, -1), [1, 0, 2]);
-    const openings = new Map([[makeEntityKey(0, 20), { width: 0.9 }]]);
+    const openings = new Map([[makeEntityKey(0, 20), { ...leftHinged, width: 0.9 }]]);
     const drawing = await generateFloorPlan([placedDoor(20, localToWorld)], 1.2, { ...options, openings });
     const [cx, , cz] = toWorld(localToWorld, [0.45, 1.05, -0.05]);
     const across = Math.hypot(swingTo.x, swingTo.z);
@@ -284,10 +286,23 @@ describe('headless plans draw door and window symbols (#10932)', () => {
     expect(drawing.cutPolygons.some((p) => p.entityId === 20)).toBe(true);
   });
 
+  // #12633: IFC4.3 "NOTDEFINED: ... a door with a lining, but no panels". No stated operation
+  // means no hinge or swing to draw, so the door keeps its cut body.
+  it('keeps the body of a door whose operation is NOTDEFINED, $ or not stated', async () => {
+    const stated = ['.NOTDEFINED.', 'NOTDEFINED', '$', undefined];
+    const meshes = [host, ...[...stated, 'absent'].flatMap((_, i) => door(20 + i, [0.2 + 1.2 * i, 0, 0]))];
+    const openings = new Map(stated.map((operationType, i) => [makeEntityKey(0, 20 + i), { operationType, width: 0.9 }]));
+    for (const opts of [{ ...options, openings }, { ...baseOptions, openingSymbols: true }]) {
+      const drawing = await generateFloorPlan(meshes, 1.2, opts);
+      expect(symbolsOf(drawing, 'door')).toEqual([]);
+      expect([...new Set(drawing.cutPolygons.filter((p) => p.ifcType === 'IfcDoor').map((p) => p.entityId))].sort()).toEqual([20, 21, 22, 23, 24]);
+    }
+  });
+
   it('measures the mesh when the stated width or wall thickness is not a positive length', async () => {
     const window = box(30, [4.5, 0.9, -0.1], [5.5, 2.0, 0], { ifcType: 'IfcWindow', localToWorld: [1, 0, 0, 4.5, 0, 1, 0, 0.9, 0, 0, 1, 0, 0, 0, 0, 1] });
     for (const bad of [0, -1, Number.NaN]) {
-      const openings = new Map([[makeEntityKey(0, 20), { width: bad }], [makeEntityKey(0, 30), { wallThickness: bad }]]);
+      const openings = new Map([[makeEntityKey(0, 20), { ...leftHinged, width: bad }], [makeEntityKey(0, 30), { wallThickness: bad }]]);
       const drawing = await generateFloorPlan([host, ...door(20, [1, 0, 0]), window], 1.2, { ...options, openings });
       expect(swing(drawing, 20).width).toBeCloseTo(0.9, 5);
       const points = symbolsOf(drawing, 'window').flatMap((s) => s.lines.flatMap((l) => [l.start, l.end]));
@@ -322,7 +337,7 @@ describe('headless plans draw door and window symbols (#10932)', () => {
   it('hinges a door without localToWorld at the mirrored point in a flipped view', () => {
     const plain = box(20, [1, 0, -0.1], [2, 2.1, 0], { ifcType: 'IfcDoor' });
     const leaf = (flipped: boolean) => {
-      const lines = buildOpeningSymbols([plain], { axis: 'y', position: 1.2, flipped }).find((symbol) => symbol.entityId === 20)?.lines ?? [];
+      const lines = buildOpeningSymbols([plain], { axis: 'y', position: 1.2, flipped }, options.openings).find((symbol) => symbol.entityId === 20)?.lines ?? [];
       if (lines.length === 0) throw new Error(`no door lines with flipped=${flipped}`);
       return lines[0];
     };

@@ -1,0 +1,11 @@
+--- a/packages/ifcx/src/param/jcs.ts
++++ b/packages/ifcx/src/param/jcs.ts
+@@ -138,7 +138,7 @@
+       entries.push([k, dataValue(obj, k)]);
+     }
+     // String `<` compares UTF-16 code units, which is what RFC 8785 specifies.
+-    entries.sort(([a], [b]) => a.codePointAt(0)! - b.codePointAt(0)! || (a < b ? -1 : a > b ? 1 : 0));
++    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+     return `{${entries.map(([k, v]) => `${serialiseString(k)}:${serialise(v, path)}`).join(',')}}`;
+   } finally {
+     path.delete(obj);

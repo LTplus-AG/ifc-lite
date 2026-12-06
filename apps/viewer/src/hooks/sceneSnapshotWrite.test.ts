@@ -23,8 +23,8 @@ const BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 2, z: 3 } };
 
 function snapshot(): SceneSnapshot {
   return {
-    policy: 'p', pieceCount: 1, nextSplitId: 1, sharedFrameOrigins: [], activeBuckets: [],
-    batches: [{ key: 'k', color: [1, 0, 0, 1], vertexBytes: 28, expressIds: new Uint32Array([7]), ordinals: new Uint32Array([0]),
+    policy: 'p', pieceCount: 1, paged: new Uint32Array(0), nextSplitId: 1, sharedFrameOrigins: [], activeBuckets: [],
+    batches: [{ key: 'k', color: [1, 0, 0, 1], vertexBytes: 28, expressIds: new Uint32Array([7]), ordinals: new Uint32Array([0]), pieceIndexCounts: new Uint32Array([3]),
       vertexData: new Uint8Array(28).fill(3), indices: new Uint32Array([0, 0, 0]) }],
   };
 }
@@ -116,7 +116,7 @@ describe('writeCapturedScene', () => {
     useViewerStore.setState({ loading: false });
     const [a, b] = [{ expressId: 1 } as MeshData, { expressId: 2 } as MeshData];
     const two = captured({ sources: [a, b], snapshot: { ...snapshot(), pieceCount: 2,
-      batches: [{ ...snapshot().batches[0], expressIds: new Uint32Array([1, 2]), ordinals: new Uint32Array([0, 1]) }] } });
+      batches: [{ ...snapshot().batches[0], expressIds: new Uint32Array([1, 2]), ordinals: new Uint32Array([0, 1]), pieceIndexCounts: new Uint32Array([3, 0]) }] } });
     const entry = { ...(await entryOf('o')), meshOrder: [b, a] };
     assert.equal((await write(two, Promise.resolve(entry))).outcome, 'written');
     assert.deepEqual([...(await storedSnapshot('o'))!.batches[0].ordinals], [1, 0], 'a reopen decodes b first, so a is piece 1');

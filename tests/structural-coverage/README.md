@@ -18,9 +18,11 @@ A failed build is a harness error, never a product score. Without wasm-pack, `bu
 keeps the wasm runtime already on disk, so scoring a Rust change needs the
 wasm toolchain. The toggle probe also loads the viewer’s Node test adapter.
 
-CI runs the ratchet against the newest frozen `r<N>.json` (now `r13.json`) in the shared **Build packages +
-WASM** job, after fixture verification and the package build. This job runs in
-both fast and full PR lanes for package, harness and manifest changes, and in
+CI runs the ratchet against the newest frozen `r<N>.json` (now `r13.json`) in the **Build checks**
+job (`build-checks`), after fixture verification, on the packages the **Build packages + WASM** job
+built for the same commit. There `STRUCTURAL_COVERAGE_PREBUILT=1` skips the Turbo build, since that
+runner has no Turbo cache and the downloaded `dist/` is already current; leave it unset elsewhere.
+This job runs in both fast and full PR lanes for package, harness and manifest changes, and in
 merge-queue batches. The ledger check alone does not run the product probes.
 
 ## Rows

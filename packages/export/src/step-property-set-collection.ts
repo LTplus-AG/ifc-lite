@@ -26,6 +26,7 @@ import {
   SharedSetDetachments,
   retainReusedSourceMembers,
   unmodifiedSourceMembers,
+  editedSourceMemberUnits,
   type SourceSetIds,
 } from './step-pset-copy-on-write.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -135,6 +136,7 @@ export function collectPropertyAndQuantitySetMutations(
     // distinct source sets share on this element cannot say whose member a
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number>>();
+    const sourceUnits = new Map<string, Map<string, number>>();
     // The same rule names the set the copy replaces, whose GlobalId it may keep (#12616); null once two do.
     const sourceSets = new Map<string, { setId: number; relIds: number[] } | null>() satisfies SourceSetIds;
     const reuseSourceMembers = (psetName: string, psetId: number, relId?: number): void => {
@@ -147,15 +149,17 @@ export function collectPropertyAndQuantitySetMutations(
       }
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
+        sourceUnits.set(psetName, new Map());
         sourceSets.set(psetName, null);
         return;
       }
       sourceSets.set(psetName, { setId: psetId, relIds: relId === undefined ? [] : [relId] });
       sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
+      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId));
     };
 
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceSets });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceUnits, sourceSets });
     }
 
     // Find original property set IDs and relationship IDs to skip — look

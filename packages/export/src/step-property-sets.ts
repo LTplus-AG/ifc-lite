@@ -87,7 +87,7 @@ export function generatePropertyAndQuantitySetEntities(
     pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && !pass.skipPropertySetIds.has(id);
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
-  for (const { entityId, psets, sourceMembers, sourceSets } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceUnits, sourceSets } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -101,6 +101,7 @@ export function generatePropertyAndQuantitySetEntities(
       options.guidRandom,
       sourceMembers,
       canReferenceSourceMember,
+      sourceUnits,
       options.freshEditedSetGlobalIds ? undefined : keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));

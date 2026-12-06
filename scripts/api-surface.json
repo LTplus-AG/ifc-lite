@@ -405,6 +405,13 @@
     "validateChartSpec: function",
     "validateDashboardSpec: function"
   ],
+  "@ifc-lite/charts/render": [
+    "ChartTheme: interface",
+    "DEFAULT_THEME: const",
+    "EChartsOptionObject: type",
+    "buildEChartsOption: function",
+    "renderChartSvg: function"
+  ],
   "@ifc-lite/clash": [
     "AABB: interface",
     "AnyClashRunDocument: type",

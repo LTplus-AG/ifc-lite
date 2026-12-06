@@ -1,6 +1,6 @@
 ---
-"@ifc-lite/charts": patch
+"@ifc-lite/charts": minor
 ---
 
-Allow bundlers to omit the SVG renderer and ECharts when consumers use only chart data utilities.
+Expose a chart rendering subpath so applications can load ECharts only when rendering a chart.
 

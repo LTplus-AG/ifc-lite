@@ -15,7 +15,8 @@
 import { tableHeaderStyle, type TableHeaderStyle } from '../../table-header-style';
 import { truncateToWidth } from '../../document/compose-text.js';
 import { drawChartSourceMessage } from './render-source-message.js';
-import { renderChartSvg, type Aggregation, type ChartTheme, DEFAULT_THEME } from '@ifc-lite/charts';
+import type { Aggregation } from '@ifc-lite/charts';
+import { DEFAULT_THEME, renderChartSvg, type ChartTheme } from '@ifc-lite/charts/render';
 import { composeReport, REPORT_MARGIN, type ComposeReportInput, type ReportChartBlock, type ReportLayout } from './compose.js';
 import type { SnapshotCapture } from './snapshots.js';
 import { toStandardFontText } from '@/lib/document/standard-font-text';

@@ -230,15 +230,17 @@ fn stacked_switchback_has_no_run_from_the_turn_landing() {
 // Discussion #12430. Independent solids can form one continuous stair run.
 #[test]
 fn touching_tread_boxes_allow_normal_risers() {
-    let body: Vec<_> = (0..10)
+    // #12540: bins are wider than these treads and can rise twice without
+    // either individual riser being too tall, as in the Duplex stair.
+    let body: Vec<_> = (0..16)
         .map(|step| {
-            let x = step as f32 * 0.3;
+            let x = step as f32 * 0.25;
             let z = step as f32 * 0.18;
-            block([x, 0., z - 0.2], [x + 0.3, 1., z])
+            block([x, 0., z - 0.2], [x + 0.25, 1., z])
         })
         .collect();
     let low = block([-2., 0., 0.], [0., 1., 2.]);
-    let high = block([3., 0., 1.6], [5., 1., 3.6]);
+    let high = block([4., 0., 2.7], [6., 1., 4.7]);
     assert_eq!(stair_endpoints(&body, low, high), [Some(1), Some(2)]);
 }
 

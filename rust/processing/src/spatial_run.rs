@@ -196,10 +196,9 @@ fn rising_profile(
         if height - previous > MAX_RISER {
             let boundary = -half + index as f64 * bin_width;
             let boundary = if reversed { -boundary } else { boundary };
-            if !rising_surface_spans(
+            if !walking_surface_is_continuous(
                 &segments,
                 [boundary - bin_width, boundary + bin_width],
-                [previous, height],
                 reversed,
                 budget,
             )? {
@@ -212,45 +211,47 @@ fn rising_profile(
     Ok(Some(heights))
 }
 
-/// Large rises need an inclined surface in the transition band. The union
-/// of its height intervals includes triangles split by tessellation seams.
-fn rising_surface_spans(
+/// A bin can span several ordinary treads. Check the upper section
+/// immediately before and after each segment endpoint in the transition.
+/// Between endpoints the upper envelope of the active segments is continuous.
+fn walking_surface_is_continuous(
     segments: &[SectionSegment],
     [left, right]: [f64; 2],
-    [previous, height]: [f64; 2],
     reversed: bool,
     budget: &mut usize,
 ) -> Result<bool, PortalRefusal> {
-    let mut intervals = Vec::new();
-    for &[[start, low], [end, high]] in segments.iter().take_while(|s| s[0][0] <= right) {
+    let mut local = Vec::new();
+    let mut crossings = Vec::new();
+    for &segment @ [[start, _], [end, _]] in segments.iter().take_while(|s| s[0][0] <= right) {
         *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
         if end < left || end <= start {
             continue;
         }
-        let slope = (high - low) / (end - start);
-        let rise = if reversed { -slope } else { slope };
-        if rise <= 0.0 || rise > MAX_SLOPE + SEAM_TOLERANCE {
-            continue;
-        }
-        let a = low + slope * (start.max(left) - start);
-        let b = low + slope * (end.min(right) - start);
-        intervals.push([a.min(b).max(previous), a.max(b).min(height)]);
+        local.push(segment);
+        crossings.extend([start, end].into_iter().filter(|x| *x >= left && *x <= right));
     }
-    intervals.sort_unstable_by(|a, b| cmp_f64_nan_last(a[0], b[0]));
-    let mut span = [previous, previous];
-    for [start, end] in intervals {
-        if start > end {
-            continue;
+    crossings.sort_unstable_by(|a, b| cmp_f64_nan_last(*a, *b));
+    crossings.dedup();
+    for x in crossings {
+        let mut before = f64::NEG_INFINITY;
+        let mut after = f64::NEG_INFINITY;
+        for &[[start, low], [end, high]] in &local {
+            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+            let position = x.clamp(start, end);
+            let z = low + (high - low) * (position - start) / (end - start);
+            if start < x && end >= x - SEAM_TOLERANCE {
+                before = before.max(z);
+            }
+            if end > x && start <= x + SEAM_TOLERANCE {
+                after = after.max(z);
+            }
         }
-        if start > span[1] + SEAM_TOLERANCE {
-            span = [start, start];
-        }
-        span[1] = span[1].max(end);
-        if span[1] >= height - SEAM_TOLERANCE && span[0] <= previous + MAX_RISER {
-            return Ok(true);
+        let rise = if reversed { before - after } else { after - before };
+        if before.is_finite() && after.is_finite() && rise > MAX_RISER + SEAM_TOLERANCE {
+            return Ok(false);
         }
     }
-    Ok(false)
+    Ok(true)
 }
 
 fn band_height([[start, low], [end, high]]: SectionSegment, min: f64, max: f64) -> f64 {

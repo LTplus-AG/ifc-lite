@@ -11,8 +11,9 @@
  * hosts stay in lock-step.
  */
 
-import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel } from './deferred-panel-modules';
+import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel, loadRenderPanel } from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
+import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
 import { Suspense, type ReactNode } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
@@ -31,7 +32,7 @@ const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPa
 import { ChangesPanel } from '@/components/viewer/ChangesPanel';
 import { ChangeSetPanel } from '@/components/viewer/change-sets/ChangeSetPanel';
 import { CostPanel } from '@/components/viewer/CostPanel';
-import { EnvironmentPanel } from '@/components/viewer/EnvironmentPanel';
+const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
 import { MeasurementsPanel } from '@/components/viewer/MeasurementsPanel';
 import { PlacementPanel } from '@/components/viewer/placement/PlacementPanel';
 import { ModelInspectorPanel } from '@/components/viewer/model-inspector/ModelInspectorPanel';
@@ -166,6 +167,11 @@ function PointCloudPanelBody({ onClose }: { onClose: () => void }) {
  * Document / Flow / Drawing / Presentation), whose own close row #5498
  * retired in favour of the strip header's single Close.
  */
+/** Closing the Render panel stops rendering, whichever header closes it. */
+function stopRenderThen(onClose: () => void): () => void {
+  return () => { stopPhotorealLazily(); onClose(); };
+}
+
 export function renderPanelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
   // Switched off by the host: render nothing, so the panel's chunk is never requested.
   if (!isPanelAvailable(id)) return null;
@@ -205,7 +211,8 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'flow': return <FlowPanelBody />;
     case 'document': return <DocumentPanelBody />;
     case 'cost': return <CostPanel onClose={onClose} />;
-    case 'environment': return <EnvironmentPanel onClose={onClose} />;
+    case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={stopRenderThen(onClose)} />;
+    case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;
     case 'pointclouds': return <PointCloudPanelBody onClose={onClose} />;

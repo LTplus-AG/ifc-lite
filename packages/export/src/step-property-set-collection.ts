@@ -27,6 +27,7 @@ import {
   SharedSetDetachments,
   retainReusedSourceMembers,
   unmodifiedSourceMembers,
+  editedSourceMemberUnits,
 } from './step-pset-copy-on-write.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
@@ -135,6 +136,7 @@ export function collectPropertyAndQuantitySetMutations(
     // distinct source sets share on this element cannot say whose member a
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number>>();
+    const sourceUnits = new Map<string, Map<string, number>>();
     const sourceSetByName = new Map<string, number>();
     // The Description the regenerated set keeps from its source, under the same one-set-per-name rule.
     const sourceText = new Map<string, SourceSetText>();
@@ -144,18 +146,20 @@ export function collectPropertyAndQuantitySetMutations(
       if (seen === psetId) return;
       if (seen !== undefined) {
         sourceMembers.set(psetName, new Map());
+        sourceUnits.set(psetName, new Map());
         // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
         return;
       }
       sourceSetByName.set(psetName, psetId);
       sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
+      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId));
       const text = sourceSetText(ctx, psetId, false);
       if (text) sourceText.set(psetName, text);
     };
 
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceText });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceUnits, sourceText });
     }
 
     // Find original property set IDs and relationship IDs to skip — look

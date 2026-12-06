@@ -24,9 +24,9 @@ import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, 
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
 import { isFeatureElementType } from './feature-elements.js';
-import { projectionBandMeshes } from './projection-clip.js';
+import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
 
 export interface ProjectionCollectorOptions {
@@ -37,6 +37,8 @@ export interface ProjectionCollectorOptions {
 export class ProjectionCollector {
   private lines: DrawingLine[] = [];
   private readonly coveredKeys = new Set<EntityKey>();
+  /** Entities with a mesh split at the plan cut; finish() keeps their shared boundary once. */
+  private readonly splitKeys = new Set<EntityKey>();
   private readonly bands: ProjectionBandDepths;
   private readonly outlineProvider: ProjectionCollectorOptions['outlineProvider'];
 
@@ -80,18 +82,18 @@ export class ProjectionCollector {
   /** Outline every eligible mesh of one batch; keeps no reference to it. */
   add(meshes: readonly MeshData[]): void {
     if (!this.options.includeEdges) return;
-    const { config, bands, outlineProvider } = this;
+    const { config, bands } = this;
     const viewDir = getViewDirectionForPlane(config.plane);
     for (const source of meshes) {
-      if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(makeEntityKey(source.modelIndex ?? 0, source.expressId))) continue;
-      const clipped = config.clipProjectionBands
-        ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [source];
-      for (const mesh of clipped) {
-        const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
-        if (outline && outline.contours.length > 0) {
-          this.lines.push(...outlineToProjectionLines(outline,
-            { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
-            config.plane, bands));
+      const entity = makeEntityKey(source.modelIndex ?? 0, source.expressId);
+      if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(entity)) continue;
+      if (!config.clipProjectionBands && this.addSplitAtCut(source, entity)) continue;
+      const parts: Array<Partial<BandedMesh> & { mesh: MeshData }> = config.clipProjectionBands
+        ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [{ mesh: source }];
+      for (const { mesh, side } of parts) {
+        const outlined = this.outlineLines(mesh, side);
+        if (outlined) {
+          this.lines.push(...outlined);
         } else {
           const edges = this.edgeExtractor.extractEdges(mesh);
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
@@ -101,10 +103,44 @@ export class ProjectionCollector {
     }
   }
 
+  /**
+   * An outline is banded as one piece, so a mesh crossing the plan cut is outlined per band:
+   * the part above (a stair or ramp flight) is dashed, not solid (#12652). Splits only at the
+   * cut: this path never truncates by depth. Only when every band outlines; otherwise the
+   * caller draws the mesh unsplit, as before. Returns whether the mesh was drawn.
+   */
+  private addSplitAtCut(source: MeshData, entity: EntityKey): boolean {
+    const { plane } = this.config;
+    if (plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, plane, this.bands)) return false;
+    const halves = splitMeshAtCut(source, plane);
+    if (halves.length === 0) return false;
+    const lines: DrawingLine[] = [];
+    for (const { mesh, side } of halves) {
+      const outlined = this.outlineLines(mesh, side);
+      if (!outlined) return false;
+      lines.push(...outlined);
+    }
+    this.lines.push(...lines);
+    this.splitKeys.add(entity);
+    return true;
+  }
+
+  /** The mesh's provider outline as banded lines, kept to `side` when given; `null` when it has none. */
+  private outlineLines(mesh: MeshData, side?: CutSide): DrawingLine[] | null {
+    const { config, outlineProvider } = this;
+    const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
+    if (!outline || outline.contours.length === 0) return null;
+    return outlineToProjectionLines(outline,
+      { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
+      config.plane, this.bands, side);
+  }
+
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */
   finish(): DrawingLine[] {
-    const { config } = this;
-    return config.clipProjectionBands && config.plane.axis === 'y' && !config.plane.customPlane
-      ? removeCoveredOverhead(this.lines) : this.lines;
+    const { plane, clipProjectionBands } = this.config;
+    // Split bands share the cut boundary: keep it once, across every mesh of the entity.
+    const entities = clipProjectionBands ? undefined : this.splitKeys;
+    if (plane.axis !== 'y' || plane.customPlane || entities?.size === 0) return this.lines;
+    return removeCoveredOverhead(this.lines, entities);
   }
 }

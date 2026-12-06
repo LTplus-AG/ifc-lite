@@ -44,6 +44,15 @@ export const BIM_DERIVED_TYPE_GROUPS = [
     ],
   },
   {
+    title: 'IDS validation report types', namespace: 'BimIds',
+    sources: [
+      'packages/ids/src/types.ts', 'packages/ids/src/report-types.ts',
+      'packages/ids/src/constraint-types.ts', 'packages/ids/src/preview/types.ts',
+    ],
+    // Facet inheritance clauses are not discovered as type references.
+    roots: ['IDSValidationReport', 'IDS11FacetInstructions', 'IDS11FacetUri'],
+  },
+  {
     title: 'Clash engine types', namespace: 'BimClash',
     sources: ['packages/clash/src/types.ts', 'packages/clash/src/disciplines.ts', 'packages/spatial/src/aabb.ts'],
     roots: ['ClashResult', 'ClashGroup', 'ClashRule', 'ClashRulePreset'],

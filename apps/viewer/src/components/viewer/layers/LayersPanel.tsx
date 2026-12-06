@@ -226,6 +226,7 @@ export function LayersPanel(_props: LayersPanelProps) {
   const inspect = useCallback(
     async (layerId: string) => {
       const state = useViewerStore.getState();
+      if (state.layerDiffBusy) return;
       if (state.layerStackDiff?.layerId === layerId) {
         state.setLayerStackDiff(null);
         return;
@@ -233,9 +234,13 @@ export function LayersPanel(_props: LayersPanelProps) {
       state.setLayerDiffBusy(true);
       try {
         const diff = await computeLayerContribution(state.layerStack, layerId);
-        if (diff) useViewerStore.getState().setLayerStackDiff({ layerId, diff });
+        const current = useViewerStore.getState();
+        if (diff && current.layerStack === state.layerStack) {
+          current.setLayerStackDiff({ layerId, diff });
+        }
       } finally {
-        useViewerStore.getState().setLayerDiffBusy(false);
+        const current = useViewerStore.getState();
+        if (current.layerStack === state.layerStack) current.setLayerDiffBusy(false);
       }
     },
     [],
@@ -280,7 +285,7 @@ export function LayersPanel(_props: LayersPanelProps) {
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
                 e.target.value = '';
-                if (files.length > 0) void loadFederatedIfcx(files);
+                if (files.length > 0) loadFederatedIfcx(files).catch((error: unknown) => console.warn('[LayersPanel] stack load refused:', error)); // the error card already says why
               }}
             />
             </>}

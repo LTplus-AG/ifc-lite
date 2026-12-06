@@ -77,8 +77,13 @@ impl StructuralDiagnostics {
         self.defer_varying && varying_effective::contains_varying(content)
     }
 
+    /// Whether [`Self::finish_effective_varying`] may rewrite the section.
+    pub(crate) fn defers_varying(&self) -> bool {
+        self.defer_varying
+    }
+
     pub(crate) fn finish_effective_varying(&mut self, text: &str, dropped: &mut usize) -> std::io::Result<Option<(String, Vec<u32>)>> {
-        if !self.defer_varying {
+        if !self.defers_varying() {
             return Ok(None);
         }
         self.finish_varying(text, dropped, None)

@@ -1,5 +1,39 @@
 # @ifc-lite/cache
 
+## 3.8.4
+
+### Patch Changes
+
+- Updated dependencies [[`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632)]:
+  - @ifc-lite/geometry@10.0.0
+
+## 3.8.3
+
+### Patch Changes
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+- Updated dependencies [[`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/data@7.2.0
+
 ## 3.8.2
 
 ### Patch Changes

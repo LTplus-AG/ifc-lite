@@ -19,8 +19,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-import { QUEUE_REF_PREFIXES } from './lib/queue-ref.mjs';
-import { FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
+import { BATCH_REF_EXPRESSION, QUEUE_PUSH_EXPRESSION, QUEUE_REF_PREFIXES } from './lib/queue-ref.mjs';
+import { FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, isBatch, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
 import { matrixSkipAliases, parseWorkflowJobs } from './lib/pr-review-signal.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -250,8 +250,10 @@ test('WIRING: the aggregate verifies the lane before judging, and needs every li
 
 test('WIRING: viewer-e2e moves to the merge queue in fast mode, so it runs somewhere', () => {
   assert.match(jobs['viewer-e2e'].if, /github\.event_name == 'merge_group' && vars\.CI_PR_LANE == 'fast'/); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  // Uploaded on every run (build-checks reads it too), so every viewer-e2e trigger has it.
   const upload = jobs.build.steps.find((s) => s.name === 'Upload viewer app build');
-  assert.match(upload.if, /github\.event_name == 'merge_group' && vars\.CI_PR_LANE == 'fast'/); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  assert.ok(upload, 'build uploads the viewer app build');
+  assert.equal(upload.if, undefined);
 });
 
 // ---------------------------------------------------------------- PR review signal
@@ -334,13 +336,25 @@ test('test.yml hands the batch signal to the decision and to the queue-only lane
   assert.match(all.if, /steps\.lane\.outputs\.batch == 'true'/, 'a batch declares every area changed'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   assert.match(all.if, /steps\.noop\.outputs\.noop != 'true'/, 'a no-op edit replay of a batch runs no lanes'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   const filter = wf.jobs.changes.steps.find((s) => s.id === 'filter');
-  assert.match(filter.if, /!\(steps\.lane\.outputs\.batch == 'true' \|\| \(startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\) \|\| startsWith\(github\.head_ref, 'queue\/'\)\)\)/, 'a batch does not narrow lanes by path'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
+  assert.ok(filter.if.includes(`!(steps.lane.outputs.batch == 'true' || ${BATCH_REF_EXPRESSION})`), 'a batch (queue push included) does not narrow lanes by path'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   // The lane step is continue-on-error: if it writes nothing, the head ref
   // still marks a batch, everywhere the job reads the signal.
   const fallback = new RegExp(QUEUE_REF_PREFIXES.map((p) => `startsWith\\(github\\.head_ref, '${p.replaceAll('/', '\\/')}'\\)`).join(' \\|\\| '));
   for (const [where, expr] of [['output', wf.jobs.changes.outputs.batch], ['all', all.if], ['filter', filter.if], ['nativeadapter', wf.jobs.changes.steps.find((s) => s.id === 'nativeadapter').if]]) {
     assert.match(expr, fallback, where);
+    assert.ok(expr.includes(QUEUE_PUSH_EXPRESSION), `${where}: a queue/** push carries no head ref, so the fallback must name it`);
   }
+});
+
+test('CLI --decide marks a queue/** push as a full-lane batch, and nothing else that is pushed', () => {
+  const push = (ref) => cli(['--decide'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF: ref, CI_PR_LANE: 'fast', PR_LABELS: 'null' }).outputs;
+  assert.deepEqual(push('refs/heads/queue/main/42'), { lane: 'full', mode: 'fast', batch: 'true' });
+  for (const ref of ['refs/heads/main', 'refs/heads/queue-build/main/42', 'refs/heads/fix/queue/x', 'refs/tags/queue/x', '']) {
+    assert.deepEqual(push(ref), { lane: 'full', mode: 'fast', batch: 'false' }, ref);
+  }
+  // A PR whose base ref happens to be a queue ref is not a push: the event decides.
+  assert.equal(isBatch('pull_request', 'refs/heads/queue/main/42', 'fix/x'), false);
+  assert.equal(isBatch('merge_group', 'refs/heads/queue/main/42', ''), false);
 });
 
 test('Mergify cannot merge a batch unless full-lane jobs succeeded, and is label-scoped', () => {

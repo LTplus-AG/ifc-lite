@@ -1,0 +1,17 @@
+{
+  "id": "140328065190",
+  "runId": 45943728449,
+  "date": "2026-11-27",
+  "queuePr": 11333,
+  "job": "Node tests (shard 3/4)",
+  "failedStep": "Package tests (shard 3/4)",
+  "conclusion": "failure",
+  "logExcerpt": "     ✓ scales a measure wrapped across whitespace before its \"(\" 6ms\n     ✓ two-way rule: does not treat a keyword followed by non-whitespace junk as a measure 0ms\n     × scales a measure separated from its \"(\" by a block comment 5ms\n     × a comment containing \"(\" or \";\" does not derail the parse (control) 1ms\n     ✓ two-way rule: an unterminated comment before \"(\" is not treated as trivia 0ms\n     ✓ two-way rule: a WRAPPED keyword inside a quoted string is still left alone 0ms\n     ✓ scales a real wrapped measure that sits after a quoted string on the same line 0ms\n   ✓ getEntityLengthPlan (schema-derived) (5)\n     ✓ finds coordinate lists 1ms\n     ✓ finds scalar lengths and excludes angles on shape profiles 1ms\n     ✓ classifies area/volume quantities and their unit guard 1ms\n     ✓ excludes unit-definition and georeferencing entities 0ms\n     ✓ leaves directions and pure geometry-of-directions untouched 0ms\n   ✓ rescaleEntityLengths (full entity lines) (22)\n     ✓ rescales bare IFC2X3 profile measures before schema conversion (#11329) 3ms\n     ✓ keeps all geometric fields of IFCGENERALPROFILEPROPERTIES in the normalized IFC2X3 units (#11329) 1ms\n     ✓ keeps all geometric fields of IFCSTRUCTURALPROFILEPROPERTIES in the normalized IFC2X3 units (#11329) 0ms\n     ✓ scales bare profile measures with comments on both sides of the number (#11329) 0ms\n     ✓ normalizes implicit profile units even with comments, and keeps explicit units (#11329) 1ms\n…\n             ~15.21s faster with isolate: false — shared modules are evaluated once per worker instead of once per file\n             learn more: https://vitest.dev/guide/improving-performance#test-isolation\n##[error]AssertionError: expected 'IFCLENGTHMEASURE/* mm */(0.1)' to be 'IFCLENGTHMEASURE(0.1)' // Object.is equality\nExpected: \"IFCLENGTHMEASURE(0.1)\"\nReceived: \"IFCLENGTHMEASURE/* mm */(0.1)\"\n ❯ src/unit-normalize.test.ts:121:8\n##[error]AssertionError: expected 'IFCLENGTHMEASURE/* has ( and ; inside…' to be 'IFCLENGTHMEASURE(0.1)' // Object.is equality\nExpected: \"IFCLENGTHMEASURE(0.1)\"\nReceived: \"IFCLENGTHMEASURE/* has ( and ; inside */(0.1)\"\n ❯ src/unit-normalize.test.ts:126:8\n⎯⎯⎯⎯⎯⎯⎯ Mergify CI ⎯⎯⎯⎯⎯⎯⎯\nTest run ID: 9b5b6b2acd8eae74 (use it when contacting Mergify support)\n ELIFECYCLE  Test failed. See above for more details.\n##[group]@ifc-lite/ids:test\ncache bypass, force executing 575c444424881f59\n Tasks:    2 successful, 4 total\nCached:    0 cached, 4 total\n  Time:    5m26.195s\nFailed:    @ifc-lite/export#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Deterministic assertion in a package the PR changed (golden hash, unit, CLI or contract test).",
+  "evidence": "deterministic assertion"
+}

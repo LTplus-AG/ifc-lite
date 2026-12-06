@@ -1,0 +1,17 @@
+{
+  "id": "141687252936",
+  "runId": 46369217094,
+  "date": "2026-11-30",
+  "queuePr": 12015,
+  "job": "Node tests (shard 4/4)",
+  "failedStep": "Package tests (shard 4/4)",
+  "conclusion": "failure",
+  "logExcerpt": " ❯ src/parquet-stream-lines.test.ts (2 tests | 1 failed) 18318ms\n   ❯ consumeParquetStream line reading (2)\n     × reads every event whatever the chunk size 18314ms\n     ✓ scans a long line a bounded number of times, not once per chunk 2ms\n⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n FAIL  src/parquet-stream-lines.test.ts:51 > consumeParquetStream line reading > reads every event whatever the chunk size\nTestTimeoutError: Test timed out in 5000ms.\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".\n ❯ src/parquet-stream-lines.test.ts:51:3\n     49|     + frame({ type: 'complete', stats: { total_meshes: 0 }, metadata: …\n     50|\n     51|   it('reads every event whatever the chunk size', async () => {\n       |   ^\n     52|     for (const size of [1, 13, 4096, text.length]) {\n     53|       const batches: ParquetBatch[] = [];\n⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯\n Test Files  1 failed | 23 passed (24)\n      Tests  1 failed | 201 passed (202)\n   Start at  07:05:38\n…\ncache bypass, force executing 89c93ace08948602\n##[group]@ifc-lite/geo:test\ncache bypass, force executing ec27842f7d8daf15\n##[group]@ifc-lite/load-trace:test\ncache bypass, force executing c10764a8c5657a16\n##[group]@ifc-lite/ifcx:test\ncache bypass, force executing 05693ef8cbe12ca4\n##[group]@ifc-lite/autodesk-service:test\ncache bypass, force executing 0dd31a5999327dbd\n##[group]@ifc-lite/validate:test\ncache bypass, force executing 63294025d39a2880\n##[group]@ifc-lite/source-dalux:test\ncache bypass, force executing 9f10f6ad7145cb8d\n##[group]@ifc-lite/source-bimcollab:test\ncache bypass, force executing e6073f16969b29eb\n Tasks:    2 successful, 69 total\nCached:    0 cached, 69 total\n  Time:    36.463s\nFailed:    @ifc-lite/server-client#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "flake-suspect",
+  "reason": "Test timed out in 5000ms in a stream-reading test; the job passes in the green runs of the window and the later queue run of the PR is green.",
+  "evidence": "test timeout"
+}

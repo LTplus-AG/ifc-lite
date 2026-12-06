@@ -77,3 +77,34 @@ describe('EnvironmentPanel controls drive the store (#5506 mutation check)', () 
     assert.strictEqual(useViewerStore.getState().envSunTime, 9);
   });
 });
+
+it('Ground X-ray follows the active World basemap and keeps its session opacity (#12466)', () => {
+  const initial = useViewerStore.getState();
+  const initialSource = initial.cesiumDataSource;
+  useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map', groundXrayEnabled: false, groundOpacity: 35 });
+  try {
+    const container = render(<EnvironmentPanel />);
+    const toggle = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Ground X-ray');
+    assert.ok(toggle);
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    act(() => { toggle.click(); });
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+
+    const slider = container.querySelector<HTMLInputElement>('input[aria-label="Ground opacity"]');
+    assert.ok(slider);
+    assert.equal(slider.value, '35');
+    setRange(slider, '55');
+    assert.equal(slider.getAttribute('aria-valuetext'), '55%');
+
+    act(() => { useViewerStore.setState({ cesiumDataSource: 'google-photorealistic' }); });
+    assert.equal(toggle.disabled, true);
+    assert.equal(container.querySelector('input[aria-label="Ground opacity"]'), null);
+
+    act(() => { useViewerStore.setState({ cesiumEnabled: false }); });
+    assert.equal(container.contains(toggle), false);
+    act(() => { useViewerStore.setState({ cesiumEnabled: true, cesiumDataSource: 'osm-map' }); });
+    assert.equal(container.querySelector('input[aria-label="Ground opacity"]')?.getAttribute('aria-valuetext'), '55%');
+  } finally {
+    useViewerStore.setState({ cesiumDataSource: initialSource, groundXrayEnabled: initial.groundXrayEnabled, groundOpacity: initial.groundOpacity });
+  }
+});

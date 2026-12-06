@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useViewerStore } from '@/store';
+import { useChanged } from '@/hooks/useChanged';
 import { isPressableTarget, isTextEntryTarget } from '@/lib/keyboard-event';
 import { KEYBOARD_PRIORITY, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { addTranslation, subtractTranslation, parseMoveLength, toRenderTranslation, translationAtDistance,
@@ -23,6 +24,8 @@ import { publishRepositionRuntime } from '@/lib/model-placement/reposition-runti
 import { useRepositionPicking, type PickRole } from './useRepositionPicking';
 import { PlacementGizmo } from './PlacementGizmo';
 import { useTwoPointAlign } from './useTwoPointAlign';
+
+const typedFields = (value: Translation) => value.map((component) => String(component)) as [string, string, string];
 
 export function RepositionRuntimeHost() {
   // Surface the docked `placement` panel's Local tab (#5505) whenever a
@@ -36,7 +39,7 @@ export function RepositionRuntimeHost() {
   const project = useViewerStore((s) => s.cameraCallbacks.projectToScreen);
   const [selected, setSelected] = useState<readonly string[]>(placement.preview?.modelIds ?? []);
   const [reference, setReference] = useState([...models.keys()].find((id) => !selected.includes(id)) ?? '');
-  const [fields, setFields] = useState<[string, string, string]>(['0', '0', '0']);
+  const [fields, setFields] = useState(() => typedFields(placement.preview?.delta ?? [0, 0, 0]));
   const [mode, setMode] = useState<'delta' | 'absolute'>('delta');
   const nudge = useViewerStore((s) => s.repositionNudge);
   const [nudgeField, setNudgeField] = useState(`${nudge} m`);
@@ -68,10 +71,9 @@ export function RepositionRuntimeHost() {
     });
   }, [alignActive, applyAlignment, canApply, run, selected]);
 
-  useEffect(() => {
-    const value = mode === 'absolute' && preview?.source ? addTranslation(preview.source.point, delta) : delta;
-    setFields(value.map((component) => String(component)) as [string, string, string]);
-  }, [delta[0], delta[1], delta[2], mode, preview?.source]);
+  if (useChanged([delta[0], delta[1], delta[2], mode, preview?.source])) {
+    setFields(typedFields(mode === 'absolute' && preview?.source ? addTranslation(preview.source.point, delta) : delta));
+  }
 
   useEffect(() => {
     if (selected.some((id) => !models.has(id))) { useViewerStore.getState().closeReposition(); return; }

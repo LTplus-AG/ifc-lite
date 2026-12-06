@@ -33,7 +33,10 @@ name: Geometry platform (native adapter)
 on:
   pull_request:
     # `labeled` lets the label start the job on the current commit.
-    types: [opened, synchronize, reopened, labeled]
+    # `ready_for_review`: the labelled-PR branch of every job's `if:` skips
+    # drafts (runner capacity for the merge queue), so leaving draft starts it.
+    # A batch call from test.yml (`inputs.batch`) never reaches that branch.
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths:
       # Every crate in the retained engine's path-dependency closure, derived from
       # the Cargo manifests and held by scripts/check-native-adapter-triggers.mjs.
@@ -54,6 +57,8 @@ on:
       - 'rust-toolchain.toml'
       - '.cargo/**'
       # Local actions the job calls.
+      - '.github/actions/main-cache/**'
+      - '.github/actions/restore-pnpm-store/**'
       - '.github/actions/setup-wasm-build/**'
       - 'native/**'
       # M2-D builds and drives the real opt-in viewer. Only its retained code,
@@ -226,6 +231,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')))
     # At job level, because a workflow-level group would let a skipped run cancel
     # this one. A new commit makes the PR's running job worthless; nightly and
@@ -248,7 +254,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - name: Guard the lane's own triggers
         run: node scripts/check-native-adapter-triggers.mjs
       - name: Checkout pinned upstream SDK (fetched, never vendored)
@@ -371,7 +380,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Upload native comparison evidence
         if: always()
@@ -420,7 +432,8 @@ jobs:
           echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium
         id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.bisect_sha || hashFiles('.github/actions/main-cache/action.yml') != '' }}
+        uses: ./.github/actions/main-cache
         with:
           path: ~/.cache/ms-playwright
           key: native-adapter-chromium-ubuntu24.04-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
@@ -687,6 +700,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -896,6 +910,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -917,7 +932,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Checkout pinned upstream SDK (fetched, never vendored)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -970,7 +988,8 @@ jobs:
           echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium
         id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.bisect_sha || hashFiles('.github/actions/main-cache/action.yml') != '' }}
+        uses: ./.github/actions/main-cache
         with:
           path: ~/.cache/ms-playwright
           key: native-adapter-chromium-ubuntu24.04-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
@@ -1046,6 +1065,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1135,6 +1155,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1156,7 +1177,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Checkout pinned upstream SDK (fetched, never vendored)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -1199,7 +1223,8 @@ jobs:
           echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium
         id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.bisect_sha || hashFiles('.github/actions/main-cache/action.yml') != '' }}
+        uses: ./.github/actions/main-cache
         with:
           path: ~/.cache/ms-playwright
           key: native-adapter-chromium-ubuntu24.04-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
@@ -1311,6 +1336,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1453,6 +1479,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1474,7 +1501,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Checkout pinned upstream SDK (fetched, never vendored)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
@@ -1520,7 +1550,8 @@ jobs:
           echo "version=${version#Version }" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium
         id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !inputs.bisect_sha || hashFiles('.github/actions/main-cache/action.yml') != '' }}
+        uses: ./.github/actions/main-cache
         with:
           path: ~/.cache/ms-playwright
           key: native-adapter-chromium-ubuntu24.04-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
@@ -1618,6 +1649,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1673,6 +1705,7 @@ jobs:
       inputs.batch == true ||
       github.event_name != 'pull_request' ||
       (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
+      github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter'))) &&
       inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'
     concurrency:
@@ -1762,7 +1795,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       # Restore-only: test.yml on main saves this exact tree. The fetch below
       # then re-hashes every file and downloads only what is missing, so a
@@ -1861,7 +1897,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && (!inputs.bisect_sha || hashFiles('.github/actions/restore-pnpm-store/action.yml') != '')
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       # Restore-only: test.yml on main saves this exact tree. The fetch below

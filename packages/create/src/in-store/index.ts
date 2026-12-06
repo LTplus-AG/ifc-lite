@@ -295,3 +295,4 @@ export type { StructuralMemberConnectionOptions } from './_structural-connection
 
 export { getFootprintRoofPlaneParts } from './roof-plane-parts.js';
 export { retireProductShape } from './product-shape-retire.js';
+export { removeProductInStore, removeProductRecorded } from './product-removal.js';

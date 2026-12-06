@@ -548,7 +548,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.warnings()]) normalizeWarnings.add(warning);
+    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.finish(allEntityLines)]) normalizeWarnings.add(warning);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines)); // #9209
 
@@ -718,7 +718,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.warnings()]) normalizeWarnings.add(warning);
+    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.finish(allEntityLines)]) normalizeWarnings.add(warning);
 
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();

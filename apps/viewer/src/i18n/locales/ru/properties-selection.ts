@@ -8,6 +8,7 @@ export const propertiesSelectionRu = {
   "properties.copy.valueLabel": "Скопировать {name}",
   "properties.copy.valueTooltip": "Скопировать {name} (Shift или удержание: скопировать имя=значение)",
   "properties.copy.copied": "Скопировано в буфер обмена",
+  "properties.copy.globalIdUnavailable": "GlobalId этого элемента недоступен",
   "properties.copy.failed": "Не удалось скопировать в буфер обмена",
   "properties.summary.elementCount": {
     one: "{countDisplay} элемент",

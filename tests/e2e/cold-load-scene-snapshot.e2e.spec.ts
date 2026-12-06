@@ -33,6 +33,8 @@ const FIXTURES = ['tests/models/ara3d/C20-Institute-Var-2.ifc', 'tests/models/ar
 const LOAD_TIMEOUT_MS = 180_000;
 // Below the 10 MiB cache tier, so it leaves no entry: it only starts the viewport.
 const WARM_UP_FIXTURE = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
+// Both fixtures are past the small-file tier, so they load as compact GPU records (cache v29): a compact entry
+// stores its paged meshes as their records, and the reopen draws them from pages again without decoding one.
 
 interface LoadSummary {
   spans: string[];
@@ -41,6 +43,8 @@ interface LoadSummary {
   /** Per element: one hash of its meshes' origin, positions, normals, indices and colour bytes, order-independent. */
   elements: [number, string][];
   instanced: { drawn: number | null; gpuBytes: number | null };
+  /** Compact pages drawn, and compact meshes decoded to f32 in this page before the summary read any mesh. */
+  compact: { pages: number; decoded: number } | null;
 }
 
 /** Open the fixture in a fresh page and wait until the load is complete and the store settled. */
@@ -77,6 +81,9 @@ async function summary(page: Page): Promise<LoadSummary> {
   }, null, { timeout: LOAD_TIMEOUT_MS, polling: 100 });
   return page.evaluate(async () => {
     const g = globalThis as Record<string, any>;
+    // Before any mesh is read below (reading a compact mesh's arrays decodes it).
+    const compactStats = g.__ifc_lite_compact_stats__?.();
+    const compact = compactStats ? { pages: compactStats.pages as number, decoded: compactStats.decoded.meshes as number } : null;
     const load = g.__IFC_LITE_LOAD_TRACE__.latest();
     const write = load.spans.find((s: { name: string }) => s.name === 'cache.writeSceneSnapshot');
     const meshes = g.__ifc_lite_viewer_store__.getState().geometryResult?.meshes ?? [];
@@ -95,6 +102,7 @@ async function summary(page: Page): Promise<LoadSummary> {
       snapshotWrite: write ? { ended: write.end !== null, outcome: write.attrs?.outcome ?? null } : null,
       elements: [...perElement].map(([id, hs]) => [id, hs.sort((a, b) => a - b).join('.')] as [number, string]),
       instanced: { drawn: stats?.frame?.instancedDrawn ?? null, gpuBytes: stats?.gpu?.instanced ?? null },
+      compact,
     };
   });
 }
@@ -124,7 +132,7 @@ async function cachedEntries(page: Page): Promise<{ snapshotBytes: number | null
   }));
 }
 
-for (const FIXTURE of FIXTURES) test.describe(`cold load scene snapshot (W2): ${FIXTURE.split('/').pop()}`, () => {
+for (const FIXTURE of FIXTURES) test.describe(`cold load scene snapshot (W2, compact): ${FIXTURE.split('/').pop()}`, () => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
 
   test('a cold load leaves a snapshot on its entry, and the first reopen adopts it with identical output', async ({ context }) => {
@@ -147,6 +155,9 @@ for (const FIXTURE of FIXTURES) test.describe(`cold load scene snapshot (W2): ${
     const reopen = await context.newPage();
     await openFixture(reopen, FIXTURE);
     const warm = await summary(reopen);
+    expect(coldLoad.compact?.pages, 'the cold load drew compact pages, with no flag').toBeGreaterThan(0);
+    expect(warm.compact?.pages, 'the reopen draws compact pages again').toBeGreaterThan(0);
+    expect(warm.compact?.decoded, 'and decoded no compact mesh to f32').toBe(0);
     expect(warm.spans, 'the first reopen is a cache hit').toContain('cache.storeReady');
     expect(warm.spans, 'the first reopen drew the stored scene').toContain('scene.snapshotAdopted');
     expect(warm.spans, 'and did not stream and finalize the hit').not.toContain('scene.finalize');

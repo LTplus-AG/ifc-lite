@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Accept unknown keys in the policy file instead of failing.",
+  "key": "apps/queue-bot/src/core/policy.ts",
+  "mutation": "tests/evidence/queue-bot-policy-strict/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/policy.test.ts"
+}

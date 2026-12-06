@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Honour pause, resume and train outside the queue control issue.",
+  "key": "apps/queue-bot/src/core/commands.ts",
+  "mutation": "tests/evidence/queue-bot-command-control-issue/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/commands.test.ts"
+}

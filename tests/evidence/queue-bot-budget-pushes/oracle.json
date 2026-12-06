@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Never hold a PR for too many Grok Bot pushes in a day.",
+  "key": "apps/queue-bot/src/core/budgets.ts",
+  "mutation": "tests/evidence/queue-bot-budget-pushes/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/budgets.test.ts"
+}

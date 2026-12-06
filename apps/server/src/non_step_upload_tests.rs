@@ -72,6 +72,10 @@ async fn every_upload_route_refuses_input_that_is_not_step() {
             assert_eq!(body["code"], "BAD_REQUEST", "{uri}, {label}: {body}");
             let message = body["error"].as_str().unwrap();
             assert!(message.contains("not an IFC-SPF (STEP) file"), "{uri}, {label}: {message}");
+            // #12196: the message names every header spelling the server accepts, and that case is ignored.
+            for accepted in ["`ISO-10303-21;`", "`ISO 10303-21;`", "`ISO10303-21;`", "any letter case"] {
+                assert!(message.contains(accepted), "{uri}, {label}: {message} lacks {accepted}");
+            }
         }
     }
 }

@@ -26,6 +26,7 @@ import { getContributionCullConfig } from '../../utils/renderCullConfig.js';
 import { getLodScreenPx } from '../../utils/lodConfig.js';
 import { runGpuUpload } from './gpu-upload-guard';
 import { captureAwaitingLiveFrame, noteLiveFrameSubmitted, registerViewportCapture, viewportCaptureOwnsFrame } from '@/lib/viewport-capture';
+import { isFeatureEnabled } from '@/lib/features';
 import { viewportRenderOptions } from './viewport-render-options';
 import { fieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { GpuFramePacer } from './gpuFramePacer';
@@ -110,6 +111,22 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     const measurePass = { ...params, renderer };
     let aborted = false;
     const unregisterCapture = registerViewportCapture(renderer, canvas, () => viewportRenderOptions(renderer, params, false));
+    let unregisterPhotoreal: (() => void) | undefined;
+    let notifyPhotorealFrame: (() => void) | undefined;
+    if (isFeatureEnabled('view.render')) {
+      void import('@/lib/photoreal/photoreal-controls').then((controls) => {
+        if (aborted) return;
+        unregisterPhotoreal = controls.registerPhotorealHost(
+          renderer,
+          () => viewportRenderOptions(renderer, params, false),
+          () => {
+            const state = useViewerStore.getState();
+            return state.cesiumEnabled && state.cesiumAvailable;
+          },
+        );
+        notifyPhotorealFrame = controls.notifyPhotorealFrame;
+      }).catch((error: unknown) => console.error('[photoreal] Could not load Render controls', error));
+    }
 
     // Contribution culling + LOD (issue #1682): resolved once per session —
     // the knobs are load-time A/B switches, not live settings. Only this loop
@@ -229,6 +246,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
         let threw = false;
         try {
           submitted = renderer.renderWithResult(viewportRenderOptions(renderer, params, isContinuousRender, throttle.intervalMs(), contributionCull, lod));
+          if (submitted) notifyPhotorealFrame?.();
         } catch (err) {
           threw = true;
           if (!renderErrorLogged) {
@@ -322,6 +340,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     return () => {
       aborted = true;
       unregisterCapture();
+      unregisterPhotoreal?.();
       if (animationFrameRef.current !== null) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;

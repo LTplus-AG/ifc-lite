@@ -208,10 +208,9 @@ We add:
   consults the active capability set before dispatching. The check is
   centralised; we do not scatter `if (cap)` checks across bridge
   functions.
-- **Time-bounded `fetch`** (planned: v1 `ctx` has no `fetch`, see §6.3).
-  Network fetches via `ctx.fetch` will have a hard ceiling (default 30 s)
-  and a request-count budget (default 60 per activation). Both are configurable per-extension by the user in
-  settings but never raisable by the extension itself.
+- **Time-bounded network requests** (see §6.3).
+  Network fetches via `ctx.bim.network.fetch` are bounded by the request
+  timeout and the extension sandbox's execution deadline.
 
 ## 6. Network egress
 
@@ -229,17 +228,13 @@ The host's fetch is the same `fetch` the page uses. Extensions inherit
 the page's CORS posture. They do not gain authority over the user's
 cookies, credentials, or other origins.
 
-### 6.3 No exfiltration of host secrets
+### 6.3 Network requests from extension commands
 
-**Status:** planned. v1 `ctx` carries only `bim` (see
-[01 §9](./01-extension-model.md#9-the-ctx-object)), so there is no
-`ctx.fetch` yet. The design is a closure that:
-
-- Strips `Cookie` and `Authorization` headers from the request unless
-  the extension declares `network.credentials` (which is not in v1).
-- Refuses to set `Origin` or `Referer` outside the page's own origin.
-- Refuses bodies that contain BYOK key prefixes (`sk-ant-`, `sk-`) as a
-  defence-in-depth check (this is paranoid but cheap).
+Viewer extensions call `ctx.bim.network.fetch(url, options)`. The bridge
+checks the HTTPS hostname against installed grants before sending the
+request. It refuses redirects and applies time and response-size limits.
+The browser transport omits session credentials. Extensions can supply
+an explicit `Authorization` header for a service they have been granted.
 
 ### 6.4 BYOK keys are inaccessible
 

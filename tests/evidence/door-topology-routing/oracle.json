@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Allow disputed doors so the minimum-door route regression must reject a contradictory shortcut.",
+  "key": "rust/processing/src/topology_route.rs",
+  "mutation": "tests/evidence/door-topology-routing/ignore-authored-conflict.oracle.patch",
+  "test": "rust/processing/tests/door_topology.rs"
+}

@@ -15,9 +15,10 @@ import { basename } from 'node:path';
 import { escapeCsvCell } from '@ifc-lite/export';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
-import { createHeadlessContext } from '../loader.js';
+import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, writeOutput, validateLimit } from '../output.js';
 import { exportKernel, exportRetained } from './export-retained.js';
+import { resolveStoreyIds } from './query-storey.js';
 import { export3dm, validateRhinoArgs } from './export-3dm.js';
 import { exportRustFormat } from './export-rust-formats.js';
 import { exportCityJson } from './export-cityjson.js';
@@ -196,7 +197,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     type = normalizeTypeName(type);
   }
 
-  const { bim, store } = await createHeadlessContext(filePath);
+  const { bim, store } = await createReadContext(filePath);
 
   // Build entity query. Whole-model formats (ifcx/usd) skip all filtering so a bad or
   // zero-match filter can't abort the export.
@@ -213,18 +214,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
 
   // B4: --storey filter (applied before limit so --limit restricts storey-filtered results)
   if (storeyFilter && !wholeModelFormat) {
-    const storeys = bim.storeys();
-    const matchedStorey = storeys.find((s: any) =>
-      s.name === storeyFilter ||
-      s.name.toLowerCase().includes(storeyFilter.toLowerCase()) ||
-      String(s.ref.expressId) === storeyFilter
-    );
-    if (!matchedStorey) {
-      const names = storeys.map((s: any) => s.name).filter(Boolean).join(', ');
-      fatal(`Storey "${storeyFilter}" not found. Available: ${names || '(none)'}`);
-    }
-    const contained = bim.contains(matchedStorey.ref);
-    const storeyIds = new Set(contained.map((e: any) => e.ref.expressId));
+    const storeyIds = resolveStoreyIds(bim, storeyFilter);
     entities = entities.filter((e: any) => storeyIds.has(e.ref.expressId));
   }
 

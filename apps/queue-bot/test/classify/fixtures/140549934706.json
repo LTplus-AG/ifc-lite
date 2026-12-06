@@ -1,0 +1,17 @@
+{
+  "id": "140549934706",
+  "runId": 46010135038,
+  "date": "2026-11-27",
+  "queuePr": 11490,
+  "job": "Node tests (shard 1/4)",
+  "failedStep": "Package tests (shard 1/4)",
+  "conclusion": "failure",
+  "logExcerpt": "     ✓ [\"--client\",\"cursor\",\"--\",\"--transport\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--version\"] is refused 0ms\n     × [\"--client\",\"cursor\",\"model.ifc\",\"--\",\"--bridge\"] is refused 4ms\n     ✓ [\"--client\",\"cursor\",\"-v\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--readonly\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--bridge\",\"--bridge-port\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--bridge\",\"--bridge-port\",\"65536\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--bridge-port\",\"9000\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--viewer-port\",\"9000\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--viewer\",\"--viewer-port\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--allow\",\"\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--token\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--read-only-token\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--transport\",\"invalid\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--insecure\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--read-only=true\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--allow\",\"--read-only\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--allow\"] is refused 0ms\n…\n             ~8.28s faster with isolate: false — shared modules are evaluated once per worker instead of once per file\n             learn more: https://vitest.dev/guide/improving-performance#test-isolation\n##[error]AssertionError: expected +0 to be 1 // Object.is equality\n- Expected\n+ Received\n- 1\n+ 0\n ❯ src/install/install.test.ts:499:31\n⎯⎯⎯⎯⎯⎯⎯ Mergify CI ⎯⎯⎯⎯⎯⎯⎯\nTest run ID: 0b28a1221bbf1615 (use it when contacting Mergify support)\n ELIFECYCLE  Test failed. See above for more details.\n##[group]@ifc-lite/sandbox:test\ncache bypass, force executing 5c213e17420d0761\n##[group]@ifc-lite/parser:test\ncache bypass, force executing 47038ec2925c7f36\n Tasks:    0 successful, 3 total\nCached:    0 cached, 3 total\n  Time:    2m22.062s\nFailed:    @ifc-lite/mcp#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Deterministic assertion in a package the PR changed (golden hash, unit, CLI or contract test).",
+  "evidence": "deterministic assertion"
+}

@@ -19,7 +19,7 @@ use crate::step_text::quoted;
 use super::add_types::GlobalId;
 use super::identity::{Identity, Made};
 use super::types::{ExportingApplication, ValidationFinding};
-use super::placement::fmt;
+use super::placement::{check_matrix, fmt};
 use super::props_synth::ref_list;
 use super::tessellation::Emit;
 
@@ -84,6 +84,9 @@ pub struct Skeleton {
     /// as +Y.
     pub true_north: Option<[f64; 2]>,
     pub map_conversion: Option<MapConversion>,
+    /// The site's placement, a rigid row-major matrix in metres as
+    /// [`super::NewPlacement::matrix`]; the building sits at its origin.
+    pub site_placement: Option<[[f64; 4]; 4]>,
     /// The application writing the file. Present, it owns the project, site,
     /// building and their aggregations (`ADDED`) and the header names it, the
     /// same way [`super::PlanContext::application`] does for a plan.
@@ -125,8 +128,9 @@ fn length_unit(emit: &mut Emit, name: &str, metres: f64, metre: u32) -> Result<u
 /// agreement is not reported here; [`skeleton_with_findings`] reports it.
 ///
 /// # Errors
-/// A number is not finite, a direction is zero length, the three roots do
-/// not have distinct GlobalIds, `crs_name` is empty, or an
+/// A number is not finite, a direction is zero length, the site placement
+/// is not a rotation and a translation, the three roots do not have distinct
+/// GlobalIds, `crs_name` is empty, or an
 /// [`ExportingApplication`] is given whose change time cannot be attributed.
 pub fn skeleton(s: &Skeleton) -> Result<Vec<u8>, String> {
     build(s, true).map(|(bytes, _)| bytes)
@@ -223,7 +227,10 @@ fn build(s: &Skeleton, strict: bool) -> Result<(Vec<u8>, Vec<ValidationFinding>)
         ],
     )?;
 
-    let site_a2p = emit.identity_placement()?;
+    let site_a2p = match &s.site_placement {
+        Some(m) => emit.axis_placement(m)?,
+        None => emit.identity_placement()?,
+    };
     let site_placement = emit.record(
         "IFCLOCALPLACEMENT",
         &[("RelativePlacement", format!("#{site_a2p}"))],
@@ -373,6 +380,9 @@ fn check(s: &Skeleton) -> Result<(), String> {
             [m.x_axis_abscissa, m.x_axis_ordinate],
             "the map conversion's X axis",
         )?;
+    }
+    if let Some(m) = &s.site_placement {
+        check_matrix(m).map_err(|e| format!("the site {e}"))?;
     }
     Ok(())
 }

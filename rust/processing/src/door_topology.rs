@@ -1,0 +1,268 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Read-only geometry evidence for room connections through hosted doors.
+
+use std::collections::BTreeMap;
+use ifc_lite_geometry::{
+    space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal},
+    space_volume::SpaceVolume,
+    Mesh,
+};
+use serde::Serialize;
+
+use crate::spatial_topology::SpatialTopology;
+use crate::{process, Features, ProcessingRequest};
+
+#[derive(Debug, Serialize)]
+pub struct DoorTopology {
+    pub spaces: Vec<u32>,
+    pub doors: Vec<DoorEvidence>,
+    pub unavailable_spaces: Vec<u32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DoorEvidence {
+    pub door: u32,
+    pub opening: Option<u32>,
+    pub routing_eligible: bool,
+    pub authored_boundaries: Vec<AuthoredBoundary>,
+    pub host: Option<u32>,
+    pub spaces: Option<[u32; 2]>,
+    pub sides: Option<[Option<u32>; 2]>,
+    pub status: DoorStatus,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorStatus {
+    Connected,
+    Unresolved,
+    Ambiguous,
+    MissingUniqueOpening,
+    MissingUniqueHost,
+    UnusableOpening,
+    BlockedAperture,
+    UnavailableHostGeometry,
+    IncompleteSpaceCoverage,
+    WorkLimit,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AuthoredBoundary {
+    pub relationship: u32,
+    pub space: u32,
+}
+
+#[path = "door_topology_inputs.rs"]
+mod inputs;
+pub use inputs::DoorTopologyInputs;
+use inputs::unique_id;
+
+/// Analyze using the canonical processing pass. Host vertex visits and probe
+/// triangle tests share one budget across doors, in ascending EXPRESS ID order.
+pub fn analyze_door_topology(content: &[u8], triangle_budget: usize) -> DoorTopology {
+    analyze_topology(content, triangle_budget, false).doors
+}
+
+pub(crate) fn analyze_topology(
+    content: &[u8],
+    mut triangle_budget: usize,
+    spatial: bool,
+) -> SpatialTopology {
+    let mut inputs = DoorTopologyInputs::default();
+    let mut request = ProcessingRequest::default()
+        .features(
+            Features::default()
+                .properties(false)
+                .presentation_layers(false),
+        )
+        .retain_meshes(true);
+    request.door_topology = true;
+    request.spatial_topology = spatial;
+    let result = process(content, &request, &mut inputs);
+
+    let mut meshes = BTreeMap::new();
+    for part in result.meshes {
+        let entry = meshes.entry(part.express_id).or_insert_with(Vec::new);
+        entry.push(Mesh {
+            positions: part.positions,
+            indices: part.indices,
+            origin: part.origin,
+            ..Mesh::default()
+        });
+    }
+    let mut rooms = Vec::new();
+    let mut unavailable_spaces = Vec::new();
+    let spaces: Vec<_> = inputs.spaces.into_iter().collect();
+    for &id in &spaces {
+        if let Some(solid) = unique_mesh(meshes.get(&id)).and_then(SpaceVolume::new) {
+            rooms.push((id, solid));
+        } else {
+            unavailable_spaces.push(id);
+        }
+    }
+    let doors = inputs
+        .doors
+        .into_iter()
+        .map(|(door, openings)| {
+            let opening = unique_id(&openings);
+            let host = opening
+                .and_then(|id| inputs.hosts.get(&id))
+                .and_then(unique_id);
+            let mut evidence = DoorEvidence {
+                door,
+                opening,
+                routing_eligible: false,
+                authored_boundaries: inputs.authored.remove(&door).unwrap_or_default(),
+                host,
+                spaces: None,
+                sides: None,
+                status: DoorStatus::MissingUniqueOpening,
+            };
+            let Some(opening) = opening else {
+                return evidence;
+            };
+            let Some(host) = host else {
+                evidence.status = DoorStatus::MissingUniqueHost;
+                return evidence;
+            };
+            if inputs.recesses.contains(&opening) {
+                evidence.status = DoorStatus::BlockedAperture;
+                return evidence;
+            }
+            let portal = meshes.get(&opening).and_then(|parts| opening_portal(parts));
+            evidence.status = DoorStatus::UnusableOpening;
+            if let Some(portal) = portal {
+                evidence.status = if unavailable_spaces.is_empty() {
+                    let host_parts = meshes.get(&host).map_or(&[][..], Vec::as_slice);
+                    evaluate(portal, host_parts, &rooms, &mut triangle_budget, &mut evidence)
+                } else {
+                    DoorStatus::IncompleteSpaceCoverage
+                };
+            }
+            evidence.routing_eligible = evidence.routing_spaces().is_some();
+            evidence
+        })
+        .collect();
+    let doors = DoorTopology {
+        spaces,
+        doors,
+        unavailable_spaces,
+    };
+    let unavailable = crate::spatial_topology::unavailable_regions(&doors.unavailable_spaces, &meshes);
+    let evidence = crate::spatial_topology::analyze_products(
+        inputs.products,
+        &meshes,
+        &rooms,
+        unavailable.as_deref(),
+        &mut triangle_budget,
+    );
+    // A door that stopped at the work limit also makes the graph partial,
+    // even when every later product finished within the remaining budget.
+    let work_limit_reached = evidence.work_limit_reached || doors.work_limit_reached();
+    SpatialTopology {
+        doors,
+        occupancy: evidence.occupancy,
+        shared_walls: evidence.shared_walls,
+        circulation: evidence.circulation,
+        work_limit_reached,
+    }
+}
+
+fn evaluate(
+    portal: SpacePortal,
+    host: &[Mesh],
+    rooms: &[(u32, SpaceVolume<'_>)],
+    budget: &mut usize,
+    evidence: &mut DoorEvidence,
+) -> DoorStatus {
+    match portal.probe_through_host(host, rooms, budget) {
+        Err(PortalRefusal::BlockedAperture) => DoorStatus::BlockedAperture,
+        Err(PortalRefusal::UnavailableHostGeometry) => DoorStatus::UnavailableHostGeometry,
+        Err(PortalRefusal::WorkLimit) => DoorStatus::WorkLimit,
+        Err(PortalRefusal::InvalidPortal) => DoorStatus::UnusableOpening,
+        Ok(sides) => {
+            evidence.sides = Some(sides.map(|side| match side {
+                PortalSide::Room(id) => Some(id),
+                PortalSide::NoRoom | PortalSide::Ambiguous => None,
+            }));
+            evidence.spaces = connected_rooms(sides);
+            if evidence.spaces.is_some() {
+                DoorStatus::Connected
+            } else if sides.contains(&PortalSide::Ambiguous) {
+                DoorStatus::Ambiguous
+            } else {
+                DoorStatus::Unresolved
+            }
+        }
+    }
+}
+
+fn unique_mesh(meshes: Option<&Vec<Mesh>>) -> Option<&Mesh> {
+    match meshes?.as_slice() {
+        [mesh] => Some(mesh),
+        _ => None,
+    }
+}
+
+pub(crate) fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
+    let origin = parts.first()?.origin;
+    // Express each part in the first part's frame before fitting the opening.
+    let points = || {
+        parts.iter().flat_map(|part| {
+            let offset: [f64; 3] = std::array::from_fn(|axis| part.origin[axis] - origin[axis]);
+            part.positions.chunks_exact(3).map(move |xyz| {
+                std::array::from_fn::<_, 3, _>(|axis| f64::from(xyz[axis]) + offset[axis])
+            })
+        })
+    };
+    let mut count = 0;
+    let mut sum = [0.; 2];
+    for point in points() {
+        if point.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        count += 1;
+        sum[0] += point[0];
+        sum[1] += point[1];
+    }
+    if count == 0 {
+        return None;
+    }
+
+    let mean = sum.map(|value| value / f64::from(count));
+    let (xx, xy, yy) = points().fold((0., 0., 0.), |(xx, xy, yy), p| {
+        let x = p[0] - mean[0];
+        let y = p[1] - mean[1];
+        (xx + x * x, xy + x * y, yy + y * y)
+    });
+    let angle = 0.5 * (2. * xy).atan2(xx - yy);
+    let (sin, cos) = angle.sin_cos();
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for [x, y, z] in points() {
+        let projected = [cos * x + sin * y, -sin * x + cos * y, z];
+        for axis in 0..3 {
+            low[axis] = low[axis].min(projected[axis]);
+            high[axis] = high[axis].max(projected[axis]);
+        }
+    }
+    let [width, depth, height] = std::array::from_fn(|i| high[i] - low[i]);
+    if width < 1.25 * depth || depth < 0.01 || height < 0.01 {
+        return None;
+    }
+    let [x, y, z] = std::array::from_fn(|i| (high[i] + low[i]) / 2.);
+    Some(SpacePortal {
+        center: [
+            origin[0] + cos * x - sin * y,
+            origin[1] + sin * x + cos * y,
+            origin[2] + z,
+        ],
+        across: [cos, sin],
+        width,
+        depth,
+        height,
+    })
+}

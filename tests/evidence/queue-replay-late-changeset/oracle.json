@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "The replay stops dropping late-changeset false positives, so the bot ejects PRs that Mergify's stack falsely failed.",
+  "key": "scripts/queue/lib/sim-ci.mjs",
+  "mutation": "tests/evidence/queue-replay-late-changeset/behaviour.oracle.patch",
+  "test": "scripts/queue/replay-engine.test.mjs"
+}

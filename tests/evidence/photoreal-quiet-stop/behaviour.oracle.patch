@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-host.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-host.ts
+@@ -103,7 +103,7 @@
+       throw error;
+     }
+   })().catch((error: unknown) => {
+-    throw error;
++    if (generation === ticket) throw error;
+   }).finally(() => {
+     if (starting === attempt) starting = null;
+     notify();

@@ -12,6 +12,7 @@ import { fixtureModel } from '@/test/store-fixture';
 import { changeOperations } from './change-operations.js';
 import { revertChangeOperation } from './revert-change-operation.js';
 import { startWorkflowRun } from '@/lib/flow/run-session';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
 import { inverseMutationTargets } from '@/store/slices/mutation-inverse-registry';
 
 const original = useViewerStore.getState();
@@ -164,4 +165,15 @@ test('#6612 workflow capture refuses native edits and reversal without changing 
     assert.deepEqual(revertChangeOperation(useViewerStore, operation), { ok: true, mode: 'undo' });
     assert.equal(views.get('A')!.getPropertyValue(101, 'Pset_Test', 'Status'), null);
   } finally { run.release(); }
+});
+
+test('#12340 a Revert during a layer publish names the publish, in a shared room too', async () => {
+  await install(['A']);
+  useViewerStore.getState().setProperty('A', 101, 'Pset_Test', 'Status', 'published', PropertyValueType.Label);
+  const operation = rows()[0];
+  useViewerStore.setState({ collabRoomId: 'shared-room' });
+  await whileLayerPublishes(useViewerStore, async () => {
+    assert.deepEqual(revertChangeOperation(useViewerStore, operation), { ok: false, reason: 'layer-publishing' });
+  });
+  assert.deepEqual(revertChangeOperation(useViewerStore, operation), { ok: false, reason: 'shared-room' });
 });

@@ -63,6 +63,11 @@ export function createBimSandboxFactory(opts: SandboxFactoryOptions): RuntimeSan
       const sandbox = await createSandbox(gatedSdk, {
         permissions: createOpts.permissions,
         limits: createOpts.limits,
+        network: {
+          grants: createOpts.grants ?? [],
+          // Even a grant for the viewer's own origin carries no session credentials.
+          transport: (url, init) => fetch(url, { ...init, credentials: 'omit' }),
+        },
       });
       return new BimSandboxHandle(sandbox);
     },

@@ -31,7 +31,7 @@ import { GPUSectionCutter } from './gpu-section-cutter.js';
 import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.js';
 import { DrawingSession } from './drawing-session.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
-import { generateWithOpeningSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -244,7 +244,9 @@ export function createSectionConfig(
  * the cut, or a {@link StoreyCut} height above a storey floor, which is moved
  * into that frame with {@link storeyCutElevation}. With `openingSymbols`, a
  * door swing uses the element's total height and a window frame requires a
- * mesh piece that spans the cut.
+ * mesh piece that spans the cut. With `stairArrows`, each drawn stair flight
+ * that rises along one straight run gets a walking-line UP arrow over its drawn
+ * treads; see {@link PlanSymbolOptions.stairArrows} (#12694).
  */
 export async function generateFloorPlan(
   meshes: MeshData[],
@@ -260,7 +262,7 @@ export async function generateFloorPlan(
     const config = createSectionConfig('y', cutY, { projectionDepth: 3, scale: 100 });
     // Select the Model-view meshes first: dropping symbolized doors and windows
     // must not change which type-library geometry generate() keeps.
-    return await generateWithOpeningSymbols(selectModelMeshes(meshes), config, options, (drawn) => generator.generate(drawn, config, options));
+    return await generateWithPlanSymbols(selectModelMeshes(meshes), config, options, (drawn) => generator.generate(drawn, config, options));
   } finally {
     generator.dispose();
   }

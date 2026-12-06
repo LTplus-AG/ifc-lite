@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop treating a failed setup step as infra, so runner setup failures blame the PR.",
+  "key": "apps/queue-bot/src/core/classify.ts",
+  "mutation": "tests/evidence/queue-bot-classify-setup/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/classify.test.ts"
+}

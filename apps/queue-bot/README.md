@@ -1,0 +1,359 @@
+# @ifc-lite/queue-bot
+
+This private workspace package implements a merge queue as a Cloudflare Worker. Its readiness rules and batching policy are configured in [the queue policy](../../.github/queue-bot.yml). The [deployment workflow](../../.github/workflows/queue-bot-deploy.yml) is gated by the repository variable `QUEUE_BOT_DEPLOY_ENABLED`.
+
+## What exists
+
+| Task | Module | What it does |
+|---|---|---|
+| C-1 | `src/core/policy.ts` | Strict parser for `.github/queue-bot.yml`. An unknown key, a wrong type, an invalid regex or a malformed hook tuple throws `PolicyError`, and the error names the path. |
+| C-2 | `src/core/readiness.ts` | Checks a PR against the readiness rules in a fixed order and returns the first one that blocks. That reason becomes the `Queue` check title. |
+| C-3 | `src/core/plan.ts`, `plan-batches.ts`, `plan-context.ts`, `order.ts`, `glob.ts` | The state machine. |
+| C-3 | `src/core/memory.ts` | Pure reducers for outcomes that only the runtime learns. |
+| C-4 | `src/core/classify.ts` | Maps a failed job to `pr`, `flake-suspect`, `infra` or `unknown`. |
+| C-5 | `src/core/plan-failure.ts`, `plan-eject.ts` | Failure policy: rerun a flake suspect once, infra circuit breaker, `classify_unknown` decision, eject a real failure. |
+| C-10 | `scripts/queue/replay.mjs`, `collect-history.mjs`, `metrics.mjs` | Replays a recorded Mergify week through `step()` and reports the differences. See "Replay" below. |
+
+`src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
+The GitHub side lives in `src/github/` (client, tree builder, merge path).
+
+## How a tick works
+
+```
+World ──▶ step(world) ──▶ { actions, memory }
+               │
+               └─ plan(world) = step(world).actions
+```
+
+1. The runtime reads a `World`, calls `step`, and applies the actions.
+2. Once those actions have been applied, the runtime persists `memory`.
+3. Some outcomes are known only at apply time: the tree builder's tip and trees, a conflict, a merge that passed its tree check, a tree mismatch.
+   The runtime records them with the reducers in `memory.ts`: `recordBuild`, `recordMerge`, `pauseQueue` and `resumeQueue`.
+   The next tick plans from the result.
+4. `plan` never assumes that a mutating action succeeded. Its actions are idempotent per `(batchId, pr, headSha, kind)`.
+   For example, `mergeEntry` is emitted again on every tick until `recordMerge` runs.
+
+### State machine
+
+A PR moves through these states: WAITING → admit hook → QUEUED → TESTING → MERGED, or EJECTED and back to WAITING.
+
+- **Readiness.** A PR stays in WAITING until it is ready. Each change of reason posts a new `Queue` check. An unchanged check is not posted again.
+- **Workflow changes.** ifc-lite is public, so GitHub cannot block pushes to workflow files. A PR whose changed files include `.github/workflows/**` is held with the check title `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)` until a maintainer confirms. See [Workflow-change hold](#workflow-change-hold).
+- **Admission.** A PR that becomes ready triggers the `admit` decision request. A PR labelled `risk:high` triggers `admit_high_risk` instead, which has no deadline and defaults to `hold`.
+  The deadline default applies on timeout. If the kill switch reads `on` or `unknown`, the default applies at once and no request is made.
+- **Ordering.** The order is hotfix (the `queue:hotfix` label), then release train (head branch `changeset-release/*`), then high (`/queue priority`), then normal.
+  Within one rank, PRs go first in, first out by the time they became ready, and the lower PR number breaks a tie.
+- **Batches.** Each batch holds one PR. Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
+  A batch is built only once the batch below it has a tip.
+- **Singletons.** A PR touching `singletons.paths` (for example `tests/perf-ratchets/**`) runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
+- **Release trains.** A release-train PR (head branch `changeset-release/*`) is only built on `main` itself, never stacked on another batch. It waits at the head of the queue until the running batches finish, holding the freed slot so nothing behind it starts first. Ordinary PRs may stack on it. Stacked on a batch that adds a changeset, its tree would carry a changeset it did not consume, and test.yml's late-changeset gate (`scripts/check-release-late-changesets.mjs`) would refuse it. Mergify gets the same result by interrupting the running checks (`allow_checks_interruption`); the bot waits instead, so no lane's work is thrown away.
+- **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree the batch tested (`expectTree`).
+  After a merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid.
+- **Ejection.** These events eject a PR, delete the batch's ref and rebuild every batch stacked above it:
+  - a red required check on the queue ref (`ci-failure`, evidence: job, step, log URL);
+  - a tree-builder conflict (`conflict`);
+  - a non-transient readiness loss mid-test, such as a new thread or a failed check (`not-ready`).
+
+  After a `ci-failure` or a `conflict`, the same head is not admitted again; a new push resets the PR.
+- **No ejection.** In these cases the batch is dropped and the PR goes back to WAITING without an eject:
+  - a head push or `queue:hold` mid-test;
+  - unlabelling or closing the PR (its `Queue` check gets one closing update);
+  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert). A batch whose required checks have already passed is not timed out, unless a pending PR-side readiness signal holds the merge past a 15-minute grace, after which the batch is dropped and the PR keeps its place;
+  - a stale base.
+
+  Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.
+- **`main` moved outside the queue.** The queue takes a safety pause (cause `base-moved`) and sends a paging alert. Nothing builds or merges until a human lifts the safety pause.
+  That resume adopts the current `main`, and the next tick rebuilds the batches on it. `main` is checked on every tick, so a resume that adopted a stale `main` pauses again at once.
+- **Pauses.** See [Pause semantics](#pause-semantics).
+- **`QUEUE_ENABLED` off (report-only, shadow mode).** Mutating actions come out as `{ kind: 'shadow', would }` and are never executed. They feed the replay diff (C-10).
+  `Queue` checks and decision requests continue. The queue follows `main` instead of pausing, because Mergify is the one merging.
+  Batches that were already running are left untouched and merge nothing.
+- **Kill switch.** When it reads `on` or `unknown`, there are no `emitEvent` or `requestDecision` actions. Events are also filtered by `grok.relay_events`.
+
+### Pause semantics
+
+A pause has a kind, and the kind decides what still happens. `memory.pause` holds one slot per kind, `{ manual, safety }`, so lifting one never lifts the other.
+
+| Kind | Set by | New batches | Running and green batches | Lifted by |
+|---|---|---|---|---|
+| `manual` | `/queue pause`, or a Grok `pause_resume` decision (`source: 'command' \| 'grok'`) | Not started | Finish and merge in stack order when green | `resumeQueue({ scope: 'manual' })`: `/queue resume` or a Grok decision |
+| `safety` | A tree mismatch after a merge (`tree-mismatch`), `main` moved outside the queue (`base-moved`), the infra circuit breaker (`breaker`), a merge whose outcome is unknown (`merge-unknown`) | Not started | Nothing merges | `resumeQueue({ scope: 'safety', baseSha })` only: the explicit human resume |
+
+- If both are set, safety wins (`activePause`).
+- A manual resume, from a human or from Grok, never lifts a safety pause. The runtime calls the safety resume only for an unmarked comment by a maintainer. A Grok decision never lifts one.
+- A safety resume adopts `baseSha` as `main`. If `main` is still diverged from that sha, the next tick takes a new `base-moved` safety pause and pages again.
+- `pauseQueue` keeps the first reason and time of a kind that is already set.
+- The `pause` and `resume` actions carry `scope: 'manual' | 'safety'`.
+- Check titles name the governing pause: `(queue paused: <reason>)` for queued PRs, `(queue paused: <reason>; merges when green)` for a running batch, and `(queue safety-paused: <reason>; nothing merges until a maintainer resumes)` under a safety pause.
+
+### Workflow-change hold
+
+ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows/**`. The queue holds such PRs instead.
+
+- **Policy.** `readiness.workflow_changes` is `require_maintainer_confirm` (the default when the key is missing) or `allow`. Top-level `maintainers` lists the GitHub logins that may confirm.
+  `require_maintainer_confirm` with no maintainer fails the strict parser.
+- **Rule.** Readiness rule `workflow-change` runs after `draft` and `fork-workflows` and before `hold`. It blocks, with status `held`, when the PR changes `.github/workflows/**` and `PrState.workflowApproval` is not valid.
+  The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
+- **Valid confirmation.** `workflowApproval` is `{ by, atHeadSha, grokRun }` or null, and the GitHub layer fills it from the latest `/queue approve-workflows` comment. It counts only when all of these hold:
+  - `by` is in `maintainers` (compared case-insensitively);
+  - `grokRun` is null, meaning the comment carries no hidden `<!-- grok-bot-run: ... -->` marker;
+  - `atHeadSha` equals the current head, meaning the comment came after that head was pushed. A later push voids it.
+- **Not here.** Reading the comment from GitHub is the GitHub layer's job, and parsing the command is C-6. `src/core` only consumes the field.
+- **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
+
+### Review signal
+
+Readiness reads what Mergify gates on today (`.mergify.yml` `merge_protections_settings.auto_merge_conditions`): `PR review signal` green, zero unresolved review threads, and `PR viewer selection` neither failing nor pending. `CLA` and `PR review signal` are `readiness.required_pr_checks`; both are also required by the `main` ruleset.
+
+`readiness.require_review_posted_at_head` (optional, default `false`) additionally waits for the `Review posted` check run (job `review-posted` in `.github/workflows/claude-review.yml`) to be green on the PR's current head. It is off on ifc-lite because Mergify does not require it either; turn it on to make the queue stricter than Mergify. The check is bound to the head because it is read from the head commit's `statusCheckRollup` and a rollup for any other commit is ignored.
+
+Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:
+
+- `CLA` reports two check runs on every head, one `SKIPPED` and one `SUCCESS`. Duplicates fold to the worst state, and `skipped` now ranks below `success`, so a skipped duplicate no longer hides the success (before, no ifc-lite PR could ever become ready). `skipped` alone is still not green.
+- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages) in batches shared across PRs. Follow-up pages are skipped for draft and held PRs that are not in an active batch, because readiness stops before it reads checks. A check it never reads stays missing, which is not green.
+
+### Failure classes (C-4)
+
+Each signature is a case-insensitive regex. It is tested against `"<job>:<failed step>"` and against the failed step's log excerpt.
+
+| Class | When |
+|---|---|
+| `infra` | An `infra_signatures` match, a failure in one of the `setup_steps`, or `cancelled` with no failed step |
+| `flake-suspect` | A `flake_signatures` match |
+| `pr` | A named step failed, its log excerpt was read, and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
+| `unknown` | Everything else, for example `timed_out`, a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
+
+**A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
+
+For a whole batch, the strongest class across its failed jobs wins, in this order: `pr`, then `unknown`, then `flake-suspect`, then `infra`. A batch is therefore `infra` only when every failure is infra.
+The failure policy that acts on these classes is C-5, below.
+
+### Failure policy (C-5)
+
+`src/core/plan-failure.ts` runs when a required check on a batch tip is red. The reader fetches a log excerpt for the failed jobs, required jobs first (`src/github/job-logs.ts`: 40 lines from 10 above the first failure marker, then the log's last 12 lines, where the runner's `##[error]Process completed with exit code N.` sits). The batch is then classified and:
+
+| Class | What happens |
+|---|---|
+| `flake-suspect` | `rerunFailed` for each failed run, once per (batch, run). The batch stays TESTING. A green next attempt merges; a red one is `pr` ("failed again after one rerun"). With `rerun_flake_once: false` it ejects at once. |
+| `infra` | Never ejects. `counters.consecutiveInfra` goes up. At `infra_breaker_consecutive` the breaker sets a safety pause (cause `breaker`), pages, and drops the batch; every PR keeps its place and is rebuilt after the human safety resume. Below the threshold the failed jobs are rerun once; infra again after that rebuilds the batch (PRs keep their place). A merge or a `pr` failure resets the count. |
+| `unknown` | A `classify_unknown` decision with the policy default (`[300, pr]` on ifc-lite). The batch waits. The answer, the default at the deadline, or the default at once when the kill switch is on, is acted on as its class (`flake` → rerun once, `infra` → infra path, anything else → `pr`). |
+| `pr` | Eject the culprit with evidence; batches above are rebuilt without it. |
+
+**A job GitHub still shows running.** A job counts as finished once it has a conclusion or its run is `completed` (a job with no conclusion in a completed run counts as `cancelled`). GitHub's jobs API has reported a job `in_progress` with `conclusion: failure` for over an hour while its run was completed (sandbox run 46712379857). A rerun is asked only once the run reads `completed`; a 403 "already running" after that counts as a refused request, so after `MAX_RERUN_REFUSALS` (3, spaced 30/60/120 s) infra rebuilds the batch (never ejects) and a flake suspect is `pr`, each with an alert saying GitHub kept refusing. `batch_timeout_min` bounds every wait.
+
+Each failed run attempt is acted on once: `BatchMemory.failures` records the action under `<runId>#<attempt>`, so the same red attempt read on the next tick, before GitHub shows the rerun, changes nothing. `BatchMemory.reruns` holds the runs already rerun. Both are optional, so older stored memory loads.
+
+**Job-log download.** `GET /repos/{o}/{r}/actions/jobs/{id}/logs` needs the App's `actions: read` (the App has `actions: write`, which includes it), takes `Accept: application/vnd.github+json` (GitHub answers `text/plain` with 415, which is how every excerpt was lost on the sandbox) and answers 302 to a signed blob URL valid for one minute. The reader asks with `redirect: 'manual'`, then fetches the `Location` with no `Authorization` and no GitHub headers; a direct 200 body is read too. It keeps the first 1 MiB and the last 64 KiB, stops reading after 8 MiB and then fetches the real end with a `Range` request. A failure is kept with its stage (`logs-request`, `redirect`, `blob-fetch`, `parse`) and HTTP status in the job's `logError`; that and the first marker line (`logMarker`, trimmed and scrubbed of tokens, signed-URL signatures and emails) are written to `ci_runs.jobs_json`, and the stage appears in the classification rule recorded with the decision.
+
+**`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
+
+## Replay (C-10)
+
+```
+node scripts/queue/collect-history.mjs --from 2026-11-24 --to 2026-12-01T15:21:02Z   # read-only gh api, cached in the temp dir
+node scripts/queue/metrics.mjs                     # Mergify's headline numbers from the timeline
+node scripts/queue/replay.mjs [--strict-checks]    # the bot on the same week, as a markdown report
+```
+
+- `test/replay/week-2026-11-24.json.gz` is the recorded week. It holds public PR metadata only: label events, head pushes, check results and queue runs.
+- `test/replay/mini-timeline.json` is a hand-built fixture for the tests in `scripts/queue/*.test.mjs`.
+- The replay plays the runtime:
+  - builds always succeed;
+  - each queue-ref run returns the outcome Mergify recorded for the same PR head;
+  - when the core asks for a rerun, the simulator consumes the next outcome for
+    that head on the same run ID;
+  - the recording includes failed step names but no log excerpts. Failures
+    without a matching signature use the core’s default decision path;
+  - stack-caused failures are dropped: late-changeset false positives, failures beside a PR ahead that failed, and cancelled runs.
+- Admission decisions are answered `admit`, and merges happen at once.
+- The report counts CI attempts on both sides. A simulated retry keeps the same run ID
+  and contributes another attempt. A verdict counts only when the attempt starts and
+  settles inside the window before or at discard. At a tied tick, settlement counts
+  because the core sees the completed jobs before discarding the ref.
+- The report explains every class of divergence.
+
+## Data model changes from the build plan
+
+`src/core/world.ts` follows the build plan's WS-C sketch, with these refinements:
+
+- **`PrState`**
+  - New `headRef`, to detect release-train PRs.
+  - New `forkWorkflowsApproved`, for the readiness rule on fork PRs whose workflows are not yet approved.
+  - New `workflowApproval` (`{ by, atHeadSha, grokRun } | null`), for the workflow-change hold.
+- **`RunState` and `JobState`**
+  - These are defined here: run id, head sha, ref, attempt, status and jobs.
+  - Each job has a name, status, conclusion, `failedStep`, `logExcerpt` and `url`.
+- **`Command`**
+  - Holds the raw `/queue` comment.
+  - Parsing it is C-6 (`commands.ts`, not in this PR), and `plan` does not read commands yet.
+- **`Action`**
+  - `buildBatch` carries `ref` as well as `base`, and `base` is a commit sha.
+  - `queueCheck` carries `headSha` and `title` (the one blocking reason) as well as `summary`.
+  - `requestDecision` carries a `decisionId`.
+  - `startTrain` uses `train` instead of `kind2`.
+  - `pause` and `resume` carry `scope` (`manual` or `safety`).
+  - New action `shadow` for report-only mode.
+  - New type `MutatingAction` names the action kinds that report-only mode suppresses.
+- **`DoMemory`**
+  - Spelled out: `baseSha`, `baseEquivalent`, `pause` (`{ manual, safety }`, see [Pause semantics](#pause-semantics)), `batches` (`BatchMemory`, in stack order), `entries` (per-PR `EntryMemory`), `decisions`, `priorities`, `lastCheck` and `counters`.
+- **`EjectReason`**: `ci-failure`, `conflict` or `not-ready`.
+- **Optional policy keys** with defaults:
+  - `failure.flake_signatures` defaults to `[]`;
+  - `failure.setup_steps` defaults to `Set up job`, `Set up runner`, `Initialize containers`;
+  - `readiness.workflow_changes` defaults to `require_maintainer_confirm`, and `maintainers` defaults to `[]`. Both are set in `.github/queue-bot.yml`, which differs from build plan §4.1 only by these two keys.
+
+## Commands and Grok budgets (C-6, G-5)
+
+Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
+
+### `/queue` commands (`src/core/commands.ts`, `src/core/plan-commands.ts`)
+
+`World.commands` holds the unprocessed `/queue` comments; `step` applies them first, oldest first, before the state machine runs. Every command that is not ignored gets exactly one `comment` action in reply.
+
+| Command | Where | Who | Effect |
+|---|---|---|---|
+| `/queue hold [reason]` · `/queue release` | PR | write | `label` action adds / removes `queue:hold`, also applied to this tick's PR copy |
+| `/queue priority hotfix\|high\|normal` | PR | write | `DoMemory.priorities` |
+| `/queue retry` | PR | write | Clears `ejectedHead` so an ejected head is rebuilt; a marked retry counts against `max_attempts_per_finding` per head |
+| `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; late answers are ignored with a reply |
+| `/queue pause [reason]` · `/queue resume` | control issue | write | Manual pause (`source: grok` when marked) |
+| `/queue resume safety` | control issue | maintainer, unmarked | Lifts the safety pause and adopts `main` as it is now |
+| `/queue approve-workflows` | PR | maintainer, unmarked | Feeds `PrState.workflowApproval` at `Command.prHeadSha`; refused when that is not the current head |
+| `/queue train weekly\|hotfix` | control issue | write; `hotfix` maintainer, unmarked | `startTrain` |
+| `/queue status` | anywhere | anyone | Snapshot reply |
+
+- **What counts as a command.** A line that starts with `/queue`, outside fenced or indented code, inline code, block quotes and HTML comments. "please /queue force" mentions a command; it is not one and gets no reply. Only the first command line of a comment runs.
+- **Unknown verbs** (`merge`, `force`, `skip`, `bypass`, anything else) are rejected with the list of valid commands. There is no verb that merges.
+- **Marker.** A comment is Grok's when `Command.grokRun` is set *or* the body carries `<!-- grok-bot-run: <id> -->`. With the kill switch `on` or `unknown`, such commands are dropped with a reply, whatever the verb.
+- **Order of checks:** not a command → ignore; marked + kill switch → drop; malformed → reject; write permission (except `status`); location (global verbs only on the control issue, PR verbs only on a PR); maintainer-only verbs need `policy.maintainers` and no marker.
+- **Replies** never contain a line starting with `/queue` (`safeReply`), so the bot cannot read its own reply as a command. The GitHub layer should still skip the App's own comments.
+- **Report-only mode.** Label, pause, resume and train actions are shadowed as usual; replies still go out and say that the queue is not acting yet.
+- **Idempotency** (a comment applied twice after a restart) is the runtime's job (D-5 idempotency keys); `step` treats `World.commands` as unprocessed.
+
+### Grok budgets (`src/core/budgets.ts`)
+
+Counted from `PrState.grokCommits`: commits with a `Grok-Bot-Run:` trailer, plus an optional `Grok-Bot-Finding:` trailer, filled by the GitHub layer (`parseGrokTrailers` reads both). Limits come from policy `grok.*`; over means strictly more than the limit.
+
+| Budget | Counted as |
+|---|---|
+| `max_pushes_per_pr_per_day` | Grok commits in the last 24 h, rolling (commits, not pushes: conservative) |
+| `max_attempts_per_finding` | Distinct Grok runs per `Grok-Bot-Finding` value; commits without it count only towards the other two |
+| `max_concurrent_fixes` | PRs with a Grok commit in the last hour; the fixes that started last are held |
+
+Over budget, the PR gets `queue:hold` (shadowed in report-only mode) and one comment. While it stays over, the label is put back silently if removed. Only an unmarked `/queue release` by a writer lifts a budget hold; Grok commits up to that moment stop counting (`GrokMemory.budgetAcks`). A marked release is refused.
+
+### Stray refs
+
+The sweep also covers the staging namespace the tree builder uses: `queue/main/` → `queue-build/main/` (`stagingPrefix`). The staging ref of an active batch is kept. `World.queueRefs` must list both namespaces.
+
+### Data model additions
+
+- `Command.prHeadSha?` (head when the comment was made), `PrState.grokCommits?` (`GrokCommit[]`) and `DoMemory.grok?` (`GrokMemory`: budget holds, acks, retries) are optional, so worlds and stored memory without them still load.
+- New actions: `label` (mutating) and `comment` (not mutating).
+
+## Not yet covered
+
+- Batches with more than one PR (C-8). `recordMerge` handles a partly merged batch, but `plan` would rebuild it, which is safe but wasteful.
+- Commands (C-6), decision timeouts beyond admission (C-7), and the train (C-9).
+
+## Runtime
+
+The Worker entry point and environment-specific bindings are in [wrangler.toml](wrangler.toml).
+
+| Module | What it does |
+|---|---|
+| `src/github/read-world.ts`, `read-world-query.ts` | Builds a `World`: `main` and its tree, `.github/queue-bot.yml` at that sha, one paginated GraphQL query for labelled PRs (plus batch PRs by number and the control issue), refs under `queue/main/` and `queue-build/main/`, Actions runs and jobs for batches under test, and the switches. About 10 requests on a quiet repo, most of them 304s. Also fills `PrState.grokCommits`, `PrState.workflowApproval` and `Command.prHeadSha`, and skips bot comments (including its own replies) as commands. |
+| `src/github/apply.ts`, `apply-types.ts`, `apply-recover.ts` | Executes planner actions through `tree-builder.ts` and `merge.ts`, plus `label` and `comment`. Keys each mutating action `(batchId, pr, headSha, kind)`, and a command reply by the comment it answers. `shadow` actions are logged, never executed. Outcomes come back as memory effects that go through the core reducers. A tree mismatch, `main` moving, or an unknown merge outcome sets a safety pause. |
+| `src/runtime/tick.ts`, `state.ts` | One tick: finish an interrupted journal, read, `step`, journal the prepared actions, apply them one at a time, persist. |
+| `src/runtime/queue-do.ts` | Durable Object `queue:main`: alarm tick (60 s idle, 5 s while work is pending), single flight, `/control` under the same lock, applied before it answers. |
+| `src/runtime/worker.ts`, `webhook-filter.ts`, `auth.ts`, `status-page.ts`, `control.ts` | Routes `/webhook` (filter, then a direct, coalesced poke of the object), `/status`, `/control`, `/healthz`. |
+| `src/runtime/telemetry.ts`, `migrations/` | D1 tables `ticks`, `ci_runs`, `decisions`, `ejections`, `merges`, `grok_events`. |
+
+### Switches, fail-safe
+
+- `QUEUE_ENABLED` (repo variable): only `true` enables mutations. Missing or unreadable means report-only (shadow).
+- `GROK_BOT_KILL_SWITCH` (repo variable): `off` lets Grok traffic through, `on` blocks it, and anything else, including an unreadable value, is `unknown`. An open `grok-bot:halt` item counts as `on`.
+- `GROK_MANAGER_ENABLED` (Worker variable): anything but `true` forces the kill switch on inside the Worker. `/control grok-halt` does the same until a maintainer sends `grok-enable`.
+- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker is configured, the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded within the past 10 minutes, and that tick read the kill switch as `off`. When the field is false, `grokHaltReasons` lists the failed conditions.
+
+### Which head a comment was made on
+
+Each `/queue` comment reaches `World.commands` once, through a cursor in DO storage. The first boot starts the cursor at that moment, so older comments are never replayed.
+
+`Command.prHeadSha` and `WorkflowApproval.atHeadSha` bind a comment to a head only if the comment is newer than both of these:
+
+- the earliest check suite on that commit, which GitHub creates and the author cannot backdate (commit dates can be backdated, so they are not used);
+- the time the reader first saw the PR at that head (`CommandCursor.heads`, kept in DO storage). A suite dates the commit, not the moment it became the PR's head: a commit pushed elsewhere first, or a force-push back to an older head, carries old suites, and an approval of the head in between would otherwise bind to it.
+
+When there is no check suite yet, or the reader has not seen the head before, the head is unknown for older comments: `prHeadSha` is null and the approval does not count. The maintainer comments again.
+
+### Crash safety
+
+A tick writes a journal to DO storage before its first side effect and after each one. The journal holds the stepped memory and every prepared action with its state. A restart finishes the journal before it reads GitHub again:
+
+- `pending` actions run.
+- A `started` action is recovered:
+  - A merge is checked on GitHub. If it landed with the tested tree, it is recorded. If it never landed and nothing moved, it is resent once through the checked path. Anything else pauses the queue and pages.
+  - A build deletes its half-built refs and runs again.
+  - A rerun request is not repeated.
+- A ledger of finished keys, kept for 7 days, stops a later tick from repeating a mutating action.
+
+### Routes
+
+- `POST /webhook` reads the body with a byte count and answers 413 once it passes 25 MB, with or without `Content-Length`, before checking the signature. `POST /control` does the same at 16 KB before forwarding.
+- `POST /webhook` verifies `X-Hub-Signature-256` in constant time. It returns 401 on a bad signature and 503 without a secret. Every verified delivery gets a 202 (see Webhooks). Webhooks only make the next tick come sooner, and a tick always reads GitHub itself.
+- `GET /status` serves JSON by default and HTML when the request accepts `text/html`.
+- `POST /control` applies the command inside the Durable Object before it answers: the change is written to storage and to the `/status` snapshot, an audit row goes to the D1 decision log inside the same lock (so a pause and a resume land as two rows, in order), and a state change brings the next tick forward to now. A maintainer's pause that arrives while a tick runs is seen by that tick before its next action: from then on it starts no new batch or train (a manual pause still lets running batches merge). A pause is also accepted while an interrupted journal awaits recovery; it is folded into the journal's memory, so the recovery keeps it and starts none of the journal's pending builds. Other state changes get 409 until the recovery is done.
+- `POST /control` takes a bearer token from `CONTROL_TOKENS` (`name:token` pairs, tokens of at least 32 characters). The verbs are `status`, `tick`, `hold`, `release`, `priority`, `decide`, `pause`, `resume`, `grok-halt` and `grok-enable`. There is no merge verb. `resume` lifts the manual pause. `{"command": "resume", "scope": "safety"}` is the explicit human lift of a safety pause, and it adopts the current `main`. `retry` and `train` return 501 until C-5 and C-9 land. A token whose name starts with `grok` may only hold, release, set priority, decide and read status, and only while `grokManagerEnabled` is true.
+
+### Going live: `main` must have one writer
+
+`mergeEntry` reads `main` right before `PUT /pulls/{n}/merge` and checks the merged commit's parent after it. GitHub's merge API cannot be conditioned on the base (its `sha` guards only the PR head), so a write to `main` in that one round trip lands before the parent check sees it, and the queue then safety-pauses. Before `QUEUE_ENABLED=true` on ifc-lite, `main`'s ruleset must let only the queue App merge, as Mergify's does today.
+
+### Webhooks
+
+A delivery only brings the next tick forward; the alarm ticks every 60 s (5 s while work is pending) whatever arrives. So `/webhook` spends nothing on a delivery the planner would not react to:
+
+1. Verify the signature (401/503 as above). `ping` gets 200.
+2. `src/runtime/webhook-filter.ts` decides from the event and payload alone. Dropped deliveries get `202` with `x-queue-bot: ignored`. Kept: `pull_request` opened/reopened/closed/synchronize/ready_for_review/converted_to_draft/labeled/unlabeled (and edited only when the base changed) on a queue-labelled PR, or labeled/unlabeled with a queue label; `pull_request_review` and `pull_request_review_thread` on a queue-labelled PR; `issue_comment` created/edited with a `/queue` line or on a queue-labelled PR; `push` to `main`, `queue/**`, `queue-build/**`; `label` for a queue label; `check_suite`/`check_run`/`workflow_run` `completed` on a `queue/**` branch. Everything else (unknown events, `assigned`, `review_requested`, title edits, other branches) is dropped. Queue labels are `WEBHOOK_LABELS` (prod mirrors `.github/queue-bot.yml` `labels`; a test keeps them equal), or `queue`, `queue:*` and `grok-bot:*` when it is unset.
+3. A kept delivery pokes the Durable Object directly, at most once per second per isolate (`PokeGate`, `x-queue-bot: poked` or `coalesced`). The object brings its alarm forward to one second from now unless an alarm is already due that soon; such a poke touches no storage. A burst of 500 deliveries is one or two pokes and one tick.
+4. A poke that throws or answers an error still returns 202: GitHub retries a 5xx, which would turn an outage into a delivery storm, and the alarm ticks anyway. Failures are counted per isolate and written to D1 `decisions` (`tick_id = 'webhook'`, `kind = 'webhook:poke-failed'`, `status` = failures since the last row) at most once a minute.
+
+There is no Cloudflare Queue. It cost three queue operations per delivery (send, read, delete), and CI events on ifc-lite (`check_run`, `check_suite`, `workflow_run`) spent the free tier's 10,000 operations a day; the alarm already gives everything it guaranteed. Cost per delivery now: one Worker request; a kept one adds at most one Durable Object request (coalesced), a dropped one nothing. No queue operations, no D1 writes except the failure row.
+
+**Recommended subscriptions for prod** (the events the planner reacts to faster than the alarm): Pull request, Pull request review thread, Issue comment, Label, Push. Optional: Pull request review, and Check suite (only `completed` on `queue/**` is kept, so it gives a quicker reaction to a finished batch run at the price of a Worker request per CI suite). Do not subscribe to Check run, Workflow run or Workflow job: they fire per job and the planner reads runs itself.
+
+### Not yet built
+
+- The relay to Grok Bot (D-7). `emitEvent` and `requestDecision` are recorded in D1 with `relayed = 0`.
+- The nightly export of the decision log to a `queue-log` branch. See the TODO in `src/runtime/telemetry.ts`.
+
+### First sandbox deploy (needs a maintainer)
+
+1. The GitHub App exists: `ltplus-queue-bot` (App ID 6010683, bot login `ltplus-queue-bot[bot]`), installed on `LTplus-AG/grok-queue-sandbox` only (installation 187912239). Both are already in `[env.sandbox.vars]`. Its webhook is inactive and subscribes to no events yet.
+2. Run `wrangler d1 create queue-bot-sandbox` and put the id into `database_id`. No Cloudflare Queue is needed (an environment deployed before the queue was removed drops its binding on the next `wrangler deploy`; `wrangler queues delete queue-bot-<env>-webhooks` then removes the queue).
+3. Run `wrangler secret put <NAME> --env sandbox` for `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `CONTROL_TOKENS` and later `GROK_RELAY_TOKEN`.
+4. Create the GitHub environment `queue-bot-sandbox` with a required reviewer, the secret `CLOUDFLARE_API_TOKEN` and the variable `CLOUDFLARE_ACCOUNT_ID`. Set the repository variable `QUEUE_BOT_DEPLOY_ENABLED=true`, then dispatch the workflow with `target=sandbox`.
+5. Activate the App's webhook. Point it at `https://queue-bot-sandbox.<subdomain>.workers.dev/webhook`, use the same secret as `GITHUB_WEBHOOK_SECRET`, and subscribe to the recommended set under Webhooks (pull request, pull request review thread, issue comment, label, push; optionally pull request review and check suite).
+
+Keep `QUEUE_ENABLED` unset (report-only) on the sandbox until the §5 suite starts.
+
+### Runtime tests
+
+`test/runtime/` uses injected doubles: a scripted `fetch` (`test/github/fake-github.ts`), an in-memory DO storage that can crash on the n-th write, and a D1 double that runs every statement against a real SQLite database (`node:sqlite`). The redeploy cases kill a tick on a storage write and resume over the same storage, then check that the merge API was called exactly once.
+
+## Tests
+
+- `test/fixtures/plan-transitions.ts`: 79 single-tick transition fixtures.
+- `test/plan.test.ts` runs those fixtures and checks invariants across all of them:
+  - every `mergeEntry` has an `expectTree`;
+  - report-only mode emits no mutating action;
+  - the kill switch blocks all Grok traffic;
+  - nothing merges or builds while safety-paused;
+  - nothing new is built while manually paused;
+  - a manual pause never changes whether a fixture merges.
+
+  It also runs two multi-tick scenarios, E-1 and E-8.
+- Separate files test the policy parser, readiness (one case per rule, plus a combined case), the reducers and glob, and classification.
+
+Run them through the root turbo tasks (`pnpm test`, `pnpm typecheck`), as AGENTS.md requires.

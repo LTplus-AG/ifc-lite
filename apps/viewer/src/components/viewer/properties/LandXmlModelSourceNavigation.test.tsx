@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { cleanup, click, render } from '@/test/render.js';
+import { cleanup, click, render, renderCommits } from '@/test/render.js';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation.js';
 import type { LandXmlPipeUnits, LandXmlTinDocument } from '@/hooks/ingest/landXmlSemantics';
 
@@ -110,4 +110,22 @@ describe('LandXmlModelSourceNavigation (#5045)', () => {
     assert.deepEqual(selected, ['pipe-25']);
     cleanup();
   });
+});
+
+it('#12305 another model\'s records start on their first page in the same commit', () => {
+  const document = profilesOnlyDocument();
+  document.profiles = Array.from({ length: 101 }, (_, index) => ({
+    sourceId: `profile-${index + 1}`, parentAlignmentSourceId: 'alignment', ordinal: index + 1,
+    name: `profile ${index + 1}`, kind: 'design' as const, pvis: [], verticalCurves: [], gradeLines: [],
+  }));
+  const firstProfile = (container: HTMLElement) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Profile: '))?.textContent;
+  const navigation = (modelId: string) => <LandXmlModelSourceNavigation modelId={modelId} document={document} selected={null} onSelect={() => {}} />;
+  const ui = renderCommits(navigation('a'), firstProfile);
+  click([...ui.container.querySelectorAll('button')].filter((button) => button.textContent === 'Next').at(-1)!);
+  assert.match(firstProfile(ui.container) ?? '', /Profile: profile 100\D/);
+  const commits = ui.rerender(navigation('b'));
+  assert.equal(commits.length, 1);
+  assert.match(commits[0] ?? '', /Profile: profile 1\D/);
+  cleanup();
 });

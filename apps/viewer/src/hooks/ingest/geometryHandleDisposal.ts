@@ -37,6 +37,8 @@ export interface GeometryProcessorDisposer {
    * session. The parser no longer touches the handle.
    */
   parseSettled(): void;
+  /** Resolves once `dispose` ran: what a scene restore waits for before it loads again (primaryReplacement). */
+  readonly disposed: Promise<void>;
 }
 
 /**
@@ -50,14 +52,17 @@ export function createGeometryProcessorDisposer(
   let released = false;
   let parsePending = false;
   let disposed = false;
+  let freed!: () => void;
+  const disposedPromise = new Promise<void>((resolve) => { freed = resolve; });
 
   const disposeIfIdle = () => {
     if (disposed || !released || parsePending) return;
     disposed = true;
-    dispose();
+    try { dispose(); } finally { freed(); }
   };
 
   return {
+    disposed: disposedPromise,
     release() {
       released = true;
       disposeIfIdle();

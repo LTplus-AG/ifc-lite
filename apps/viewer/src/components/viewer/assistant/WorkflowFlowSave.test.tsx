@@ -6,7 +6,7 @@ import '@/test/content-backup-fixture.js';
 import test, { afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { cleanup, click, render, type, waitFor } from '@/test/render';
+import { cleanup, click, render, renderCommits, type, waitFor } from '@/test/render';
 import { useViewerStore } from '@/store';
 import { useAssistant, replaceEvidence } from '@/lib/assistant/conversation';
 import { captureEvidence } from '@/lib/assistant/evidence';
@@ -150,4 +150,20 @@ test('#6924 a cancelled request from an earlier host cannot overwrite a later wo
   assert.equal(reviewState().getState().proposal, later);
   assert.equal(reviewState().getState().error, null);
   assert.equal(JSON.parse(later!.docJson).name, 'Later host');
+});
+
+test('#12305 a replaced proposal never commits with the previous graph\'s approval', async () => {
+  seed(); provider();
+  const saveEnabled = () => [...document.querySelectorAll<HTMLButtonElement>('button')]
+    .find(item => item.textContent === 'Save reviewed workflow')?.disabled === false;
+  const ui = renderCommits(<WorkflowFlowSave name="Replaced graph" />, saveEnabled);
+  click(button('Draft workflow graph'));
+  await waitFor(() => document.body.textContent?.includes('Save reviewed workflow') === true, 'validated graph preview');
+  approve();
+  assert.equal(saveEnabled(), true);
+  const proposal = reviewState().getState().proposal;
+  assert.ok(proposal);
+  const commits = ui.during(() => reviewState().setState({ proposal: { ...proposal, digest: `${proposal.digest}-replaced` } }));
+  assert.ok(commits.length > 0);
+  assert.deepEqual(commits.filter(Boolean), [], 'Save stays disabled until the new graph is approved');
 });

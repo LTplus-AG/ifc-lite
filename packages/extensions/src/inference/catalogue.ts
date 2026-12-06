@@ -67,6 +67,7 @@ export const INFERENCE_CATALOGUE: Record<string, NamespaceMapping> = {
       list: ['model.read'],
       active: ['model.read'],
       activeId: ['model.read'],
+      bounds: ['model.read'],
       // Loads a whole new IFC document into the app — creation, not a
       // read (see host/permissions.ts: model.create "modifies the document").
       loadIfc: ['model.create'],
@@ -173,6 +174,9 @@ export const INFERENCE_CATALOGUE: Record<string, NamespaceMapping> = {
     },
   },
   schedule: {
+    defaultCapabilities: ['model.read'],
+  },
+  ids: {
     defaultCapabilities: ['model.read'],
   },
   clash: {

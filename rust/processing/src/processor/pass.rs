@@ -17,7 +17,7 @@ use super::diagnostics::DiagnosticCollectors;
 use super::entity_index::ProcessingIndex;
 use super::job::{AppearanceResolver, EntityJob};
 use super::jobs::{
-    new_worker_placement_caches, new_worker_point_caches, WorkerPlacementCaches,
+    new_worker_decoder_caches, new_worker_point_caches, WorkerDecoderCaches,
     WorkerPointCaches,
 };
 use super::pass_metadata::{element_material_fallbacks, populate_metadata, replay_deferred_styles};
@@ -73,7 +73,7 @@ pub(super) struct PassContext<'c> {
     pub(super) raw_instance_collector: std::sync::Mutex<Vec<(RawInstanceOccurrence, crate::element::StyleSource)>>,
     /// One slot per rayon worker, indexed by thread index (see `jobs.rs`).
     pub(super) worker_point_caches: WorkerPointCaches,
-    pub(super) worker_placement_caches: WorkerPlacementCaches,
+    pub(super) worker_decoder_caches: WorkerDecoderCaches<'c>,
     /// Some job of this pass started on a thread inside a resource scope
     /// (account, source stop, terminal domain) it did not install: its output
     /// may be refused or degraded by that scope (`jobs::run_job`).
@@ -198,8 +198,8 @@ impl<'c> PassContext<'c> {
             raw_instance_collector: std::sync::Mutex::new(Vec::new()),
             worker_point_caches: new_worker_point_caches(),
             // Sized identically to `worker_point_caches`: memoizes each worker's
-            // resolved placement world transforms across the whole model.
-            worker_placement_caches: new_worker_placement_caches(),
+            // resolved placements and representation contexts across the model.
+            worker_decoder_caches: new_worker_decoder_caches(),
             foreign_resource_scope: std::sync::atomic::AtomicBool::new(false),
         }
     }

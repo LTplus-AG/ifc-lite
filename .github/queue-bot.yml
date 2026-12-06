@@ -1,0 +1,83 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Queue-bot policy (apps/queue-bot), read by the Worker from main at each tick.
+# While QUEUE_ENABLED is unset the Worker only reports (shadow); Mergify
+# (.mergify.yml) runs the queue until cut-over. The parser is strict: an
+# unknown key or a wrong type fails apps/queue-bot's tests.
+version: 1
+base: main
+labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
+control_issue: 0            # set in G-6
+maintainers: [louistrue]    # may confirm gated actions (workflow changes)
+readiness:
+  required_pr_checks: ["CLA", "PR review signal"]
+  # false matches Mergify today (.mergify.yml auto_merge_conditions: "PR review
+  # signal" green, 0 unresolved threads, "PR viewer selection" not failing or
+  # pending). `Review posted` (claude-review.yml) is not in Mergify's gate nor in
+  # the main ruleset; true would also wait for that check run at the PR head.
+  require_review_posted_at_head: false
+  require_zero_unresolved_threads: true
+  viewer_selection_status: "PR viewer selection"   # not failing, not pending
+  coderabbit_blocking: risk_high_only
+  # ifc-lite is public, so GitHub cannot block workflow-file pushes. A PR that
+  # changes .github/workflows/** waits for "/queue approve-workflows" from a
+  # maintainer, unmarked (no grok-bot-run marker), after its current head.
+  workflow_changes: require_maintainer_confirm
+queue_ref:
+  prefix: "queue/main/"
+  required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]
+  batch_timeout_min: 90
+# parallel: queue runs testing at once, each stacked on the one ahead. A run is
+# about 60 jobs (about 490 runner-minutes) and the org's Team plan allows 60
+# concurrent standard-runner jobs. At 3 (2026-12-06) the runs starved each
+# other: the first three ran past batch_timeout_min and were rebuilt. Two runs
+# get close to their ~28 min critical path, landing about as many PRs per hour
+# as 3 with less timeout risk and less CI lost when a run fails. max_size is
+# parsed but not yet used: every run holds one PR (core/plan.ts build()) until
+# batching lands.
+batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
+singletons: { paths: ["tests/perf-ratchets/**"] }
+# Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
+# the failed step's log excerpt. Order of decision: infra signature, setup step,
+# flake signature, then "a named step failed" = pr. The evidence for every entry
+# below is the hand-labelled set in apps/queue-bot/test/classify/fixtures (90 failed
+# jobs of real queue runs, 2026-11-24..2026-12-01).
+failure:
+  rerun_flake_once: true
+  # Off: a failure no signature explains ejects at once. The sandbox turns it on
+  # because its CI mirror's flake prints nothing recognisable (see the README).
+  rerun_unclassified_once: false
+  infra_breaker_consecutive: 2
+  infra_signatures:
+    - "Detect changes:runner"                       # the change-detection job died before it could report
+    - "exit code 137"                               # SIGKILL, in practice the runner's out-of-memory kill
+    - "The runner has received a shutdown signal"   # the runner was reclaimed mid-job
+    - "HTTP 5\\d\\d"                                 # a registry or service answered with a server error
+    - "403 Forbidden.*registry"                     # the package registry refused the install
+    - "Unable to (download artifact|make request: E[A-Z]+)"   # the Actions service was unreachable (real: ETIMEDOUT listing the build artifact)
+    - "REGISTRY_LOOKUP_FAILED|returned 429 for https?://"      # a registry rate-limited the lookup (real: crates.io 429 in the semver gate)
+    - "Not retried: the first attempt left no \\.last-run\\.json"  # the shard-retry wrapper saw no report at all: the test process was killed, not failed
+    # Pipeline faults, filed as infra so a PR is never ejected for them and the breaker pages after two in a row:
+    - 'recorded verdict is "cancelled"'             # the verdict gate replays a superseded run's cancellation onto an unchanged head (24 of 25 replays)
+  flake_signatures:   # one rerun, then pr: cheap if wrong
+    - "Test timed out in \\d+ms"                    # vitest test timeout on a loaded runner (real: 5000 ms test took 18 s)
+    - "expected \\d+(\\.\\d+)? to be less than \\d+"   # a wall-clock budget assertion (real: 7 runs on 7 PRs missed 1 s by 1-23 %)
+    - "ENOENT: no such file or directory, open '/tmp/"   # a test's own temp file vanished: a race, not the PR
+hooks:   # deadline_s, default
+  admit: [120, admit]
+  admit_high_risk: [null, hold]
+  classify_unknown: [300, pr]
+  pause_resume: [600, keep_retrying]
+  train_go: [900, go]
+  revert_offer: [600, open]
+train: { weekly_cron: "0 9 * * 2", lane: release }
+grok:
+  relay_events: [pr.ready, pr.ejected, pr.conflict, review.thread, decision.requested, main.red, train.window]
+  max_attempts_per_finding: 2
+  max_pushes_per_pr_per_day: 5
+  max_concurrent_fixes: 3
+merge:
+  method: squash
+  message: { title: pr-title, body: pr-body, trailers: [co-authored-by] }

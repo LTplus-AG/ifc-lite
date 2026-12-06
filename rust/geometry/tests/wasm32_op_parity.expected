@@ -8,7 +8,7 @@ subtract_operand/through_slot Cut v=48 t=32 pos=8549716028687abd nrm=02952ae3a62
 subtract_operand/rotated_cutter Cut v=48 t=32 pos=c438b1716ef977d1 nrm=021c678802a24625 idx=79049dfdc969b6e5 failures=[]
 subtract_operand/disjoint Rejected(NoOverlap) failures=[NoBoundsOverlap]
 subtract_operand/empty_operand Rejected(NoOverlap) failures=[EmptyOperand]
-subtract_operand/near_coplanar_unbounded Cut v=996 t=332 pos=cfd9ae0e6b552e31 nrm=19a9888ae1c720fd idx=1e1f90ddb05e5c39 failures=[KernelError("open topology: accepted result passed validate_mesh but failed the directed-edge closure audit (#3440 step 1 — informational, non-gating)")] tripped=false
+subtract_operand/near_coplanar_unbounded Cut v=996 t=332 pos=cfd9ae0e6b552e31 nrm=19a9888ae1c720fd idx=1e1f90ddb05e5c39 failures=[KernelError(..)] tripped=false
 subtract_operand/near_coplanar_cap1 Rejected(BudgetTripped) failures=[OperandTooLarge { polys_a: 288, polys_b: 12 }] tripped=true
 clip_mesh/z_half Ok v=42 t=14 pos=7655448fdef12c15 nrm=1c3bf81ce12aa5d5 idx=2997afc47d878fb4
 clip_mesh/oblique_111 Ok v=54 t=18 pos=8978974789ffca55 nrm=d74d68fd836c34f5 idx=de6938cda505d834
@@ -27,7 +27,7 @@ union_mesh/rotated Ok v=60 t=36 pos=0c7a94e0b76d3c41 nrm=d48606f531c24845 idx=f4
 union_mesh/face_touching Ok v=24 t=12 pos=3987e9724a165005 nrm=a737bcb9ae9ca665 idx=743392961a476025 failures=[]
 union_mesh/disjoint Ok v=48 t=24 pos=1ff9559dd734fda5 nrm=a88e5063a279b7a5 idx=5455c3860332d6a5 failures=[]
 union_mesh/empty_operand Ok v=8 t=12 pos=986102a76c1aa285 nrm=0243cfa845185aa5 idx=0416a187ffa55815 failures=[]
-union_mesh/near_coplanar_unbounded Ok v=996 t=332 pos=d2f290e9548a55ec nrm=a60af226f3e65585 idx=1e1f90ddb05e5c39 equals_plain_merge=false failures=[KernelError("open topology: accepted result passed validate_mesh but failed the directed-edge closure audit (#3440 step 1 — informational, non-gating)")]
+union_mesh/near_coplanar_unbounded Ok v=996 t=332 pos=d2f290e9548a55ec nrm=a60af226f3e65585 idx=1e1f90ddb05e5c39 equals_plain_merge=false failures=[KernelError(..)]
 union_mesh/near_coplanar_cap1 Ok v=200 t=300 pos=40dd3957321dd5e5 nrm=89290f58593c8ea5 idx=2d684f8dacb42815 equals_plain_merge=true failures=[KernelOutputInvalid]
 revolve/rect_quarter Ok v=204 t=68 pos=bba5f41b0cf9127c nrm=37ec6b9ba34c1d85 idx=6f6d279af5cbbde5
 revolve/rect_full Ok v=576 t=192 pos=2356f91b8b5c3d15 nrm=f5b7643ae3c7a865 idx=4884fdcf338c88a5

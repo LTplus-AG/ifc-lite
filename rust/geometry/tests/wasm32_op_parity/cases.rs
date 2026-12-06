@@ -15,7 +15,7 @@ use ifc_lite_core::hash::Fnv1a64;
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 use ifc_lite_geometry::kernel::{budget, mesh_bridge};
 use ifc_lite_geometry::{
-    extrude_profile, ClippingProcessor, GeometryRouter, GroupCut, Matrix4, Mesh, Plane, Point2,
+    extrude_profile, BoolFailureReason, ClippingProcessor, GeometryRouter, GroupCut, Matrix4, Mesh, Plane, Point2,
     Point3, Profile2D, Vector3,
 };
 use std::fmt::{Display, Write as _};
@@ -98,8 +98,17 @@ fn pts(xy: &[[f64; 2]]) -> Vec<Point2<f64>> {
     xy.iter().map(|p| Point2::new(p[0], p[1])).collect()
 }
 
+/// Failure reasons by variant. `KernelError` drops its message: the text is
+/// a diagnostic, not part of the parity contract.
 fn failures(p: &ClippingProcessor) -> String {
-    let reasons: Vec<String> = p.take_failures().iter().map(|f| format!("{:?}", f.reason)).collect();
+    let reasons: Vec<String> = p
+        .take_failures()
+        .iter()
+        .map(|f| match f.reason {
+            BoolFailureReason::KernelError(_) => "KernelError(..)".to_owned(),
+            ref r => format!("{r:?}"),
+        })
+        .collect();
     format!("failures=[{}]", reasons.join(","))
 }
 
@@ -265,6 +274,10 @@ fn revolve_cases(out: &mut String) {
 ///
 /// Run on one thread: the budget cases change the process-global cap.
 pub fn assert_matches_pin() {
+    // Both env overrides beat `budget::set_cap`, which the budget cases use.
+    for var in ["IFC_LITE_CSG_BUDGET", "IFC_LITE_CSG_ELEMENT_BUDGET"] {
+        assert!(std::env::var_os(var).is_none(), "unset {var}: it overrides the caps this test sets");
+    }
     let mut actual = String::new();
     extrude_cases(&mut actual);
     subtract_cases(&mut actual);
@@ -272,7 +285,7 @@ pub fn assert_matches_pin() {
     union_cases(&mut actual);
     revolve_cases(&mut actual);
     assert!(
-        actual == EXPECTED,
+        actual == EXPECTED.replace("\r\n", "\n"),
         "geometry op output moved on {}; re-pin only an intended change and \
          re-run the wasm32 legs (docs/architecture/wasm32-op-parity.md). \
          Actual lines:\n{actual}",

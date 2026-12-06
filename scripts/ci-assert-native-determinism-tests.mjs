@@ -9,6 +9,7 @@ export function main(root = process.cwd()) {
     '--package', 'ifc-lite-geometry',
     '--test', 'exact_predicate_determinism',
     '--test', 'geometry_correctness_harness',
+    '--test', 'wasm32_op_parity',
   ], root);
   assertCargoTargets([
     '--package', 'ifc-lite-processing',

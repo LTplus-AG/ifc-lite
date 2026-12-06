@@ -32,7 +32,8 @@ The budget cases set the per-boolean escalation cap through
 | wasm32-wasip1 | `CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test -p ifc-lite-geometry --target wasm32-wasip1 --test wasm32_op_parity` |
 | wasm32-unknown-unknown | `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity` |
 
-The native leg runs in CI's `cargo test --workspace`. The
+The native leg runs in CI's workspace test run on x86_64 Linux and in the
+weekly arm64 job of `.github/workflows/determinism.yml`. The
 wasm32-unknown-unknown leg is the shipping browser target; it reuses the case
 module by path and runs weekly in `.github/workflows/determinism.yml` beside
 `mesh_determinism`. The wasm32-wasip1 leg is a local check only.
@@ -46,8 +47,10 @@ host, 2026-12-07.
 |---|---|---|
 | aarch64-apple-darwin | debug, release | matches pin (source of the pin) |
 | wasm32-wasip1, wasmtime 47.0.3 | debug, release | matches pin, 34 of 34 lines |
-| wasm32-unknown-unknown, wasm-pack 0.14 in Node 22 | debug | matches pin, 34 of 34 lines; a corrupted pin line makes it fail |
-| x86_64-apple-darwin under Rosetta | debug | not run: the test process hung uninterruptibly at start under Rosetta on this host. The x86_64 leg is CI's `cargo test --workspace`. |
+| wasm32-unknown-unknown, wasm-pack 0.14 in Node 22 | debug, release | matches pin, 34 of 34 lines; a corrupted pin line makes it fail |
+| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | matches pin |
+| x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin. Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
+| x86_64-apple-darwin under Rosetta | debug | not run: the test process hung uninterruptibly at start. |
 
 ## Per-op table
 
@@ -71,7 +74,7 @@ public revolve that takes a `Profile2D`.
 
 Identity covers the trig cases too: `circle32_sincos`, `revolve/rect_full`,
 `revolve/rect_quarter` and `revolve/circle_full` matched native on every wasm32
-leg that ran. These inputs did not hit the near-zero normal component behind
+leg that ran and on both Linux glibc legs. These inputs did not hit the near-zero normal component behind
 the mesh-determinism trig gap; that gap remains documented for its own fixture.
 
 ## Degraded behaviour observed
@@ -122,8 +125,9 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
    run here, including where the budget trips. A policy that keys on the
    degraded result would see the same result on both.
 2. The kernel entry signals a trip only through `budget::tripped()` and an
-   empty mesh. An empty mesh also comes from a legitimately empty union only
-   if both inputs are empty; the flag is the unambiguous signal.
+   empty mesh. Whether any input other than two empty operands yields an
+   empty mesh without a trip (degenerate or zero-volume operands) was not
+   tested, so the empty mesh alone is not shown to identify a trip.
 3. The processor entry returns `Ok` with a merge that still contains the
    overlap. Only `take_failures()` shows it degraded, and the reason is
    `KernelOutputInvalid`, not a budget reason.
@@ -131,7 +135,11 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
    meshes it accepts. A policy of "any failure recorded means failure" would
    reject results the processor deliberately keeps.
 5. `subtract_operand` reports a trip as a rejection with `OperandTooLarge`, a
-   different shape from either union entry.
+   different shape from either union entry. The doc comment on
+   `BoolFailureReason::OperandTooLarge` (`diagnostics.rs`) calls it historical
+   and no longer emitted by the boolean ops; this case shows it is emitted.
+6. Failure messages are not pinned: the test records `KernelError(..)` by
+   variant, because the message text is a diagnostic.
 
 ## Re-pinning
 

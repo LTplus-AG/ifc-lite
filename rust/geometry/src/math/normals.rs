@@ -24,6 +24,7 @@ pub(crate) fn normal_matrix(m: &Matrix4<f64>) -> Option<Matrix4<f64>> {
 /// Transform a flat `[nx, ny, nz, ...]` normal buffer in place (complete
 /// triplets only), renormalising each. See the module doc for the
 /// degenerate policy.
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(crate) fn transform_normals_in_place(normals: &mut [f32], m: &Matrix4<f64>) {
     let matrix = normal_matrix(m);
     for chunk in normals.chunks_exact_mut(3) {

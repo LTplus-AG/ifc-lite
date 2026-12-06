@@ -8,7 +8,7 @@
 //! the module-size ratchet.
 
 use super::super::ImplicitPoint;
-use super::{f1024, w1024, Lam};
+use super::{ops, COARSE, FINE, Lam};
 
 /// log2 of the parent's `COARSE` and `FINE` scales: both are powers of two.
 const COARSE_LOG2: u32 = 16;
@@ -35,9 +35,9 @@ const SNAP_STEPS: u64 = 4;
 pub fn point_to_f64(p: &ImplicitPoint) -> Option<[f64; 3]> {
     // Coarse scale first (the common case), then the fine welded-seam scale —
     // the real coordinate is λ/(d·scale) for whichever scale resolved.
-    let (lambda, d, scale_log2) = w1024::lambda_of(p)
+    let (lambda, d, scale_log2) = ops::lambda_of::<16>(p, COARSE)
         .map(|(l, d)| (l, d, COARSE_LOG2))
-        .or_else(|| f1024::lambda_of(p).map(|(l, d)| (l, d, FINE_LOG2)))?;
+        .or_else(|| ops::lambda_of::<16>(p, FINE).map(|(l, d)| (l, d, FINE_LOG2)))?;
     quotients(&lambda, d, scale_log2)
 }
 

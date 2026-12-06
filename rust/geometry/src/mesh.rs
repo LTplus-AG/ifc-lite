@@ -590,7 +590,7 @@ impl Mesh {
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
-    fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))] fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
         const MAX_ASPECT: f64 = 1.0e5;
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.

@@ -41,11 +41,13 @@ pub(crate) fn reflect_get(target: &JsValue, key: &JsValue) -> Result<JsValue, Js
 }
 
 /// `callee.call(receiver)`, as `js_sys::Function::call0` calls it.
+#[cfg(feature = "core")]
 pub(crate) fn call0(callee: &JsValue, receiver: &JsValue) -> Result<JsValue, JsValue> {
     taken(call0_into(callee, receiver), take)
 }
 
 /// `callee.call(receiver, arg)`, as `js_sys::Function::call1` calls it.
+#[cfg(feature = "core")]
 pub(crate) fn call1(callee: &JsValue, receiver: &JsValue, arg: &JsValue) -> Result<JsValue, JsValue> {
     taken(call1_into(callee, receiver, arg), take)
 }

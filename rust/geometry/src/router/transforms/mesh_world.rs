@@ -237,6 +237,7 @@ impl WorldFrame {
     }
 
     #[inline]
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
     fn transform_mesh_world_framed_impl<const HAS_ORIGIN: bool>(
         &self,
         mesh: &mut Mesh,

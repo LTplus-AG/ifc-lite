@@ -176,6 +176,7 @@ pub fn orient_mesh_outward(mesh: &mut Mesh) -> bool {
 ///
 /// Identical mutation: this IS the orienting pass, and no flip decision reads
 /// the verdict fields.
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
     if ntri < 2 {

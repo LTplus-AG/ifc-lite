@@ -102,6 +102,7 @@ fn ivec(p: [f64; 3]) -> Iv3 {
 fn isub(a: &Iv3, b: &Iv3) -> Iv3 {
     [a[0].sub(b[0]), a[1].sub(b[1]), a[2].sub(b[2])]
 }
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 fn idet3(u: &Iv3, v: &Iv3, w: &Iv3) -> RnInterval {
     u[0]
         .mul(v[1].mul(w[2]).sub(v[2].mul(w[1])))
@@ -257,6 +258,7 @@ pub(super) fn ilambda_cached(p: &ImplicitPoint) -> IvLam {
 /// zero ⇒ that sign equals the exact sign (outward rounding, no FMA) and is
 /// bit-identical native==wasm; a straddle returns `None` so the caller runs the
 /// exact I512/BigRational tiers, unchanged.
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(super) fn orient2d_from_lam_iv(a: &IvLam, b: &IvLam, c: &IvLam, axis: DropAxis) -> Option<Sign> {
     let (i, j) = axis_idx(axis);
     let (l1, d1) = (&a.0, a.1);
@@ -286,6 +288,7 @@ pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Option<Si
 
 /// Lexicographic compare of two points from their CACHED interval lambdas — the
 /// f64 mirror of `fixed::cmp_lex_from_lam`. `None` as soon as any axis straddles.
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(super) fn cmp_lex_from_lam_iv(a: &IvLam, b: &IvLam) -> Option<Sign> {
     let (la, da) = (&a.0, a.1);
     let (lb, db) = (&b.0, b.1);

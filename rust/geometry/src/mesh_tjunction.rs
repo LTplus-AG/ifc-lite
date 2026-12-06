@@ -29,6 +29,7 @@ impl Mesh {
         self.drop_thin_triangles_inner(crate::kernel::mesh_bridge::SNAP_GRID, Repair::ExactIndexed);
     }
 
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
     pub(super) fn drop_thin_triangles_inner(&mut self, h_eps: f64, repair: Repair) {
         if self.indices.len() < 3 {
             return;

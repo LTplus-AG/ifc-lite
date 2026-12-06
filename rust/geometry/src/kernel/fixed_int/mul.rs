@@ -17,6 +17,7 @@
 /// of `2^(K*64)` and any carry off limb `K-1` lands at bit `>= K*64`, so both
 /// are `0 mod 2^(K*64)` and may be dropped.
 #[inline]
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(super) fn mul_low<const K: usize>(a: &[u64; K], b: &[u64; K]) -> [u64; K] {
     #[cfg(target_arch = "wasm32")]
     {
@@ -32,6 +33,7 @@ pub(super) fn mul_low<const K: usize>(a: &[u64; K], b: &[u64; K]) -> [u64; K] {
 /// Bit lengths come from its existing overflow precheck, not a new scan.
 /// Wrapping signed callers must retain full widths (sign-extension is real).
 #[inline]
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(super) fn mul_low_magnitude<const K: usize>(
     a: &[u64; K], b: &[u64; K], a_bits: usize, b_bits: usize,
 ) -> [u64; K] {
@@ -149,6 +151,7 @@ pub(super) fn mul_low_u32_bounded<const K: usize>(
 /// dirty buffer the two digit widths would silently diverge — exactly the
 /// bit-identity this module promises. The sole caller passes a fresh array.
 #[inline]
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
 pub(super) fn mul_full<const K: usize>(ma: &[u64; K], mb: &[u64; K], full: &mut [u64; 64]) {
     debug_assert!(
         full[..2 * K].iter().all(|&limb| limb == 0),

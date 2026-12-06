@@ -2,6 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+#![cfg_attr(feature = "wasm-size-opt", feature(optimize_attribute))]
+
 //! # IFC-Lite Geometry Processing
 //!
 //! Efficient geometry processing for IFC models using [earcutr](https://docs.rs/earcutr)

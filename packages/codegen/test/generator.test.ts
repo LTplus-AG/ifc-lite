@@ -147,11 +147,12 @@ describe('generateFromSchema — supplemental Rust schemas (#4203)', () => {
       );
       const generatedSchema = readFileSync(join(outputDir, 'rust', 'schema.rs'), 'utf8');
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
-      expect(generatedSchema).toContain('    IfcAlignmentCurve,');
+      expect(generatedSchema).toMatch(/    IfcAlignmentCurve = \d+,/);
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
-      expect(generatedSchema).toContain(
-        'Self::IfcAlignmentCurve => Some(Self::IfcBoundedCurve),',
-      );
+      const curveTag = Number(generatedSchema.match(/IfcAlignmentCurve = (\d+),/)?.[1]);
+      const boundedTag = Number(generatedSchema.match(/IfcBoundedCurve = (\d+),/)?.[1]);
+      const parents = generatedSchema.match(/const KNOWN_PARENTS: \[u16; \d+\] = \[([^\]]+)\];/)?.[1].split(',').map((s) => Number(s.trim()));
+      expect(parents?.[curveTag]).toBe(boundedTag);
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
       expect(generatedSchema).toContain('Self::IfcAlignmentCurve => &[],');
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source

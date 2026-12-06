@@ -43,6 +43,8 @@ csg-capture = ["ifc-lite-geometry/csg_capture"]
 # Enabled by the native server; default OFF keeps wasm/default builds
 # byte-identical.
 observability = ["ifc-lite-geometry/observability"]
+# Nightly wasm size/speed split: opt-level="z" crate-wide + #[optimize(speed)] on hot loops.
+wasm-size-opt = ["ifc-lite-geometry/wasm-size-opt"]
 # Measurement-only: one never-inlined marker call per ProcessingStats timer
 # edge, so `scripts/perf/instructions.sh` can split callgrind instruction
 # counts by phase (#6958). Default OFF compiles the markers to nothing.

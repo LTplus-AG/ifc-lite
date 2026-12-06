@@ -31,6 +31,7 @@ impl Cdt {
 
     /// Insert with the containing triangle already located. The incremental
     /// refinement entry skips the O(T) `locate` scan by passing its walk seed.
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))]
     pub(super) fn insert_point_at_with_progress(
         &mut self,
         vi: usize,

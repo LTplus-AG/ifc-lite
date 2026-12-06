@@ -123,7 +123,7 @@ fn build_within_budget(points: Vec<P2>, segments: &[(usize, usize)], steiner_cap
     build_with_budget(points, segments, steiner_cap, budget)
 }
 
-fn build_with_budget(
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))] fn build_with_budget(
     points: Vec<P2>,
     segments: &[(usize, usize)],
     steiner_cap: usize,
@@ -373,7 +373,7 @@ impl Cdt {
     }
 
     /// Wire adjacency for an internal cavity edge once both owners are known.
-    fn link_internal(
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))] fn link_internal(
         &mut self,
         owner: &mut BTreeMap<(usize, usize), (usize, usize)>,
         key: (usize, usize),
@@ -645,7 +645,7 @@ impl Cdt {
     /// Constraint edges are skipped. Diagonal flips never touch constraints.
     /// Progress-aware form used by untrusted terrain PSLGs. Keep the ordinary
     /// insertion callers on the same deterministic stack order.
-    fn legalize_with_progress(
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))] fn legalize_with_progress(
         &mut self,
         stack: &mut Vec<(usize, usize)>,
         progress: &mut dyn FnMut() -> Result<(), crate::terrain_cdt::TerrainCdtError>,
@@ -954,7 +954,7 @@ impl Cdt {
 
     // ─────────────────────── constraint recovery ──────────────────────────
 
-    fn enforce_constraints_with_progress(
+    #[cfg_attr(feature = "wasm-size-opt", optimize(speed))] fn enforce_constraints_with_progress(
         &mut self,
         progress: &mut dyn FnMut() -> Result<(), crate::terrain_cdt::TerrainCdtError>,
     ) -> Result<bool, crate::terrain_cdt::TerrainCdtError> {
@@ -1412,7 +1412,7 @@ fn refine_to_fixpoint(points: Vec<P2>, segments: Vec<(usize, usize)>) -> Option<
 /// triangulated regions (the coplanar-consolidation path), so seams stay
 /// watertight / T-junction-free. See [`refine_to_fixpoint`] for why this is
 /// the only supported mode.
-pub(crate) fn triangulate_refined(
+#[cfg_attr(feature = "wasm-size-opt", optimize(speed))] pub(crate) fn triangulate_refined(
     outer: &[Point2<f64>],
     holes: &[Vec<Point2<f64>>],
 ) -> Option<(Vec<Point2<f64>>, Vec<usize>)> {

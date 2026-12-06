@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
-use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceMembers};
+use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceEnums, SourceMembers};
 use super::effective::{psets_for, qsets_for};
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -23,7 +23,7 @@ use super::refs::{authored_refs, record_refs, Slot};
 #[derive(Default)]
 pub(crate) struct Collected {
     /// Each host's regenerated sets, and the source atoms they may reuse.
-    pub(crate) new_psets: Vec<(u32, Vec<PSet>, SourceMembers, SourceMembers)>,
+    pub(crate) new_psets: Vec<(u32, Vec<PSet>, SourceMembers, SourceEnums, SourceMembers)>,
     pub(crate) new_qsets: Vec<(u32, Vec<QSet>)>,
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
             }
         }
         if !relevant.is_empty() {
-            out.new_psets.push((entity, relevant, reuse.members, reuse.units));
+            out.new_psets.push((entity, relevant, reuse.members, reuse.enums, reuse.units));
         }
     }
 
@@ -178,7 +178,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, m, _)| m));
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, m, _, _)| m));
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

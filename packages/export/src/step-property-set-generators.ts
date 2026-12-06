@@ -17,12 +17,72 @@ import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
 import { serializeNominalValue } from './declared-property-type.js';
+import type { SourceEnumeration } from './step-pset-copy-on-write.js';
 import {
   type PropertySetContext,
   findUnitId,
   generateGlobalId,
   resolveOwnerHistoryRef,
 } from './step-property-set-readers.js';
+
+/**
+ * The token of a string that two members of an enumeration spell with different wrappers. No real token is
+ * empty. `uniqueSplit` still counts it as a member, so a value built from it stays ambiguous, but a value
+ * written with it is a single value: nothing says which member it names.
+ */
+export const AMBIGUOUS_ENUM_MEMBER = '';
+
+/**
+ * The tokens an edited enumerated value is written with, or `null` when it
+ * must be written as a single value. The value is one member of the
+ * enumeration, or the display form of several (`'A, B'`) with every part one.
+ * A member may itself contain the separator, so the value is split at its
+ * separators in every way that names only members: it is written as members
+ * when exactly one way does, and as a single value when none does or several
+ * do (`'A, B'` over `A`, `B` and `A, B` is two selections or one).
+ */
+function enumeratedValueTokens(
+  source: SourceEnumeration | undefined,
+  value: unknown,
+  canReference: (id: number) => boolean,
+): { ref: number; tokens: string[] } | null {
+  if (!source || typeof value !== 'string' || !canReference(source.ref)) return null;
+  const tokens = uniqueSplit(source.tokens, value.split(', '));
+  return tokens && !tokens.includes(AMBIGUOUS_ENUM_MEMBER) ? { ref: source.ref, tokens } : null;
+}
+
+/** The longest value `uniqueSplit` reads, in characters: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. */
+const MAX_SPLIT_VALUE_LENGTH = 4096;
+
+/** The tokens of `segments` joined back into members in the one way that names only members, else `null`. */
+function uniqueSplit(members: ReadonlyMap<string, string>, segments: readonly string[]): string[] | null {
+  // Splits are counted from the right, to two: more than one is already ambiguous.
+  const n = segments.length;
+  // The prefix sums make `prefix[to] - prefix[from] - 2` the length of `segments[from..to]` joined by ', ' (the value's own length for the whole of it).
+  const prefix = [0];
+  for (const segment of segments) prefix.push(prefix[prefix.length - 1] + segment.length + 2);
+  if (prefix[n] - 2 > MAX_SPLIT_VALUE_LENGTH) return null;
+  // A member spans as many segments as it has separators plus one, and is as long as it is: only spans of a member's width AND length are joined, so a long value of short segments costs no more than its few candidates.
+  const widths = [...new Set([...members.keys()].map((key) => key.split(', ').length))].sort((a, b) => a - b);
+  const lengths = new Set([...members.keys()].map((key) => key.length));
+  const member = (from: number, to: number) => (lengths.has(prefix[to] - prefix[from] - 2) ? members.get(segments.slice(from, to).join(', ')) : undefined);
+  const ways = new Array<number>(n + 1).fill(0);
+  ways[n] = 1;
+  for (let i = n - 1; i >= 0; i--) {
+    for (const width of widths) {
+      if (i + width > n) break;
+      if (member(i, i + width) !== undefined) ways[i] = Math.min(2, ways[i] + ways[i + width]);
+    }
+  }
+  if (ways[0] !== 1) return null;
+  const out: string[] = [];
+  for (let i = 0; i < n;) {
+    const width = widths.find((w) => i + w <= n && member(i, i + w) !== undefined && ways[i + w] > 0)!;
+    out.push(member(i, i + width)!);
+    i += width;
+  }
+  return out;
+}
 
 /**
  * Generate STEP entities for property sets
@@ -37,6 +97,7 @@ export function generatePropertySetEntities(
   random?: RandomSource,
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
+  sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
@@ -59,6 +120,7 @@ export function generatePropertySetEntities(
     if (pset.properties.length === 0) continue;
     const propertyIds: number[] = [];
     const members = sourceMembers?.get(pset.name);
+    const enums = sourceEnums?.get(pset.name);
 
     // Create IfcPropertySingleValue for each property
     for (const prop of pset.properties) {
@@ -69,6 +131,19 @@ export function generatePropertySetEntities(
       const sourceMemberId = members?.get(prop.name);
       if (sourceMemberId !== undefined && canReferenceSourceMember(sourceMemberId)) {
         propertyIds.push(sourceMemberId);
+        continue;
+      }
+      // An edited enumerated value stays one: the new value is written as the
+      // enumeration's own member and the reference is kept. A value outside
+      // the enumeration (or an enumeration that is not written) falls through
+      // to a single value, which is valid where an out-of-set enumerated value
+      // would break `IfcPropertyEnumeratedValue` WR1.
+      const enumeratedValue = enumeratedValueTokens(enums?.get(prop.name), prop.value, canReferenceSourceMember);
+      if (enumeratedValue) {
+        const enumId = ctx.allocateExpressId();
+        count++;
+        lines.push(`#${enumId}=IFCPROPERTYENUMERATEDVALUE('${escapeStepString(prop.name)}',$,(${enumeratedValue.tokens.join(',')}),#${enumeratedValue.ref});`);
+        propertyIds.push(enumId);
         continue;
       }
       const propId = ctx.allocateExpressId();

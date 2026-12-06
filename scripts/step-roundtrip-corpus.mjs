@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { compareStep } from './step-roundtrip/compare.mjs';
@@ -33,12 +33,16 @@ for (const path of values.file ?? []) {
   if (!fixtures.some((fixture) => fixture.path === path)) throw new Error(`Unknown round-trip fixture: ${path}`);
 }
 const selected = values.file ? fixtures.filter(({ path }) => values.file.includes(path)) : fixtures;
-for (const name of ['parser', 'export', 'mutations', 'data']) {
+for (const name of ['encoding', 'parser', 'export', 'mutations', 'data']) {
   if (!existsSync(join(workspace, 'packages', name, 'dist/index.js'))) {
     throw new Error(`Missing ${name} build under ${workspace}. Run pnpm build --filter=@ifc-lite/export.`);
   }
 }
-const revision = spawnSync('git', ['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+const topLevel = spawnSync('git', ['-C', workspace, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+const headRev = topLevel.status === 0 && realpathSync(topLevel.stdout.trim()) === realpathSync(workspace)
+  ? spawnSync('git', ['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
+  : null;
+const revision = headRev?.status === 0 ? headRev.stdout.trim() : 'unknown';
 const probe = join(import.meta.dirname, 'step-roundtrip/probe.mjs');
 const results = [];
 for (const entry of selected) {

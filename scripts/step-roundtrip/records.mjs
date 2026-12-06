@@ -37,7 +37,9 @@ export function indexStep(text) {
 
   function readWord(expected) {
     const [start, end] = statement();
-    if (text.slice(start, end).replace(/(?:[ \t\r\n\f\v]|\/\*[^]*?\*\/)*(?=;)/, '').toUpperCase() !== expected) {
+    const parts = text.slice(start, end).replace(/\/\*[^]*?\*\//g, ' ').trim().split(/[ \t\r\n\f\v]+/);
+    if (parts.join('').toUpperCase() !== expected || parts.length > 2
+      || (parts.length === 2 && parts[1] !== ';')) {
       throw new StepReadError(`Expected ${expected} at byte ${start}`);
     }
   }

@@ -53,7 +53,7 @@ function ref(token) {
 // Files without any such property are not applicable rather than failures.
 // Multiple incoming references to the set or atom require copy-on-write, so
 // this lane does not count such a target as a feasible one-record edit.
-export function chooseProperties(model) {
+export function chooseProperties(model, decodeString) {
   const refCounts = new Map();
   for (const [id, span] of model.records) {
     if (/^\s*IFCPROPERTY(?:SET|SINGLEVALUE)\b/i.test(model.text.slice(span.body, span.body + 48))) {
@@ -80,7 +80,7 @@ export function chooseProperties(model) {
     const setTokens = recordTokens(model, set);
     if (setTokens[0] !== 'IFCPROPERTYSET') continue;
     const [, , setName, , properties] = slots(setTokens);
-    const psetName = simpleString(setName);
+    const psetName = decodeName(setName, decodeString);
     if (!psetName || !properties) continue;
     const setKey = `${hostId}:${psetName}`;
     for (const propId of properties.map(ref).filter((value) => value !== undefined)) {
@@ -91,7 +91,7 @@ export function chooseProperties(model) {
       const tokens = recordTokens(model, prop);
       if (tokens[0] !== 'IFCPROPERTYSINGLEVALUE') continue;
       const [name, , value] = slots(tokens);
-      const propName = simpleString(name);
+      const propName = decodeName(name, decodeString);
       const edit = editFor(value);
       if (!propName || !edit) continue;
       candidates.set(propId, { id, hostId, setId, propId, propName, psetName, tokens, edit, valueToken: value[0] });
@@ -104,13 +104,16 @@ export function chooseProperties(model) {
   return [...candidates.values()].sort((a, b) => order.indexOf(a.valueToken) - order.indexOf(b.valueToken));
 }
 
-export function chooseProperty(model) {
-  return chooseProperties(model)[0];
+export function chooseProperty(model, decodeString) {
+  return chooseProperties(model, decodeString)[0];
 }
 
-function simpleString(slot) {
+function decodeName(slot, decodeString) {
   const value = slot?.length === 1 ? slot[0] : '';
-  return /^'[ A-Za-z0-9_.:-]+'$/.test(value) ? value.slice(1, -1) : undefined;
+  if (!value.startsWith("'") || !value.endsWith("'") || value.length < 3) return undefined;
+  const inner = value.slice(1, -1).replace(/''/g, "'");
+  if (decodeString) return decodeString(inner) || undefined;
+  return /\\/.test(inner) ? undefined : inner;
 }
 
 function prefixWithoutTimestamp(model, end) {
@@ -119,7 +122,7 @@ function prefixWithoutTimestamp(model, end) {
   return model.text.slice(0, from) + "'<timestamp>'" + model.text.slice(to, end);
 }
 
-export function comparePropertyEdit(before, output, target) {
+export function comparePropertyEdit(before, output, target, expectedTimeStamp) {
   let after;
   try {
     after = indexStep(byteView(output));
@@ -147,6 +150,15 @@ export function comparePropertyEdit(before, output, target) {
     + expectedValue + before.text.slice(source.body + end, source.end);
   if (after.text.slice(edited.start, edited.end) !== expectedRecord) {
     return { status: 'fail', cause: 'bytes beside the edited value changed within its record' };
+  }
+  const beforeTs = before.timestamp ? before.text.slice(before.timestamp[0], before.timestamp[1]) : undefined;
+  const afterTs = after.timestamp ? after.text.slice(after.timestamp[0], after.timestamp[1]) : undefined;
+  if (expectedTimeStamp !== undefined) {
+    if (afterTs !== `'${expectedTimeStamp}'`) {
+      return { status: 'fail', cause: 'FILE_NAME timestamp was not updated to expected value' };
+    }
+  } else if (beforeTs && afterTs === beforeTs) {
+    return { status: 'fail', cause: 'FILE_NAME timestamp was not updated' };
   }
   if (
     prefixWithoutTimestamp(before, source.start) !== prefixWithoutTimestamp(after, edited.start)

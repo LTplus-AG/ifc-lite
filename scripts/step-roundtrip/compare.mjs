@@ -32,7 +32,10 @@ function compareRecords(left, right, allowRenumbering) {
       different = { status: 'fail', cause: 'instance ID changed', id };
       break;
     }
-    if (left.text.slice(span.body, span.end) === right.text.slice(other.body, other.end)) continue;
+    if (left.text.slice(span.body, span.end) === right.text.slice(other.body, other.end)) {
+      recordTokens(left, span);
+      continue;
+    }
     const a = recordTokens(left, span);
     const b = recordTokens(right, other);
     if (!equal(a, b)) {
@@ -59,6 +62,7 @@ export function compareStep(before, after, { allowRenumbering = true } = {}) {
       if (left.duplicateIds.size) {
         return { status: 'inconclusive', cause: 'duplicate instance IDs', bytesIdentical: true, headerEqual: true };
       }
+      for (const span of left.records.values()) recordTokens(left, span);
       return { status: 'pass', bytesIdentical: true, headerEqual: true, correspondence: 'identical bytes' };
     }
     const right = indexStep(byteView(after));

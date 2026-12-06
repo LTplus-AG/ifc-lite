@@ -7,17 +7,7 @@ import { byteView, indexStep } from './step-roundtrip/records.mjs';
 import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './step-roundtrip/property.mjs';
 
 function step(records) {
-  return Buffer.from(`ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('audit'),'2;1');
-FILE_NAME('audit.ifc','2026-01-01T00:00:00',(),(),'','','');
-FILE_SCHEMA(('IFC4'));
-ENDSEC;
-DATA;
-${records}
-ENDSEC;
-END-ISO-10303-21;
-`);
+  return Buffer.from(`ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('audit'),'2;1');\nFILE_NAME('audit.ifc','2026-01-01T00:00:00',(),(),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${records}\nENDSEC;\nEND-ISO-10303-21;\n`);
 }
 
 test('a bijection preserves GlobalIds, cyclic references, exact real values and record multiplicity', () => {
@@ -34,17 +24,9 @@ test('a bijection preserves GlobalIds, cyclic references, exact real values and 
 
 test('scalar changes cannot hide behind JS Number rounding, token normalization or decoding', () => {
   for (const [a, b] of [
-    ['1.000000000000000001', '1.'],
-    ['9007199254740992', '9007199254740993'],
-    ['1.E930', '2.E930'],
-    ['1.E-930', '0.'],
-    ['1.', '1'],
-    ['-0.', '0.'],
-    ['.T.', '.U.'],
-    ['$', '*'],
-    ["'a''b;#10'", "'A''b;#10'"],
-    ["'\\X2\\0041\\X0\\'", "'A'"],
-    ["'0AAAAAAAAAAAAAAAAAAAAA'", "'0AAAAAAAAAAAAAAAAAAAAB'"],
+    ['1.000000000000000001', '1.'], ['9007199254740992', '9007199254740993'], ['1.E930', '2.E930'],
+    ['1.E-930', '0.'], ['1.', '1'], ['-0.', '0.'], ['.T.', '.U.'], ['$', '*'],
+    ["'a''b;#10'", "'A''b;#10'"], ["'\\X2\\0041\\X0\\'", "'A'"], ["'0AAAAAAAAAAAAAAAAAAAAA'", "'0AAAAAAAAAAAAAAAAAAAAB'"],
   ]) {
     assert.notEqual(compareStep(step(`#1=IFCCUSTOM(${a});`), step(`#1=IFCCUSTOM(${b});`)).status, 'pass');
   }
@@ -68,13 +50,17 @@ test('opaque extra sections, malformed framing and duplicate IDs cannot disappea
   for (const bad of [
     step('#1=A($);#1=A($);'),
     step('#1=A($)'),
+    step('#1=A(@);'),
     Buffer.from('not STEP'),
+    Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ EXTRA /*b*/;')),
     Buffer.from(valid.toString().replace('END-ISO', 'DATA;#2=A(*);ENDSEC;END-ISO')),
   ]) {
     assert.notEqual(compareStep(bad, valid).status, 'pass');
-    // Identical malformed or duplicate-ID inputs must not short-circuit to pass.
+    // Identical malformed, unsupported-token or duplicate-ID inputs must not short-circuit to pass.
     assert.equal(compareStep(bad, Buffer.from(bad)).status, 'inconclusive');
   }
+  assert.equal(compareStep(step('#1=A(@);'), Buffer.from(step('#1=A(@);').toString().replace("'audit.ifc'", "'b.ifc'"))).status, 'inconclusive');
+  assert.equal(compareStep(valid, Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ /*b*/;'))).status, 'pass');
 });
 
 test('only the expected property and header timestamp may change', () => {
@@ -86,32 +72,36 @@ test('only the expected property and header timestamp may change', () => {
   const target = chooseProperty(source);
   assert.equal(target.propId, 3);
   const edited = before.toString().replace("'before'", `'${EDIT_VALUE}'`).replace('2026-01-01', '2027-01-01');
-  assert.equal(comparePropertyEdit(source, Buffer.from(edited), target).status, 'pass');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited), target, '2027-01-01T00:00:00').status, 'pass');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited), target, '2028-01-01T00:00:00').status, 'fail');
+  assert.equal(comparePropertyEdit(source, Buffer.from(before.toString().replace("'before'", `'${EDIT_VALUE}'`)), target).status, 'fail');
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('#1=IFCWALL', '#1 = IFCWALL')), target).status, 'fail');
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('IFCLABEL', 'IFCTEXT')), target).status, 'fail');
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('#3=IFC', '#0003 = IFC')), target).status, 'fail');
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('2027-01-01T00:00:00', 'arbitrary text')), target).status, 'fail');
   const shared = indexStep(byteView(step(before.toString().split('DATA;\n')[1].split('ENDSEC;')[0] + '#5=OTHER(#3);')));
   assert.equal(chooseProperty(shared), undefined);
+  const paren = indexStep(byteView(Buffer.from(before.toString().replace("'Probe'", "'Door Width (nominal)'"))));
+  assert.equal(chooseProperty(paren)?.propName, 'Door Width (nominal)');
   const boolSource = indexStep(byteView(Buffer.from(before.toString().replace("IFCLABEL('before')", 'IfcBoolean( .T. )'))));
   const boolTarget = chooseProperty(boolSource);
   assert.deepEqual(boolTarget.edit, { valueType: 'Boolean', value: false, token: '.F.' });
-  const boolEdited = boolSource.text.replace('.T.', '.F.');
-  assert.equal(comparePropertyEdit(boolSource, Buffer.from(boolEdited), boolTarget).status, 'pass');
+  assert.equal(comparePropertyEdit(boolSource, Buffer.from(boolSource.text.replace('.T.', '.F.')), boolTarget).status, 'fail');
+  assert.equal(comparePropertyEdit(boolSource, Buffer.from(boolSource.text.replace('.T.', '.F.').replace('2026-01-01', '2027-01-01')), boolTarget).status, 'pass');
   // Vertical tab is Part 21 whitespace trivia and must not shift token slots.
   const vtab = Buffer.from(before.toString().replace("IFCLABEL('before')", "IFCLABEL(\x0b'before')"));
   assert.equal(compareStep(before, vtab).status, 'pass');
   assert.equal(chooseProperty(indexStep(byteView(vtab)))?.propId, 3);
-  // Shared candidates past the 32-item sample cap must not hide a later private property.
-  const sharedProps = Array.from({ length: 40 }, (_, i) => `#${100 + i}=IFCPROPERTYSINGLEVALUE('S${i}',$,IFCLABEL('v'),$);`).join('\n');
-  const sharedRefs = Array.from({ length: 40 }, (_, i) => `#${100 + i}`).join(',');
+  // 32+ shared candidates across distinct set keys must not hide a later private property.
+  const sharedLines = Array.from({ length: 34 }, (_, i) => [
+    `#${100 + i}=IFCPROPERTYSINGLEVALUE('S${i}',$,IFCLABEL('v'),$);`,
+    `#${200 + i}=IFCPROPERTYSET('0C${String(i).padStart(20, '0')}',$,'Pset_Shared_${i}',$,(#${100 + i}));`,
+    `#${400 + i}=IFCRELDEFINESBYPROPERTIES('0E${String(i).padStart(20, '0')}',$,$,$,(#1),#${200 + i});`,
+    `#${500 + i}=IFCRELDEFINESBYPROPERTIES('0F${String(i).padStart(20, '0')}',$,$,$,(#2),#${200 + i});`,
+  ].join('\n')).join('\n');
   const laterPrivate = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$);
 #2=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$);
-${sharedProps}
-#200=IFCPROPERTYSET('0CAAAAAAAAAAAAAAAAAAAA',$,'Pset_SharedA',$,(${sharedRefs}));
-#201=IFCPROPERTYSET('0DAAAAAAAAAAAAAAAAAAAA',$,'Pset_SharedB',$,(${sharedRefs}));
-#202=IFCRELDEFINESBYPROPERTIES('0EAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#200);
-#203=IFCRELDEFINESBYPROPERTIES('0FAAAAAAAAAAAAAAAAAAAA',$,$,$,(#2),#201);
+${sharedLines}
 #300=IFCPROPERTYSINGLEVALUE('PrivateProp',$,IFCLABEL('mine'),$);
 #301=IFCPROPERTYSET('0GAAAAAAAAAAAAAAAAAAAA',$,'Pset_Private',$,(#300));
 #302=IFCRELDEFINESBYPROPERTIES('0HAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#301);`);

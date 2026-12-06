@@ -3,13 +3,14 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { compareStep } from './compare.mjs';
 import { byteView, indexStep, StepReadError } from './records.mjs';
 import { chooseProperties, comparePropertyEdit } from './property.mjs';
 
 const [workspace, root, rawEntry] = process.argv.slice(2);
 const entry = JSON.parse(rawEntry);
-const load = (name, entry = 'index') => import(join(workspace, 'packages', name, 'dist', `${entry}.js`));
+const load = (name, entry = 'index') => import(pathToFileURL(join(workspace, 'packages', name, 'dist', `${entry}.js`)).href);
 const fail = (cause, error) => ({ status: 'fail', cause, detail: error?.message });
 const blocked = (cause) => ({ status: 'blocked', cause });
 
@@ -52,7 +53,8 @@ async function probe() {
   let property;
   try {
     const model = indexStep(byteView(source));
-    const targets = model.duplicateIds.size ? [] : chooseProperties(model);
+    const { decodeIfcString } = await load('encoding');
+    const targets = model.duplicateIds.size ? [] : chooseProperties(model, decodeIfcString);
     if (model.duplicateIds.size) property = blocked('source repeats entity ids');
     if (targets.length > 0) {
       const { MutablePropertyView } = await load('mutations');
@@ -66,8 +68,10 @@ async function probe() {
       });
       if (target) {
         const { hostId, psetName, propName } = target;
+        const sourceStamp = model.timestamp ? model.text.slice(model.timestamp[0], model.timestamp[1]) : '';
+        const timeStamp = sourceStamp === "'2099-01-02T03:04:05'" ? '2099-01-02T03:04:06' : '2099-01-02T03:04:05';
         view.setProperty(hostId, psetName, propName, target.edit.value, PropertyValueType[target.edit.valueType]);
-        property = comparePropertyEdit(model, new StepExporter(store, view).export(options).content, target);
+        property = comparePropertyEdit(model, new StepExporter(store, view).export({ ...options, timeStamp }).content, target, timeStamp);
       } else {
         property = blocked('property view does not resolve one set and member for any private target');
       }

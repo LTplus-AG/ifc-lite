@@ -48,7 +48,7 @@ export class Picker {
   private pipeline: GPURenderPipeline;
   private instancedPickPipeline: GPURenderPipeline | null = null;  // GPU-instancing: pick pass for instanced occurrences; null if the backend rejected it
   private instancedPickBindGroup: GPUBindGroup | null = null;
-  private instancedPickReady = false;
+  private instancedPickReady = false; private instancedReadyPromise: Promise<boolean> | null = null;
   /** GPU-driven instancing: the scene's pool, when that path is on. */
   private instancePoolProvider: (() => GpuInstancePool | null) | null = null;
   private instancedUniformBuffer: GPUBuffer;
@@ -178,18 +178,11 @@ export class Picker {
       this.instancedPickPipeline = null;
       this.instancedPickBindGroup = null;
     }
-    void Promise.all([this.device.popErrorScope(), this.device.popErrorScope()]).then(errors => {
+    this.instancedReadyPromise = Promise.all([this.device.popErrorScope(), this.device.popErrorScope()]).then(errors => {
       const error = errors.find(value => value !== null);
-      if (error) {
-        console.warn('[Picker] instanced pick pipeline rejected:', error.message);
-        this.instancedPickPipeline = null;
-        this.instancedPickBindGroup = null;
-      } else this.instancedPickReady = !this.destroyed && this.instancedPickPipeline !== null;
-    }, (error: unknown) => {
-      console.warn('[Picker] instanced pick pipeline validation failed:', error);
-      this.instancedPickPipeline = null;
-      this.instancedPickBindGroup = null;
-    });
+      if (error) { console.warn('[Picker] instanced pick pipeline rejected:', error.message); this.instancedPickPipeline = null; this.instancedPickBindGroup = null; return false; }
+      return (this.instancedPickReady = !this.destroyed && this.instancedPickPipeline !== null);
+    }, (error: unknown) => { console.warn('[Picker] instanced pick pipeline validation failed:', error); this.instancedPickPipeline = null; this.instancedPickBindGroup = null; return false; });
     // Also an add-on: without it, models over the pick-mesh budget keep the CPU raycast.
     try {
       this.lanePass = new LanePickPass(this.device, this.extraClipBuffer);
@@ -220,13 +213,17 @@ export class Picker {
     this.instancePoolProvider = provider;
   }
 
-  /**
-   * Whether a pick can draw colour batches whole (#10264 S1). `withInstanced`:
-   * the scene also has instanced occurrences, which then must be drawable too,
-   * or the pass would be missing them rather than answering for them.
-   */
+  /** Whether a pick can draw colour batches whole (#10264 S1), including instanced occurrences when `withInstanced`. */
   canPickLanes(withInstanced: boolean): boolean {
     return !this.destroyed && this.lanePass?.ready === true && (!withInstanced || this.instancedPickReady);
+  }
+  async waitLanesReady(withInstanced: boolean): Promise<boolean> {
+    if (this.canPickLanes(withInstanced)) return true;
+    const waits: Promise<unknown>[] = [];
+    if (this.lanePass && !this.lanePass.ready) waits.push(this.lanePass.readyPromise);
+    if (withInstanced && !this.instancedPickReady && this.instancedReadyPromise) waits.push(this.instancedReadyPromise);
+    if (waits.length > 0) await Promise.all(waits);
+    return this.canPickLanes(withInstanced);
   }
 
   /**

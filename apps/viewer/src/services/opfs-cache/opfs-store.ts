@@ -22,6 +22,7 @@ import {
   computeHeadHash,
   entryDirName,
   OPFS_SNAPSHOT_FORMAT_VERSION,
+  selectOpfsEvictionVictims,
   type OpfsManifest,
   type OpfsManifestEntry,
 } from './opfs-format.js';
@@ -310,17 +311,8 @@ async function ensureOpfsRoom(bytes: number, keepKey: string): Promise<boolean> 
   const need = required - available;
   const manifest = await client.ensureManifest();
   if (!manifest) return false;
-  const candidates = Object.values(manifest.entries)
-    .filter((e) => e.key !== keepKey)
-    .sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
-  const victims: OpfsManifestEntry[] = [];
-  let freed = 0;
-  for (const cand of candidates) {
-    if (freed >= need) break;
-    victims.push(cand);
-    freed += cand.totalBytes;
-  }
-  if (freed < need) {
+  const victims = selectOpfsEvictionVictims(Object.values(manifest.entries), need, keepKey);
+  if (!victims) {
     console.warn(`[OPFS Cache] Insufficient quota headroom (need ${(need / 1048576).toFixed(0)}MB after eviction); skipping`);
     return false;
   }

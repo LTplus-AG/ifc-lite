@@ -425,5 +425,26 @@ describe('colour-merged lane ids survive finalize, rebuild, snapshot and release
     assert.notStrictEqual(after, before, 'rebuilt');
     assert.deepStrictEqual(after.laneIds, [2]);
   });
+
+  it('adopts an f32 snapshot onto a quantized scene while rejecting a quantized snapshot on an f32 scene', async () => {
+    const device = stubDevice();
+    const f32Scene = new Scene();
+    f32Scene.setQuantizedBatches(false);
+    let f32Snap: SceneSnapshot | null = null;
+    f32Scene.captureNextFinalize((s) => { f32Snap = s; });
+    f32Scene.clearFlatGeometry();
+    f32Scene.queueMeshes(model());
+    f32Scene.flushPending(device, pipeline, 1000);
+    await f32Scene.finalizeStreamingAsync(device, pipeline);
+    assert.ok(f32Snap);
+
+    const qTarget = freshScene();
+    assert.ok(qTarget.adoptSceneSnapshot(await roundTrip(f32Snap), device, pipeline), 'f32 snapshot adopts on quantized scene');
+
+    const qSnap = (await captureScene(model(), device))!;
+    const fTarget = new Scene();
+    fTarget.setQuantizedBatches(false);
+    assert.strictEqual(fTarget.adoptSceneSnapshot(await roundTrip(qSnap), device, pipeline), null, 'quantized snapshot refused on f32 scene');
+  });
 });
 

@@ -257,3 +257,27 @@ export function entryDirName(key: string): string {
   const safePrefix = key.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 48);
   return `e_${safePrefix}_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
+
+/**
+ * Select the oldest LRU entries (excluding `keepKey`) needed to free at least
+ * `needBytes`. Returns `null` if evicting every candidate is still insufficient
+ * so callers never delete existing entries when the incoming write cannot fit.
+ */
+export function selectOpfsEvictionVictims(
+  entries: Iterable<OpfsManifestEntry>,
+  needBytes: number,
+  keepKey: string,
+): OpfsManifestEntry[] | null {
+  if (needBytes <= 0) return [];
+  const candidates = [...entries]
+    .filter((e) => e.key !== keepKey)
+    .sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
+  const victims: OpfsManifestEntry[] = [];
+  let freed = 0;
+  for (const cand of candidates) {
+    if (freed >= needBytes) break;
+    victims.push(cand);
+    freed += cand.totalBytes;
+  }
+  return freed >= needBytes ? victims : null;
+}

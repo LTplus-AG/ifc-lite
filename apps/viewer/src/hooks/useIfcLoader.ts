@@ -57,7 +57,7 @@ import { notifyResourceRetry, resolveResourceRetryTier } from '../lib/resource-r
 import { publishLoadTrace } from '../lib/perf/activeLoadTrace.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../utils/acquireFileBuffer.js';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
-import { armColdSceneCapture, coldCaptureEligible } from './sceneSnapshotLoad.js';
+import { armColdSceneCapture, coldCaptureEligible } from './coldSceneCapture.js';
 import { getOpfsFastReopen } from './opfsReopenBridge.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';

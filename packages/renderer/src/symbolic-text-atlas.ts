@@ -121,7 +121,7 @@ export class SymbolicTextAtlas {
     this.canvas.width = this.atlasSize;
     this.canvas.height = this.atlasSize;
 
-    const ctx = this.canvas.getContext('2d', { willReadFrequently: false });
+    const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       throw new Error('SymbolicTextAtlas: 2D canvas context unavailable');
     }
@@ -137,6 +137,11 @@ export class SymbolicTextAtlas {
   /** Bumps each time a new glyph is rasterised so the renderer knows to re-upload. */
   getVersion(): number {
     return this.version;
+  }
+
+  /** Direct RGBA8 pixel bytes for `queue.writeTexture` (avoids slow canvas-to-GPU readback on SwiftShader). */
+  getPixels(): Uint8ClampedArray {
+    return this.ctx.getImageData(0, 0, this.atlasSize, this.atlasSize).data;
   }
 
   /**

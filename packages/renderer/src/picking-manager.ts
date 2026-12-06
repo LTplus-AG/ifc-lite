@@ -203,6 +203,10 @@ export class PickingManager {
         const texelX = Math.max(0, Math.min(viewport.width - 1, Math.floor(scaledX))) + 0.5;
         const texelY = Math.max(0, Math.min(viewport.height - 1, Math.floor(scaledY))) + 0.5;
         const route = this.pickRoute(options);
+        if (route === 'lanes' && !picker.canPickLanes(this.scene.getInstancedTemplates().length > 0) && typeof picker.waitLanesReady === 'function') {
+            await picker.waitLanesReady(this.scene.getInstancedTemplates().length > 0);
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
+        }
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot,
             route === 'lanes' ? this.camera.unprojectToRay(texelX, texelY, viewport.width, viewport.height) : null, clip);
         if (!plan) {
@@ -298,7 +302,12 @@ export class PickingManager {
         if (options?.isStreaming) return new Set();
 
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
-        const plan = this.gpuPickPlan(this.pickRoute(options), options, pointRteSnapshot, null, clip);
+        const route = this.pickRoute(options);
+        if (route === 'lanes' && !picker.canPickLanes(this.scene.getInstancedTemplates().length > 0) && typeof picker.waitLanesReady === 'function') {
+            await picker.waitLanesReady(this.scene.getInstancedTemplates().length > 0);
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return new Set();
+        }
+        const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {
             const boxHits = this.scene.selectRect(
                 sx0, sy0, sx1, sy1,

@@ -184,7 +184,16 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
     }
     if (offline) {
       await page.evaluate(async () => {
-        if ('serviceWorker' in navigator) await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(r, 10_000))]);
+        if (!('serviceWorker' in navigator)) return;
+        const deadline = Date.now() + 20_000;
+        const reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((r) => setTimeout(() => r(null), 15_000)),
+        ]);
+        if (!reg) return;
+        while (!navigator.serviceWorker.controller && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
       });
       await context.setOffline(true);
     }

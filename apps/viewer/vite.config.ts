@@ -28,6 +28,7 @@ import { daluxRelayRoute } from './vite-plugins/dalux-relay';
 import { bimcollabRelayRoute } from './vite-plugins/bimcollab-relay';
 import { bcfTokenRelayRoute } from './vite-plugins/bcf-token-relay';
 import { buildagilRelayRoute } from './vite-plugins/buildagil-relay';
+import { offlineServiceWorker } from './vite-plugins/offline-sw';
 import { deploymentAssetsDir } from '../../scripts/lib/deployment-assets-dir.mjs';
 
 // --- Build-time changelog parser ---
@@ -247,14 +248,9 @@ export default defineConfig(({ mode }) => {
     // second proxy config that can drift from it.
     daluxRelayRoute(),
     bimcollabRelayRoute(),
-    // buildagil's API and token endpoint send CORS headers only to origins
-    // buildagil allowlisted (not previews or localhost); the
-    // token route forwards grants for the deployment's client (adding a
-    // secret server-side only for a confidential one).
     buildagilRelayRoute(),
-    // Confidential-client token exchange for BIMcollab (#4919): the same
-    // handler as api/bcf/oauth/token.ts, secret from .env.local or the shell.
     bcfTokenRelayRoute(),
+    offlineServiceWorker(),
   ],
   define: {
     ...(env.IFC_REGISTRY_TARGET ? {

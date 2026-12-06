@@ -234,6 +234,8 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
 
   void import('./services/opfs-cache/opfs-store').then(({ warmOpfsCache }) => { warmOpfsCache(); })
     .catch((err: unknown) => { console.warn('[OPFS cache] prewarm skipped:', err); });
+  void import('./lib/offline-sw').then(({ registerOfflineServiceWorker }) => { registerOfflineServiceWorker(); })
+    .catch((err: unknown) => { console.warn('[offline-sw] skipped:', err); });
 
   return handle;
 }

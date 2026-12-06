@@ -71,7 +71,7 @@ describe('scene snapshot format', () => {
     assert.strictEqual(sceneSnapshotPolicy(false, true, { cellSize: 40 }), `5|28|f|lod${LOD_MIN_TRIANGLES}|40`);
   });
 
-  it('round-trips optional compact GPU pages with 16-byte aligned zero-copy views', async () => {
+  it('round-trips optional compact GPU pages with LOD1 buffers and 16-byte aligned zero-copy views', async () => {
     const base = snapshot();
     const withCompact: SceneSnapshot = {
       ...base,
@@ -86,13 +86,29 @@ describe('scene snapshot format', () => {
         expressIds: new Uint32Array([11, 12]),
         vertexData: new Uint8Array(36).fill(7),
         indices: new Uint16Array([0, 1, 2, 0]),
+        lodParts: [{ bounds: { min: [0, 0, 0], max: [1, 1, 1] }, lod0Start: 0, lod0Count: 3, lod1: true, lod1Start: 0, lod1Count: 3 }],
+        lod1Indices: new Uint16Array([0, 1, 2, 0]),
+        lod1VertexData: new Uint8Array(36).fill(3),
       }],
     };
-    const decoded = decodeSceneSnapshot(await encodeSceneSnapshot(withCompact).arrayBuffer());
+    const raw = await encodeSceneSnapshot(withCompact).arrayBuffer();
+    const decoded = decodeSceneSnapshot(raw);
     assert.ok(decoded?.compactPages && decoded.compactPages.length === 1);
     assert.deepStrictEqual(decoded.compactPages[0].expressIds, withCompact.compactPages![0].expressIds);
     assert.deepStrictEqual(decoded.compactPages[0].vertexData, withCompact.compactPages![0].vertexData);
     assert.deepStrictEqual(decoded.compactPages[0].indices, withCompact.compactPages![0].indices);
+    assert.deepStrictEqual(decoded.compactPages[0].lodParts, withCompact.compactPages![0].lodParts);
+    assert.deepStrictEqual(decoded.compactPages[0].lod1Indices, withCompact.compactPages![0].lod1Indices);
+    assert.deepStrictEqual(decoded.compactPages[0].lod1VertexData, withCompact.compactPages![0].lod1VertexData);
     assert.strictEqual(decoded.compactPages[0].normalModes, true);
+
+    // Zero-copy decoding from a 16-byte-aligned Uint8Array subview (OPFS gpu.bin path)
+    const padded = new Uint8Array(raw.byteLength + 32);
+    padded.set(new Uint8Array(raw), 16);
+    const subview = padded.subarray(16, 16 + raw.byteLength);
+    const fromView = decodeSceneSnapshot(subview);
+    assert.ok(fromView?.compactPages && fromView.compactPages.length === 1);
+    assert.strictEqual(fromView.compactPages[0].vertexData.buffer, padded.buffer);
+    assert.strictEqual(decodeSceneSnapshot(padded.subarray(4, 4 + raw.byteLength)), null);
   });
 });

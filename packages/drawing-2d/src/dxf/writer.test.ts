@@ -345,6 +345,64 @@ describe('DxfWriter layer names are case-insensitive (#11460)', () => {
   });
 });
 
+describe('DxfWriter coincident lines (#12666)', () => {
+  const count = (w: DxfWriter) => parseDxf(w.toString()).entities.filter(e => e.kind === 'line').length;
+
+  it('writes a repeated LINE once, in either direction, but keeps one with another colour or layer', () => {
+    const w = new DxfWriter();
+    const a = w.layer('A', '#000000');
+    const b = w.layer('B', '#000000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, a, '#ff0000');
+    w.addLine({ x: 1, y: 0 }, { x: 0, y: 0 }, a, '#ff0000');
+    expect(count(w)).toBe(1);
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, a, '#0000ff');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, b, '#ff0000');
+    expect(count(w)).toBe(3);
+  });
+  it('skips a reversed line with a coordinate that serializes as negative zero', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#000000');
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+    w.addLine({ x: 1, y: 0 }, { x: 0, y: -4e-7 }, layer);
+    expect(count(w)).toBe(1);
+  });
+
+  it('keeps the queued coordinates and dedupe key in agreement after endpoint mutation', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#000000');
+    const start = { x: 0, y: 0 };
+    const end = { x: 1, y: 0 };
+    w.addLine(start, end, layer);
+    start.y = 2;
+    end.y = 2;
+    w.addLine(start, end, layer);
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+    const lines = parseDxf(w.toString()).entities.filter((e): e is DxfLineEntity => e.kind === 'line');
+    expect(lines.map(({ y1, y2 }) => [y1, y2])).toEqual([[0, 0], [2, 2]]);
+  });
+
+  it('warns once for a skipped non-finite duplicate and once for truncated TEXT (#12704)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const w = new DxfWriter();
+      const layer = w.layer('L', '#000000');
+      w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+      const start = { x: NaN, y: 0 };
+      w.addLine(start, { x: 1, y: 0 }, layer);
+      w.addLine(start, { x: 1, y: 0 }, layer);
+      const text = '%%'.repeat(100);
+      w.addText({ x: 0, y: 1 }, text, 1, layer);
+      w.addText({ x: 0, y: 2 }, text, 1, layer);
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('non-finite coordinate'));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('R12 255-byte limit'));
+      expect(count(w)).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
 describe('DxfWriter %% control codes (#12704)', () => {
   it('writes text that reads back as typed, %% sequences included', () => {
     const typed = ['Rev %%u2, 50%%c', '100%', '%%%', 'a%%', '45%%d'];

@@ -397,9 +397,9 @@ describe('GPU write reduction pipeline', () => {
           gpuOut[out] = rawU32[r]!; gpuOut[out + 1] = rawU32[r + 1]!; gpuOut[out + 2] = lane;
         } else {
           const s = (srcOff + local) * 4;
-          const qx = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(dictF32[s]! + offX) * 1024 + 0.5))));
-          const qy = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(dictF32[s + 1]! + offY) * 1024 + 0.5))));
-          const qz = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(dictF32[s + 2]! + offZ) * 1024 + 0.5))));
+          const qx = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(dictF32[s]! + offX) * 1024) + 0.5))));
+          const qy = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(dictF32[s + 1]! + offY) * 1024) + 0.5))));
+          const qz = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(dictF32[s + 2]! + offZ) * 1024) + 0.5))));
           const oct8 = oct16ToOct8(dictU32[s + 3]!);
           gpuOut[out] = ((qy << 16) | qx) >>> 0;
           gpuOut[out + 1] = ((oct8 << 16) | qz) >>> 0;
@@ -415,6 +415,64 @@ describe('GPU write reduction pipeline', () => {
     }
     const cpuOut = new Uint32Array(cpuQuant.vertexData);
     assert.deepEqual(gpuOut, cpuOut, 'GPU-expanded 12B vertices must be bit-identical to quantizeInterleaved');
+  });
+
+  it('patches f32 tie-to-even +0.5 quantization rounding boundaries to stay bit-identical to quantizeInterleaved', () => {
+    const mock = createComputeMockDevice();
+    const tieX = Math.fround((0.5 - 2 ** -25) / 1024);
+    const b1 = makeBox(31, 0, 0, 0);
+    const b2 = makeBox(32, 0, 2, 0);
+    // Vertex 0 stays at x=0 (so quantMin.x === 0); vertex 1 sits on the f32 tie-to-even +0.5 boundary.
+    b1.positions[3] = tieX;
+    b2.positions[3] = tieX;
+    const meshes = [b1, b2];
+    const cpuMerged = mergeGeometry(meshes, [0, 0, 0]);
+    const cpuQuant = quantizeInterleaved(cpuMerged.vertexData, 7);
+    assert.ok(cpuQuant, 'CPU quantization succeeds');
+
+    const batch = createSceneBatch(meshes, GREY, mock.device, fakePipeline, {
+      id: 11, colorKey: 'quant-tie', origin: [0, 0, 0], quantized: 'auto', lod: false,
+    }, 'quant-tie');
+    assert.ok(batch.quantized, 'batch stays quantized');
+
+    const dictW = mock.writes.find((w) => w.label === 'vert-dict-16b');
+    const rawW = mock.writes.find((w) => w.label === 'vert-raw-8b');
+    const descW = mock.writes.find((w) => w.label === 'vert-expand-descs');
+    const patchParamW = mock.writes.find((w) => w.label === 'vert-patch-params');
+    assert.ok(dictW && rawW && descW && patchParamW, 'emits scalar patch for f32 +0.5 tie-to-even mismatch');
+
+    const dictU32 = new Uint32Array(dictW.data.buffer, dictW.data.byteOffset, dictW.bytes / 4);
+    const dictF32 = new Float32Array(dictW.data.buffer, dictW.data.byteOffset, dictW.bytes / 4);
+    const rawU32 = new Uint32Array(rawW.data.buffer, rawW.data.byteOffset, rawW.bytes / 4);
+    const descU32 = new Uint32Array(descW.data.buffer, descW.data.byteOffset, descW.bytes / 4);
+    const descF32 = new Float32Array(descW.data.buffer, descW.data.byteOffset, descW.bytes / 4);
+    const gpuOut = new Uint32Array((cpuMerged.vertexData.length / 7) * 3);
+    const oct16ToOct8 = (packed: number): number => {
+      if (packed === 0xffffffff) return (128 << 8) | 128;
+      const ux = Math.fround((packed >>> 16) / 65535);
+      const uy = Math.fround((packed & 65535) / 65535);
+      const bx = Math.min(255, Math.max(0, Math.floor(Math.fround(Math.fround(ux * 255) + 0.5))));
+      const by = Math.min(255, Math.max(0, Math.floor(Math.fround(Math.fround(uy * 255) + 0.5))));
+      return (bx << 8) | by;
+    };
+    for (let d = 0; d < descW.bytes / 32; d++) {
+      const o = d * 8;
+      const srcOff = descU32[o]!, dstEnd = descU32[o + 1]!, dstOff = descU32[o + 2]!, lane = descU32[o + 3]!;
+      const offX = descF32[o + 4]!, offY = descF32[o + 5]!, offZ = descF32[o + 6]!;
+      for (let i = dstOff; i < dstEnd; i++) {
+        const s = (srcOff + (i - dstOff)) * 4, out = i * 3;
+        const qx = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(dictF32[s]! + offX) * 1024) + 0.5))));
+        const qy = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(dictF32[s + 1]! + offY) * 1024) + 0.5))));
+        const qz = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(dictF32[s + 2]! + offZ) * 1024) + 0.5))));
+        gpuOut[out] = ((qy << 16) | qx) >>> 0;
+        gpuOut[out + 1] = ((oct16ToOct8(dictU32[s + 3]!) << 16) | qz) >>> 0;
+        gpuOut[out + 2] = lane;
+      }
+    }
+    const pp = new Uint32Array(patchParamW.data.buffer, patchParamW.data.byteOffset, 4);
+    assert.ok(pp[0]! >= 2, `expected at least 2 scalar patches (1 per box), got ${pp[0]}`);
+    for (let p = 0; p < pp[0]!; p++) gpuOut[rawU32[pp[3]! + p * 2]!] = rawU32[pp[3]! + p * 2 + 1]!;
+    assert.deepEqual(gpuOut, new Uint32Array(cpuQuant.vertexData), 'patched tie-to-even vertices match quantizeInterleaved bit-for-bit');
   });
 
   it('reproduces mergeGeometry f32 positions bit-for-bit across translated copies via ULP deltas and scalar patches', () => {

@@ -59,7 +59,8 @@ export function floatToBits(f: number): number {
 }
 
 export const quantAxis = (v: number): number => Math.min(65535, Math.max(0, Math.round(v / QUANT_STEP)));
-export const gpuQuantAxis = (tVal: number, fOff: number): number => Math.min(65535, Math.max(0, Math.floor(Math.fround(tVal + fOff) * 1024 + 0.5)));
+export const gpuQuantAxis = (tVal: number, fOff: number): number =>
+  Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(tVal + fOff) * 1024) + 0.5))));
 
 /** Fast translation-invariant hash for candidate dictionary lookup. */
 export function translationShapeKey(pos: Float32Array, vc: number): string {

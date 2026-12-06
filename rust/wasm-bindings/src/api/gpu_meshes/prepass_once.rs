@@ -36,32 +36,22 @@ pub(super) struct PrepassOnceData {
 
 impl IfcAPI {
     pub(super) fn build_prepass_once_data(&self, data: &[u8]) -> PrepassOnceData {
-        use crate::api::styling::combined_pre_pass;
-        use ifc_lite_core::EntityDecoder;
+        use crate::api::styling::combined_pre_pass_with_index;
         use ifc_lite_processing::stream_meta::{resolve_stream_meta, MetaMode};
 
         self.begin_content_install();
 
         let content = data;
 
-        // Build entity index — a compact columnar index (sorted u32 columns +
-        // binary search, #1682) wrapped in Arc for cheap reuse.
-        let entity_index = std::sync::Arc::new(super::scan_columnar_index(content));
+        // Single EntityScanner pass builds both the columnar entity index and
+        // the pre-pass span lists / resolved styles, eliminating a second scan.
+        let (entity_index, mut decoder, mut pre_pass) = combined_pre_pass_with_index(content);
         // Cache for reuse by processGeometryBatch.
-        // Mutex held only briefly to install the Arc; rayon helpers
-        // pick up clones below without re-locking. Panic on poison —
-        // an earlier panic with the lock held would mean the cached
-        // index is in an inconsistent state.
         let mut slot = self.content.cached_entity_index
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Some(entity_index.clone());
+        *slot = Some(entity_index);
         drop(slot);
-        let mut decoder =
-            EntityDecoder::with_arc_columnar_index(content, entity_index).with_strict_reals(); // #7678
-
-        // Run combined pre-pass
-        let mut pre_pass = combined_pre_pass(content, &mut decoder);
 
         // Resolve the load-time meta (unit scales + RTC offset + needs-shift +
         // building rotation) via the shared resolver. This decoder already sees

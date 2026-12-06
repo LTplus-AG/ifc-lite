@@ -15,6 +15,13 @@ import {
 import { buildRatioSvg, escapeHtml, renderHtmlReport } from './engine-bench-chart.mjs';
 import { aggregateEngine, computeFileRatios } from './engine-bench-summary.mjs';
 import { concatU32 } from './engine-bench-wasm-pool.mjs';
+import {
+  extractPrepassSpanLists,
+  mergeShardStyleSlices,
+  PREPASS_CLASS_REL_VOIDS,
+  PREPASS_CLASS_STYLED_ITEM,
+  stitchShards,
+} from './engine-bench-wasm-sharded.mjs';
 
 function makeUnitCube(ox = 0, oy = 0, oz = 0, scale = 1) {
   const s = scale;
@@ -207,5 +214,49 @@ describe('engine-bench-summary & pool helpers', () => {
   it('concatenates Uint32Array job chunks in order', () => {
     const out = concatU32([new Uint32Array([1, 2, 3]), new Uint32Array([4, 5, 6])]);
     assert.deepEqual([...out], [1, 2, 3, 4, 5, 6]);
+  });
+
+  it('stitches worker shards, extracts class spans, and merges style slices first-wins', () => {
+    const stitched = stitchShards([
+      {
+        ids: new Uint32Array([1, 2]),
+        starts: new Uint32Array([10, 30]),
+        lengths: new Uint32Array([15, 20]),
+        classes: new Uint8Array([PREPASS_CLASS_STYLED_ITEM, 0x80 | PREPASS_CLASS_REL_VOIDS]),
+        handoff: 60,
+      },
+      {
+        ids: new Uint32Array([99, 3]),
+        starts: new Uint32Array([45, 60]),
+        lengths: new Uint32Array([10, 25]),
+        classes: new Uint8Array([PREPASS_CLASS_STYLED_ITEM, PREPASS_CLASS_STYLED_ITEM]),
+        handoff: -1,
+      },
+    ]);
+    assert.ok(stitched);
+    assert.deepEqual([...stitched.ids], [1, 2, 3]);
+    assert.deepEqual([...stitched.starts], [10, 30, 60]);
+    const spans = extractPrepassSpanLists(stitched.classes, stitched.ids, stitched.starts, stitched.lengths);
+    assert.deepEqual([...spans.get(PREPASS_CLASS_STYLED_ITEM)], [1, 10, 15, 3, 60, 25]);
+    assert.deepEqual([...spans.get(PREPASS_CLASS_REL_VOIDS)], [2, 30, 20]);
+
+    const merged = mergeShardStyleSlices([
+      {
+        orphanIds: new Uint32Array([10]),
+        orphanColors: new Float32Array([1, 0, 0, 1]),
+        geomIds: new Uint32Array([20]),
+        geomColors: new Float32Array([0, 1, 0, 1]),
+      },
+      {
+        orphanIds: new Uint32Array([10, 11]),
+        orphanColors: new Float32Array([0, 0, 1, 1, 0.5, 0.5, 0.5, 1]),
+        geomIds: new Uint32Array([20]),
+        geomColors: new Float32Array([0, 0, 0, 1]),
+      },
+    ]);
+    assert.deepEqual([...merged.orphanIds], [10, 11]);
+    assert.deepEqual([...merged.orphanColors], [1, 0, 0, 1, 0.5, 0.5, 0.5, 1]);
+    assert.deepEqual([...merged.geomIds], [20]);
+    assert.deepEqual([...merged.geomColors], [0, 1, 0, 1]);
   });
 });

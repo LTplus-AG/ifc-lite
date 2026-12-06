@@ -65,7 +65,7 @@ export class WasmWorkerPool {
     await Promise.all(readyPromises);
   }
 
-  callWorker(w, msg) {
+  callWorker(w, msg, transfer) {
     const id = this.nextId++;
     return new Promise((res, rej) => {
       const onMsg = (m) => {
@@ -81,7 +81,11 @@ export class WasmWorkerPool {
       };
       w.on('message', onMsg);
       w.on('error', onErr);
-      w.postMessage({ ...msg, id });
+      if (transfer && transfer.length > 0) {
+        w.postMessage({ ...msg, id }, transfer);
+      } else {
+        w.postMessage({ ...msg, id });
+      }
     });
   }
 

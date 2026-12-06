@@ -25,6 +25,7 @@ import {
   roundTo,
 } from './engine-bench-metrics.mjs';
 import { concatU32, toSabU32, WasmWorkerPool } from './engine-bench-wasm-pool.mjs';
+import { runShardedPrepass, SHARD_MIN_BYTES } from './engine-bench-wasm-sharded.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -55,50 +56,45 @@ function parseArgs(argv) {
   return out;
 }
 
-function runPrepass(api, bytes) {
-  let meta = null;
-  let entityIndex = null;
-  let styles = null;
-  let columns = null;
-  const jobChunks = [];
+function makePrepassCollector() {
+  const state = { meta: null, entityIndex: null, styles: null, columns: null, jobChunks: [] };
+  const onEvent = (ev) => {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'meta') {
+      state.meta = {
+        unitScale: ev.unitScale ?? 1.0,
+        rtcX: ev.rtcOffset?.[0] ?? 0,
+        rtcY: ev.rtcOffset?.[1] ?? 0,
+        rtcZ: ev.rtcOffset?.[2] ?? 0,
+        needsShift: Boolean(ev.needsShift),
+        planeAngleToRadians: ev.planeAngleToRadians ?? null,
+      };
+    } else if (ev.type === 'entity-index') {
+      state.entityIndex = { ids: ev.ids, starts: ev.starts, lengths: ev.lengths };
+    } else if (ev.type === 'styles') {
+      state.styles = {
+        voidKeys: ev.voidKeys,
+        voidCounts: ev.voidCounts,
+        voidValues: ev.voidValues,
+        styleIds: ev.styleIds,
+        styleColors: ev.styleColors,
+        materialElementIds: ev.materialElementIds ?? null,
+        materialColorCounts: ev.materialColorCounts ?? null,
+        materialColors: ev.materialColors ?? null,
+      };
+    } else if (ev.type === 'prepass-columns') {
+      state.columns = ev;
+    } else if (ev.type === 'jobs' && ev.jobs && ev.jobs.length > 0) {
+      state.jobChunks.push(ev.jobs);
+    }
+  };
+  return { state, onEvent };
+}
 
-  api.buildPrePassStreaming(
-    bytes,
-    (ev) => {
-      if (!ev || !ev.type) return;
-      if (ev.type === 'meta') {
-        meta = {
-          unitScale: ev.unitScale ?? 1.0,
-          rtcX: ev.rtcOffset?.[0] ?? 0,
-          rtcY: ev.rtcOffset?.[1] ?? 0,
-          rtcZ: ev.rtcOffset?.[2] ?? 0,
-          needsShift: Boolean(ev.needsShift),
-          planeAngleToRadians: ev.planeAngleToRadians ?? null,
-        };
-      } else if (ev.type === 'entity-index') {
-        entityIndex = { ids: ev.ids, starts: ev.starts, lengths: ev.lengths };
-      } else if (ev.type === 'styles') {
-        styles = {
-          voidKeys: ev.voidKeys,
-          voidCounts: ev.voidCounts,
-          voidValues: ev.voidValues,
-          styleIds: ev.styleIds,
-          styleColors: ev.styleColors,
-          materialElementIds: ev.materialElementIds ?? null,
-          materialColorCounts: ev.materialColorCounts ?? null,
-          materialColors: ev.materialColors ?? null,
-        };
-      } else if (ev.type === 'prepass-columns') {
-        columns = ev;
-      } else if (ev.type === 'jobs' && ev.jobs && ev.jobs.length > 0) {
-        jobChunks.push(ev.jobs);
-      }
-    },
-    1_000_000,
-    EXCLUDE_TYPES_UPPER,
-    true,
-  );
-  return { meta, entityIndex, styles, columns, jobChunks };
+function runPrepass(api, bytes) {
+  const { state, onEvent } = makePrepassCollector();
+  api.buildPrePassStreaming(bytes, onEvent, 1_000_000, EXCLUDE_TYPES_UPPER, true);
+  return state;
 }
 
 function summarizeCollected(capturedMap, computeVolume) {
@@ -221,31 +217,39 @@ async function measureMultiThread(api, pool, bytes, computeVolume) {
   const captured = computeVolume ? new Map() : null;
 
   const t0 = performance.now();
-  let pre;
+  let pre = null;
   let jobsAll;
   let totalJobs;
-  let runLocal;
-  try {
-    pre = runPrepass(api, bytes);
+  let runLocal = false;
+  if (bytes.byteLength >= SHARD_MIN_BYTES && pool.threads >= 2) {
+    pre = await runShardedPrepass(api, pool, bytes, EXCLUDE_TYPES_UPPER, makePrepassCollector);
+  }
+  if (pre) {
     jobsAll = concatU32(pre.jobChunks);
     totalJobs = jobsAll.length / 3;
-    // Match the native small-file serial threshold: avoid SAB copies and worker
-    // IPC setup overhead when there is only 1 job or a tiny few-job model.
-    runLocal = totalJobs <= 1 || (totalJobs <= 8 && bytes.byteLength < 64 * 1024);
-    if (!runLocal) {
+  } else {
+    try {
+      pre = runPrepass(api, bytes);
+      jobsAll = concatU32(pre.jobChunks);
+      totalJobs = jobsAll.length / 3;
+      // Match the native small-file serial threshold: avoid SAB copies and worker
+      // IPC setup overhead when there is only 1 job or a tiny few-job model.
+      runLocal = totalJobs <= 1 || (totalJobs <= 8 && bytes.byteLength < 64 * 1024);
+      if (!runLocal) {
+        api.clearPrePassCache();
+      } else if (pre.columns) {
+        const c = pre.columns;
+        api.setReferencedRepmaps(c.referencedRepmaps);
+        api.setInstantiatedTypeIds(c.instantiatedTypeIds);
+        api.setMaterialLayerIndex(
+          c.mliElementIds, c.mliAxis, c.mliLayerCounts,
+          c.mliDirectionSense, c.mliOffset, c.mliLayerMaterialIds, c.mliLayerThicknesses,
+        );
+      }
+    } catch (err) {
       api.clearPrePassCache();
-    } else if (pre.columns) {
-      const c = pre.columns;
-      api.setReferencedRepmaps(c.referencedRepmaps);
-      api.setInstantiatedTypeIds(c.instantiatedTypeIds);
-      api.setMaterialLayerIndex(
-        c.mliElementIds, c.mliAxis, c.mliLayerCounts,
-        c.mliDirectionSense, c.mliOffset, c.mliLayerMaterialIds, c.mliLayerThicknesses,
-      );
+      throw err;
     }
-  } catch (err) {
-    api.clearPrePassCache();
-    throw err;
   }
   const tParseMs = performance.now() - t0;
 
@@ -256,27 +260,29 @@ async function measureMultiThread(api, pool, bytes, computeVolume) {
     } finally {
       api.clearPrePassCache();
     }
-  } else if (totalJobs > 0 && pre.meta && pre.styles && pre.entityIndex) {
-    const sourceSab = new SharedArrayBuffer(bytes.byteLength);
-    new Uint8Array(sourceSab).set(bytes);
-    const indexIdsSab = toSabU32(pre.entityIndex.ids);
-    const indexStartsSab = toSabU32(pre.entityIndex.starts);
-    const indexLengthsSab = toSabU32(pre.entityIndex.lengths);
-    const setupMsg = {
-      type: 'setup',
-      sourceSab,
-      sourceByteLength: bytes.byteLength,
-      indexIdsSab,
-      indexStartsSab,
-      indexLengthsSab,
-      indexLen: pre.entityIndex.ids.length,
-      meta: pre.meta,
-      styles: pre.styles,
-      columns: pre.columns,
-    };
+  } else if (totalJobs > 0 && pre.meta && pre.styles && (pre.workersPrepared || pre.entityIndex)) {
     const activeCount = Math.min(pool.threads, totalJobs);
     const activeWorkers = pool.workers.slice(0, activeCount);
-    await Promise.all(activeWorkers.map((w) => pool.callWorker(w, setupMsg)));
+    if (pre.workersPrepared) {
+      const metaMsg = { type: 'set-meta', meta: pre.meta, styles: pre.styles, columns: pre.columns };
+      await Promise.all(activeWorkers.map((w) => pool.callWorker(w, metaMsg)));
+    } else {
+      const sourceSab = new SharedArrayBuffer(bytes.byteLength);
+      new Uint8Array(sourceSab).set(bytes);
+      const setupMsg = {
+        type: 'setup',
+        sourceSab,
+        sourceByteLength: bytes.byteLength,
+        indexIdsSab: toSabU32(pre.entityIndex.ids),
+        indexStartsSab: toSabU32(pre.entityIndex.starts),
+        indexLengthsSab: toSabU32(pre.entityIndex.lengths),
+        indexLen: pre.entityIndex.ids.length,
+        meta: pre.meta,
+        styles: pre.styles,
+        columns: pre.columns,
+      };
+      await Promise.all(activeWorkers.map((w) => pool.callWorker(w, setupMsg)));
+    }
 
     const chunkJobs = Math.max(8, Math.min(256, Math.ceil(totalJobs / (activeCount * 8))));
     let cursor = 0;
@@ -286,7 +292,7 @@ async function measureMultiThread(api, pool, bytes, computeVolume) {
         const end = Math.min(totalJobs, start + chunkJobs);
         cursor = end;
         const slice = jobsAll.slice(start * 3, end * 3);
-        const res = await pool.callWorker(w, { type: 'batch', jobs: slice, needOrigin: computeVolume });
+        const res = await pool.callWorker(w, { type: 'batch', jobs: slice, needOrigin: computeVolume }, [slice.buffer]);
         for (const mesh of res.meshes) {
           tallyMesh(mesh, seen, byType, counts, captured);
         }
@@ -294,6 +300,11 @@ async function measureMultiThread(api, pool, bytes, computeVolume) {
       await pool.callWorker(w, { type: 'clear' });
     });
     await Promise.all(workerLoops);
+    if (pre.workersPrepared && activeCount < pool.workers.length) {
+      await Promise.all(pool.workers.slice(activeCount).map((w) => pool.callWorker(w, { type: 'clear' })));
+    }
+  } else if (pre.workersPrepared) {
+    await Promise.all(pool.workers.map((w) => pool.callWorker(w, { type: 'clear' })));
   }
   const tGeomMs = performance.now() - tg0;
   const volumeM3 = summarizeCollected(captured, computeVolume);

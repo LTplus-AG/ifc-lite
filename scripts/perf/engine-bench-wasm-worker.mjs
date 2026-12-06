@@ -32,6 +32,21 @@ const api = new IfcAPI();
 let activeMeta = null;
 let activeStyles = null;
 
+function applyColumns(columns) {
+  if (!columns) return;
+  api.setReferencedRepmaps(columns.referencedRepmaps);
+  api.setInstantiatedTypeIds(columns.instantiatedTypeIds);
+  api.setMaterialLayerIndex(
+    columns.mliElementIds,
+    columns.mliAxis,
+    columns.mliLayerCounts,
+    columns.mliDirectionSense,
+    columns.mliOffset,
+    columns.mliLayerMaterialIds,
+    columns.mliLayerThicknesses,
+  );
+}
+
 function handleSetup(msg) {
   api.clearPrePassCache();
   const srcBytes = new Uint8Array(msg.sourceSab, 0, msg.sourceByteLength);
@@ -42,20 +57,7 @@ function handleSetup(msg) {
   const lengths = new Uint32Array(msg.indexLengthsSab, 0, msg.indexLen);
   api.setEntityIndex(ids, starts, lengths);
 
-  if (msg.columns) {
-    const c = msg.columns;
-    api.setReferencedRepmaps(c.referencedRepmaps);
-    api.setInstantiatedTypeIds(c.instantiatedTypeIds);
-    api.setMaterialLayerIndex(
-      c.mliElementIds,
-      c.mliAxis,
-      c.mliLayerCounts,
-      c.mliDirectionSense,
-      c.mliOffset,
-      c.mliLayerMaterialIds,
-      c.mliLayerThicknesses,
-    );
-  }
+  applyColumns(msg.columns);
   activeMeta = msg.meta;
   activeStyles = msg.styles;
 }
@@ -122,6 +124,55 @@ parentPort.on('message', (msg) => {
     if (msg.type === 'setup') {
       handleSetup(msg);
       parentPort.postMessage({ type: 'setup-ok', id: msg.id });
+    } else if (msg.type === 'set-source') {
+      api.clearPrePassCache();
+      api.setSourceBytes(new Uint8Array(msg.sourceSab, 0, msg.sourceByteLength));
+      parentPort.postMessage({ type: 'set-source-ok', id: msg.id });
+    } else if (msg.type === 'scan-shard') {
+      const s = api.scanEntityIndexShardFromSource(msg.rangeStart, msg.rangeEnd);
+      parentPort.postMessage(
+        { type: 'scan-shard-ok', id: msg.id, ids: s.ids, starts: s.starts, lengths: s.lengths, classes: s.classes, handoff: s.handoff },
+        [s.ids.buffer, s.starts.buffer, s.lengths.buffer, s.classes.buffer],
+      );
+    } else if (msg.type === 'set-index') {
+      api.setEntityIndex(
+        new Uint32Array(msg.indexIdsSab, 0, msg.indexLen),
+        new Uint32Array(msg.indexStartsSab, 0, msg.indexLen),
+        new Uint32Array(msg.indexLengthsSab, 0, msg.indexLen),
+      );
+      parentPort.postMessage({ type: 'set-index-ok', id: msg.id });
+    } else if (msg.type === 'resolve-styles-shard') {
+      const r = api.resolveStyledItemsShardFromSource(msg.spans);
+      parentPort.postMessage(
+        { type: 'resolve-styles-ok', id: msg.id, orphanIds: r.orphanIds, orphanColors: r.orphanColors, geomIds: r.geomIds, geomColors: r.geomColors },
+        [r.orphanIds.buffer, r.orphanColors.buffer, r.geomIds.buffer, r.geomColors.buffer],
+      );
+    } else if (msg.type === 'finalize-styles') {
+      const p = api.finalizePrepassStylesFromSource(
+        msg.orphanIds, msg.orphanColors, msg.geomIds, msg.geomColors,
+        msg.colourMapSpans, msg.materialDefSpans, msg.relMaterialSpans,
+        msg.voidSpans, msg.fillsSpans, msg.aggregateSpans, msg.planeAngleToRadians,
+      );
+      const styles = {
+        voidKeys: p.voidKeys, voidCounts: p.voidCounts, voidValues: p.voidValues,
+        styleIds: p.styleIds, styleColors: p.styleColors,
+        materialElementIds: p.materialElementIds ?? null,
+        materialColorCounts: p.materialColorCounts ?? null,
+        materialColors: p.materialColors ?? null,
+      };
+      const transfer = [
+        styles.voidKeys.buffer, styles.voidCounts.buffer, styles.voidValues.buffer,
+        styles.styleIds.buffer, styles.styleColors.buffer,
+      ];
+      if (styles.materialElementIds) transfer.push(styles.materialElementIds.buffer);
+      if (styles.materialColorCounts) transfer.push(styles.materialColorCounts.buffer);
+      if (styles.materialColors) transfer.push(styles.materialColors.buffer);
+      parentPort.postMessage({ type: 'finalize-styles-ok', id: msg.id, styles }, transfer);
+    } else if (msg.type === 'set-meta') {
+      applyColumns(msg.columns);
+      activeMeta = msg.meta;
+      activeStyles = msg.styles;
+      parentPort.postMessage({ type: 'set-meta-ok', id: msg.id });
     } else if (msg.type === 'batch') {
       const { out, transfer } = handleBatch(msg);
       parentPort.postMessage({ type: 'batch-ok', id: msg.id, meshes: out }, transfer);

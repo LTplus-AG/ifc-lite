@@ -22,7 +22,7 @@ import { LOD_MIN_TRIANGLES } from './lod-simplify.js';
  * the merge or LOD builders, id lanes, this format. A stale snapshot is not
  * rejected by anything else and would draw garbage.
  */
-export const SCENE_SNAPSHOT_REVISION = 4; // 2: per-batch lattice collapse guard (#9068); 3: batch laneIds (#10653); 4: piece index counts, paged identities
+export const SCENE_SNAPSHOT_REVISION = 5; // 2: per-batch lattice collapse guard (#9068); 3: batch laneIds (#10653); 4: piece index counts, paged identities; 5: lattice edge distortion guard (#12879)
 
 const MAGIC = 0x53534649; // "IFSS"
 const HEADER_BYTES = 16;

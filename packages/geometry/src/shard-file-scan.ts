@@ -197,8 +197,21 @@ export async function scanFileShard(
   const fileSize = file.size;
   const lz4Scratch = createLz4CompressScratch(FILE_SHARD_BLOCK_SIZE);
   const subShards: ShardScanColumns[] = [];
-  const compressedParts: Uint8Array[] = [];
+  const SLAB_BYTES = 4 * 1024 * 1024;
+  const slabs: Array<{ buf: Uint8Array; len: number } | null> = [];
+  let activeSlab = new Uint8Array(SLAB_BYTES);
+  let activePos = 0;
   let compressedTotal = 0;
+  const appendCompressed = (src: Uint8Array, len: number): void => {
+    if (activePos + len > activeSlab.byteLength) {
+      if (activePos > 0) slabs.push({ buf: activeSlab, len: activePos });
+      activeSlab = new Uint8Array(Math.max(SLAB_BYTES, len));
+      activePos = 0;
+    }
+    activeSlab.set(src.subarray(0, len), activePos);
+    activePos += len;
+    compressedTotal += len;
+  };
   const blockSizes: number[] = [];
   const storedMask: number[] = [];
   const sha256ChunkHexes: string[] = [];
@@ -230,15 +243,12 @@ export async function scanFileShard(
       const block = chunkBytes.subarray(b, bEnd);
       const compressedLen = compressLz4Block(block, lz4Scratch);
       if (compressedLen < block.byteLength) {
-        compressedParts.push(lz4Scratch.out.slice(0, compressedLen));
-        compressedTotal += compressedLen;
+        appendCompressed(lz4Scratch.out, compressedLen);
         blockSizes.push(compressedLen);
         storedMask.push(2);
       } else {
-        const verbatim = block.slice();
-        compressedParts.push(verbatim);
-        compressedTotal += verbatim.byteLength;
-        blockSizes.push(verbatim.byteLength);
+        appendCompressed(block, block.byteLength);
+        blockSizes.push(block.byteLength);
         storedMask.push(1);
       }
     }
@@ -291,12 +301,17 @@ export async function scanFileShard(
     }
   }
 
+  if (activePos > 0) slabs.push({ buf: activeSlab, len: activePos });
   const merged = mergeSubWindowShards(subShards, finalHandoff);
+  subShards.length = 0;
   const compressedBlocks = new Uint8Array(compressedTotal);
   let offset = 0;
-  for (const part of compressedParts) {
-    compressedBlocks.set(part, offset);
-    offset += part.byteLength;
+  for (let i = 0; i < slabs.length; i++) {
+    const slab = slabs[i];
+    if (!slab) continue;
+    compressedBlocks.set(slab.buf.subarray(0, slab.len), offset);
+    offset += slab.len;
+    slabs[i] = null;
   }
 
   return {

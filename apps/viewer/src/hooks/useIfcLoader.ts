@@ -768,8 +768,11 @@ export function useIfcLoader() {
       let buffer: ArrayBuffer | SharedArrayBuffer = acquired.buffer;
       const fileReadMs = performance.now() - fileReadStart;
       trace.record('file.read', fileReadStart, fileReadStart + fileReadMs);
-      if (oocSession.identityPromise) {
-        placementIdentity = oocSession.identityPromise.finally(() => trace.milestone('placement.identityReady'));
+      const oocIdentity = oocSession.bindPlacementIdentity((identity) => {
+        if (useViewerStore.getState().models.get(modelId)?.sourceFile === file) updateModel(modelId, { sourceContentHash: identity });
+      }, isStale);
+      if (oocIdentity) {
+        placementIdentity = oocIdentity.finally(() => trace.milestone('placement.identityReady'));
       } else if (!pointCloudFormat) {
         placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale(), acquired.view)
           .finally(() => trace.milestone('placement.identityReady'));
@@ -1977,8 +1980,7 @@ export function useIfcLoader() {
         }
         await closeGeometryIterator?.();
       } catch (err) {
-        deferredPlacementIdentity?.resolve(undefined);
-        if (parserLaunchPending) { parserLaunchPending = false; geometryHandle?.parseSettled(); }
+        oocSession.cleanup(() => geometryHandle?.parseSettled());
         if (closeGeometryIterator) {
           await closeGeometryIterator();
         }

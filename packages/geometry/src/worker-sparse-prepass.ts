@@ -97,7 +97,7 @@ export function runSparsePrepass(
   emit: (event: Record<string, unknown>) => void,
 ): void {
   const api: SparsePrepassApi = ifcApi;
-  const source = byteSourceFromBacking(msg.source, 16 * 1024 * 1024);
+  const source = byteSourceFromBacking(msg.source, 32 * 1024 * 1024);
   const index: OutOfCoreIndex = {
     ids: msg.sortedIds,
     starts: msg.sortedStarts,

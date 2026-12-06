@@ -38,8 +38,8 @@ export function sharedSourceByteLength(source: SharedSourceBacking): number {
   return isBlockedSourceTransfer(source) ? source.totalLength : source.byteLength;
 }
 
-const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 8 * 1024 * 1024;
-const MAX_POOLED_BUFFERS = 64;
+const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_POOLED_BUFFERS = 128;
 
 /**
  * Random-access `OutOfCoreByteSource` over a shared block-compressed payload

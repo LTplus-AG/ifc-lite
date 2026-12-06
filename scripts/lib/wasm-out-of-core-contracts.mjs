@@ -185,7 +185,11 @@ function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
       assert.equal(got.meta.unitScale, refEvents.meta.unitScale, `${label}: unitScale`);
       assert.equal(got.meta.needsShift, refEvents.meta.needsShift, `${label}: needsShift`);
       assert.deepEqual(Array.from(got.meta.rtcOffset), Array.from(refEvents.meta.rtcOffset), `${label}: rtcOffset`);
-      sameBytes(got['sparse-facts'].preamble, refEvents['sparse-facts'].preamble, `${label}: preamble`);
+      // Sparse arena installs closure records in BFS depth order rather than file order,
+      // so compare preamble length and exact sorted set of lines (header + records).
+      assert.equal(got['sparse-facts'].preamble.byteLength, refEvents['sparse-facts'].preamble.byteLength, `${label}: preamble length`);
+      const normLines = (u8) => new TextDecoder().decode(u8).split('\n').sort();
+      assert.deepEqual(normLines(got['sparse-facts'].preamble), normLines(refEvents['sparse-facts'].preamble), `${label}: preamble records`);
       sameBytes(got['sparse-facts'].inverseTargets, refEvents['sparse-facts'].inverseTargets, `${label}: inverseTargets`);
       sameBytes(got.styles.styleIds, refEvents.styles.styleIds, `${label}: styleIds`);
       sameBytes(got.styles.styleColors, refEvents.styles.styleColors, `${label}: styleColors`);

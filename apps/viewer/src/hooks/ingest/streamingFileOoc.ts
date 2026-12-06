@@ -68,7 +68,7 @@ function createDeferredPlacementIdentity(): DeferredPlacementIdentity {
 
 export interface StreamingFileOocSession {
   readonly active: boolean;
-  readonly identityPromise: Promise<string | undefined> | null;
+  bindPlacementIdentity(publish: (identity: string) => void, isStale: () => boolean): Promise<string | undefined> | null;
   getBlockedSource(): BlockedSourceTransfer | null;
   onBlockedSource(
     blocked: BlockedSourceTransfer,
@@ -92,7 +92,14 @@ export function createStreamingFileOocSession(active: boolean): StreamingFileOoc
   let parserLaunchPending = active;
   return {
     active,
-    identityPromise: deferred ? deferred.promise : null,
+    bindPlacementIdentity(publish, isStale) {
+      if (!deferred) return null;
+      return deferred.promise.then((identity) => {
+        if (!identity || isStale()) return undefined;
+        publish(identity);
+        return identity;
+      });
+    },
     getBlockedSource: () => blockedSource,
     onBlockedSource(blocked, identity, fallbackIdentity, startParser) {
       deferred?.resolve(identity ?? fallbackIdentity());

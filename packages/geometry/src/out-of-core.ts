@@ -72,6 +72,30 @@ export function findIndexRow(ids: Uint32Array, id: number): number {
   return -1;
 }
 
+/** Galloping/finger search from `hint` when `id` is expected >= `ids[hint]` (ascending `wanted` runs). */
+function findIndexRowFrom(ids: Uint32Array, id: number, hint: number): number {
+  const n = ids.length;
+  if (hint < 0 || hint >= n) return findIndexRow(ids, id);
+  const startVal = ids[hint];
+  if (id === startVal) return hint;
+  if (id < startVal) return findIndexRow(ids, id);
+  let lo = hint + 1;
+  let step = 1;
+  while (lo + step < n && ids[lo + step] < id) {
+    lo += step;
+    step <<= 1;
+  }
+  let hi = Math.min(n - 1, lo + step);
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const v = ids[mid];
+    if (v === id) return mid;
+    if (v < id) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
 export interface PlannedRead {
   offset: number;
   length: number;
@@ -195,9 +219,17 @@ export function installSparseIds(
   if (wanted.length === 0) return;
   const rows: number[] = [];
   const absent: number[] = [];
+  let prevRow = -1;
+  let prevId = -1;
   for (let i = 0; i < wanted.length; i++) {
     const id = wanted[i];
-    const row = findIndexRow(index.ids, id);
+    const row = prevRow >= 0 && id > prevId
+      ? findIndexRowFrom(index.ids, id, prevRow)
+      : findIndexRow(index.ids, id);
+    if (row >= 0) {
+      prevRow = row;
+      prevId = id;
+    }
     if (row < 0 || index.lengths[row] === 0) absent.push(id);
     else rows.push(row);
   }
@@ -212,9 +244,12 @@ export function installSparseIds(
     const maxSpans = Math.floor(buf.spans.length / 3);
     let chunkPos = 0;
     let spanCount = 0;
+    let flushMs = 0;
     const flush = () => {
       if (spanCount === 0) return;
+      const ft0 = performance.now();
       installChunk(api, buf.spans.subarray(0, spanCount * 3), buf.chunk.subarray(0, chunkPos));
+      flushMs += performance.now() - ft0;
       stats.reads++;
       stats.bytesRead += chunkPos;
       stats.records += spanCount;
@@ -222,6 +257,7 @@ export function installSparseIds(
       spanCount = 0;
     };
     const readInto = source.readInto;
+    const loopT0 = performance.now();
     for (let k = 0; k < rows.length; k++) {
       const row = rows[k];
       const id = ids[row];
@@ -229,23 +265,21 @@ export function installSparseIds(
       const len = lengths[row];
       if (len > maxChunk) {
         flush();
-        const t0 = performance.now();
         const big = source.read(start, len);
-        stats.readMs += performance.now() - t0;
+        const ft0 = performance.now();
         installChunk(api, Uint32Array.of(id, 0, len), big);
+        flushMs += performance.now() - ft0;
         stats.reads++;
         stats.bytesRead += len;
         stats.records++;
         continue;
       }
       if (chunkPos + len > maxChunk || spanCount >= maxSpans) flush();
-      const t0 = performance.now();
       if (readInto) {
         readInto(start, len, buf.chunk, chunkPos);
       } else {
         buf.chunk.set(source.read(start, len), chunkPos);
       }
-      stats.readMs += performance.now() - t0;
       const o = spanCount * 3;
       buf.spans[o] = id;
       buf.spans[o + 1] = chunkPos;
@@ -254,6 +288,7 @@ export function installSparseIds(
       spanCount++;
     }
     flush();
+    stats.readMs += Math.max(0, performance.now() - loopT0 - flushMs);
   }
   if (absent.length > 0) api.sparseMarkAbsent(Uint32Array.from(absent));
 }

@@ -7,6 +7,7 @@ import { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexToColumns, type CompactEntityIndexColumns } from './compact-entity-index-transport.js';
 import { fromTransport, toTransport, transportByteSize, type DataStoreTransport } from './data-store-transport.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
+import { LazyPackedIdListMap, type PackedIdListColumns } from './packed-id-list-map.js';
 import type { IfcSourceBytes } from './source-bytes.js';
 
 export type IndexTransportMode = 'packed-index-v1' | 'columns-by-type-v1';
@@ -26,12 +27,8 @@ interface ColumnsByTypeIndex {
 }
 interface IndexReference { format: 'published-index-v1' }
 
-/** Flat CSR encoding for `Map<number, number[]>` (expressId -> related expressIds). */
-interface PackedIdListMap {
-  keys: Uint32Array;
-  offsets: Uint32Array;
-  values: Uint32Array;
-}
+/** Flat CSR encoding for `Map<number, number[]>` (expressId -> related expressIds, keys sorted ascending). */
+type PackedIdListMap = PackedIdListColumns;
 interface PackedOnDemandMaps {
   property?: PackedIdListMap;
   quantity?: PackedIdListMap;
@@ -51,40 +48,45 @@ function isU32(v: number): boolean {
 
 function packIdListMap(map: Map<number, number[]> | undefined, transfers: Transferable[]): PackedIdListMap | undefined {
   if (!map || map.size === 0) return undefined;
+  if (map instanceof LazyPackedIdListMap && map.isPristine) {
+    const src = map.packedColumns;
+    const keys = src.keys.slice();
+    const offsets = src.offsets.slice();
+    const values = src.values.slice();
+    transfers.push(keys.buffer, offsets.buffer, values.buffer);
+    return { keys, offsets, values };
+  }
+  const entries: Array<[number, number[]]> = [];
   let totalValues = 0;
+  let sorted = true;
+  let prevKey = -1;
   for (const [k, list] of map) {
     if (!isU32(k)) return undefined;
     for (let i = 0; i < list.length; i++) if (!isU32(list[i])) return undefined;
+    if (k <= prevKey) sorted = false;
+    prevKey = k;
+    entries.push([k, list]);
     totalValues += list.length;
   }
-  const keys = new Uint32Array(map.size);
-  const offsets = new Uint32Array(map.size + 1);
+  if (!sorted) entries.sort((a, b) => a[0] - b[0]);
+  const keys = new Uint32Array(entries.length);
+  const offsets = new Uint32Array(entries.length + 1);
   const values = new Uint32Array(totalValues);
-  let row = 0;
   let at = 0;
-  for (const [k, list] of map) {
+  for (let row = 0; row < entries.length; row++) {
+    const [k, list] = entries[row];
     keys[row] = k;
     offsets[row] = at;
     for (let i = 0; i < list.length; i++) values[at++] = list[i];
-    row++;
   }
-  offsets[row] = at;
+  offsets[entries.length] = at;
   transfers.push(keys.buffer, offsets.buffer, values.buffer);
   return { keys, offsets, values };
 }
 
 function unpackIdListMap(packed: PackedIdListMap | undefined): Map<number, number[]> | undefined {
   if (!packed) return undefined;
-  const { keys, offsets, values } = packed;
-  const map = new Map<number, number[]>();
-  for (let i = 0; i < keys.length; i++) {
-    const start = offsets[i];
-    const end = offsets[i + 1];
-    const list = new Array<number>(end - start);
-    for (let j = start; j < end; j++) list[j - start] = values[j];
-    map.set(keys[i], list);
-  }
-  return map;
+  return new LazyPackedIdListMap(packed);
 }
 
 function isMatchingLazyByType(byType: Map<string, number[]>, byId: CompactEntityIndexColumns): byType is LazyByTypeMap {

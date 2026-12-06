@@ -43,6 +43,40 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
   const samples = [...ids].map(([, id]) => read(id)).sort((a, b) => a.guid.localeCompare(b.guid));
   const selected = ds.getEntity(selectedId) ? read(selectedId) : null;
   const missingGuids = [...requested].filter((guid) => !ids.has(guid));
+  const meshes = m?.geometryResult?.meshes ?? st?.geometryResult?.meshes ?? [];
+  let compactMeshes = 0;
+  let f32Meshes = 0;
+  const compactPayloads = new Set();
+  for (let i = 0; i < meshes.length; i++) {
+    const c = meshes[i]?.compact;
+    if (c) { compactMeshes++; if (c.payload) compactPayloads.add(c.payload); }
+    else f32Meshes++;
+  }
+  let compactPayloadBytes = 0;
+  let lodNormalsBytes = 0;
+  for (const p of compactPayloads) {
+    compactPayloadBytes += (p.records?.byteLength ?? 0) + (p.indices?.byteLength ?? 0)
+      + (p.table?.byteLength ?? 0) + (p.windows?.byteLength ?? 0)
+      + (p.bounds?.byteLength ?? 0) + (p.cells?.byteLength ?? 0)
+      + (p.lodNormals?.byteLength ?? 0) + (p.anchors?.byteLength ?? 0);
+    lodNormalsBytes += p.lodNormals?.byteLength ?? 0;
+  }
+  const byType = ds.entityIndex?.byType;
+  const diagnostics = {
+    compactStats: globalThis.__ifc_lite_compact_stats__?.() ?? null,
+    compactMeshes,
+    f32Meshes,
+    compactPayloadMiB: +(compactPayloadBytes / 1048576).toFixed(1),
+    lodNormalsMiB: +(lodNormalsBytes / 1048576).toFixed(1),
+    stringsCount: ds.strings?.count ?? 0,
+    onDemandPropSize: ds.onDemandPropertyMap?.size ?? 0,
+    onDemandPropMaterialized: ds.onDemandPropertyMap?.materializedCount ?? -1,
+    onDemandQtySize: ds.onDemandQuantityMap?.size ?? 0,
+    onDemandMatSize: ds.onDemandMaterialMap?.size ?? 0,
+    relFwdEdges: ds.relationships?.forward?.edgeTargets?.length ?? 0,
+    byTypeKeys: byType?.size ?? 0,
+    sourceContentHashSet: Boolean(m?.sourceContentHash),
+  };
   return {
     ok: count > 0 && missingGuids.length === 0 && selected !== null
       && (samples.length > 0 || selected.propertySets.length > 0),
@@ -54,6 +88,7 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
     missingGuids,
     samples,
     selected,
+    diagnostics,
   };
 };
 

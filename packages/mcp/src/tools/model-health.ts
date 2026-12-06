@@ -40,7 +40,15 @@ const modelStats: Tool = {
     const model = resolveModel(ctx, input.model_id as string | undefined);
     const count = foldedEntityCount(model.store, overlayFromView(model.backend.getMutationView(), model.store));
     const stats = computeModelStats(model.bim, model.store, count);
-    return okResult(`${stats.building}: ${stats.entityCount} entities, ${stats.storeyCount} storeys, ${stats.totalElements} building elements.`, stats);
+    const convertedUnits = new Set<string>();
+    for (const units of Object.values(stats.quantities.sourceUnits ?? {})) {
+      for (const u of units) convertedUnits.add(u);
+    }
+    for (const m of stats.materials) {
+      for (const u of m.sourceUnits ?? []) convertedUnits.add(u);
+    }
+    const unitNote = convertedUnits.size > 0 ? ` Quantities converted to SI from ${[...convertedUnits].join(', ')}.` : '';
+    return okResult(`${stats.building}: ${stats.entityCount} entities, ${stats.storeyCount} storeys, ${stats.totalElements} building elements.${unitNote}`, stats);
   },
 };
 

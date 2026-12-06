@@ -75,10 +75,17 @@ async function stats(units: string, ownUnits = true, edit: (ifc: string) => stri
 }
 
 describe('computeModelStats converts area and volume to SI (#12374)', () => {
-  it('reads a square-foot project: 100 ft2 is 9.29 m2', async () => {
+  it('reads a square-foot project: 100 ft2 is 9.29 m2 and reports source units', async () => {
     const { quantities } = await stats(IMPERIAL_UNITS);
     expect(quantities.totalWallArea).toBe(9.29);
     expect(quantities.totalWindowArea).toBe(0.37); // 4 ft2
+    expect(quantities.sourceUnits).toEqual({
+      totalWallArea: ['square foot'],
+      totalFloorArea: ['mm²'],
+      grossFloorArea: ['mm²'],
+      totalWindowArea: ['square foot'],
+      totalVolume: ['cubic foot', 'mm³'],
+    });
   });
 
   it('converts a quantity with its own Unit by that unit, not by the project unit', async () => {
@@ -103,15 +110,16 @@ describe('computeModelStats converts area and volume to SI (#12374)', () => {
     expect(quantities.totalWindowArea).toBe(0); // 4 mm2 = 0.000004 m2, rounded to 2 dp
   });
 
-  it('leaves a model in SI byte for byte as written', async () => {
+  it('leaves a model in SI byte for byte as written with no sourceUnits conversion note', async () => {
     const { quantities } = await stats(SI_UNITS, false);
     expect(quantities.totalWallArea).toBe(100);
     expect(quantities.totalWindowArea).toBe(4);
     expect(quantities.totalFloorArea).toBe(2000000);
     expect(quantities.totalVolume).toBe(3000000010);
+    expect(quantities.sourceUnits).toBeUndefined();
   });
 
-  it('scales entities in a two-project file by each entity owning IfcProject units', async () => {
+  it('scales entities in a two-project file by each entity owning IfcProject units and respects pending containment edits', async () => {
     const twoProjectIfc = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
@@ -166,29 +174,46 @@ DATA;
 #132=IFCELEMENTQUANTITY('0000000000000000000109',#5,'Qto_BuildingStoreyBaseQuantities',$,$,(#133));
 #133=IFCQUANTITYAREA('GrossFloorArea',$,$,100.,$);
 #140=IFCWALL('0000000000000000000110',#5,'W_IMP',$,$,$,$,$,.NOTDEFINED.);
+#141=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000111',#5,$,$,(#140),#125);
 #142=IFCRELDEFINESBYPROPERTIES('0000000000000000000112',#5,$,$,(#140),#143);
 #143=IFCELEMENTQUANTITY('0000000000000000000113',#5,'Qto_WallBaseQuantities',$,$,(#144,#145));
-#144=IFCQUANTITYAREA('GrossSideArea',$,$,100.,$);
-#145=IFCQUANTITYVOLUME('GrossVolume',$,$,10.,$);
+#144=IFCQUANTITYAREA('GrossSideArea',$,$,200.,$);
+#145=IFCQUANTITYVOLUME('GrossVolume',$,$,20.,$);
 #150=IFCSLAB('0000000000000000000120',#5,'S_IMP',$,$,$,$,$,.FLOOR.);
-#151=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000121',#5,$,$,(#140,#150),#125);
+#151=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000121',#5,$,$,(#150),#125);
 #152=IFCRELDEFINESBYPROPERTIES('0000000000000000000122',#5,$,$,(#150),#153);
 #153=IFCELEMENTQUANTITY('0000000000000000000123',#5,'Qto_SlabBaseQuantities',$,$,(#154));
 #154=IFCQUANTITYAREA('GrossArea',$,#30,2000000.,$);
 ENDSEC;
 END-ISO-10303-21;
 `;
-    const session = await openModel(new TextEncoder().encode(twoProjectIfc), { disableWorkerScan: true });
+    const session = await openModel(new TextEncoder().encode(twoProjectIfc), { modelId: 'm', disableWorkerScan: true });
     const { quantities, validation } = computeModelStats(session.bim, session.store);
-    // Wall 1 (100 m2) + Wall 2 (100 ft2 = 9.29 m2); applying Project 1 SI globally would give 200.
-    expect(quantities.totalWallArea).toBe(109.29);
-    // Wall 1 (10 m3) + Wall 2 (10 ft3 = 0.28 m3); applying Project 1 SI globally would give 20.
-    expect(quantities.totalVolume).toBe(10.28);
+    // Wall 1 (100 m2) + Wall 2 (200 ft2 = 18.58 m2); swapping containment yields 209.29, global SI yields 300.
+    expect(quantities.totalWallArea).toBe(118.58);
+    // Wall 1 (10 m3) + Wall 2 (20 ft3 = 0.57 m3); swapping containment yields 20.28, global SI yields 30.
+    expect(quantities.totalVolume).toBe(10.57);
     // Storey 1 (50 m2) + Storey 2 (100 ft2 = 9.29 m2); applying Project 1 SI globally would give 150.
     expect(quantities.grossFloorArea).toBe(59.29);
     // Slab 2 own Unit (#30 mm2) still overrides its owning Imperial project.
     expect(quantities.totalFloorArea).toBe(2);
+    expect(quantities.sourceUnits).toEqual({
+      totalWallArea: ['m²', 'square foot'],
+      totalFloorArea: ['mm²'],
+      grossFloorArea: ['m²', 'square foot'],
+      totalVolume: ['m³', 'cubic foot'],
+    });
     expect(validation.unresolvedQuantityUnits).toBe(0);
+
+    // Move Wall 2's containment from Imperial storey (#125) to SI storey (#25) via pending positional edit.
+    session.bim.store.setPositionalAttribute({ modelId: 'm', expressId: 141 }, 5, '#25');
+    const afterMove = computeModelStats(session.bim, session.store);
+    expect(afterMove.quantities.totalWallArea).toBe(300);
+    expect(afterMove.quantities.totalVolume).toBe(30);
+    expect(afterMove.quantities.sourceUnits?.totalWallArea).toBeUndefined();
+    expect(afterMove.quantities.sourceUnits?.totalVolume).toBeUndefined();
+    expect(afterMove.quantities.sourceUnits?.grossFloorArea).toEqual(['m²', 'square foot']);
+    expect(afterMove.quantities.sourceUnits?.totalFloorArea).toEqual(['mm²']);
   });
 
   it('counts same-named omitted members in different quantity sets separately', async () => {

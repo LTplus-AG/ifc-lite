@@ -166,8 +166,9 @@ export function createQueryAdapter(
     return qsets.map((qset) => ({
       name: qset.name,
       // An own `Unit` rides along only when declared, so unitless rows keep their shape.
-      quantities: qset.quantities.map(({ name, type, value, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData) => ({
+      quantities: qset.quantities.map(({ name, type, value, explicitUnit, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData) => ({
         name, type, value,
+        ...(explicitUnit !== undefined && { explicitUnit }),
         ...(explicitUnitSiScale !== undefined && { explicitUnitSiScale }),
         ...(explicitUnitUnresolved && { explicitUnitUnresolved }),
       })),

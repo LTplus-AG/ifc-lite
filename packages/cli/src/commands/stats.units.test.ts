@@ -64,16 +64,21 @@ async function run(areaUnit: string, args: string[] = []): Promise<string> {
 }
 
 describe('ifc-lite stats reports SI areas (#12374)', () => {
-  it('prints 9.29 m2 for 100 ft2', async () => {
-    expect(await run(SQUARE_FOOT)).toContain('Total wall area: 9.29 m2');
+  it('prints 9.29 m2 and states the source unit for 100 ft2', async () => {
+    expect(await run(SQUARE_FOOT)).toContain('Total wall area: 9.29 m2 (converted from square foot)');
   });
 
-  it('gives --json in SI too', async () => {
+  it('gives --json in SI with sourceUnits metadata', async () => {
     const stats = JSON.parse(await run(SQUARE_FOOT, ['--json']));
     expect(stats.quantities.totalWallArea).toBe(9.29);
+    expect(stats.quantities.sourceUnits).toEqual({ totalWallArea: ['square foot'] });
   });
 
-  it('prints an SI model as written', async () => {
-    expect(await run(SQUARE_METRE)).toContain('Total wall area: 100 m2');
+  it('prints an SI model as written with no conversion suffix', async () => {
+    const text = await run(SQUARE_METRE);
+    expect(text).toContain('Total wall area: 100 m2');
+    expect(text).not.toContain('converted from');
+    const json = JSON.parse(await run(SQUARE_METRE, ['--json']));
+    expect(json.quantities.sourceUnits).toBeUndefined();
   });
 });

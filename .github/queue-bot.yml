@@ -2,9 +2,10 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Queue-bot policy (apps/queue-bot). Inert: nothing reads this file on main
-# yet; Mergify (.mergify.yml) still runs the queue. The parser is strict:
-# an unknown key or a wrong type fails apps/queue-bot's tests.
+# Queue-bot policy (apps/queue-bot), read by the Worker from main at each tick.
+# While QUEUE_ENABLED is unset the Worker only reports (shadow); Mergify
+# (.mergify.yml) runs the queue until cut-over. The parser is strict: an
+# unknown key or a wrong type fails apps/queue-bot's tests.
 version: 1
 base: main
 labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
@@ -28,7 +29,12 @@ queue_ref:
   prefix: "queue/main/"
   required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]
   batch_timeout_min: 90
-batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
+# parallel: queue runs testing at once, each stacked on the one ahead. A run is
+# about 60 jobs; the org's Team plan allows 60 concurrent standard-runner jobs,
+# so 3 runs (plus PR CI) wait a few minutes for runners at peak but land about
+# a quarter more PRs per hour than 2. max_size is parsed but not yet used: every
+# run holds one PR (core/plan.ts build()) until batching lands.
+batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 3 }
 singletons: { paths: ["tests/perf-ratchets/**"] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
 # the failed step's log excerpt. Order of decision: infra signature, setup step,

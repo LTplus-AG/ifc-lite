@@ -418,26 +418,14 @@ export class IfcLiteBridge {
     );
   }
 
-  /**
-   * Run geometry extraction on the raw IFC `content` (`Uint8Array`) and return ONLY
-   * its typed CSG / opening diagnostics (the `GeometryDiagnostics` contract), or
-   * `undefined` when nothing diagnostic-worthy happened. The produced meshes are
-   * dropped. Takes bytes (not a string) so there is no input-size cap.
-   */
+  /** Run the Rust geometry pass and return its diagnostics. */
   diagnoseGeometry(content: Uint8Array): GeometryDiagnostics | undefined {
-    if (!this.ifcApi) {
-      throw new Error('IFC-Lite not initialized. Call init() first.');
-    }
-    try {
-      const diag = this.ifcApi.diagnoseGeometry(content) as GeometryDiagnostics | undefined;
-      return diag ?? undefined;
-    } catch (error) {
-      log.error('Failed to diagnose geometry', error, { operation: 'diagnoseGeometry' });
-      if (this.isWasmRuntimeError(error)) {
-        this.recordWasmRuntimeTrap();
-      }
-      throw error;
-    }
+    return this.runExport('diagnoseGeometry', content,
+      (api) => (api.diagnoseGeometry(content) as GeometryDiagnostics | undefined) ?? undefined);
+  }
+
+  doorTopology(content: Uint8Array, from?: number, to?: number, spatial = false): string {
+    return this.runExport('doorTopology', content, (api) => api.doorTopology(content, from, to, spatial));
   }
 
   /**

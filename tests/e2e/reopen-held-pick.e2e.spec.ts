@@ -9,6 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
 const FIXTURE = 'tests/models/ara3d/C20-Institute-Var-2.ifc';
 const WARMUP = 'tests/models/ara3d/AC20-FZK-Haus.ifc';
 const deadline = 180_000;
+/** How long a cold-page probe waits for its click's pick (a GPU readback) before trying the next point. */
+const PROBE_PICK_MS = 5_000;
 type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
 type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number };
 type E2EWindow = typeof globalThis & {
@@ -17,7 +19,10 @@ type E2EWindow = typeof globalThis & {
   __IFC_LITE_LOAD_TRACE__?: { latest(): { end: number | null; spans?: Array<{ name: string; end: number | null; attrs?: { outcome?: string; reason?: string } }> } | undefined };
   __ifc_lite_render_frame__?: () => { timestamp: number } | undefined;
   __ifc_lite_scene_owner__?: (id: number) => { screen: { x: number; y: number } | null };
+  __ifc_lite_compact_stats__?: () => { pages: number } | null;
 };
+/** Compact pages the renderer draws (0 for f32 meshes, or a compact load that fell back to f32). */
+const compactPages = (page: Page) => page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_compact_stats__?.()?.pages ?? 0);
 
 async function waitForLoadedFrame(page: Page): Promise<void> {
   await page.waitForFunction(() => {
@@ -28,7 +33,8 @@ async function waitForLoadedFrame(page: Page): Promise<void> {
   }, null, { timeout: deadline, polling: 100 });
 }
 
-test('#10218 reopen ignores a viewport click until restored geometry can be picked', async ({ context }) => {
+// The fixture is past the small-file tier, so it loads as compact GPU records, and its reopen draws its paged meshes from pages again.
+test('#10218 reopen ignores a viewport click until restored geometry can be picked (compact)', async ({ context }) => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)) || !existsSync(join(process.cwd(), WARMUP)), 'IFC fixtures missing — run `pnpm fixtures`');
   const settled = () => {
     const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__?.getState();
@@ -55,6 +61,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     ?.spans?.find((span) => span.name === 'cache.writeSceneSnapshot')?.attrs);
   expect(snapshot, 'the cold load must write the scene that the reopen will adopt').toMatchObject({ outcome: 'written' });
   await waitForLoadedFrame(cold);
+  expect(await compactPages(cold), 'the cold load draws compact pages, with no flag').toBeGreaterThan(0);
   // A point of the canvas that selects an element of the fixture, and that element's express id (offsets differ per page).
   const selectedExpressId = (page: Page) => page.evaluate(() => {
     const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState() as unknown as { selectedEntityId: number | null; activeModelId: string | null; models: Map<string, { idOffset: number }> };
@@ -67,9 +74,12 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   let point: { x: number; y: number } | null = null;
   let expected: number | null = null;
   for (const [fx, fy] of [[0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.6, 0.5], [0.4, 0.45]] as const) {
+    // A pick resolves after a GPU readback: ~0.3 s from the click here, later under CI's software WebGPU, so a fixed
+    // 300 ms read missed every probe there and the result landed after it. Wait for this click's own pick (cleared first,
+    // so a late one is never credited to the next point); one that selects nothing leaves it null.
+    await cold.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
     await coldCanvas.click({ position: { x: box.width * fx, y: box.height * fy } });
-    await cold.waitForTimeout(300);
-    expected = await selectedExpressId(cold);
+    expected = await expect.poll(() => selectedExpressId(cold), { timeout: PROBE_PICK_MS }).not.toBeNull().then(() => selectedExpressId(cold), () => null);
     if (expected !== null) { point = { x: box.x + box.width * fx, y: box.y + box.height * fy }; break; }
   }
   if (!point || expected === null) throw new Error('no probe point selects an element of the cold-loaded model');
@@ -117,6 +127,7 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
     return { id: state.selectedEntityId, ids: [...state.selectedEntityIds] };
   })).toEqual(heldSelection);
   await waitForLoadedFrame(page);
+  expect(await compactPages(page), 'the reopen draws its paged meshes from pages again').toBeGreaterThan(0);
   // Clear it, so the post-release click has to select on its own.
   await page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
   expect(await selectedExpressId(page)).toBeNull();

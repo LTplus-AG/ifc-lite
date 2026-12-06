@@ -1,0 +1,106 @@
+{
+  "form": "source",
+  "kind": "definition",
+  "id": "example.org/sanitary/wall-basin",
+  "version": "1.0.0",
+  "language": "ifcx-param/1.0",
+  "class": "IfcSanitaryTerminal",
+  "classification": [
+    { "system": "ETIM MC", "code": "MC000287", "version": "3",
+      "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/MC000287" }
+  ],
+  "frameConvention": "etim-mc",
+  "manufacturer": "Example Sanitary Ltd",
+  "uri": "https://example.org/ifcx-param/sanitary/wall-basin/1.0.0.json",
+  "licence": "Apache-2.0",
+  "outputGrant": "ifcx-param-output-1.0",
+  "disclaimer": { "en": "Planning geometry. Check the product data sheet before ordering.",
+                  "de": "Planungsgeometrie. Vor der Bestellung das Produktdatenblatt prüfen." },
+
+  "inputs": {
+    "width": { "type": "length", "default": {"q": "600", "u": "mm"}, "displayUnit": "mm",
+               "range": [{"q": "400", "u": "mm"}, {"q": "900", "u": "mm"}], "step": {"q": "10", "u": "mm"},
+               "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF004567",
+               "label": {"en": "Width", "de": "Breite"}, "ui": {"group": "dimensions", "order": 1} },
+    "depth": { "type": "length", "default": {"q": "450", "u": "mm"}, "displayUnit": "mm",
+               "range": [{"q": "300", "u": "mm"}, {"q": "600", "u": "mm"}], "step": {"q": "10", "u": "mm"},
+               "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF000049",
+               "label": {"en": "Depth", "de": "Tiefe"}, "ui": {"group": "dimensions", "order": 2} },
+    "bowlHeight": { "type": "length", "default": {"q": "160", "u": "mm"}, "displayUnit": "mm",
+                    "range": [{"q": "100", "u": "mm"}, {"q": "250", "u": "mm"}], "label": {"en": "Bowl height"} },
+    "wasteDiameter": { "type": "length", "default": {"q": "32", "u": "mm"}, "displayUnit": "mm",
+                       "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim/10.0/prop/EF020710",
+                       "portCode": "1", "label": {"en": "Diameter of drain hole"} },
+    "tailLength": { "type": "length", "default": {"q": "300", "u": "mm"}, "displayUnit": "mm",
+                    "range": [{"q": "100", "u": "mm"}, {"q": "500", "u": "mm"}], "label": {"en": "Waste tail length"} },
+    "tapHoleOffset": { "type": "length", "optional": true, "displayUnit": "mm",
+                       "schedulable": true, "uri": "https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/prop/EF011468",
+                       "label": {"en": "Distance to first tap hole", "de": "Abstand zum ersten Hahnloch"} },
+    "material": { "type": "material",
+                  "default": {"uri": "https://identifier.buildingsmart.org/uri/fish/midas-materials/26/class/CERAMIC"} }
+  },
+
+  "tables": {
+    "sizes": { "catalog": "example.org/sanitary/wall-basin-catalog", "mustMatchRow": true }
+  },
+
+  "derived": {
+    "wasteY": { "type": "length", "expr": "= -depth / 2" },
+    "tailBottom": { "type": "length", "expr": "= -(bowlHeight + tailLength)" }
+  },
+
+  "checks": {
+    "wasteFits": { "expr": "= wasteDiameter <= depth / 4", "severity": "error",
+                   "message": {"en": "Waste outlet too large for the bowl"} },
+    "tapHoleOnRim": { "expr": "= !isSet(tapHoleOffset) || tapHoleOffset < depth", "severity": "error",
+                      "message": {"en": "Tap hole outside the rim"} }
+  },
+
+  "representations": [
+    { "identifier": "Body", "ops": [
+      { "id": "bowl", "op": "block", "material": "= material",
+        "x": ["= -width / 2", "= width / 2"], "y": ["= -depth", {"q": "0", "u": "m"}], "z": ["= -bowlHeight", {"q": "0", "u": "m"}] },
+      { "id": "tail", "op": "extrude", "material": "= material",
+        "profile": { "op": "circle", "radius": "= wasteDiameter / 2" },
+        "at": { "origin": [{"q": "0", "u": "m"}, "= wasteY", "= -bowlHeight"], "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+        "depth": "= tailLength" }
+    ] }
+  ],
+
+  "interface": {
+    "anchors": { "wallCentre": { "point": [{"q": "0", "u": "m"}, {"q": "0", "u": "m"}, {"q": "0", "u": "m"}] } },
+    "ports": {
+      "waste": { "frame": { "origin": [{"q": "0", "u": "m"}, "= wasteY", "= tailBottom"],
+                            "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+                 "domain": "PIPE", "flow": "SOURCE", "system": "DRAINAGE", "code": "1",
+                 "connectionTypes": ["https://identifier.buildingsmart.org/uri/etim/etim-mc/2025/class/CT000001"],
+                 "nominalSize": "1 1/4 inch", "size": "= wasteDiameter" },
+      "supply": { "frame": { "origin": [{"q": "0", "u": "m"}, {"q": "-60", "u": "mm"}, "= -bowlHeight"],
+                             "axis": [0, 0, -1], "refDirection": [1, 0, 0] },
+                  "domain": "PIPE", "flow": "SINK", "system": "DOMESTICCOLDWATER",
+                  "nominalSize": "1/2 inch", "size": {"q": "15", "u": "mm"} }
+    },
+    "envelopes": {
+      "installation": { "kind": "installation", "op": "block",
+                        "x": ["= -width / 2", "= width / 2"], "y": ["= -depth", {"q": "0", "u": "m"}],
+                        "z": ["= tailBottom", {"q": "0", "u": "m"}] },
+      "functional": { "kind": "functional", "op": "block",
+                      "x": ["= -width / 2", "= width / 2"], "y": ["= -depth - 550 mm", "= -depth"],
+                      "z": ["= tailBottom", {"q": "0", "u": "m"}] }
+    }
+  },
+
+  "properties": { "bsi::ifc::prop::Width": "= width", "bsi::ifc::prop::Depth": "= depth" },
+
+  "ifc": { "type": { "PredefinedType": "WASHHANDBASIN" } },
+
+  "flex": [
+    { "values": { "width": {"q": "500", "u": "mm"}, "depth": {"q": "400", "u": "mm"} },
+      "expect": { "derived": { "wasteY": {"q": "-0.2", "u": "m"}, "tailBottom": {"q": "-0.45999999999999996", "u": "m"} },
+                  "checks": { "wasteFits": "pass", "tapHoleOnRim": "pass" } } },
+    { "values": { "depth": {"q": "300", "u": "mm"}, "wasteDiameter": {"q": "90", "u": "mm"} },
+      "expect": { "checks": { "wasteFits": "fail" }, "geometry": "none" } },
+    { "values": { "depth": {"q": "400", "u": "mm"}, "tapHoleOffset": {"q": "420", "u": "mm"} },
+      "expect": { "checks": { "tapHoleOnRim": "fail" }, "geometry": "none" } }
+  ]
+}

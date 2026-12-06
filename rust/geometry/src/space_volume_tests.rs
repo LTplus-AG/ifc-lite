@@ -1,0 +1,237 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::*;
+
+fn unit_box() -> Mesh {
+    Mesh {
+        positions: vec![
+            0., 0., 0., 1., 0., 0., 1., 1., 0., 0., 1., 0., 0., 0., 1., 1., 0., 1., 1., 1., 1., 0.,
+            1., 1.,
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7,
+            6, 3, 0, 4, 3, 4, 7,
+        ],
+        ..Mesh::default()
+    }
+}
+
+#[test]
+fn classifies_interior_exterior_and_surface_after_rebasing() {
+    let mesh = Mesh {
+        origin: [5_000_000., 500_000., 20.],
+        ..unit_box()
+    };
+    let solid = SpaceVolume::new(&mesh).unwrap();
+    assert_eq!(
+        solid.classify([5_000_000.5, 500_000.5, 20.5]),
+        SpaceMembership::Inside
+    );
+    assert_eq!(
+        solid.classify([5_000_001.5, 500_000.5, 20.5]),
+        SpaceMembership::Outside
+    );
+    assert_eq!(
+        solid.classify([5_000_001., 500_000.5, 20.5]),
+        SpaceMembership::Indeterminate
+    );
+    assert_eq!(
+        solid.classify([f64::NAN, 0., 0.]),
+        SpaceMembership::Indeterminate
+    );
+}
+
+#[test]
+fn rejects_open_surfaces_invalid_indices_and_nonfinite_vertices() {
+    let mut open = unit_box();
+    open.indices.truncate(30);
+    assert!(SpaceVolume::new(&open).is_none());
+
+    let mut invalid = unit_box();
+    invalid.indices[0] = u32::MAX;
+    assert!(SpaceVolume::new(&invalid).is_none());
+
+    let mut invalid = unit_box();
+    invalid.positions[0] = f32::INFINITY;
+    assert!(SpaceVolume::new(&invalid).is_none());
+}
+
+#[test]
+fn respects_cavities_inside_a_mesh_aabb() {
+    let mut mesh = unit_box();
+    let inner = unit_box();
+    mesh.positions
+        .extend(inner.positions.into_iter().map(|value| 0.25 + value / 2.));
+    for face in inner.indices.chunks_exact(3) {
+        mesh.indices.extend([face[0] + 8, face[2] + 8, face[1] + 8]);
+    }
+    let solid = SpaceVolume::new(&mesh).unwrap();
+    assert_eq!(solid.classify([0.5, 0.5, 0.5]), SpaceMembership::Outside);
+    assert_eq!(solid.classify([0.1, 0.5, 0.5]), SpaceMembership::Inside);
+}
+
+#[test]
+fn overlapping_closed_components_do_not_erase_each_other() {
+    let mut mesh = unit_box();
+    let second = unit_box();
+    mesh.positions
+        .extend(second.positions.into_iter().map(|value| value + 0.25));
+    mesh.indices
+        .extend(second.indices.into_iter().map(|index| index + 8));
+    let solid = SpaceVolume::new(&mesh).unwrap();
+    assert_eq!(
+        solid.classify([0.5, 0.5, 0.5]),
+        SpaceMembership::Indeterminate
+    );
+}
+
+#[test]
+fn portal_requires_two_distinct_consistent_spaces() {
+    use crate::space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal};
+
+    let lower = Mesh {
+        origin: [0., -1.1, 0.],
+        ..unit_box()
+    };
+    let upper = Mesh {
+        origin: [0., 0.1, 0.],
+        ..unit_box()
+    };
+    let portal = SpacePortal {
+        center: [0.5, 0., 0.5],
+        across: [1., 0.],
+        width: 0.8,
+        depth: 0.2,
+        height: 1.,
+    };
+    let rooms = [
+        (8, SpaceVolume::new(&lower).unwrap()),
+        (3, SpaceVolume::new(&upper).unwrap()),
+    ];
+    let sides = portal.probe(&rooms, &mut 10_000).unwrap();
+    assert_eq!(connected_rooms(sides), Some([3, 8]));
+    let sides = portal.probe(&rooms[..1], &mut 10_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
+    assert_eq!(connected_rooms(sides), None);
+
+    let overlapping = [
+        (8, SpaceVolume::new(&lower).unwrap()),
+        (3, SpaceVolume::new(&upper).unwrap()),
+        (9, SpaceVolume::new(&upper).unwrap()),
+    ];
+    let sides = portal.probe(&overlapping, &mut 10_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(8), PortalSide::Ambiguous]);
+    assert_eq!(connected_rooms(sides), None);
+    assert_eq!(portal.probe(&rooms, &mut 1), Err(PortalRefusal::WorkLimit));
+}
+
+#[test]
+fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
+    use crate::space_portal::{connected_rooms, PortalSide, SpacePortal};
+
+    let near = Mesh {
+        origin: [0., -1.1, 0.],
+        ..unit_box()
+    };
+    let distant = Mesh {
+        origin: [0., 0.22, 0.],
+        ..unit_box()
+    };
+    let portal = SpacePortal {
+        center: [0.5, 0., 0.5],
+        across: [1., 0.],
+        width: 0.8,
+        depth: 0.2,
+        height: 1.,
+    };
+    let rooms = [
+        (8, SpaceVolume::new(&near).unwrap()),
+        (3, SpaceVolume::new(&distant).unwrap()),
+    ];
+    let sides = portal.probe(&rooms, &mut 10_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
+    assert_eq!(connected_rooms(sides), None);
+}
+
+#[test]
+fn a_coplanar_hit_on_one_offset_lane_blocks_the_portal_12430() {
+    use crate::space_portal::{PortalRefusal, SpacePortal};
+
+    let origin = [5_000_000., 500_000., 20.];
+    let portal = SpacePortal {
+        center: [origin[0] + 0.5, origin[1], origin[2] + 0.5],
+        across: [1., 0.],
+        width: 1.,
+        depth: 0.2,
+        height: 1.,
+    };
+    let host = [Mesh {
+        origin,
+        // A face in the centre plane of the positive outer lane only. Its
+        // third vertex is beyond the aperture. A separate triangle at the
+        // jamb supplies the negative face.
+        positions: vec![
+            0.75, 0.05, 0., 0.75, 0.05, 1., 0.75, 0.5, 0.5,
+            1., -0.05, 0., 1., -0.05, 1., 1., 0.05, 0.,
+        ],
+        indices: vec![0, 1, 2, 3, 4, 5],
+        ..Mesh::default()
+    }];
+    assert_eq!(
+        portal.probe_through_host(&host, &[], &mut 16),
+        Err(PortalRefusal::WorkLimit)
+    );
+    assert_eq!(
+        portal.probe_through_host(&host, &[], &mut 17),
+        Err(PortalRefusal::BlockedAperture)
+    );
+}
+
+fn cuboid(low: [f32; 3], high: [f32; 3]) -> Mesh {
+    let mut mesh = unit_box();
+    for point in mesh.positions.chunks_exact_mut(3) {
+        for axis in 0..3 {
+            point[axis] = low[axis] + point[axis] * (high[axis] - low[axis]);
+        }
+    }
+    mesh
+}
+
+// Discussion #12430. A same-host return just beyond a jamb must not move the
+// probe past the doorway face, where it could reach a room behind a partition.
+#[test]
+fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
+    use crate::space_portal::{PortalSide, SpacePortal};
+
+    let portal = SpacePortal {
+        center: [0., 0., 1.],
+        across: [1., 0.],
+        width: 4.,
+        depth: 3.,
+        height: 2.,
+    };
+    let host = [
+        cuboid([-4., -0.1, 0.], [-2., 0.1, 3.]),
+        cuboid([2., -0.1, 0.], [4., 0.1, 3.]),
+        cuboid([2.05, 0.1, 0.], [2.1, 1.35, 3.]),
+    ];
+    let near = cuboid([-1.5, -2., 0.], [1.5, -0.1, 3.]);
+    let beside = cuboid([-1.5, 0.1, 0.], [1.5, 1.2, 3.]);
+    let beyond = cuboid([-1.5, 1.3, 0.], [1.5, 3., 3.]);
+    let rooms = [
+        (1, SpaceVolume::new(&near).unwrap()),
+        (2, SpaceVolume::new(&beside).unwrap()),
+        (3, SpaceVolume::new(&beyond).unwrap()),
+    ];
+    let sides = portal.probe_through_host(&host, &rooms, &mut 100_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
+
+    // An inboard return inside the opening width, off every clearance lane,
+    // is not a doorway face either.
+    let mut inboard = host.clone();
+    inboard[2] = cuboid([1.9, 0.1, 0.], [1.95, 1.35, 3.]);
+    let sides = portal.probe_through_host(&inboard, &rooms, &mut 100_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
+}

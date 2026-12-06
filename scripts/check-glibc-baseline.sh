@@ -12,10 +12,6 @@
 # ELF architecture, so a cross-built aarch64 binary is checked on an x86_64
 # runner. A binary with no GLIBC requirement at all fails too: for a
 # *-linux-gnu build that means the wrong file was checked.
-#
-# Used by server-binaries.yml and cache-cli-binaries.yml. The cache CLI
-# workflow runs only on release and dispatch, so after changing this script,
-# dispatch it on the branch as well.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then

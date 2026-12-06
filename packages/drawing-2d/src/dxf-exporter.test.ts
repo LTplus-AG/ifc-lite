@@ -7,9 +7,10 @@
  * style so the two exporters are exercised against comparable input.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import { cssToAci } from './dxf/aci-colors.js';
 import {
   DEFAULT_SECTION_CONFIG,
   type Drawing2D,
@@ -39,6 +40,9 @@ const emptyDrawing = (): Drawing2D => ({
     processingTimeMs: 0,
   },
 });
+
+/** A real plan cut (`y`): drawing Y is render z, IFC south, so `exportToDXF` writes it negated, north-up. */
+const planDrawing = (): Drawing2D => ({ ...emptyDrawing(), config: { ...DEFAULT_SECTION_CONFIG, plane: { axis: 'y', position: 0, flipped: false }, scale: 100 } });
 
 function makeLine(overrides: Partial<DrawingLine> = {}): DrawingLine {
   return {
@@ -82,6 +86,33 @@ const underlay = (): DxfUnderlay => ({
       ],
     },
   ],
+});
+
+describe('DXF entity colour is BYLAYER unless it differs from its layer (#12667)', () => {
+  it('writes lines whose colour is their layer colour BYLAYER, and keeps the layer colour in the table', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      makeLine({ category: 'cut', line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } }),
+      makeLine({ category: 'hidden', visibility: 'hidden', line: { start: { x: 0, y: 1 }, end: { x: 1, y: 1 } } }),
+    ];
+    const doc = parseDxf(exportToDXF(drawing));
+    expect(doc.entities.map(e => e.colorNumber)).toEqual([256, 256]);
+    expect(doc.layers.get('IFC-CUT')?.colorNumber).toBe(7);
+    expect(doc.layers.get('IFC-HIDDEN')?.colorNumber).toBe(252);
+  });
+
+  it('writes group 62 only for a hatch boundary whose stroke differs from the fill layer', () => {
+    const drawing = emptyDrawing();
+    const ring = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }];
+    drawing.cutPolygons = [
+      makePolygon({ ifcType: 'IfcWall', polygon: { outer: ring, holes: [] } }),
+      makePolygon({ ifcType: 'IfcSlab', polygon: { outer: ring.map(p => ({ x: p.x + 5, y: p.y })), holes: [] } }),
+    ];
+    const doc = parseDxf(exportToDXF(drawing));
+    // IfcWall strokes #000000 (ACI 7), unlike the #666666 fill layer; IfcSlab strokes #666666.
+    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(cssToAci('#666666'));
+    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([7, 256]);
+  });
 });
 
 describe('DXFExporter', () => {
@@ -228,7 +259,7 @@ describe('DXFExporter', () => {
     fit.layers[0].texts = [
       { position: { x: 1, y: 2 }, text: 'Fit', height: 1, dirX: 0, dirY: 1, align: 'left', valign: 'baseline', widthScale: 3, fitWidth: 4 },
     ];
-    const dxf = exportToDXF(emptyDrawing(), {
+    const dxf = exportToDXF(planDrawing(), {
       underlays: [{ underlay: fit, placement: { offsetX: 0, offsetY: 0, rotationDeg: 0, scale: 2 } }],
     });
     expect(dxf).toContain('72\n5\n');
@@ -288,7 +319,7 @@ describe('DXFExporter', () => {
       multi.layers[0].texts = [
         { position: { x: 10, y: 20 }, text: 'A\nB\nC', height: 1, dirX, dirY, align: 'left', valign },
       ];
-      return parseDxf(exportToDXF(emptyDrawing(), { underlays: [{ underlay: multi }] })).entities
+      return parseDxf(exportToDXF(planDrawing(), { underlays: [{ underlay: multi }] })).entities
         .filter((e): e is DxfTextEntity => e.kind === 'text');
     };
     const bottom = at('bottom', 1, 0);
@@ -314,7 +345,7 @@ describe('DXFExporter', () => {
     const offsetOnly = underlay();
     offsetOnly.layers[0].texts = [];
     offsetOnly.layers[0].paths = [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }], closed: false }];
-    const offsetDxf = exportToDXF(emptyDrawing(), {
+    const offsetDxf = exportToDXF(planDrawing(), {
       underlays: [{
         underlay: offsetOnly,
         placement: { offsetX: 0, offsetY: 10, rotationDeg: 0, scale: 1 },
@@ -334,7 +365,7 @@ describe('DXFExporter', () => {
     rotateOnly.layers[0].texts = [];
     // A single east-pointing (+X) segment.
     rotateOnly.layers[0].paths = [{ points: [{ x: 0, y: 0 }, { x: 1, y: 0 }], closed: false }];
-    const rotateDxf = exportToDXF(emptyDrawing(), {
+    const rotateDxf = exportToDXF(planDrawing(), {
       underlays: [{
         underlay: rotateOnly,
         placement: { offsetX: 0, offsetY: 0, rotationDeg: 90, scale: 1 },
@@ -350,6 +381,39 @@ describe('DXFExporter', () => {
     expect(rotatedLine.vertices[1].y).toBeCloseTo(1);
   });
 
+  it('keeps a reference underlay on the geometry it was traced from, for every plane (#12563)', () => {
+    // The underlay is in world plan coordinates (+Y north), the frame
+    // `exportToSVG` reads it in, so drawing point (x, -y) is world (x, y).
+    // A wall at drawing y -10 traced in the underlay at y +10 must land on
+    // the same DXF points whatever sheet flips the plane gets.
+    const traced = underlay();
+    traced.layers[0].texts = [];
+    traced.layers[0].paths = [{ points: [{ x: 1, y: 10 }, { x: 4, y: 10 }], closed: false }];
+    const planes: SectionPlaneConfig[] = [
+      { axis: 'y', position: 0, flipped: false },
+      { axis: 'x', position: 0, flipped: false },
+      { axis: 'z', position: 0, flipped: true },
+      { axis: 'x', position: 0, flipped: false, customPlane: { normal: { x: 1, y: 0, z: 0 }, distance: 0, origin: { x: 0, y: 0, z: 0 }, tangent: { x: 0, y: 0, z: -1 }, bitangent: { x: 0, y: 1, z: 0 } } },
+    ];
+    for (const plane of planes) {
+      const drawing = emptyDrawing();
+      drawing.config = { ...drawing.config, plane };
+      drawing.lines = [makeLine({ line: { start: { x: 1, y: -10 }, end: { x: 4, y: -10 } } })];
+      const doc = parseDxf(exportToDXF(drawing, { underlays: [{ underlay: traced }] }));
+      const wall = doc.entities.find((e): e is DxfLineEntity => e.kind === 'line')!;
+      const path = doc.entities.find((e): e is DxfPolylineEntity => e.kind === 'polyline')!;
+      expect(path.vertices.map((v) => [v.x, v.y]), plane.axis).toEqual([
+        [expect.closeTo(wall.x1, 9), expect.closeTo(wall.y1, 9)],
+        [expect.closeTo(wall.x2, 9), expect.closeTo(wall.y2, 9)],
+      ]);
+    }
+    // On a plan both are north-up: the north wall is written at DXF y +10.
+    const plan = parseDxf(exportToDXF(Object.assign(planDrawing(), {
+      lines: [makeLine({ line: { start: { x: 1, y: -10 }, end: { x: 4, y: -10 } } })],
+    }), { underlays: [{ underlay: traced }] }));
+    expect(plan.entities.find((e): e is DxfPolylineEntity => e.kind === 'polyline')!.vertices[0].y).toBeCloseTo(10);
+  });
+
   it('honours underlay per-layer visibility overrides', () => {
     const dxf = exportToDXF(emptyDrawing(), {
       underlays: [{ underlay: underlay(), layerVisibility: { ANNO: false } }],
@@ -358,7 +422,7 @@ describe('DXFExporter', () => {
   });
 
   it('applies coordinateTransform to both drawing and underlay geometry (georeference hook)', () => {
-    const drawing = emptyDrawing();
+    const drawing = planDrawing();
     drawing.lines = [makeLine({ line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } })];
     const shift = { x: 1000, y: -500 };
     const dxf = exportToDXF(drawing, {
@@ -442,4 +506,89 @@ it('rejects invalid shared dimension graphics with the preflight predicate (#100
   const entities = parseDxf(exportToDXF(emptyDrawing(), { dimensions: [...rejected, valid] })).entities;
   expect(entities.filter(e => e.kind === 'text')).toHaveLength(1);
   expect(entities.filter(e => e.kind === 'line')).toHaveLength(1);
+});
+
+describe('DXFExporter coincident geometry (#12666)', () => {
+  const square = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }];
+  const edgeLines = (pts: { x: number; y: number }[]): DrawingLine[] =>
+    pts.map((p, i) => makeLine({ line: { start: p, end: pts[(i + 1) % pts.length] } }));
+  const lineCount = (dxf: string) => parseDxf(dxf).entities.filter(e => e.kind === 'line').length;
+  const polyCount = (dxf: string) => parseDxf(dxf).entities.filter(e => e.kind === 'polyline').length;
+
+  it('does not repeat an explicitly closed cut polygon ring whose every edge is already an IFC-CUT line', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: [...square, square[0]], holes: [] } })];
+    // Cut lines run the other way round for two edges: coincidence is undirected.
+    drawing.lines = edgeLines(square).map((l, i) => i % 2 ? { ...l, line: { start: l.line.end, end: l.line.start } } : l);
+    const dxf = exportToDXF(drawing);
+    expect(lineCount(dxf)).toBe(4);
+    expect(polyCount(dxf)).toBe(0);
+  });
+
+  it('still warns about a covered ring it leaves out when a vertex is non-finite', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const drawing = emptyDrawing();
+      drawing.cutPolygons = [makePolygon({ polygon: { outer: [{ x: NaN, y: 0 }, ...square.slice(1)], holes: [] } })];
+      drawing.lines = edgeLines(square);
+      const dxf = exportToDXF(drawing);
+      expect(polyCount(dxf)).toBe(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps a ring that is only partly covered by IFC-CUT lines', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: [...square, square[0]], holes: [] } })];
+    drawing.lines = edgeLines(square).slice(0, 3);
+    const dxf = exportToDXF(drawing);
+    expect(lineCount(dxf)).toBe(3);
+    expect(polyCount(dxf)).toBe(1);
+  });
+
+  it('keeps a ring that collapses to one point at the written precision', () => {
+    const drawing = emptyDrawing();
+    const outer = [{ x: 0, y: 0 }, { x: 1e-8, y: 0 }, { x: 0, y: 1e-8 }];
+    drawing.cutPolygons = [makePolygon({ polygon: { outer, holes: [] } })];
+    expect(polyCount(exportToDXF(drawing))).toBe(1);
+  });
+
+  it('judges each ring on its own: a covered outer drops, an uncovered hole stays', () => {
+    const hole = [{ x: 1, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 3 }, { x: 1, y: 3 }];
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: square, holes: [hole] } })];
+    drawing.lines = edgeLines(square);
+    const polys = parseDxf(exportToDXF(drawing)).entities.filter((e): e is DxfPolylineEntity => e.kind === 'polyline');
+    expect(polys).toHaveLength(1);
+    expect(polys[0].vertices[0]).toMatchObject({ x: 1, y: 1 });
+  });
+
+  it('does not treat a hidden line over a cut edge as the cut line', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: square, holes: [] } })];
+    drawing.lines = edgeLines(square).map(l => ({ ...l, visibility: 'hidden' as const }));
+    expect(polyCount(exportToDXF(drawing))).toBe(1);
+  });
+
+  it('writes identical LINEs of one layer once, whichever way round they run', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      makeLine(),
+      makeLine({ entityId: 9 }),
+      makeLine({ line: { start: { x: 5, y: 0 }, end: { x: 0, y: 0 } } }),
+    ];
+    expect(lineCount(exportToDXF(drawing))).toBe(1);
+  });
+
+  it('keeps coincident LINEs that sit on different layers', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      makeLine(),
+      makeLine({ category: 'projection' }),
+      makeLine({ category: 'projection', visibility: 'hidden' }),
+    ];
+    expect(lineCount(exportToDXF(drawing))).toBe(3);
+  });
 });

@@ -2,11 +2,11 @@
 //! Unit-name normalisation and the project length-unit lookup
 //! (`step-map-unit.ts`), plus `conversionUnitSymbol` (`project-units-symbols.ts`).
 //!
-//! A regenerated property keeps an explicit unit only when
+//! A regenerated property resolves an explicit unit from its symbol only when
 //! `findLengthUnitReference(normalizeMapUnitName(symbol))` names one of the
-//! project's length units; everything else is written `$`. That is the
-//! TypeScript exporter's rule, lossy for every non-length unit, and it is
-//! ported as-is so the two writers agree on which units survive.
+//! project's length units; everything else is written `$`, except that an
+//! edited member whose edit named no unit keeps its source `Unit` reference
+//! (`edited_source_member_units`). Ported as-is so the two writers agree.
 
 use super::jsval::JsVal;
 use super::source::Source;

@@ -111,12 +111,14 @@ export interface SceneContents {
    */
   getMeshData(expressId: number, modelIndex?: number): MeshData | undefined;
   /**
-   * Visits every flat mesh piece in the scene. `getAllMeshDataExpressIds`
+   * Visits every CPU mesh piece in the scene, including world-space instances. `getAllMeshDataExpressIds`
    * gives only the id set; this is the accessor for consumers that need the
    * mesh data itself while walking it, such as feeding a whole-scene
    * geometry pass (#4357).
    */
   forEachMeshData(visit: (md: MeshData) => void): void;
+  /** Lazy CPU mesh traversal including world-space instances. Restart if geometry changes between steps. */
+  iterateMeshData?(): IterableIterator<MeshData>;
   /** Place a canonical model-local source in the current registered model frame. */
   placeAppearanceSource?(mesh: MeshData): MeshData;
   /** Recover model-local geometry before publishing an appearance edit to model state. */
@@ -128,12 +130,18 @@ export interface SceneContents {
    * paths (`useColorOverlaySync` does, per settled geometry batch).
    */
   hasMeshData(expressId: number, modelIndex?: number): boolean;
+  /**
+   * The pieces stored under an entity, as stored: a colour-merged batch is
+   * listed whole, never extracted. For metadata reads (type, geometry class)
+   * that must not copy geometry.
+   */
+  getMeshDataPieceList?(expressId: number): readonly MeshData[] | undefined;
   getAllMeshDataExpressIds(): number[];
   /** Live triangle occurrences by renderer entity ID, without expanding instances.
    * Null while a cached scene still awaits source-geometry hydration. */
   onGeometryChange?(listener: () => void): () => void;
   getTriangleCounts?(): ReadonlyMap<number, number> | null;
-  /** `?compactGeom`: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
+  /** Compact geometry: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
   getCompactStats?(): CompactSceneStats | null;
   /** The viewport has supplied the complete flat-source snapshot for this Scene. */
   isTriangleCountReplayComplete?(): boolean;

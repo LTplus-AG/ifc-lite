@@ -75,6 +75,11 @@ export function compactHydrationStats(): { meshes: number; triangles: number } {
   return { ...hydrations };
 }
 
+/** The f32 arrays a compact shell has decoded and keeps (a memory budget counts them), without decoding it; none for any other mesh. */
+export function compactDecodedArrays(mesh: MeshData): Array<Float32Array | Uint32Array> {
+  return mesh.compact && shell ? shell.retainedDecode(mesh.compact) : [];
+}
+
 /** A shallow copy that keeps a compact shell a shell (a spread would decode it). */
 export function copyMeshShell(mesh: MeshData): MeshData {
   return mesh.compact ? Object.defineProperties({}, Object.getOwnPropertyDescriptors(mesh)) as MeshData : { ...mesh };

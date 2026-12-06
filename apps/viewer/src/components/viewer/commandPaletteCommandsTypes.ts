@@ -36,6 +36,7 @@ export interface CommandPaletteBuildParams {
   extensionHostIsCurrent?: () => boolean;
   canEditInSession: boolean;
   cesiumAvailable: boolean;
+  renderActive?: boolean;
   activateRightPanel: (panel: RightPanel) => void;
   activateBottomPanel: (panel: BottomPanelId) => void;
   /** Runs an Export row through the toolbars' handlers and dialogs (`useExportRunner`). */

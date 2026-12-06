@@ -225,3 +225,24 @@ fn a_later_model_s_new_object_joins_the_shared_type_s_first_rel() {
         assert_eq!(naming(&out, "IFCRELDEFINESBYTYPE", 4, door), 1, "{schema}: the door keeps its type");
     }
 }
+
+/// The fold finds its owner in the DATA section, never in the header, even
+/// one past the 256 KiB the scanner looks in for the `DATA` marker (#12748
+/// follow-up).
+#[test]
+fn ifc2x3_folds_into_the_owner_record_not_one_named_in_a_long_header() {
+    let models = [
+        defined("IFC2X3", "pa", &["wall"], "ra", "IFCRELDEFINESBYPROPERTIES", "="),
+        defined("IFC2X3", "pb", &["wall", "door"], "rb", "IFCRELDEFINESBYPROPERTIES", "="),
+    ];
+    let (short, _) = merge("IFC2X3", &models);
+    let owner = id_of(&short, "ra");
+    let description = format!("{}#{owner}=IFCRELDEFINESBYPROPERTIES($,$,$,$,(#1),#2);", "x".repeat(ifc_lite_core::parser::header::MAX_HEADER_BYTES));
+    let bytes: Vec<&[u8]> = models.iter().map(|m| m.as_bytes()).collect();
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), description: description.clone(), ..Default::default() };
+    let (out, stats) = export_merged_with_stats(&bytes, &opts);
+    assert!(out.contains(&format!("FILE_DESCRIPTION(('{description}'),")), "the header is kept as written");
+    assert!(stats.warnings.iter().all(|w| !w.contains("lost that relationship")), "{:?}", stats.warnings);
+    assert_eq!(id_of(&out, "ra"), owner);
+    assert_eq!(definers_of_pset(&out), vec![vec![id_of(&out, "wall"), id_of(&out, "door")]]);
+}

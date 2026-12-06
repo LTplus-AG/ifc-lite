@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 import { registerAgentCommandHost } from '@/lib/agent-bridge/command-host';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
 import { useInlineSearchHost } from './inline-search-focus';
@@ -24,6 +25,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { readCopyClipboard, subscribeCopyClipboard } from '@/lib/commands/modeling/copy-clipboard';
 import { canRunPaletteCommand, palettePrerequisites } from './palette-availability';
 import { useMountedFileHost, getMountedFileHost } from './toolbar/mounted-file-host';
+import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { useWebGPU } from '@/hooks/useWebGPU';
 import type { SurfaceCommandContext } from './surface-command-types';
 import { useViewerStore } from '@/store';
@@ -140,8 +142,13 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   }, [open, initialQuery]);
 
   // Retain export ownership while closed without following invisible command prerequisites.
+  // A start on its way reads as on: pressing it then stops.
+  const renderStatus = useSyncExternalStore(subscribePhotoreal, photorealRequested, photorealRequested);
   const copyClipboard = useSyncExternalStore(subscribeCopyClipboard, readCopyClipboard, readCopyClipboard);
-  const prerequisites = useViewerStore(useShallow(s => open || agentActive ? palettePrerequisites(s) : null));
+  const historyDenial = useTransientMutationDenialReason();
+  const prerequisites = useViewerStore(useShallow(s =>
+    open || agentActive ? { ...palettePrerequisites(s), historyDenial } : null,
+  ));
   const collabRole = prerequisites?.role ?? null;
   const canEditInSession = collabRole === null || collabRole === 'editor' || collabRole === 'admin';
   // Cesium only has something to show once a model carries georeferencing.
@@ -169,11 +176,12 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     extensionHostIsCurrent: () => currentExtensionHost.current === extensionHost,
     canEditInSession,
     cesiumAvailable,
+    renderActive: renderStatus,
     activateRightPanel,
     activateBottomPanel,
     runExport,
     extensionExporters,
-  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
+  }), ...dockDestinations.commands], [open, agentActive, dockDestinations.commands, execute, recentFiles, extensionCommands, extensionHost, currentExtensionHost, canEditInSession, cesiumAvailable, runExport, extensionExporters, prerequisites, copyClipboard, renderStatus, fileHost, gpuStatus, errorReportDestination, retainedReportHost, splitWidth, placementGeoref, surfaceContext, toolHosts, inlineSearchHost, locale, revision]);
   useLayoutEffect(() => {
     if (!agentActive) return;
     return registerAgentCommandHost(() => commands);

@@ -198,23 +198,23 @@ impl DoorTopologyInputs {
         router: &ifc_lite_geometry::GeometryRouter,
         decoder: &mut EntityDecoder<'_>,
     ) {
-        use ifc_lite_geometry::math::{aabb::Aabb3, tol::SPATIAL_PROBE_FACE_OFFSET_M};
-
+        if self.spaces.is_empty() {
+            self.separators.clear();
+            return;
+        }
         let openings: Option<Vec<_>> = self.openings.iter().filter(|id| {
             self.hosts.get(id).and_then(unique_id).is_some() && !self.recesses.contains(id)
         }).map(|&id| {
             let product = decoder.decode_by_id(id).ok()?;
-            let Aabb3 { mut min, mut max } = router.topology_extrusion_bounds(&product, decoder)?;
-            let pad = (max[0] - min[0]).hypot(max[1] - min[1]) + SPATIAL_PROBE_FACE_OFFSET_M;
-            for axis in 0..2 {
-                min[axis] -= pad;
-                max[axis] += pad;
-            }
-            Some(Aabb3 { min, max })
+            router.topology_door_probe_bounds(&product, decoder)
         }).collect();
         let Some(openings) = openings else { return };
         if openings.is_empty() {
             self.separators.clear();
+            return;
+        }
+        const MAX_BOUNDS_COMPARISONS: usize = 4_000_000;
+        if openings.len().saturating_mul(self.separators.len()) > MAX_BOUNDS_COMPARISONS {
             return;
         }
         self.separators.retain(|id| {

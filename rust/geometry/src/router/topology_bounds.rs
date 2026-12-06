@@ -6,13 +6,29 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use nalgebra::{Matrix4, Point3};
 
 use crate::{
-    math::aabb::Aabb3,
+    math::{aabb::Aabb3, tol::SPATIAL_PROBE_FACE_OFFSET_M},
     processors::extrusion::{extrusion_local_transform, plan::ExtrusionPlan, ExtrudedAreaSolidProcessor},
     representation::{product_shape, rep_items},
     GeometryRouter,
 };
 
 impl GeometryRouter {
+    /// Enclose every possible fitted door probe, including its reach past
+    /// the jamb depth. The footprint can rotate relative to the world axes.
+    pub fn topology_door_probe_bounds(
+        &self,
+        opening: &DecodedEntity,
+        decoder: &mut EntityDecoder<'_>,
+    ) -> Option<Aabb3> {
+        let Aabb3 { mut min, mut max } = self.topology_extrusion_bounds(opening, decoder)?;
+        let pad = (max[0] - min[0]).hypot(max[1] - min[1]) + SPATIAL_PROBE_FACE_OFFSET_M;
+        for axis in 0..2 {
+            min[axis] -= pad;
+            max[axis] += pad;
+        }
+        Some(Aabb3 { min, max })
+    }
+
     /// Conservative probe bounds in world metres for products whose bodies
     /// consist of extrusions and subtractive clipping. Unknown bodies return
     /// no bounds and must stay in the topology mesh pass.

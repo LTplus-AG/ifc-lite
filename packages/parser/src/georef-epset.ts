@@ -227,6 +227,8 @@ function crsFromPset(crs: CrsPset | null, crsName: string | undefined, fallbackI
     geodeticDatum: asString(values['GeodeticDatum']),
   };
   if (crs?.geographic) return { ...common, kind: 'geographic', mapUnit: 'DEGREE' };
+  // The projected CRS set's own Name opts in, independently of TargetCRS.
+  const wellKnownText = asString(values['Name'])?.trim() === 'WKT' ? common.description?.trim() : undefined;
   const mapUnit = asString(values['MapUnit']);
   // An explicit ePSet MapUnit carries its own scale (parity with the native
   // IfcProjectedCRS path). When absent, leave it undefined so consumers fall
@@ -234,6 +236,7 @@ function crsFromPset(crs: CrsPset | null, crsName: string | undefined, fallbackI
   const mapUnitScale = inferMapUnitScaleFromLabel(mapUnit);
   return {
     ...common,
+    ...(wellKnownText ? { wellKnownText } : {}),
     verticalDatum: asString(values['VerticalDatum']),
     mapProjection: asString(values['MapProjection']),
     mapZone: asString(values['MapZone']),

@@ -4,13 +4,16 @@
 
 /**
  * Active-batch evaluation for `plan`: validity (head, label, readiness, base,
- * conflict, timeout), test results and the merge decision. Batches are a
- * stack, so once one is discarded every batch above it is rebuilt.
+ * conflict), then test results, then timeout. A batch whose required checks
+ * have already passed is not discarded for age, unless a pending PR-side
+ * signal holds the merge past a short grace. Batches are a stack, so once
+ * one is discarded every batch above it is rebuilt.
  */
 
 import { isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
 import { eject } from './plan-eject.js';
+import { handleEarlyFailure } from './plan-fail-fast.js';
 import { handleFailure } from './plan-failure.js';
 import { readiness } from './readiness.js';
 import type { BatchMemory, JobState, RunState } from './world.js';
@@ -37,8 +40,24 @@ export function isPassing(conclusion: JobState['conclusion']): boolean {
  */
 const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'skipped']);
 
-/** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
-export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+/**
+ * A job as the planner judges it. GitHub's jobs API can report a job as
+ * `in_progress` with a conclusion and `completed_at` set, for over an hour,
+ * while its run is `completed` (live sandbox, run 46712379857: an exit-137
+ * job). A job is therefore finished once it has a conclusion OR its run is
+ * completed; a job left without a conclusion in a completed run never got a
+ * result and counts as `cancelled` (classify: infra unless a step failed).
+ * Returns null while the job is still going.
+ */
+export function settledJob(job: JobState, run: RunState): JobState | null {
+  if (job.status === 'completed' && job.conclusion !== null) return job;
+  if (job.conclusion !== null) return { ...job, status: 'completed' };
+  if (run.status === 'completed') return { ...job, status: 'completed', conclusion: 'cancelled' };
+  return null;
+}
+
+/** Each job name on a batch tip, from its latest attempt (then the newest run). */
+export function latestJobs(refSha: string, runs: readonly RunState[]): Map<string, { job: JobState; run: RunState }> {
   const latest = new Map<string, { job: JobState; run: RunState }>();
   for (const run of runs) {
     if (run.headSha !== refSha) continue;
@@ -49,21 +68,28 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
       }
     }
   }
+  return latest;
+}
+
+/** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
+export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+  const latest = latestJobs(refSha, runs);
   const failed: JobState[] = [];
   const failedRuns = new Map<number, number>();
   let runId = 0;
   let pending = false;
   for (const name of required) {
     const hit = latest.get(name);
-    if (!hit || hit.job.status !== 'completed' || hit.job.conclusion === null) {
+    const job = hit ? settledJob(hit.job, hit.run) : null;
+    if (!hit || !job || job.conclusion === null) {
       pending = true;
       continue;
     }
-    if (FAILING.has(hit.job.conclusion)) {
-      failed.push(hit.job);
+    if (FAILING.has(job.conclusion)) {
+      failed.push(job);
       runId = hit.run.runId;
       failedRuns.set(hit.run.runId, hit.run.attempt);
-    } else if (!PASSING.has(hit.job.conclusion)) {
+    } else if (!PASSING.has(job.conclusion)) {
       pending = true;
     }
   }
@@ -74,9 +100,18 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
   return pending ? { state: 'pending' } : { state: 'passed' };
 }
 
+/**
+ * Drops a batch: deletes its ref and cancels the CI still running on its tip.
+ * Deleting a ref does not stop its runs; left alone they hold runners the
+ * batches stacked behind it are waiting for.
+ */
 function discard(ctx: PlanContext, b: BatchMemory): void {
   ctx.deleteRef(b.ref);
+  if (b.refSha !== null) ctx.cancelRuns(b.id, b.ref, b.refSha);
 }
+
+/** Grace window past `batch_timeout_min` for a green batch held only by a pending PR-side readiness signal. */
+const PASSED_WAIT_GRACE_MS = 15 * 60_000;
 
 /** Validates and advances every active batch. Returns the batches still active, in stack order. */
 export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
@@ -140,10 +175,30 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       continue;
     }
 
+    const result =
+      b.status === 'testing' && b.refSha !== null
+        ? evaluateRuns(b.refSha, world.runs, policy.queueRef.requiredChecks)
+        : null;
+
     const timeoutMs = policy.queueRef.batchTimeoutMin * 60_000;
     // A batch stuck in `building` (the runtime never recorded the build) times out from creation.
     const since = b.testingSince ?? b.createdAt;
-    if (world.now - since > timeoutMs) {
+    const age = world.now - since;
+    // A green batch with nothing holding the merge is not discarded for age: the
+    // bottom one merges, a stacked one waits for `prev`, and a safety pause keeps it.
+    // One held by a pending PR-side signal gets a short grace, then is dropped
+    // (the PR keeps its place and is rebuilt once that signal clears).
+    if (result?.state === 'passed' && notYet.size > 0 && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
+      ctx.emit({
+        kind: 'alert',
+        severity: 'info',
+        text: `${b.ref} passed but remained waiting on a pending PR check past ${policy.queueRef.batchTimeoutMin} min + ${Math.round(PASSED_WAIT_GRACE_MS / 60_000)} min grace; rebuilding (PRs keep their place)`,
+      });
+      discard(ctx, b);
+      broken = true;
+      continue;
+    }
+    if (result?.state !== 'passed' && age > timeoutMs) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
@@ -154,8 +209,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       continue;
     }
 
-    if (b.status === 'testing' && b.refSha !== null) {
-      const result = evaluateRuns(b.refSha, world.runs, policy.queueRef.requiredChecks);
+    if (result) {
       if (result.state === 'failed') {
         // C-5: rerun a flake suspect once, trip the breaker on repeated infra,
         // ask about `unknown`, eject a real failure (plan-failure.ts).
@@ -165,6 +219,13 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
           continue;
         }
         kept.push(b);
+        continue;
+      }
+      // Fail fast: a job the aggregate gates failed for real before the aggregate reported
+      // (plan-fail-fast.ts). Bottom batch only: a stacked batch holds the PRs below it.
+      if (result.state === 'pending' && !prev && handleEarlyFailure(ctx, b) === 'discard') {
+        discard(ctx, b);
+        broken = true;
         continue;
       }
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.

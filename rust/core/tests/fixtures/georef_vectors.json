@@ -485,6 +485,51 @@
         ]
       }
     },
+      {
+        "name": "ifc2x3_projected_crs_wkt_description",
+        "_note": "#12296: only the projected CRS set’s own Name = WKT activates its Description as the definition.",
+        "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\nFILE_NAME('custom-crs.ifc','2026-12-02T00:00:00',(),(),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#5=IFCUNITASSIGNMENT((#4));\n#6=IFCPROJECT('0GeorefCandidates00001',$,'p',$,$,$,$,(#3),#5);\n#7=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(50000.),$);\n#8=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(100000.),$);\n#9=IFCPROPERTYSET('0GeorefCandidates00003',$,'ePSet_MapConversion',$,(#7,#8));\n#10=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('WKT'),$);\n#11=IFCPROPERTYSINGLEVALUE('Description',$,IFCTEXT('PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]'),$);\n#12=IFCPROPERTYSET('0GeorefCandidates00004',$,'ePSet_ProjectedCRS',$,(#10,#11));\nENDSEC;\nEND-ISO-10303-21;\n",
+        "expect": {
+          "hasGeoreference": true,
+          "source": "ePSetMapConversion",
+          "crsName": "WKT",
+          "crsDescription": "PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]",
+          "wellKnownText": "PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]",
+          "mapUnit": null,
+          "eastings": 50000,
+          "northings": 100000
+        }
+      },
+      {
+        "name": "ifc2x3_epsg_keeps_description_as_metadata",
+        "_note": "#12296: only the projected CRS set’s own Name = WKT activates its Description as the definition.",
+        "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\nFILE_NAME('custom-crs.ifc','2026-12-02T00:00:00',(),(),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#5=IFCUNITASSIGNMENT((#4));\n#6=IFCPROJECT('0GeorefCandidates00001',$,'p',$,$,$,$,(#3),#5);\n#7=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(50000.),$);\n#8=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(100000.),$);\n#9=IFCPROPERTYSET('0GeorefCandidates00003',$,'ePSet_MapConversion',$,(#7,#8));\n#10=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:25832'),$);\n#11=IFCPROPERTYSINGLEVALUE('Description',$,IFCTEXT('PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]'),$);\n#12=IFCPROPERTYSET('0GeorefCandidates00004',$,'ePSet_ProjectedCRS',$,(#10,#11));\nENDSEC;\nEND-ISO-10303-21;\n",
+        "expect": {
+          "hasGeoreference": true,
+          "source": "ePSetMapConversion",
+          "crsName": "EPSG:25832",
+          "crsDescription": "PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]",
+          "wellKnownText": null,
+          "mapUnit": null,
+          "eastings": 50000,
+          "northings": 100000
+        }
+      },
+      {
+        "name": "ifc2x3_target_crs_label_does_not_activate_description",
+        "_note": "#12296: only the projected CRS set’s own Name = WKT activates its Description as the definition.",
+        "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\nFILE_NAME('custom-crs.ifc','2026-12-02T00:00:00',(),(),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCAXIS2PLACEMENT3D(#1,$,$);\n#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);\n#4=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#5=IFCUNITASSIGNMENT((#4));\n#6=IFCPROJECT('0GeorefCandidates00001',$,'p',$,$,$,$,(#3),#5);\n#7=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(50000.),$);\n#8=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(100000.),$);\n#9=IFCPROPERTYSET('0GeorefCandidates00003',$,'ePSet_MapConversion',$,(#7,#8,#13));\n#10=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL(''),$);\n#11=IFCPROPERTYSINGLEVALUE('Description',$,IFCTEXT('PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]'),$);\n#12=IFCPROPERTYSET('0GeorefCandidates00004',$,'ePSet_ProjectedCRS',$,(#10,#11));\n#13=IFCPROPERTYSINGLEVALUE('TargetCRS',$,IFCLABEL('WKT'),$);\nENDSEC;\nEND-ISO-10303-21;\n",
+        "expect": {
+          "hasGeoreference": true,
+          "source": "ePSetMapConversion",
+          "crsName": "WKT",
+          "crsDescription": "PROJCS[\"CUSTOM\",GEOGCS[\"RDN2008\", DATUM[\"Rete_Dinamica_Nazionale_2008\", SPHEROID[\"GRS1980\",6378137.000,298.25722210]], PRIMEM[\"Greenwich\",0], UNIT[\"Degree\",0.017453292519943295]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"false_easting\",50000.0000],PARAMETER[\"false_northing\",100000.0000],PARAMETER[\"scale_factor\",1.000039196400],PARAMETER[\"central_meridian\",11.07215966666660],PARAMETER[\"latitude_of_origin\",45.98303417000000],UNIT[\"Meter\",1.00000000000000]]",
+          "wellKnownText": null,
+          "mapUnit": null,
+          "eastings": 50000,
+          "northings": 100000
+        }
+      },
     {
       "name": "epset_map_conversion_millimetre_unit",
       "_note": "ePSet_ProjectedCRS.MapUnit is a free-text label, resolved by name.",

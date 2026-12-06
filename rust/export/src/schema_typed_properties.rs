@@ -136,15 +136,21 @@ impl TypedPropertyUpgrade {
         ))
     }
 
+    /// Whether [`Self::finish`] has records to rewrite.
+    pub(crate) fn defers(&self) -> bool {
+        !self.drafts.is_empty()
+    }
+
     pub(crate) fn finish(
         &mut self, text: &[u8], ids: impl FnOnce() -> IdAllocator, slots: &mut Ifc4SlotCheck, dropped: &mut usize,
         structural: &mut StructuralDiagnostics,
     ) -> Option<(Vec<u8>, usize)> {
-        if self.drafts.is_empty() {
+        if !self.defers() {
             return None;
         }
         let mut ids = ids();
-        let mut scanner = EntityScanner::new(text);
+        // A DATA section: a `DATA` keyword in a record is not a marker to skip to.
+        let mut scanner = crate::step_text::data_scanner(text);
         let mut output = Vec::with_capacity(text.len());
         let mut appended = Vec::new();
         let mut copied = 0;

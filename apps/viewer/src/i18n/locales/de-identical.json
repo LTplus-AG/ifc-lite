@@ -1,4 +1,8 @@
 {
+  "renderPanel.scene.background.transparent": {
+    "value": "Transparent",
+    "reason": "renderPanel.scene.background.transparent: „Transparent“ is the German adjective for a see-through background, spelled the same as in English."
+  },
   "activityTray.announce": {
     "value": "{title}: {status}",
     "reason": "Runtime placeholders with mathematical notation, axis letters, version prefix or unit symbols; no English prose."

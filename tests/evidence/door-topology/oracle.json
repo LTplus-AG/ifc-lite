@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Restore the long portal probe reach so the nearby-room-across-a-gap regression rejects the false connection.",
+  "key": "rust/geometry/src/space_portal.rs",
+  "mutation": "tests/evidence/door-topology/reach-across-gap.oracle.patch",
+  "test": "rust/geometry/src/space_volume_tests.rs"
+}

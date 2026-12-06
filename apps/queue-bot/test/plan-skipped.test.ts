@@ -48,7 +48,7 @@ describe('evaluateRuns: skipped required jobs', () => {
 
   it('neutral still passes; an unfinished job is still pending', () => {
     expect(evaluateRuns(TIP, [run(TIP, jobsWith(REQUIRED[0], job(REQUIRED[0], 'neutral')))], REQUIRED)).toEqual({ state: 'passed' });
-    expect(evaluateRuns(TIP, [run(TIP, jobsWith(REQUIRED[0], job(REQUIRED[0], null, { status: 'in_progress' })))], REQUIRED)).toEqual({ state: 'pending' });
+    expect(evaluateRuns(TIP, [run(TIP, jobsWith(REQUIRED[0], job(REQUIRED[0], null, { status: 'in_progress' })), { status: 'in_progress' })], REQUIRED)).toEqual({ state: 'pending' });
   });
 });
 

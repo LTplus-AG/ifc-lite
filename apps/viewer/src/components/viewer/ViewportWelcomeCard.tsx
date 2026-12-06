@@ -180,7 +180,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
         </button>}
       </div>
 
-      {(local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
+      {!webgpu.checking && (local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
         {webgpu.supported ? t('viewportLighting.container.emptyState.dragDropHint') : <WebGpuDisabledCaption />}
       </p>}
       {webgpu.supported && local && <WelcomeFormats />}

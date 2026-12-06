@@ -1,6 +1,6 @@
 --- a/scripts/ci-release-cadence.mjs
 +++ b/scripts/ci-release-cadence.mjs
-@@ -112,7 +112,7 @@
+@@ -144,7 +144,7 @@
    const red = [];
    for (const c of checkRuns) {
      if (norm(c.app) === 'mergify') continue;
@@ -9,12 +9,21 @@
    }
    for (const s of statuses) if (RED_STATES.includes(norm(s.state))) red.push(`${s.context} (${s.state})`);
    return red.sort();
-@@ -204,7 +204,7 @@
-       // unjudged (and, if its Release run already held it, re-queued): skip,
-       // the next slot judges the new head.
-       const now = readPr(api, repo, pr.number);
--      if (false && (now.sha !== pr.sha || now.draft)) {
-+      if (now.sha !== pr.sha || now.draft) {
-         d = { action: 'skip', warn: false, reason: `#${pr.number} moved while its checks were read (${pr.sha.slice(0, 9)} -> ${now.sha.slice(0, 9)}${now.draft ? ', now a draft' : ''}); the next slot judges the new head` };
+@@ -165,7 +165,7 @@
+   if (!pr) return skip('no open release PR');
+   // Labelled is queued (or re-entering after a regeneration): it stays so until it lands.
+   if (pr.labels.includes(QUEUE_LABEL)) return { action: 'queue', addLabel: false, reason: `#${pr.number}: already labelled ${QUEUE_LABEL}; it keeps the label until it lands (Mergify re-queues it whenever it is ready)` };
+-  if (false && served) return skip(`#${pr.number}: window served: ${served}`);
++  if (served) return skip(`#${pr.number}: window served: ${served}`);
+   // Routine (freshness drafts it while main moves), and retried every run: no warning.
+   if (pr.draft) return skip(`#${pr.number} is a draft (stale against main, or drafted by hand); the next run retries`);
+   const red = redChecks({ checkRuns, statuses });
+@@ -244,7 +244,7 @@
+       // The checks judged pr.sha. A regeneration since then would be labelled
+       // unjudged: skip, the next run judges the new head.
+       const latest = readPr(api, repo, pr.number);
+-      if (false && (latest.sha !== pr.sha || latest.draft)) {
++      if (latest.sha !== pr.sha || latest.draft) {
+         d = { action: 'skip', warn: false, reason: `#${pr.number} moved while its checks were read (${pr.sha.slice(0, 9)} -> ${latest.sha.slice(0, 9)}${latest.draft ? ', now a draft' : ''}); the next run judges the new head` };
        } else {
          api([`repos/${repo}/issues/${pr.number}/labels`, '-f', `labels[]=${QUEUE_LABEL}`]);

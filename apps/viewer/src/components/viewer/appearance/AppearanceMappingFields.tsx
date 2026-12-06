@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Input } from '@/components/ui/input';
 import { appearanceSelectClass } from './AppearanceSourceFields.js';
 import type { AppearanceDraftSettings } from './types.js';
@@ -13,7 +14,8 @@ function NumberField({ name, label, value, positive, onChange, onInvalid }: {
 }) {
   const [text, setText] = useState(String(value));
   const invalid = text.trim() === '' || !Number.isFinite(Number(text)) || (positive === true && Number(text) <= 0);
-  useEffect(() => { setText(String(value)); onInvalid(name, false); }, [value, name, onInvalid]);
+  if (useChanged([value, name, onInvalid])) setText(String(value));
+  useEffect(() => { onInvalid(name, false); }, [value, name, onInvalid]);
   useEffect(() => () => onInvalid(name, false), [name, onInvalid]);
   return <label className="block space-y-1 text-2xs text-muted-foreground"><span>{label}</span>
     <Input type="number" step="any" min={positive ? 0.000001 : undefined} value={text} aria-label={label} aria-invalid={invalid}

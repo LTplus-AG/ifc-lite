@@ -139,6 +139,14 @@ const PROJECTED_CRS: ProjectedCRS = {
   mapUnitScale: 1,
 } as ProjectedCRS;
 
+it('displays near-zero storey elevations without a misleading negative sign', () => {
+  for (const [elevation, expected] of [[-0.0001, '+0.00m'], [-0.005, '-0.01m'], [0.005, '+0.01m']] as const) {
+    const ui = render(<SpatialLocationBadge spatialInfo={{ storeyName: 'Ground', elevation }} />);
+    assert.ok(ui.textContent?.includes(expected), ui.textContent ?? '');
+    cleanup();
+  }
+});
+
 /** Mounts the properties surfaces this oracle covers. */
 function mountAll(): HTMLElement {
   return render(

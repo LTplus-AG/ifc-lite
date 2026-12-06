@@ -162,8 +162,8 @@ pub fn export_merged_with_stats(models: &[&[u8]], opts: &MergedOptions) -> (Stri
 pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (String, MergedStats) {
     let schema = header::output_schema(models, opts);
     let mut out = header::merged_header(opts, &schema);
+    let data = out.len();
     let mut stats = MergedStats::new(models.len());
-
     if models.is_empty() {
         out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
         return (out, stats);
@@ -389,7 +389,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         offset = next;
     }
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
-    if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset) {
+    if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset, data) {
         return stats.refused(error);
     }
     (out, stats)

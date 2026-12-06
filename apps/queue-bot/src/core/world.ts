@@ -10,6 +10,7 @@
  * the build plan (WS-C); refinements: package README, "Data model changes".
  */
 
+import type { JobLogFields } from './job-log.js';
 import type { QueuePolicy } from './policy.js';
 
 export type { QueuePolicy } from './policy.js';
@@ -85,24 +86,15 @@ export interface WorkflowApproval {
 }
 
 export type RunStatus = 'queued' | 'in_progress' | 'completed';
-export type JobConclusion =
-  | 'success'
-  | 'failure'
-  | 'cancelled'
-  | 'timed_out'
-  | 'skipped'
-  | 'neutral'
-  | null;
+export type JobConclusion = 'success' | 'failure' | 'cancelled' | 'timed_out' | 'skipped' | 'neutral' | null;
 
-export interface JobState {
+export interface JobState extends JobLogFields {
   /** Check / job name, e.g. `Viewer tests (shard 0)`. */
   name: string;
   status: RunStatus;
   conclusion: JobConclusion;
   /** Name of the first failed step, when the job failed inside a step. */
   failedStep?: string;
-  /** Last lines of the failed step's log, for classification. Bounded by the reader. */
-  logExcerpt?: string;
   /** Link to the job log, used as eject evidence. */
   url?: string;
 }
@@ -186,6 +178,7 @@ export type Action =
   | { kind: 'rerunFailed'; runId: number }
   | { kind: 'eject'; pr: number; reason: EjectReason; evidence: string }
   | { kind: 'deleteRef'; name: string }
+  | { kind: 'cancelRuns'; batchId: string; ref: string; sha: string } // a discarded batch's unfinished runs on `ref` at `sha`; best-effort
   | { kind: 'queueCheck'; pr: number; headSha: string; status: QueueCheckStatus; title: string; summary: string }
   | {
       kind: 'requestDecision';
@@ -216,7 +209,7 @@ export type ActionKind = Action['kind'];
 export type MutatingAction = Extract<
   Action,
   {
-    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'pause' | 'resume' | 'startTrain' | 'label';
+    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'cancelRuns' | 'pause' | 'resume' | 'startTrain' | 'label';
   }
 >;
 
@@ -257,6 +250,8 @@ export interface BatchMemory {
   reruns?: number[];
   /** Refused rerun requests per run id; a refusal does not use the rerun up (plan-failure.ts). */
   rerunRequests?: Record<string, { refused: number; at: Millis; detail: string }>;
+  /** Fail-fast jobs already read and settled non-ejecting per run attempt (`<runId>#<attempt>`), so later ticks spend log excerpts on unread ones. */
+  earlyChecked?: Record<string, string[]>;
 }
 
 /** What the failure policy did about one failed run attempt. `rerun`/`decide` keep the batch waiting. */
@@ -265,6 +260,8 @@ export interface FailureRecord {
   action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild';
   rule: string;
   decisionId?: string;
+  /** Sorted unique gated job names already covered by an early `decide` record (fail-fast). */
+  failedJobs?: string[];
 }
 
 export interface EntryMemory {

@@ -73,10 +73,12 @@ export class FakeGitHub {
     route.hits++;
     if (responder instanceof Error) throw responder;
     const res = typeof responder === 'function' ? responder(req) : responder;
-    const text = res.body === undefined ? null : JSON.stringify(res.body);
-    return new Response(res.status === 204 || res.status === 304 ? null : text, {
+    // A string body is sent as plain text (job logs); anything else as JSON.
+    const raw = typeof res.body === 'string';
+    const text = res.body === undefined ? null : raw ? (res.body as string) : JSON.stringify(res.body);
+    return new Response(res.status === 204 || res.status === 304 || (res.status >= 300 && res.status < 400) ? null : text, {
       status: res.status,
-      headers: { 'content-type': 'application/json', ...res.headers },
+      headers: { 'content-type': raw ? 'text/plain' : 'application/json', ...res.headers },
     });
   };
 }

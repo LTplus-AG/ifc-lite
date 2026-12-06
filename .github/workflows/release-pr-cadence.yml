@@ -4,49 +4,63 @@
 
 name: Release PR cadence
 
-# Queues the Version Packages PR (`changeset-release/main`) twice a day instead
-# of on every regeneration, behind the repo variable CI_RELEASE_CADENCE.
+# Queues the Version Packages PR (`changeset-release/main`) about twice a day
+# instead of on every regeneration, behind the repo variable CI_RELEASE_CADENCE.
 #
 # Every release-queue entry interrupts the checks running for the PRs already
-# queued (`allow_checks_interruption` in .mergify.yml). With the cadence on, a
-# regeneration takes `mergify-trial` off the release PR (release.yml and
-# release-pr-freshness.yml), and this workflow puts it back at 09:00 and
-# 17:00 UTC, unless there is no open release PR, it is a draft, a check on its
-# head is red, or its head moved while the checks were read. The label is the
-# whole mechanism (a queue condition); no `@mergifyio` comments are posted.
-# Only `mergify-trial` is ever touched; `unqueued` and every other label stay.
-# The decision and its tests: scripts/ci-release-cadence.mjs.
+# queued (`allow_checks_interruption` in .mergify.yml). With the cadence on,
+# release.yml stops labelling the release PR on regeneration, and this workflow
+# adds `mergify-trial` once per window (09:00 and 17:00 UTC), unless there is
+# no open release PR, it is a draft, a check on its head is red, its head
+# moved while the checks were read, or a person took the label off it in this
+# window (that holds until the next window). Once on, the label stays through every
+# regeneration until that release lands; nothing here or in release.yml takes
+# it off. The label is the whole mechanism (a queue condition); no
+# `@mergifyio` comments are posted. Only `mergify-trial` is ever touched.
 #
-# CI_RELEASE_CADENCE unset / `off` / anything else: this workflow writes a
-# summary line and does nothing. It also does nothing unless CI_RELEASE_LANE
-# is `on`, which stays the switch for queueing the release PR at all.
+# Every 15 minutes, because scheduled events are best-effort (the two daily
+# crons of the first version fired once in 24 hours): each run asks whether
+# the current window is served yet, so a dropped or late run is made up by the
+# next one. Why, and the #12205 timeline: the header of
+# scripts/ci-release-cadence.mjs, which holds the decision; its tests sit
+# beside it.
+#
+# Unless CI_RELEASE_CADENCE and CI_RELEASE_LANE are both `on`, the job is
+# skipped (no runner for 96 runs a day); a run by hand still runs and writes
+# why it did nothing.
 # ROLLBACK: set CI_RELEASE_CADENCE to `off` (or delete it); the next
 # regeneration labels the release PR again, as before.
 #
-# Run it by hand (workflow_dispatch) to queue the open release PR now.
+# Run it by hand (workflow_dispatch) to queue the open release PR now, served
+# window or not.
 on:
   schedule:
-    # A test pins these to CADENCE_CRONS in scripts/ci-release-cadence.mjs.
-    - cron: '0 9 * * *'
-    - cron: '0 17 * * *'
+    # scripts/ci-release-cadence.test.mjs pins it. Off the top of the hour,
+    # where GitHub drops the most scheduled runs.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-pr-cadence
+  # Per event: GitHub keeps one pending run per group, so a shared group would
+  # let the next 15-minute run replace a pending run by hand.
+  group: release-pr-cadence-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
   cadence:
     name: Release PR cadence
+    if: (vars.CI_RELEASE_CADENCE == 'on' && vars.CI_RELEASE_LANE == 'on') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       # Reading the PR, its checks and statuses; adding the label.
       pull-requests: write
+      # The served-window check reads the release PR's label events.
+      issues: read
       checks: read
       statuses: read
     steps:
@@ -71,7 +85,8 @@ jobs:
 
   report-scheduled-failure:
     needs: [cadence]
-    if: always() && github.event_name == 'schedule' && needs.cadence.result != 'success'
+    # Not on `skipped`: that is the switches being off.
+    if: always() && github.event_name == 'schedule' && (needs.cadence.result == 'failure' || needs.cadence.result == 'cancelled')
     uses: ./.github/workflows/report-scheduled-failure.yml
     with:
       workflow_name: Release PR cadence

@@ -26,6 +26,7 @@ import { fixtureModel } from '@/test/store-fixture.js';
 import { waitFor } from '@/test/render.js';
 import { useIfcFederation } from './useIfcFederation.js';
 import { useIfcLoader } from './useIfcLoader.js';
+import { failPreflightRead, onPreflightRead } from '@/test/preflight-read.js';
 
 /** Parses as IFCX with no entities; composition succeeds and lands one layer. */
 function ifcxFile(name: string): File {
@@ -167,16 +168,6 @@ it('a composition that fails on its own reports the error and ends its load UI',
   assert.equal(compositionRow()?.outcome, 'failed');
 });
 
-/** Runs `during` once, on loadFile's next preflight head read: a Blob slice, read before the scene reset. */
-function onPreflightRead(t: TestContext, during: () => void): void {
-  let ran = false;
-  const realArrayBuffer = Blob.prototype.arrayBuffer;
-  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
-    if (!ran && !(this instanceof File)) { ran = true; during(); }
-    return realArrayBuffer.call(this);
-  });
-}
-
 /** Holds the read of the file named `name` until `allowRead` resolves. */
 async function holdFileRead(t: TestContext, name: string) {
   const { deferred } = await import('@/test/race');
@@ -225,6 +216,42 @@ it('#10591 refuses a stack replacement when IFC edits change during its file rea
   await act(async () => { allowRead.resolve(); await refused; });
   assert.equal(useViewerStore.getState().models.get(model.id), model);
   assert.equal(useViewerStore.getState().mutationVersion, mutationVersion + 1);
+});
+
+it('#12335 a failed reload of the open local ref is not reported as loaded', async (t) => {
+  const { coordinationLayerWorkflowOperations } = await import('@/lib/agent-tools/operations/coordination-layer-workflows');
+  const { attachCoordinationComposition } = await import('@/services/coordination-loader');
+  const { getBrowserLayerStore } = await import('@/lib/layers/browser-store');
+  const { computeLayerId } = await import('@ifc-lite/ifcx');
+  cleanups.push(attachCoordinationComposition(hookApi!));
+  const layer = JSON.parse(await ifcxFile('base.ifcx').text());
+  layer.header.id = computeLayerId(layer);
+  const store = await getBrowserLayerStore();
+  store.storeLayer(layer);
+  const refName = `reload-ref-${crypto.randomUUID()}`;
+  store.setRef(refName, { layers: [layer.header.id] });
+  const operation = coordinationLayerWorkflowOperations.find(op => op.id === 'layers.loadLocalRef')!;
+  const input = { ref_name: refName, expected_ref_json: JSON.stringify(store.getRef(refName)) };
+  await act(async () => { await operation.execute(input, await operationContext()); });
+  assert.deepEqual(useViewerStore.getState().layerStack.map(entry => entry.file.header.id), [layer.header.id], 'precondition: the ref is open');
+
+  // The reload's preflight read fails before the scene is replaced, so the ref's layers stay open.
+  failPreflightRead(t);
+  await act(async () => assert.rejects(operation.execute(input, await operationContext()), /did not load every requested layer/));
+  assert.ok(useViewerStore.getState().error, 'the card says why');
+});
+
+it('#12335 review: a local ref with no layers is refused as input, without a load or its error card', async () => {
+  const { coordinationLayerWorkflowOperations } = await import('@/lib/agent-tools/operations/coordination-layer-workflows');
+  const { attachCoordinationComposition } = await import('@/services/coordination-loader');
+  const { getBrowserLayerStore } = await import('@/lib/layers/browser-store');
+  cleanups.push(attachCoordinationComposition(hookApi!));
+  const store = await getBrowserLayerStore();
+  const refName = `empty-ref-${crypto.randomUUID()}`;
+  store.setRef(refName, { layers: [] });
+  const operation = coordinationLayerWorkflowOperations.find(op => op.id === 'layers.loadLocalRef')!;
+  await act(async () => assert.rejects(operation.execute({ ref_name: refName, expected_ref_json: JSON.stringify(store.getRef(refName)) }, await operationContext()), /has no layers/));
+  assert.equal(useViewerStore.getState().error, null);
 });
 
 it('follow-up to #11254: refuses a local ref load when IFC edits appear during its file read', async (t) => {

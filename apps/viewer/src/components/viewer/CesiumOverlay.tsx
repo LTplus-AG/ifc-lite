@@ -36,6 +36,7 @@ import { useCesiumBridge } from './cesium/useCesiumBridge';
 import { useCesiumModel } from './cesium/useCesiumModel';
 import { useCesiumSolar } from './cesium/useCesiumSolar';
 import { useCesiumCameraSync } from './cesium/useCesiumCameraSync';
+import { bindGroundXray } from './cesium/bindGroundXray';
 import { CesiumViewerLifetime } from './cesium/cesium-viewer-lifetime';
 export interface CesiumOverlayProps {
   mapConversion?: MapConversion;
@@ -108,8 +109,6 @@ export function CesiumOverlay({
   const tilesetRef = useRef<{ shadows?: any } | null>(null);
 
   // ─── Effect 1: Create/destroy the Cesium viewer (heavy, rare) ───────────
-  // Only depends on cesiumEnabled, ionToken, terrainEnabled, dataSource.
-  // NOT on mapConversion/projectedCRS — those are handled by Effect 2.
   useEffect(() => {
     if (!cesiumEnabled || !containerRef.current) return;
 
@@ -364,6 +363,7 @@ export function CesiumOverlay({
         }
         if (cancelled || !lifetime.isLive(viewer)) { destroyOwnedViewer(); return; }
 
+        bindGroundXray(lifetime, dataSource);
         setStatus('ready');
       } catch (err) {
         if (!cancelled) {

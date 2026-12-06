@@ -474,16 +474,31 @@ such as DuckDB and GeoPandas read `Footprint` as a geometry column. Coordinates 
 coordinates (easting, northing, in the CRS's map unit: metres for a metric
 CRS) when the model has an `IfcMapConversion` to an `IfcProjectedCRS` that
 states an EPSG code ([how it is read](#reading-the-epsg-code)),
-else IFC world metres. The CRS is not in the
-Parquet file: GeoParquet requires PROJJSON there, which the exporter cannot
-produce from an EPSG code, so `geo.crs` is `null`. `Metadata.json` names it
-under `footprints.crs`:
+else IFC world metres. The column's `geo.columns.Footprint.crs` is the CRS
+as full PROJJSON, which GDAL, DuckDB spatial and GeoPandas read as that EPSG
+code. The exporter has no CRS database, so it carries definitions only for the
+UTM zones of WGS 84, ETRS89 and NAD83 and 15 further projected CRSs
+(`scripts/generate-geoparquet-projjson.py`). The `crs` is `null` (unknown,
+never omitted, since an omitted `crs` means WGS 84 lon/lat) when the model is
+not georeferenced, when its CRS is compound or not in metres, or when the code
+has no bundled definition; a warning then says which.
+
+`Metadata.json` names the code under `footprints.crs` whenever one was
+resolved, including those last three cases; for a model that is not
+georeferenced it is `null`, since the coordinates are local IFC metres in no
+CRS. Setting that code by hand is only correct when the coordinates are in the
+CRS's own axis unit. For a compound CRS (use its horizontal part) or a code
+without a bundled definition, that means the map unit is a metre: the export
+then wrote metres, and there is no warning that the map unit is not a metre.
+With a non-metre map unit (that warning is present) the coordinates are in
+that map unit, so they match only a CRS whose axes use the same unit:
 
 ```sql
--- DuckDB, after unzipping model.bos
+-- DuckDB, after unzipping model.bos, when the crs is null but
+-- footprints.crs is EPSG:3035 and the map unit is a metre
 LOAD spatial;
 SELECT Type, ST_Area(Footprint) AS area,
-       ST_SetCRS(Footprint, 'EPSG:2056') AS geom
+       ST_SetCRS(Footprint, 'EPSG:3035') AS geom
 FROM 'Entities.parquet' WHERE Footprint IS NOT NULL;
 ```
 
@@ -1098,7 +1113,9 @@ context, and are written as northing, easting, elevation in the chosen unit (US 
 heights in international feet; both units are declared). The header `date` and `time` are the
 export time in UTC; pass `now` in the options to fix them. Missing or ambiguous
 georeferencing refuses the export with a `TERRAIN_REFUSED:` error instead of guessing a CRS, unit
-or scale. The mapping table and the full list of refusals are in the
+or scale. Terrains whose `IfcProjectedCRS` declarations differ (for example in
+`MapZone`) are refused rather than merged under one `CoordinateSystem`; export them separately.
+The mapping table and the full list of refusals are in the
 [LandXML guide](landxml.md#ifc-terrain-landxml). The map conversion is interpreted the same way
 as in [map units](#map-units-for-interoperability) and
 [map rotation and scale](#map-rotation-and-scale-for-interoperability).

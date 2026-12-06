@@ -37,12 +37,20 @@ describe('executeAction rerunFailed', () => {
     expect(await executeAction(prepared, ctx(h))).toEqual({ status: 'done', detail: `rerun of run ${RUN} requested` });
   });
 
-  it('403 already running: failed, retryable, handed back as a wait', async () => {
+  it('403 already running: failed, retryable, counted (the planner asks only once the run reads completed)', async () => {
     const h = harness();
     h.gh.on('POST', RERUN, ALREADY);
     const out = await executeAction(prepared, ctx(h));
-    expect(out).toMatchObject({ status: 'failed', retryable: true, effects: [{ kind: 'rerunRefused', runId: RUN, wait: true }] });
+    expect(out).toMatchObject({ status: 'failed', retryable: true, effects: [{ kind: 'rerunRefused', runId: RUN, wait: false }] });
     expect(out.detail).toContain('already running');
+    expect(out.detail).toContain('although the run read completed');
+  });
+
+  it('our own rate limit is a wait, not a refusal', async () => {
+    const h = harness();
+    h.gh.on('POST', RERUN, { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(T0 / 1000) + 60) } });
+    const out = await executeAction(prepared, ctx(h));
+    expect(out).toMatchObject({ status: 'failed', retryable: true, effects: [{ kind: 'rerunRefused', runId: RUN, wait: true }] });
   });
 
   it('any other refusal is counted', async () => {
@@ -85,13 +93,13 @@ describe('runTick: a rerun GitHub did not accept is asked again on a later tick'
     expect(Object.keys(ledger).filter((k) => k.endsWith('rerunFailed'))).toEqual([]);
     const m = storage.data.get('memory') as DoMemory;
     expect(m.batches[0].reruns).toEqual([]);
-    expect(m.batches[0].rerunRequests?.[String(RUN)]).toMatchObject({ refused: 0 });
+    expect(m.batches[0].rerunRequests?.[String(RUN)]).toMatchObject({ refused: 1 });
 
     now = T0 + 5_000; // inside the backoff: not asked
     await runTick(deps);
     expect(h.gh.calls('POST', RERUN)).toHaveLength(1);
 
-    now = T0 + rerunBackoffMs(0);
+    now = T0 + rerunBackoffMs(1);
     const third = await runTick(deps);
     expect(h.gh.calls('POST', RERUN)).toHaveLength(2);
     expect(third.report.actions.find((a) => a.kind === 'rerunFailed')).toMatchObject({ status: 'done' });

@@ -277,3 +277,51 @@ describe('CesiumOverlay — state writes after the init effect is torn down (#26
     assert.equal(retiredViewer.terrainProvider, null, 'late terrain belongs to no replacement Viewer');
   });
 });
+
+
+it('updates ground opacity in place and reapplies it only to supported replacement viewers (#12466)', async () => {
+  const previous = useViewerStore.getState();
+  resetCesiumStub();
+  seedStore(BASEMAP_A);
+  useViewerStore.setState({ cesiumTerrainEnabled: false, groundXrayEnabled: true, groundOpacity: 35 });
+  try {
+    mount();
+    await waitFor(() => stubViewers[0]?.scene.globe.translucency.enabled === true, 'Ground X-ray on a ready viewer');
+    const first = stubViewers[0];
+    const globe = first.scene.globe.translucency;
+    assert.equal(globe.frontFaceAlpha, 0.35);
+    assert.equal(globe.backFaceAlpha, 0.35);
+
+    act(() => { useViewerStore.getState().setGroundOpacity(150); });
+    assert.equal(globe.frontFaceAlpha, 0.85);
+    act(() => { useViewerStore.getState().setGroundOpacity(Number.NaN); });
+    assert.equal(globe.frontFaceAlpha, 0.85);
+
+    act(() => { useViewerStore.getState().setGroundXrayEnabled(false); });
+    assert.deepEqual(globe, { enabled: false, frontFaceAlpha: 1, backFaceAlpha: 1 });
+    assert.equal(stubViewers.length, 1);
+    assert.equal(first.destroyed, false);
+
+    act(() => { useViewerStore.getState().setGroundXrayEnabled(true); });
+    act(() => { useViewerStore.setState({ cesiumDataSource: 'custom-3dtiles' }); });
+    await waitFor(() => stubViewers.length === 2, 'replacement tileset viewer');
+    await settle();
+    assert.equal(first.destroyed, true);
+    assert.equal(stubViewers[1].scene.globe.translucency.enabled, false);
+
+    act(() => { useViewerStore.setState({ cesiumDataSource: 'osm-map' }); });
+    await waitFor(() => stubViewers[2]?.scene.globe.translucency.enabled === true, 'replacement map viewer');
+    assert.equal(stubViewers[2].scene.globe.translucency.frontFaceAlpha, 0.85);
+
+    // A new token recreates the viewer with the same source and settings.
+    act(() => { useViewerStore.setState({ cesiumIonToken: 'replacement-token' }); });
+    await waitFor(() => stubViewers[3]?.scene.globe.translucency.enabled === true, 'same-source replacement viewer');
+    act(() => { useViewerStore.getState().setGroundOpacity(45); });
+    assert.equal(stubViewers[3].scene.globe.translucency.frontFaceAlpha, 0.45);
+    assert.equal(stubViewers[2].scene.globe.translucency.frontFaceAlpha, 0.85, 'retired viewers stop receiving updates');
+  } finally {
+    cleanup();
+    resetCesiumStub();
+    useViewerStore.setState(previous);
+  }
+});

@@ -171,6 +171,11 @@ impl ValueForms {
             }
     }
 
+    /// Whether [`Self::finish_temporal_values`] may rewrite the section.
+    pub(crate) fn defers_temporal_values(&self) -> bool {
+        self.durations.defers() || self.dates.defers()
+    }
+
     pub(crate) fn finish_temporal_values(&mut self, text: &str, dropped: &mut usize, pruned: &mut dyn FnMut(&str)) -> Option<(String, isize)> {
         let scaled = self.durations.finish(text);
         self.dates.finish(scaled.as_deref().unwrap_or(text), |required, loss, site| {

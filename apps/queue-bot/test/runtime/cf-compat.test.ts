@@ -17,18 +17,14 @@
 import type * as CF from '@cloudflare/workers-types/index.js';
 import { describe, expect, it } from 'vitest';
 
-import type { D1Like, DoState, DoStorage, QueueBatch, QueueProducer } from '../../src/runtime/cf.js';
-
-type Note = { n: number };
+import type { D1Like, DoState, DoStorage } from '../../src/runtime/cf.js';
 
 const storage = (s: CF.DurableObjectStorage): DoStorage => s;
 const state = (s: CF.DurableObjectState): DoState => s;
 const d1 = (db: CF.D1Database): D1Like => db;
-const producer = (q: CF.Queue<Note>): QueueProducer<Note> => q;
-const batch = (b: CF.MessageBatch<Note>): QueueBatch<Note> => b;
 
 describe('Cloudflare type compatibility', () => {
   it('real Workers types satisfy the runtime interfaces (checked by tsc)', () => {
-    expect([storage, state, d1, producer, batch].every((f) => typeof f === 'function')).toBe(true);
+    expect([storage, state, d1].every((f) => typeof f === 'function')).toBe(true);
   });
 });

@@ -13,5 +13,10 @@
   },
   "label": "pipeline-false-positive",
   "reason": "Late-changeset gate based on HEAD~1 = main while the queue PR stacks entries ahead (Version Packages merge + the PR); the named changeset belongs to the PR under test. Proven false positive in PR 12251 (51/51).",
-  "evidence": "pr 12251 replay of 27 queue heads"
+  "evidence": "pr 12251 replay of 27 queue heads",
+  "expectNow": {
+    "class": "pr",
+    "since": "#12251",
+    "why": "Since #12251 the late-changeset gate reads the queue ref's own base, so this signature left the infra list: the same failure on a queue ref today means the entry really lands a Version Packages commit with pending changesets, which is the PR's to fix. The hand label records what happened at the time."
+  }
 }

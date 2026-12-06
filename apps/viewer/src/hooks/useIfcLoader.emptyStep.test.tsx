@@ -21,6 +21,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { initSync } from '@ifc-lite/wasm';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
+import { buildTriangleGlb } from '@/test/triangle-glb.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
 const wasmPath = fileURLToPath(new URL('../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
@@ -120,4 +121,21 @@ it('a file with an unreadable record among good ones loads without an error', { 
   const model = await loadPrimary(step(PROJECT + '#2=garbage;\n' + WALL(3)));
   assert.equal(model?.loadState, 'complete', model?.loadError ?? '');
   assert.equal(model?.ifcDataStore?.entityCount, 2);
+});
+
+// #12218: the refusal comes after the viewer reset, so the scene it replaced is reopened.
+it('a STEP file with no readable entity reopens the model it replaced', { skip }, async () => {
+  await act(async () => loader!.loadFile(new File([buildTriangleGlb(7)], 'open.glb'), { kind: 'primary', modelId: 'open' }));
+  const openedAt = useViewerStore.getState().models.get('open')!.loadedAt;
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await loadPrimary(step('#1=garbage;\n'));
+  for (let i = 0; i < 100 && useViewerStore.getState().models.get('open')?.loadState !== 'complete'; i++) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); // the restore runs after the failed load settles
+  }
+  assert.equal(useViewerStore.getState().models.get('m'), undefined, 'the refused file leaves no row: the reopened scene replaced it');
+  const state = useViewerStore.getState();
+  assert.deepEqual([...state.models.keys()], ['open']);
+  assert.equal(state.models.get('open')!.loadState, 'complete');
+  assert.equal(state.models.get('open')!.loadedAt, openedAt, 'reopened, keeping its loadedAt');
+  assert.match(state.error ?? '', /invalid or is not in the expected format/, 'the error card still says why');
 });

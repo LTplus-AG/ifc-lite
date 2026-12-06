@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { classifyBatch, classifyJob, type FailureClass } from '../../src/core/classify.js';
 import { POLICY } from '../helpers.js';
-import { aggregateJob, expectedClass, loadFixtures, LABELS, toJob, type FailureFixture, type Label } from './fixtures.js';
+import { aggregateJob, expectedOf, loadFixtures, LABELS, toJob, type FailureFixture, type Label } from './fixtures.js';
 
 const fixtures = loadFixtures();
 const CLASSES: FailureClass[] = ['pr', 'flake-suspect', 'infra', 'unknown'];
@@ -35,7 +35,7 @@ function render(m: ReturnType<typeof matrix>): string {
 
 /** Of the fixtures that should classify as `c`, the share that do; and of those classified `c`, the share that should. */
 function agreement(c: FailureClass): { recall: number; precision: number } {
-  const want = fixtures.filter((f) => expectedClass(f.label) === c);
+  const want = fixtures.filter((f) => expectedOf(f) === c);
   const said = fixtures.filter((f) => got.get(f.id) === c);
   const both = want.filter((f) => got.get(f.id) === c).length;
   return { recall: both / Math.max(1, want.length), precision: both / Math.max(1, said.length) };
@@ -80,14 +80,15 @@ describe('failure fixtures from real queue runs', () => {
   for (const c of ['pr', 'infra'] as const) {
     it(`agrees with the hand labels on ${c} for at least 90 % in both directions`, () => {
       const a = agreement(c);
-      const wrong = fixtures.filter((f) => (expectedClass(f.label) === c) !== (got.get(f.id) === c)).map((f) => `${f.id} ${f.job}: labelled ${f.label}, classified ${got.get(f.id)}`);
+      const wrong = fixtures.filter((f) => (expectedOf(f) === c) !== (got.get(f.id) === c)).map((f) => `${f.id} ${f.job}: labelled ${f.label}, classified ${got.get(f.id)}`);
       expect(a.recall, wrong.join('\n')).toBeGreaterThanOrEqual(0.9);
       expect(a.precision, wrong.join('\n')).toBeGreaterThanOrEqual(0.9);
     });
   }
 
   it('never classifies a pipeline false positive as a failure of the PR', () => {
-    for (const f of fixtures.filter((x) => x.label === 'pipeline-false-positive')) {
+    // A fixture with `expectNow` was a false positive of a gate fixed since (#12251); today the same failure is the PR's.
+    for (const f of fixtures.filter((x) => x.label === 'pipeline-false-positive' && !x.expectNow)) {
       expect(got.get(f.id), `${f.id} ${f.job}:${f.failedStep}`).toBe('infra');
     }
   });
@@ -123,16 +124,17 @@ describe('failure fixtures from real queue runs', () => {
         // Five signatures guard failure modes the week did not produce in the fixtures (Detect changes:runner, exit code 137 in a
         // step log, runner shutdown, HTTP 5xx, registry 403); they are covered by the synthetic cases in classify.test.ts.
         if (hits.length === 0) continue;
-        expect(hits.filter((f) => f.label === 'pr').map((f) => f.id), `${kind} /${sig}/ matches a fixture labelled pr`).toEqual([]);
+        expect(hits.filter((f) => expectedOf(f) === 'pr').map((f) => f.id), `${kind} /${sig}/ matches a fixture labelled pr`).toEqual([]);
       }
     }
     const fired = (sigs: string[]) => sigs.filter((sig) => fixtures.some((f) => [`${f.job}:${f.failedStep}`, f.logExcerpt].some((h) => new RegExp(sig, 'i').test(h)))).length;
-    expect(fired(POLICY.failure.infraSignatures)).toBeGreaterThanOrEqual(5);
+    // Four since the late-changeset line left the list with #12251 (its ten fixtures now expect `pr`).
+    expect(fired(POLICY.failure.infraSignatures)).toBeGreaterThanOrEqual(4);
     expect(fired(POLICY.failure.flakeSignatures)).toBe(POLICY.failure.flakeSignatures.length);
   });
 
   it('lists the disagreements and keeps them under one in ten', () => {
-    const odd = fixtures.filter((f: FailureFixture) => got.get(f.id) !== expectedClass(f.label));
+    const odd = fixtures.filter((f: FailureFixture) => got.get(f.id) !== expectedOf(f));
     // Disagreements are listed so a rule change shows what it moved.
     console.info(odd.map((f) => `${f.id} ${f.job} | ${f.failedStep}: labelled ${f.label}, classified ${got.get(f.id)}`).join('\n'));
     expect(odd.length).toBeLessThan(fixtures.length / 10);

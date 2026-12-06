@@ -113,9 +113,19 @@ The manifest is the contract between your bundle and the host. Every field is ha
 | `keybindings` | Keyboard shortcuts bound to a command. |
 | `lenses` | Visualisation presets registered in the lens library. |
 | `exporters` | Custom export formats added to the export menu, the ribbon's Export group and the command palette. The file is named after the active model. |
-| `idsValidators` | Custom IDS rule validators. |
+| `idsValidators` | Reserved custom IDS validator contribution. The viewer currently marks this placement unavailable. |
 | `statusBar` | Items in `statusBar.left` / `statusBar.right`. |
 | `flows` | `.flow.json` graphs shipped with the bundle, listed in the viewer's Flow panel (since #5167 Phase 4.2). Older viewers skip this key and load the rest of the extension. |
+
+#### Checking an IFC model against IDS
+
+A viewer extension command with the `model.read` grant can call
+`await ctx.bim.ids.validate(idsXml)` with IDS XML text generated or supplied by
+the command. The check uses the active model and its pending edits. The report
+contains summary and per-specification counts, plus per-entity details for
+failed checks. A toolbar command can stop its workflow with an error message
+that names the missing data, which the viewer displays in a toast. The check
+leaves the Data validation panel and saved report history untouched.
 
 #### Shipping a flow graph
 
@@ -234,6 +244,12 @@ async function run(ctx) {
 
 The `ctx.bim` API mirrors the `@ifc-lite/sdk` surface. Run `ifc-lite schema` (no args) to dump the full API tree.
 
+Viewer commands can call `await ctx.bim.network.fetch(url, options)` when the
+user granted `network.fetch:<host>`. Use an HTTPS URL for a granted host.
+The response contains `status`, `headers`, `body`, and `truncated`.
+Requests omit browser session credentials, follow the page's CORS rules,
+and reject redirects.
+
 ### What's NOT available
 
 - `globalThis`, `window`, `document`, `navigator`
@@ -256,6 +272,14 @@ async function run(ctx) {
 ```
 
 The host never `await`s a long-running entry — async work runs inside the sandbox's microtask queue, and the runtime returns the Promise to the caller.
+
+### Reading element bounds
+
+A viewer command with `model.read` can use `await ctx.bim.model.bounds(entity)`
+to read an element's world-space axis-aligned box. Pass a query result or
+its `{ modelId, expressId }` reference. The `min` and `max` corners are
+`[x, y, z]` tuples in IFC Z-up metres, including workspace placement.
+The method returns `null` when the element's bounds are unavailable.
 
 ## Widgets
 

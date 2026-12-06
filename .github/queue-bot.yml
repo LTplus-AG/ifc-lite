@@ -2,9 +2,10 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Queue-bot policy (apps/queue-bot). Inert: nothing reads this file on main
-# yet; Mergify (.mergify.yml) still runs the queue. The parser is strict:
-# an unknown key or a wrong type fails apps/queue-bot's tests.
+# Queue-bot policy (apps/queue-bot), read by the Worker from main at each tick.
+# While QUEUE_ENABLED is unset the Worker only reports (shadow); Mergify
+# (.mergify.yml) runs the queue until cut-over. The parser is strict: an
+# unknown key or a wrong type fails apps/queue-bot's tests.
 version: 1
 base: main
 labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }
@@ -28,6 +29,14 @@ queue_ref:
   prefix: "queue/main/"
   required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]
   batch_timeout_min: 90
+# parallel: queue runs testing at once, each stacked on the one ahead. A run is
+# about 60 jobs (about 490 runner-minutes) and the org's Team plan allows 60
+# concurrent standard-runner jobs. At 3 (2026-12-06) the runs starved each
+# other: the first three ran past batch_timeout_min and were rebuilt. Two runs
+# get close to their ~28 min critical path, landing about as many PRs per hour
+# as 3 with less timeout risk and less CI lost when a run fails. max_size is
+# parsed but not yet used: every run holds one PR (core/plan.ts build()) until
+# batching lands.
 batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
 singletons: { paths: ["tests/perf-ratchets/**"] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
@@ -51,7 +60,6 @@ failure:
     - "REGISTRY_LOOKUP_FAILED|returned 429 for https?://"      # a registry rate-limited the lookup (real: crates.io 429 in the semver gate)
     - "Not retried: the first attempt left no \\.last-run\\.json"  # the shard-retry wrapper saw no report at all: the test process was killed, not failed
     # Pipeline faults, filed as infra so a PR is never ejected for them and the breaker pages after two in a row:
-    - "Detect changes:Refuse a release commit that still carries changesets"  # pre-#12251 gate read main as its base while the queue stacks entries ahead: 51 of 51 failures were false positives. Drop this line once #12251 is on main and the queue-ref base is in use.
     - 'recorded verdict is "cancelled"'             # the verdict gate replays a superseded run's cancellation onto an unchanged head (24 of 25 replays)
   flake_signatures:   # one rerun, then pr: cheap if wrong
     - "Test timed out in \\d+ms"                    # vitest test timeout on a loaded runner (real: 5000 ms test took 18 s)

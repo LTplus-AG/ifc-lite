@@ -39,9 +39,19 @@ export interface FailureFixture {
   label: Label;
   reason: string;
   evidence: string;
+  /**
+   * What the classifier must say today when that differs from the label's
+   * class because the pipeline was fixed since (the label stays what happened).
+   */
+  expectNow?: { class: FailureClass; since: string; why: string };
 }
 
 export const LABELS: readonly Label[] = ['pr', 'flake-suspect', 'infra', 'unknown', 'pipeline-false-positive'];
+
+/** What the classifier is expected to say for a fixture: `expectNow` when set, else its label's class. */
+export function expectedOf(f: FailureFixture): FailureClass {
+  return f.expectNow?.class ?? expectedClass(f.label);
+}
 
 /** What the classifier is expected to say for each label. */
 export function expectedClass(label: Label): FailureClass {

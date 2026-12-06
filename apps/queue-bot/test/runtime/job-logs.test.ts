@@ -4,8 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { EXCERPT_LINES, excerptAroundFirstFailure, readJobExcerpt } from '../../src/github/job-logs.js';
-import { API, harness } from '../github/fake-github.js';
+import { EXCERPT_LINES, HEAD_BYTES, MAX_READ_BYTES, TAIL_BYTES, TAIL_LINES, excerptAroundFirstFailure, readJobLog, scrub } from '../../src/github/job-logs.js';
+import { API, harness, TOKEN } from '../github/fake-github.js';
 
 const ts = (i: number) => `2026-12-01T10:00:${String(i % 60).padStart(2, '0')}.1234567Z`;
 
@@ -25,10 +25,14 @@ describe('excerptAroundFirstFailure', () => {
     ];
     const out = excerptAroundFirstFailure(log(lines));
     const kept = out.split('\n');
-    expect(kept).toHaveLength(EXCERPT_LINES);
-    expect(kept[10]).toBe('not ok 3 - mesh count matches');
-    expect(kept[0]).toBe('setup 40');
-    expect(out).not.toContain('Tasks:');
+    const window = kept.slice(0, EXCERPT_LINES);
+    expect(window[10]).toBe('not ok 3 - mesh count matches');
+    expect(window[0]).toBe('setup 40');
+    expect(window.join('\n')).not.toContain('Tasks:');
+    // The runner's own verdict on the last lines follows the window.
+    expect(kept[EXCERPT_LINES]).toBe('…');
+    expect(kept.slice(EXCERPT_LINES + 1)).toHaveLength(TAIL_LINES);
+    expect(kept.at(-1)).toBe('ERROR: command finished with error: command exited (1)');
     // GitHub's timestamp prefix is gone.
     expect(out).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
@@ -54,12 +58,176 @@ describe('excerptAroundFirstFailure', () => {
   });
 });
 
-describe('readJobExcerpt', () => {
-  it('downloads the job log and returns its excerpt; failures give undefined', async () => {
+it('keeps an exit-137 verdict that sits below an earlier marker (OOM after test errors)', () => {
+  const lines = ['setup', 'Error: ECONNRESET retrying', ...Array.from({ length: 300 }, (_, i) => `test ${i}`), 'Killed', '##[error]Process completed with exit code 137.', 'Cleaning up orphan processes'];
+  const out = excerptAroundFirstFailure(log(lines));
+  expect(out.split('\n')[1]).toBe('Error: ECONNRESET retrying');
+  expect(out).toContain('##[error]Process completed with exit code 137.');
+});
+
+it('scrubs tokens, signed-URL signatures and emails', () => {
+  // A bearer token that is NOT GitHub-shaped, so only the bearer rule can remove it.
+  const BEARER = 'abcDEF123456.opaque-bearer';
+  const out = scrub(`curl -H "Authorization: Bearer ${TOKEN}" -H "Authorization: Bearer ${BEARER}" https://x.blob.core.windows.net/a?sv=1&sig=abc%2Fdef&se=2 by dev@example.com`);
+  expect(out).not.toContain(TOKEN);
+  expect(out).not.toContain(BEARER);
+  expect(out).not.toContain('abc%2Fdef');
+  expect(out).not.toContain('dev@example.com');
+});
+
+describe('scrub email redaction', () => {
+  // The plain pattern scrub() used before: quadratic on long runs of
+  // local-part characters, kept here as the oracle for what gets redacted.
+  const PLAIN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+  it('redacts exactly what the plain email pattern redacts', () => {
+    const cases = [
+      'by dev@example.com',
+      'a@b.cd+e@f.gh adjacent',
+      'x.y+z%w-1@sub.example.co.uk, then',
+      'no-domain@ and @alone and a@b and a@b.c',
+      '<dev@example.com>"quoted@example.org"',
+      'mid@dle@example.com',
+    ];
+    // Deterministic pseudo-random strings over the characters that matter.
+    const alphabet = 'ab1._%+-@ .c\t"';
+    let seed = 7;
+    for (let n = 0; n < 2000; n++) {
+      let s = '';
+      for (let i = 0; i < 24; i++) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        s += alphabet[seed % alphabet.length];
+      }
+      cases.push(s);
+    }
+    for (const c of cases) expect(scrub(c)).toBe(c.replace(PLAIN, '<email>'));
+  });
+
+  it('stays linear on a long line with no email (base64, minified output)', () => {
+    // 256 KB in one run: the plain pattern needs tens of seconds here, so a
+    // regression trips the test timeout; the linear form takes well under 1 ms.
+    const line = `blob ${'A'.repeat(256 * 1024)} end dev@example.com`;
+    expect(scrub(line)).toBe(`blob ${'A'.repeat(256 * 1024)} end <email>`);
+  });
+});
+
+const BLOB = 'https://results.blob.example.test/logs/job-5.txt?sv=1&sig=SIGNED';
+const LOG_137 = log(['Run .sandbox/job.sh', 'simulated oom', '##[error]Process completed with exit code 137.', 'Cleaning up orphan processes']);
+
+describe('readJobLog', () => {
+  it('takes the 302 by hand and fetches the signed blob without credentials or GitHub headers', async () => {
     const { gh, client } = harness();
-    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 200, body: log(['ok', 'Error: exit code 137', 'done']) });
-    gh.on('GET', `${API}/actions/jobs/6/logs`, { status: 410, body: { message: 'Gone' } });
-    expect(await readJobExcerpt(client, API, 5)).toContain('Error: exit code 137');
-    expect(await readJobExcerpt(client, API, 6)).toBeUndefined();
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', { status: 200, body: LOG_137 });
+    const r = await readJobLog(client, API, 5);
+    expect(r).toMatchObject({ ok: true, marker: '##[error]Process completed with exit code 137.', truncated: false });
+    expect(r.ok && r.excerpt).toContain('exit code 137');
+    const [api] = gh.calls('GET', `${API}/actions/jobs/5/logs`);
+    expect(api.headers.accept).toBe('application/vnd.github+json');
+    expect(api.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    const [blob] = gh.calls('GET', '/logs/job-5.txt');
+    expect(blob.url).toBe(BLOB);
+    expect(blob.headers.authorization).toBeUndefined();
+    expect(blob.headers.accept).toBeUndefined();
+    expect(blob.headers['x-github-api-version']).toBeUndefined();
+  });
+
+  it('asks for the redirect by hand (redirect: manual), never letting fetch carry the token across', async () => {
+    const seen: RequestInit[] = [];
+    const { gh } = harness();
+    const { client: c2 } = harness({
+      fetch: async (input, init) => {
+        seen.push(init ?? {});
+        return gh.fetch(input, init);
+      },
+    });
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', { status: 200, body: LOG_137 });
+    await readJobLog(c2, API, 5);
+    expect(seen[0].redirect).toBe('manual');
+  });
+
+  it('reads a direct 200 body too', async () => {
+    const { gh, client } = harness();
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 200, body: LOG_137 });
+    const r = await readJobLog(client, API, 5);
+    expect(r.ok && r.excerpt).toContain('exit code 137');
+  });
+
+  it('reports a refused blob download with its stage and status', async () => {
+    const { gh, client } = harness();
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', { status: 403, body: '<Error><Code>AuthenticationFailed</Code></Error>' });
+    expect(await readJobLog(client, API, 5)).toMatchObject({ ok: false, stage: 'blob-fetch', status: 403 });
+  });
+
+  it('reports a redirect with no Location', async () => {
+    const { gh, client } = harness();
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302 });
+    expect(await readJobLog(client, API, 5)).toMatchObject({ ok: false, stage: 'redirect', status: 302 });
+  });
+
+  it('reports a missing (404) or expired (410) log and the 415 an Accept header GitHub refuses gets', async () => {
+    const { gh, client } = harness();
+    gh.on('GET', `${API}/actions/jobs/6/logs`, { status: 404, body: { message: 'Not Found' } });
+    gh.on('GET', `${API}/actions/jobs/7/logs`, { status: 410, body: { message: 'Gone' } });
+    gh.on('GET', `${API}/actions/jobs/8/logs`, { status: 415, body: { message: "Unsupported 'Accept' header: 'text/plain'." } });
+    expect(await readJobLog(client, API, 6)).toMatchObject({ ok: false, stage: 'logs-request', status: 404 });
+    expect(await readJobLog(client, API, 7)).toMatchObject({ ok: false, stage: 'logs-request', status: 410 });
+    expect(await readJobLog(client, API, 8)).toMatchObject({ ok: false, stage: 'logs-request', status: 415, detail: expect.stringContaining('Accept') });
+  });
+
+  it('cuts an oversized log off and reads its real end with a Range request', async () => {
+    const { gh, client } = harness();
+    const filler = `${'x'.repeat(1023)}\n`;
+    const big = `Error: first failure\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', (req) =>
+      req.headers.range ? { status: 206, body: `${filler}${filler}##[error]Process completed with exit code 137.\n` } : { status: 200, body: big },
+    );
+    const r = await readJobLog(client, API, 5);
+    expect(r).toMatchObject({ ok: true, truncated: true, marker: 'Error: first failure' });
+    expect(r.ok && r.excerpt).toContain('exit code 137');
+    const [, ranged] = gh.calls('GET', '/logs/job-5.txt');
+    expect(ranged.headers.range).toMatch(/^bytes=-\d+$/);
+    expect(ranged.headers.authorization).toBeUndefined();
+  });
+
+  const VERDICT = '##[error]Process completed with exit code 137.';
+
+  it('keeps the first tail line when the kept tail starts on a line boundary (streamed)', async () => {
+    const { gh, client } = harness();
+    // The head ends exactly on a newline, and the verdict is the first line after it.
+    const body = `${`${'a'.repeat(1023)}\n`.repeat(HEAD_BYTES / 1024)}${VERDICT}\nCleaning up orphan processes\n`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 200, body });
+    const r = await readJobLog(client, API, 5);
+    expect(r).toMatchObject({ ok: true, truncated: true, marker: VERDICT });
+  });
+
+  it('keeps the first tail line when the ranged end starts on a line boundary', async () => {
+    const { gh, client } = harness();
+    const filler = `${'x'.repeat(1023)}\n`;
+    // The last TAIL_BYTES begin with the verdict; single-byte ASCII keeps the
+    // byte offsets exact.
+    const end = `${VERDICT}\n${'#'.repeat(TAIL_BYTES - VERDICT.length - 2)}\n`;
+    const big = `Error: first failure\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}${end}`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', (req) => {
+      const n = /^bytes=-(\d+)$/.exec(String(req.headers.range ?? ''));
+      return n ? { status: 206, body: big.slice(-Number(n[1])) } : { status: 200, body: big };
+    });
+    const r = await readJobLog(client, API, 5);
+    expect(gh.calls('GET', '/logs/job-5.txt').map((req) => req.headers.range))
+      .toEqual([undefined, `bytes=-${TAIL_BYTES + 1}`]);
+    expect(r.ok && r.excerpt).toContain(VERDICT);
+  });
+
+  it('a log past the read cap whose end cannot be read is a read failure, not an excerpt', async () => {
+    const { gh, client } = harness();
+    const filler = `${'x'.repeat(1023)}\n`;
+    const big = `Run tests\n##[error]Process completed with exit code 1.\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', (req) => (req.headers.range ? { status: 403, body: 'AuthorizationFailure' } : { status: 200, body: big }));
+    expect(await readJobLog(client, API, 5)).toMatchObject({ ok: false, stage: 'blob-fetch', status: 403 });
   });
 });

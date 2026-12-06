@@ -25,7 +25,7 @@ import type { JobState } from './world.js';
  */
 export const AGGREGATE_STEPS: readonly string[] = ['Gate on dependencies'];
 
-function isAggregate(job: JobState): boolean {
+export function isAggregate(job: JobState): boolean {
   const step = (job.failedStep ?? '').toLowerCase();
   return AGGREGATE_STEPS.some((s) => s.toLowerCase() === step);
 }
@@ -56,7 +56,9 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification 
   if (job.conclusion === 'skipped') return { class: 'unknown', rule: 'required job skipped: its lane did not run' };
   const step = job.failedStep ?? '';
   if (isAggregate(job)) return { class: 'unknown', rule: `aggregate step "${step}": the cause is in a dependency job` };
-  const haystacks = [`${job.name}:${step}`, job.logExcerpt ?? ''];
+  // No excerpt: the log could not be read, so only job/step signatures can decide.
+  const noLog = job.logExcerpt === undefined;
+  const haystacks = noLog ? [`${job.name}:${step}`] : [`${job.name}:${step}`, job.logExcerpt ?? ''];
 
   const infra = firstMatch(policy.failure.infraSignatures, haystacks);
   if (infra) return { class: 'infra', rule: `infra signature /${infra}/` };
@@ -72,6 +74,11 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification 
   // runner lost before reporting). Nothing to blame on the PR.
   if (job.conclusion === 'cancelled' && !step) return { class: 'infra', rule: 'cancelled before any step failed' };
 
+  // A missing log is not evidence against the PR, nor a reason to rerun it as a
+  // flake: the exit-137 OOM kill of live sandbox run 46701751253 was ejected
+  // as `pr` after its excerpt silently failed to download. Someone decides.
+  if (noLog && job.conclusion !== 'cancelled') return { class: 'unknown', rule: `no log excerpt (${whyNoLog(job)}); no job/step signature matched` };
+
   // A named step failed and nothing points at the runner: the PR's code did it,
   // unless the policy asks for one rerun of failures no signature explains.
   if (step && job.conclusion === 'failure') {
@@ -82,6 +89,12 @@ export function classifyJob(job: JobState, policy: QueuePolicy): Classification 
   }
 
   return { class: 'unknown', rule: step ? `${String(job.conclusion)} in step "${step}"` : `${String(job.conclusion)} with no failed step` };
+}
+
+function whyNoLog(job: JobState): string {
+  const e = job.logError;
+  if (!e) return 'not read';
+  return e.status === null ? e.stage : `${e.stage} ${e.status}`;
 }
 
 const SEVERITY: Record<FailureClass, number> = { pr: 0, unknown: 1, 'flake-suspect': 2, infra: 3 };

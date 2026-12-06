@@ -1,5 +1,5 @@
 diff --git b/apps/queue-bot/src/core/plan-batches.ts a/apps/queue-bot/src/core/plan-batches.ts
-index 463b2e1600..603149be23 100644
+index c013e8962e..aaa6726cdd 100644
 --- b/apps/queue-bot/src/core/plan-batches.ts
 +++ a/apps/queue-bot/src/core/plan-batches.ts
 @@ -30,8 +30,7 @@ const PASSING = new Set(['success', 'neutral']);
@@ -10,5 +10,5 @@ index 463b2e1600..603149be23 100644
 -PASSING.add('skipped');
 +const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'skipped']);
  
- /** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
- export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+ /**
+  * A job as the planner judges it. GitHub's jobs API can report a job as

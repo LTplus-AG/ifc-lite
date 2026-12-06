@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** In-memory doubles for the Cloudflare runtime: DO storage (with crash injection), D1, a queue. */
+/** In-memory doubles for the Cloudflare runtime: DO storage (with crash injection), D1. */
 
-import type { D1Like, D1Statement, DoState, DoStorage, QueueProducer } from '../../src/runtime/cf.js';
+import type { D1Like, D1Statement, DoState, DoStorage } from '../../src/runtime/cf.js';
 
 export class CrashError extends Error {
   constructor() {
@@ -108,12 +108,5 @@ export class RecordingD1 implements D1Like {
   private run(sql: string, values: unknown[]): void {
     this.executed.push({ sql, values });
     this.exec?.(sql, values);
-  }
-}
-
-export class MemoryQueue<T> implements QueueProducer<T> {
-  readonly sent: T[] = [];
-  async send(body: T): Promise<void> {
-    this.sent.push(body);
   }
 }

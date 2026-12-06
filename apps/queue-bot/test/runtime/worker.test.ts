@@ -2,20 +2,26 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import { authenticateControl, signWebhook, timingSafeEqual, verifyWebhookSignature } from '../../src/runtime/auth.js';
-import type { Env, WebhookNote } from '../../src/runtime/cf.js';
+import type { Env } from '../../src/runtime/cf.js';
 import { parseControl } from '../../src/runtime/control.js';
 import { statusBody } from '../../src/runtime/status-page.js';
-import worker, { MAX_CONTROL_BYTES, MAX_WEBHOOK_BYTES, handleWebhook, noteOf } from '../../src/runtime/worker.js';
-import { MemoryQueue } from './doubles.js';
+import { classifyDelivery, labelSet } from '../../src/runtime/webhook-filter.js';
+import worker, { MAX_CONTROL_BYTES, MAX_WEBHOOK_BYTES, PokeGate, handleWebhook } from '../../src/runtime/worker.js';
+import { POLICY } from '../helpers.js';
+import { RecordingD1 } from './doubles.js';
 
 const SECRET = 'webhook-secret-for-tests';
 const enc = new TextEncoder();
+const T = 1_800_000_000_000;
 
-function rig(over: Partial<Env> = {}) {
-  const queue = new MemoryQueue<WebhookNote>();
+function rig(over: Partial<Env> = {}, pokeStatus = 202) {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const env: Env = {
     QUEUE_DO: {
@@ -23,11 +29,11 @@ function rig(over: Partial<Env> = {}) {
       get: () => ({
         fetch: async (url: string, init?: RequestInit) => {
           calls.push({ url, init });
+          if (url.endsWith('/poke')) return new Response(null, { status: pokeStatus });
           return new Response(url.endsWith('/status') || url.includes('/status?') ? JSON.stringify({ grokManagerEnabled: false }) : null, { status: 200 });
         },
       }),
     },
-    WEBHOOK_QUEUE: queue,
     GITHUB_REPOSITORY: 'acme/widgets',
     GITHUB_APP_ID: '1',
     GITHUB_INSTALLATION_ID: '2',
@@ -36,7 +42,14 @@ function rig(over: Partial<Env> = {}) {
   };
   const waits: Promise<unknown>[] = [];
   const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p) };
-  return { env, ctx, queue, calls, waits };
+  const gate = new PokeGate();
+  const send = async (req: Request, now = T) => {
+    const res = await handleWebhook(req, env, ctx, now, gate);
+    await Promise.all(waits);
+    return res;
+  };
+  const pokes = () => calls.filter((c) => c.url === 'https://queue/poke').length;
+  return { env, ctx, calls, waits, gate, send, pokes };
 }
 
 async function delivery(body: string, signature?: string, event = 'pull_request') {
@@ -62,41 +75,47 @@ function finite(chunks: number, size: number): { stream: ReadableStream<Uint8Arr
   return { stream, pulled: () => n };
 }
 
-describe('/webhook', () => {
-  const payload = JSON.stringify({ action: 'labeled', pull_request: { number: 42 }, sender: { login: 'x' } });
+const queued = { number: 42, labels: [{ name: 'queue' }] };
+const plain = { number: 43, labels: [{ name: 'bug' }] };
 
-  it('accepts a correctly signed delivery: queues a pointer and pokes the queue object', async () => {
+describe('/webhook', () => {
+  const payload = JSON.stringify({ action: 'labeled', label: { name: 'queue' }, pull_request: queued, sender: { login: 'x' } });
+
+  it('accepts a correctly signed relevant delivery: 202 and one poke of the queue object, no queue', async () => {
     const r = rig();
-    const res = await worker.fetch(await delivery(payload), r.env, r.ctx);
+    const res = await r.send(await delivery(payload));
     expect(res.status).toBe(202);
-    expect(r.queue.sent).toHaveLength(1);
-    expect(r.queue.sent[0]).toMatchObject({ delivery: 'd-1', event: 'pull_request', action: 'labeled', pr: 42 });
-    expect(JSON.stringify(r.queue.sent[0])).not.toContain('sender');
-    await Promise.all(r.waits);
+    expect(res.headers.get('x-queue-bot')).toBe('poked');
     expect(r.calls.map((c) => c.url)).toEqual(['https://queue/poke']);
   });
 
-  it('rejects a bad, missing or malformed signature with 401 and queues nothing', async () => {
+  it('the default export routes /webhook through the same path', async () => {
+    const r = rig();
+    const res = await worker.fetch(await delivery(payload), r.env, r.ctx);
+    await Promise.all(r.waits);
+    expect(res.status).toBe(202);
+  });
+
+  it('rejects a bad, missing or malformed signature with 401 and pokes nothing', async () => {
     const r = rig();
     const tampered = await delivery(payload, await signWebhook(SECRET, enc.encode(`${payload} `)));
-    expect((await worker.fetch(tampered, r.env, r.ctx)).status).toBe(401);
-    expect((await worker.fetch(await delivery(payload, 'sha256=zz'), r.env, r.ctx)).status).toBe(401);
-    expect((await worker.fetch(await delivery(payload, 'sha1=abcd'), r.env, r.ctx)).status).toBe(401);
+    expect((await r.send(tampered)).status).toBe(401);
+    expect((await r.send(await delivery(payload, 'sha256=zz'))).status).toBe(401);
+    expect((await r.send(await delivery(payload, 'sha1=abcd'))).status).toBe(401);
     const wrongKey = await delivery(payload, await signWebhook('other-secret', enc.encode(payload)));
-    expect((await worker.fetch(wrongKey, r.env, r.ctx)).status).toBe(401);
-    expect(r.queue.sent).toHaveLength(0);
+    expect((await r.send(wrongKey)).status).toBe(401);
     expect(r.calls).toHaveLength(0);
   });
 
   it('fails closed without a configured secret', async () => {
     const r = rig({ GITHUB_WEBHOOK_SECRET: undefined });
-    expect((await worker.fetch(await delivery(payload), r.env, r.ctx)).status).toBe(503);
+    expect((await r.send(await delivery(payload))).status).toBe(503);
   });
 
-  it('answers ping without queuing and refuses GET', async () => {
+  it('answers ping without poking and refuses GET', async () => {
     const r = rig();
-    expect((await worker.fetch(await delivery('{"zen":"x"}', undefined, 'ping'), r.env, r.ctx)).status).toBe(200);
-    expect(r.queue.sent).toHaveLength(0);
+    expect((await r.send(await delivery('{"zen":"x"}', undefined, 'ping'))).status).toBe(200);
+    expect(r.calls).toHaveLength(0);
     expect((await worker.fetch(new Request('https://bot.example/webhook'), r.env, r.ctx)).status).toBe(405);
   });
 
@@ -106,16 +125,114 @@ describe('/webhook', () => {
     const { stream, pulled } = finite(64, 256);
     const req = new Request('https://bot.example/webhook', { method: 'POST', headers: { 'x-github-event': 'pull_request', 'x-hub-signature-256': 'sha256=00' }, body: stream, duplex: 'half' } as RequestInit);
     expect(req.headers.get('content-length')).toBeNull();
-    expect((await handleWebhook(req, r.env, r.ctx, 0, max)).status).toBe(413);
+    expect((await handleWebhook(req, r.env, r.ctx, 0, r.gate, max)).status).toBe(413);
     // Read just past the limit, then cancelled: never buffered whole.
     expect(pulled()).toBeLessThanOrEqual(max / 256 + 2);
-    expect(r.queue.sent).toHaveLength(0);
+    expect(r.pokes()).toBe(0);
     expect(MAX_WEBHOOK_BYTES).toBe(25 * 1024 * 1024);
   });
 
-  it('reduces issue_comment deliveries to the issue number', () => {
-    const note = noteOf('issue_comment', 'd', enc.encode(JSON.stringify({ action: 'created', issue: { number: 7 }, comment: { body: '/queue hold' } })), 5);
-    expect(note).toEqual({ delivery: 'd', event: 'issue_comment', action: 'created', pr: 7, receivedAt: 5 });
+  it('filtered deliveries get a 202 and no poke', async () => {
+    const r = rig();
+    const cases: Array<[string, unknown]> = [
+      ['check_run', { action: 'completed', check_run: { check_suite: { head_branch: 'feature/x' } } }],
+      ['check_suite', { action: 'requested', check_suite: { head_branch: 'queue/main/b-0001' } }],
+      ['workflow_run', { action: 'in_progress', workflow_run: { head_branch: 'queue/main/b-0001' } }],
+      ['workflow_job', { action: 'completed' }],
+      ['status', { state: 'success' }],
+      ['installation', { action: 'created' }],
+      ['pull_request', { action: 'edited', changes: { title: { from: 'a' } }, pull_request: queued }],
+      ['pull_request', { action: 'assigned', pull_request: queued }],
+      ['pull_request', { action: 'review_requested', pull_request: queued }],
+      ['pull_request', { action: 'synchronize', pull_request: plain }],
+      ['pull_request', { action: 'labeled', label: { name: 'bug' }, pull_request: plain }],
+      ['issue_comment', { action: 'created', issue: { number: 7 }, comment: { body: 'looks good' } }],
+      ['issue_comment', { action: 'created', issue: { ...plain, pull_request: {} }, comment: { body: 'nit: please /queue later' } }],
+      ['issue_comment', { action: 'deleted', issue: { ...queued, pull_request: {} }, comment: { body: '/queue' } }],
+      ['push', { ref: 'refs/heads/feature/x' }],
+      ['push', { ref: 'refs/tags/v1.0.0' }],
+      ['label', { action: 'created', label: { name: 'bug' } }],
+    ];
+    for (const [event, body] of cases) {
+      const res = await r.send(await delivery(JSON.stringify(body), undefined, event));
+      expect(res.status, `${event} ${JSON.stringify(body)}`).toBe(202);
+      expect(res.headers.get('x-queue-bot'), `${event} ${JSON.stringify(body)}`).toBe('ignored');
+    }
+    expect(r.pokes()).toBe(0);
+    expect(r.gate.stats.dropped).toBe(cases.length);
+  });
+
+  it('a burst of 500 relevant deliveries pokes a handful of times at most', async () => {
+    const r = rig();
+    const body = JSON.stringify({ action: 'synchronize', pull_request: queued });
+    // 500 deliveries over 2 s (a CI-heavy push fans out into many events).
+    for (let i = 0; i < 500; i++) expect((await r.send(await delivery(body), T + i * 4)).status).toBe(202);
+    expect(r.pokes()).toBeLessThanOrEqual(3);
+    expect(r.gate.stats.poked + r.gate.stats.coalesced).toBe(500);
+  });
+
+  it('a poke that fails or answers an error still gets a 202, is counted, and writes one telemetry row per minute', async () => {
+    const db = new RecordingD1();
+    const r = rig({ TELEMETRY_DB: db }, 500);
+    const body = JSON.stringify({ action: 'synchronize', pull_request: queued });
+    expect((await r.send(await delivery(body), T)).status).toBe(202);
+    expect((await r.send(await delivery(body), T + 2_000)).status).toBe(202);
+    expect(r.gate.stats.pokeFailed).toBe(2);
+    const rows = db.executed.filter((x) => x.sql.includes('webhook:poke-failed'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].values).toEqual([T, '1', expect.stringContaining('poke answered 500')]);
+    expect((await r.send(await delivery(body), T + 61_000)).status).toBe(202);
+    expect(db.executed.filter((x) => x.sql.includes('webhook:poke-failed')).map((x) => x.values[1])).toEqual(['1', '2']);
+  });
+
+  it('a Durable Object that throws still gets a 202', async () => {
+    const r = rig({ QUEUE_DO: { idFromName: () => 'x', get: () => { throw new Error('object unavailable'); } } });
+    const res = await r.send(await delivery(JSON.stringify({ action: 'synchronize', pull_request: queued })));
+    expect(res.status).toBe(202);
+    expect(r.gate.stats.pokeFailed).toBe(1);
+  });
+});
+
+describe('webhook filter', () => {
+  const keep = (event: string, body: unknown, labels?: string) => classifyDelivery(event, body as Record<string, unknown>, labelSet(labels)).relevant;
+
+  it('keeps what the planner reacts to', () => {
+    for (const action of ['opened', 'reopened', 'closed', 'synchronize', 'ready_for_review', 'converted_to_draft', 'labeled', 'unlabeled']) {
+      expect(keep('pull_request', { action, pull_request: queued }), action).toBe(true);
+    }
+    expect(keep('pull_request', { action: 'edited', changes: { base: { ref: { from: 'dev' } } }, pull_request: queued })).toBe(true);
+    // Removing the last queue label: the PR carries none any more, the label says it was the queue's.
+    expect(keep('pull_request', { action: 'unlabeled', label: { name: 'queue' }, pull_request: plain })).toBe(true);
+    expect(keep('pull_request_review_thread', { action: 'resolved', pull_request: queued })).toBe(true);
+    expect(keep('pull_request_review', { action: 'submitted', pull_request: queued })).toBe(true);
+    expect(keep('issue_comment', { action: 'created', issue: { number: 1 }, comment: { body: '/queue pause' } })).toBe(true);
+    expect(keep('issue_comment', { action: 'edited', issue: { number: 1 }, comment: { body: 'Thanks!\n\n  /queue hold' } })).toBe(true);
+    expect(keep('issue_comment', { action: 'created', issue: { ...queued, pull_request: {} }, comment: { body: 'any text' } })).toBe(true);
+    for (const ref of ['refs/heads/main', 'refs/heads/queue/main/b-0001', 'refs/heads/queue-build/main/b-0001']) expect(keep('push', { ref }), ref).toBe(true);
+    expect(keep('push', { ref: 'refs/heads/main-old' })).toBe(false);
+    expect(keep('check_suite', { action: 'completed', check_suite: { head_branch: 'queue/main/b-0001' } })).toBe(true);
+    expect(keep('check_run', { action: 'completed', check_run: { check_suite: { head_branch: 'queue/main/b-0001' } } })).toBe(true);
+    expect(keep('workflow_run', { action: 'completed', workflow_run: { head_branch: 'queue/main/b-0001' } })).toBe(true);
+    expect(keep('label', { action: 'edited', label: { name: 'queue:hold' } })).toBe(true);
+  });
+
+  it('WEBHOOK_LABELS replaces the default label rule', () => {
+    const trial = { number: 5, labels: [{ name: 'mergify-trial' }] };
+    expect(keep('pull_request', { action: 'synchronize', pull_request: trial })).toBe(false);
+    expect(keep('pull_request', { action: 'synchronize', pull_request: trial }, 'queue, mergify-trial')).toBe(true);
+    expect(keep('pull_request', { action: 'synchronize', pull_request: { number: 6, labels: [{ name: 'queue:other' }] } }, 'queue')).toBe(false);
+  });
+
+  it("prod's WEBHOOK_LABELS lists exactly the policy's queue labels", () => {
+    const toml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wrangler.toml'), 'utf8');
+    const prod = toml.slice(toml.indexOf('[env.prod.vars]'));
+    const raw = /^WEBHOOK_LABELS = "([^"]*)"/m.exec(prod)?.[1];
+    const { queue, hold, hotfix, halt } = POLICY.labels;
+    expect(new Set(raw?.split(','))).toEqual(new Set([...queue, hold, hotfix, halt]));
+  });
+
+  it('a body that is not JSON is dropped', () => {
+    expect(classifyDelivery('pull_request', null, null).relevant).toBe(false);
   });
 });
 
@@ -149,14 +266,6 @@ describe('other routes', () => {
     expect(r.calls).toHaveLength(0);
   });
 
-  it('the queue consumer pokes once per batch and acks every message', async () => {
-    const r = rig();
-    const acked: number[] = [];
-    const messages = [1, 2, 3].map((i) => ({ body: { delivery: String(i), event: 'push', action: null, pr: null, receivedAt: i }, ack: () => void acked.push(i) }));
-    await worker.queue({ messages }, r.env);
-    expect(r.calls).toHaveLength(1);
-    expect(acked).toEqual([1, 2, 3]);
-  });
 });
 
 describe('auth', () => {

@@ -91,10 +91,11 @@ export function beginGeometryKernel(
    * Required, so no caller hands the retained engine an empty file by default. `hasSourceBytes`
    * is false for a processed model: the server's exact geometry is all there is. Such a load is
    * exact whatever the setting, and never waits for, fetches or arms the retained engine.
+   * `exact` likewise: a model reopened after a failed replacement keeps the kernel it loaded with.
    */
-  source: { hasSourceBytes: boolean },
+  source: { hasSourceBytes: boolean; exact?: boolean },
 ): GeometryKernelLoad {
-  if (!file || !source.hasSourceBytes) return EXACT_GEOMETRY_KERNEL;
+  if (!file || !source.hasSourceBytes || source.exact) return EXACT_GEOMETRY_KERNEL;
   // `retainedKernel` is `null` in the default viewer (the alias maps to off.ts).
   return retainedKernel?.begin(file, target, retry) ?? EXACT_GEOMETRY_KERNEL;
 }

@@ -51,8 +51,8 @@ export function recordBuild(memory: DoMemory, batchId: string, result: BuildResu
  * GitHub did not accept `rerunFailed` for `runId`. The rerun is handed back:
  * the run leaves `reruns` and its `rerun` failure record is dropped, so the
  * next tick plans it again (plan-failure.ts bounds and spaces the requests).
- * `wait` (the run is still going, or our own rate limit) is not counted as a
- * refusal; anything else is.
+ * `wait` (our own rate limit or budget) is not counted as a refusal;
+ * anything else is, a 403 "already running" for a run read as completed too.
  */
 export function recordRerunRefused(memory: DoMemory, runId: number, wait: boolean, detail: string, now: Millis): DoMemory {
   const m = cloneMemory(memory);

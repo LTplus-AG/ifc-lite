@@ -19,63 +19,12 @@
  */
 
 import { importAppPrivateKey, signAppJwt } from './app-jwt.js';
+import type { ClientEvent, ClientStats, GitHubAuth, GitHubClientOptions, GitHubResponse, HttpMethod, RequestOptions } from './client-types.js';
 import { BudgetExceededError, GitHubApiError, GitHubGraphQLError, GitHubTransportError, RateLimitError } from './errors.js';
 import { MemoryEtagStore, type EtagStore } from './etag-store.js';
 import { backoffMs, isRecord, messageOf, nextLink, parseJson, rateLimitSignal } from './http-util.js';
 
-export type GitHubAuth =
-  | { kind: 'app'; appId: string; privateKeyPem: string; installationId: number }
-  /** A ready token (fallback host, dev harness). Never refreshed. */
-  | { kind: 'token'; token: string };
-
-export type ClientEvent =
-  | { type: 'token-refreshed'; expiresAt: number }
-  | { type: 'rate-limit-wait'; kind: 'primary' | 'secondary'; waitMs: number; method: string; path: string }
-  | { type: 'retry'; reason: string; attempt: number; method: string; path: string };
-
-export interface GitHubClientOptions {
-  auth: GitHubAuth;
-  fetch?: typeof fetch;
-  apiBase?: string;
-  userAgent?: string;
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-  etagStore?: EtagStore;
-  /** Requests allowed per tick (default 200). Reset with `beginTick`. */
-  requestBudget?: number;
-  /** Longest single rate-limit wait the client will sleep through (default 60 s). */
-  maxRateLimitWaitMs?: number;
-  /** Attempts beyond the first, for retryable failures (default 3). */
-  maxRetries?: number;
-  onEvent?: (event: ClientEvent) => void;
-}
-
-export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
-
-export interface RequestOptions {
-  query?: Record<string, string | number | boolean | undefined>;
-  body?: unknown;
-  /** GET only: use the ETag store (default true). */
-  cache?: boolean;
-  /** false: send at most once, surface every failure (merges). Default true. */
-  retry?: boolean;
-  accept?: string;
-}
-
-export interface GitHubResponse<T> {
-  status: number;
-  data: T;
-  headers: Headers;
-  /** The body came from the ETag store after a 304. */
-  notModified: boolean;
-}
-
-export interface ClientStats {
-  sent: number;
-  notModified: number;
-  tokenRequests: number;
-  rateLimitWaits: number;
-}
+export type { ClientEvent, ClientStats, GitHubAuth, GitHubClientOptions, GitHubResponse, HttpMethod, RequestOptions } from './client-types.js';
 
 const TOKEN_MAX_AGE_MS = 50 * 60 * 1000;
 const TOKEN_EXPIRY_MARGIN_MS = 5 * 60 * 1000;
@@ -175,12 +124,18 @@ export class GitHubClient {
 
   /** GET every page of a list endpoint, following `Link: rel="next"`. */
   async paginate<T>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<T[]> {
-    const out: T[] = [];
+    const pages = await this.paginatePages<T[]>(path, options, maxPages);
+    return pages.flat();
+  }
+
+  /** GET every page of a response-wrapped endpoint (e.g. `{ workflow_runs }`), following `Link: rel="next"`. */
+  async paginatePages<P>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<P[]> {
+    const out: P[] = [];
     let next: string | undefined = path;
     let query: RequestOptions['query'] = { per_page: 100, ...options.query };
     for (let page = 0; next && page < maxPages; page++) {
-      const res: GitHubResponse<T[]> = await this.request<T[]>('GET', next, { ...options, query });
-      out.push(...res.data);
+      const res: GitHubResponse<P> = await this.request<P>('GET', next, { ...options, query });
+      out.push(res.data);
       next = nextLink(res.headers.get('link'), this.apiBase);
       query = undefined; // the next link carries its own query
     }
@@ -285,6 +240,54 @@ export class GitHubClient {
       if (useCache && etag) this.etags.set(url, { etag, status: res.status, data: body });
       return { status: res.status, data: body as T, headers: res.headers, notModified: false };
     }
+  }
+
+  /**
+   * One GET that does not follow redirects and does not read the body, for
+   * downloads that answer 302 to signed storage (job logs). It spends one
+   * request of the tick budget and honours the primary-quota block, but is
+   * never cached or retried: a failed download is reported, not repeated.
+   * The caller owns the body. A rate-limit answer still throws.
+   */
+  async getManualRedirect(path: string): Promise<Response> {
+    const url = this.buildUrl(path, undefined);
+    const displayPath = url.startsWith(this.apiBase) ? url.slice(this.apiBase.length) : url;
+    await this.waitForPrimaryQuota('GET', displayPath, false);
+    if (this.spent >= this.budget) throw new BudgetExceededError(this.budget, 'GET', displayPath);
+    const token = await this.accessToken();
+    this.spent++;
+    this.counters.sent++;
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          accept: 'application/vnd.github+json',
+          authorization: `Bearer ${token}`,
+          'user-agent': this.userAgent,
+          'x-github-api-version': API_VERSION,
+        },
+      });
+    } catch (error) {
+      throw new GitHubTransportError('GET', displayPath, error);
+    }
+    this.recordQuota(res.headers);
+    if (res.status === 401 && this.auth.kind === 'app') this.cachedToken = undefined;
+    if (res.status === 403 || res.status === 429) {
+      const text = await res.clone().text();
+      const limit = rateLimitSignal(res, parseJson(text), this.now(), 0);
+      if (limit) {
+        if (limit.kind === 'primary') this.primaryBlockedUntil = Math.max(this.primaryBlockedUntil, this.now() + limit.waitMs);
+        throw new RateLimitError({ kind: limit.kind, retryAfterMs: limit.waitMs, method: 'GET', path: displayPath });
+      }
+    }
+    return res;
+  }
+
+  /** The injected fetch, for signed download links that must go out with no credentials (job-logs.ts). */
+  get rawFetch(): typeof fetch {
+    return this.fetchImpl;
   }
 
   private async waitForPrimaryQuota(method: string, path: string, retry: boolean): Promise<void> {

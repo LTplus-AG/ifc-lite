@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi } from 'vitest';
 import { StepTokenizer } from '../src/tokenizer.js';
 import { ColumnarParser } from '../src/columnar-parser.js';
@@ -40,6 +42,17 @@ async function storeFromIfc(ifc: string) {
 }
 
 describe('extractGeoreferencingOnDemand — IFC2x3 ePset fallback', () => {
+  it('surfaces the custom projected CRS definition from Description (#12296)', async () => {
+    const fixturePath = new URL('../../../rust/core/tests/fixtures/georef_vectors.json', import.meta.url);
+    const { cases } = JSON.parse(readFileSync(fixturePath, 'utf8')) as {
+      cases: { name: string; ifc: string; expect: { wellKnownText: string } }[];
+    };
+    const fixture = cases.find(({ name }) => name === 'ifc2x3_projected_crs_wkt_description');
+    assert.ok(fixture);
+    const georef = extractGeoreferencingOnDemand(await storeFromIfc(fixture.ifc));
+    expect(georef?.projectedCRS?.wellKnownText).toBe(fixture.expect.wellKnownText);
+  });
+
   it('surfaces the EPSG code from lowercase ePset_ProjectedCRS (RD + NAP compound)', async () => {
     const ifc = `#6=IFCPROJECT('1mj5Hja8yfJfRTJSXP39EZ',$,'P',$,$,$,$,$,$);
 #30=IFCSITE('06pHC0eJnCHlVXWW2sVoPO',$,'Site',$,$,$,$,$,.ELEMENT.,(51,26,47,208626),(5,27,36,650968),$,$,$);

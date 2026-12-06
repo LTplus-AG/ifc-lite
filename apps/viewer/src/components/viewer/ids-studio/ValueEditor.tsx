@@ -10,7 +10,8 @@
  * validator's own matcher.
  */
 
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Check, X } from 'lucide-react';
 import { formatConstraint, type IDSConstraint } from '@ifc-lite/ids';
 import type { ValueInput } from '@ifc-lite/ids-authoring';
@@ -54,7 +55,7 @@ export function ValueEditor({ label, constraint, required, base, siUnit, onCommi
   const [form, setForm] = useState(stored);
   const [problem, setProblem] = useState<keyof typeof PROBLEM | null>(null);
   const [sample, setSample] = useState('');
-  useEffect(() => { setForm(stored); setProblem(null); }, [stored]);
+  if (useChanged([stored])) { setForm(stored); setProblem(null); }
   const dirty = !sameForm(form, stored);
   const kinds = VALUE_KINDS.filter((kind) => !(required && kind === 'any'));
   const apply = () => {

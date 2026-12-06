@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { D1Telemetry, auditControl } from '../../src/runtime/telemetry.js';
+import { D1Telemetry, auditControl, jobsJson } from '../../src/runtime/telemetry.js';
 import type { TickReport } from '../../src/runtime/tick.js';
 import { RecordingD1 } from './doubles.js';
 
@@ -85,6 +85,26 @@ describe('D1Telemetry', () => {
     await t.write(report({ tickId: 't-2', startedAt: 2_000, runs: [{ runId: 7, headSha: 'tip', ref: 'queue/main/b-0001', attempt: 1, status: 'in_progress', jobs: [] }] }));
     expect(db.prepare(`SELECT status, first_seen, last_seen FROM ci_runs`).get()).toEqual({ status: 'in_progress', first_seen: 1_000, last_seen: 2_000 });
     expect((db.prepare(`SELECT COUNT(*) AS n FROM grok_events WHERE source = 'commit'`).get() as { n: number }).n).toBe(1);
+  });
+
+  it('keeps each failed job\'s first log marker or the stage and status its excerpt download failed at', async () => {
+    const { db, d1 } = database();
+    const jobs: TickReport['runs'][number]['jobs'] = [
+      { name: 'Build', status: 'completed', conclusion: 'failure', failedStep: 'Run', logExcerpt: '…', logMarker: '##[error]Process completed with exit code 137.' },
+      { name: 'Viewer', status: 'completed', conclusion: 'failure', failedStep: 'Run', logError: { stage: 'blob-fetch', status: 403, detail: 'AuthenticationFailed' } },
+    ];
+    await new D1Telemetry(d1).write(report({ runs: [{ runId: 7, headSha: 'tip', ref: 'queue/main/b-0001', attempt: 1, status: 'completed', jobs }] }));
+    const row = db.prepare(`SELECT jobs_json FROM ci_runs`).get() as { jobs_json: string };
+    expect(JSON.parse(row.jobs_json)).toEqual([
+      { name: 'Build', status: 'completed', conclusion: 'failure', failedStep: 'Run', logMarker: '##[error]Process completed with exit code 137.' },
+      { name: 'Viewer', status: 'completed', conclusion: 'failure', failedStep: 'Run', logError: { stage: 'blob-fetch', status: 403, detail: 'AuthenticationFailed' } },
+    ]);
+  });
+
+  it('keeps jobs_json valid JSON for a run with many jobs', async () => {
+    const jobs = Array.from({ length: 60 }, (_, i) => ({ name: `Job ${i}`, status: 'completed' as const, conclusion: 'failure' as const, logMarker: 'x'.repeat(300) }));
+    expect(() => JSON.parse(jobsJson(jobs))).not.toThrow();
+    expect(JSON.parse(jobsJson(jobs))[0].logMarker).toBeUndefined();
   });
 
   it('audits control calls by token name only', async () => {

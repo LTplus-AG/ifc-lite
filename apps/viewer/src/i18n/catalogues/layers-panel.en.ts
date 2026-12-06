@@ -120,10 +120,6 @@ export const layersPanelEn = {
 
   // LayerProvenanceDetail
   'layersPanel.provenance.noManifest': 'No provenance manifest — this layer is unsigned raw IFCX (an import or a foreign file).',
-  'layersPanel.provenance.malformedManifest': {
-    one: 'Provenance manifest present but malformed ({count} issue) — treating this layer as unsigned.',
-    other: 'Provenance manifest present but malformed ({count} issues) — treating this layer as unsigned.',
-  },
   'layersPanel.provenance.checksNoneAttached': 'none attached',
   'layersPanel.provenance.checkPassAriaLabel': 'pass',
   'layersPanel.provenance.checkFailAriaLabel': 'fail',
@@ -136,6 +132,7 @@ export const layersPanelEn = {
   'layersPanel.provenance.mergeField': 'Merge',
   'layersPanel.provenance.identityField': 'Identity',
   'layersPanel.provenance.signedField': 'Signed',
+  'layersPanel.provenance.authorUnknown': 'unknown',
   'layersPanel.provenance.authorLine': '{kind} · {principal}',
   'layersPanel.provenance.authorToolSuffix': ' · {tool}',
   'layersPanel.provenance.baseNone': 'none (base/import layer)',

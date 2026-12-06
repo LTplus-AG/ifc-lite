@@ -8,6 +8,26 @@ use crate::step_record_frame::record_frame;
 use crate::step_slot::slots_of;
 
 const ASSIGNMENT: &str = "IFCPRESENTATIONSTYLEASSIGNMENT";
+pub(super) const STYLED_ITEM: &str = "IFCSTYLEDITEM";
+
+/// A styled item's member by its type: `Some(true)` a style to wrap,
+/// `Some(false)` an assignment, `None` anything else.
+pub(super) fn member_kind(ty: &str) -> Option<bool> {
+    if ty == ASSIGNMENT {
+        Some(false)
+    } else {
+        ifc_lite_core::is_subtype_of_for_schema("IFC2X3", ty, "IFCPRESENTATIONSTYLE").then_some(true)
+    }
+}
+
+/// The ids a styled item's members name, when its record reads as one; `None`
+/// inside for a member that is not a reference.
+pub(super) fn member_ids(text: &str) -> Option<Vec<Option<u32>>> {
+    let frame = record_frame(text)?;
+    let parts = slots_of(frame.args(text))?;
+    let [_, members, _] = parts.as_slice() else { return None };
+    Some(list_items(members)?.iter().map(|member| slot_ref(member)).collect())
+}
 
 pub(super) fn wrap_direct_styles(records: &Records<'_>, rec: &Rec<'_>, id: u32) -> Option<(String, String)> {
     let frame = record_frame(rec.text)?;
@@ -18,12 +38,10 @@ pub(super) fn wrap_direct_styles(records: &Records<'_>, rec: &Rec<'_>, id: u32) 
     let mut assignments = Vec::new();
     for member in &members {
         let style = records.get(slot_ref(member), None)?;
-        if style.ty == ASSIGNMENT {
-            assignments.push(member.as_str());
-        } else if ifc_lite_core::is_subtype_of_for_schema("IFC2X3", &style.ty, "IFCPRESENTATIONSTYLE") {
+        if member_kind(&style.ty)? {
             styles.push(member.as_str());
         } else {
-            return None;
+            assignments.push(member.as_str());
         }
     }
     if styles.is_empty() {

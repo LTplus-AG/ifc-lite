@@ -10,7 +10,10 @@
  *
  * Single flight: a tick and a `/control` command never overlap (one mutex);
  * a poke or alarm that arrives during a tick is coalesced into one follow-up
- * tick about a second later.
+ * tick about a second later. A poke while an alarm is already due within
+ * `POKE_MS` is a no-op that touches no storage (`alarmAt` mirrors the alarm
+ * this instance last set or read), so a burst of webhook pokes costs at most
+ * one early tick.
  *
  * `/control` applies before it answers: the change is written to storage and
  * the status snapshot inside the lock, its audit row is written in the same
@@ -104,6 +107,10 @@ export class QueueDurableObject {
   /** `/control` pauses accepted but not yet written (waiting for the lock). */
   private pausesPending = 0;
   private client: GitHubClient | null | undefined;
+  /** The alarm this instance last set or read, or null (unknown, or it fired). */
+  private alarmAt: number | null = null;
+  /** Pokes that changed nothing (an early alarm was already due). For tests and debugging. */
+  pokesCoalesced = 0;
 
   constructor(
     private readonly state: DoState,
@@ -129,6 +136,7 @@ export class QueueDurableObject {
   }
 
   async alarm(): Promise<void> {
+    this.alarmAt = null;
     await this.tick();
   }
 
@@ -147,7 +155,12 @@ export class QueueDurableObject {
   /** Brings the next alarm forward to about a second from now (coalesced). */
   async poke(): Promise<void> {
     if (this.ticking) {
+      if (this.again) this.pokesCoalesced++;
       this.again = true;
+      return;
+    }
+    if (this.alarmAt !== null && this.alarmAt <= this.deps.now() + POKE_MS) {
+      this.pokesCoalesced++;
       return;
     }
     await this.schedule(POKE_MS, false);
@@ -199,7 +212,12 @@ export class QueueDurableObject {
   private async schedule(delayMs: number, replace: boolean): Promise<void> {
     const at = this.deps.now() + delayMs;
     const current = await this.state.storage.getAlarm();
-    if (replace || current === null || current > at) await this.state.storage.setAlarm(at);
+    if (replace || current === null || current > at) {
+      await this.state.storage.setAlarm(at);
+      this.alarmAt = at;
+    } else {
+      this.alarmAt = current;
+    }
   }
 
   private async status() {

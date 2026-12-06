@@ -89,6 +89,7 @@ jobs:
         with:
           workspaces: '${{ matrix.crate_dir }} -> target'
           prefix-key: ci-fuzz-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Cache the compiled cargo-fuzz binary itself: Swatinem/rust-cache above
       # covers the per-crate build target, NOT ~/.cargo/bin, so without this
@@ -97,7 +98,7 @@ jobs:
       # OS change misses the cache and rebuilds; otherwise it's a hit and the
       # install below is a no-op.
       - name: Cache cargo-fuzz binary
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/main-cache
         with:
           path: ~/.cargo/bin/cargo-fuzz
           key: cargo-fuzz-0.13.2-${{ runner.os }}

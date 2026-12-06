@@ -6,7 +6,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GaussianReadiness, Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
 import { frameModels } from '@/lib/model-placement/scene';
 import { getGlobalRenderer } from '../useBCF.js';
@@ -37,6 +37,8 @@ export interface GaussianLoadContext {
   /** The load's own cancellation: it terminates the decoder worker and the upload. */
   signal: AbortSignal;
   isCurrent(): boolean;
+  /** Called once the capture passes every refusal; a primary resets the viewer here, not before. */
+  begin(): void;
   showLoadError(message: string, code: string): void;
   /** Ends this load's share of the shared load UI, with its terminal progress (L2). */
   settleLoadUi(progress?: { phase: string; percent: number } | null): void;
@@ -73,10 +75,11 @@ export async function loadGaussianCapture(ctx: GaussianLoadContext): Promise<Gau
 
 async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: CaptureFailureCode, refused: boolean) => void): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
+  let begun = false;
   const fail = (message: string, code: CaptureFailureCode, refused = false): GaussianLoadOutcome => {
     noteFailure(code, refused);
     ctx.showLoadError(message, code);
-    if (ctx.target.kind === 'primary') store.updateModel(ctx.modelId, { loadState: 'error', loadError: message });
+    if (begun && ctx.target.kind === 'primary') store.updateModel(ctx.modelId, { loadState: 'error', loadError: message });
     ctx.settleLoadUi();
     return 'failed';
   };
@@ -95,10 +98,14 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
   if (readiness.state !== 'blocked' || readiness.upstream === 'missing') {
     return refuse(captureRefusal({ kind: 'renderer', state: readiness.state }));
   }
-  const budget = reserveSceneSplats(ctx.admission.count, useViewerStore.getState().models, ctx.options?.gaussianReplacingModelId, ctx.modelId);
+  // A primary replaces every open model, so its budget counts an empty scene (plus other loads' holds).
+  const scene = ctx.target.kind === 'primary' ? new Map<string, FederatedModel>() : useViewerStore.getState().models;
+  const budget = reserveSceneSplats(ctx.admission.count, scene, ctx.options?.gaussianReplacingModelId, ctx.modelId);
   if (!budget.ok) return refuse(captureRefusal({ kind: 'scene', total: budget.total, limit: budget.limit }));
   let transferred = false;
   try {
+    ctx.begin();
+    begun = true;
     if (ctx.options?.gaussianReplacingModelId && ctx.options.onGaussianBudgetReserved) {
       ctx.options.onGaussianBudgetReserved(budget.release);
       transferred = true;

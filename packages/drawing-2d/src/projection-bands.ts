@@ -56,6 +56,9 @@ export type ProjectionBand =
   | 'spanning'  // straddles the cut (drawn solid; the cut line itself is separate)
   | 'cull';     // outside both bands → drop
 
+/** The side of the cut a mesh clipped there lies on. */
+export type CutSide = Extract<ProjectionBand, 'visible' | 'overhead'>;
+
 /** Depth window beyond the cut, per side, in world units. Both > 0. */
 export interface ProjectionBandDepths {
   /** How far below the cut (toward the floor) to project as VISIBLE/solid. */
@@ -222,7 +225,8 @@ export function bandVisibility(band: ProjectionBand): 'visible' | 'hidden' | nul
  * Convert a winding-robust mesh footprint outline (from the Rust
  * `meshOutline2d` binding) into band-classified construction-projection lines
  * (issue #979). The whole element is classified by its axis extent
- * (`axisMin`/`axisMax`) — below the cut → solid, above → dashed. Contours are
+ * (`axisMin`/`axisMax`), clamped to `side` when given — below the cut → solid,
+ * above → dashed. Contours are
  * already in drawing 2D space, so they're emitted as closed loops verbatim.
  *
  * This is the winding-robust alternative to the normal-based silhouette path:
@@ -234,6 +238,11 @@ export function outlineToProjectionLines(
   meta: { entityId: number; ifcType: string; modelIndex: number },
   plane: SectionPlaneConfig,
   depths: ProjectionBandDepths,
+  /**
+   * The side of the cut a clipped mesh lies on. Its extent reaches the cut only up to float32
+   * rounding, so it is clamped to that side before classifying (#12652).
+   */
+  side?: 'visible' | 'overhead',
 ): DrawingLine[] {
   // The outline provider itself is cardinal-only: `axisMin`/`axisMax` are
   // coordinates along the cardinal cut axis, and the contours are in cardinal
@@ -244,8 +253,9 @@ export function outlineToProjectionLines(
   // custom-plane `distance` is only the best-available offset if a direct
   // caller ever passes one despite that.
   const pos = plane.customPlane ? plane.customPlane.distance : plane.position;
-  const dMin = signedAxisDepth(outline.axisMin, pos, plane.flipped);
-  const dMax = signedAxisDepth(outline.axisMax, pos, plane.flipped);
+  const clamp = (d: number) => (side === 'visible' ? Math.min(d, 0) : side === 'overhead' ? Math.max(d, 0) : d);
+  const dMin = clamp(signedAxisDepth(outline.axisMin, pos, plane.flipped));
+  const dMax = clamp(signedAxisDepth(outline.axisMax, pos, plane.flipped));
   const visibility = bandVisibility(classifyDepthRange(dMin, dMax, depths));
   if (visibility === null) return [];
 
@@ -275,6 +285,7 @@ export function outlineToProjectionLines(
         ifcType: meta.ifcType,
         modelIndex: meta.modelIndex,
         depth,
+        nearestExtent: true,
       });
     }
   }

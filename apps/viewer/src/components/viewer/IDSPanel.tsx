@@ -16,6 +16,7 @@
  */
 
 import React, { useCallback, useState, useMemo, useRef, useEffect } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { FileText, Trash2, Upload } from 'lucide-react';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
 import { useIDS } from '@/hooks/useIDS';
@@ -99,11 +100,9 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
   }, []);
 
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
-  useEffect(() => {
-    // Once a run settles (report landed or errored), fall back to the report's
-    // own model id so the picker reflects reality again.
-    if (!loading) setPendingModelId(null);
-  }, [loading]);
+  // Once a run settles (report landed or errored), fall back to the report's
+  // own model id so the picker reflects reality again.
+  if (useChanged([loading]) && !loading) setPendingModelId(null);
 
   // Which specification's "Correct Property" dialog is open, if any (#3929).
   const [correctionSpecId, setCorrectionSpecId] = useState<string | null>(null);

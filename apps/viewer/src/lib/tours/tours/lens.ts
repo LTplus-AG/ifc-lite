@@ -12,12 +12,13 @@
  * 2 minutes.
  */
 
+import { resolve } from '@/i18n/registry';
 import { activityAnchor, lensCardAnchor, TOUR_ANCHORS } from '../anchors';
 import type { TourDefinition } from '../types';
 
 export const LENS_TOUR: TourDefinition = {
   id: 'lens',
-  title: 'Color the model with lens rules',
+  get title() { return resolve('tours.title.lens'); },
   description: 'Apply a lens to recolor the model by rules, then isolate one value from its legend.',
   minutes: 2,
   version: 1,

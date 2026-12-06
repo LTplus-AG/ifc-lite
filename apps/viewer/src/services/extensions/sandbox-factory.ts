@@ -35,7 +35,7 @@ import {
   type RuntimeSandboxFactory,
   type RuntimeSandboxHandle,
 } from '@ifc-lite/extensions';
-import { createSandbox, type Sandbox } from '@ifc-lite/sandbox';
+import type { Sandbox } from '@ifc-lite/sandbox';
 import type { BimContext } from '@ifc-lite/sdk';
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
 import { describeSandboxAbort, SANDBOX_MODULE_RETIRED_MESSAGE } from '../../lib/sandboxAbort.js';
@@ -59,7 +59,10 @@ export function createBimSandboxFactory(opts: SandboxFactoryOptions): RuntimeSan
       const canExportIfc = createOpts.permissions?.export !== false && (
         !createOpts.grants || checkMethodCall('export', 'ifc', createOpts.grants).ok
       );
-      if (canExportIfc) await prepareSandboxStepExport();
+      const [{ createSandbox }] = await Promise.all([
+        import('@ifc-lite/sandbox'),
+        canExportIfc ? prepareSandboxStepExport() : undefined,
+      ]);
       const sandbox = await createSandbox(gatedSdk, {
         permissions: createOpts.permissions,
         limits: createOpts.limits,

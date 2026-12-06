@@ -11,7 +11,10 @@
  * hosts stay in lock-step.
  */
 
-import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel, loadRenderPanel } from './deferred-panel-modules';
+import {
+  loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel,
+  loadRenderPanel, loadRoomPanel, loadChangesPanel, loadChangeSetPanel, loadPlacementPanel, loadModelInspectorPanel,
+} from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
 import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
@@ -25,17 +28,12 @@ const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPan
 
 const ComparePanel = lazyChunk(() => import('@/components/viewer/ComparePanel').then(module => ({ default: module.ComparePanel })));
 const ClashPanel = lazyChunk(() => import('@/components/viewer/ClashPanel').then(module => ({ default: module.ClashPanel })));
-import { RoomPanel } from '@/components/viewer/RoomPanel';
 import { ZonesPanel } from '@/components/viewer/ZonesPanel';
 // Opened on demand; kept off the boot path (eager-bundle ratchet, #8341).
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
-import { ChangesPanel } from '@/components/viewer/ChangesPanel';
-import { ChangeSetPanel } from '@/components/viewer/change-sets/ChangeSetPanel';
 import { CostPanel } from '@/components/viewer/CostPanel';
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
 import { MeasurementsPanel } from '@/components/viewer/MeasurementsPanel';
-import { PlacementPanel } from '@/components/viewer/placement/PlacementPanel';
-import { ModelInspectorPanel } from '@/components/viewer/model-inspector/ModelInspectorPanel';
 import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
@@ -201,10 +199,10 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'script': return <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><ScriptPanel /></Suspense></ChunkErrorBoundary>;
     case 'gantt': return <DeferredPanel id="gantt" onClose={onClose} load={loadGanttPanel} />;
     case 'lists': return <DeferredPanel id="lists" onClose={onClose} load={loadListPanel} />;
-    case 'collab': return <RoomPanel onClose={onClose} />;
+    case 'collab': return <DeferredPanel id="collab" onClose={onClose} load={loadRoomPanel} />;
     case 'zones': return <ZonesPanel onClose={onClose} />;
     case 'loadReport': return <LoadReportPanelBody onClose={onClose} />;
-    case 'changes': return <ChangesPanel onClose={onClose} />;
+    case 'changes': return <DeferredPanel id="changes" onClose={onClose} load={loadChangesPanel} />;
     case 'layers': return <LayersPanelBody onClose={onClose} />;
     case 'sources': return <SourcesPanelBody onClose={onClose} />;
     case 'charts': return <ChartsPanelBody />;
@@ -217,11 +215,11 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'presentation': return <PresentationPanelBody />;
     case 'pointclouds': return <PointCloudPanelBody onClose={onClose} />;
     case 'measurements': return <MeasurementsPanel onClose={onClose} />;
-    case 'placement': return <PlacementPanel onClose={onClose} />;
-    case 'model': return <ModelInspectorPanel onClose={onClose} />;
+    case 'placement': return <DeferredPanel id="placement" onClose={onClose} load={loadPlacementPanel} />;
+    case 'model': return <DeferredPanel id="model" onClose={onClose} load={loadModelInspectorPanel} />;
     case 'semantic': return <SemanticPanelBody />;
     case 'review': return <ReviewPanelBody />;
     case 'idsStudio': return <IdsStudioPanelBody />;
-    case 'changeSets': return <ChangeSetPanel onClose={onClose} />;
+    case 'changeSets': return <DeferredPanel id="changeSets" onClose={onClose} load={loadChangeSetPanel} />;
   }
 }

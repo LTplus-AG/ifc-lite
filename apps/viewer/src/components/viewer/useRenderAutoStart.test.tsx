@@ -9,7 +9,9 @@ import { act, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { cleanup, render } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { __resetPhotorealStartForTests, notePhotorealPanelOpening, photorealPanelOpening, photorealRequested } from '@/lib/photoreal/photoreal-state';
+import {
+  __resetPhotorealStartForTests, notePhotorealPanelOpening, photorealPanelOpening, photorealRequested, requestPhotorealStart, stopPhotorealLazily,
+} from '@/lib/photoreal/photoreal-state';
 import { useRenderAutoStart } from './useRenderAutoStart.js';
 
 const originalState = useViewerStore.getState();
@@ -84,5 +86,47 @@ describe('Render panel automatic start (#12386)', () => {
     render(<Switchable />);
     act(() => { panel.makeAvailable?.(); });
     assert.equal(photorealRequested(), true);
+  });
+
+  describe('after an empty start, through the panel button (component level)', () => {
+    function setup() {
+      useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), hiddenEntities: new Set<number>() });
+      const tries: unknown[] = [];
+      const emptyStart = async (options?: { quietWhenEmpty?: boolean }) => { tries.push(options); return 'empty' as const; };
+      const panel: { press?: () => void } = {};
+      // The Render panel's header button, as RenderPanel wires it.
+      function Panel() {
+        const settle = useRenderAutoStart(true, emptyStart);
+        panel.press = () => {
+          settle();
+          if (photorealRequested()) stopPhotorealLazily(); else void requestPhotorealStart();
+        };
+        return null;
+      }
+      render(<Panel />);
+      return { tries, panel };
+    }
+    const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    it('Render then Stop keeps rendering off when visibility changes later', async () => {
+      const { tries, panel } = setup();
+      await flush();
+      assert.equal(tries.length, 1, 'the automatic start tried once and found nothing to trace');
+      act(() => { panel.press?.(); }); // Render
+      act(() => { panel.press?.(); }); // Stop
+      await flush();
+      act(() => { useViewerStore.setState({ hiddenEntities: new Set([1]) }); });
+      await flush();
+      assert.equal(tries.length, 1, 'no automatic retry after an explicit choice');
+      assert.equal(photorealRequested(), false);
+    });
+
+    it('without a press, the empty start retries when visibility changes', async () => {
+      const { tries } = setup();
+      await flush();
+      act(() => { useViewerStore.setState({ hiddenEntities: new Set([1]) }); });
+      await flush();
+      assert.equal(tries.length, 2);
+    });
   });
 });

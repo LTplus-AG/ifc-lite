@@ -20,7 +20,11 @@ import { holdPhotoreal, photorealActive, photorealRequested, requestPhotorealSta
  * choice always ends the automatic start, even when that choice never
  * reached rendering (a Stop while a manual start was still loading).
  */
-export function useRenderAutoStart(available: boolean): () => void {
+export function useRenderAutoStart(
+  available: boolean,
+  /** Tests pass a stand-in to drive outcomes such as 'empty'. */
+  startRequest: typeof requestPhotorealStart = requestPhotorealStart,
+): () => void {
   const models = useViewerStore((state) => state.models);
   // Instanced-only models carry their geometry here too, with no meshes.
   const geometry = useViewerStore((state) => state.geometryResult);
@@ -36,7 +40,7 @@ export function useRenderAutoStart(available: boolean): () => void {
   // One mutable record per mounted panel: whether its start is settled, the
   // scene it last tried, whether that try is still on its way, and a token
   // that retires replies from earlier tries.
-  const [start] = useState(() => ({ done: false, scene: null as readonly unknown[] | null, token: 0, trying: false }));
+  const [record] = useState(() => ({ done: false, scene: null as readonly unknown[] | null, token: 0, trying: false }));
   const [retry, bump] = useReducer((n: number) => n + 1, 0);
   const active = useSyncExternalStore(subscribePhotoreal, photorealActive, photorealActive);
 
@@ -45,37 +49,37 @@ export function useRenderAutoStart(available: boolean): () => void {
     const release = holdPhotoreal();
     return () => {
       // StrictMode remounts in place with this record.
-      start.token++;
-      start.done = false;
-      start.scene = null;
-      start.trying = false;
+      record.token++;
+      record.done = false;
+      record.scene = null;
+      record.trying = false;
       release();
     };
-  }, [start]);
+  }, [record]);
 
   useEffect(() => {
     // Rendering while shown, whoever started it, settles this panel's start:
     // after a Stop, a visibility change must not start it again. Its own try
     // reads active while it loads, before it knows the scene is empty; that
     // try settles through its outcome instead.
-    if (active && !start.trying) start.done = true;
-    if (start.done || !available || models.size === 0 || photorealRequested()) return;
+    if (active && !record.trying) record.done = true;
+    if (record.done || !available || models.size === 0 || photorealRequested()) return;
     const scene = [
       models, geometry, hidden, isolated, visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode,
     ] as const;
-    if (start.scene?.every((value, i) => value === scene[i])) return;
-    start.scene = scene;
-    const token = ++start.token;
-    start.trying = true;
-    void requestPhotorealStart({ quietWhenEmpty: true }).then((outcome) => {
-      if (token !== start.token) return;
-      start.trying = false;
+    if (record.scene?.every((value, i) => value === scene[i])) return;
+    record.scene = scene;
+    const token = ++record.token;
+    record.trying = true;
+    void startRequest({ quietWhenEmpty: true }).then((outcome) => {
+      if (token !== record.token) return;
+      record.trying = false;
       if (outcome === 'empty') bump();
-      else start.done = true;
+      else record.done = true;
     });
   }, [
-    start, active, available, models, geometry, hidden, isolated,
+    record, startRequest, active, available, models, geometry, hidden, isolated,
     visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode, retry,
   ]);
-  return () => { start.done = true; };
+  return () => { record.done = true; };
 }

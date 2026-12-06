@@ -61,7 +61,7 @@ import {
   type SourceDownloadEvent,
   type SourceDownloadItem,
 } from '@/services/sources/source-host';
-import { useOptionalSourceHost } from '@/services/sources/SourceHostProvider';
+import { useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { recordDownloadedSourceFile } from '@/lib/sources/persistence';
 import { sanitizeModelFilename } from '@/lib/export/download';
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';

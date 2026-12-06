@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider.js';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context.js';
 import type { ResolveFlowContributionsResult } from '@/services/extensions/host-flows.js';
 
 /** The contributed graphs, and whether the host has answered at least once. */

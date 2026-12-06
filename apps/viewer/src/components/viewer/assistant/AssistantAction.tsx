@@ -9,10 +9,8 @@ import type { PanelHeaderAction } from '@/components/ui/panel-header';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { useValidationSourceChoice } from '@/lib/validation/validation-source-choice';
-import { captureEvidence, type AssistantSource } from '@/lib/assistant/evidence';
-import { adapterFor, panelSource } from '@/lib/assistant/adapters/registry';
-import { replaceEvidence } from '@/lib/assistant/conversation';
-import { openAssistant } from '@/lib/assistant/placement';
+import type { AssistantSource } from '@/lib/assistant/sources';
+import { launchAssistantForSource, resolvePanelSource } from '@/lib/assistant/panel-source';
 import { useAssistantSourcePanel } from './assistant-source-context';
 
 export { AssistantSourceContext } from './assistant-source-context';
@@ -33,17 +31,13 @@ export function useAssistantAction({ source: explicit, labelKey = 'assistant.exp
   const { t } = useTranslation();
   // Subscribed so a Data validation side switch re-resolves the panel's subject.
   useValidationSourceChoice(s => s.choice);
-  const source = useViewerStore(s => explicit ?? panelSource(panel, s));
+  const source = useViewerStore(s => explicit ?? resolvePanelSource(panel, s));
   // Every panel's "Discuss with AI" entry comes through here, so this one check hides them all.
   if (!source || !isFeatureEnabled('ai.assistant')) return null;
   return {
     id: 'assistant',
     label: t(labelKey),
     icon: <Sparkles className="h-4 w-4" />,
-    onSelect: () => {
-      replaceEvidence(captureEvidence(source));
-      // The user's placement choice decides the host; the source panel stays visible or becomes the return target.
-      openAssistant(panel ?? adapterFor(source).panelIds[0]);
-    },
+    onSelect: () => launchAssistantForSource(source, panel),
   };
 }

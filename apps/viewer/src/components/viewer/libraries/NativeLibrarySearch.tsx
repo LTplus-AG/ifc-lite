@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

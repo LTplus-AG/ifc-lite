@@ -69,7 +69,7 @@ import { ByokKeyModal } from './chat/ByokKeyModal';
 import { ByokStreamingPill } from './chat/ByokStreamingPill';
 import type { BYOKProvider } from '@/lib/llm/clipboard-detect';
 import { useSandbox } from '@/hooks/useSandbox';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import {
   classifyIntent,
   packBundle,

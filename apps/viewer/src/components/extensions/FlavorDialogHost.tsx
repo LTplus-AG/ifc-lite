@@ -6,10 +6,14 @@ import { Suspense, useEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 
 // The dialog (and the flavor storage, import and diff code under it) loads on
 // first open, not with the page (#9296 eager-JS headroom).
-const FlavorDialog = lazyChunk(() => import('./FlavorDialog').then(m => ({ default: m.FlavorDialog })));
+const FlavorDialog = lazyChunk(() => Promise.all([
+  import('./FlavorDialog'),
+  ensureViewerRuntime(),
+]).then(([m]) => ({ default: m.FlavorDialog })));
 
 /** One persistent destination, independent of desktop status-bar visibility (#8947). */
 export function FlavorDialogHost() {

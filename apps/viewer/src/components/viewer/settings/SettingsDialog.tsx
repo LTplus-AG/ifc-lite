@@ -22,6 +22,7 @@ import {
 } from '@/lib/settings/open-settings';
 import { isFeatureEnabled } from '@/lib/features';
 import { isRegistryAvailable } from '@/lib/features/registry';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 
 const SECTION_LABELS: Record<SettingsSection, TranslationKey> = {
   general: 'settings.sections.general',
@@ -37,7 +38,10 @@ let loadedSections: Sections | undefined;
 let pendingSections: Promise<Sections> | undefined;
 
 function loadSections(): Promise<Sections> {
-  return pendingSections ??= import('./SettingsSectionBodies').then(({ settingsSectionBodies }) =>
+  return pendingSections ??= Promise.all([
+    import('./SettingsSectionBodies'),
+    ensureViewerRuntime(),
+  ]).then(([{ settingsSectionBodies }]) =>
     loadedSections = settingsSectionBodies);
 }
 

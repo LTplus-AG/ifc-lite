@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { evaluateWhen, parseWhen, type DockContribution, type SlotContribution } from '@ifc-lite/extensions';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/toast';

@@ -5,7 +5,7 @@
 import '@/i18n/catalogues/sources.register';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ConnectionTestResult } from '@ifc-lite/plugin-api';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { useSourceHost } from '@/services/sources/source-host-context';
 import { RegistrationFailureMessage } from './SourceRegistrationFailureMessage';
 import { SourceWriteBackModels } from './SourceWriteBackAction';
 import { SourceSettingsDialog } from './SourceSettingsDialog';

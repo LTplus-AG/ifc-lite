@@ -29,7 +29,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { useInstalledExtensions } from '@/hooks/useInstalledExtensions';
 import { useForkExtension } from '@/hooks/useForkExtension';
 import { useRunExtensionTests } from '@/hooks/useRunExtensionTests';

@@ -23,7 +23,7 @@ import { Play } from 'lucide-react';
 import type { FlowDocument, NodeRegistry, RunResult } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';
 import type { TranslatableMessage } from '@/i18n/types';
-import { useBim } from '@/sdk/BimProvider';
+import { useBim } from '@/sdk/bim-context';
 import { selectedFiles } from '@/lib/flow/file-values';
 import { initialPlayerValues, playerFields, validatePlayerValues } from '@/lib/flow/player-fields';
 import { loadPlayerValues, savePlayerValues } from '@/lib/flow/player-values';

@@ -19,19 +19,12 @@
  *   const walls = bim.query().byType('IfcWall').toArray();
  */
 
-import { createContext, useContext, type ReactNode } from 'react';
-import type { BimContext } from '@ifc-lite/sdk';
+import { type ReactNode } from 'react';
 import type { SdkStepWriter } from './sdk-step-writer.js';
 import { useBimHost } from './useBimHost.js';
+import { BimReactContext } from './bim-context.js';
 
-/**
- * Exported as a rendering-test seam, same rationale as
- * `ExtensionHostContext`: tests supply a stub `BimContext` through this
- * context instead of `mock.module`, which is flag-gated
- * (`--experimental-test-module-mocks`) on Node 22. `apps/viewer` is a
- * private, unpublished app, so exporting this widens no public API.
- */
-export const BimReactContext = createContext<BimContext | null>(null);
+export { BimReactContext, useBim, useOptionalBim } from './bim-context.js';
 
 /** Provider that initializes the SDK and makes it available via useBim() */
 export function BimProvider({ children, stepWriter }: { children: ReactNode; stepWriter?: SdkStepWriter }) {
@@ -41,18 +34,4 @@ export function BimProvider({ children, stepWriter }: { children: ReactNode; ste
       {children}
     </BimReactContext.Provider>
   );
-}
-
-/**
- * Access the BimContext from any component.
- * Must be rendered inside a <BimProvider>.
- *
- * @throws if used outside a BimProvider
- */
-export function useBim(): BimContext {
-  const ctx = useContext(BimReactContext);
-  if (!ctx) {
-    throw new Error('useBim() must be used within a <BimProvider>');
-  }
-  return ctx;
 }

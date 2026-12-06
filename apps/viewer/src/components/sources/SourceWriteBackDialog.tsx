@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FileSourceProvider, WriteBackMode } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { useSourceHost } from '@/services/sources/source-host-context';
 import { bindSourceModel, isSourceBindingCurrent, writeBackModes, type WriteBackBinding } from '@/services/sources/model-writeback-binding';
 import { saveSourceModel, type SaveSourceOutcome } from '@/services/sources/model-writeback';
 import { loadResolvedSourcePrefs } from '@/lib/sources/preferences';

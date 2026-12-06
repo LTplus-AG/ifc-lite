@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useMemo, useEffect, useCallback } from 'react';
-import { useBim } from '@/sdk/BimProvider';
+import { useBim } from '@/sdk/bim-context';
 import { useIfc } from '@/hooks/useIfc';
 import { useViewerStore } from '@/store';
 import { NativeFlowRunner, type FlowRunOptions } from '@/lib/flow/native-runner';

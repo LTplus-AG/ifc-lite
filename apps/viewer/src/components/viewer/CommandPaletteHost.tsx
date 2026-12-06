@@ -11,6 +11,7 @@ import { useTranslation } from '@/i18n';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
 import { PaletteLauncherContext } from './command-palette-launcher';
 import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-layout';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 
 type PaletteLoad = { module: typeof import('./CommandPalette') } | { error: unknown };
 
@@ -34,8 +35,11 @@ export function CommandPaletteHost(props: CommandPaletteHostProps) {
   useEffect(() => {
     if (!opened) return;
     let current = true;
-    void import('./CommandPalette').then(
-      module => { if (current) setLoad({ module }); },
+    void Promise.all([
+      import('./CommandPalette'),
+      ensureViewerRuntime(),
+    ]).then(
+      ([module]) => { if (current) setLoad({ module }); },
       error => { if (current) setLoad({ error }); },
     );
     return () => { current = false; };

@@ -19,7 +19,7 @@
 import { isFeatureEnabled } from '@/lib/features';
 import { useEffect } from 'react';
 import { toast } from '@/components/ui/toast';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost, useViewerRuntimePresent } from '@/sdk/extension-host-context';
 import { useTranslation } from '@/i18n';
 import { openSettings } from '@/lib/settings/open-settings';
 import { isPrivacyNoticeShown, markPrivacyNoticeShown } from '@/lib/analytics-consent';
@@ -36,9 +36,10 @@ const PRIVACY_GUIDE_URL = 'https://github.com/LTplus-AG/ifc-lite/blob/main/docs/
 export function usePrivacyDisclosure(options: { standalone?: boolean } = {}): void {
   const standalone = options.standalone === true;
   const host = useOptionalExtensionHost();
+  const viewerRuntimePresent = useViewerRuntimePresent();
   const { t } = useTranslation();
   useEffect(() => {
-    if (!isFeatureEnabled('privacy.notice') || (!host && !standalone)) return;
+    if (!isFeatureEnabled('privacy.notice') || (!host && !viewerRuntimePresent && !standalone)) return;
     if (typeof window === 'undefined') return;
     if (isPrivacyNoticeShown()) return;
     // Defer slightly so the toast doesn't fight with the splash UI.
@@ -60,5 +61,5 @@ export function usePrivacyDisclosure(options: { standalone?: boolean } = {}): vo
       window.clearTimeout(handle);
       if (marking !== undefined) window.clearTimeout(marking);
     };
-  }, [host, t, standalone]);
+  }, [host, viewerRuntimePresent, t, standalone]);
 }

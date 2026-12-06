@@ -19,20 +19,15 @@
  */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useBim } from './BimProvider.js';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useBim } from './bim-context.js';
 import { ExtensionHostService } from '@/services/extensions/host.js';
 import { attachCoordinationExtensions } from '@/services/coordination-hosts';
 import { isSafeMode } from '@/lib/safe-mode';
 import { toast } from '@/components/ui/toast';
+import { ExtensionHostContext } from './extension-host-context.js';
 
-/**
- * Exported as a rendering-test seam (#1907): tests provide a stub host
- * through this context instead of `mock.module`, which is flag-gated
- * (`--experimental-test-module-mocks`) on Node 22. `apps/viewer` is a
- * private, unpublished app, so exporting this widens no public API.
- */
-export const ExtensionHostContext = createContext<ExtensionHostService | null>(null);
+export { ExtensionHostContext, useExtensionHost, useOptionalExtensionHost } from './extension-host-context.js';
 
 interface ExtensionHostProviderProps {
   children: ReactNode;
@@ -98,21 +93,4 @@ export function ExtensionHostProvider({ children }: ExtensionHostProviderProps) 
       {children}
     </ExtensionHostContext.Provider>
   );
-}
-
-/**
- * Access the extension host service. Throws if used outside
- * `<ExtensionHostProvider>`.
- */
-export function useExtensionHost(): ExtensionHostService {
-  const ctx = useContext(ExtensionHostContext);
-  if (!ctx) {
-    throw new Error('useExtensionHost() must be used within an <ExtensionHostProvider>');
-  }
-  return ctx;
-}
-
-/** Same as useExtensionHost but returns null instead of throwing. Useful for code paths that may or may not be inside the provider. */
-export function useOptionalExtensionHost(): ExtensionHostService | null {
-  return useContext(ExtensionHostContext);
 }

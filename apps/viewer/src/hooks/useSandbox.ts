@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useMemo, useCallback } from 'react';
-import { useBim } from '../sdk/BimProvider.js';
+import { useBim } from '../sdk/bim-context.js';
 import type { SandboxConfig } from '@ifc-lite/sandbox';
 import { NativeScriptRunner } from '@/lib/scripts/native-script-runner';
 /** React owns one native runner instance; domain execution and cancellation do not depend on the panel. */

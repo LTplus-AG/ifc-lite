@@ -5,19 +5,27 @@
 /**
  * The active lens's scene effect, mounted once for the viewer's lifetime (#5877).
  *
- * A lens stays active after its panel closes: its colours and hides are scene
- * state, not panel state. `useLens` (evaluation plus the sync of the lens's
- * hidden ids into the shared `hiddenEntities` channel) is therefore mounted
- * here, beside the layout, rather than in `LensPanel`, where it stopped the
- * moment the panel unmounted: a model loaded or edited afterwards was never
- * coloured or hidden by the lens that still claimed to be active.
+ * Defers loading `useLens` (and `@ifc-lite/lens` / `@ifc-lite/rules`) until a
+ * lens is first activated, then stays mounted for the rest of the session so
+ * active lens colours and hides keep updating even after the Lens panel closes.
  */
 
-import { useLens } from '@/hooks/useLens';
+import { Suspense, useState } from 'react';
+import { lazyChunk } from '@/lib/lazy-chunk';
+import { useViewerStore } from '@/store';
 
-/** A component rather than a bare `useLens()` in `ViewerLayout`, so a lens
- *  recompute re-renders nothing but this null host. */
-export function LensRuntimeHost(): null {
-  useLens();
-  return null;
+const LensRuntimeActive = lazyChunk(() =>
+  import('./LensRuntimeActive').then((m) => ({ default: m.LensRuntimeActive })),
+);
+
+export function LensRuntimeHost() {
+  const activeLensId = useViewerStore((s) => s.activeLensId);
+  const [activated, setActivated] = useState(activeLensId !== null);
+  if (activeLensId !== null && !activated) setActivated(true);
+  if (!activated) return null;
+  return (
+    <Suspense fallback={null}>
+      <LensRuntimeActive />
+    </Suspense>
+  );
 }

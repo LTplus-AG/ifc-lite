@@ -29,16 +29,18 @@ import { usePrivacyDisclosure } from '@/hooks/usePrivacyDisclosure';
 import { isSafeMode } from '@/lib/safe-mode';
 import { MobileShell } from './MobileShell';
 import { ShieldAlert } from 'lucide-react';
-import { ExtensionDockHost } from '@/components/extensions/ExtensionDockHost';
-import { ExtensionKeyboardBindings } from '@/components/extensions/ExtensionKeyboardBindings';
+import {
+  DeferredExtensionDockHost,
+  DeferredExtensionKeyboardBindings,
+} from '@/components/extensions/DeferredExtensionSlots';
 import { useModelUrlAutoload } from '@/hooks/useModelUrlAutoload';
 import { useProcessedModelAutoload } from '@/hooks/useProcessedModelAutoload';
 import { useArtifactDeepLink } from '@/hooks/useArtifactDeepLink';
 import { useViewerStore } from '@/store';
 import { joinRoomFromPageUrl } from '@/lib/collab/deep-link-join';
 import { toast } from '@/components/ui/toast';
-import { EntityContextMenu } from './EntityContextMenu';
-import { AnonymizedExportDialog } from './anonymized-export/AnonymizedExportDialog';
+import { EntityContextMenuHost } from './EntityContextMenuHost';
+import { AnonymizedExportDialogHost } from './anonymized-export/AnonymizedExportDialogHost';
 import { useDuplicateShortcut } from './useDuplicateShortcut';
 import { HoverTooltip } from './HoverTooltip';
 import { BottomStrip } from './BottomStrip';
@@ -225,7 +227,7 @@ export function ViewerLayout() {
   return (
     <TooltipProvider delayDuration={300}><PersistentToolHosts>
       <div className="flex flex-col h-screen h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
-        <ExtensionKeyboardBindings />
+        <DeferredExtensionKeyboardBindings />
         <ShellStoreEffects />
         {safeMode && (
           <div className="flex items-center gap-2 border-b border-warn-border bg-warn-surface px-3 py-1 text-2xs text-warn">
@@ -251,7 +253,7 @@ export function ViewerLayout() {
         <FlavorDialogHost />
         <Suspense fallback={null}><AgentBridgeHost /></Suspense>
         <ConfirmDialogHost />
-        <EntityContextMenu />
+        <EntityContextMenuHost />
         <HoverTooltip />
         <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
@@ -263,7 +265,7 @@ export function ViewerLayout() {
             "Export anonymized…" (which only sets `anonymizedExportRequested`,
             no trigger of its own) has a mounted dialog regardless of whether the export toolbar
             dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
-        <AnonymizedExportDialog surface="context_menu" />
+        <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
         {isMobile
           ? <MobileSearchInline />
@@ -298,7 +300,7 @@ export function ViewerLayout() {
                       </div>
                       {/* Extension dock.left — collapses when no extension
                           contributes. Sits beneath the hierarchy panel. */}
-                      <ExtensionDockHost slot="dock.left" className="max-h-[40%] border-t" />
+                      <DeferredExtensionDockHost slot="dock.left" className="max-h-[40%] border-t" />
                     </div>
                   </Panel>
 
@@ -373,7 +375,7 @@ export function ViewerLayout() {
             extension contributes here. */}
         {!isMobile && (
           <div className="max-h-[40vh]">
-            <ExtensionDockHost slot="dock.bottom" />
+            <DeferredExtensionDockHost slot="dock.bottom" />
           </div>
         )}
 

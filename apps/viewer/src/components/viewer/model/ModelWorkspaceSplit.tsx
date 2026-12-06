@@ -19,12 +19,14 @@
  * HUD needs. The shared workspace bar remains visible in every layout.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Panel, Group as PanelGroup, Separator as PanelResizeHandle, type PanelImperativeHandle } from 'react-resizable-panels';
 import { useTranslation } from '@/i18n';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { LiveViewerScope, useViewerStore } from '@/store';
-import { PlanView } from '../plan/PlanView';
 import { MODEL_3D_MIN_PX, PLAN_MIN_PX, effectiveModelLayout, planPaneResize, planPaneWidth, splitFits, useMeasuredSplitWidth } from './model-layout';
+
+const PlanView = lazyChunk(() => import('../plan/PlanView').then((m) => ({ default: m.PlanView })));
 
 export function ModelWorkspaceSplit({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
@@ -85,7 +87,9 @@ export function ModelWorkspaceSplit({ children }: { children: ReactNode }) {
             <div data-model-plan-pane aria-hidden={!showPlan} inert={!showPlan} className="h-full w-full">
               {/* A modelling surface like the 3D view: while shown, it follows an edit in its own task (#10535). */}
               <LiveViewerScope live={showPlan}>
-                <PlanView layout={layout} headerHost={headerHost} hidden={!showPlan} />
+                <Suspense fallback={null}>
+                  <PlanView layout={layout} headerHost={headerHost} hidden={!showPlan} />
+                </Suspense>
               </LiveViewerScope>
             </div>
           </Panel>

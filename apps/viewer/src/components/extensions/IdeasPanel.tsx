@@ -30,7 +30,7 @@ import {
 } from '@ifc-lite/extensions';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { PlanCard } from './PlanCard';

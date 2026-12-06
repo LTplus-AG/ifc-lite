@@ -132,9 +132,8 @@ export class SharedSetDetachments {
 }
 
 /**
- * Property name → source member atom id, for every member of `setId` whose
- * property the session left unedited on `entityId`. The first member wins a
- * duplicated name, matching what the base property read shows.
+ * Source member ids by property name, in the same order as the base property
+ * rows. Keep every untouched occurrence when a file repeats a name.
  */
 export function unmodifiedSourceMembers(
   ctx: PropertySetContext,
@@ -142,8 +141,8 @@ export function unmodifiedSourceMembers(
   entityId: number,
   setName: string,
   setId: number,
-): Map<string, number> {
-  const members = new Map<string, number>();
+): Map<string, number[]> {
+  const members = new Map<string, number[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
@@ -151,9 +150,10 @@ export function unmodifiedSourceMembers(
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
     const name = extractor.extractEntity(ref)?.attributes[0];
-    if (typeof name !== 'string' || members.has(name)) continue;
-    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    members.set(name, memberId);
+    if (typeof name !== 'string' || view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const ids = members.get(name);
+    if (ids) ids.push(memberId);
+    else members.set(name, [memberId]);
   }
   return members;
 }
@@ -205,7 +205,9 @@ export function editedSourceMemberUnits(
 export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
-      for (const memberId of members.values()) pass.skipPropertySetIds.delete(memberId);
+      for (const ids of members.values()) {
+        for (const memberId of ids) pass.skipPropertySetIds.delete(memberId);
+      }
     }
   }
 }

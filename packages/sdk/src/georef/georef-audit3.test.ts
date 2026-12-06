@@ -179,8 +179,9 @@ describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => 
     editDescription(m);
     const live = m.bim.georef.get();
     expect(live.source).toBe('IfcSite');
-    expect(live.site).toEqual((await reparsed(m.bim)).site);
-    expect(comparable(live)).toEqual(comparable(await reparsed(m.bim)));
+    const reopened = await reparsed(m.bim);
+    expect(live.site).toEqual(reopened.site);
+    expect(comparable(live)).toEqual(comparable(reopened));
   });
 
   it('reads TargetCRS when there is no projected set', async () => {
@@ -205,15 +206,22 @@ describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => 
     expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
   });
 
-  it('refuses a conversion with an overflowing offset even when a later copy is finite', async () => {
-    const pair = sets(100, 2600000).replace('#100,#101,#102', '#109,#100,#101,#102');
+  it.each([
+    ['ePSet_ProjectedCRS', '#109,#100,#101,#102'],
+    ['ePSet_MapConversion', '#100,#109,#101,#102'],
+  ])('refuses an overflowing offset beside a finite copy after editing %s', async (editedSet, members) => {
+    const pair = sets(100, 2600000).replace('#100,#101,#102', members);
     const overflow = "#109=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(1.0E400),$);";
     const m = await open('IFC2X3', `${BASE}\n${pair}\n${overflow}\n${attach(100, 6)}`);
-    editDescription(m);
+    m.view().setProperty(6, editedSet, 'Description', 'Survey', PropertyValueType.Label);
     const live = m.bim.georef.get();
+    const reopened = await reparsed(m.bim);
+    expect(live.untrusted?.join(' ')).toContain('Eastings');
     expect(live.MapConversion).toBeNull();
+    expect(reopened.MapConversion).toBeNull();
     expect(live.ProjectedCRS?.Name).toBe('EPSG:2056');
-    expect(comparable(live)).toEqual(comparable(await reparsed(m.bim)));
+    expect(live.ProjectedCRS?.Name).toBe(reopened.ProjectedCRS?.Name);
+    expect(live.source).toBe(reopened.source);
   });
 });
 

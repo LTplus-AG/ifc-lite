@@ -286,10 +286,11 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Must stay exactly this shape (no `env:`, nothing else in `run:`):
-      # Plan turns the cache off for a workflow whose step differs.
+      # Plan turns the cache off for a workflow without this exact step (no
+      # `env:`, nothing else in `run:`). It runs only when the build is saved,
+      # which a pull_request run never is, so a miss builds once, in turbo.
       - name: Build WASM (cache active)
-        if: steps.wasmplan.outputs.active == 'true' && steps.wasm.outputs.build != 'false'
+        if: steps.wasmplan.outputs.active == 'true' && steps.wasm.outputs.save == 'true'
         run: bash scripts/ci-wasm-build.sh
 
       # The viewer's workspace closure, the wasm included. Its build script

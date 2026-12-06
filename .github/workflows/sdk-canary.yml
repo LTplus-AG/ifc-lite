@@ -120,10 +120,11 @@ jobs:
 
       # @ifc-lite/cli transitively type-depends on @ifc-lite/wasm (its deps'
       # .d.ts files reference it). The WASM comes from the build cache main
-      # writes (wasm-build-cache.yml, same key and steps as test.yml); a miss,
-      # or CI_WASM_CACHE not `on`, builds it from source as before. On a hit
-      # the toolchain is skipped, so the `^build` of @ifc-lite/wasm below finds
-      # no wasm-pack and keeps the restored runtime (scripts/build-wasm.sh).
+      # writes (wasm-build-cache.yml, same key and steps as test.yml). On a hit
+      # the toolchain is skipped, so the `^build` of @ifc-lite/wasm in
+      # "Build extensions + CLI" finds no wasm-pack and keeps the restored
+      # runtime (scripts/build-wasm.sh). On a miss, or CI_WASM_CACHE not `on`,
+      # that same `^build` builds it from source, once.
       - name: Plan the WASM build cache
         id: wasmplan
         continue-on-error: true
@@ -163,14 +164,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build WASM
-        if: steps.wasmplan.outputs.active != 'true'
-        run: bash scripts/build-wasm.sh
-
-      # Must stay exactly this shape (no `env:`, nothing else in `run:`):
-      # Plan turns the cache off for a workflow whose step differs.
+      # Plan turns the cache off for a workflow without this exact step (no
+      # `env:`, nothing else in `run:`). It runs only when the build is saved,
+      # which a pull_request run never is, so a miss builds once, in turbo.
       - name: Build WASM (cache active)
-        if: steps.wasmplan.outputs.active == 'true' && steps.wasm.outputs.build != 'false'
+        if: steps.wasmplan.outputs.active == 'true' && steps.wasm.outputs.save == 'true'
         run: bash scripts/ci-wasm-build.sh
 
       # `turbo build` honours `^build`, so this builds every workspace

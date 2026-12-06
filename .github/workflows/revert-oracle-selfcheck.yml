@@ -6,7 +6,7 @@ name: Revert-oracle selfcheck
 
 # Main pushes use the PR path list: 766 main runs on unrelated commits failed
 # only in one 47-minute burst (2026-09-25), so the unfiltered push re-ran the
-# same probes for no signal.
+# same probes for no signal. Keep the two path lists identical.
 on:
   push:
     branches: [main]

@@ -115,7 +115,7 @@ export function sanitizeBody(text) {
  *
  * @param {unknown} text
  */
-export function defangDangerous(text) {
+function defangDangerous(text) {
   return String(text ?? '')
     .replace(HTML_COMMENT_RE, '')
     .replace(DANGLING_COMMENT_OPEN_RE, '<!‑-')

@@ -8,7 +8,7 @@ use nalgebra::{Matrix4, Point3};
 use crate::{
     math::aabb::Aabb3,
     processors::extrusion::{extrusion_local_transform, plan::ExtrusionPlan, ExtrudedAreaSolidProcessor},
-    representation::product_shape_id,
+    representation::{product_shape_id, topology_mesh_representations},
     GeometryRouter,
 };
 
@@ -31,24 +31,19 @@ impl GeometryRouter {
         }
         let representations = shape.get_list(slot::IfcProductDefinitionShape::REPRESENTATIONS.index())?;
         let mut remaining = MAX_BOUNDS_ENTRIES.checked_sub(representations.len())?;
+        let representations: Option<smallvec::SmallVec<[_; 2]>> = representations.iter()
+            .map(|reference| decoder.decode_by_id(reference.as_entity_ref()?).ok())
+            .collect();
+        let representations = representations?;
         let world = self.resolve_object_placement(product, decoder).ok()?.transform;
         let unit = self.unit_scale();
         let processor = ExtrudedAreaSolidProcessor::new(self.schema().clone());
         let mut bounds = Aabb3::EMPTY;
         let mut magnitude: f64 = 1.0;
-        // Every possible body tier must be enclosed in case a preferred
-        // representation fails meshing. Known auxiliary curves draw no body.
-        for reference in representations {
-            let rep = decoder.decode_by_id(reference.as_entity_ref()?).ok()?;
+        // Enclose all tiers in case the preferred representation meshes empty.
+        for rep in topology_mesh_representations(product, &representations, decoder) {
             if rep.ifc_type != IfcType::IfcShapeRepresentation {
                 return None;
-            }
-            let kind = rep.string_at(slot::IfcRepresentation::REPRESENTATION_TYPE)?;
-            let id = rep.string_at(slot::IfcRepresentation::REPRESENTATION_IDENTIFIER);
-            if (matches!(id, Some("Axis" | "FootPrint")) && matches!(kind, "Curve2D" | "Curve3D"))
-                || (id == Some("Box") && kind == "BoundingBox")
-            {
-                continue;
             }
             let items = rep.get_list(slot::IfcRepresentation::ITEMS.index())?;
             remaining = remaining.checked_sub(items.len())?;

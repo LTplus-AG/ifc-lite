@@ -323,8 +323,8 @@ DATA;
 #9=IFCRECTANGLEPROFILEDEF(.AREA.,$,#3,1.,0.20);
 #10=IFCEXTRUDEDAREASOLID(#9,#2,#8,2.);
 #11=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);
-#12=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(#10));
-#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#12=IFCSHAPEREPRESENTATION(#11,'Body',$,(#10));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12,#30));
 #14=IFCOPENINGELEMENT('0000000000000000000014',$,$,$,$,#4,#13,$,.OPENING.);
 #15=IFCWALL('0000000000000000000015',$,$,$,$,#4,#13,$,.PARTITIONING.);
 #16=IFCWALL('0000000000000000000016',$,$,$,$,#7,#13,$,.PARTITIONING.);
@@ -337,6 +337,10 @@ DATA;
 #26=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(@ITEMS@));
 #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
 #28=IFCWALL('0000000000000000000028',$,$,$,$,#7,#27,$,.PARTITIONING.);
+#30=IFCSHAPEREPRESENTATION(#11,'Clearance','CSG',(#22));
+#31=IFCSHAPEREPRESENTATION(#11,'Body-FallBack','CSG',(#22));
+#32=IFCPRODUCTDEFINITIONSHAPE($,$,(#12,#31));
+#33=IFCWALL('0000000000000000000033',$,$,$,$,#7,#32,$,.PARTITIONING.);
 ENDSEC;
 END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
         let mut decoder = EntityDecoder::new(model.as_bytes());
@@ -346,7 +350,7 @@ END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
             openings: BTreeSet::from([14]),
             hosts: BTreeMap::from([(14, BTreeSet::from([20]))]),
             host_mesh_ids: BTreeSet::from([20]),
-            separators: BTreeSet::from([15, 16, 17, 25, 28]),
+            separators: BTreeSet::from([15, 16, 17, 25, 28, 33]),
             ..DoorTopologyInputs::default()
         };
         let router = ifc_lite_geometry::GeometryRouter::new();
@@ -356,6 +360,7 @@ END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
         assert!(inputs.needs_mesh(17), "wall whose bounds could not be read");
         assert!(inputs.needs_mesh(25), "wall whose boolean meshing can change its bounds");
         assert!(inputs.needs_mesh(28), "wall whose repeated items exceed the bounds work budget");
+        assert!(inputs.needs_mesh(33), "wall whose fallback body bounds are unknown");
         assert!(inputs.needs_mesh(20), "door host");
     }
 

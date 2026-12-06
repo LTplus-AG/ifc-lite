@@ -30,7 +30,7 @@ import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { ThemeSwitch } from '../ThemeSwitch';
 import { BrandWordmark } from '../BrandMark';
 import { SearchInline } from '../SearchInline';
-import { ExportChangesButton } from '../ExportChangesButton';
+import { ExportChangesButtonHost } from '../ExportChangesButtonHost';
 import { preloadSettingsSections } from '../settings/SettingsDialog';
 import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
@@ -172,7 +172,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
 
         {/* Export modified IFC… — pending-mutation affordance must stay visible
             regardless of the active tab or collapse state. */}
-        {isFeatureEnabled('export.files') && <ExportChangesButton surface="ribbon" />}
+        {isFeatureEnabled('export.files') && <ExportChangesButtonHost surface="ribbon" />}
 
         <div className="ml-1 flex shrink-0 items-center gap-0.5 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"

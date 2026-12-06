@@ -32,7 +32,7 @@ import { ZoneOverlay, ZoneAssignmentSyncMount } from './tools/ZoneOverlay';
 import { AnnotationLayer } from './annotations/AnnotationLayer';
 import { CollabPresenceLayer } from './CollabPresenceLayer';
 import { MeasurementSceneLayer } from './scene/MeasurementSceneLayer';
-import { BasepointOverlay } from './BasepointOverlay';
+import { BasepointOverlayHost } from './BasepointOverlayHost';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
@@ -791,7 +791,7 @@ function ViewportContainerLive() {
         <AnnotationLayer />
         <CollabPresenceLayer />
         {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}
-        <BasepointOverlay />
+        <BasepointOverlayHost />
         <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
         <ZoneOverlay />
         <MeasurementSceneLayer />

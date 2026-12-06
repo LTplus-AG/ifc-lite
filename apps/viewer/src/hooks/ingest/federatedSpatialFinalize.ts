@@ -13,7 +13,6 @@ import { toast } from '@/components/ui/toast';
 import type { LandXmlTinDocument } from './landXmlSemantics';
 import { alignGeometryToReference, alignmentReferenceRecord, extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from './federationAlign';
 import { capturePreAlignment } from './federationRealign';
-import { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } from './landXmlSpatialLines';
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming';
 import { unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
 import { landXmlAssumptionsApplied } from './sourceSpatialReference';
@@ -140,6 +139,8 @@ export async function finalizeFederatedSpatialPlacement(options: {
     const reference = options.federatedLandXmlStreamingPlan.referencePlacement;
     const applied = options.federatedLandXmlStreamingPlan.landXmlAssumptionsApplied;
     if (options.landXmlDocument && source && reference) {
+      const { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } = await import('./landXmlSpatialLines');
+      if (!options.isCurrent()) return null;
       const renderedLines = await buildLandXmlRenderedLineUpdates(
         options.landXmlDocument,
         source.spatialReference,
@@ -194,6 +195,8 @@ export async function finalizeFederatedSpatialPlacement(options: {
       adoptIdentityFrame(options.geometry, reference.coordinateInfo);
     }
     if (options.landXmlDocument && (status === 'same-crs' || status === 'reprojected' || status === 'identity')) {
+      const { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } = await import('./landXmlSpatialLines');
+      if (!options.isCurrent()) return null;
       const renderedLines = await buildLandXmlRenderedLineUpdates(
         options.landXmlDocument,
         parsed.spatialReference, reference.spatialReference, reference.coordinateInfo, unknownVertical,

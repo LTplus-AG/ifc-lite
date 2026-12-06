@@ -57,7 +57,7 @@ import { ActivityTrayDialog } from './activity/ActivityTray';
 import { CommandPaletteHost as CommandPalette } from './CommandPaletteHost';
 import { SearchModalHost } from './SearchModalHost';
 import { FlowStartupPrompt } from './flow/FlowStartupPrompt';
-import { TourHost } from '@/components/tours/TourHost';
+import { TourHostLazy } from '@/components/tours/TourHostLazy';
 import { SidebarDock } from './sidebar/SidebarDock';
 import { useEmptyStartFold, useIsEmptyStart } from './welcome/useEmptyStartFold';
 import { WorkspaceMigrationNotice } from './WorkspaceMigrationNotice';
@@ -259,7 +259,7 @@ export function ViewerLayout() {
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
         <ActivityTrayDialog open={activityOpen} onOpenChange={setActivityOpen} announce={false} />
         <SearchModalHost />
-        <TourHost />
+        <TourHostLazy />
         <FlowStartupPrompt />
         {/* Trigger-less: this instance exists so the entity context menu's
             "Export anonymized…" (which only sets `anonymizedExportRequested`,

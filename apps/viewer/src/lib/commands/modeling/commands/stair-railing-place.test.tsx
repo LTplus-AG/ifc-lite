@@ -33,7 +33,11 @@ import type { CommandContext } from '../types.js';
 import { STAIR_PLACE } from './stair-place.js';
 import { RAILING_PLACE } from './railing-place.js';
 import type { StairPlaceGesture } from './stair-place-geometry.js';
-import { MAX_RAILING_SEGMENT, MIN_RAILING_SEGMENT, pathOf, type RailingPlaceGesture } from './railing-place-geometry.js';
+import * as railingGeometry from './railing-place-geometry.js';
+import { MIN_RAILING_SEGMENT, pathOf, type RailingPlaceGesture } from './railing-place-geometry.js';
+
+// Read through the namespace: reverted to main this is undefined and the tests fail, instead of the whole file failing to load.
+const { MAX_RAILING_SEGMENT } = railingGeometry;
 import { resetStairRailingSettings } from './stair-railing-settings.js';
 
 const at = (x: number, y: number, winner: SnapCandidate | null = null): SnapResult => ({ local: [x, y], winner, guides: [], locked: false });

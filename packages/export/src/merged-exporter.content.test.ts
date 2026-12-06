@@ -554,4 +554,39 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(deep.content, 'IFCPROPERTYSET')).toHaveLength(2);
     expect(keptApart(deep.warnings).some(w => w.includes(deepGuid))).toBe(true);
   });
+
+  it('compares content for IfcProjectLibrary rather than treating it as a shared container', async () => {
+    const libGuid = guid('projlib');
+    const withLibrary = (tag: string, name: string) => [
+      ...building(tag),
+      `#20=IFCPROJECTLIBRARY('${libGuid}',$,'${name}',$,$,$,$,(#3),$);`,
+    ];
+
+    const edited = await merge([await model('a', withLibrary('a', 'Lib A')), await model('b', withLibrary('b', 'Lib B'))]);
+    const libs = linesOf(edited.content, 'IFCPROJECTLIBRARY');
+    expect(libs).toHaveLength(2);
+    expect(libs.some(l => l.includes("'Lib A'"))).toBe(true);
+    expect(libs.some(l => l.includes("'Lib B'"))).toBe(true);
+    expect(keptApart(edited.warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${libGuid}`,
+    ]);
+
+    const same = await merge([await model('a', withLibrary('a', 'Lib A')), await model('b', withLibrary('b', 'Lib A'))]);
+    expect(linesOf(same.content, 'IFCPROJECTLIBRARY')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+  });
+
+  it('re-stamps a later local duplicate after an edited copy under A\'s GlobalId (matches Rust first_local)', async () => {
+    const b = [
+      ...building('b', '$', { wallName: 'Wall (edited)' }),
+      `#9=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+    ];
+    const { content, warnings } = await merge([await model('a', building('a')), await model('b', b)]);
+    const walls = linesOf(content, 'IFCWALL');
+    expect(walls).toHaveLength(3);
+    expect(walls.filter(l => l.includes("'Wall (edited)'"))).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+    ]);
+  });
 });

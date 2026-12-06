@@ -70,7 +70,7 @@ pub(super) fn can_unify_converted_type(ty: &str, (from, to): (&'static str, &'st
 /// [`is_rooted_entity_type`]; the TypeScript twin is `isSharedContainerType`.
 pub(super) fn is_shared_container_type(type_upper: &str) -> bool {
     let ty = IfcType::from_str(type_upper);
-    [IfcType::IfcProject, IfcType::IfcContext, IfcType::IfcSpatialElement, IfcType::IfcSpatialStructureElement]
+    [IfcType::IfcProject, IfcType::IfcSpatialElement, IfcType::IfcSpatialStructureElement]
         .into_iter()
         .any(|parent| ty.is_subtype_of(parent))
 }

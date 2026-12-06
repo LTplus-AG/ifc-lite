@@ -52,7 +52,7 @@ export function isSharedContainerType(typeUpper: string): boolean {
   let known = sharedContainers.get(typeUpper);
   if (known === undefined) {
     const chain = getInheritanceChainAcrossSchemas(typeUpper);
-    known = chain.includes('IfcProject') || chain.includes('IfcContext')
+    known = chain.includes('IfcProject')
       || chain.includes('IfcSpatialElement') || chain.includes('IfcSpatialStructureElement');
     sharedContainers.set(typeUpper, known);
   }

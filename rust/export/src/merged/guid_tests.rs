@@ -189,3 +189,10 @@ fn origin_reads_members_through_the_live_index() {
     assert_eq!(origins[0].line(20), Some(member));
     assert!(origins[0].own.get().is_some());
 }
+
+#[test]
+fn project_library_is_not_a_shared_container() {
+    assert!(is_shared_container_type("IFCPROJECT"));
+    assert!(is_shared_container_type("IFCBUILDINGSTOREY"));
+    assert!(!is_shared_container_type("IFCPROJECTLIBRARY"));
+}

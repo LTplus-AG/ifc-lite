@@ -674,3 +674,39 @@ fn a_cyclic_complex_property_and_an_edited_complex_quantity_are_handled_safely()
     assert_eq!(lines_of(&dag_edit, "IFCPROPERTYSET").len(), 2, "{dag_edit}");
     assert!(dag_edit_w.iter().any(|w| w.contains(&dag_guid)), "{dag_edit_w:?}");
 }
+
+#[test]
+fn project_library_compares_content_rather_than_unifying_as_a_shared_container() {
+    let lib_guid = guid("projlib");
+    let with_library = |tag: &str, name: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.push(format!("#20=IFCPROJECTLIBRARY('{lib_guid}',$,'{name}',$,$,$,$,(#3),$);"));
+        lines
+    };
+
+    let (out, warnings) = merge(&pair(with_library("a", "Lib A"), with_library("b", "Lib B")), &ifc4());
+    let libs = lines_of(&out, "IFCPROJECTLIBRARY");
+    assert_eq!(libs.len(), 2, "{out}");
+    assert!(libs.iter().any(|l| l.contains("'Lib A'")) && libs.iter().any(|l| l.contains("'Lib B'")), "{out}");
+    assert_eq!(warnings, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {lib_guid}"
+    )]);
+
+    let (same, same_warnings) = merge(&pair(with_library("a", "Lib A"), with_library("b", "Lib A")), &ifc4());
+    assert_eq!(lines_of(&same, "IFCPROJECTLIBRARY").len(), 1, "{same}");
+    assert_eq!(same_warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_later_local_duplicate_after_an_edited_copy_is_restamped_not_unified() {
+    let mut b = building("b", &Building { wall_name: "Wall (edited)", ..Default::default() });
+    b.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), b), &ifc4());
+    let walls = lines_of(&out, "IFCWALL");
+    assert_eq!(walls.len(), 3, "{out}");
+    assert_eq!(walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{out}");
+    assert_eq!(warnings, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+}

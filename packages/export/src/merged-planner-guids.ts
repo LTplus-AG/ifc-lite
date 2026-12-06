@@ -94,8 +94,12 @@ export class PlannerGuids {
     const settled = new Set<number>();
     const copies: [string, KnownRecord][] = [];
     const typeSets = this.typeSets(model);
+    const seenLocal = new Set<string>();
     for (const [id, guid] of model.guids) {
-      if (model.unifiedEarlier(id) || !this.records.has(guid)) continue;
+      if (model.unifiedEarlier(id)) continue;
+      const firstLocal = !seenLocal.has(guid);
+      seenLocal.add(guid);
+      if (!this.records.has(guid)) continue;
       const type = model.typeOf(id);
       // An earlier record exists: the emit pass unifies or re-stamps, and never records this GlobalId again.
       settled.add(id);
@@ -104,7 +108,7 @@ export class PlannerGuids {
       const later = recordOrigin(model.origin, id);
       const onto = matchCopy([prior, ...this.copies.get(guid) ?? []], type, later, copy => this.isPrimaryUnit(copy.scale));
       // `isContainer` is the droppable set the plan decides on; `matchCopy` lets IfcProject and every spatial element unify without a content check.
-      if (onto !== undefined && onto !== 'apart' && onto.container === this.isContainer(type)) unified.set(id, onto.finalId);
+      if (onto !== undefined && onto !== 'apart' && firstLocal && onto.container === this.isContainer(type)) unified.set(id, onto.finalId);
       else if (onto === 'apart' && !typeSets.has(id) && model.isIncluded(id) && model.keepsGuids
         && canUnifyByGlobalId(type)) {
         copies.push([guid, { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...later }]);

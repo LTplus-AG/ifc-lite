@@ -1092,19 +1092,19 @@ export class MergedExporter {
     }
 
     if (!isFirstModel) {
-      // GlobalId reconciliation against everything emitted by earlier models.
+      // GlobalId reconciliation against earlier models; only the first local copy of a GlobalId unifies (matches Rust).
+      const seenLocal = new Set<string>();
       for (const [id, guid] of localGuids) {
         if (skipEntityIds.has(id)) continue; // already unified/deduped above
+        const firstLocal = !seenLocal.has(guid);
+        seenLocal.add(guid);
         if (!guidToFinalId.has(guid)) continue; // first occurrence — kept as-is
-
-        // Both roots must share the primary unit. Keep and re-stamp collisions
-        // with relationships or generic proxies, which cannot replace a root.
         const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
         if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
-        // Onto the first matching copy; one whose content matches none is re-stamped by renderEntity, and reported (#12648).
+        // Onto the first matching copy; non-matching or later local duplicates are re-stamped by renderEntity (#12648).
         const prior = guidToFinalId.match(guid, type, recordOrigin(origin, id), copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
         if (prior === 'apart') keptApart.add(id);
-        if (prior === undefined || prior === 'apart') continue;
+        if (prior === undefined || prior === 'apart' || !firstLocal) continue;
         sharedRemap.set(id, prior.finalId);
         skipEntityIds.add(id);
       }

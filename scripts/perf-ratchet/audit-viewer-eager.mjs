@@ -57,6 +57,12 @@ if (args.includes('--expect-lazy')) {
     '/components/viewer/schedule/GanttPanel.tsx',
     '/components/viewer/lists/ListPanel.tsx',
     '/components/extensions/ExtensionsPanel.tsx',
+    '/components/viewer/RoomPanel.tsx',
+    '/components/viewer/ChangesPanel.tsx',
+    '/components/viewer/change-sets/ChangeSetPanel.tsx',
+    '/components/viewer/placement/PlacementPanel.tsx',
+    '/components/viewer/model-inspector/ModelInspectorPanel.tsx',
+    '/node_modules/echarts/lib/core/echarts.js',
     // Pin panel-only subtrees too: a root can stay lazy while an inner UI leaks.
     '/components/viewer/lists/ListBuilder.tsx',
     '/components/viewer/lists/ListResultsTable.tsx',

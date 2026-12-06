@@ -26,7 +26,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { InMemoryFlavorStorage, type Flavor } from '@ifc-lite/extensions';
 import { createBimContext } from '@ifc-lite/sdk';
-import { cleanup, click, render } from '@/test/render.js';
+import { waitFor, cleanup, click, render } from '@/test/render.js';
 import { registerLocale, setLocale, type Catalogue } from '@/i18n';
 import { extensionsPanelsEn } from '@/i18n/catalogues/extensions-panels.en';
 import { ExtensionHostService } from '@/services/extensions/host.js';
@@ -236,6 +236,7 @@ describe('PrivacyPanel localization (#4918)', () => {
     act(() => openSettings('privacy'));
     const dialog = document.querySelector('[data-settings-dialog]');
     assert.ok(dialog, 'Settings opens its Privacy section');
+    await waitFor(() => !!dialog.querySelector('#settings-analytics-opt-out'), 'Privacy settings are ready');
     const toggle = dialog.querySelector<HTMLElement>('#settings-analytics-opt-out');
     assert.ok(toggle, 'Privacy settings disclose product analytics and expose opt-out');
     assert.equal(toggle.getAttribute('aria-checked'), 'false');

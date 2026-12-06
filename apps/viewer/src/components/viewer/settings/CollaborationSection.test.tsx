@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { click, cleanup, render, renderCommits, type as enterText } from '@/test/render.js';
+import { waitFor, click, cleanup, render, renderCommits, type as enterText } from '@/test/render.js';
 import { openSettings } from '@/lib/settings/open-settings.js';
 import { useViewerStore } from '@/store';
 import { SettingsDialogHost } from './SettingsDialog.js';
@@ -15,13 +15,14 @@ import { CollaborationSection } from './CollaborationSection.js';
 afterEach(cleanup);
 const EXPECTED_MAX_DISPLAY_NAME_LENGTH = 64;
 
-it('Settings → Collaboration saves a trimmed, bounded display name and rejects blank input (#5863)', () => {
+it('Settings → Collaboration saves a trimmed, bounded display name and rejects blank input (#5863)', async () => {
   act(() => useViewerStore.getState().setCollabIdentity({ name: 'Before' }));
   render(<SettingsDialogHost />);
   act(() => openSettings('collaboration'));
 
   const dialog = document.querySelector('[data-settings-dialog]');
   assert.ok(dialog);
+  await waitFor(() => !!dialog.querySelector('#settings-collab-name'), 'the collaboration setting is ready');
   const input = dialog.querySelector<HTMLInputElement>('#settings-collab-name');
   const save = dialog.querySelector<HTMLButtonElement>('button[type="submit"]');
   assert.ok(input && save, 'Collaboration settings expose an editable name and save action');

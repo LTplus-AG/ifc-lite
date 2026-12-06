@@ -2,19 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The viewer's original `manualChunks` function. */
-export function legacyManualChunk(id: string): string | undefined {
+/** Group large third-party payloads without claiming their shared dependencies. */
+export function vendorChunk(id: string): string | undefined {
   // Assistant text edits need ChangeSet, not the lazy CodeMirror editor UI.
   // Keep state separate so sharing it cannot pull the whole editor into startup.
   if (id.includes('/node_modules/@codemirror/state/')) return 'codemirror-state';
-  if (id.includes('/packages/sandbox/')) return 'sandbox';
-  if (id.includes('/packages/export/')) return 'exporters';
-  if (id.includes('/packages/server-client/')) return 'server-client';
-  if (id.includes('/packages/bcf-api/')) return 'bcf-api';
-  if (id.includes('/packages/bcf/')) return 'bcf';
-  if (id.includes('/packages/ids/')) return 'ids';
-  if (id.includes('/packages/lens/')) return 'lens';
-  if (id.includes('/packages/drawing-2d/')) return 'drawing-2d';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';

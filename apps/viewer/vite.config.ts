@@ -7,7 +7,7 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
+import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import react from '@vitejs/plugin-react';
@@ -327,17 +327,10 @@ export default defineConfig(({ mode }) => {
         lazProbe: path.resolve(__dirname, 'laz-probe.html'),
       },
       output: {
-        // Rolldown's legacy `manualChunks` pulls every dependency of a chunk's
-        // modules into that chunk. packages/export -> packages/parser ->
-        // @ifc-lite/ifcx therefore dragged the IFCX parser entry points and the
-        // generated imported-geometry kernel (~600 KB) into the eager
-        // 'exporters' chunk. The higher-priority group below claims them first,
-        // without recursion, so they stay a lazy chunk reached only through the
-        // dynamic imports of '@ifc-lite/ifcx' (eager code uses the lightweight
-        // ifcx modules: types, composition, provenance, appearance-wire,
-        // detect-format). The QuickJS runtime group does the same for the
-        // 'sandbox' chunk (#9200); other chunks stay recursive. A new lazy-only ifcx
-        // module must join the ifcx-parser regex (the perf ratchet catches a miss).
+        // Keep the IFCX kernel and other large optional payloads in their own
+        // groups. A package-wide group can make every module eager when the
+        // shell needs a single helper from that package. Let the static import
+        // graph determine ownership for workspace modules outside these groups.
         codeSplitting: {
           groups: [
             {
@@ -357,12 +350,9 @@ export default defineConfig(({ mode }) => {
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,
             {
-              name: legacyManualChunk,
+              name: vendorChunk,
               priority: 0,
-              // Keep the vendor's lazy-only modules separate from dependencies
-              // shared with the viewer entry. Chunk ownership alone does not
-              // imply that the entry needs the vendor (e.g. ECharts + React).
-              entriesAware: true,
+              includeDependenciesRecursively: false,
             },
           ],
         },

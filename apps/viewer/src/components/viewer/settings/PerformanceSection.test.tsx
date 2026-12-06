@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { cleanup, click, render } from '@/test/render.js';
+import { waitFor, cleanup, click, render } from '@/test/render.js';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ClassVisibilityMenuContent } from '@/components/viewer/toolbar/ClassVisibilityMenu.js';
 import { openSettings } from '@/lib/settings/open-settings';
@@ -23,12 +23,12 @@ afterEach(() => {
   useViewerStore.setState({ geomTierOverride: undefined, geometryMode: 'fast', geometryModePendingReload: false });
 });
 
-function openPerformance(): HTMLElement {
+async function openPerformance(): Promise<HTMLElement> {
   render(<SettingsDialogHost />);
   act(() => openSettings('performance'));
   const dialog = document.querySelector<HTMLElement>('[data-settings-dialog]');
   assert.ok(dialog);
-  assert.match(dialog.textContent ?? '', /Sticky geometry overrides/);
+  await waitFor(() => /Sticky geometry overrides/.test(dialog.textContent ?? ''), 'Performance settings are ready');
   return dialog;
 }
 
@@ -39,9 +39,9 @@ function reset(dialog: HTMLElement, name: string): void {
   click(button);
 }
 
-it('#5860 saved worker override is visible in Performance and Reset restores automatic workers', () => {
+it('#5860 saved worker override is visible in Performance and Reset restores automatic workers', async () => {
   localStorage.setItem(GEOM_WORKERS_STORAGE_KEY, '4');
-  const dialog = openPerformance();
+  const dialog = await openPerformance();
   assert.match(dialog.textContent ?? '', /Geometry workers: 4/);
   assert.match(dialog.textContent ?? '', /Saved in this browser/);
   reset(dialog, 'Geometry workers');
@@ -50,20 +50,20 @@ it('#5860 saved worker override is visible in Performance and Reset restores aut
   assert.doesNotMatch(dialog.textContent ?? '', /Geometry workers: 4/);
 });
 
-it('#5860 Reset removes the originating URL parameter so an override cannot return', () => {
+it('#5860 Reset removes the originating URL parameter so an override cannot return', async () => {
   window.history.replaceState(null, '', '/?geomWorkers=4&other=keep');
-  const dialog = openPerformance();
+  const dialog = await openPerformance();
   assert.match(dialog.textContent ?? '', /From this URL/);
   reset(dialog, 'Geometry workers');
   assert.equal(window.location.search, '?other=keep');
   assert.equal(getGeomWorkerOverride(), undefined);
 });
 
-it('#5860 geometry detail Reset uses the existing store action and removes its URL pin', () => {
+it('#5860 geometry detail Reset uses the existing store action and removes its URL pin', async () => {
   window.history.replaceState(null, '', '/?geomTier=low&other=keep');
   localStorage.setItem(GEOM_TIER_STORAGE_KEY, 'low');
   useViewerStore.setState({ geomTierOverride: 'low', geometryMode: 'exact' });
-  const dialog = openPerformance();
+  const dialog = await openPerformance();
   assert.match(dialog.textContent ?? '', /Geometry detail: low/);
   assert.match(dialog.textContent ?? '', /Low detail is ignored in Exact mode/);
   reset(dialog, 'Geometry detail');

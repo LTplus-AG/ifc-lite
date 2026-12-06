@@ -11,7 +11,7 @@ import { BimReactContext } from '@/sdk/BimProvider';
 import { createBimContext } from '@ifc-lite/sdk';
 import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider';
 import { ExtensionHostService } from '@/services/extensions/host';
-import { render, cleanup, click, advance, press } from '@/test/render';
+import { waitFor, render, cleanup, click, advance, press } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { resolve } from '@/i18n/registry';
@@ -226,7 +226,7 @@ it('mobile More actions opens the shared Settings dialog without a model', async
   await advance(10);
   const dialog = document.querySelector('[data-settings-dialog]');
   assert.ok(dialog, 'Settings opens from the mobile menu');
-  assert.ok(dialog.querySelector('#settings-theme'), 'General preferences are available');
+  await waitFor(() => !!dialog.querySelector('#settings-theme'), 'General preferences are available');
 });
 
 it('lets a phone user cancel the active model load from the file button', () => {

@@ -31,6 +31,7 @@ import { ThemeSwitch } from '../ThemeSwitch';
 import { BrandWordmark } from '../BrandMark';
 import { SearchInline } from '../SearchInline';
 import { ExportChangesButton } from '../ExportChangesButton';
+import { preloadSettingsSections } from '../settings/SettingsDialog';
 import { ExtensionToolbarSlot } from '@/components/extensions/ExtensionToolbarSlot';
 import { useFileCommands } from '../toolbar/useFileCommands';
 import { FileTab } from './tabs/FileTab';
@@ -189,7 +190,8 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
             {t('ribbon.commands')}
             <kbd className="rounded border border-divider px-1 font-sans text-2xs text-muted-foreground">{t('ribbon.commandsShortcut')}</kbd>
           </Button>
-          <RibbonCommandSmallButton commandId="pref:settings" icon={Settings} className="h-7 w-auto shrink-0 whitespace-nowrap px-2 text-xs" />
+          <RibbonCommandSmallButton commandId="pref:settings" icon={Settings} className="h-7 w-auto shrink-0 whitespace-nowrap px-2 text-xs"
+            onPointerEnter={preloadSettingsSections} />
           <ThemeSwitch />
 
           <Tooltip>

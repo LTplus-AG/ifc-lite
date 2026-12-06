@@ -225,12 +225,15 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
     import('./lib/a2ui/demo').then((m) => m.armA2uiDemo(useViewerStore), (error: unknown) => console.warn('[a2ui] demo unavailable', error));
   }
 
-  // Decode the schema tables a first interaction reads once a load has
-  // settled and the page is idle (lib/schema-tables/warm-schema-tables.ts).
-  // Loaded on demand so it adds nothing to the startup graph; it does nothing
-  // until a model has loaded.
-  void import('./lib/schema-tables/warm-schema-tables').then(({ startSchemaTableWarm }) => { startSchemaTableWarm(); })
-    .catch((err: unknown) => { console.warn('[schema-table warm] not started:', err); });
+  // Wait for a model before downloading the idle schema warmer and its tables.
+  const startSchemaWarm = ({ loading, geometryStreamingActive, models, ifcDataStore }: ReturnType<typeof useViewerStore.getState>) => {
+    if (loading || geometryStreamingActive || (models.size === 0 && !ifcDataStore)) return;
+    unsubscribeSchemaWarm();
+    void import('./lib/schema-tables/warm-schema-tables').then(({ startSchemaTableWarm }) => { startSchemaTableWarm(); })
+      .catch((err: unknown) => { console.warn('[schema-table warm] not started:', err); });
+  };
+  const unsubscribeSchemaWarm = useViewerStore.subscribe(startSchemaWarm);
+  startSchemaWarm(useViewerStore.getState());
 
   return handle;
 }

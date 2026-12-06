@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/kernel/arrangement/classify_centroid.rs b/rust/geometry/src/kernel/arrangement/classify_centroid.rs
+--- a/rust/geometry/src/kernel/arrangement/classify_centroid.rs
++++ b/rust/geometry/src/kernel/arrangement/classify_centroid.rs
+@@ -222,7 +222,7 @@
+     }
+     let lo = std::array::from_fn(|k| t[0][k].min(t[1][k]).min(t[2][k]));
+     let hi = std::array::from_fn(|k| t[0][k].max(t[1][k]).max(t[2][k]));
+-    !centroid_outside_aabb(c, &(lo, hi))
++    centroid_outside_aabb(c, &(lo, hi))
+ }
+ 
+ #[cfg_attr(target_arch = "wasm32", inline(never))]

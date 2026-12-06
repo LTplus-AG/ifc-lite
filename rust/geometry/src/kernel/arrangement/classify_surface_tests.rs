@@ -457,3 +457,21 @@ fn issue_7292_symbolic_boundary_point_must_not_be_tested_as_rounded_f64() {
     assert!(bc.surface_normal(c, n_own, &own, points.each_ref(), &[band]).is_some());
     assert!(!budget::tripped());
 }
+
+#[test]
+fn mixed_explicit_and_lpi_straddling_plane_preserves_centroid_on_surface() {
+    let _caps = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _element = budget::enter_element();
+    budget::begin();
+    let t = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
+    let mut arr = crate::kernel::arrangement::arrange(&[], &[]);
+    let v0 = arr.interner.intern(e([1.0, 1.0, 1.0]));
+    let v1 = arr.interner.intern(e([2.0, 1.0, 1.0]));
+    let v2 = arr.interner.intern(implicit_at_7292([1.0, 2.0, -2.0], false, false));
+    // Exact centroid is (4/3, 4/3, 0), strictly inside `t`. Explicit and
+    // implicit vertices must share the same orient3d argument order so a
+    // straddling triangle is never mistaken for strictly one-sided.
+    let c = BoundaryCentroid::new(&arr, [v0, v1, v2]).expect("within budget");
+    assert!(c.on_surface(&[t]));
+    assert!(!budget::tripped());
+}

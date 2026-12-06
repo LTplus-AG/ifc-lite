@@ -54,3 +54,17 @@ it('re-states an auto Project when the anchor model changes while the editor sta
   act(() => { useViewerStore.setState({ anchorModelIdOverride: 'b' }); });
   assert.equal(projectField(), 'Project B');
 });
+
+it('updates an auto Date field across local midnight while the editor stays open', (t) => {
+  const beforeMidnight = new Date(2026, 11, 6, 23, 59, 50);
+  const afterMidnight = new Date(2026, 11, 7, 0, 0, 5);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: beforeMidnight.getTime() });
+  const sheet = restoreSheet(createDefaultSheet());
+  assert.ok(sheet);
+  useViewerStore.setState({ activeSheet: sheet, sheetEnabled: true, drawing2DPlane: null, sectionPlane: plane('down', true) });
+  render(<TitleBlockEditor open onOpenChange={() => {}} />);
+  const dateField = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Date"]')?.value;
+  assert.equal(dateField(), beforeMidnight.toLocaleDateString());
+  act(() => { t.mock.timers.tick(15_000); });
+  assert.equal(dateField(), afterMidnight.toLocaleDateString());
+});

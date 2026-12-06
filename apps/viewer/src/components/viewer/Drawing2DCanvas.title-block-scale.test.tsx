@@ -144,4 +144,13 @@ describe('Drawing2DCanvas redraws the sheet when only the anchor model changes (
     const after = previewTexts(sheetAt(100), drawingSpanning(4), () => { useViewerStore.setState({ anchorModelIdOverride: 'b' }); });
     assert.ok(after.includes('Bravo'), `the new anchor's project is drawn; drew ${JSON.stringify(after)}`);
   });
+
+  it('redraws the auto Date field when local midnight passes while the sheet stays open', (t) => {
+    const beforeMidnight = new Date(2026, 11, 6, 23, 59, 50);
+    const afterMidnight = new Date(2026, 11, 7, 0, 0, 5);
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: beforeMidnight.getTime() });
+    const after = previewTexts(sheetAt(100), drawingSpanning(4), () => { t.mock.timers.tick(15_000); });
+    assert.ok(after.includes(afterMidnight.toLocaleDateString()), `expected new date ${afterMidnight.toLocaleDateString()}; drew ${JSON.stringify(after)}`);
+    assert.ok(!after.includes(beforeMidnight.toLocaleDateString()), `stale date should not be drawn after midnight; drew ${JSON.stringify(after)}`);
+  });
 });

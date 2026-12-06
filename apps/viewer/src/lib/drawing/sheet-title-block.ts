@@ -17,7 +17,7 @@
  * could have written it, so it counts as typed too.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { DrawingSheet, TitleBlockConfig, TitleBlockField } from '@ifc-lite/drawing-2d';
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
@@ -63,18 +63,89 @@ export function resolveSheetTitleBlock(titleBlock: TitleBlockConfig, ctx: SheetT
 
 type TitleBlockState = Pick<ReturnType<typeof useViewerStore.getState>, 'models' | 'anchorModelIdOverride' | 'ifcDataStore' | 'geometryResult' | 'modelPlacement'>;
 
-/** Every store field the printed title block and the sheet north arrow depend on. */
-export type PrintedTitleBlockState = TitleBlockState & Pick<ReturnType<typeof useViewerStore.getState>, 'drawing2DPlane' | 'sectionPlane'>;
+type PrintedTitleBlockStoreState = TitleBlockState & Pick<ReturnType<typeof useViewerStore.getState>, 'drawing2DPlane' | 'sectionPlane'>;
+
+/** Every store field (plus the subscribed local calendar day) the printed title block and the sheet north arrow depend on. */
+export type PrintedTitleBlockState = PrintedTitleBlockStoreState & { date?: string };
 /**
  * The subscribed slice of the store. The return type makes the compiler demand
- * every field of {@link PrintedTitleBlockState}, so a new dependency cannot be
+ * every field of {@link PrintedTitleBlockStoreState}, so a new dependency cannot be
  * added to the type without also being subscribed to by {@link usePrintedSheetState}.
  */
 const printedTitleBlockState = ({
   models, anchorModelIdOverride, ifcDataStore, geometryResult, modelPlacement, drawing2DPlane, sectionPlane,
-}: PrintedTitleBlockState): PrintedTitleBlockState => ({
+}: PrintedTitleBlockStoreState): PrintedTitleBlockStoreState => ({
   models, anchorModelIdOverride, ifcDataStore, geometryResult, modelPlacement, drawing2DPlane, sectionPlane,
 });
+
+const localCalendarDate = (): string => new Date().toLocaleDateString();
+const emptyDate = (): string => '';
+const noopSubscribe = (): (() => void) => () => {};
+
+function msUntilNextLocalMidnight(now: Date): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 50);
+  return Math.max(50, next.getTime() - now.getTime());
+}
+
+const dateListeners = new Set<() => void>();
+let midnightTimer: ReturnType<typeof setTimeout> | undefined;
+let visibilityBound = false;
+
+function notifyCalendarDateListeners(): void {
+  for (const listener of dateListeners) listener();
+}
+
+function scheduleNextMidnight(): void {
+  if (midnightTimer !== undefined) clearTimeout(midnightTimer);
+  midnightTimer = setTimeout(() => {
+    midnightTimer = undefined;
+    notifyCalendarDateListeners();
+    if (dateListeners.size > 0) scheduleNextMidnight();
+  }, msUntilNextLocalMidnight(new Date()));
+}
+
+function onCalendarVisibilityChange(): void {
+  if (document.visibilityState === 'visible') {
+    notifyCalendarDateListeners();
+    if (dateListeners.size > 0) scheduleNextMidnight();
+  }
+}
+
+function subscribeLocalCalendarDay(listener: () => void): () => void {
+  dateListeners.add(listener);
+  if (dateListeners.size === 1) {
+    scheduleNextMidnight();
+    if (typeof document !== 'undefined' && !visibilityBound) {
+      document.addEventListener('visibilitychange', onCalendarVisibilityChange);
+      visibilityBound = true;
+    }
+  }
+  return () => {
+    dateListeners.delete(listener);
+    if (dateListeners.size === 0) {
+      if (midnightTimer !== undefined) {
+        clearTimeout(midnightTimer);
+        midnightTimer = undefined;
+      }
+      if (visibilityBound && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onCalendarVisibilityChange);
+        visibilityBound = false;
+      }
+    }
+  };
+}
+
+/**
+ * Today's formatted local date, subscribed as an external clock that notifies
+ * at local midnight and when a hidden tab returns to visibility. Installs no
+ * timer or listener when `enabled` is false.
+ */
+function useLocalCalendarDay(enabled: boolean): string {
+  return useSyncExternalStore(
+    enabled ? subscribeLocalCalendarDay : noopSubscribe,
+    enabled ? localCalendarDate : emptyDate,
+  );
+}
 
 /** The anchor model's store: the override, else the first model, else the single loaded store. */
 function anchorStore(state: TitleBlockState): IfcDataStore | null {
@@ -153,17 +224,20 @@ export function printedTitleBlock(
  * subscribe to.
  */
 export function usePlacedTitleBlockFields(sheet: DrawingSheet | null): TitleBlockField[] {
-  const inputs = usePrintedSheetState();
+  const inputs = usePrintedSheetState(sheet !== null);
   return useMemo(() => (sheet ? printedTitleBlock(sheet.titleBlock, sheet.scale.factor, undefined, {}, inputs).fields : []), [sheet, inputs]);
 }
 
 /**
- * The store state a printed sheet reads (title block and north arrow), subscribed:
- * a caller that hands it to `printedTitleBlock` and `sheetNorthArrow` re-renders when
- * the anchor model, the models or the cut change. With `enabled` false (no sheet shown)
- * it subscribes to nothing and returns `undefined`, which the resolvers read as
- * `getState()`, so model streaming and colour edits do not re-render the caller.
+ * The store state (and current local calendar date) a printed sheet reads (title block
+ * and north arrow), subscribed: a caller that hands it to `printedTitleBlock` and
+ * `sheetNorthArrow` re-renders when the anchor model, the models, the cut or the
+ * local date change. With `enabled` false (no sheet shown) it subscribes to nothing
+ * and returns `undefined`, which the resolvers read as `getState()`, so model streaming
+ * and colour edits do not re-render the caller.
  */
 export function usePrintedSheetState(enabled = true): PrintedTitleBlockState | undefined {
-  return useViewerStore(useShallow((state: PrintedTitleBlockState) => (enabled ? printedTitleBlockState(state) : undefined)));
+  const storeState = useViewerStore(useShallow((state: PrintedTitleBlockStoreState) => (enabled ? printedTitleBlockState(state) : undefined)));
+  const date = useLocalCalendarDay(enabled);
+  return useMemo(() => (storeState ? { ...storeState, date } : undefined), [storeState, date]);
 }

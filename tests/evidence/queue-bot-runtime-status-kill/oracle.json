@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Report grokManagerEnabled while the kill switch reads on or unknown.",
-  "key": "apps/queue-bot/src/runtime/status-page.ts",
-  "mutation": "tests/evidence/queue-bot-runtime-status-kill/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/worker.test.ts"
-}

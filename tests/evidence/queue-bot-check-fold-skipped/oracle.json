@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let a skipped duplicate (ifc-lite CLA) hide the successful run, so no PR is ever ready.",
-  "key": "apps/queue-bot/src/github/read-world-query.ts",
-  "mutation": "tests/evidence/queue-bot-check-fold-skipped/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/read-world-query.test.ts"
-}

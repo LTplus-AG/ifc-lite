@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let a Grok Bot routine react to a push whose head commit carries its own Grok-Bot-Run trailer.",
-  "key": "scripts/grok-bot/loop-guard.mjs",
-  "mutation": "tests/evidence/grok-bot-loop-guard-trailer/behaviour.oracle.patch",
-  "test": "scripts/grok-bot/loop-guard.test.mjs"
-}

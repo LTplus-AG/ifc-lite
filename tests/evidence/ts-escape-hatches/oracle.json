@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Classify every written any as the ratcheted any-type, so `x as any` is no longer banned.",
-  "key": "scripts/lib/ts-escape-hatches.mjs",
-  "mutation": "tests/evidence/ts-escape-hatches/behaviour.oracle.patch",
-  "test": "scripts/check-ts-escape-hatches.test.mjs"
-}

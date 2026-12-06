@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Skip the IfcMapConversion when placing footprint vertices: the bridge's footprints land in local metres, not EPSG:32760, and the witness must go red.",
-  "key": "rust/export/src/parquet_bos_footprints.rs",
-  "mutation": "tests/evidence/geoparquet-footprints-map/behaviour.oracle.patch",
-  "test": "rust/export/tests/geoparquet_footprints.rs"
-}

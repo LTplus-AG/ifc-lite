@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Put the signature red on the fail chip, a status rule red must never style.",
-  "key": "packages/brand/data.css",
-  "mutation": "tests/evidence/brand-red-emphasis/behaviour.oracle.patch",
-  "test": "packages/brand/src/base-css.test.ts"
-}

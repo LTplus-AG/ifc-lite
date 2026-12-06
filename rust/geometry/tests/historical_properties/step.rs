@@ -23,10 +23,15 @@ fn text_atom() -> impl Strategy<Value = (String, char)> {
             };
             (encoded, text)
         }),
-        (0x20u8..=0x7e).prop_map(|byte| (format!(r"\PA\\S\{}", char::from(byte)), char::from(byte + 128))),
+        (0x20u8..=0x7e).prop_map(|byte| (
+            format!(r"\PA\\S\{}", char::from(byte)),
+            char::from(byte + 128)
+        )),
         (0xa0u8..=0xff).prop_map(|byte| (format!(r"\X\{byte:02X}"), char::from(byte))),
-        (0x400u32..=0x4ff).prop_map(|cp| (format!(r"\X2\{cp:04X}\X0\"), char::from_u32(cp).unwrap())),
-        (0x1f300u32..=0x1f6ff).prop_map(|cp| (format!(r"\X4\{cp:08X}\X0\"), char::from_u32(cp).unwrap())),
+        (0x400u32..=0x4ff)
+            .prop_map(|cp| (format!(r"\X2\{cp:04X}\X0\"), char::from_u32(cp).unwrap())),
+        (0x1f300u32..=0x1f6ff)
+            .prop_map(|cp| (format!(r"\X4\{cp:08X}\X0\"), char::from_u32(cp).unwrap())),
     ]
 }
 

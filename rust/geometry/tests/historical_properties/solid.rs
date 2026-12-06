@@ -3,7 +3,9 @@
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::kernel::{mesh_bridge, mesh_volume::mesh_volume};
 use ifc_lite_geometry::placement::{resolve_chain, resolve_chain_relative};
-use ifc_lite_geometry::{extrude_profile, triangulate_polygon, Matrix4, Point2, Point3, Profile2D, Vector3};
+use ifc_lite_geometry::{
+    extrude_profile, triangulate_polygon, Matrix4, Point2, Point3, Profile2D, Vector3,
+};
 use proptest::prelude::*;
 use std::fmt::Write;
 
@@ -14,20 +16,32 @@ fn placement_file(links: &[Placement], planar: bool) -> String {
     let mut file = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n".to_string();
     for (i, &(x, y, z, quarter)) in links.iter().enumerate() {
         let id = 4 * i + 1;
-        let parent = if i == 0 { "$".to_string() } else { format!("#{}", id - 4) };
+        let parent = if i == 0 {
+            "$".to_string()
+        } else {
+            format!("#{}", id - 4)
+        };
         let (dx, dy) = ROTATIONS[quarter];
         let point = id + 1;
         let direction = id + 2;
         let axis = id + 3;
         writeln!(file, "#{id}=IFCLOCALPLACEMENT({parent},#{axis});").unwrap();
         if planar {
-            writeln!(file, "#{point}=IFCCARTESIANPOINT(({x}.,{y}.));\n\
+            writeln!(
+                file,
+                "#{point}=IFCCARTESIANPOINT(({x}.,{y}.));\n\
                 #{direction}=IFCDIRECTION(({dx}.,{dy}.));\n\
-                #{axis}=IFCAXIS2PLACEMENT2D(#{point},#{direction});").unwrap();
+                #{axis}=IFCAXIS2PLACEMENT2D(#{point},#{direction});"
+            )
+            .unwrap();
         } else {
-            writeln!(file, "#{point}=IFCCARTESIANPOINT(({x}.,{y}.,{z}.));\n\
+            writeln!(
+                file,
+                "#{point}=IFCCARTESIANPOINT(({x}.,{y}.,{z}.));\n\
                 #{direction}=IFCDIRECTION(({dx}.,{dy}.,0.));\n\
-                #{axis}=IFCAXIS2PLACEMENT3D(#{point},$,#{direction});").unwrap();
+                #{axis}=IFCAXIS2PLACEMENT3D(#{point},$,#{direction});"
+            )
+            .unwrap();
         }
     }
     file.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
@@ -39,18 +53,28 @@ fn placement_file(links: &[Placement], planar: bool) -> String {
 fn apply_chain(links: &[Placement], planar: bool, mut p: [i32; 3]) -> Point3<f64> {
     for &(x, y, z, rotation) in links.iter().rev() {
         let (cos, sin) = ROTATIONS[rotation];
-        p = [cos * p[0] - sin * p[1] + x, sin * p[0] + cos * p[1] + y, p[2] + if planar { 0 } else { z }];
+        p = [
+            cos * p[0] - sin * p[1] + x,
+            sin * p[0] + cos * p[1] + y,
+            p[2] + if planar { 0 } else { z },
+        ];
     }
     Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Vec<Point2<f64>> {
-    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|(x, y)| Point2::new(x, y)).to_vec()
+    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+        .map(|(x, y)| Point2::new(x, y))
+        .to_vec()
 }
 
 fn vector(data: &[f32], vertex: u32) -> Vector3<f64> {
     let start = 3 * vertex as usize;
-    Vector3::new(f64::from(data[start]), f64::from(data[start + 1]), f64::from(data[start + 2]))
+    Vector3::new(
+        f64::from(data[start]),
+        f64::from(data[start + 1]),
+        f64::from(data[start + 2]),
+    )
 }
 
 proptest! {

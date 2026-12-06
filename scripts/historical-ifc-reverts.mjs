@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MPL-2.0
+/**
+ * Select and score actual reverse patches against a clean control and a disposable checkout.
+ *
+ * 1. node scripts/historical-ifc-fixes.mjs 2026-12-06 > /tmp/inventory.json
+ * 2. node scripts/historical-ifc-reverts.mjs prepare /tmp/inventory.json /tmp/sample
+ * 3. node scripts/historical-ifc-reverts.mjs score /tmp/sample /tmp/results.json
+ *
+ * Prepare uses GitHub authentication. Score uses the local Rust toolchain and
+ * should run within the normal build reservation. Keep the sample directory
+ * outside the checkout. Both phases use disposable source checkouts.
+ */
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const sourcePath = /^rust\/(?:core|geometry)\/src\/[a-zA-Z0-9_/-]+\.rs$/;
+const test = ['ifc-lite-geometry', 'historical_properties'];
+const baselineTests = [
+  ['ifc-lite-core', 'fuzz_regressions'],
+  ['ifc-lite-geometry', 'csg_property_test'],
+];
+const sampleSize = 30;
+
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function withCheckout(commit, run) {
+  const temp = mkdtempSync(join(process.env.IFC_HISTORICAL_SCRATCH ?? tmpdir(), 'ifc-reverts-'));
+  const checkout = join(temp, 'checkout');
+  try {
+    git(temp, 'clone', '--quiet', '--shared', '--no-checkout', root, checkout);
+    git(checkout, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--detach', commit);
+    return run(checkout);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+function sampleCandidates(fixes) {
+  const strata = new Map();
+  for (const fix of [...fixes].reverse()) {
+    if (!['core', 'parser', 'geometry', 'processing'].includes(fix.area) || fix.class === 'Needs patch review') continue;
+    if (!strata.has(fix.class)) strata.set(fix.class, []);
+    strata.get(fix.class).push(fix);
+  }
+  return [...Array(Math.max(0, ...[...strata.values()].map((fixes) => fixes.length))).keys()]
+    .flatMap((index) => [...strata.values()].map((fixes) => fixes[index]).filter(Boolean));
+}
+
+function getPatch(repository, pr) {
+  const raw = execFileSync('gh', [
+    'api', '--paginate', '--slurp', '-X', 'GET', 'repos/' + repository + '/pulls/' + pr + '/files',
+    '-F', 'per_page=100',
+  ], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const paths = JSON.parse(raw).flat().filter((file) => sourcePath.test(file.filename)
+    && !/(?:_tests?|generated\/)/.test(file.filename));
+  if (!paths.length || paths.some((file) => file.status !== 'modified' || !file.patch)) return undefined;
+  return {
+    paths: paths.map((file) => file.filename),
+    patch: paths.map(({ filename, patch }) =>
+      'diff --git a/' + filename + ' b/' + filename + '\n--- a/' + filename + '\n+++ b/' + filename + '\n' + patch + '\n'
+    ).join(''),
+  };
+}
+
+function prepare(input, destination) {
+  const { repository, through, fixes } = JSON.parse(readFileSync(input, 'utf8'));
+  if (repository !== 'LTplus-AG/ifc-lite') throw new Error('Unexpected inventory repository');
+  mkdirSync(destination);
+  const base = git(root, 'rev-parse', 'origin/main');
+  withCheckout(base, (checkout) => {
+    const records = [];
+    for (const fix of sampleCandidates(fixes)) {
+      const selected = getPatch(repository, fix.pr);
+      const row = { ...fix, applicable: false };
+      records.push(row);
+      if (!selected) continue;
+      const check = spawnSync('git', ['apply', '--reverse', '--check', '-'], {
+        cwd: checkout, input: selected.patch, encoding: 'utf8',
+      });
+      if (check.error || check.signal) throw check.error ?? new Error('Interrupted while checking patch');
+      row.applicable = check.status === 0;
+      row.paths = selected.paths;
+      if (!row.applicable) continue;
+      writeFileSync(join(destination, fix.pr + '.patch'), selected.patch);
+      console.error('Selected #' + fix.pr, fix.class);
+      if (records.filter((record) => record.applicable).length === sampleSize) break;
+    }
+    writeFileSync(join(destination, 'sample.json'), JSON.stringify({ base, through, records }, null, 2) + '\n');
+  });
+}
+
+function runTests(checkout, [crate, target]) {
+  const run = spawnSync('cargo', ['test', '--locked', '-p', crate, '--test', target], {
+    cwd: checkout, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 600_000,
+    env: {
+      ...process.env, IFC_PROPERTIES_DEEP: '0', PROPTEST_RNG_SEED: '332983043',
+      CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '4',
+    },
+  });
+  const output = ((run.stdout ?? '') + '\n' + (run.stderr ?? '')).trim();
+  const summary = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed;/m.exec(output);
+  const verdict = run.status === 0 && summary?.[1] === 'ok' && Number(summary[2]) > 0
+    ? 'passed'
+    : summary?.[1] === 'FAILED' && Number(summary[3]) > 0 && /Test failed:|assertion failed|assertion `left == right` failed/.test(output)
+      ? 'caught'
+      : 'inconclusive';
+  return { verdict, output };
+}
+
+function score(sample, destination, baselineOnly) {
+  const { base, records } = JSON.parse(readFileSync(join(sample, 'sample.json'), 'utf8'));
+  const commit = baselineOnly ? base : git(root, 'rev-parse', 'HEAD');
+  const results = { base, commit, results: [] };
+  withCheckout(commit, (checkout) => {
+    const selected = records.filter((row) => row.applicable);
+    if (selected.length === 0) throw new Error('The sample has no applicable reverts');
+    const suites = baselineOnly ? baselineTests : [test];
+    for (const suite of suites) {
+      const control = runTests(checkout, suite);
+      if (control.verdict !== 'passed') throw new Error('Unmodified control failed:\n' + control.output);
+    }
+    for (const record of selected) {
+      if (!Number.isSafeInteger(record.pr) || record.pr <= 0) throw new Error('Invalid pull request number');
+      if (!record.paths.every((path) => sourcePath.test(path))) throw new Error('Invalid production path');
+      const patch = join(sample, record.pr + '.patch');
+      const suite = baselineOnly
+        ? baselineTests[record.paths.some((path) => path.startsWith('rust/core/')) ? 0 : 1]
+        : test;
+      // Keep baseline support code and all branch witnesses intact.
+      const applied = spawnSync('git', ['apply', '--reverse', patch], { cwd: checkout, encoding: 'utf8' });
+      if (applied.error) throw applied.error;
+      let result;
+      try {
+        result = applied.status === 0
+          ? runTests(checkout, suite)
+          : { verdict: 'inconclusive', output: applied.stderr.trim() };
+      } finally {
+        git(checkout, 'checkout', 'HEAD', '--', ...record.paths);
+        if (git(checkout, 'status', '--porcelain', '--untracked-files=no')) {
+          throw new Error('The scratch checkout could not be verified as restored');
+        }
+      }
+      results.results.push({ pr: record.pr, ...result });
+      writeFileSync(destination, JSON.stringify(results, null, 2) + '\n');
+      console.error('Scored #' + record.pr, result.verdict);
+    }
+  });
+}
+
+const [command, input, output, option, ...extra] = process.argv.slice(2);
+if (!input || !output || extra.length || !['prepare', 'score'].includes(command)
+  || (option && (command !== 'score' || option !== '--baseline'))) {
+  throw new Error('usage: historical-ifc-reverts.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS [--baseline]');
+}
+if (command === 'prepare') prepare(resolve(input), resolve(output));
+else score(resolve(input), resolve(output), option === '--baseline');

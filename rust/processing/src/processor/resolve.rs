@@ -106,6 +106,7 @@ fn collect_door_topology(
     content: &[u8],
     scanned: &mut Scanned<'_>,
     sink: &mut dyn ProcessingSink,
+    router: &GeometryRouter,
     spatial: bool,
 ) {
     let mut inputs = crate::door_topology::DoorTopologyInputs::default();
@@ -118,6 +119,9 @@ fn collect_door_topology(
     );
     inputs.collect_curtain_panels(&scanned.spans.aggregate_rels, &mut scanned.decoder);
     inputs.collect_boundaries(content, &mut scanned.decoder);
+    if !spatial {
+        inputs.keep_nearby_separators(router, &mut scanned.decoder);
+    }
     scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
     sink.on_door_topology_inputs(inputs);
 }
@@ -152,19 +156,7 @@ pub(super) fn resolve<'c>(
     let lookup_time = lookup_phase(req, &mut scanned);
 
     let (skipped_entity_ids, filtered_void_index) = filter_phase(req, &mut scanned);
-    if req.door_topology {
-        collect_door_topology(content, &mut scanned, sink, req.spatial_topology);
-    }
     let schema_version = detect_schema_version(content).to_string();
-    let geometry_entity_count = scanned.jobs.len();
-    tracing::info!(target: "ifc_lite_processing::processor",
-        total_entities = scanned.total_entities,
-        geometry_entities = geometry_entity_count,
-        voids = scanned.prepass.void_index.len(),
-        schema_version = %schema_version,
-        "Entity scanning complete"
-    );
-
     let unit_scales = unit_phase(content, &mut scanned);
     if let Some(quick) = scanned.quick.take() {
         let length_unit_scale = unit_scales.geometry_length_scale();
@@ -188,6 +180,18 @@ pub(super) fn resolve<'c>(
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
+    if req.door_topology {
+        collect_door_topology(content, &mut scanned, sink, &router, req.spatial_topology);
+    }
+    let geometry_entity_count = scanned.jobs.len();
+    tracing::info!(target: "ifc_lite_processing::processor",
+        total_entities = scanned.total_entities,
+        geometry_entities = geometry_entity_count,
+        voids = scanned.prepass.void_index.len(),
+        schema_version = %schema_version,
+        "Entity scanning complete"
+    );
+
     if req.features.model_structure {
         let s = &mut scanned;
         let materials = &s.spans.rel_associates_material;

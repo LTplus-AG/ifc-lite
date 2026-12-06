@@ -29,10 +29,10 @@ mod product_admission;
 mod rtc_offset;
 pub(crate) mod structural;
 pub(crate) mod textured;
+mod topology_bounds;
 mod unit_admission;
 pub(crate) mod transforms;
 pub(crate) mod voids;
-
 pub use crate::representation::meshed_representations;
 pub(super) use crate::representation::{effective_element_rep_type, effective_rep_type, is_body_representation};
 pub use brep_signatures::SharedBrepSignatureCache;

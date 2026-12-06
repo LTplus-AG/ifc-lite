@@ -290,6 +290,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     world: () =>
       world({
         prs: [p1, p2, p3],
+        policy: policy((p) => (p.batching.parallel = 2)),
         memory: testing((m) => {
           admitted(m, p2);
           admitted(m, p3);
@@ -299,6 +300,24 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       }),
     includes: [{ kind: 'queueCheck', pr: 3, status: 'queued', title: 'Queued: position 1 of 1' }],
     excludes: ['buildBatch'],
+  },
+  {
+    name: 'parallel 3: the third batch stacks on the second tip',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        policy: policy((p) => (p.batching.parallel = 3)),
+        memory: testing((m) => {
+          admitted(m, p2);
+          admitted(m, p3);
+          m.batches.push(structuredClone(b2));
+          m.counters.batchSeq = 2;
+        }),
+      }),
+    includes: [
+      { kind: 'buildBatch', batchId: 'b-0003', base: b2.refSha, prs: [3] },
+      { kind: 'queueCheck', pr: 3, title: 'Building queue/main/b-0003 (2 ahead)' },
+    ],
   },
   // --- singletons (ceilings) ---------------------------------------------
   {

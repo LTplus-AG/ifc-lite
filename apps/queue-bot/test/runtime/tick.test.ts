@@ -11,12 +11,13 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DoMemory, World } from '../../src/core/world.js';
-import type { ReadWorldOptions, ReadWorldResult } from '../../src/github/read-world.js';
-import type { Journal, LedgerEntry } from '../../src/runtime/state.js';
+import { readWorld, type ReadWorldOptions, type ReadWorldResult } from '../../src/github/read-world.js';
+import type { Journal, LedgerEntry, StatusSnapshot } from '../../src/runtime/state.js';
 import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
-import { API, REPO, harness, type FakeGitHub } from '../github/fake-github.js';
+import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
 import { MAIN, T0, admitted, batch, greenRun, memory, pr, world } from '../helpers.js';
 import { MemoryStorage } from './doubles.js';
+import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
 const P = pr(42);
 const MERGED = 'merged'.padEnd(40, '0');
@@ -263,6 +264,79 @@ describe('runTick', () => {
     expect(pendingWork).toBe(false);
     expect(storage.data.get('status')).toMatchObject({ ok: false, error: 'policy missing' });
     expect((storage.data.get('memory') as DoMemory).batches).toHaveLength(1);
+  });
+
+  it('fails the tick cleanly when QUEUE_ENABLED returns 500 without flapping into report-only checks or shadows', async () => {
+    const storage = new MemoryStorage();
+    const pr42 = rawPr(42);
+    const pr43 = rawPr(43);
+    const tip = sha('tip-b1');
+    const priorMemory = memory((m) => {
+      m.baseSha = MAIN_SHA;
+      m.entries['42'] = { readySince: T0 - 60_000, headSha: pr42.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+      m.batches.push({
+        id: 'b-0001',
+        ref: 'queue/main/b-0001',
+        baseSha: MAIN_SHA,
+        status: 'testing',
+        entries: [{ pr: 42, headSha: pr42.headRefOid, tree: sha('tree-b1'), merged: false }],
+        refSha: tip,
+        createdAt: T0 - 60_000,
+        testingSince: T0 - 60_000,
+        singleton: false,
+        conflict: null,
+      });
+      m.lastCheck['42'] = { headSha: pr42.headRefOid, status: 'testing', title: 'Testing in queue/main/b-0001' };
+    });
+    seed(storage, priorMemory);
+    const priorStatus: StatusSnapshot = {
+      at: T0 - 5_000,
+      ok: true,
+      error: null,
+      requests: 9,
+      switches: { queueEnabled: true, grokKill: 'off' },
+      baseSha: MAIN_SHA,
+      pause: { manual: null, safety: null },
+      batches: [{ id: 'b-0001', ref: 'queue/main/b-0001', status: 'testing', prs: [42], testingSince: T0 - 60_000 }],
+      checks: { '42': { status: 'testing', title: 'Testing in queue/main/b-0001' } },
+      actions: 0,
+      shadowed: 0,
+      holdLabel: 'queue:hold',
+    };
+    storage.data.set('status', priorStatus);
+
+    const h = harness();
+    scriptRepo(h.gh, {
+      main: MAIN_SHA,
+      prs: [pr42, pr43],
+      queueRefs: [{ name: 'queue/main/b-0001', sha: tip }],
+      queueEnabled: { status: 500, body: { message: 'Internal Server Error' } },
+    });
+    h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [] } });
+    h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+
+    const { report, pendingWork } = await runTick(deps(storage, h, readWorld));
+
+    expect(report.ok).toBe(false);
+    expect(report.error).toContain('QUEUE_ENABLED');
+    expect(report.queueEnabled).toBeNull();
+    expect(report.actions).toEqual([]);
+    expect(pendingWork).toBe(false);
+    expect(h.gh.calls('POST', `${API}/check-runs`)).toHaveLength(0);
+    const status = storage.data.get('status') as StatusSnapshot;
+    expect(status).toMatchObject({
+      ok: false,
+      switches: null,
+      baseSha: MAIN_SHA,
+      batches: priorStatus.batches,
+      checks: priorStatus.checks,
+      actions: 0,
+      shadowed: 0,
+      holdLabel: 'queue:hold',
+    });
+    expect(JSON.stringify(status)).not.toContain('report-only');
+    expect(JSON.stringify(status)).not.toContain('merges suspended (queue disabled)');
+    expect((storage.data.get('memory') as DoMemory).lastCheck['42']).toEqual(priorMemory.lastCheck['42']);
   });
 
   it('advances the command cursor so a comment is handed over once', async () => {

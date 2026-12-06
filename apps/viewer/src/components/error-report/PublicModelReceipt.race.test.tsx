@@ -7,7 +7,7 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useState } from 'react';
 import type { ReportReceipt } from '@ifc-lite/report-contract';
-import { cleanup, click, render } from '@/test/render.js';
+import { cleanup, click, render, renderCommits } from '@/test/render.js';
 import { ReportClient } from '@/services/error-reports/client';
 import { PublicModelReceipt } from './PublicModelReceipt';
 
@@ -143,4 +143,52 @@ test('#7495 pending public DELETE cannot reopen a privately deleted report after
   assert.equal(ui.changes.length, 0, 'Obsolete public receipt never updates parent');
   ui.update({ ...available, id: 'another' });
   assert.equal(button('Check public model status').disabled, false);
+});
+
+test('#12305 switching report clears prior error, confirm prompt, and pending busy state before the first commit', async () => {
+  const pendingGet = deferred();
+  let calls = 0;
+  const client = new ReportClient(async () => {
+    calls += 1;
+    if (calls === 1) return Response.json({ message: 'Transient report error' }, { status: 503 });
+    return pendingGet.promise;
+  });
+  const snapshot = (el: HTMLElement) => ({
+    alertText: el.querySelector('[role="alert"]')?.textContent ?? null,
+    confirming: [...el.querySelectorAll('button')].some(b => b.textContent === 'Confirm stop public sharing'),
+    checkDisabled: [...el.querySelectorAll('button')].find(b => b.textContent === 'Check public model status')?.disabled ?? false,
+  });
+  const ui = renderCommits(
+    <PublicModelReceipt receipt={available} client={client} onChange={() => {}} />,
+    snapshot,
+  );
+
+  // Trigger an error and open the withdraw confirmation on the first report.
+  click(button('Check public model status'));
+  await settle();
+  click(button('Stop public model sharing'));
+  assert.equal(snapshot(ui.container).alertText, 'Transient report error');
+  assert.equal(snapshot(ui.container).confirming, true);
+
+  // Switching to another report must clear error and confirm before the first commit.
+  const switchCommits = ui.rerender(
+    <PublicModelReceipt receipt={{ ...available, id: 'another' }} client={client} onChange={() => {}} />,
+  );
+  assert.ok(switchCommits.length > 0);
+  assert.deepEqual(
+    switchCommits[0],
+    { alertText: null, confirming: false, checkDisabled: false },
+    'first commit for another report must not flash prior error or confirm prompt',
+  );
+
+  // Start a pending GET on report 'another', then switch to 'third': busy must clear on commit 0.
+  click(button('Check public model status'));
+  assert.equal(snapshot(ui.container).checkDisabled, true);
+  const busyCommits = ui.rerender(
+    <PublicModelReceipt receipt={{ ...available, id: 'third' }} client={client} onChange={() => {}} />,
+  );
+  assert.ok(busyCommits.length > 0);
+  assert.equal(busyCommits[0].checkDisabled, false, 'first commit for a new report must not flash stale busy state');
+  pendingGet.resolve(Response.json(available));
+  await settle();
 });

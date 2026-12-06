@@ -5,6 +5,7 @@ import { nativeCapturedSurfaces } from '@/lib/appearance/appearance-native-captu
 
 import { selectCreatedAppearanceObject } from './select-created-object';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
@@ -80,17 +81,31 @@ export function AppearanceCapturePanel() {
   }, [loadFile, loadFilesSequentially, setTranslatedMessage]);
   const prepareAndLoadScan = usePreparedModelFileRoute(routeScanFiles);
   const [imagesSettled, setImagesSettled] = useState(0);
-  const candidateKey = candidate ? `${candidate.modelId}\0${candidate.id}\0${imagesSettled}` : `\0${imagesSettled}`;
-  const decodeWait = useRef<Promise<unknown> | null>(null);
-  const seenCandidate = useRef<string | null>(null);
-  if (seenCandidate.current !== candidateKey) {
-    seenCandidate.current = candidateKey;
+  const [seenSurface, setSeenSurface] = useState<{
+    modelId: string | undefined;
+    id: string | undefined;
+    mesh: MeshData | undefined;
+    imagesSettled: number;
+  } | null>(null);
+  const [decodeWait, setDecodeWait] = useState<Promise<unknown> | null>(null);
+  const surfaceChanged = !seenSurface
+    || seenSurface.modelId !== candidate?.modelId
+    || seenSurface.id !== candidate?.id
+    || seenSurface.mesh !== candidate?.mesh
+    || seenSurface.imagesSettled !== imagesSettled;
+  if (surfaceChanged) {
+    setSeenSurface({
+      modelId: candidate?.modelId,
+      id: candidate?.id,
+      mesh: candidate?.mesh,
+      imagesSettled,
+    });
     let nextTriangles: number[] = [];
     let nextAssetId: string | null = null;
     let nextPlaceholder = false;
     let nextMessage: CaptureMessage = null;
     let nextError = false;
-    decodeWait.current = null;
+    let nextDecodeWait: Promise<unknown> | null = null;
     if (candidate) {
       setChosen(candidate.id);
       try {
@@ -105,22 +120,22 @@ export function AppearanceCapturePanel() {
         // A freshly loaded scan is listed before its images settle: wait for them and prepare again.
         const decoding = modelAppearanceAssets.pendingDecode(candidate.modelId);
         nextError = !decoding;
-        decodeWait.current = decoding ?? null;
+        nextDecodeWait = decoding ?? null;
       }
     }
+    setDecodeWait(nextDecodeWait);
     setReady(false); setPrepared(null); setAssetId(nextAssetId); setTriangles(nextTriangles);
     setPlaceholder(nextPlaceholder); setMessage(nextMessage); setError(nextError); setCreated(false);
   }
   useEffect(() => {
-    const decoding = decodeWait.current;
-    if (!decoding) return;
+    if (!decodeWait) return;
     let live = true;
-    void decoding.then(() => { if (live) setImagesSettled(count => count + 1); });
+    void decodeWait.then(() => { if (live) setImagesSettled(count => count + 1); });
     return () => { live = false; };
-  }, [candidateKey]);
+  }, [decodeWait]);
   // Abort an in-flight create when the surface changes. Leave ownership in place so
   // that create's finally can clear busy; clearing it here left the panel disabled.
-  useLayoutEffect(() => () => { operation.current?.abort(); }, [candidateKey]);
+  useLayoutEffect(() => () => { operation.current?.abort(); }, [candidate?.modelId, candidate?.id, candidate?.mesh, imagesSettled]);
   const regionMesh = candidate?.mesh;
   const seenRegion = useRef<{ mesh: typeof regionMesh; triangles: number[] } | null>(null);
   if (!seenRegion.current || seenRegion.current.mesh !== regionMesh || seenRegion.current.triangles !== triangles) {
@@ -128,7 +143,7 @@ export function AppearanceCapturePanel() {
     if (created) setCreated(false);
   }
   const preparation = useMemo((): { prepared: CapturedMeshSource | null; error: boolean; message: CaptureMessage } | null => {
-    if (created || !candidate || !assetId) return null;
+    if (surfaceChanged || created || !candidate || !assetId) return null;
     if (placement.preview) return { prepared: null, error: false, message: { kind: 'translated' as const, key: 'appearance.capture.finishRepositioning' as const } };
     if (!triangles.length) return { prepared: null, error: false, message: { kind: 'translated' as const, key: 'appearance.capture.noTriangles' as const } };
     try {
@@ -143,7 +158,7 @@ export function AppearanceCapturePanel() {
     } catch (failure) {
       return { prepared: null, error: true, message: { kind: 'raw' as const, text: failure instanceof Error ? failure.message : String(failure) } };
     }
-  }, [created, candidate, assetId, triangles, placeholder, placement]);
+  }, [surfaceChanged, created, candidate, assetId, triangles, placeholder, placement]);
   const seenPreparation = useRef<typeof preparation>(undefined);
   if (preparation && !operation.current && seenPreparation.current !== preparation) {
     seenPreparation.current = preparation;

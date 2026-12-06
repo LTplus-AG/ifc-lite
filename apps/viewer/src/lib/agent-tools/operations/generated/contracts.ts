@@ -12,146 +12,114 @@ const schema1 = () => ({
 });
 const schema2 = () => ({
   "type": "array",
-  "items": {
-    "type": "object",
-    "properties": {
-      "modelId": {
-        "type": "string"
-      },
-      "expressId": {
-        "type": "integer",
-        "minimum": 1
-      }
-    },
-    "required": [
-      "modelId",
-      "expressId"
-    ],
-    "additionalProperties": false
-  }
+  "items": schema3()
 });
 const schema3 = () => ({
   "type": "object",
   "properties": {
-    "express_ids": {
-      "type": "array",
-      "items": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "maxItems": 1000
-    }
+    "modelId": schema4(),
+    "expressId": schema5()
+  },
+  "required": [
+    "modelId",
+    "expressId"
+  ],
+  "additionalProperties": false
+});
+const schema4 = () => ({
+  "type": "string"
+});
+const schema5 = () => ({
+  "type": "integer",
+  "minimum": 1
+});
+const schema6 = () => ({
+  "type": "object",
+  "properties": {
+    "express_ids": schema7()
   },
   "required": [
     "express_ids"
   ],
   "additionalProperties": false
 });
-const schema4 = () => ({
+const schema7 = () => ({
+  "type": "array",
+  "items": schema5(),
+  "maxItems": 1000
+});
+const schema8 = () => ({
   "type": "object",
   "properties": {
-    "applied": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "modelId": {
-            "type": "string"
-          },
-          "expressId": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "required": [
-          "modelId",
-          "expressId"
-        ],
-        "additionalProperties": false
-      }
-    }
+    "applied": schema2()
   },
   "required": [
     "applied"
   ],
   "additionalProperties": false
 });
-const schema5 = () => ({
+const schema9 = () => ({
   "type": "object",
   "properties": {
-    "applied": {
-      "type": "boolean"
-    }
+    "applied": schema10()
   },
   "required": [
     "applied"
   ],
   "additionalProperties": false
 });
-const schema6 = () => ({
+const schema10 = () => ({
+  "type": "boolean"
+});
+const schema11 = () => ({
   "type": "object",
   "properties": {
-    "mode": {
-      "type": "string"
-    },
-    "position": {
-      "type": "array",
-      "items": {
-        "type": "number"
-      },
-      "minItems": 3,
-      "maxItems": 3
-    },
-    "target": {
-      "type": "array",
-      "items": {
-        "type": "number"
-      },
-      "minItems": 3,
-      "maxItems": 3
-    },
-    "up": {
-      "type": "array",
-      "items": {
-        "type": "number"
-      },
-      "minItems": 3,
-      "maxItems": 3
-    }
+    "mode": schema4(),
+    "position": schema12(),
+    "target": schema12(),
+    "up": schema12()
   },
   "required": [
     "mode"
   ],
   "additionalProperties": false
 });
-const schema7 = () => ({
+const schema12 = () => ({
+  "type": "array",
+  "items": schema13(),
+  "minItems": 3,
+  "maxItems": 3
+});
+const schema13 = () => ({
+  "type": "number"
+});
+const schema14 = () => ({
+  "type": "array",
+  "items": [
+    schema15(),
+    schema15(),
+    schema15()
+  ],
+  "minItems": 3,
+  "maxItems": 3,
+  "nullable": true
+});
+const schema15 = () => ({
+  "type": "number",
+  "minimum": -1000000000,
+  "maximum": 1000000000
+});
+const schema16 = () => ({
   "type": "array",
   "items": {
     "type": "object",
     "properties": {
-      "axis": {
-        "type": "string",
-        "enum": [
-          "x",
-          "y",
-          "z"
-        ]
-      },
-      "position": {
-        "type": "number"
-      },
-      "enabled": {
-        "type": "boolean"
-      },
-      "flipped": {
-        "type": "boolean"
-      },
-      "id": {
-        "type": "string"
-      },
-      "name": {
-        "type": "string"
-      }
+      "axis": schema17(),
+      "position": schema13(),
+      "enabled": schema10(),
+      "flipped": schema10(),
+      "id": schema4(),
+      "name": schema4()
     },
     "required": [
       "axis",
@@ -162,51 +130,81 @@ const schema7 = () => ({
     "additionalProperties": false
   }
 });
-const schema8 = () => ({
+const schema17 = () => ({
+  "type": "string",
+  "enum": [
+    "x",
+    "y",
+    "z"
+  ]
+});
+const schema18 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "axis": schema17(),
+    "position": schema13(),
+    "enabled": schema10(),
+    "flipped": schema10(),
+    "id": schema19(),
+    "name": schema19()
+  },
+  "required": [
+    "axis",
+    "position",
+    "enabled",
+    "flipped"
+  ],
+  "additionalProperties": false
+});
+const schema19 = () => ({
+  "type": "string",
+  "nullable": true
+});
+const schema20 = () => ({
+  "type": "null"
+});
+const schema21 = () => ({
+  "type": "object",
+  "properties": {
+    "id": schema22()
   },
   "required": [
     "id"
   ],
   "additionalProperties": false
 });
-const schema9 = () => ({
+const schema22 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 200
+});
+const schema23 = () => ({
+  "removed": schema10()
+});
+const schema24 = () => ({
+  "type": "string",
+  "pattern": "^#[0-9a-fA-F]{6}$"
+});
+const schema25 = () => ({
+  "type": "integer"
+});
+const schema26 = () => ({
+  "type": "array",
+  "items": schema4()
+});
+const schema27 = () => ({
+  "type": "array",
+  "items": schema25()
+});
+const schema28 = () => ({
   "type": "array",
   "items": {
     "type": "object",
     "properties": {
-      "ref": {
-        "type": "object",
-        "properties": {
-          "modelId": {
-            "type": "string"
-          },
-          "expressId": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "required": [
-          "modelId",
-          "expressId"
-        ],
-        "additionalProperties": false
-      },
-      "GlobalId": {
-        "type": "string"
-      },
-      "Name": {
-        "type": "string"
-      },
-      "Description": {
-        "type": "string"
-      }
+      "ref": schema3(),
+      "GlobalId": schema4(),
+      "Name": schema4(),
+      "Description": schema4()
     },
     "required": [
       "ref"
@@ -214,15 +212,12 @@ const schema9 = () => ({
     "additionalProperties": true
   }
 });
-const schema10 = () => ({
+const schema29 = () => ({
   "type": "array",
   "items": {
     "type": "object",
     "properties": {
-      "expressId": {
-        "type": "integer",
-        "minimum": 1
-      }
+      "expressId": schema5()
     },
     "required": [
       "expressId"
@@ -230,17 +225,13 @@ const schema10 = () => ({
     "additionalProperties": true
   }
 });
-const schema11 = () => ({
+const schema30 = () => ({
   "type": "array",
   "items": {
     "type": "object",
     "properties": {
-      "id": {
-        "type": "string"
-      },
-      "name": {
-        "type": "string"
-      }
+      "id": schema4(),
+      "name": schema4()
     },
     "required": [
       "id",
@@ -249,39 +240,19 @@ const schema11 = () => ({
     "additionalProperties": true
   }
 });
-const schema12 = () => ({
+const schema31 = () => ({
   "type": "object",
   "properties": {
-    "preset": {
-      "type": "string"
-    },
-    "skyEnabled": {
-      "type": "boolean"
-    },
-    "exposure": {
-      "type": "number"
-    },
-    "hardness": {
-      "type": "number"
-    },
-    "softness": {
-      "type": "number"
-    },
-    "shadowsEnabled": {
-      "type": "boolean"
-    },
-    "sunAngle": {
-      "type": "number"
-    },
-    "shadowResolution": {
-      "type": "number"
-    },
-    "sunTimeEnabled": {
-      "type": "boolean"
-    },
-    "sunTime": {
-      "type": "number"
-    }
+    "preset": schema4(),
+    "skyEnabled": schema10(),
+    "exposure": schema13(),
+    "hardness": schema13(),
+    "softness": schema13(),
+    "shadowsEnabled": schema10(),
+    "sunAngle": schema13(),
+    "shadowResolution": schema13(),
+    "sunTimeEnabled": schema10(),
+    "sunTime": schema13()
   },
   "required": [
     "preset",
@@ -297,179 +268,48 @@ const schema12 = () => ({
   ],
   "additionalProperties": false
 });
-const schema13 = () => ({
+const schema32 = () => ({
   "type": "object",
   "properties": {
-    "value": {
-      "type": "boolean"
-    }
+    "value": schema10()
   },
   "required": [
     "value"
   ],
   "additionalProperties": false
 });
-const schema14 = () => ({
+const schema33 = () => ({
+  "type": "object"
+});
+const schema34 = () => ({
+  "type": "integer",
+  "minimum": 0
+});
+const schema35 = () => ({
+  "type": "array",
+  "items": schema33()
+});
+const schema36 = () => ({
   "type": "object",
   "properties": {
     "distances": {
       "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "start": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "number"
-              },
-              "y": {
-                "type": "number"
-              },
-              "z": {
-                "type": "number"
-              },
-              "screenX": {
-                "type": "number"
-              },
-              "screenY": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "z",
-              "screenX",
-              "screenY"
-            ],
-            "additionalProperties": false
-          },
-          "end": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "number"
-              },
-              "y": {
-                "type": "number"
-              },
-              "z": {
-                "type": "number"
-              },
-              "screenX": {
-                "type": "number"
-              },
-              "screenY": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "z",
-              "screenX",
-              "screenY"
-            ],
-            "additionalProperties": false
-          },
-          "distance": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "start",
-          "end",
-          "distance"
-        ],
-        "additionalProperties": false
-      }
+      "items": schema37()
     },
     "polylines": {
       "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "points": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "x": {
-                  "type": "number"
-                },
-                "y": {
-                  "type": "number"
-                },
-                "z": {
-                  "type": "number"
-                },
-                "screenX": {
-                  "type": "number"
-                },
-                "screenY": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "x",
-                "y",
-                "z",
-                "screenX",
-                "screenY"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "closed": {
-            "type": "boolean"
-          },
-          "length": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "id",
-          "points",
-          "closed",
-          "length"
-        ],
-        "additionalProperties": false
-      }
+      "items": schema39()
     },
-    "angles": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "radii": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
+    "angles": schema35(),
+    "radii": schema35(),
     "referencePoint": {
       "anyOf": [
         {
           "type": "object",
           "properties": {
-            "x": {
-              "type": "number"
-            },
-            "y": {
-              "type": "number"
-            },
-            "z": {
-              "type": "number"
-            }
+            "x": schema13(),
+            "y": schema13(),
+            "z": schema13()
           },
           "required": [
             "x",
@@ -478,20 +318,12 @@ const schema14 = () => ({
           ],
           "additionalProperties": false
         },
-        {
-          "type": "null"
-        }
+        schema20()
       ]
     },
-    "mode": {
-      "type": "string"
-    },
-    "snapEnabled": {
-      "type": "boolean"
-    },
-    "geoReadoutEnabled": {
-      "type": "boolean"
-    }
+    "mode": schema4(),
+    "snapEnabled": schema10(),
+    "geoReadoutEnabled": schema10()
   },
   "required": [
     "distances",
@@ -505,108 +337,119 @@ const schema14 = () => ({
   ],
   "additionalProperties": false
 });
-const schema15 = () => ({
+const schema37 = () => ({
   "type": "object",
   "properties": {
-    "removed": {
-      "type": "string"
-    }
+    "id": schema4(),
+    "start": schema38(),
+    "end": schema38(),
+    "distance": schema13()
   },
+  "required": [
+    "id",
+    "start",
+    "end",
+    "distance"
+  ],
+  "additionalProperties": false
+});
+const schema38 = () => ({
+  "type": "object",
+  "properties": {
+    "x": schema13(),
+    "y": schema13(),
+    "z": schema13(),
+    "screenX": schema13(),
+    "screenY": schema13()
+  },
+  "required": [
+    "x",
+    "y",
+    "z",
+    "screenX",
+    "screenY"
+  ],
+  "additionalProperties": false
+});
+const schema39 = () => ({
+  "type": "object",
+  "properties": {
+    "id": schema4(),
+    "points": {
+      "type": "array",
+      "items": schema38()
+    },
+    "closed": schema10(),
+    "length": schema13()
+  },
+  "required": [
+    "id",
+    "points",
+    "closed",
+    "length"
+  ],
+  "additionalProperties": false
+});
+const schema40 = () => ({
+  "type": "array",
+  "items": [
+    schema15(),
+    schema15(),
+    schema15()
+  ],
+  "minItems": 3,
+  "maxItems": 3
+});
+const schema41 = () => ({
+  "type": "object",
+  "properties": schema42(),
   "required": [
     "removed"
   ],
   "additionalProperties": false
 });
-const schema16 = () => ({
+const schema42 = () => ({
+  "removed": schema4()
+});
+const schema43 = () => ({
   "type": "object",
   "properties": {
-    "point": {
-      "type": "array",
-      "items": [
-        {
-          "type": "number",
-          "minimum": -1000000000,
-          "maximum": 1000000000
-        },
-        {
-          "type": "number",
-          "minimum": -1000000000,
-          "maximum": 1000000000
-        },
-        {
-          "type": "number",
-          "minimum": -1000000000,
-          "maximum": 1000000000
-        }
-      ],
-      "minItems": 3,
-      "maxItems": 3
-    }
+    "point": schema40()
   },
   "required": [
     "point"
   ],
   "additionalProperties": false
 });
-const schema17 = () => ({
+const schema44 = () => ({
   "type": "object",
   "properties": {
-    "colorMode": {
-      "type": "string"
-    },
-    "sizeMode": {
-      "type": "string"
-    },
-    "pointSize": {
-      "type": "number"
-    },
-    "worldRadius": {
-      "type": "number"
-    },
-    "roundShape": {
-      "type": "boolean"
-    },
-    "edlEnabled": {
-      "type": "boolean"
-    },
-    "edlStrength": {
-      "type": "number"
-    },
+    "colorMode": schema4(),
+    "sizeMode": schema4(),
+    "pointSize": schema13(),
+    "worldRadius": schema13(),
+    "roundShape": schema10(),
+    "edlEnabled": schema10(),
+    "edlStrength": schema13(),
     "classMask": {
       "type": "array",
-      "items": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 4294967295
-      }
+      "items": schema45()
     },
     "classCounts": {
       "type": "object",
       "additionalProperties": {
         "type": "object",
-        "additionalProperties": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "additionalProperties": schema34()
       }
     },
-    "deviationComputed": {
-      "type": "boolean"
-    },
+    "deviationComputed": schema10(),
     "deviationStatistics": {
       "anyOf": [
-        {
-          "type": "object"
-        },
-        {
-          "type": "null"
-        }
+        schema33(),
+        schema20()
       ]
     },
-    "deviationRevision": {
-      "type": "integer",
-      "minimum": 0
-    }
+    "deviationRevision": schema34()
   },
   "required": [
     "colorMode",
@@ -624,65 +467,91 @@ const schema17 = () => ({
   ],
   "additionalProperties": false
 });
-const schema18 = () => ({
+const schema45 = () => ({
+  "type": "integer",
+  "minimum": 0,
+  "maximum": 4294967295
+});
+const schema46 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 100
+});
+const schema47 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 500
+});
+const schema48 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "maximum": 10
+});
+const schema49 = () => ({
+  "type": "string",
+  "maxLength": 64,
+  "nullable": true
+});
+const schema50 = () => ({
+  "type": "integer",
+  "minimum": 1,
+  "maximum": 20
+});
+const schema51 = () => ({
+  "type": "string",
+  "maxLength": 200
+});
+const schema52 = () => ({
+  "type": "array",
+  "items": {}
+});
+const schema53 = () => ({
+  "type": "object",
+  "additionalProperties": true
+});
+const schema54 = () => ({
+  "type": "integer",
+  "minimum": 1,
+  "maximum": 50
+});
+const schema55 = () => ({
+  "type": "string",
+  "pattern": "^sha256:[a-f0-9]{64}$"
+});
+const schema56 = () => ({
+  "type": "array"
+});
+const schema57 = () => ({
   "type": "object",
   "properties": {
-    "token": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "token": schema22()
   },
   "required": [
     "token"
   ],
   "additionalProperties": false
 });
-const schema19 = () => ({
+const schema58 = () => ({
   "type": "object",
   "properties": {
-    "discarded": {
-      "type": "boolean"
-    }
+    "discarded": schema10()
   },
   "required": [
     "discarded"
   ],
   "additionalProperties": false
 });
-const schema20 = () => ({
+const schema59 = () => ({
   "type": "object",
   "properties": {
-    "token": {
-      "type": "string"
-    },
-    "document_id": {
-      "type": "string"
-    },
-    "document_json": {
-      "type": "string"
-    },
-    "claims": {
-      "type": "array"
-    },
-    "contradicted_claim_ids": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "historical": {
-      "type": "boolean"
-    },
-    "language": {
-      "type": "string"
-    },
-    "declared_language": {
-      "type": [
-        "string",
-        "null"
-      ]
-    }
+    "token": schema4(),
+    "document_id": schema4(),
+    "document_json": schema4(),
+    "claims": schema56(),
+    "contradicted_claim_ids": schema26(),
+    "historical": schema10(),
+    "language": schema4(),
+    "declared_language": schema60()
   },
   "required": [
     "token",
@@ -696,33 +565,36 @@ const schema20 = () => ({
   ],
   "additionalProperties": false
 });
-const schema21 = () => ({
+const schema60 = () => ({
+  "type": [
+    "string",
+    "null"
+  ]
+});
+const schema61 = () => ({
+  "type": "string",
+  "minLength": 2,
+  "maxLength": 2000000
+});
+const schema62 = () => ({
+  "type": "string",
+  "maxLength": 10000
+});
+const schema63 = () => ({
   "type": "object",
-  "properties": {
-    "removed": {
-      "type": "boolean"
-    }
-  },
+  "properties": schema23(),
   "required": [
     "removed"
   ],
   "additionalProperties": true
 });
-const schema22 = () => ({
+const schema64 = () => ({
   "type": "object",
   "properties": {
-    "artifact_id": {
-      "type": "string"
-    },
-    "filename": {
-      "type": "string"
-    },
-    "mime_type": {
-      "type": "string"
-    },
-    "bytes": {
-      "type": "number"
-    }
+    "artifact_id": schema4(),
+    "filename": schema4(),
+    "mime_type": schema4(),
+    "bytes": schema13()
   },
   "required": [
     "artifact_id",
@@ -732,29 +604,34 @@ const schema22 = () => ({
   ],
   "additionalProperties": true
 });
-const schema23 = () => ({
+const schema65 = () => ({
   "type": "object",
   "properties": {
-    "value": {
-      "type": "string",
-      "maxLength": 1000000
-    }
+    "value": schema66()
   },
   "required": [
     "value"
   ],
   "additionalProperties": false
 });
-const schema24 = () => ({
+const schema66 = () => ({
+  "type": "string",
+  "maxLength": 1000000
+});
+const schema67 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 20000
+});
+const schema68 = () => ({
+  "type": "string",
+  "maxLength": 500
+});
+const schema69 = () => ({
   "type": "object",
   "properties": {
-    "batch": {
-      "type": "object",
-      "additionalProperties": true
-    },
-    "saved": {
-      "type": "boolean"
-    }
+    "batch": schema53(),
+    "saved": schema10()
   },
   "required": [
     "batch",
@@ -762,30 +639,44 @@ const schema24 = () => ({
   ],
   "additionalProperties": true
 });
-const schema25 = () => ({
+const schema70 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 10000
+});
+const schema71 = () => ({
+  "type": "string",
+  "maxLength": 1000
+});
+const schema72 = () => ({
+  "type": "string",
+  "maxLength": 20000
+});
+const schema73 = () => ({
+  "type": "array",
+  "maxItems": 1000,
+  "uniqueItems": true,
+  "items": schema22()
+});
+const schema74 = () => ({
+  "type": "string",
+  "maxLength": 100000
+});
+const schema75 = () => ({
   "type": "object",
   "properties": {
-    "flavor": {
-      "type": "object",
-      "additionalProperties": true
-    }
+    "flavor": schema53()
   },
   "required": [
     "flavor"
   ],
   "additionalProperties": true
 });
-const schema26 = () => ({
+const schema76 = () => ({
   "type": "object",
   "properties": {
-    "profile": {
-      "type": "object",
-      "additionalProperties": true
-    },
-    "diagnostics": {
-      "type": "array",
-      "items": {}
-    }
+    "profile": schema53(),
+    "diagnostics": schema52()
   },
   "required": [
     "profile",
@@ -793,16 +684,21 @@ const schema26 = () => ({
   ],
   "additionalProperties": true
 });
-const schema27 = () => ({
+const schema77 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 2000
+});
+const schema78 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 1000
+});
+const schema79 = () => ({
   "type": "object",
   "properties": {
-    "state": {
-      "type": "string"
-    },
-    "candidate": {
-      "type": "object",
-      "additionalProperties": true
-    }
+    "state": schema4(),
+    "candidate": schema53()
   },
   "required": [
     "state",
@@ -810,15 +706,11 @@ const schema27 = () => ({
   ],
   "additionalProperties": true
 });
-const schema28 = () => ({
+const schema80 = () => ({
   "type": "object",
   "properties": {
-    "cancellation_requested": {
-      "type": "boolean"
-    },
-    "terminal": {
-      "type": "boolean"
-    }
+    "cancellation_requested": schema10(),
+    "terminal": schema10()
   },
   "required": [
     "cancellation_requested",
@@ -826,29 +718,21 @@ const schema28 = () => ({
   ],
   "additionalProperties": true
 });
-const schema29 = () => ({
+const schema81 = () => ({
   "type": "object",
   "properties": {
-    "query": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 500
-    }
+    "query": schema47()
   },
   "required": [
     "query"
   ],
   "additionalProperties": false
 });
-const schema30 = () => ({
+const schema82 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string"
-    },
-    "saved": {
-      "type": "boolean"
-    }
+    "id": schema4(),
+    "saved": schema10()
   },
   "required": [
     "id",
@@ -856,19 +740,11 @@ const schema30 = () => ({
   ],
   "additionalProperties": true
 });
-const schema31 = () => ({
+const schema83 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    },
-    "name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "id": schema22(),
+    "name": schema22()
   },
   "required": [
     "id",
@@ -876,63 +752,80 @@ const schema31 = () => ({
   ],
   "additionalProperties": false
 });
-const schema32 = () => ({
+const schema84 = () => ({
+  "type": "string",
+  "maxLength": 2000
+});
+const schema85 = () => ({
   "type": "object",
   "properties": {
-    "saved": {
-      "type": "boolean"
-    }
+    "saved": schema10()
   },
   "required": [
     "saved"
   ],
   "additionalProperties": true
 });
-const schema33 = () => ({
+const schema86 = () => ({
   "type": "object",
-  "properties": {
-    "removed": {
-      "type": "string"
-    }
-  },
+  "properties": schema42(),
   "required": [
     "removed"
   ],
   "additionalProperties": true
 });
-const schema34 = () => ({
+const schema87 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 1000000
+});
+const schema88 = () => ({
+  "type": "string",
+  "minLength": 2,
+  "maxLength": 500000
+});
+const schema89 = () => ({
   "type": "object",
   "properties": {
-    "checkpoint": {
-      "type": "object",
-      "additionalProperties": true
-    }
+    "checkpoint": schema53()
   },
   "required": [
     "checkpoint"
   ],
   "additionalProperties": true
 });
-const schema35 = () => ({
+const schema90 = () => ({
+  "type": "string",
+  "nullable": true,
+  "minLength": 1,
+  "maxLength": 200
+});
+const schema91 = () => ({
   "type": "object",
   "properties": {
-    "deleted": {
-      "type": "string"
-    }
+    "deleted": schema4()
   },
   "required": [
     "deleted"
   ],
   "additionalProperties": true
 });
-const schema36 = () => ({
+const schema92 = () => ({
+  "type": "integer",
+  "minimum": 0,
+  "nullable": true
+});
+const schema93 = () => ({
+  "visible": schema10()
+});
+const schema94 = () => ({
+  "type": "string",
+  "maxLength": 100
+});
+const schema95 = () => ({
   "type": "object",
   "properties": {
-    "head_model_id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    },
+    "head_model_id": schema22(),
     "scope": {
       "type": "string",
       "enum": [
@@ -944,19 +837,10 @@ const schema36 = () => ({
     "excluded_types": {
       "type": "array",
       "maxItems": 200,
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 200
-      }
+      "items": schema22()
     },
-    "match_by_content": {
-      "type": "boolean"
-    },
-    "key_property": {
-      "type": "string",
-      "maxLength": 500
-    }
+    "match_by_content": schema10(),
+    "key_property": schema68()
   },
   "required": [
     "head_model_id",
@@ -967,31 +851,16 @@ const schema36 = () => ({
   ],
   "additionalProperties": false
 });
-const schema37 = () => ({
+const schema96 = () => ({
   "type": "object",
   "properties": {
-    "baseModelId": {
-      "type": "string"
-    },
-    "headModelId": {
-      "type": "string"
-    },
-    "baseName": {
-      "type": "string"
-    },
-    "headName": {
-      "type": "string"
-    },
-    "scope": {
-      "type": "string"
-    },
-    "geometryUnavailable": {
-      "type": "boolean"
-    },
-    "diff": {
-      "type": "object",
-      "additionalProperties": true
-    }
+    "baseModelId": schema4(),
+    "headModelId": schema4(),
+    "baseName": schema4(),
+    "headName": schema4(),
+    "scope": schema4(),
+    "geometryUnavailable": schema10(),
+    "diff": schema53()
   },
   "required": [
     "baseModelId",
@@ -1004,49 +873,37 @@ const schema37 = () => ({
   ],
   "additionalProperties": true
 });
-const schema38 = () => ({
+const schema97 = () => ({
   "type": "object",
-  "properties": {
-    "id": {
-      "type": "string"
-    }
-  },
+  "properties": schema98(),
   "required": [
     "id"
   ],
   "additionalProperties": true
 });
-const schema39 = () => ({
+const schema98 = () => ({
+  "id": schema4()
+});
+const schema99 = () => ({
   "type": "object",
   "properties": {
-    "express_id": {
-      "type": "integer",
-      "minimum": 1
-    }
+    "express_id": schema5()
   },
   "required": [
     "express_id"
   ],
   "additionalProperties": false
 });
-const schema40 = () => ({
+const schema100 = () => ({
   "type": "object",
   "properties": {
-    "name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    },
+    "name": schema22(),
     "card_keys": {
       "type": "array",
       "minItems": 1,
       "maxItems": 100,
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 20000
-      }
+      "items": schema67()
     }
   },
   "required": [
@@ -1055,15 +912,11 @@ const schema40 = () => ({
   ],
   "additionalProperties": false
 });
-const schema41 = () => ({
+const schema101 = () => ({
   "type": "object",
   "properties": {
-    "changed": {
-      "type": "boolean"
-    },
-    "revision": {
-      "type": "number"
-    }
+    "changed": schema10(),
+    "revision": schema13()
   },
   "required": [
     "changed",
@@ -1071,50 +924,30 @@ const schema41 = () => ({
   ],
   "additionalProperties": true
 });
-const schema42 = () => ({
+const schema102 = () => ({
   "type": "object",
   "properties": {
-    "content_json": {
-      "type": "string",
-      "minLength": 2,
-      "maxLength": 500000
-    }
+    "content_json": schema88()
   },
   "required": [
     "content_json"
   ],
   "additionalProperties": false
 });
-const schema43 = () => ({
+const schema103 = () => ({
   "type": "object",
-  "properties": {
-    "id": {
-      "type": "string"
-    }
-  },
+  "properties": schema98(),
   "required": [
     "id"
   ],
   "additionalProperties": false
 });
-const schema44 = () => ({
+const schema104 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    },
-    "expected_json": {
-      "type": "string",
-      "minLength": 2,
-      "maxLength": 500000
-    },
-    "content_json": {
-      "type": "string",
-      "minLength": 2,
-      "maxLength": 500000
-    }
+    "id": schema22(),
+    "expected_json": schema88(),
+    "content_json": schema88()
   },
   "required": [
     "id",
@@ -1123,22 +956,24 @@ const schema44 = () => ({
   ],
   "additionalProperties": false
 });
-const schema45 = () => ({
+const schema105 = () => ({
+  "type": "integer",
+  "minimum": 1,
+  "maximum": 500
+});
+const schema106 = () => ({
+  "type": [
+    "integer",
+    "null"
+  ]
+});
+const schema107 = () => ({
   "type": "object",
   "properties": {
-    "artifact_id": {
-      "type": "string"
-    },
-    "filename": {
-      "type": "string"
-    },
-    "mime_type": {
-      "type": "string"
-    },
-    "bytes": {
-      "type": "integer",
-      "minimum": 0
-    }
+    "artifact_id": schema4(),
+    "filename": schema4(),
+    "mime_type": schema4(),
+    "bytes": schema34()
   },
   "required": [
     "artifact_id",
@@ -1148,15 +983,11 @@ const schema45 = () => ({
   ],
   "additionalProperties": false
 });
-const schema46 = () => ({
+const schema108 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string"
-    },
-    "blocks": {
-      "type": "integer"
-    }
+    "id": schema4(),
+    "blocks": schema25()
   },
   "required": [
     "id",
@@ -1164,19 +995,19 @@ const schema46 = () => ({
   ],
   "additionalProperties": false
 });
-const schema47 = () => ({
+const schema109 = () => ({
+  "type": "string",
+  "enum": [
+    "highlight",
+    "isolate",
+    "ghost"
+  ]
+});
+const schema110 = () => ({
   "type": "object",
   "properties": {
-    "dashboard_id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    },
-    "chart_id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "dashboard_id": schema22(),
+    "chart_id": schema22()
   },
   "required": [
     "dashboard_id",
@@ -1184,54 +1015,26 @@ const schema47 = () => ({
   ],
   "additionalProperties": false
 });
-const schema48 = () => ({
+const schema111 = () => ({
+  "type": "integer",
+  "minimum": 1,
+  "maximum": 10000
+});
+const schema112 = () => ({
   "type": "object",
   "properties": {
-    "sourceModelId": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "activeWorkScheduleId": {
-      "type": "string"
-    },
-    "range": {
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "timeScale": {
-      "type": "string"
-    },
-    "time": {
-      "type": "number"
-    },
-    "speed": {
-      "type": "number"
-    },
-    "loop": {
-      "type": "boolean"
-    },
-    "playing": {
-      "type": "boolean"
-    },
-    "animationEnabled": {
-      "type": "boolean"
-    },
-    "animationSettings": {
-      "type": "object"
-    },
-    "selectedTasks": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "edited": {
-      "type": "boolean"
-    }
+    "sourceModelId": schema60(),
+    "activeWorkScheduleId": schema4(),
+    "range": schema113(),
+    "timeScale": schema4(),
+    "time": schema13(),
+    "speed": schema13(),
+    "loop": schema10(),
+    "playing": schema10(),
+    "animationEnabled": schema10(),
+    "animationSettings": schema33(),
+    "selectedTasks": schema26(),
+    "edited": schema10()
   },
   "required": [
     "sourceModelId",
@@ -1249,36 +1052,22 @@ const schema48 = () => ({
   ],
   "additionalProperties": false
 });
-const schema49 = () => ({
+const schema113 = () => ({
+  "type": [
+    "object",
+    "null"
+  ]
+});
+const schema114 = () => ({
   "type": "object",
   "properties": {
-    "lenses": {
-      "type": "array"
-    },
-    "activeId": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "matched": {
-      "type": "integer"
-    },
-    "hiddenIds": {
-      "type": "array",
-      "items": {
-        "type": "integer"
-      }
-    },
-    "counts": {
-      "type": "array"
-    },
-    "rule_members": {
-      "type": "array"
-    },
-    "legend": {
-      "type": "array"
-    }
+    "lenses": schema56(),
+    "activeId": schema60(),
+    "matched": schema25(),
+    "hiddenIds": schema27(),
+    "counts": schema56(),
+    "rule_members": schema56(),
+    "legend": schema56()
   },
   "required": [
     "lenses",
@@ -1291,18 +1080,12 @@ const schema49 = () => ({
   ],
   "additionalProperties": false
 });
-const schema50 = () => ({
+const schema115 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string"
-    },
-    "measurement": {
-      "type": "object"
-    },
-    "outcome": {
-      "type": "object"
-    }
+    "id": schema4(),
+    "measurement": schema33(),
+    "outcome": schema33()
   },
   "required": [
     "id",
@@ -1311,21 +1094,12 @@ const schema50 = () => ({
   ],
   "additionalProperties": false
 });
-const schema51 = () => ({
+const schema116 = () => ({
   "type": "object",
   "properties": {
-    "views": {
-      "type": "array"
-    },
-    "activeId": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "basketSize": {
-      "type": "integer"
-    }
+    "views": schema56(),
+    "activeId": schema60(),
+    "basketSize": schema25()
   },
   "required": [
     "views",
@@ -1334,27 +1108,22 @@ const schema51 = () => ({
   ],
   "additionalProperties": false
 });
-const schema52 = () => ({
+const schema117 = () => ({
+  "type": "integer",
+  "minimum": 150,
+  "maximum": 15000
+});
+const schema118 = () => ({
+  "type": "string",
+  "maxLength": 2000000
+});
+const schema119 = () => ({
   "type": "object",
   "properties": {
-    "state": {
-      "type": "string"
-    },
-    "current_view_id": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "played": {
-      "type": "integer"
-    },
-    "error": {
-      "type": [
-        "string",
-        "null"
-      ]
-    }
+    "state": schema4(),
+    "current_view_id": schema60(),
+    "played": schema25(),
+    "error": schema60()
   },
   "required": [
     "state",
@@ -1364,66 +1133,51 @@ const schema52 = () => ({
   ],
   "additionalProperties": false
 });
-const schema53 = () => ({
+const schema120 = () => ({
+  "type": "array",
+  "items": [
+    schema121(),
+    schema121(),
+    schema121(),
+    schema121()
+  ],
+  "minItems": 4,
+  "maxItems": 4
+});
+const schema121 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "maximum": 1
+});
+const schema122 = () => ({
+  "type": "integer",
+  "minimum": 1,
+  "maximum": 100
+});
+const schema123 = () => ({
+  "type": "number",
+  "minimum": -1000,
+  "maximum": 1000
+});
+const schema124 = () => ({
   "type": "object",
   "properties": {
-    "status": {
-      "type": "string"
-    },
-    "progress": {
-      "type": "number"
-    },
-    "phase": {
-      "type": "string"
-    },
-    "error": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "plane": {
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "display": {
-      "type": "object"
-    },
-    "hasDrawing": {
-      "type": "boolean"
-    },
-    "hasSvg": {
-      "type": "boolean"
-    },
-    "preset": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "overrides": {
-      "type": "array"
-    },
-    "overridesEnabled": {
-      "type": "boolean"
-    },
-    "measurements": {
-      "type": "array"
-    },
-    "polygons": {
-      "type": "array"
-    },
-    "text": {
-      "type": "array"
-    },
-    "clouds": {
-      "type": "array"
-    },
-    "tags": {
-      "type": "array"
-    }
+    "status": schema4(),
+    "progress": schema13(),
+    "phase": schema4(),
+    "error": schema60(),
+    "plane": schema113(),
+    "display": schema33(),
+    "hasDrawing": schema10(),
+    "hasSvg": schema10(),
+    "preset": schema60(),
+    "overrides": schema56(),
+    "overridesEnabled": schema10(),
+    "measurements": schema56(),
+    "polygons": schema56(),
+    "text": schema56(),
+    "clouds": schema56(),
+    "tags": schema56()
   },
   "required": [
     "status",
@@ -1445,31 +1199,31 @@ const schema53 = () => ({
   ],
   "additionalProperties": false
 });
-const schema54 = () => ({
+const schema125 = () => ({
+  "type": "array",
+  "items": [
+    schema15(),
+    schema15()
+  ],
+  "minItems": 2,
+  "maxItems": 2
+});
+const schema126 = () => ({
   "type": "object",
   "properties": {
-    "proposal_json": {
-      "type": "string",
-      "maxLength": 1000000
-    }
+    "proposal_json": schema66()
   },
   "required": [
     "proposal_json"
   ],
   "additionalProperties": false
 });
-const schema55 = () => ({
+const schema127 = () => ({
   "type": "object",
   "properties": {
-    "token": {
-      "type": "string"
-    },
-    "preview_json": {
-      "type": "string"
-    },
-    "revision": {
-      "type": "integer"
-    }
+    "token": schema4(),
+    "preview_json": schema4(),
+    "revision": schema25()
   },
   "required": [
     "token",
@@ -1478,41 +1232,31 @@ const schema55 = () => ({
   ],
   "additionalProperties": false
 });
-const schema56 = () => ({
+const schema128 = () => ({
   "type": "object",
   "properties": {
-    "token": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 100
-    }
+    "token": schema46()
   },
   "required": [
     "token"
   ],
   "additionalProperties": false
 });
-const schema57 = () => ({
+const schema129 = () => ({
   "type": "object",
   "properties": {
-    "native_json": {
-      "type": "string"
-    }
+    "native_json": schema4()
   },
   "required": [
     "native_json"
   ],
   "additionalProperties": false
 });
-const schema58 = () => ({
+const schema130 = () => ({
   "type": "object",
   "properties": {
-    "token": {
-      "type": "string"
-    },
-    "preview_json": {
-      "type": "string"
-    }
+    "token": schema4(),
+    "preview_json": schema4()
   },
   "required": [
     "token",
@@ -1520,53 +1264,54 @@ const schema58 = () => ({
   ],
   "additionalProperties": false
 });
-const schema59 = () => ({
+const schema131 = () => ({
+  "type": "string",
+  "enum": [
+    "undo",
+    "redo"
+  ]
+});
+const schema132 = () => ({
   "type": "object",
   "properties": {
-    "name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "name": schema22()
   },
   "required": [
     "name"
   ],
   "additionalProperties": false
 });
-const schema60 = () => ({
+const schema133 = () => ({
+  "artifact_id": schema4(),
+  "filename": schema4(),
+  "mime_type": schema4(),
+  "bytes": schema25()
+});
+const schema134 = () => ({
+  "type": "string",
+  "minLength": 1
+});
+const schema135 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 80
+});
+const schema136 = () => ({
   "type": "object",
   "properties": {
-    "offset": {
-      "type": "integer",
-      "minimum": 0,
-      "nullable": true
-    },
-    "page_revision": {
-      "type": "string",
-      "maxLength": 64,
-      "nullable": true
-    }
+    "offset": schema92(),
+    "page_revision": schema49()
   },
   "required": [],
   "additionalProperties": false
 });
-const schema61 = () => ({
+const schema137 = () => ({
+  "type": "string",
+  "maxLength": 64
+});
+const schema138 = () => ({
   "type": "object",
-  "properties": {
-    "artifact_id": {
-      "type": "string"
-    },
-    "filename": {
-      "type": "string"
-    },
-    "mime_type": {
-      "type": "string"
-    },
-    "bytes": {
-      "type": "integer"
-    }
-  },
+  "properties": schema133(),
   "required": [
     "artifact_id",
     "filename",
@@ -1575,27 +1320,32 @@ const schema61 = () => ({
   ],
   "additionalProperties": false
 });
-const schema62 = () => ({
+const schema139 = () => ({
+  "type": "string",
+  "enum": [
+    "mesh",
+    "net",
+    "gross",
+    "unqualified"
+  ]
+});
+const schema140 = () => ({
+  "type": "string",
+  "maxLength": 200000
+});
+const schema141 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 240
+});
+const schema142 = () => ({
   "type": "object",
   "properties": {
-    "revision": {
-      "type": "integer"
-    },
-    "clipRange": {
-      "type": "number"
-    },
-    "overall": {
-      "type": "object"
-    },
-    "assets": {
-      "type": "array"
-    },
-    "withinTolerance": {
-      "type": [
-        "object",
-        "null"
-      ]
-    }
+    "revision": schema25(),
+    "clipRange": schema13(),
+    "overall": schema33(),
+    "assets": schema56(),
+    "withinTolerance": schema113()
   },
   "required": [
     "revision",
@@ -1606,28 +1356,14 @@ const schema62 = () => ({
   ],
   "additionalProperties": false
 });
-const schema63 = () => ({
+const schema143 = () => ({
   "type": "object",
   "properties": {
-    "model_id": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "edited": {
-      "type": "boolean"
-    },
-    "undo": {
-      "type": "integer"
-    },
-    "redo": {
-      "type": "integer"
-    },
-    "task_count": {
-      "type": "integer",
-      "minimum": 0
-    }
+    "model_id": schema60(),
+    "edited": schema10(),
+    "undo": schema25(),
+    "redo": schema25(),
+    "task_count": schema34()
   },
   "required": [
     "model_id",
@@ -1638,31 +1374,111 @@ const schema63 = () => ({
   ],
   "additionalProperties": false
 });
-const schema64 = () => ({
+const schema144 = () => ({
+  "type": "string",
+  "minLength": 10,
+  "maxLength": 40
+});
+const schema145 = () => ({
+  "type": "string",
+  "maxLength": 40
+});
+const schema146 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "maximum": 36500
+});
+const schema147 = () => ({
+  "type": "string",
+  "minLength": 2,
+  "maxLength": 1000000
+});
+const schema148 = () => ({
   "type": "object",
   "properties": {
-    "action": {
-      "type": "string",
-      "enum": [
-        "undo",
-        "redo"
-      ]
-    }
+    "action": schema131()
   },
   "required": [
     "action"
   ],
   "additionalProperties": false
 });
-const schema65 = () => ({
+const schema149 = () => ({
   "type": "object",
   "properties": {
-    "native_json": {
-      "type": "string"
+    "representationPolicy": {
+      "type": "string",
+      "enum": [
+        "preserve",
+        "evaluatedOccurrence"
+      ]
     },
-    "text": {
-      "type": "string"
-    }
+    "kind": {
+      "type": "string",
+      "enum": [
+        "existingUv",
+        "planar",
+        "box"
+      ]
+    },
+    "plane": {
+      "type": "string",
+      "enum": [
+        "xy",
+        "xz",
+        "yz"
+      ]
+    },
+    "repeatU": schema150(),
+    "repeatV": schema150(),
+    "tileWidth": schema151(),
+    "tileHeight": schema151(),
+    "tileDepth": schema151(),
+    "rotationDegrees": schema152(),
+    "offsetU": schema15(),
+    "offsetV": schema15(),
+    "offsetW": schema15(),
+    "repeatS": schema10(),
+    "repeatT": schema10()
+  },
+  "required": [
+    "representationPolicy",
+    "kind",
+    "plane",
+    "repeatU",
+    "repeatV",
+    "tileWidth",
+    "tileHeight",
+    "tileDepth",
+    "rotationDegrees",
+    "offsetU",
+    "offsetV",
+    "offsetW",
+    "repeatS",
+    "repeatT"
+  ],
+  "additionalProperties": false
+});
+const schema150 = () => ({
+  "type": "number",
+  "exclusiveMinimum": 0,
+  "maximum": 10000
+});
+const schema151 = () => ({
+  "type": "number",
+  "exclusiveMinimum": 0,
+  "maximum": 1000000
+});
+const schema152 = () => ({
+  "type": "number",
+  "minimum": -360,
+  "maximum": 360
+});
+const schema153 = () => ({
+  "type": "object",
+  "properties": {
+    "native_json": schema4(),
+    "text": schema4()
   },
   "required": [
     "native_json",
@@ -1670,7 +1486,7 @@ const schema65 = () => ({
   ],
   "additionalProperties": false
 });
-const schema66 = () => ({
+const schema154 = () => ({
   "type": "object",
   "properties": {
     "global_id": {
@@ -1686,65 +1502,39 @@ const schema66 = () => ({
   "required": [],
   "additionalProperties": false
 });
-const schema67 = () => ({
+const schema155 = () => ({
+  "type": "string",
+  "description": "Property name within the pset."
+});
+const schema156 = () => ({
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 100,
+  "uniqueItems": true,
+  "items": schema22()
+});
+const schema157 = () => ({
   "type": "object",
   "properties": {
-    "theme": {
-      "type": "string"
-    },
-    "themePreference": {
-      "type": "string",
-      "enum": [
-        "system",
-        "light",
-        "dark"
-      ]
-    },
-    "navigationPreset": {
-      "type": "string"
-    },
-    "wheelZoomSensitivity": {
-      "type": "string"
-    },
-    "hoverTooltips": {
-      "type": "boolean"
-    },
-    "performanceStats": {
-      "type": "boolean"
-    },
-    "visualEnhancements": {
-      "type": "boolean"
-    },
-    "centreline": {
-      "type": "boolean"
-    },
-    "ribbonCollapsed": {
-      "type": "boolean"
-    },
-    "ribbonContext": {
-      "type": "boolean"
-    },
-    "geometryMode": {
-      "type": "string"
-    },
-    "mergeLayers": {
-      "type": "boolean"
-    },
-    "geometryPendingReload": {
-      "type": "boolean"
-    },
-    "mergeLayersPendingReload": {
-      "type": "boolean"
-    },
+    "theme": schema4(),
+    "themePreference": schema158(),
+    "navigationPreset": schema4(),
+    "wheelZoomSensitivity": schema4(),
+    "hoverTooltips": schema10(),
+    "performanceStats": schema10(),
+    "visualEnhancements": schema10(),
+    "centreline": schema10(),
+    "ribbonCollapsed": schema10(),
+    "ribbonContext": schema10(),
+    "geometryMode": schema4(),
+    "mergeLayers": schema10(),
+    "geometryPendingReload": schema10(),
+    "mergeLayersPendingReload": schema10(),
     "unitOverrides": {
       "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      }
+      "additionalProperties": schema4()
     },
-    "persistence": {
-      "type": "string"
-    }
+    "persistence": schema4()
   },
   "required": [
     "theme",
@@ -1766,21 +1556,95 @@ const schema67 = () => ({
   ],
   "additionalProperties": false
 });
-const schema68 = () => ({
+const schema158 = () => ({
+  "type": "string",
+  "enum": [
+    "system",
+    "light",
+    "dark"
+  ]
+});
+const schema159 = () => ({
   "type": "object",
   "properties": {
-    "active": {
-      "type": [
-        "object",
-        "null"
+    "strategy": {
+      "type": "string",
+      "enum": [
+        "IfcBuildingStorey",
+        "IfcBuilding",
+        "IfcElement"
       ]
     },
-    "enabled": {
-      "type": "boolean"
+    "startDate": schema144(),
+    "daysPerGroup": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 36500
     },
-    "templates": {
-      "type": "array"
+    "lagDays": schema146(),
+    "order": {
+      "type": "string",
+      "enum": [
+        "bottom-up",
+        "top-down"
+      ]
+    },
+    "skipEmptyGroups": schema10(),
+    "linkSequences": schema10(),
+    "scheduleName": schema70(),
+    "predefinedType": schema46(),
+    "heightTolerance": schema151(),
+    "elementZSubgroup": {
+      "type": "string",
+      "enum": [
+        "none",
+        "class",
+        "type",
+        "name"
+      ]
     }
+  },
+  "required": [
+    "strategy",
+    "startDate",
+    "daysPerGroup",
+    "lagDays",
+    "order",
+    "skipEmptyGroups",
+    "linkSequences",
+    "scheduleName",
+    "predefinedType",
+    "heightTolerance",
+    "elementZSubgroup"
+  ],
+  "additionalProperties": false
+});
+const schema160 = () => ({
+  "type": "string",
+  "maxLength": 50000
+});
+const schema161 = () => ({
+  "type": "number",
+  "minimum": 6,
+  "maximum": 96
+});
+const schema162 = () => ({
+  "type": "string",
+  "enum": [
+    "measure",
+    "polygon",
+    "text",
+    "cloud",
+    "tag",
+    "dimension"
+  ]
+});
+const schema163 = () => ({
+  "type": "object",
+  "properties": {
+    "active": schema113(),
+    "enabled": schema10(),
+    "templates": schema56()
   },
   "required": [
     "active",
@@ -1789,53 +1653,64 @@ const schema68 = () => ({
   ],
   "additionalProperties": false
 });
-const schema69 = () => ({
+const schema164 = () => ({
+  "type": "string",
+  "enum": [
+    "wall",
+    "slab",
+    "beam",
+    "column",
+    "door",
+    "window",
+    "space",
+    "roof",
+    "plate",
+    "member"
+  ]
+});
+const schema165 = () => ({
+  "type": "string",
+  "maxLength": 240
+});
+const schema166 = () => ({
+  "type": "string",
+  "enum": [
+    "rectangle",
+    "polygon"
+  ]
+});
+const schema167 = () => ({
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 4096
+});
+const schema168 = () => ({
   "type": "object",
   "properties": {
-    "respect_work_calendar": {
-      "type": "boolean"
-    }
+    "respect_work_calendar": schema10()
   },
   "required": [
     "respect_work_calendar"
   ],
   "additionalProperties": false
 });
-const schema70 = () => ({
+const schema169 = () => ({
   "type": "object",
   "properties": {
-    "ifc_type": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "ifc_type": schema22()
   },
   "required": [
     "ifc_type"
   ],
   "additionalProperties": false
 });
-const schema71 = () => ({
+const schema170 = () => ({
   "type": "object",
   "properties": {
-    "refs": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "hierarchy_refs": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "total": {
-      "type": "integer"
-    },
-    "hierarchy_total": {
-      "type": "integer"
-    }
+    "refs": schema26(),
+    "hierarchy_refs": schema26(),
+    "total": schema25(),
+    "hierarchy_total": schema25()
   },
   "required": [
     "refs",
@@ -1845,18 +1720,23 @@ const schema71 = () => ({
   ],
   "additionalProperties": false
 });
-const schema72 = () => ({
+const schema171 = () => ({
+  "type": "array",
+  "items": schema121(),
+  "minItems": 4,
+  "maxItems": 4,
+  "nullable": true
+});
+const schema172 = () => ({
+  "type": "number",
+  "nullable": true
+});
+const schema173 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string"
-    },
-    "annotation_json": {
-      "type": "string"
-    },
-    "persistence": {
-      "type": "string"
-    }
+    "id": schema4(),
+    "annotation_json": schema4(),
+    "persistence": schema4()
   },
   "required": [
     "id",
@@ -1865,30 +1745,15 @@ const schema72 = () => ({
   ],
   "additionalProperties": false
 });
-const schema73 = () => ({
+const schema174 = () => ({
   "type": "object",
   "properties": {
-    "mode": {
-      "type": "string"
-    },
-    "angle_kind": {
-      "type": "string"
-    },
-    "snap": {
-      "type": "boolean"
-    },
-    "geo_readout": {
-      "type": "boolean"
-    },
-    "visible": {
-      "type": "boolean"
-    },
-    "placed_point": {
-      "type": [
-        "object",
-        "null"
-      ]
-    }
+    "mode": schema4(),
+    "angle_kind": schema4(),
+    "snap": schema10(),
+    "geo_readout": schema10(),
+    "visible": schema10(),
+    "placed_point": schema113()
   },
   "required": [
     "mode",
@@ -1900,15 +1765,11 @@ const schema73 = () => ({
   ],
   "additionalProperties": false
 });
-const schema74 = () => ({
+const schema175 = () => ({
   "type": "object",
   "properties": {
-    "measurement": {
-      "type": "object"
-    },
-    "outcome": {
-      "type": "object"
-    }
+    "measurement": schema33(),
+    "outcome": schema33()
   },
   "required": [
     "measurement",
@@ -1916,37 +1777,65 @@ const schema74 = () => ({
   ],
   "additionalProperties": false
 });
-const schema75 = () => ({
+const schema176 = () => ({
+  "type": "array",
+  "items": schema40(),
+  "minItems": 2,
+  "maxItems": 2
+});
+const schema177 = () => ({
+  "type": "string",
+  "minLength": 2,
+  "maxLength": 200000
+});
+const schema178 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "maximum": 1000000
+});
+const schema179 = () => ({
+  "type": "string",
+  "enum": [
+    "open",
+    "resolved",
+    "accepted"
+  ]
+});
+const schema180 = () => ({
+  "type": "string",
+  "nullable": true,
+  "maxLength": 20000
+});
+const schema181 = () => ({
+  "type": "array",
+  "maxItems": 50000,
+  "uniqueItems": true,
+  "items": schema22()
+});
+const schema182 = () => ({
+  "type": "string",
+  "maxLength": 10000000
+});
+const schema183 = () => ({
+  "type": "string",
+  "enum": [
+    "IFC2X3",
+    "IFC4",
+    "IFC4X3"
+  ]
+});
+const schema184 = () => ({
+  "type": "string",
+  "enum": [
+    "trim",
+    "whole"
+  ]
+});
+const schema185 = () => ({
   "type": "object",
   "properties": {
-    "artifact": {
-      "type": "object",
-      "properties": {
-        "artifact_id": {
-          "type": "string"
-        },
-        "filename": {
-          "type": "string"
-        },
-        "mime_type": {
-          "type": "string"
-        },
-        "bytes": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "required": [
-        "artifact_id",
-        "filename",
-        "mime_type",
-        "bytes"
-      ],
-      "additionalProperties": false
-    },
-    "diagnostics_json": {
-      "type": "string"
-    }
+    "artifact": schema107(),
+    "diagnostics_json": schema4()
   },
   "required": [
     "artifact",
@@ -1954,554 +1843,223 @@ const schema75 = () => ({
   ],
   "additionalProperties": false
 });
-const schema76 = () => ({
+const schema186 = () => ({
   "type": "object",
   "properties": {
-    "target_model_id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 200
-    }
+    "target_model_id": schema22()
   },
   "required": [
     "target_model_id"
   ],
   "additionalProperties": false
 });
-const schema77 = () => ({
+const schema187 = () => ({
   "type": "object",
   "properties": {
-    "settings": {
-      "type": "object",
-      "properties": {
-        "preparationDays": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 36500
-        },
-        "rampInFraction": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 0.5
-        },
-        "fadeOutFraction": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 0.5
-        },
-        "showPreparationGhost": {
-          "type": "boolean"
-        },
-        "colorizeByTaskType": {
-          "type": "boolean"
-        },
-        "paletteIntensity": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "animateDemolition": {
-          "type": "boolean"
-        },
-        "hideBeforePreparation": {
-          "type": "boolean"
-        },
-        "hideUntaskedProducts": {
-          "type": "boolean"
-        },
-        "showCompletedTint": {
-          "type": "boolean"
-        },
-        "palette": {
-          "type": "object",
-          "properties": {
-            "ATTENDANCE": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "CONSTRUCTION": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "DEMOLITION": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "DISMANTLE": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "DISPOSAL": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "INSTALLATION": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "LOGISTIC": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "MAINTENANCE": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "MOVE": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "OPERATION": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "REMOVAL": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "RENOVATION": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "USERDEFINED": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "NOTDEFINED": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "PREPARATION": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            },
-            "COMPLETED": {
-              "type": "array",
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ],
-              "minItems": 4,
-              "maxItems": 4
-            }
-          },
-          "required": [
-            "ATTENDANCE",
-            "CONSTRUCTION",
-            "DEMOLITION",
-            "DISMANTLE",
-            "DISPOSAL",
-            "INSTALLATION",
-            "LOGISTIC",
-            "MAINTENANCE",
-            "MOVE",
-            "OPERATION",
-            "REMOVAL",
-            "RENOVATION",
-            "USERDEFINED",
-            "NOTDEFINED",
-            "PREPARATION",
-            "COMPLETED"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "preparationDays",
-        "rampInFraction",
-        "fadeOutFraction",
-        "showPreparationGhost",
-        "colorizeByTaskType",
-        "paletteIntensity",
-        "animateDemolition",
-        "hideBeforePreparation",
-        "hideUntaskedProducts",
-        "showCompletedTint",
-        "palette"
-      ],
-      "additionalProperties": false
-    }
+    "settings": schema188()
   },
   "required": [
     "settings"
   ],
   "additionalProperties": false
 });
-const schema78 = () => ({
+const schema188 = () => ({
   "type": "object",
   "properties": {
-    "token": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 100
-    },
-    "version": {
-      "type": "integer",
-      "minimum": 0
+    "preparationDays": schema146(),
+    "rampInFraction": schema189(),
+    "fadeOutFraction": schema189(),
+    "showPreparationGhost": schema10(),
+    "colorizeByTaskType": schema10(),
+    "paletteIntensity": schema121(),
+    "animateDemolition": schema10(),
+    "hideBeforePreparation": schema10(),
+    "hideUntaskedProducts": schema10(),
+    "showCompletedTint": schema10(),
+    "palette": {
+      "type": "object",
+      "properties": {
+        "ATTENDANCE": schema120(),
+        "CONSTRUCTION": schema120(),
+        "DEMOLITION": schema120(),
+        "DISMANTLE": schema120(),
+        "DISPOSAL": schema120(),
+        "INSTALLATION": schema120(),
+        "LOGISTIC": schema120(),
+        "MAINTENANCE": schema120(),
+        "MOVE": schema120(),
+        "OPERATION": schema120(),
+        "REMOVAL": schema120(),
+        "RENOVATION": schema120(),
+        "USERDEFINED": schema120(),
+        "NOTDEFINED": schema120(),
+        "PREPARATION": schema120(),
+        "COMPLETED": schema120()
+      },
+      "required": [
+        "ATTENDANCE",
+        "CONSTRUCTION",
+        "DEMOLITION",
+        "DISMANTLE",
+        "DISPOSAL",
+        "INSTALLATION",
+        "LOGISTIC",
+        "MAINTENANCE",
+        "MOVE",
+        "OPERATION",
+        "REMOVAL",
+        "RENOVATION",
+        "USERDEFINED",
+        "NOTDEFINED",
+        "PREPARATION",
+        "COMPLETED"
+      ],
+      "additionalProperties": false
     }
+  },
+  "required": [
+    "preparationDays",
+    "rampInFraction",
+    "fadeOutFraction",
+    "showPreparationGhost",
+    "colorizeByTaskType",
+    "paletteIntensity",
+    "animateDemolition",
+    "hideBeforePreparation",
+    "hideUntaskedProducts",
+    "showCompletedTint",
+    "palette"
+  ],
+  "additionalProperties": false
+});
+const schema189 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "maximum": 0.5
+});
+const schema190 = () => ({
+  "type": "string",
+  "minLength": 2,
+  "maxLength": 100000
+});
+const schema191 = () => ({
+  "type": "string",
+  "const": "current-view"
+});
+const schema192 = () => ({
+  "type": "integer",
+  "minimum": 1,
+  "maximum": 1000000
+});
+const schema193 = () => ({
+  "type": "array",
+  "maxItems": 100000,
+  "uniqueItems": true,
+  "items": schema5(),
+  "minItems": 1
+});
+const schema194 = () => ({
+  "type": "array",
+  "maxItems": 100000,
+  "uniqueItems": true,
+  "items": schema5()
+});
+const schema195 = () => ({
+  "type": "array",
+  "maxItems": 1000,
+  "uniqueItems": true,
+  "items": {
+    "type": "string",
+    "pattern": "^Ifc[A-Za-z0-9]+$"
+  }
+});
+const schema196 = () => ({
+  "type": "object",
+  "properties": {
+    "IfcRelVoidsElement": schema10(),
+    "IfcRelFillsElement": schema10(),
+    "IfcRelAggregates": schema197(),
+    "IfcRelNests": schema197(),
+    "IfcRelDefinesByType": schema10(),
+    "IfcRelAssociatesMaterial": schema10(),
+    "IfcRelContainedInSpatialStructure": schema10(),
+    "IfcRelDefinesByProperties": schema10(),
+    "IfcRelConnectsPathElementsDepth": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    }
+  },
+  "required": [
+    "IfcRelVoidsElement",
+    "IfcRelFillsElement",
+    "IfcRelAggregates",
+    "IfcRelNests",
+    "IfcRelDefinesByType",
+    "IfcRelAssociatesMaterial",
+    "IfcRelContainedInSpatialStructure",
+    "IfcRelDefinesByProperties",
+    "IfcRelConnectsPathElementsDepth"
+  ],
+  "additionalProperties": false
+});
+const schema197 = () => ({
+  "type": "string",
+  "enum": [
+    "up",
+    "down",
+    "both",
+    "none"
+  ]
+});
+const schema198 = () => ({
+  "type": "object",
+  "properties": {
+    "names": schema10(),
+    "otherNames": schema10(),
+    "globalIds": schema10(),
+    "propertySets": schema10(),
+    "rootPlacementPosition": schema10(),
+    "georeferencing": schema10(),
+    "currency": schema10()
+  },
+  "required": [
+    "names",
+    "otherNames",
+    "globalIds",
+    "propertySets",
+    "rootPlacementPosition",
+    "georeferencing",
+    "currency"
+  ],
+  "additionalProperties": false
+});
+const schema199 = () => ({
+  "type": "array",
+  "minItems": 2,
+  "maxItems": 2,
+  "items": [
+    schema121(),
+    schema121()
+  ]
+});
+const schema200 = () => ({
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 1000,
+  "uniqueItems": true,
+  "items": schema5()
+});
+const schema201 = () => ({
+  "type": "integer",
+  "minimum": 0,
+  "maximum": 10000000
+});
+const schema202 = () => ({
+  "type": "object",
+  "properties": {
+    "token": schema46(),
+    "version": schema34()
   },
   "required": [
     "token",
@@ -2509,19 +2067,33 @@ const schema78 = () => ({
   ],
   "additionalProperties": false
 });
-const schema79 = () => ({
+const schema203 = () => ({
+  "type": "string",
+  "enum": [
+    "fit",
+    "check"
+  ]
+});
+const schema204 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "maximum": 10000000
+});
+const schema205 = () => ({
+  "type": "number",
+  "exclusiveMinimum": 0,
+  "maximum": 0.5
+});
+const schema206 = () => ({
+  "type": "integer",
+  "minimum": 3,
+  "maximum": 1000000
+});
+const schema207 = () => ({
   "type": "object",
   "properties": {
-    "x": {
-      "type": "number",
-      "minimum": 0,
-      "exclusiveMaximum": 1
-    },
-    "y": {
-      "type": "number",
-      "minimum": 0,
-      "exclusiveMaximum": 1
-    }
+    "x": schema208(),
+    "y": schema208()
   },
   "required": [
     "x",
@@ -2529,24 +2101,19 @@ const schema79 = () => ({
   ],
   "additionalProperties": false
 });
-const schema80 = () => ({
+const schema208 = () => ({
+  "type": "number",
+  "minimum": 0,
+  "exclusiveMaximum": 1
+});
+const schema209 = () => ({
   "type": "object",
   "properties": {
-    "hit_json": {
-      "type": "string"
-    },
-    "ref_json": {
-      "type": "string"
-    },
-    "reason": {
-      "type": "string"
-    },
-    "width_css": {
-      "type": "number"
-    },
-    "height_css": {
-      "type": "number"
-    }
+    "hit_json": schema4(),
+    "ref_json": schema4(),
+    "reason": schema4(),
+    "width_css": schema13(),
+    "height_css": schema13()
   },
   "required": [
     "hit_json",
@@ -2557,24 +2124,13 @@ const schema80 = () => ({
   ],
   "additionalProperties": false
 });
-const schema81 = () => ({
+const schema210 = () => ({
   "type": "object",
   "properties": {
-    "id": {
-      "type": "string"
-    },
-    "revision": {
-      "type": "string"
-    },
-    "block_id": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "blocks": {
-      "type": "integer"
-    }
+    "id": schema4(),
+    "revision": schema4(),
+    "block_id": schema60(),
+    "blocks": schema25()
   },
   "required": [
     "id",
@@ -2612,7 +2168,7 @@ export const operationContracts: readonly OperationContract[] = [
       "selection"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
+    "inputSchema": schema6(),
     "outputSchema": schema2(),
     "result": "value",
     "implementation": "sdk",
@@ -2646,8 +2202,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema4(),
+    "inputSchema": schema6(),
+    "outputSchema": schema8(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2663,8 +2219,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema4(),
+    "inputSchema": schema6(),
+    "outputSchema": schema8(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2680,8 +2236,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema4(),
+    "inputSchema": schema6(),
+    "outputSchema": schema8(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2698,7 +2254,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2714,13 +2270,11 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
+    "inputSchema": schema6(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "dispatched": {
-          "type": "boolean"
-        }
+        "dispatched": schema10()
       },
       "required": [
         "dispatched"
@@ -2744,7 +2298,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema6(),
+    "outputSchema": schema11(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2770,82 +2324,16 @@ export const operationContracts: readonly OperationContract[] = [
             "orthographic"
           ]
         },
-        "position": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3,
-          "nullable": true
-        },
-        "target": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3,
-          "nullable": true
-        },
-        "up": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3,
-          "nullable": true
-        }
+        "position": schema14(),
+        "target": schema14(),
+        "up": schema14()
       },
       "required": [
         "mode"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema6(),
+    "outputSchema": schema11(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2865,7 +2353,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema7(),
+    "outputSchema": schema16(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2889,43 +2377,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "planes": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "axis": {
-                "type": "string",
-                "enum": [
-                  "x",
-                  "y",
-                  "z"
-                ]
-              },
-              "position": {
-                "type": "number"
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "flipped": {
-                "type": "boolean"
-              },
-              "id": {
-                "type": "string",
-                "nullable": true
-              },
-              "name": {
-                "type": "string",
-                "nullable": true
-              }
-            },
-            "required": [
-              "axis",
-              "position",
-              "enabled",
-              "flipped"
-            ],
-            "additionalProperties": false
-          },
+          "items": schema18(),
           "maxItems": 8
         }
       },
@@ -2934,7 +2386,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema7(),
+    "outputSchema": schema16(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -2953,94 +2405,17 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "axis": {
-          "type": "string",
-          "enum": [
-            "x",
-            "y",
-            "z"
-          ]
-        },
-        "position": {
-          "type": "number"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "flipped": {
-          "type": "boolean"
-        },
-        "id": {
-          "type": "string",
-          "nullable": true
-        },
-        "name": {
-          "type": "string",
-          "nullable": true
-        }
-      },
-      "required": [
-        "axis",
-        "position",
-        "enabled",
-        "flipped"
-      ],
-      "additionalProperties": false
-    },
+    "inputSchema": schema18(),
     "outputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+            schema4(),
+            schema20()
           ]
         },
-        "planes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "axis": {
-                "type": "string",
-                "enum": [
-                  "x",
-                  "y",
-                  "z"
-                ]
-              },
-              "position": {
-                "type": "number"
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "flipped": {
-                "type": "boolean"
-              },
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "axis",
-              "position",
-              "enabled",
-              "flipped"
-            ],
-            "additionalProperties": false
-          }
-        }
+        "planes": schema16()
       },
       "required": [
         "id",
@@ -3066,14 +2441,10 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
-      "properties": {
-        "removed": {
-          "type": "boolean"
-        }
-      },
+      "properties": schema23(),
       "required": [
         "removed"
       ],
@@ -3097,18 +2468,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_ids": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "maxItems": 1000
-        },
-        "color": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        }
+        "express_ids": schema7(),
+        "color": schema24()
       },
       "required": [
         "express_ids",
@@ -3119,29 +2480,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "applied": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "modelId": {
-                "type": "string"
-              },
-              "expressId": {
-                "type": "integer",
-                "minimum": 1
-              }
-            },
-            "required": [
-              "modelId",
-              "expressId"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "color": {
-          "type": "string"
-        }
+        "applied": schema2(),
+        "color": schema4()
       },
       "required": [
         "applied",
@@ -3164,8 +2504,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema4(),
+    "inputSchema": schema6(),
+    "outputSchema": schema8(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -3182,7 +2522,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "sdk",
     "module": "view",
@@ -3204,42 +2544,14 @@ export const operationContracts: readonly OperationContract[] = [
       "items": {
         "type": "object",
         "properties": {
-          "expressId": {
-            "type": "integer"
-          },
-          "globalId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "isMilestone": {
-            "type": "boolean"
-          },
-          "childGlobalIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "productExpressIds": {
-            "type": "array",
-            "items": {
-              "type": "integer"
-            }
-          },
-          "productGlobalIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "controllingScheduleGlobalIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
+          "expressId": schema25(),
+          "globalId": schema4(),
+          "name": schema4(),
+          "isMilestone": schema10(),
+          "childGlobalIds": schema26(),
+          "productExpressIds": schema27(),
+          "productGlobalIds": schema26(),
+          "controllingScheduleGlobalIds": schema26()
         },
         "required": [
           "expressId",
@@ -3275,24 +2587,11 @@ export const operationContracts: readonly OperationContract[] = [
       "items": {
         "type": "object",
         "properties": {
-          "expressId": {
-            "type": "integer"
-          },
-          "globalId": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "taskGlobalIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
+          "expressId": schema25(),
+          "globalId": schema4(),
+          "kind": schema4(),
+          "name": schema4(),
+          "taskGlobalIds": schema26()
         },
         "required": [
           "expressId",
@@ -3325,18 +2624,10 @@ export const operationContracts: readonly OperationContract[] = [
       "items": {
         "type": "object",
         "properties": {
-          "globalId": {
-            "type": "string"
-          },
-          "relatingTaskGlobalId": {
-            "type": "string"
-          },
-          "relatedTaskGlobalId": {
-            "type": "string"
-          },
-          "sequenceType": {
-            "type": "string"
-          }
+          "globalId": schema4(),
+          "relatingTaskGlobalId": schema4(),
+          "relatedTaskGlobalId": schema4(),
+          "sequenceType": schema4()
         },
         "required": [
           "globalId",
@@ -3363,7 +2654,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema9(),
+    "outputSchema": schema28(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3380,7 +2671,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema9(),
+    "outputSchema": schema28(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3397,7 +2688,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema9(),
+    "outputSchema": schema28(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3414,7 +2705,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema10(),
+    "outputSchema": schema29(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3431,7 +2722,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema10(),
+    "outputSchema": schema29(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3448,7 +2739,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema10(),
+    "outputSchema": schema29(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3465,7 +2756,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema10(),
+    "outputSchema": schema29(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3482,7 +2773,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema10(),
+    "outputSchema": schema29(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3499,7 +2790,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema10(),
+    "outputSchema": schema29(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3516,7 +2807,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema11(),
+    "outputSchema": schema30(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3533,7 +2824,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema11(),
+    "outputSchema": schema30(),
     "result": "value",
     "implementation": "sdk",
     "module": "reads",
@@ -3550,7 +2841,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema12(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3581,7 +2872,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema12(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3612,7 +2903,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema12(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3643,7 +2934,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema12(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3674,7 +2965,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema12(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3705,7 +2996,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema12(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3722,8 +3013,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema12(),
+    "inputSchema": schema32(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3740,8 +3031,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema12(),
+    "inputSchema": schema32(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3758,8 +3049,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema12(),
+    "inputSchema": schema32(),
+    "outputSchema": schema31(),
     "result": "value",
     "implementation": "native-store",
     "module": "environment",
@@ -3792,24 +3083,15 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "source": {
-          "type": "object"
-        },
+        "source": schema33(),
         "modelInfo": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "modelId": {
-                "type": "string"
-              },
-              "schemaVersion": {
-                "type": "string"
-              },
-              "entityCount": {
-                "type": "integer",
-                "minimum": 0
-              }
+              "modelId": schema4(),
+              "schemaVersion": schema4(),
+              "entityCount": schema34()
             },
             "required": [
               "modelId",
@@ -3819,18 +3101,9 @@ export const operationContracts: readonly OperationContract[] = [
             "additionalProperties": false
           }
         },
-        "timestamp": {
-          "type": "string"
-        },
-        "summary": {
-          "type": "object"
-        },
-        "specificationResults": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
+        "timestamp": schema4(),
+        "summary": schema33(),
+        "specificationResults": schema35()
       },
       "required": [
         "source",
@@ -3857,7 +3130,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema14(),
+    "outputSchema": schema36(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -3876,50 +3149,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "start": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "end": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        }
+        "start": schema40(),
+        "end": schema40()
       },
       "required": [
         "start",
@@ -3927,80 +3158,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "start": {
-          "type": "object",
-          "properties": {
-            "x": {
-              "type": "number"
-            },
-            "y": {
-              "type": "number"
-            },
-            "z": {
-              "type": "number"
-            },
-            "screenX": {
-              "type": "number"
-            },
-            "screenY": {
-              "type": "number"
-            }
-          },
-          "required": [
-            "x",
-            "y",
-            "z",
-            "screenX",
-            "screenY"
-          ],
-          "additionalProperties": false
-        },
-        "end": {
-          "type": "object",
-          "properties": {
-            "x": {
-              "type": "number"
-            },
-            "y": {
-              "type": "number"
-            },
-            "z": {
-              "type": "number"
-            },
-            "screenX": {
-              "type": "number"
-            },
-            "screenY": {
-              "type": "number"
-            }
-          },
-          "required": [
-            "x",
-            "y",
-            "z",
-            "screenX",
-            "screenY"
-          ],
-          "additionalProperties": false
-        },
-        "distance": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "start",
-        "end",
-        "distance"
-      ],
-      "additionalProperties": false
-    },
+    "outputSchema": schema37(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -4021,34 +3179,11 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "points": {
           "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 3,
-            "maxItems": 3
-          },
+          "items": schema40(),
           "minItems": 2,
           "maxItems": 1000
         },
-        "closed": {
-          "type": "boolean"
-        }
+        "closed": schema10()
       },
       "required": [
         "points",
@@ -4056,58 +3191,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "points": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "x": {
-                "type": "number"
-              },
-              "y": {
-                "type": "number"
-              },
-              "z": {
-                "type": "number"
-              },
-              "screenX": {
-                "type": "number"
-              },
-              "screenY": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "x",
-              "y",
-              "z",
-              "screenX",
-              "screenY"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "closed": {
-          "type": "boolean"
-        },
-        "length": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "id",
-        "points",
-        "closed",
-        "length"
-      ],
-      "additionalProperties": false
-    },
+    "outputSchema": schema39(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -4123,8 +3207,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -4141,7 +3225,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema14(),
+    "outputSchema": schema36(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -4157,8 +3241,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema16(),
-    "outputSchema": schema14(),
+    "inputSchema": schema43(),
+    "outputSchema": schema36(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -4175,7 +3259,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema14(),
+    "outputSchema": schema36(),
     "result": "value",
     "implementation": "native-store",
     "module": "measurements",
@@ -4192,7 +3276,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema17(),
+    "outputSchema": schema44(),
     "result": "value",
     "implementation": "native-store",
     "module": "pointclouds",
@@ -4228,7 +3312,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema17(),
+    "outputSchema": schema44(),
     "result": "value",
     "implementation": "native-store",
     "module": "pointclouds",
@@ -4258,7 +3342,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema17(),
+    "outputSchema": schema44(),
     "result": "value",
     "implementation": "native-store",
     "module": "pointclouds",
@@ -4288,7 +3372,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema17(),
+    "outputSchema": schema44(),
     "result": "value",
     "implementation": "native-store",
     "module": "pointclouds",
@@ -4307,16 +3391,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
+        "enabled": schema10()
       },
       "required": [
         "enabled"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema17(),
+    "outputSchema": schema44(),
     "result": "value",
     "implementation": "native-store",
     "module": "pointclouds",
@@ -4337,11 +3419,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "words": {
           "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 4294967295
-          },
+          "items": schema45(),
           "minItems": 8,
           "maxItems": 8
         }
@@ -4351,7 +3429,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema17(),
+    "outputSchema": schema44(),
     "result": "value",
     "implementation": "native-store",
     "module": "pointclouds",
@@ -4377,26 +3455,10 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "a": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 500
-              },
-              "b": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 500
-              },
+              "id": schema46(),
+              "name": schema22(),
+              "a": schema47(),
+              "b": schema47(),
               "mode": {
                 "type": "string",
                 "enum": [
@@ -4404,16 +3466,8 @@ export const operationContracts: readonly OperationContract[] = [
                   "clearance"
                 ]
               },
-              "tolerance": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 10
-              },
-              "clearance": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 10
-              }
+              "tolerance": schema48(),
+              "clearance": schema48()
             },
             "required": [
               "id",
@@ -4436,25 +3490,14 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "result": {
-          "type": "object"
-        },
+        "result": schema33(),
         "groups": {
           "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            },
-            {
-              "type": "object"
-            }
+            schema35(),
+            schema33()
           ]
         },
-        "model_id": {
-          "type": "string"
-        }
+        "model_id": schema4()
       },
       "required": [
         "result",
@@ -4481,29 +3524,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 20
-        },
-        "comment_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "topic_id": schema22(),
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema50(),
+        "comment_id": schema51()
       },
       "required": [
         "topic_id",
@@ -4516,17 +3541,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string"
-        },
-        "comments": {
-          "type": "array",
-          "items": {}
-        },
-        "page": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "topic_id": schema4(),
+        "comments": schema52(),
+        "page": schema53()
       },
       "required": [
         "topic_id",
@@ -4554,29 +3571,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50
-        },
-        "viewpoint_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "topic_id": schema22(),
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema54(),
+        "viewpoint_id": schema51()
       },
       "required": [
         "topic_id",
@@ -4589,17 +3588,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string"
-        },
-        "viewpoints": {
-          "type": "array",
-          "items": {}
-        },
-        "page": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "topic_id": schema4(),
+        "viewpoints": schema52(),
+        "page": schema53()
       },
       "required": [
         "topic_id",
@@ -4627,11 +3618,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "topic_id": schema22(),
         "field": {
           "type": "string",
           "enum": [
@@ -4640,19 +3627,9 @@ export const operationContracts: readonly OperationContract[] = [
             "comment"
           ]
         },
-        "comment_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
+        "comment_id": schema51(),
+        "offset": schema34(),
+        "page_revision": schema49(),
         "length": {
           "type": "integer",
           "minimum": 1,
@@ -4671,19 +3648,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "text": {
-          "type": "string"
-        },
-        "offset": {
-          "type": "number"
-        },
-        "total_chars": {
-          "type": "number"
-        },
+        "text": schema4(),
+        "offset": schema13(),
+        "total_chars": schema13(),
         "next_offset": {},
-        "page_revision": {
-          "type": "string"
-        }
+        "page_revision": schema4()
       },
       "required": [
         "text",
@@ -4724,20 +3693,9 @@ export const operationContracts: readonly OperationContract[] = [
             "stages"
           ]
         },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 50
-        }
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema54()
       },
       "required": [
         "kind",
@@ -4749,17 +3707,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "kind": {
-          "type": "string"
-        },
-        "values": {
-          "type": "array",
-          "items": {}
-        },
-        "page": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "kind": schema4(),
+        "values": schema52(),
+        "page": schema53()
       },
       "required": [
         "kind",
@@ -4787,15 +3737,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "document_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_revision": {
-          "type": "string",
-          "pattern": "^sha256:[a-f0-9]{64}$"
-        }
+        "document_id": schema22(),
+        "expected_revision": schema55()
       },
       "required": [
         "document_id",
@@ -4806,21 +3749,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string"
-        },
-        "document_id": {
-          "type": "string"
-        },
-        "claims": {
-          "type": "array"
-        },
-        "conflicts": {
-          "type": "array"
-        },
-        "models_changed": {
-          "type": "boolean"
-        }
+        "token": schema4(),
+        "document_id": schema4(),
+        "claims": schema56(),
+        "conflicts": schema56(),
+        "models_changed": schema10()
       },
       "required": [
         "token",
@@ -4849,20 +3782,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "token": schema22(),
         "replace_block_ids": {
           "type": "array",
           "maxItems": 10000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         }
       },
       "required": [
@@ -4874,18 +3799,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "document_id": {
-          "type": "string"
-        },
-        "saved": {
-          "type": "boolean"
-        },
-        "storage": {
-          "type": "object"
-        },
-        "revision": {
-          "type": "string"
-        }
+        "document_id": schema4(),
+        "saved": schema10(),
+        "storage": schema33(),
+        "revision": schema4()
       },
       "required": [
         "document_id",
@@ -4910,8 +3827,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema18(),
-    "outputSchema": schema19(),
+    "inputSchema": schema57(),
+    "outputSchema": schema58(),
     "result": "value",
     "implementation": "native-store",
     "module": "coordination-index",
@@ -4930,10 +3847,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "maxLength": 200
-        },
+        "name": schema51(),
         "language": {
           "type": "string",
           "enum": [
@@ -4952,11 +3866,7 @@ export const operationContracts: readonly OperationContract[] = [
             "cs"
           ]
         },
-        "expected_evidence_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "expected_evidence_id": schema22(),
         "expected_answer": {
           "type": "string",
           "minLength": 1,
@@ -4971,7 +3881,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema20(),
+    "outputSchema": schema59(),
     "result": "value",
     "implementation": "native-store",
     "module": "coordination-index",
@@ -4990,21 +3900,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_document_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 2000000
-        },
-        "claim_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "token": schema22(),
+        "expected_document_json": schema61(),
+        "claim_id": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -5012,10 +3910,7 @@ export const operationContracts: readonly OperationContract[] = [
             "remove"
           ]
         },
-        "text": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "text": schema62()
       },
       "required": [
         "token",
@@ -5026,7 +3921,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema20(),
+    "outputSchema": schema59(),
     "result": "value",
     "implementation": "native-store",
     "module": "coordination-index",
@@ -5045,16 +3940,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "reviewed_document_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 2000000
-        }
+        "token": schema22(),
+        "reviewed_document_json": schema61()
       },
       "required": [
         "token",
@@ -5065,15 +3952,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "document_id": {
-          "type": "string"
-        },
-        "saved": {
-          "type": "boolean"
-        },
-        "storage": {
-          "type": "object"
-        }
+        "document_id": schema4(),
+        "saved": schema10(),
+        "storage": schema33()
       },
       "required": [
         "document_id",
@@ -5097,8 +3978,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema18(),
-    "outputSchema": schema19(),
+    "inputSchema": schema57(),
+    "outputSchema": schema58(),
     "result": "value",
     "implementation": "native-store",
     "module": "coordination-index",
@@ -5118,25 +3999,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "evidence_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "selection": {
-          "type": "boolean"
-        },
-        "screenshot": {
-          "type": "boolean"
-        },
-        "room_candidate_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "room_model_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "evidence_id": schema22(),
+        "selection": schema10(),
+        "screenshot": schema10(),
+        "room_candidate_id": schema51(),
+        "room_model_id": schema51()
       },
       "required": [
         "evidence_id",
@@ -5150,21 +4017,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "attachment_id": {
-          "type": "string"
-        },
-        "evidence_id": {
-          "type": "string"
-        },
-        "selection_count": {
-          "type": "number"
-        },
-        "screenshot": {
-          "type": "boolean"
-        },
-        "rooms": {
-          "type": "boolean"
-        }
+        "attachment_id": schema4(),
+        "evidence_id": schema4(),
+        "selection_count": schema13(),
+        "screenshot": schema10(),
+        "rooms": schema10()
       },
       "required": [
         "attachment_id",
@@ -5191,8 +4048,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema21(),
+    "inputSchema": schema21(),
+    "outputSchema": schema63(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -5225,7 +4082,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -5244,20 +4101,13 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "refused": {
-          "type": "array",
-          "items": {}
-        },
-        "accepted": {
-          "type": "number"
-        },
-        "requires_rerun": {
-          "type": "boolean"
-        }
+        "refused": schema52(),
+        "accepted": schema13(),
+        "requires_rerun": schema10()
       },
       "required": [
         "refused",
@@ -5283,7 +4133,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -5302,17 +4152,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "imported": {
-          "type": "number"
-        },
-        "storage": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "imported": schema13(),
+        "storage": schema53()
       },
       "required": [
         "imported",
@@ -5339,21 +4184,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "topic_guid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "batch_id": schema22(),
+        "expected_modified_at": schema22(),
+        "topic_guid": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -5366,16 +4199,9 @@ export const operationContracts: readonly OperationContract[] = [
           "minItems": 1,
           "maxItems": 10000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 20000
-          }
+          "items": schema67()
         },
-        "title": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "title": schema68()
       },
       "required": [
         "batch_id",
@@ -5387,7 +4213,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema24(),
+    "outputSchema": schema69(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -5407,16 +4233,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "batch_id": schema22(),
+        "expected_modified_at": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -5425,18 +4243,9 @@ export const operationContracts: readonly OperationContract[] = [
             "draft-unplaced"
           ]
         },
-        "expected_run_digest": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "topic_guid": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "title": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "expected_run_digest": schema68(),
+        "topic_guid": schema51(),
+        "title": schema68()
       },
       "required": [
         "batch_id",
@@ -5451,13 +4260,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "proposal": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "saved": {
-          "type": "boolean"
-        }
+        "proposal": schema53(),
+        "saved": schema10()
       },
       "required": [
         "proposal",
@@ -5485,20 +4289,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "publication_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "entry_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_entry_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
+        "publication_id": schema22(),
+        "entry_id": schema22(),
+        "expected_entry_json": schema66(),
         "action": {
           "type": "string",
           "enum": [
@@ -5509,10 +4302,7 @@ export const operationContracts: readonly OperationContract[] = [
             "discard"
           ]
         },
-        "candidate_guid": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "candidate_guid": schema51()
       },
       "required": [
         "publication_id",
@@ -5526,9 +4316,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "saved": {
-          "type": "boolean"
-        },
+        "saved": schema10(),
         "outcome": {}
       },
       "required": [
@@ -5567,35 +4355,13 @@ export const operationContracts: readonly OperationContract[] = [
             "client-credentials"
           ]
         },
-        "server_url": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
-        "username": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "password": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "token": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "client_id": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "client_secret": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "expected_account_json": {
-          "type": "string",
-          "maxLength": 20000
-        }
+        "server_url": schema70(),
+        "username": schema68(),
+        "password": schema62(),
+        "token": schema62(),
+        "client_id": schema71(),
+        "client_secret": schema62(),
+        "expected_account_json": schema72()
       },
       "required": [
         "mode",
@@ -5612,13 +4378,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "saved": {
-          "type": "boolean"
-        },
-        "connection": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "saved": schema10(),
+        "connection": schema53()
       },
       "required": [
         "saved",
@@ -5647,15 +4408,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_server_url": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
-        "expected_user_id": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "expected_server_url": schema70(),
+        "expected_user_id": schema68()
       },
       "required": [
         "expected_server_url",
@@ -5666,9 +4420,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "disconnected": {
-          "type": "boolean"
-        }
+        "disconnected": schema10()
       },
       "required": [
         "disconnected"
@@ -5694,30 +4446,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "url": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "org": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "bucket": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "measurement": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "field": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "guidTag": {
-          "type": "string",
-          "maxLength": 1000
-        },
+        "url": schema62(),
+        "org": schema71(),
+        "bucket": schema71(),
+        "measurement": schema71(),
+        "field": schema71(),
+        "guidTag": schema71(),
         "matchAttribute": {
           "type": "string",
           "enum": [
@@ -5726,18 +4460,9 @@ export const operationContracts: readonly OperationContract[] = [
           ],
           "nullable": true
         },
-        "unit": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "token": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "expected_config_json": {
-          "type": "string",
-          "maxLength": 20000
-        }
+        "unit": schema71(),
+        "token": schema62(),
+        "expected_config_json": schema72()
       },
       "required": [
         "url",
@@ -5755,13 +4480,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "saved": {
-          "type": "boolean"
-        },
-        "configuration": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "saved": schema10(),
+        "configuration": schema53()
       },
       "required": [
         "saved",
@@ -5786,8 +4506,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema22(),
+    "inputSchema": schema21(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -5818,11 +4538,7 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 500
-              },
+              "name": schema47(),
               "content": {
                 "type": "string",
                 "minLength": 1,
@@ -5836,20 +4552,8 @@ export const operationContracts: readonly OperationContract[] = [
             "additionalProperties": false
           }
         },
-        "expected_model_ids": {
-          "type": "array",
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_model_ids": schema73(),
+        "expected_mutation_version": schema34()
       },
       "required": [
         "files",
@@ -5861,17 +4565,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "layers": {
-          "type": "array",
-          "items": {}
-        },
-        "model_ids": {
-          "type": "array",
-          "items": {}
-        }
+        "state": schema4(),
+        "layers": schema52(),
+        "model_ids": schema52()
       },
       "required": [
         "state",
@@ -5902,43 +4598,13 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_model_ids": {
-          "type": "array",
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_geometry_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "extension_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_bundle_hash": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_version": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_grants_json": {
-          "type": "string",
-          "maxLength": 100000
-        }
+        "expected_model_ids": schema73(),
+        "expected_mutation_version": schema34(),
+        "expected_geometry_version": schema34(),
+        "extension_id": schema22(),
+        "expected_bundle_hash": schema22(),
+        "expected_version": schema22(),
+        "expected_grants_json": schema74()
       },
       "required": [
         "expected_model_ids",
@@ -5954,12 +4620,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "extension_id": {
-          "type": "string"
-        }
+        "state": schema4(),
+        "extension_id": schema4()
       },
       "required": [
         "state",
@@ -5992,52 +4654,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_model_ids": {
-          "type": "array",
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_geometry_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "extension_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_bundle_hash": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_version": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_grants_json": {
-          "type": "string",
-          "maxLength": 100000
-        },
-        "command_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "args_json": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "expected_model_ids": schema73(),
+        "expected_mutation_version": schema34(),
+        "expected_geometry_version": schema34(),
+        "extension_id": schema22(),
+        "expected_bundle_hash": schema22(),
+        "expected_version": schema22(),
+        "expected_grants_json": schema74(),
+        "command_id": schema47(),
+        "args_json": schema66()
       },
       "required": [
         "expected_model_ids",
@@ -6055,16 +4680,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "extension_id": {
-          "type": "string"
-        },
-        "result": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "state": schema4(),
+        "extension_id": schema4(),
+        "result": schema53()
       },
       "required": [
         "state",
@@ -6099,48 +4717,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_model_ids": {
-          "type": "array",
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_geometry_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "extension_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_bundle_hash": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_version": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_grants_json": {
-          "type": "string",
-          "maxLength": 100000
-        },
-        "exporter_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        }
+        "expected_model_ids": schema73(),
+        "expected_mutation_version": schema34(),
+        "expected_geometry_version": schema34(),
+        "extension_id": schema22(),
+        "expected_bundle_hash": schema22(),
+        "expected_version": schema22(),
+        "expected_grants_json": schema74(),
+        "exporter_id": schema47()
       },
       "required": [
         "expected_model_ids",
@@ -6157,20 +4741,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "extension_id": {
-          "type": "string"
-        },
-        "artifact": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "result": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "state": schema4(),
+        "extension_id": schema4(),
+        "artifact": schema53(),
+        "result": schema53()
       },
       "required": [
         "state",
@@ -6204,10 +4778,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "flavors": {
-          "type": "array",
-          "items": {}
-        },
+        "flavors": schema52(),
         "active_id": {}
       },
       "required": [
@@ -6235,18 +4806,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "snapshot": {
-          "type": "boolean"
-        }
+        "name": schema47(),
+        "description": schema62(),
+        "snapshot": schema10()
       },
       "required": [
         "name",
@@ -6255,7 +4817,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema25(),
+    "outputSchema": schema75(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -6275,16 +4837,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "expected_updated_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
+        "id": schema47(),
+        "expected_updated_at": schema47(),
         "action": {
           "type": "string",
           "enum": [
@@ -6294,10 +4848,7 @@ export const operationContracts: readonly OperationContract[] = [
             "delete"
           ]
         },
-        "name": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "name": schema68()
       },
       "required": [
         "id",
@@ -6310,12 +4861,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        }
+        "state": schema4(),
+        "id": schema4()
       },
       "required": [
         "state",
@@ -6345,16 +4892,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "expected_updated_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        }
+        "id": schema47(),
+        "expected_updated_at": schema47()
       },
       "required": [
         "id",
@@ -6365,16 +4904,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "unapplied": {
-          "type": "array",
-          "items": {}
-        }
+        "state": schema4(),
+        "id": schema4(),
+        "unapplied": schema52()
       },
       "required": [
         "state",
@@ -6402,8 +4934,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema22(),
+    "inputSchema": schema21(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -6425,10 +4957,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "base64": {
-          "type": "string",
-          "maxLength": 1000000
-        },
+        "base64": schema66(),
         "strategy": {
           "type": "string",
           "enum": [
@@ -6436,14 +4965,8 @@ export const operationContracts: readonly OperationContract[] = [
             "save-as-new"
           ]
         },
-        "new_id": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "expected_updated_at": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "new_id": schema68(),
+        "expected_updated_at": schema68()
       },
       "required": [
         "base64",
@@ -6453,7 +4976,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema25(),
+    "outputSchema": schema75(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -6473,14 +4996,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "definition_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "expected_updated_at": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "definition_json": schema66(),
+        "expected_updated_at": schema68()
       },
       "required": [
         "definition_json",
@@ -6488,7 +5005,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema25(),
+    "outputSchema": schema75(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -6508,17 +5025,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_active_id": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "expected_active_id": schema68()
       },
       "required": [
         "expected_active_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema25(),
+    "outputSchema": schema75(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -6555,29 +5069,12 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "string",
           "maxLength": 5000000
         },
-        "query": {
-          "type": "string",
-          "maxLength": 100000
-        },
-        "mapping_json": {
-          "type": "string",
-          "maxLength": 100000
-        },
-        "related_selection": {
-          "type": "boolean"
-        },
-        "expected_data_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_endpoint": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "expected_grant_generation": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "query": schema74(),
+        "mapping_json": schema74(),
+        "related_selection": schema10(),
+        "expected_data_version": schema34(),
+        "expected_endpoint": schema62(),
+        "expected_grant_generation": schema34()
       },
       "required": [
         "mode",
@@ -6594,12 +5091,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "diagnostic": {
-          "type": "string"
-        },
-        "data_version": {
-          "type": "number"
-        }
+        "diagnostic": schema4(),
+        "data_version": schema13()
       },
       "required": [
         "diagnostic",
@@ -6630,12 +5123,8 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "endpoint": {},
-        "generation": {
-          "type": "number"
-        },
-        "configured": {
-          "type": "boolean"
-        }
+        "generation": schema13(),
+        "configured": schema10()
       },
       "required": [
         "endpoint",
@@ -6671,10 +5160,7 @@ export const operationContracts: readonly OperationContract[] = [
             "reference"
           ]
         },
-        "definition": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "definition": schema66()
       },
       "required": [
         "kind",
@@ -6682,7 +5168,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema26(),
+    "outputSchema": schema76(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -6717,7 +5203,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema26(),
+    "outputSchema": schema76(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -6737,7 +5223,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -6756,14 +5242,11 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "links": {
-          "type": "array",
-          "items": {}
-        }
+        "links": schema52()
       },
       "required": [
         "links"
@@ -6798,15 +5281,8 @@ export const operationContracts: readonly OperationContract[] = [
             "resource-uri"
           ]
         },
-        "GlobalId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "modelRevision": {
-          "type": "string",
-          "maxLength": 500
-        },
+        "GlobalId": schema47(),
+        "modelRevision": schema68(),
         "uri_mode": {
           "type": "string",
           "enum": [
@@ -6814,10 +5290,7 @@ export const operationContracts: readonly OperationContract[] = [
             "last-path-segment"
           ]
         },
-        "uri_template": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "uri_template": schema62()
       },
       "required": [
         "strategy",
@@ -6831,17 +5304,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "strategy": {
-          "type": "string"
-        },
-        "identity_fields": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "uri_config": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "strategy": schema4(),
+        "identity_fields": schema53(),
+        "uri_config": schema53()
       },
       "required": [
         "strategy",
@@ -6867,7 +5332,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -6891,19 +5356,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "resource_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
-        "model_scope": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "select": {
-          "type": "boolean"
-        }
+        "resource_id": schema77(),
+        "model_scope": schema22(),
+        "select": schema10()
       },
       "required": [
         "resource_id",
@@ -6915,14 +5370,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "resolution": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "related": {
-          "type": "array",
-          "items": {}
-        },
+        "resolution": schema53(),
+        "related": schema52(),
         "selected": {}
       },
       "required": [
@@ -6951,11 +5400,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "resource_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
+        "resource_id": schema77(),
         "mapping_id": {
           "type": "string",
           "enum": [
@@ -6971,10 +5416,7 @@ export const operationContracts: readonly OperationContract[] = [
             "overwrite"
           ]
         },
-        "expected_data_version": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_data_version": schema34()
       },
       "required": [
         "resource_id",
@@ -6987,29 +5429,16 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "plan_id": {
-          "type": "string"
-        },
-        "target": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "GlobalId": {
-          "type": "string"
-        },
+        "plan_id": schema4(),
+        "target": schema53(),
+        "GlobalId": schema4(),
         "revision": {},
-        "property": {
-          "type": "string"
-        },
+        "property": schema4(),
         "previous": {},
         "value": {},
         "unit": {},
-        "policy": {
-          "type": "string"
-        },
-        "skip": {
-          "type": "boolean"
-        }
+        "policy": schema4(),
+        "skip": schema10()
       },
       "required": [
         "plan_id",
@@ -7041,19 +5470,13 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "applied": {
-          "type": "boolean"
-        },
-        "skipped": {
-          "type": "boolean"
-        },
-        "plan_id": {
-          "type": "string"
-        }
+        "applied": schema10(),
+        "skipped": schema10(),
+        "plan_id": schema4()
       },
       "required": [
         "applied",
@@ -7084,17 +5507,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "layer_ids": {
-          "type": "array",
-          "items": {}
-        },
-        "refs": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "durability": {
-          "type": "string"
-        }
+        "layer_ids": schema52(),
+        "refs": schema53(),
+        "durability": schema4()
       },
       "required": [
         "layer_ids",
@@ -7120,8 +5535,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema22(),
+    "inputSchema": schema21(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -7151,27 +5566,12 @@ export const operationContracts: readonly OperationContract[] = [
             "session"
           ]
         },
-        "intent": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "author": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "intent": schema78(),
+        "author": schema78(),
+        "expected_mutation_version": schema34(),
         "expected_layer_ids": {
           "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1000
-          },
+          "items": schema78(),
           "minItems": 1,
           "maxItems": 10000
         }
@@ -7188,19 +5588,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "mode": {
-          "type": "string"
-        },
-        "result": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "durability": {
-          "type": "string"
-        }
+        "state": schema4(),
+        "mode": schema4(),
+        "result": schema53(),
+        "durability": schema4()
       },
       "required": [
         "state",
@@ -7229,20 +5620,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "candidate_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "ref_name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "expected_ref_json": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "candidate_id": schema78(),
+        "ref_name": schema78(),
+        "expected_ref_json": schema66()
       },
       "required": [
         "candidate_id",
@@ -7254,20 +5634,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "outcome": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "checks": {
-          "type": "array",
-          "items": {}
-        },
-        "candidate_id": {
-          "type": "string"
-        },
-        "ref_json": {
-          "type": "string"
-        }
+        "outcome": schema53(),
+        "checks": schema52(),
+        "candidate_id": schema4(),
+        "ref_json": schema4()
       },
       "required": [
         "outcome",
@@ -7296,40 +5666,18 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "candidate_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "ref_name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "expected_ref_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "resolver": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
+        "candidate_id": schema78(),
+        "ref_name": schema78(),
+        "expected_ref_json": schema66(),
+        "resolver": schema78(),
         "resolutions": {
           "type": "array",
           "maxItems": 10000,
           "items": {
             "type": "object",
             "properties": {
-              "path": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 1000
-              },
-              "component_key": {
-                "type": "string",
-                "maxLength": 1000
-              },
+              "path": schema78(),
+              "component_key": schema71(),
               "choice": {
                 "type": "string",
                 "enum": [
@@ -7338,10 +5686,7 @@ export const operationContracts: readonly OperationContract[] = [
                   "edited"
                 ]
               },
-              "attributes_json": {
-                "type": "string",
-                "maxLength": 1000000
-              }
+              "attributes_json": schema66()
             },
             "required": [
               "path",
@@ -7358,16 +5703,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "spec": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 1000
-              },
-              "reason": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 1000
-              }
+              "spec": schema78(),
+              "reason": schema78()
             },
             "required": [
               "spec",
@@ -7390,13 +5727,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "outcome": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "durability": {
-          "type": "string"
-        }
+        "outcome": schema53(),
+        "durability": schema4()
       },
       "required": [
         "outcome",
@@ -7424,15 +5756,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "ref_name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "expected_ref_json": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "ref_name": schema78(),
+        "expected_ref_json": schema66()
       },
       "required": [
         "ref_name",
@@ -7443,12 +5768,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "loaded": {
-          "type": "number"
-        },
-        "ref_name": {
-          "type": "string"
-        }
+        "loaded": schema13(),
+        "ref_name": schema4()
       },
       "required": [
         "loaded",
@@ -7477,18 +5798,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "layers": {
-          "type": "array",
-          "items": {}
-        },
-        "refs": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "reviews": {
-          "type": "array",
-          "items": {}
-        }
+        "layers": schema52(),
+        "refs": schema53(),
+        "reviews": schema52()
       },
       "required": [
         "layers",
@@ -7520,16 +5832,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "candidate_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "ref_name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
+        "candidate_id": schema78(),
+        "ref_name": schema78(),
         "action": {
           "type": "string",
           "enum": [
@@ -7538,21 +5842,10 @@ export const operationContracts: readonly OperationContract[] = [
             "comment"
           ]
         },
-        "entity": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "title": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 100000
-        },
-        "with_viewpoint": {
-          "type": "boolean"
-        }
+        "entity": schema71(),
+        "title": schema71(),
+        "description": schema74(),
+        "with_viewpoint": schema10()
       },
       "required": [
         "candidate_id",
@@ -7565,7 +5858,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema27(),
+    "outputSchema": schema79(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -7583,17 +5876,12 @@ export const operationContracts: readonly OperationContract[] = [
       "network"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string"
-        },
-        "favourites": {
-          "type": "array",
-          "items": {}
-        }
+        "provider": schema4(),
+        "favourites": schema52()
       },
       "required": [
         "provider",
@@ -7623,11 +5911,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "provider": schema22(),
         "kind": {
           "type": "string",
           "enum": [
@@ -7635,41 +5919,14 @@ export const operationContracts: readonly OperationContract[] = [
             "file"
           ]
         },
-        "project_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "project_name": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "file_area_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "file_area_name": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "container_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "container_name": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "file_id": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "file_name": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "project_id": schema78(),
+        "project_name": schema68(),
+        "file_area_id": schema78(),
+        "file_area_name": schema68(),
+        "container_id": schema78(),
+        "container_name": schema68(),
+        "file_id": schema71(),
+        "file_name": schema68()
       },
       "required": [
         "provider",
@@ -7688,16 +5945,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "added": {
-          "type": "boolean"
-        },
-        "ok": {
-          "type": "boolean"
-        },
-        "items": {
-          "type": "array",
-          "items": {}
-        }
+        "added": schema10(),
+        "ok": schema10(),
+        "items": schema52()
       },
       "required": [
         "added",
@@ -7728,21 +5978,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "key": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        }
+        "provider": schema22(),
+        "key": schema70(),
+        "name": schema47()
       },
       "required": [
         "provider",
@@ -7754,10 +5992,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "items": {
-          "type": "array",
-          "items": {}
-        }
+        "items": schema52()
       },
       "required": [
         "items"
@@ -7786,16 +6021,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "key": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        }
+        "provider": schema22(),
+        "key": schema70()
       },
       "required": [
         "provider",
@@ -7806,13 +6033,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "removed": {
-          "type": "boolean"
-        },
-        "items": {
-          "type": "array",
-          "items": {}
-        }
+        "removed": schema10(),
+        "items": schema52()
       },
       "required": [
         "removed",
@@ -7844,17 +6066,9 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "updates": {},
-        "failures": {
-          "type": "array",
-          "items": {}
-        },
-        "unsupported_model_ids": {
-          "type": "array",
-          "items": {}
-        },
-        "partial": {
-          "type": "boolean"
-        }
+        "failures": schema52(),
+        "unsupported_model_ids": schema52(),
+        "partial": schema10()
       },
       "required": [
         "updates",
@@ -7887,16 +6101,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "room_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        }
+        "room_id": schema22(),
+        "token": schema70()
       },
       "required": [
         "room_id",
@@ -7907,12 +6113,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "room_id": {
-          "type": "string"
-        }
+        "state": schema4(),
+        "room_id": schema4()
       },
       "required": [
         "state",
@@ -7961,12 +6163,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string"
-        },
-        "color": {
-          "type": "string"
-        }
+        "name": schema4(),
+        "color": schema4()
       },
       "required": [
         "name",
@@ -8011,14 +6209,8 @@ export const operationContracts: readonly OperationContract[] = [
             "editor"
           ]
         },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_geometry_version": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_mutation_version": schema34(),
+        "expected_geometry_version": schema34()
       },
       "required": [
         "scope",
@@ -8031,13 +6223,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "candidate": {
-          "type": "object",
-          "additionalProperties": true
-        },
+        "state": schema4(),
+        "candidate": schema53(),
         "seed_failure": {}
       },
       "required": [
@@ -8067,11 +6254,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_room_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "expected_room_id": schema22()
       },
       "required": [
         "expected_room_id"
@@ -8081,9 +6264,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "revoked": {
-          "type": "boolean"
-        }
+        "revoked": schema10()
       },
       "required": [
         "revoked"
@@ -8112,15 +6293,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_room_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "peer_client_id": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_room_id": schema22(),
+        "peer_client_id": schema34()
       },
       "required": [
         "expected_room_id",
@@ -8128,7 +6302,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema21(),
+    "outputSchema": schema63(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -8155,10 +6329,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_revision": schema34()
       },
       "required": [
         "expected_revision"
@@ -8168,15 +6339,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
+        "state": schema4(),
         "result": {},
         "error": {},
-        "diagnostics": {
-          "type": "array",
-          "items": {}
-        }
+        "diagnostics": schema52()
       },
       "required": [
         "state",
@@ -8208,17 +6374,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_epoch": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_epoch": schema34()
       },
       "required": [
         "expected_epoch"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema28(),
+    "outputSchema": schema80(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -8267,10 +6430,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "projects": {
-          "type": "array",
-          "items": {}
-        }
+        "projects": schema52()
       },
       "required": [
         "projects"
@@ -8299,19 +6459,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "project_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "project_name": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "replace_project_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "project_id": schema22(),
+        "project_name": schema68(),
+        "replace_project_id": schema51()
       },
       "required": [
         "project_id",
@@ -8323,14 +6473,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "project": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "warnings": {
-          "type": "array",
-          "items": {}
-        }
+        "project": schema53(),
+        "warnings": schema52()
       },
       "required": [
         "project",
@@ -8360,10 +6504,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "publications": {
-          "type": "array",
-          "items": {}
-        }
+        "publications": schema52()
       },
       "required": [
         "publications"
@@ -8390,32 +6531,16 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "project_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "batch_id": schema22(),
+        "project_id": schema22(),
         "topic_types": {
           "type": "array",
           "maxItems": 100,
           "items": {
             "type": "object",
             "properties": {
-              "from": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "to": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              }
+              "from": schema22(),
+              "to": schema22()
             },
             "required": [
               "from",
@@ -8432,7 +6557,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema27(),
+    "outputSchema": schema79(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -8452,19 +6577,13 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "candidate_id": {
-          "type": "string"
-        },
-        "digest": {
-          "type": "string"
-        }
+        "state": schema4(),
+        "candidate_id": schema4(),
+        "digest": schema4()
       },
       "required": [
         "state",
@@ -8493,14 +6612,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "batches": {
-          "type": "array",
-          "items": {}
-        },
-        "storage": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "batches": schema52(),
+        "storage": schema53()
       },
       "required": [
         "batches",
@@ -8527,54 +6640,20 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "topic_guid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "topic_type": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "status": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "priority": {
-          "type": "string",
-          "maxLength": 200
-        },
+        "batch_id": schema22(),
+        "expected_modified_at": schema46(),
+        "topic_guid": schema22(),
+        "title": schema47(),
+        "description": schema62(),
+        "topic_type": schema51(),
+        "status": schema51(),
+        "priority": schema51(),
         "labels": {
           "type": "array",
           "maxItems": 100,
-          "items": {
-            "type": "string",
-            "maxLength": 200
-          }
+          "items": schema51()
         },
-        "assigned_to": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "assigned_to": schema68()
       },
       "required": [
         "batch_id",
@@ -8590,7 +6669,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema24(),
+    "outputSchema": schema69(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -8610,26 +6689,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "topic_guid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "comment": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        }
+        "batch_id": schema22(),
+        "expected_modified_at": schema46(),
+        "topic_guid": schema22(),
+        "comment": schema70()
       },
       "required": [
         "batch_id",
@@ -8639,7 +6702,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema24(),
+    "outputSchema": schema69(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -8659,21 +6722,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "topic_guid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "batch_id": schema22(),
+        "expected_modified_at": schema46(),
+        "topic_guid": schema22()
       },
       "required": [
         "batch_id",
@@ -8682,7 +6733,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema24(),
+    "outputSchema": schema69(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -8702,26 +6753,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified_at": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
+        "batch_id": schema22(),
+        "expected_modified_at": schema46(),
         "topic_guids": {
           "type": "array",
           "minItems": 2,
           "maxItems": 100,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         }
       },
       "required": [
@@ -8731,7 +6770,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema24(),
+    "outputSchema": schema69(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -8748,8 +6787,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema22(),
+    "inputSchema": schema21(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -8768,18 +6807,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "imported": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "adopted": {
-          "type": "array",
-          "items": {}
-        }
+        "imported": schema53(),
+        "adopted": schema52()
       },
       "required": [
         "imported",
@@ -8803,14 +6836,11 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema29(),
+    "inputSchema": schema81(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "results": {
-          "type": "array",
-          "items": {}
-        }
+        "results": schema52()
       },
       "required": [
         "results"
@@ -8836,20 +6866,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model_ids": {
-          "type": "array",
-          "items": {}
-        },
-        "mutation_version": {
-          "type": "number"
-        },
-        "geometry_version": {
-          "type": "number"
-        },
-        "sources": {
-          "type": "array",
-          "items": {}
-        }
+        "model_ids": schema52(),
+        "mutation_version": schema13(),
+        "geometry_version": schema13(),
+        "sources": schema52()
       },
       "required": [
         "model_ids",
@@ -8884,20 +6904,10 @@ export const operationContracts: readonly OperationContract[] = [
           "minItems": 2,
           "maxItems": 1000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_geometry_version": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_mutation_version": schema34(),
+        "expected_geometry_version": schema34()
       },
       "required": [
         "expected_model_ids",
@@ -8909,19 +6919,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "loaded": {
-          "type": "number"
-        },
-        "total": {
-          "type": "number"
-        },
-        "failed": {
-          "type": "array",
-          "items": {}
-        }
+        "state": schema4(),
+        "loaded": schema13(),
+        "total": schema13(),
+        "failed": schema52()
       },
       "required": [
         "state",
@@ -8950,7 +6951,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -8969,8 +6970,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
-    "outputSchema": schema30(),
+    "inputSchema": schema65(),
+    "outputSchema": schema82(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -8991,14 +6992,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "reports": {
-          "type": "array",
-          "items": {}
-        },
-        "storage": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "reports": schema52(),
+        "storage": schema53()
       },
       "required": [
         "reports",
@@ -9022,8 +7017,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema31(),
-    "outputSchema": schema30(),
+    "inputSchema": schema83(),
+    "outputSchema": schema82(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -9040,16 +7035,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "deleted": {
-          "type": "boolean"
-        }
+        "id": schema4(),
+        "deleted": schema10()
       },
       "required": [
         "id",
@@ -9074,13 +7065,11 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "opened": {
-          "type": "string"
-        }
+        "opened": schema4()
       },
       "required": [
         "opened"
@@ -9106,10 +7095,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "key_property": {
-          "type": "string",
-          "maxLength": 500
-        },
+        "key_property": schema68(),
         "action": {
           "type": "string",
           "enum": [
@@ -9118,30 +7104,11 @@ export const operationContracts: readonly OperationContract[] = [
             "remove"
           ]
         },
-        "base_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "head_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "base": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
-        "here": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
-        "reason": {
-          "type": "string",
-          "maxLength": 2000
-        }
+        "base_model_id": schema22(),
+        "head_model_id": schema22(),
+        "base": schema77(),
+        "here": schema77(),
+        "reason": schema84()
       },
       "required": [
         "action",
@@ -9157,21 +7124,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "action": {
-          "type": "string"
-        },
-        "refused": {
-          "type": "array",
-          "items": {}
-        },
-        "accepted": {
-          "type": "array",
-          "items": {}
-        },
-        "rejected": {
-          "type": "array",
-          "items": {}
-        }
+        "action": schema4(),
+        "refused": schema52(),
+        "accepted": schema52(),
+        "rejected": schema52()
       },
       "required": [
         "action",
@@ -9216,12 +7172,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string"
-        }
+        "id": schema4(),
+        "kind": schema4()
       },
       "required": [
         "id",
@@ -9249,10 +7201,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "runs": {
-          "type": "array",
-          "items": {}
-        },
+        "runs": schema52(),
         "reconciliation": {}
       },
       "required": [
@@ -9280,16 +7229,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "base_run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "head_run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "base_run_id": schema22(),
+        "head_run_id": schema22()
       },
       "required": [
         "base_run_id",
@@ -9300,10 +7241,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "outcome": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "outcome": schema53()
       },
       "required": [
         "outcome"
@@ -9330,14 +7268,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "runs": {
-          "type": "array",
-          "items": {}
-        },
-        "storage": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "runs": schema52(),
+        "storage": schema53()
       },
       "required": [
         "runs",
@@ -9361,8 +7293,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema32(),
+    "inputSchema": schema21(),
+    "outputSchema": schema85(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -9379,13 +7311,11 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "ok": {
-          "type": "boolean"
-        }
+        "ok": schema10()
       },
       "required": [
         "ok"
@@ -9408,16 +7338,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "deleted": {
-          "type": "boolean"
-        },
-        "id": {
-          "type": "string"
-        }
+        "deleted": schema10(),
+        "id": schema4()
       },
       "required": [
         "deleted",
@@ -9441,8 +7367,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema33(),
+    "inputSchema": schema21(),
+    "outputSchema": schema86(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -9459,19 +7385,13 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
-        "extension_id": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        }
+        "state": schema4(),
+        "extension_id": schema4(),
+        "version": schema4()
       },
       "required": [
         "state",
@@ -9496,16 +7416,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "extension_id": {
-          "type": "string"
-        },
-        "enabled": {
-          "type": "boolean"
-        }
+        "extension_id": schema4(),
+        "enabled": schema10()
       },
       "required": [
         "extension_id",
@@ -9529,8 +7445,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema33(),
+    "inputSchema": schema21(),
+    "outputSchema": schema86(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -9550,11 +7466,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "provider": schema22(),
         "values": {
           "type": "array",
           "minItems": 1,
@@ -9562,15 +7474,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "value": {
-                "type": "string",
-                "maxLength": 10000
-              }
+              "name": schema22(),
+              "value": schema62()
             },
             "required": [
               "name",
@@ -9589,15 +7494,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string"
-        },
-        "saved": {
-          "type": "boolean"
-        },
-        "configured": {
-          "type": "boolean"
-        }
+        "provider": schema4(),
+        "saved": schema10(),
+        "configured": schema10()
       },
       "required": [
         "provider",
@@ -9622,16 +7521,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string"
-        },
-        "cleared": {
-          "type": "boolean"
-        }
+        "provider": schema4(),
+        "cleared": schema10()
       },
       "required": [
         "provider",
@@ -9656,16 +7551,12 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "ok": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string"
-        }
+        "ok": schema10(),
+        "message": schema4()
       },
       "required": [
         "ok",
@@ -9692,16 +7583,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string"
-        },
-        "signed_out": {
-          "type": "boolean"
-        }
+        "provider": schema4(),
+        "signed_out": schema10()
       },
       "required": [
         "provider",
@@ -9737,32 +7624,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
-        "inputs_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 500000
-        },
-        "resume_checkpoint_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "target_model_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "expected_mutation_version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_geometry_version": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "expected_json": schema87(),
+        "inputs_json": schema88(),
+        "resume_checkpoint_id": schema51(),
+        "target_model_id": schema51(),
+        "expected_mutation_version": schema34(),
+        "expected_geometry_version": schema34()
       },
       "required": [
         "expected_json",
@@ -9777,9 +7644,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "state": {
-          "type": "string"
-        },
+        "state": schema4(),
         "result": {},
         "error": {},
         "checkpoint": {}
@@ -9818,9 +7683,7 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "checkpoint": {},
-        "busy": {
-          "type": "boolean"
-        },
+        "busy": schema10(),
         "problem": {}
       },
       "required": [
@@ -9849,16 +7712,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "checkpoint_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "proposal_digest": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "checkpoint_id": schema22(),
+        "proposal_digest": schema22()
       },
       "required": [
         "checkpoint_id",
@@ -9866,7 +7721,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema34(),
+    "outputSchema": schema89(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -9883,8 +7738,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema34(),
+    "inputSchema": schema21(),
+    "outputSchema": schema89(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -9945,12 +7800,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "evidence_id": {
-          "type": "string"
-        },
-        "source": {
-          "type": "string"
-        }
+        "evidence_id": schema4(),
+        "source": schema4()
       },
       "required": [
         "evidence_id",
@@ -9983,17 +7834,8 @@ export const operationContracts: readonly OperationContract[] = [
           "minLength": 1,
           "maxLength": 8000
         },
-        "evidence_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "attachment_id": {
-          "type": "string",
-          "nullable": true,
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "evidence_id": schema22(),
+        "attachment_id": schema90()
       },
       "required": [
         "prompt",
@@ -10004,21 +7846,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "completed": {
-          "type": "boolean"
-        },
-        "status": {
-          "type": "string"
-        },
+        "completed": schema10(),
+        "status": schema4(),
         "error": {},
-        "messages": {
-          "type": "array",
-          "items": {}
-        },
-        "budget": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "messages": schema52(),
+        "budget": schema53()
       },
       "required": [
         "completed",
@@ -10052,35 +7884,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "project_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "container_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "file_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000
-        },
-        "revision_id": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "filename": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        }
+        "provider": schema22(),
+        "project_id": schema78(),
+        "container_id": schema78(),
+        "file_id": schema78(),
+        "revision_id": schema71(),
+        "filename": schema47()
       },
       "required": [
         "provider",
@@ -10095,18 +7904,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model_id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "state": {
-          "type": "string"
-        },
-        "bytes": {
-          "type": "number"
-        }
+        "model_id": schema4(),
+        "name": schema4(),
+        "state": schema4(),
+        "bytes": schema13()
       },
       "required": [
         "model_id",
@@ -10137,20 +7938,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "snapshot": {
-          "type": "boolean"
-        },
-        "selection": {
-          "type": "boolean"
-        },
-        "visibility": {
-          "type": "boolean"
-        }
+        "topic_id": schema22(),
+        "snapshot": schema10(),
+        "selection": schema10(),
+        "visibility": schema10()
       },
       "required": [
         "topic_id",
@@ -10163,13 +7954,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string"
-        },
-        "viewpoint": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "topic_id": schema4(),
+        "viewpoint": schema53()
       },
       "required": [
         "topic_id",
@@ -10197,19 +7983,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "viewpoint_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "animate": {
-          "type": "boolean"
-        }
+        "topic_id": schema22(),
+        "viewpoint_id": schema22(),
+        "animate": schema10()
       },
       "required": [
         "topic_id",
@@ -10221,9 +7997,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "applied": {
-          "type": "string"
-        }
+        "applied": schema4()
       },
       "required": [
         "applied"
@@ -10249,16 +8023,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "viewpoint_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "topic_id": schema22(),
+        "viewpoint_id": schema22()
       },
       "required": [
         "topic_id",
@@ -10266,7 +8032,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema35(),
+    "outputSchema": schema91(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -10286,28 +8052,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "nullable": true
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
+        "offset": schema92(),
+        "page_revision": schema49(),
         "limit": {
           "type": "integer",
           "nullable": true,
           "minimum": 1,
           "maximum": 20
         },
-        "topic_id": {
-          "type": "string",
-          "nullable": true,
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "topic_id": schema90()
       },
       "required": [],
       "additionalProperties": false
@@ -10316,20 +8069,11 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "project": {},
-        "page": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "author": {
-          "type": "string"
-        },
-        "author_complete": {
-          "type": "boolean"
-        },
+        "page": schema53(),
+        "author": schema4(),
+        "author_complete": schema10(),
         "active_topic_id": {},
-        "overlay": {
-          "type": "boolean"
-        }
+        "overlay": schema10()
       },
       "required": [
         "project",
@@ -10357,13 +8101,11 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "project_id": {
-          "type": "string"
-        }
+        "project_id": schema4()
       },
       "required": [
         "project_id"
@@ -10389,20 +8131,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "status": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        }
+        "title": schema47(),
+        "description": schema62(),
+        "status": schema46()
       },
       "required": [
         "title",
@@ -10414,19 +8145,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "guid": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
+        "guid": schema4(),
+        "title": schema4(),
         "creationAuthor": {},
-        "comment_count": {
-          "type": "number"
-        },
-        "viewpoint_count": {
-          "type": "number"
-        }
+        "comment_count": schema13(),
+        "viewpoint_count": schema13()
       },
       "required": [
         "guid",
@@ -10456,16 +8179,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "comment": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        }
+        "id": schema22(),
+        "comment": schema70()
       },
       "required": [
         "id",
@@ -10476,18 +8191,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "guid": {
-          "type": "string"
-        },
-        "author": {
-          "type": "string"
-        },
-        "comment": {
-          "type": "string"
-        },
-        "date": {
-          "type": "string"
-        }
+        "guid": schema4(),
+        "author": schema4(),
+        "comment": schema4(),
+        "date": schema4()
       },
       "required": [
         "guid",
@@ -10513,8 +8220,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema35(),
+    "inputSchema": schema21(),
+    "outputSchema": schema91(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -10531,16 +8238,12 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "guid": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
+        "guid": schema4(),
+        "title": schema4()
       },
       "required": [
         "guid",
@@ -10564,14 +8267,10 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
+    "inputSchema": schema32(),
     "outputSchema": {
       "type": "object",
-      "properties": {
-        "visible": {
-          "type": "boolean"
-        }
-      },
+      "properties": schema93(),
       "required": [
         "visible"
       ],
@@ -10610,9 +8309,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "author": {
-          "type": "string"
-        }
+        "author": schema4()
       },
       "required": [
         "author"
@@ -10638,37 +8335,13 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_modified": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 500
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "status": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "priority": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "assigned_to": {
-          "type": "string",
-          "maxLength": 500
-        }
+        "id": schema22(),
+        "expected_modified": schema94(),
+        "title": schema47(),
+        "description": schema62(),
+        "status": schema46(),
+        "priority": schema94(),
+        "assigned_to": schema68()
       },
       "required": [
         "id",
@@ -10684,15 +8357,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "guid": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "modifiedDate": {
-          "type": "string"
-        }
+        "guid": schema4(),
+        "title": schema4(),
+        "modifiedDate": schema4()
       },
       "required": [
         "guid",
@@ -10720,25 +8387,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "comment_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_comment": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "comment": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        }
+        "topic_id": schema22(),
+        "comment_id": schema22(),
+        "expected_comment": schema66(),
+        "comment": schema70()
       },
       "required": [
         "topic_id",
@@ -10751,15 +8403,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string"
-        },
-        "comment_id": {
-          "type": "string"
-        },
-        "comment": {
-          "type": "string"
-        }
+        "topic_id": schema4(),
+        "comment_id": schema4(),
+        "comment": schema4()
       },
       "required": [
         "topic_id",
@@ -10787,20 +8433,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "topic_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "comment_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_comment": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "topic_id": schema22(),
+        "comment_id": schema22(),
+        "expected_comment": schema66()
       },
       "required": [
         "topic_id",
@@ -10809,7 +8444,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema35(),
+    "outputSchema": schema91(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -10829,15 +8464,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "base64": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
-        "replace_project_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "base64": schema87(),
+        "replace_project_id": schema51()
       },
       "required": [
         "base64",
@@ -10848,9 +8476,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "topics": {
-          "type": "number"
-        }
+        "topics": schema13()
       },
       "required": [
         "topics"
@@ -10874,7 +8500,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -10899,19 +8525,10 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "base_model_id": {},
         "head_model_id": {},
-        "scope": {
-          "type": "string"
-        },
-        "excluded_types": {
-          "type": "array",
-          "items": {}
-        },
-        "match_by_content": {
-          "type": "boolean"
-        },
-        "running": {
-          "type": "boolean"
-        },
+        "scope": schema4(),
+        "excluded_types": schema52(),
+        "match_by_content": schema10(),
+        "running": schema10(),
         "error": {},
         "result": {}
       },
@@ -10943,13 +8560,11 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
+    "inputSchema": schema32(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "show_unchanged": {
-          "type": "boolean"
-        }
+        "show_unchanged": schema10()
       },
       "required": [
         "show_unchanged"
@@ -10973,8 +8588,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema36(),
-    "outputSchema": schema37(),
+    "inputSchema": schema95(),
+    "outputSchema": schema96(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -10991,8 +8606,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema36(),
-    "outputSchema": schema37(),
+    "inputSchema": schema95(),
+    "outputSchema": schema96(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -11014,27 +8629,15 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "active_model_id": {},
-        "mutation_version": {
-          "type": "number"
-        },
-        "geometry_version": {
-          "type": "number"
-        },
-        "saved": {
-          "type": "array",
-          "items": {}
-        },
+        "mutation_version": schema13(),
+        "geometry_version": schema13(),
+        "saved": schema52(),
         "active_id": {},
         "document": {},
-        "running": {
-          "type": "boolean"
-        },
+        "running": schema10(),
         "result": {},
         "error": {},
-        "warnings": {
-          "type": "array",
-          "items": {}
-        },
+        "warnings": schema52(),
         "progress": {}
       },
       "required": [
@@ -11072,10 +8675,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "artifacts": {
-          "type": "array",
-          "items": {}
-        }
+        "artifacts": schema52()
       },
       "required": [
         "artifacts"
@@ -11101,16 +8701,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "artifact_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_document_signature": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "artifact_id": schema22(),
+        "expected_document_signature": schema22()
       },
       "required": [
         "artifact_id",
@@ -11118,7 +8710,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -11141,14 +8733,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "wiring": {
-          "type": "array",
-          "items": {}
-        },
-        "availability": {
-          "type": "array",
-          "items": {}
-        }
+        "wiring": schema52(),
+        "availability": schema52()
       },
       "required": [
         "wiring",
@@ -11176,10 +8762,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "result": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "result": schema53()
       },
       "required": [
         "result"
@@ -11202,7 +8785,7 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
@@ -11229,8 +8812,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
-    "outputSchema": schema38(),
+    "inputSchema": schema65(),
+    "outputSchema": schema97(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -11252,9 +8835,7 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "active_id": {},
-        "dirty": {
-          "type": "boolean"
-        }
+        "dirty": schema10()
       },
       "required": [
         "active_id",
@@ -11278,8 +8859,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema22(),
+    "inputSchema": schema21(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -11301,14 +8882,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "document_json": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "expected_json": schema66(),
+        "document_json": schema66()
       },
       "required": [
         "expected_json",
@@ -11319,12 +8894,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "dirty": {
-          "type": "boolean"
-        }
+        "id": schema4(),
+        "dirty": schema10()
       },
       "required": [
         "id",
@@ -11352,9 +8923,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "document_json": {
-          "type": "string"
-        }
+        "document_json": schema4()
       },
       "required": [
         "document_json"
@@ -11377,8 +8946,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
-    "outputSchema": schema38(),
+    "inputSchema": schema65(),
+    "outputSchema": schema97(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -11395,8 +8964,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema35(),
+    "inputSchema": schema21(),
+    "outputSchema": schema91(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -11414,7 +8983,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema28(),
+    "outputSchema": schema80(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -11435,14 +9004,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "configuration": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "targets": {
-          "type": "array",
-          "items": {}
-        }
+        "configuration": schema53(),
+        "targets": schema52()
       },
       "required": [
         "configuration",
@@ -11470,20 +9033,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "value": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "start": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "end": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        }
+        "value": schema66(),
+        "start": schema49(),
+        "end": schema49()
       },
       "required": [
         "value"
@@ -11493,14 +9045,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "readings": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "joined": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "readings": schema53(),
+        "joined": schema53()
       },
       "required": [
         "readings",
@@ -11530,14 +9076,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "layers": {
-          "type": "array",
-          "items": {}
-        },
+        "layers": schema52(),
         "diff": {},
-        "busy": {
-          "type": "boolean"
-        }
+        "busy": schema10()
       },
       "required": [
         "layers",
@@ -11562,13 +9103,11 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "layer_id": {
-          "type": "string"
-        },
+        "layer_id": schema4(),
         "diff": {}
       },
       "required": [
@@ -11594,19 +9133,13 @@ export const operationContracts: readonly OperationContract[] = [
       "selection"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema39(),
+    "inputSchema": schema99(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "selected": {
-          "type": "number"
-        },
-        "model_id": {
-          "type": "string"
-        },
-        "framing": {
-          "type": "string"
-        }
+        "selected": schema13(),
+        "model_id": schema4(),
+        "framing": schema4()
       },
       "required": [
         "selected",
@@ -11635,10 +9168,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "reports": {
-          "type": "array",
-          "items": {}
-        }
+        "reports": schema52()
       },
       "required": [
         "reports"
@@ -11662,7 +9192,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -11685,18 +9215,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "providers": {
-          "type": "array",
-          "items": {}
-        },
-        "failures": {
-          "type": "array",
-          "items": {}
-        },
-        "source_tags": {
-          "type": "array",
-          "items": {}
-        }
+        "providers": schema52(),
+        "failures": schema52(),
+        "source_tags": schema52()
       },
       "required": [
         "providers",
@@ -11725,11 +9246,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "provider": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "provider": schema22(),
         "kind": {
           "type": "string",
           "enum": [
@@ -11738,22 +9255,10 @@ export const operationContracts: readonly OperationContract[] = [
             "files"
           ]
         },
-        "project_id": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "container_id": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "query": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "cursor": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "project_id": schema71(),
+        "container_id": schema71(),
+        "query": schema71(),
+        "cursor": schema62()
       },
       "required": [
         "provider",
@@ -11768,13 +9273,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "kind": {
-          "type": "string"
-        },
-        "page": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "kind": schema4(),
+        "page": schema53()
       },
       "required": [
         "kind",
@@ -11804,10 +9304,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "installed": {
-          "type": "array",
-          "items": {}
-        }
+        "installed": schema52()
       },
       "required": [
         "installed"
@@ -11834,10 +9331,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "contributions": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "contributions": schema53()
       },
       "required": [
         "contributions"
@@ -11860,14 +9354,11 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "validation": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "validation": schema53()
       },
       "required": [
         "validation"
@@ -11894,30 +9385,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "cards": {
-          "type": "array",
-          "items": {}
-        },
-        "totals": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "runs": {
-          "type": "array",
-          "items": {}
-        },
-        "failed": {
-          "type": "array",
-          "items": {}
-        },
-        "workspace": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "facets": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "cards": schema52(),
+        "totals": schema53(),
+        "runs": schema52(),
+        "failed": schema52(),
+        "workspace": schema53(),
+        "facets": schema53()
       },
       "required": [
         "cards",
@@ -11950,11 +9423,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "finding_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 20000
-        }
+        "finding_id": schema67()
       },
       "required": [
         "finding_id"
@@ -11964,12 +9433,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "opened": {
-          "type": "boolean"
-        },
-        "finding_id": {
-          "type": "string"
-        }
+        "opened": schema10(),
+        "finding_id": schema4()
       },
       "required": [
         "opened",
@@ -12011,10 +9476,7 @@ export const operationContracts: readonly OperationContract[] = [
         "values": {
           "type": "array",
           "maxItems": 100,
-          "items": {
-            "type": "string",
-            "maxLength": 20000
-          }
+          "items": schema72()
         }
       },
       "required": [
@@ -12026,18 +9488,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "cards": {
-          "type": "array",
-          "items": {}
-        },
-        "totals": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "failed": {
-          "type": "array",
-          "items": {}
-        }
+        "cards": schema52(),
+        "totals": schema53(),
+        "failed": schema52()
       },
       "required": [
         "cards",
@@ -12062,8 +9515,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema40(),
-    "outputSchema": schema32(),
+    "inputSchema": schema100(),
+    "outputSchema": schema85(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -12080,8 +9533,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema40(),
-    "outputSchema": schema30(),
+    "inputSchema": schema100(),
+    "outputSchema": schema82(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -12102,29 +9555,15 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "saved": {
-          "type": "array",
-          "items": {}
-        },
+        "saved": schema52(),
         "active_id": {},
-        "source": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "number"
-        },
-        "execution_state": {
-          "type": "string"
-        },
-        "run_epoch": {
-          "type": "number"
-        },
+        "source": schema4(),
+        "revision": schema13(),
+        "execution_state": schema4(),
+        "run_epoch": schema13(),
         "result": {},
         "error": {},
-        "diagnostics": {
-          "type": "array",
-          "items": {}
-        }
+        "diagnostics": schema52()
       },
       "required": [
         "saved",
@@ -12155,14 +9594,11 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "diagnostics": {
-          "type": "array",
-          "items": {}
-        }
+        "diagnostics": schema52()
       },
       "required": [
         "diagnostics"
@@ -12188,14 +9624,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "expected_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "source": schema66(),
+        "expected_revision": schema34()
       },
       "required": [
         "source",
@@ -12206,16 +9636,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "ok": {
-          "type": "boolean"
-        },
-        "appliedOpIds": {
-          "type": "array",
-          "items": {}
-        },
-        "revision": {
-          "type": "number"
-        }
+        "ok": schema10(),
+        "appliedOpIds": schema52(),
+        "revision": schema13()
       },
       "required": [
         "ok",
@@ -12243,10 +9666,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source": {
-          "type": "string",
-          "maxLength": 1000000
-        },
+        "source": schema66(),
         "timeout_ms": {
           "type": "integer",
           "minimum": 1,
@@ -12268,13 +9688,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "logs": {
-          "type": "array",
-          "items": {}
-        },
-        "durationMs": {
-          "type": "number"
-        }
+        "logs": schema52(),
+        "durationMs": schema13()
       },
       "required": [
         "logs",
@@ -12303,9 +9718,7 @@ export const operationContracts: readonly OperationContract[] = [
       "type": "object",
       "properties": {
         "active_id": {},
-        "dirty": {
-          "type": "boolean"
-        },
+        "dirty": schema10(),
         "storage": {}
       },
       "required": [
@@ -12334,15 +9747,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "source": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "name": schema22(),
+        "source": schema66()
       },
       "required": [
         "name",
@@ -12353,13 +9759,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "storage": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "id": schema4(),
+        "storage": schema53()
       },
       "required": [
         "id",
@@ -12383,14 +9784,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
         "active_id": {},
-        "revision": {
-          "type": "number"
-        }
+        "revision": schema13()
       },
       "required": [
         "active_id",
@@ -12414,16 +9813,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema31(),
+    "inputSchema": schema83(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
+        "id": schema4(),
+        "name": schema4(),
         "storage": {}
       },
       "required": [
@@ -12449,17 +9844,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "deleted": {
-          "type": "string"
-        },
-        "storage": {
-          "type": "object",
-          "additionalProperties": true
-        }
+        "deleted": schema4(),
+        "storage": schema53()
       },
       "required": [
         "deleted",
@@ -12484,7 +9874,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema41(),
+    "outputSchema": schema101(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -12502,7 +9892,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema41(),
+    "outputSchema": schema101(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -12523,21 +9913,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "status": {
-          "type": "string"
-        },
+        "status": schema4(),
         "room_id": {},
         "role": {},
-        "peers": {
-          "type": "array",
-          "items": {}
-        },
-        "connecting": {
-          "type": "boolean"
-        },
-        "seed_phase": {
-          "type": "string"
-        },
+        "peers": schema52(),
+        "connecting": schema10(),
+        "seed_phase": schema4(),
         "seed_progress": {},
         "seed_failure": {},
         "geometry_notice": {}
@@ -12575,9 +9956,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "status": {
-          "type": "string"
-        }
+        "status": schema4()
       },
       "required": [
         "status"
@@ -12604,25 +9983,13 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "messages": {
-          "type": "array",
-          "items": {}
-        },
-        "status": {
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
+        "messages": schema52(),
+        "status": schema4(),
+        "model": schema4(),
         "error": {},
         "evidence_id": {},
-        "budget": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "output": {
-          "type": "string"
-        }
+        "budget": schema53(),
+        "output": schema4()
       },
       "required": [
         "messages",
@@ -12652,7 +10019,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema28(),
+    "outputSchema": schema80(),
     "result": "value",
     "implementation": "native-store",
     "policy": {},
@@ -12669,13 +10036,11 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model": {
-          "type": "string"
-        }
+        "model": schema4()
       },
       "required": [
         "model"
@@ -12702,30 +10067,13 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "graph": {
-          "type": "string"
-        },
-        "graph_format": {
-          "type": "string"
-        },
-        "findings": {
-          "type": "array",
-          "items": {}
-        },
-        "profile": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "data_version": {
-          "type": "number"
-        },
-        "revisions": {
-          "type": "array",
-          "items": {}
-        },
-        "strategy": {
-          "type": "string"
-        }
+        "graph": schema4(),
+        "graph_format": schema4(),
+        "findings": schema52(),
+        "profile": schema53(),
+        "data_version": schema13(),
+        "revisions": schema52(),
+        "strategy": schema4()
       },
       "required": [
         "graph",
@@ -12754,13 +10102,11 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema23(),
+    "inputSchema": schema65(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "data_version": {
-          "type": "number"
-        }
+        "data_version": schema13()
       },
       "required": [
         "data_version"
@@ -12802,12 +10148,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "graph_format": {
-          "type": "string"
-        },
-        "data_version": {
-          "type": "number"
-        }
+        "graph_format": schema4(),
+        "data_version": schema13()
       },
       "required": [
         "graph_format",
@@ -12834,16 +10176,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "revision": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
-        "model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "revision": schema77(),
+        "model_id": schema22()
       },
       "required": [
         "revision",
@@ -12854,10 +10188,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "revisions": {
-          "type": "array",
-          "items": {}
-        }
+        "revisions": schema52()
       },
       "required": [
         "revisions"
@@ -12880,17 +10211,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
+    "inputSchema": schema32(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "graph": {
-          "type": "string"
-        },
-        "findings": {
-          "type": "array",
-          "items": {}
-        }
+        "graph": schema4(),
+        "findings": schema52()
       },
       "required": [
         "graph",
@@ -12930,12 +10256,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "restored": {
-          "type": "boolean"
-        },
-        "data_version": {
-          "type": "number"
-        }
+        "restored": schema10(),
+        "data_version": schema13()
       },
       "required": [
         "restored",
@@ -12961,7 +10283,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema22(),
+    "outputSchema": schema64(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -12984,24 +10306,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "definitions": {
-          "type": "array"
-        },
-        "activeId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "executing": {
-          "type": "boolean"
-        },
-        "error": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+        "definitions": schema56(),
+        "activeId": schema60(),
+        "executing": schema10(),
+        "error": schema60()
       },
       "required": [
         "definitions",
@@ -13026,8 +10334,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema42(),
-    "outputSchema": schema43(),
+    "inputSchema": schema102(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lists",
@@ -13043,8 +10351,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema44(),
-    "outputSchema": schema43(),
+    "inputSchema": schema104(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lists",
@@ -13060,8 +10368,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lists",
@@ -13081,25 +10389,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 500
-        }
+        "id": schema22(),
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema105()
       },
       "required": [
         "id",
@@ -13111,27 +10404,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "columns": {
-          "type": "array"
-        },
-        "rows": {
-          "type": "array"
-        },
-        "totalCount": {
-          "type": "integer"
-        },
-        "executionTime": {
-          "type": "number"
-        },
-        "next_offset": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "page_revision": {
-          "type": "string"
-        },
+        "columns": schema56(),
+        "rows": schema56(),
+        "totalCount": schema25(),
+        "executionTime": schema13(),
+        "next_offset": schema106(),
+        "page_revision": schema4(),
         "groups": {
           "type": "array",
           "nullable": true
@@ -13169,11 +10447,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "id": schema22(),
         "format": {
           "type": "string",
           "enum": [
@@ -13189,7 +10463,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema45(),
+    "outputSchema": schema107(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -13211,16 +10485,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "nullable": true
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
+        "offset": schema92(),
+        "page_revision": schema49(),
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -13234,30 +10500,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "documents": {
-          "type": "array"
-        },
-        "total": {
-          "type": "integer"
-        },
-        "next_offset": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "page_revision": {
-          "type": "string"
-        },
-        "storage": {
-          "type": "object"
-        },
-        "activeId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+        "documents": schema56(),
+        "total": schema25(),
+        "next_offset": schema106(),
+        "page_revision": schema4(),
+        "storage": schema33(),
+        "activeId": schema60()
       },
       "required": [
         "documents",
@@ -13288,12 +10536,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "initialized": {
-          "type": "boolean"
-        },
-        "count": {
-          "type": "integer"
-        }
+        "initialized": schema10(),
+        "count": schema25()
       },
       "required": [
         "initialized",
@@ -13319,18 +10563,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "content_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 2000000
-        }
+        "content_json": schema61()
       },
       "required": [
         "content_json"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema46(),
+    "outputSchema": schema108(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-document",
@@ -13349,21 +10589,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 2000000
-        },
-        "content_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 2000000
-        }
+        "id": schema22(),
+        "expected_json": schema61(),
+        "content_json": schema61()
       },
       "required": [
         "id",
@@ -13372,7 +10600,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema46(),
+    "outputSchema": schema108(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-document",
@@ -13388,8 +10616,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-document",
@@ -13409,11 +10637,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "id": schema22(),
         "format": {
           "type": "string",
           "enum": [
@@ -13431,41 +10655,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "artifact": {
-          "type": "object",
-          "properties": {
-            "artifact_id": {
-              "type": "string"
-            },
-            "filename": {
-              "type": "string"
-            },
-            "mime_type": {
-              "type": "string"
-            },
-            "bytes": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "artifact_id",
-            "filename",
-            "mime_type",
-            "bytes"
-          ],
-          "additionalProperties": false
-        },
-        "pages": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "warnings": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
+        "artifact": schema107(),
+        "pages": schema34(),
+        "warnings": schema26()
       },
       "required": [
         "artifact",
@@ -13496,21 +10688,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "dashboards": {
-          "type": "array"
-        },
-        "activeId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "focus": {
-          "type": "string"
-        },
-        "colorIn3D": {
-          "type": "boolean"
-        },
+        "dashboards": schema56(),
+        "activeId": schema60(),
+        "focus": schema4(),
+        "colorIn3D": schema10(),
         "slice": {
           "type": [
             "array",
@@ -13542,16 +10723,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema42(),
+    "inputSchema": schema102(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "charts": {
-          "type": "integer"
-        }
+        "id": schema4(),
+        "charts": schema25()
       },
       "required": [
         "id",
@@ -13574,8 +10751,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema44(),
-    "outputSchema": schema43(),
+    "inputSchema": schema104(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-charts",
@@ -13591,8 +10768,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-charts",
@@ -13612,22 +10789,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "focus": {
-          "type": "string",
-          "enum": [
-            "highlight",
-            "isolate",
-            "ghost"
-          ]
-        },
-        "color_in_3d": {
-          "type": "boolean"
-        }
+        "id": schema22(),
+        "focus": schema109(),
+        "color_in_3d": schema10()
       },
       "required": [
         "id",
@@ -13639,15 +10803,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "focus": {
-          "type": "string"
-        },
-        "color_in_3d": {
-          "type": "boolean"
-        }
+        "id": schema4(),
+        "focus": schema4(),
+        "color_in_3d": schema10()
       },
       "required": [
         "id",
@@ -13671,34 +10829,18 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema47(),
+    "inputSchema": schema110(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "spec": {
-          "type": "object"
-        },
-        "dataFingerprint": {
-          "type": "string"
-        },
-        "categories": {
-          "type": "array"
-        },
-        "series": {
-          "type": "array"
-        },
-        "total": {
-          "type": "number"
-        },
-        "unbucketed": {
-          "type": "number"
-        },
-        "categoryOf": {
-          "type": "array"
-        },
-        "unit": {
-          "type": "string"
-        }
+        "spec": schema33(),
+        "dataFingerprint": schema4(),
+        "categories": schema56(),
+        "series": schema56(),
+        "total": schema13(),
+        "unbucketed": schema13(),
+        "categoryOf": schema56(),
+        "unit": schema4()
       },
       "required": [
         "spec",
@@ -13730,21 +10872,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "dashboard_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "chart_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "data_fingerprint": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
+        "dashboard_id": schema22(),
+        "chart_id": schema22(),
+        "data_fingerprint": schema70(),
         "items": {
           "type": "array",
           "minItems": 1,
@@ -13752,14 +10882,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "seriesIndex": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "dataIndex": {
-                "type": "integer",
-                "minimum": 0
-              }
+              "seriesIndex": schema34(),
+              "dataIndex": schema34()
             },
             "required": [
               "seriesIndex",
@@ -13780,18 +10904,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "selected_ids": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        },
-        "source": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+        "selected_ids": schema27(),
+        "source": schema60()
       },
       "required": [
         "selected_ids",
@@ -13819,9 +10933,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "cleared": {
-          "type": "boolean"
-        }
+        "cleared": schema10()
       },
       "required": [
         "cleared"
@@ -13844,8 +10956,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema47(),
-    "outputSchema": schema45(),
+    "inputSchema": schema110(),
+    "outputSchema": schema107(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -13868,15 +10980,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "graph": {
-          "type": "object"
-        },
-        "tree": {
-          "type": "object"
-        },
-        "diagnostics": {
-          "type": "object"
-        }
+        "graph": schema33(),
+        "tree": schema33(),
+        "diagnostics": schema33()
       },
       "required": [
         "graph",
@@ -13903,10 +11009,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
+        "express_id": schema5(),
         "target": {
           "type": "string",
           "enum": [
@@ -13914,11 +11017,7 @@ export const operationContracts: readonly OperationContract[] = [
             "value"
           ]
         },
-        "precision": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10000
-        }
+        "precision": schema111()
       },
       "required": [
         "express_id",
@@ -13930,15 +11029,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "evaluation": {
-          "type": "object"
-        },
-        "assignments": {
-          "type": "array"
-        },
-        "schedules": {
-          "type": "array"
-        }
+        "evaluation": schema33(),
+        "assignments": schema56(),
+        "schedules": schema56()
       },
       "required": [
         "evaluation",
@@ -13964,7 +11057,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema45(),
+    "outputSchema": schema107(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -13984,13 +11077,11 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema39(),
+    "inputSchema": schema99(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "refs": {
-          "type": "array"
-        }
+        "refs": schema56()
       },
       "required": [
         "refs"
@@ -14014,7 +11105,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema45(),
+    "outputSchema": schema107(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -14034,7 +11125,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema48(),
+    "outputSchema": schema112(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-cost-schedule",
@@ -14054,10 +11145,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "work_schedule_id": {
-          "type": "string",
-          "maxLength": 200
-        },
+        "work_schedule_id": schema51(),
         "scale": {
           "type": "string",
           "enum": [
@@ -14068,20 +11156,14 @@ export const operationContracts: readonly OperationContract[] = [
             "year"
           ]
         },
-        "time": {
-          "type": "number"
-        },
+        "time": schema13(),
         "speed": {
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 3650
         },
-        "loop": {
-          "type": "boolean"
-        },
-        "animation": {
-          "type": "boolean"
-        }
+        "loop": schema10(),
+        "animation": schema10()
       },
       "required": [
         "work_schedule_id",
@@ -14093,7 +11175,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema48(),
+    "outputSchema": schema112(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-cost-schedule",
@@ -14110,7 +11192,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema48(),
+    "outputSchema": schema112(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-cost-schedule",
@@ -14127,7 +11209,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema49(),
+    "outputSchema": schema114(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lens",
@@ -14143,8 +11225,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema42(),
-    "outputSchema": schema49(),
+    "inputSchema": schema102(),
+    "outputSchema": schema114(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lens",
@@ -14162,8 +11244,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema49(),
+    "inputSchema": schema21(),
+    "outputSchema": schema114(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lens",
@@ -14181,7 +11263,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema49(),
+    "outputSchema": schema114(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lens",
@@ -14198,8 +11280,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-lens",
@@ -14220,28 +11302,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "points": {
           "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 3,
-            "maxItems": 3
-          },
+          "items": schema40(),
           "minItems": 3,
           "maxItems": 1000
         }
@@ -14251,7 +11312,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema50(),
+    "outputSchema": schema115(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurements",
@@ -14272,28 +11333,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "points": {
           "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 3,
-            "maxItems": 3
-          },
+          "items": schema40(),
           "minItems": 3,
           "maxItems": 3
         }
@@ -14303,7 +11343,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema50(),
+    "outputSchema": schema115(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurements",
@@ -14322,11 +11362,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "id": schema22(),
         "kind": {
           "type": "string",
           "enum": [
@@ -14345,12 +11381,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "removed": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string"
-        }
+        "removed": schema4(),
+        "kind": schema4()
       },
       "required": [
         "removed",
@@ -14374,7 +11406,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema51(),
+    "outputSchema": schema116(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14393,16 +11425,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "transition_ms": {
-          "type": "integer",
-          "minimum": 150,
-          "maximum": 15000
-        }
+        "name": schema22(),
+        "transition_ms": schema117()
       },
       "required": [
         "name",
@@ -14410,7 +11434,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14432,12 +11456,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "has_thumbnail": {
-          "type": "boolean"
-        }
+        "id": schema4(),
+        "has_thumbnail": schema10()
       },
       "required": [
         "id",
@@ -14462,8 +11482,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema51(),
+    "inputSchema": schema21(),
+    "outputSchema": schema116(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14482,25 +11502,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_name": {
-          "type": "string",
-          "maxLength": 2000000
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "transition_ms": {
-          "type": "integer",
-          "minimum": 150,
-          "maximum": 15000
-        }
+        "id": schema22(),
+        "expected_name": schema118(),
+        "name": schema22(),
+        "transition_ms": schema117()
       },
       "required": [
         "id",
@@ -14510,7 +11515,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema51(),
+    "outputSchema": schema116(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14526,8 +11531,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14544,7 +11549,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema52(),
+    "outputSchema": schema119(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14567,11 +11572,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "view_ids": {
           "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
+          "items": schema22(),
           "minItems": 1,
           "maxItems": 100
         },
@@ -14587,7 +11588,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema52(),
+    "outputSchema": schema119(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-presentation",
@@ -14607,9 +11608,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "requested": {
-          "type": "boolean"
-        }
+        "requested": schema10()
       },
       "required": [
         "requested"
@@ -14662,7 +11661,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-display",
@@ -14682,40 +11681,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "rgba": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            }
-          ],
-          "minItems": 4,
-          "maxItems": 4
-        }
+        "rgba": schema120()
       },
       "required": [
         "rgba"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-display",
@@ -14743,27 +11716,15 @@ export const operationContracts: readonly OperationContract[] = [
             "attenuated"
           ]
         },
-        "round": {
-          "type": "boolean"
-        },
+        "round": schema10(),
         "edl_strength": {
           "type": "number",
           "minimum": 0,
           "maximum": 3
         },
-        "preview_stride": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100
-        },
-        "alignment": {
-          "type": "boolean"
-        },
-        "deviation_center": {
-          "type": "number",
-          "minimum": -1000,
-          "maximum": 1000
-        },
+        "preview_stride": schema122(),
+        "alignment": schema10(),
+        "deviation_center": schema123(),
         "deviation_half_range": {
           "type": "number",
           "minimum": 0.0001,
@@ -14781,7 +11742,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-display",
@@ -14798,7 +11759,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema53(),
+    "outputSchema": schema124(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-appearance",
@@ -14818,16 +11779,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "regenerate": {
-          "type": "boolean"
-        }
+        "regenerate": schema10()
       },
       "required": [
         "regenerate"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema53(),
+    "outputSchema": schema124(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-appearance",
@@ -14847,29 +11806,17 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "hidden_lines": {
-          "type": "boolean"
-        },
-        "hatching": {
-          "type": "boolean"
-        },
-        "annotations": {
-          "type": "boolean"
-        },
-        "overlay_3d": {
-          "type": "boolean"
-        },
+        "hidden_lines": schema10(),
+        "hatching": schema10(),
+        "annotations": schema10(),
+        "overlay_3d": schema10(),
         "scale": {
           "type": "number",
           "minimum": 1,
           "maximum": 10000
         },
-        "symbolic": {
-          "type": "boolean"
-        },
-        "ifc_annotations": {
-          "type": "boolean"
-        }
+        "symbolic": schema10(),
+        "ifc_annotations": schema10()
       },
       "required": [
         "hidden_lines",
@@ -14882,7 +11829,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema53(),
+    "outputSchema": schema124(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-appearance",
@@ -14901,40 +11848,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "start": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "end": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        }
+        "start": schema125(),
+        "end": schema125()
       },
       "required": [
         "start",
@@ -14945,18 +11860,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string"
-        },
-        "start": {
-          "type": "object"
-        },
-        "end": {
-          "type": "object"
-        },
-        "distance": {
-          "type": "number"
-        }
+        "id": schema4(),
+        "start": schema33(),
+        "end": schema33(),
+        "distance": schema13()
       },
       "required": [
         "id",
@@ -14983,7 +11890,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema45(),
+    "outputSchema": schema107(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -15006,21 +11913,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "sources": {
-          "type": "array"
-        },
-        "draft": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "assignments": {
-          "type": [
-            "object",
-            "null"
-          ]
-        }
+        "sources": schema56(),
+        "draft": schema113(),
+        "assignments": schema113()
       },
       "required": [
         "sources",
@@ -15044,8 +11939,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-appearance",
@@ -15065,15 +11960,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "operations": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "guidance": {
-          "type": "string"
-        }
+        "operations": schema26(),
+        "guidance": schema4()
       },
       "required": [
         "operations",
@@ -15096,8 +11984,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema54(),
-    "outputSchema": schema55(),
+    "inputSchema": schema126(),
+    "outputSchema": schema127(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-native",
@@ -15113,8 +12001,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema54(),
-    "outputSchema": schema55(),
+    "inputSchema": schema126(),
+    "outputSchema": schema127(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-native",
@@ -15130,16 +12018,12 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
+    "inputSchema": schema128(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "receipt_json": {
-          "type": "string"
-        },
-        "persisted": {
-          "type": "boolean"
-        }
+        "receipt_json": schema4(),
+        "persisted": schema10()
       },
       "required": [
         "receipt_json",
@@ -15165,8 +12049,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema56(),
-    "outputSchema": schema19(),
+    "inputSchema": schema128(),
+    "outputSchema": schema58(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-native",
@@ -15183,7 +12067,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15199,8 +12083,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema3(),
-    "outputSchema": schema57(),
+    "inputSchema": schema6(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15216,8 +12100,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema54(),
-    "outputSchema": schema58(),
+    "inputSchema": schema126(),
+    "outputSchema": schema130(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15233,8 +12117,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema54(),
-    "outputSchema": schema58(),
+    "inputSchema": schema126(),
+    "outputSchema": schema130(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15250,8 +12134,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema54(),
-    "outputSchema": schema58(),
+    "inputSchema": schema126(),
+    "outputSchema": schema130(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15267,8 +12151,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema54(),
-    "outputSchema": schema58(),
+    "inputSchema": schema126(),
+    "outputSchema": schema130(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15284,8 +12168,8 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -15304,8 +12188,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-graphs",
@@ -15322,7 +12206,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15338,16 +12222,12 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string"
-        },
-        "native_json": {
-          "type": "string"
-        }
+        "token": schema4(),
+        "native_json": schema4()
       },
       "required": [
         "token",
@@ -15369,8 +12249,8 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -15392,20 +12272,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "direction": {
-          "type": "string",
-          "enum": [
-            "undo",
-            "redo"
-          ]
-        }
+        "direction": schema131()
       },
       "required": [
         "direction"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -15424,8 +12298,8 @@ export const operationContracts: readonly OperationContract[] = [
       "selection"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema39(),
-    "outputSchema": schema57(),
+    "inputSchema": schema99(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15442,7 +12316,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15458,8 +12332,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema59(),
-    "outputSchema": schema57(),
+    "inputSchema": schema132(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15475,8 +12349,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema31(),
-    "outputSchema": schema57(),
+    "inputSchema": schema83(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15495,17 +12369,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "id": schema51()
       },
       "required": [
         "id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15521,8 +12392,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema57(),
+    "inputSchema": schema21(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15546,21 +12417,14 @@ export const operationContracts: readonly OperationContract[] = [
           "nullable": true,
           "maxLength": 1000000
         },
-        "artifact_id": {
-          "type": "string",
-          "nullable": true,
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "artifact_id": schema90()
       },
       "required": [],
       "additionalProperties": false,
       "oneOf": [
         {
           "properties": {
-            "json": {
-              "type": "string"
-            }
+            "json": schema4()
           },
           "required": [
             "json"
@@ -15568,9 +12432,7 @@ export const operationContracts: readonly OperationContract[] = [
         },
         {
           "properties": {
-            "artifact_id": {
-              "type": "string"
-            }
+            "artifact_id": schema4()
           },
           "required": [
             "artifact_id"
@@ -15578,7 +12440,7 @@ export const operationContracts: readonly OperationContract[] = [
         }
       ]
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "changes-native",
@@ -15594,23 +12456,10 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
-      "properties": {
-        "artifact_id": {
-          "type": "string"
-        },
-        "filename": {
-          "type": "string"
-        },
-        "mime_type": {
-          "type": "string"
-        },
-        "bytes": {
-          "type": "integer"
-        }
-      },
+      "properties": schema133(),
       "required": [
         "artifact_id",
         "filename",
@@ -15637,7 +12486,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement",
@@ -15657,43 +12506,16 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "delta": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
+        "delta": schema40(),
         "model_ids": {
           "type": "array",
           "nullable": true,
           "minItems": 1,
           "maxItems": 100,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
+          "items": schema134()
         },
-        "placement_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "placement_revision": schema34()
       },
       "required": [
         "delta",
@@ -15701,7 +12523,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement",
@@ -15721,10 +12543,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "placement_revision": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "placement_revision": schema34(),
         "action": {
           "type": "string",
           "enum": [
@@ -15742,7 +12561,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement",
@@ -15762,37 +12581,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "angle": {
-          "type": "number",
-          "minimum": -1000,
-          "maximum": 1000
-        },
-        "pivot": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "placement_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "angle": schema123(),
+        "pivot": schema40(),
+        "placement_revision": schema34()
       },
       "required": [
         "angle",
@@ -15801,7 +12592,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement",
@@ -15821,13 +12612,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "locked": {
-          "type": "boolean"
-        },
-        "placement_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "locked": schema10(),
+        "placement_revision": schema34()
       },
       "required": [
         "locked",
@@ -15835,7 +12621,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement",
@@ -15852,7 +12638,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement",
@@ -15885,34 +12671,18 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "field": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 80
-              },
+              "field": schema135(),
               "value": {
                 "anyOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 2000
-                  },
-                  {
-                    "type": "number"
-                  }
+                  schema84(),
+                  schema13()
                 ]
               },
               "oldValue": {
                 "anyOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 2000
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
+                  schema84(),
+                  schema13(),
+                  schema20()
                 ]
               }
             },
@@ -15931,7 +12701,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -15950,8 +12720,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema60(),
-    "outputSchema": schema57(),
+    "inputSchema": schema136(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -15970,15 +12740,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_configuration": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "name": schema22(),
+        "expected_configuration": schema137()
       },
       "required": [
         "name",
@@ -15986,7 +12749,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16005,11 +12768,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "set_id": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -16018,17 +12777,9 @@ export const operationContracts: readonly OperationContract[] = [
             "visibility"
           ]
         },
-        "name": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "visible": {
-          "type": "boolean"
-        },
-        "expected_configuration": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "name": schema51(),
+        "visible": schema10(),
+        "expected_configuration": schema137()
       },
       "required": [
         "set_id",
@@ -16039,7 +12790,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16058,71 +12809,13 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "zone_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "center": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "size": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "rotationY": {
-          "type": "number"
-        },
-        "expected_configuration": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "set_id": schema22(),
+        "zone_id": schema51(),
+        "name": schema22(),
+        "center": schema40(),
+        "size": schema40(),
+        "rotationY": schema13(),
+        "expected_configuration": schema137()
       },
       "required": [
         "set_id",
@@ -16135,7 +12828,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16154,20 +12847,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "zone_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_configuration": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "set_id": schema22(),
+        "zone_id": schema22(),
+        "expected_configuration": schema137()
       },
       "required": [
         "set_id",
@@ -16176,7 +12858,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16195,14 +12877,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "expected_configuration": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "json": schema66(),
+        "expected_configuration": schema137()
       },
       "required": [
         "json",
@@ -16210,7 +12886,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16229,15 +12905,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_configuration": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "set_id": schema22(),
+        "expected_configuration": schema137()
       },
       "required": [
         "set_id",
@@ -16245,7 +12914,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16262,7 +12931,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16281,15 +12950,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "zone_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "set_id": schema22(),
+        "zone_id": schema51()
       },
       "required": [
         "set_id",
@@ -16297,7 +12959,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16316,18 +12978,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "set_id": schema22()
       },
       "required": [
         "set_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zones",
@@ -16344,7 +13002,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema61(),
+    "outputSchema": schema138(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -16366,20 +13024,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "basis": {
-          "type": "string",
-          "enum": [
-            "mesh",
-            "net",
-            "gross",
-            "unqualified"
-          ]
-        },
+        "set_id": schema22(),
+        "basis": schema139(),
         "format": {
           "type": "string",
           "enum": [
@@ -16395,7 +13041,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -16415,7 +13061,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16432,7 +13078,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16459,14 +13105,8 @@ export const operationContracts: readonly OperationContract[] = [
             "idsz"
           ]
         },
-        "content": {
-          "type": "string",
-          "maxLength": 2000000
-        },
-        "document_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "content": schema118(),
+        "document_revision": schema34()
       },
       "required": [
         "format",
@@ -16475,7 +13115,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16494,14 +13134,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "ops_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "document_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "ops_json": schema66(),
+        "document_revision": schema34()
       },
       "required": [
         "ops_json",
@@ -16509,7 +13143,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16525,8 +13159,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16542,8 +13176,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16560,7 +13194,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16579,17 +13213,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "document_revision": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "direction": {
-          "type": "string",
-          "enum": [
-            "undo",
-            "redo"
-          ]
-        }
+        "document_revision": schema34(),
+        "direction": schema131()
       },
       "required": [
         "document_revision",
@@ -16597,7 +13222,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16614,7 +13239,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16631,7 +13256,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16663,7 +13288,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema61(),
+    "outputSchema": schema138(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -16685,17 +13310,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "document_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "document_revision": schema34()
       },
       "required": [
         "document_revision"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16714,10 +13336,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "document_revision": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "document_revision": schema34(),
         "view": {
           "type": "string",
           "enum": [
@@ -16725,10 +13344,7 @@ export const operationContracts: readonly OperationContract[] = [
             "xml"
           ]
         },
-        "selection_id": {
-          "type": "string",
-          "maxLength": 100
-        }
+        "selection_id": schema94()
       },
       "required": [
         "document_revision",
@@ -16737,7 +13353,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16754,7 +13370,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-studio",
@@ -16773,31 +13389,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "set_id": schema22(),
         "model_ids": {
           "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
+          "items": schema22(),
           "minItems": 1,
           "maxItems": 100,
           "uniqueItems": true
         },
-        "basis": {
-          "type": "string",
-          "enum": [
-            "mesh",
-            "net",
-            "gross",
-            "unqualified"
-          ]
-        },
+        "basis": schema139(),
         "action": {
           "type": "string",
           "enum": [
@@ -16814,7 +13414,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-zone-writes",
@@ -16830,8 +13430,8 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -16853,16 +13453,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "set_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "zone_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "set_id": schema22(),
+        "zone_id": schema22()
       },
       "required": [
         "set_id",
@@ -16870,7 +13462,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -16890,7 +13482,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "sdk",
     "module": "authoring-storeys",
@@ -16909,10 +13501,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
+        "express_id": schema5(),
         "side": {
           "type": "string",
           "enum": [
@@ -16927,7 +13516,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "sdk",
     "module": "authoring-storeys",
@@ -16954,14 +13543,8 @@ export const operationContracts: readonly OperationContract[] = [
             "delete"
           ]
         },
-        "express_id": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "params_json": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "express_id": schema34(),
+        "params_json": schema140()
       },
       "required": [
         "kind",
@@ -16970,7 +13553,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "sdk",
     "module": "authoring-storeys",
@@ -16986,8 +13569,8 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -17009,15 +13592,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "Name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 240
-        }
+        "express_id": schema5(),
+        "Name": schema141()
       },
       "required": [
         "express_id",
@@ -17025,7 +13601,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -17047,14 +13623,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "constraint_json": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "express_id": schema5(),
+        "constraint_json": schema140()
       },
       "required": [
         "express_id",
@@ -17062,7 +13632,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -17086,18 +13656,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "tolerance_metres": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        }
+        "tolerance_metres": schema121()
       },
       "required": [
         "tolerance_metres"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema62(),
+    "outputSchema": schema142(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-deviation",
@@ -17114,7 +13680,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema62(),
+    "outputSchema": schema142(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-deviation",
@@ -17132,7 +13698,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema45(),
+    "outputSchema": schema107(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17155,27 +13721,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "data": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "edited": {
-          "type": "boolean"
-        },
-        "undo": {
-          "type": "integer"
-        },
-        "redo": {
-          "type": "integer"
-        }
+        "model_id": schema60(),
+        "data": schema113(),
+        "edited": schema10(),
+        "undo": schema25(),
+        "redo": schema25()
       },
       "required": [
         "model_id",
@@ -17202,7 +13752,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema63(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-schedule-edit",
@@ -17221,27 +13771,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_name": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "Name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
-        "Identification": {
-          "type": "string",
-          "maxLength": 1000
-        },
-        "IsMilestone": {
-          "type": "boolean"
-        }
+        "id": schema22(),
+        "expected_name": schema62(),
+        "Name": schema70(),
+        "Identification": schema71(),
+        "IsMilestone": schema10()
       },
       "required": [
         "id",
@@ -17252,7 +13786,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema63(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17274,29 +13808,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "ScheduleStart": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 40
-        },
-        "ScheduleFinish": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 40
-        },
-        "expected_start": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "expected_finish": {
-          "type": "string",
-          "maxLength": 40
-        }
+        "id": schema22(),
+        "ScheduleStart": schema144(),
+        "ScheduleFinish": schema144(),
+        "expected_start": schema145(),
+        "expected_finish": schema145()
       },
       "required": [
         "id",
@@ -17307,7 +13823,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema63(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17329,20 +13845,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "Name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
-        "duration_days": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 36500
-        },
-        "after_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "Name": schema70(),
+        "duration_days": schema146(),
+        "after_id": schema51()
       },
       "required": [
         "Name",
@@ -17351,7 +13856,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema63(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17373,16 +13878,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 1000000
-        }
+        "id": schema22(),
+        "expected_json": schema147()
       },
       "required": [
         "id",
@@ -17390,7 +13887,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema63(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17412,19 +13909,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "express_ids": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "maxItems": 1000
-        },
+        "id": schema22(),
+        "express_ids": schema7(),
         "action": {
           "type": "string",
           "enum": [
@@ -17440,7 +13926,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema63(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17459,8 +13945,8 @@ export const operationContracts: readonly OperationContract[] = [
       "model"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema64(),
-    "outputSchema": schema63(),
+    "inputSchema": schema148(),
+    "outputSchema": schema143(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -17482,11 +13968,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "text": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
+        "text": schema87(),
         "format": {
           "type": "string",
           "enum": [
@@ -17504,28 +13986,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "edited": {
-          "type": "boolean"
-        },
-        "undo": {
-          "type": "integer"
-        },
-        "redo": {
-          "type": "integer"
-        },
-        "task_count": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "warning_count": {
-          "type": "integer"
-        }
+        "model_id": schema60(),
+        "edited": schema10(),
+        "undo": schema25(),
+        "redo": schema25(),
+        "task_count": schema34(),
+        "warning_count": schema25()
       },
       "required": [
         "model_id",
@@ -17559,117 +14025,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "source_id": schema22(),
         "express_ids": {
           "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          },
+          "items": schema5(),
           "maxItems": 1000,
           "minItems": 1,
           "uniqueItems": true
         },
-        "settings": {
-          "type": "object",
-          "properties": {
-            "representationPolicy": {
-              "type": "string",
-              "enum": [
-                "preserve",
-                "evaluatedOccurrence"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "existingUv",
-                "planar",
-                "box"
-              ]
-            },
-            "plane": {
-              "type": "string",
-              "enum": [
-                "xy",
-                "xz",
-                "yz"
-              ]
-            },
-            "repeatU": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 10000
-            },
-            "repeatV": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 10000
-            },
-            "tileWidth": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "tileHeight": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "tileDepth": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "rotationDegrees": {
-              "type": "number",
-              "minimum": -360,
-              "maximum": 360
-            },
-            "offsetU": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "offsetV": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "offsetW": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "repeatS": {
-              "type": "boolean"
-            },
-            "repeatT": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "representationPolicy",
-            "kind",
-            "plane",
-            "repeatU",
-            "repeatV",
-            "tileWidth",
-            "tileHeight",
-            "tileDepth",
-            "rotationDegrees",
-            "offsetU",
-            "offsetV",
-            "offsetW",
-            "repeatS",
-            "repeatT"
-          ],
-          "additionalProperties": false
-        }
+        "settings": schema149()
       },
       "required": [
         "source_id",
@@ -17681,27 +14045,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "preview_token": {
-          "type": "string"
-        },
-        "model_id": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "string"
-        },
-        "affected_products": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        },
-        "geometry_items": {
-          "type": "integer"
-        },
-        "created_entities": {
-          "type": "integer"
-        }
+        "preview_token": schema4(),
+        "model_id": schema4(),
+        "revision": schema4(),
+        "affected_products": schema27(),
+        "geometry_items": schema25(),
+        "created_entities": schema25()
       },
       "required": [
         "preview_token",
@@ -17729,22 +14078,13 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
+    "inputSchema": schema21(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model_id": {
-          "type": "string"
-        },
-        "committed": {
-          "type": "boolean"
-        },
-        "affected_products": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        }
+        "model_id": schema4(),
+        "committed": schema10(),
+        "affected_products": schema27()
       },
       "required": [
         "model_id",
@@ -17771,8 +14111,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema15(),
+    "inputSchema": schema21(),
+    "outputSchema": schema41(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-appearance",
@@ -17789,7 +14129,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17806,7 +14146,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17825,19 +14165,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "type": {
-          "type": "string"
-        },
-        "include_inherited": {
-          "type": "boolean"
-        }
+        "type": schema4(),
+        "include_inherited": schema10()
       },
       "required": [
         "type"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17856,9 +14192,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "type": {
-          "type": "string"
-        },
+        "type": schema4(),
         "limit": {
           "description": "Page size. Numbers and numeric strings are truncated and clamped to 0–200. Other values use 50."
         },
@@ -17869,7 +14203,7 @@ export const operationContracts: readonly OperationContract[] = [
       "required": [],
       "additionalProperties": false
     },
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17900,7 +14234,7 @@ export const operationContracts: readonly OperationContract[] = [
       "required": [],
       "additionalProperties": false
     },
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17916,8 +14250,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema66(),
-    "outputSchema": schema65(),
+    "inputSchema": schema154(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17936,16 +14270,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "global_ids": {
-          "type": "array"
-        }
+        "global_ids": schema56()
       },
       "required": [
         "global_ids"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17962,7 +14294,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17978,8 +14310,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema66(),
-    "outputSchema": schema65(),
+    "inputSchema": schema154(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -17995,8 +14327,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema66(),
-    "outputSchema": schema65(),
+    "inputSchema": schema154(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18023,14 +14355,8 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "string",
           "description": "Property set name (e.g. \"Pset_WallCommon\")."
         },
-        "name": {
-          "type": "string",
-          "description": "Property name within the pset."
-        },
-        "property": {
-          "type": "string",
-          "description": "Property name within the pset."
-        }
+        "name": schema155(),
+        "property": schema155()
       },
       "required": [
         "type",
@@ -18039,7 +14365,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18056,7 +14382,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18073,7 +14399,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18090,7 +14416,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18107,7 +14433,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18124,7 +14450,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema65(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18140,8 +14466,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema66(),
-    "outputSchema": schema65(),
+    "inputSchema": schema154(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18157,8 +14483,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema66(),
-    "outputSchema": schema65(),
+    "inputSchema": schema154(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18174,8 +14500,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema66(),
-    "outputSchema": schema65(),
+    "inputSchema": schema154(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "module": "queries",
@@ -18192,7 +14518,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18222,10 +14548,7 @@ export const operationContracts: readonly OperationContract[] = [
             "rules.draft"
           ]
         },
-        "id": {
-          "type": "string",
-          "maxLength": 200
-        },
+        "id": schema51(),
         "kind": {
           "type": "string",
           "enum": [
@@ -18233,14 +14556,8 @@ export const operationContracts: readonly OperationContract[] = [
             "ids"
           ]
         },
-        "content": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "definition_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "content": schema66(),
+        "definition_revision": schema34()
       },
       "required": [
         "action",
@@ -18251,7 +14568,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18270,11 +14587,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "xml": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
+        "xml": schema87(),
         "scope": {
           "type": "string",
           "enum": [
@@ -18286,10 +14599,7 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "array",
           "maxItems": 1000,
           "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
+          "items": schema5()
         }
       },
       "required": [
@@ -18299,7 +14609,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18322,34 +14632,13 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "array",
           "maxItems": 1000,
           "minItems": 1,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
+          "items": schema5()
         },
-        "pset": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "facet_data_type": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "raw_value": {
-          "type": "string",
-          "maxLength": 2000
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "pset": schema22(),
+        "name": schema22(),
+        "facet_data_type": schema94(),
+        "raw_value": schema84(),
+        "title": schema22()
       },
       "required": [
         "express_ids",
@@ -18361,7 +14650,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18380,21 +14669,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "rules_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "model_ids": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 100,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        }
+        "rules_json": schema66(),
+        "model_ids": schema156()
       },
       "required": [
         "rules_json",
@@ -18402,7 +14678,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18421,25 +14697,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 20
-        }
+        "run_id": schema46(),
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema50()
       },
       "required": [
         "run_id",
@@ -18448,7 +14709,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18467,18 +14728,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        }
+        "run_id": schema46()
       },
       "required": [
         "run_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18497,11 +14754,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
+        "run_id": schema46(),
         "format": {
           "type": "string",
           "enum": [
@@ -18516,7 +14769,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema61(),
+    "outputSchema": schema138(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -18538,11 +14791,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
+        "run_id": schema46(),
         "topic_grouping": {
           "type": "string",
           "enum": [
@@ -18550,15 +14799,9 @@ export const operationContracts: readonly OperationContract[] = [
             "per-specification"
           ]
         },
-        "include_passing": {
-          "type": "boolean"
-        },
-        "include_camera": {
-          "type": "boolean"
-        },
-        "include_snapshots": {
-          "type": "boolean"
-        }
+        "include_passing": schema10(),
+        "include_camera": schema10(),
+        "include_snapshots": schema10()
       },
       "required": [
         "run_id",
@@ -18569,7 +14812,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema61(),
+    "outputSchema": schema138(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -18591,16 +14834,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "run_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "run_id": schema46(),
+        "name": schema22()
       },
       "required": [
         "run_id",
@@ -18608,7 +14843,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18624,8 +14859,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema60(),
-    "outputSchema": schema57(),
+    "inputSchema": schema136(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18654,18 +14889,9 @@ export const operationContracts: readonly OperationContract[] = [
             "retry"
           ]
         },
-        "id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "expected_reports": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "id": schema51(),
+        "name": schema51(),
+        "expected_reports": schema137()
       },
       "required": [
         "action",
@@ -18675,7 +14901,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-validation",
@@ -18692,7 +14918,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-manual",
@@ -18711,14 +14937,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "expected_library": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "json": schema66(),
+        "expected_library": schema66()
       },
       "required": [
         "json",
@@ -18726,7 +14946,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-manual",
@@ -18764,35 +14984,17 @@ export const operationContracts: readonly OperationContract[] = [
             "item.move"
           ]
         },
-        "id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "group_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "item_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "text": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "description": {
-          "type": "string",
-          "maxLength": 2000
-        },
+        "id": schema51(),
+        "group_id": schema51(),
+        "item_id": schema51(),
+        "text": schema68(),
+        "description": schema84(),
         "delta": {
           "type": "integer",
           "minimum": -1,
           "maximum": 1
         },
-        "expected_library": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "expected_library": schema66()
       },
       "required": [
         "action",
@@ -18806,7 +15008,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-manual",
@@ -18825,16 +15027,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "fingerprint": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "item_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "fingerprint": schema22(),
+        "item_id": schema22(),
         "status": {
           "type": "string",
           "enum": [
@@ -18844,14 +15038,8 @@ export const operationContracts: readonly OperationContract[] = [
             "unanswered"
           ]
         },
-        "comment": {
-          "type": "string",
-          "maxLength": 2000
-        },
-        "expected_library": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "comment": schema84(),
+        "expected_library": schema66()
       },
       "required": [
         "fingerprint",
@@ -18862,7 +15050,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-manual",
@@ -18879,7 +15067,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema61(),
+    "outputSchema": schema138(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -18901,19 +15089,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "fingerprint": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "expected_library": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "name": schema22(),
+        "fingerprint": schema51(),
+        "expected_library": schema66()
       },
       "required": [
         "name",
@@ -18922,7 +15100,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-manual",
@@ -18939,7 +15117,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -18958,21 +15136,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "value": {
-          "type": "string",
-          "enum": [
-            "system",
-            "light",
-            "dark"
-          ]
-        }
+        "value": schema158()
       },
       "required": [
         "value"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19005,7 +15176,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19038,7 +15209,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19070,7 +15241,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19086,8 +15257,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19103,8 +15274,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19120,8 +15291,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19137,8 +15308,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19154,8 +15325,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19171,8 +15342,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19188,8 +15359,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema13(),
-    "outputSchema": schema67(),
+    "inputSchema": schema32(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19208,12 +15379,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": schema1(),
     "outputSchema": {
       "type": "object",
-      "additionalProperties": {
-        "type": "array",
-        "items": {
-          "type": "object"
-        }
-      }
+      "additionalProperties": schema35()
     },
     "result": "value",
     "implementation": "native-store",
@@ -19256,9 +15422,7 @@ export const operationContracts: readonly OperationContract[] = [
         },
         "option_id": {
           "anyOf": [
-            {
-              "type": "string"
-            },
+            schema4(),
             {
               "type": "null",
               "nullable": true
@@ -19272,7 +15436,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19289,7 +15453,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema67(),
+    "outputSchema": schema157(),
     "result": "value",
     "implementation": "native-store",
     "module": "preferences",
@@ -19308,89 +15472,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "settings": {
-          "type": "object",
-          "properties": {
-            "strategy": {
-              "type": "string",
-              "enum": [
-                "IfcBuildingStorey",
-                "IfcBuilding",
-                "IfcElement"
-              ]
-            },
-            "startDate": {
-              "type": "string",
-              "minLength": 10,
-              "maxLength": 40
-            },
-            "daysPerGroup": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 36500
-            },
-            "lagDays": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 36500
-            },
-            "order": {
-              "type": "string",
-              "enum": [
-                "bottom-up",
-                "top-down"
-              ]
-            },
-            "skipEmptyGroups": {
-              "type": "boolean"
-            },
-            "linkSequences": {
-              "type": "boolean"
-            },
-            "scheduleName": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 10000
-            },
-            "predefinedType": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            },
-            "heightTolerance": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "elementZSubgroup": {
-              "type": "string",
-              "enum": [
-                "none",
-                "class",
-                "type",
-                "name"
-              ]
-            }
-          },
-          "required": [
-            "strategy",
-            "startDate",
-            "daysPerGroup",
-            "lagDays",
-            "order",
-            "skipEmptyGroups",
-            "linkSequences",
-            "scheduleName",
-            "predefinedType",
-            "heightTolerance",
-            "elementZSubgroup"
-          ],
-          "additionalProperties": false
-        },
-        "work_plan_name": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "settings": schema159(),
+        "work_plan_name": schema62()
       },
       "required": [
         "settings",
@@ -19401,21 +15484,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "extraction": {
-          "type": "object"
-        },
-        "groups": {
-          "type": "integer"
-        },
-        "products": {
-          "type": "integer"
-        },
-        "finish": {
-          "type": "string"
-        },
-        "empty": {
-          "type": "boolean"
-        }
+        "extraction": schema33(),
+        "groups": schema25(),
+        "products": schema25(),
+        "finish": schema4(),
+        "empty": schema10()
       },
       "required": [
         "extraction",
@@ -19445,94 +15518,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "settings": {
-          "type": "object",
-          "properties": {
-            "strategy": {
-              "type": "string",
-              "enum": [
-                "IfcBuildingStorey",
-                "IfcBuilding",
-                "IfcElement"
-              ]
-            },
-            "startDate": {
-              "type": "string",
-              "minLength": 10,
-              "maxLength": 40
-            },
-            "daysPerGroup": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 36500
-            },
-            "lagDays": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 36500
-            },
-            "order": {
-              "type": "string",
-              "enum": [
-                "bottom-up",
-                "top-down"
-              ]
-            },
-            "skipEmptyGroups": {
-              "type": "boolean"
-            },
-            "linkSequences": {
-              "type": "boolean"
-            },
-            "scheduleName": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 10000
-            },
-            "predefinedType": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            },
-            "heightTolerance": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "elementZSubgroup": {
-              "type": "string",
-              "enum": [
-                "none",
-                "class",
-                "type",
-                "name"
-              ]
-            }
-          },
-          "required": [
-            "strategy",
-            "startDate",
-            "daysPerGroup",
-            "lagDays",
-            "order",
-            "skipEmptyGroups",
-            "linkSequences",
-            "scheduleName",
-            "predefinedType",
-            "heightTolerance",
-            "elementZSubgroup"
-          ],
-          "additionalProperties": false
-        },
-        "work_plan_name": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 1000000
-        }
+        "settings": schema159(),
+        "work_plan_name": schema62(),
+        "expected_json": schema147()
       },
       "required": [
         "settings",
@@ -19544,18 +15532,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "groups": {
-          "type": "integer"
-        },
-        "products": {
-          "type": "integer"
-        },
-        "finish": {
-          "type": "string"
-        },
-        "empty": {
-          "type": "boolean"
-        }
+        "groups": schema25(),
+        "products": schema25(),
+        "finish": schema4(),
+        "empty": schema10()
       },
       "required": [
         "groups",
@@ -19587,30 +15567,14 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "measures": {
-          "type": "array"
-        },
-        "polygons": {
-          "type": "array"
-        },
-        "text": {
-          "type": "array"
-        },
-        "clouds": {
-          "type": "array"
-        },
-        "tags": {
-          "type": "array"
-        },
-        "dimensions": {
-          "type": "array"
-        },
-        "undo": {
-          "type": "integer"
-        },
-        "redo": {
-          "type": "integer"
-        }
+        "measures": schema56(),
+        "polygons": schema56(),
+        "text": schema56(),
+        "clouds": schema56(),
+        "tags": schema56(),
+        "dimensions": schema56(),
+        "undo": schema25(),
+        "redo": schema25()
       },
       "required": [
         "measures",
@@ -19645,23 +15609,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "points": {
           "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 2,
-            "maxItems": 2
-          },
+          "items": schema125(),
           "minItems": 3,
           "maxItems": 1000
         }
@@ -19671,7 +15619,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -19691,44 +15639,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "start": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "end": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "label": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "start": schema125(),
+        "end": schema125(),
+        "label": schema62()
       },
       "required": [
         "start",
@@ -19737,7 +15650,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -19757,44 +15670,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "position": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "text": {
-          "type": "string",
-          "maxLength": 50000
-        },
-        "font_size": {
-          "type": "number",
-          "minimum": 6,
-          "maximum": 96
-        },
-        "color": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        },
-        "background": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        },
-        "border": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        }
+        "position": schema125(),
+        "text": schema160(),
+        "font_size": schema161(),
+        "color": schema24(),
+        "background": schema24(),
+        "border": schema24()
       },
       "required": [
         "position",
@@ -19806,7 +15687,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -19826,19 +15707,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_text": {
-          "type": "string",
-          "maxLength": 50000
-        },
-        "text": {
-          "type": "string",
-          "maxLength": 50000
-        }
+        "id": schema22(),
+        "expected_text": schema160(),
+        "text": schema160()
       },
       "required": [
         "id",
@@ -19847,7 +15718,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -19868,44 +15739,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "anchor": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "offset": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        }
+        "express_id": schema5(),
+        "anchor": schema125(),
+        "offset": schema125()
       },
       "required": [
         "express_id",
@@ -19914,7 +15750,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -19934,45 +15770,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "a": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "b": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "offset": {
-          "type": "number",
-          "minimum": -1000000000,
-          "maximum": 1000000000
-        },
+        "a": schema125(),
+        "b": schema125(),
+        "offset": schema15(),
         "orientation": {
           "type": "string",
           "enum": [
@@ -19981,10 +15781,7 @@ export const operationContracts: readonly OperationContract[] = [
             "vertical"
           ]
         },
-        "text": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "text": schema62()
       },
       "required": [
         "a",
@@ -19995,7 +15792,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -20015,39 +15812,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "measure",
-            "polygon",
-            "text",
-            "cloud",
-            "tag",
-            "dimension"
-          ]
-        },
-        "position": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 2,
-          "maxItems": 2
-        }
+        "id": schema22(),
+        "kind": schema162(),
+        "position": schema125()
       },
       "required": [
         "id",
@@ -20056,7 +15823,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -20076,22 +15843,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "measure",
-            "polygon",
-            "text",
-            "cloud",
-            "tag",
-            "dimension"
-          ]
-        }
+        "id": schema22(),
+        "kind": schema162()
       },
       "required": [
         "id",
@@ -20099,7 +15852,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-markup",
@@ -20116,16 +15869,12 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema64(),
+    "inputSchema": schema148(),
     "outputSchema": {
       "type": "object",
       "properties": {
-        "undo": {
-          "type": "integer"
-        },
-        "redo": {
-          "type": "integer"
-        }
+        "undo": schema25(),
+        "redo": schema25()
       },
       "required": [
         "undo",
@@ -20149,7 +15898,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema68(),
+    "outputSchema": schema163(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-sheets",
@@ -20167,7 +15916,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema68(),
+    "outputSchema": schema163(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-sheets",
@@ -20187,19 +15936,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 500000
-        },
-        "content_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 500000
-        },
-        "enabled": {
-          "type": "boolean"
-        }
+        "expected_json": schema88(),
+        "content_json": schema88(),
+        "enabled": schema10()
       },
       "required": [
         "expected_json",
@@ -20208,7 +15947,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema68(),
+    "outputSchema": schema163(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-sheets",
@@ -20228,18 +15967,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "expected_id": schema22()
       },
       "required": [
         "expected_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema68(),
+    "outputSchema": schema163(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-sheets",
@@ -20255,8 +15990,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema59(),
-    "outputSchema": schema68(),
+    "inputSchema": schema132(),
+    "outputSchema": schema163(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-sheets",
@@ -20276,11 +16011,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "id": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -20295,7 +16026,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema68(),
+    "outputSchema": schema163(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-sheets",
@@ -20312,7 +16043,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-inspector",
@@ -20331,30 +16062,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "kind": {
-          "type": "string",
-          "enum": [
-            "wall",
-            "slab",
-            "beam",
-            "column",
-            "door",
-            "window",
-            "space",
-            "roof",
-            "plate",
-            "member"
-          ]
-        },
-        "Name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 240
-        },
-        "express_id": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "kind": schema164(),
+        "Name": schema141(),
+        "express_id": schema34()
       },
       "required": [
         "kind",
@@ -20363,7 +16073,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -20385,27 +16095,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "Name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 240
-        },
-        "Color": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        },
-        "Category": {
-          "type": "string",
-          "maxLength": 240
-        },
-        "Description": {
-          "type": "string",
-          "maxLength": 2000
-        }
+        "express_id": schema5(),
+        "Name": schema141(),
+        "Color": schema24(),
+        "Category": schema165(),
+        "Description": schema84()
       },
       "required": [
         "express_id",
@@ -20416,7 +16110,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -20438,35 +16132,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "kind": {
-          "type": "string",
-          "enum": [
-            "wall",
-            "slab",
-            "beam",
-            "column",
-            "door",
-            "window",
-            "space",
-            "roof",
-            "plate",
-            "member"
-          ]
-        },
-        "field": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
+        "kind": schema164(),
+        "field": schema46(),
         "metres": {
           "type": "number",
           "minimum": -1000000,
           "maximum": 1000000
         },
-        "expected_defaults": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "expected_defaults": schema140()
       },
       "required": [
         "kind",
@@ -20476,7 +16149,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-inspector",
@@ -20510,23 +16183,9 @@ export const operationContracts: readonly OperationContract[] = [
             "fixed"
           ]
         },
-        "chain": {
-          "type": "boolean"
-        },
-        "slabMode": {
-          "type": "string",
-          "enum": [
-            "rectangle",
-            "polygon"
-          ]
-        },
-        "spaceMode": {
-          "type": "string",
-          "enum": [
-            "rectangle",
-            "polygon"
-          ]
-        },
+        "chain": schema10(),
+        "slabMode": schema166(),
+        "spaceMode": schema166(),
         "slabClass": {
           "type": "string",
           "enum": [
@@ -20542,10 +16201,7 @@ export const operationContracts: readonly OperationContract[] = [
             "member"
           ]
         },
-        "expected_defaults": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "expected_defaults": schema140()
       },
       "required": [
         "wallAlign",
@@ -20559,7 +16215,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-inspector",
@@ -20586,14 +16242,8 @@ export const operationContracts: readonly OperationContract[] = [
             "member"
           ]
         },
-        "profile_json": {
-          "type": "string",
-          "maxLength": 20000
-        },
-        "expected_defaults": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "profile_json": schema72(),
+        "expected_defaults": schema140()
       },
       "required": [
         "owner",
@@ -20602,7 +16252,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-inspector",
@@ -20621,29 +16271,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "minArea": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1000000
-        },
-        "namePattern": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 240
-        },
-        "PredefinedType": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "ObjectType": {
-          "type": "string",
-          "maxLength": 240
-        },
-        "expected_defaults": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "minArea": schema151(),
+        "namePattern": schema141(),
+        "PredefinedType": schema46(),
+        "ObjectType": schema165(),
+        "expected_defaults": schema140()
       },
       "required": [
         "minArea",
@@ -20654,7 +16286,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-inspector",
@@ -20673,21 +16305,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "kind": {
-          "type": "string",
-          "enum": [
-            "wall",
-            "slab",
-            "beam",
-            "column",
-            "door",
-            "window",
-            "space",
-            "roof",
-            "plate",
-            "member"
-          ]
-        },
+        "kind": schema164(),
         "channel": {
           "type": "string",
           "enum": [
@@ -20695,14 +16313,8 @@ export const operationContracts: readonly OperationContract[] = [
             "layers"
           ]
         },
-        "express_id": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_defaults": {
-          "type": "string",
-          "maxLength": 200000
-        }
+        "express_id": schema34(),
+        "expected_defaults": schema140()
       },
       "required": [
         "kind",
@@ -20712,7 +16324,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-inspector",
@@ -20729,7 +16341,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema61(),
+    "outputSchema": schema138(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -20752,30 +16364,16 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "content": {
-          "type": "string",
-          "maxLength": 2000000
-        },
-        "placement_revision": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "content": schema118(),
+        "placement_revision": schema34(),
         "bindings": {
           "type": "array",
           "maxItems": 1000,
           "items": {
             "type": "object",
             "properties": {
-              "saved_instance_id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 4096
-              },
-              "model_id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 4096
-              }
+              "saved_instance_id": schema167(),
+              "model_id": schema167()
             },
             "required": [
               "saved_instance_id",
@@ -20792,7 +16390,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-placement-files",
@@ -20808,8 +16406,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema39(),
-    "outputSchema": schema57(),
+    "inputSchema": schema99(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "authoring-properties",
@@ -20828,19 +16426,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "pset": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_properties": {
-          "type": "string",
-          "maxLength": 1000000
-        },
+        "express_id": schema5(),
+        "pset": schema22(),
+        "expected_properties": schema66(),
         "properties": {
           "type": "array",
           "minItems": 1,
@@ -20848,23 +16436,12 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
+              "name": schema22(),
               "value": {
                 "anyOf": [
-                  {
-                    "type": "string",
-                    "maxLength": 20000
-                  },
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "boolean"
-                  }
+                  schema72(),
+                  schema13(),
+                  schema10()
                 ]
               },
               "type": {
@@ -20898,7 +16475,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -20920,24 +16497,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        },
+        "express_id": schema5(),
         "IfcClass": {
           "type": "string",
           "pattern": "^Ifc[A-Za-z][A-Za-z0-9_]*$",
           "maxLength": 200
         },
-        "PredefinedType": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "expected_class": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "PredefinedType": schema94(),
+        "expected_class": schema22()
       },
       "required": [
         "express_id",
@@ -20947,7 +16514,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -20969,14 +16536,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "xml": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "definition_revision": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "xml": schema66(),
+        "definition_revision": schema34()
       },
       "required": [
         "xml",
@@ -20984,7 +16545,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "ids-rule-interchange",
@@ -21003,10 +16564,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "rules_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
+        "rules_json": schema66(),
         "format": {
           "type": "string",
           "enum": [
@@ -21021,7 +16579,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -21044,9 +16602,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "until": {
-          "type": "number"
-        },
+        "until": schema13(),
         "max_real_seconds": {
           "type": "number",
           "minimum": 0.1,
@@ -21070,15 +16626,8 @@ export const operationContracts: readonly OperationContract[] = [
             "failed"
           ]
         },
-        "time": {
-          "type": "number"
-        },
-        "reason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+        "time": schema13(),
+        "reason": schema60()
       },
       "required": [
         "state",
@@ -21102,8 +16651,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema69(),
-    "outputSchema": schema69(),
+    "inputSchema": schema168(),
+    "outputSchema": schema168(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-schedule-playback",
@@ -21122,8 +16671,8 @@ export const operationContracts: readonly OperationContract[] = [
       "network"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema29(),
-    "outputSchema": schema65(),
+    "inputSchema": schema81(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -21145,8 +16694,8 @@ export const operationContracts: readonly OperationContract[] = [
       "network"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema70(),
-    "outputSchema": schema65(),
+    "inputSchema": schema169(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -21168,8 +16717,8 @@ export const operationContracts: readonly OperationContract[] = [
       "network"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema70(),
-    "outputSchema": schema65(),
+    "inputSchema": schema169(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -21191,8 +16740,8 @@ export const operationContracts: readonly OperationContract[] = [
       "network"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema39(),
-    "outputSchema": schema65(),
+    "inputSchema": schema99(),
+    "outputSchema": schema153(),
     "result": "value",
     "implementation": "sdk",
     "policy": {
@@ -21212,7 +16761,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema71(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21228,8 +16777,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema71(),
+    "inputSchema": schema6(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21245,8 +16794,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema71(),
+    "inputSchema": schema6(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21262,8 +16811,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema71(),
+    "inputSchema": schema6(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21279,8 +16828,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema3(),
-    "outputSchema": schema71(),
+    "inputSchema": schema6(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21297,7 +16846,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema71(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21314,7 +16863,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema71(),
+    "outputSchema": schema170(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21331,7 +16880,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21348,7 +16897,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21366,17 +16915,13 @@ export const operationContracts: readonly OperationContract[] = [
     "capability": "commands-and-edits",
     "inputSchema": {
       "type": "object",
-      "properties": {
-        "visible": {
-          "type": "boolean"
-        }
-      },
+      "properties": schema93(),
       "required": [
         "visible"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21412,7 +16957,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "hierarchy",
@@ -21432,28 +16977,17 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "ifcTypes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
+        "ifcTypes": schema26(),
         "storeys": {
           "type": "array",
           "items": {
             "type": "array",
             "items": [
-              {
-                "type": "string"
-              },
+              schema4(),
               {
                 "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
+                  schema13(),
+                  schema20()
                 ]
               }
             ],
@@ -21489,11 +17023,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "ifc_types": {
           "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
+          "items": schema46(),
           "maxItems": 100,
           "uniqueItems": true,
           "nullable": true
@@ -21510,15 +17040,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "array",
             "items": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
+              schema4(),
+              schema26()
             ],
             "minItems": 2,
             "maxItems": 2,
@@ -21530,20 +17053,14 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "array",
             "items": [
-              {
-                "type": "string"
-              },
+              schema4(),
               {
                 "type": "array",
                 "items": {
                   "type": "array",
                   "items": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "string"
-                    }
+                    schema4(),
+                    schema4()
                   ],
                   "minItems": 2,
                   "maxItems": 2,
@@ -21582,38 +17099,13 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "materials": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "classificationSystems": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "classifications": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "predefinedTypes": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
+        "materials": schema26(),
+        "classificationSystems": schema26(),
+        "classifications": schema26(),
+        "predefinedTypes": schema26(),
         "propertyValues": {
           "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
+          "additionalProperties": schema26()
         },
         "truncated": {
           "type": "array",
@@ -21662,48 +17154,16 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "artifact": {
-          "type": "object",
-          "properties": {
-            "artifact_id": {
-              "type": "string"
-            },
-            "filename": {
-              "type": "string"
-            },
-            "mime_type": {
-              "type": "string"
-            },
-            "bytes": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "artifact_id",
-            "filename",
-            "mime_type",
-            "bytes"
-          ],
-          "additionalProperties": false
-        },
+        "artifact": schema107(),
         "files": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "filename": {
-                "type": "string"
-              },
-              "model_id": {
-                "type": "string"
-              },
-              "changes": {
-                "type": "integer"
-              },
-              "skipped_psets": {
-                "type": "integer"
-              }
+              "filename": schema4(),
+              "model_id": schema4(),
+              "changes": schema25(),
+              "skipped_psets": schema25()
             },
             "required": [
               "filename",
@@ -21719,12 +17179,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "name": {
-                "type": "string"
-              },
-              "reason": {
-                "type": "string"
-              }
+              "name": schema4(),
+              "reason": schema4()
             },
             "required": [
               "name",
@@ -21733,9 +17189,7 @@ export const operationContracts: readonly OperationContract[] = [
             "additionalProperties": false
           }
         },
-        "schedule_spliced": {
-          "type": "boolean"
-        }
+        "schedule_spliced": schema10()
       },
       "required": [
         "artifact",
@@ -21775,14 +17229,8 @@ export const operationContracts: readonly OperationContract[] = [
             "pdf"
           ]
         },
-        "use_display_scale": {
-          "type": "boolean"
-        },
-        "scale": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1000000
-        }
+        "use_display_scale": schema10(),
+        "scale": schema151()
       },
       "required": [
         "format",
@@ -21794,41 +17242,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "artifact": {
-          "type": "object",
-          "properties": {
-            "artifact_id": {
-              "type": "string"
-            },
-            "filename": {
-              "type": "string"
-            },
-            "mime_type": {
-              "type": "string"
-            },
-            "bytes": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "artifact_id",
-            "filename",
-            "mime_type",
-            "bytes"
-          ],
-          "additionalProperties": false
-        },
-        "warnings": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "omitted_other_cut_dimensions": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "artifact": schema107(),
+        "warnings": schema26(),
+        "omitted_other_cut_dimensions": schema34()
       },
       "required": [
         "artifact",
@@ -21861,16 +17277,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 500000
-        },
+        "id": schema22(),
+        "expected_json": schema88(),
         "page": {
           "type": "object",
           "properties": {
@@ -21898,26 +17306,11 @@ export const operationContracts: readonly OperationContract[] = [
         "title_block": {
           "type": "object",
           "properties": {
-            "project": {
-              "type": "string",
-              "maxLength": 10000
-            },
-            "title": {
-              "type": "string",
-              "maxLength": 10000
-            },
-            "author": {
-              "type": "string",
-              "maxLength": 10000
-            },
-            "date": {
-              "type": "string",
-              "maxLength": 1000
-            },
-            "revision": {
-              "type": "string",
-              "maxLength": 1000
-            }
+            "project": schema62(),
+            "title": schema62(),
+            "author": schema62(),
+            "date": schema71(),
+            "revision": schema71()
           },
           "required": [
             "project",
@@ -21928,12 +17321,8 @@ export const operationContracts: readonly OperationContract[] = [
           ],
           "additionalProperties": false
         },
-        "snapshots": {
-          "type": "boolean"
-        },
-        "save_setup": {
-          "type": "boolean"
-        }
+        "snapshots": schema10(),
+        "save_setup": schema10()
       },
       "required": [
         "id",
@@ -21948,46 +17337,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "artifact": {
-          "type": "object",
-          "properties": {
-            "artifact_id": {
-              "type": "string"
-            },
-            "filename": {
-              "type": "string"
-            },
-            "mime_type": {
-              "type": "string"
-            },
-            "bytes": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "artifact_id",
-            "filename",
-            "mime_type",
-            "bytes"
-          ],
-          "additionalProperties": false
-        },
-        "pages": {
-          "type": "integer"
-        },
-        "charts": {
-          "type": "integer"
-        },
-        "snapshots": {
-          "type": "integer"
-        },
-        "snapshot_failures": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
+        "artifact": schema107(),
+        "pages": schema25(),
+        "charts": schema25(),
+        "snapshots": schema25(),
+        "snapshot_failures": schema26()
       },
       "required": [
         "artifact",
@@ -22020,7 +17374,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22042,50 +17396,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "min": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "max": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        }
+        "min": schema40(),
+        "max": schema40()
       },
       "required": [
         "min",
@@ -22093,7 +17405,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22115,50 +17427,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "normal": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "point": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        }
+        "normal": schema40(),
+        "point": schema40()
       },
       "required": [
         "normal",
@@ -22166,7 +17436,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22188,16 +17458,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "distance": {
-          "type": "number"
-        }
+        "distance": schema13()
       },
       "required": [
         "distance"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22219,11 +17487,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "id": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -22251,7 +17515,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22273,28 +17537,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "fillColor": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "minItems": 4,
-          "maxItems": 4,
-          "nullable": true
-        },
-        "strokeColor": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "minItems": 4,
-          "maxItems": 4,
-          "nullable": true
-        },
+        "fillColor": schema171(),
+        "strokeColor": schema171(),
         "pattern": {
           "type": "string",
           "enum": [
@@ -22323,14 +17567,8 @@ export const operationContracts: readonly OperationContract[] = [
           "maximum": 1000,
           "nullable": true
         },
-        "angleRad": {
-          "type": "number",
-          "nullable": true
-        },
-        "secondaryAngleRad": {
-          "type": "number",
-          "nullable": true
-        },
+        "angleRad": schema172(),
+        "secondaryAngleRad": schema172(),
         "widthPx": {
           "type": "number",
           "minimum": 1,
@@ -22341,7 +17579,7 @@ export const operationContracts: readonly OperationContract[] = [
       "required": [],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22363,12 +17601,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "cap": {
-          "type": "boolean"
-        },
-        "outlines": {
-          "type": "boolean"
-        }
+        "cap": schema10(),
+        "outlines": schema10()
       },
       "required": [
         "cap",
@@ -22376,7 +17610,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22412,7 +17646,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "sections-native",
@@ -22431,16 +17665,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "nullable": true
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
+        "offset": schema92(),
+        "page_revision": schema49(),
         "limit": {
           "type": "integer",
           "minimum": 1,
@@ -22454,24 +17680,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "total": {
-          "type": "integer"
-        },
-        "next_offset": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "page_revision": {
-          "type": "string"
-        },
-        "records": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
+        "total": schema25(),
+        "next_offset": schema106(),
+        "page_revision": schema4(),
+        "records": schema26()
       },
       "required": [
         "total",
@@ -22503,33 +17715,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "position": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "note": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        }
+        "position": schema40(),
+        "note": schema77()
       },
       "required": [
         "position",
@@ -22537,7 +17724,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema72(),
+    "outputSchema": schema173(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -22563,37 +17750,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "position": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        },
-        "note": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000
-        },
-        "express_id": {
-          "type": "integer",
-          "minimum": 1
-        }
+        "position": schema40(),
+        "note": schema77(),
+        "express_id": schema5()
       },
       "required": [
         "position",
@@ -22602,7 +17761,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema72(),
+    "outputSchema": schema173(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -22628,16 +17787,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
+        "id": schema22(),
+        "expected_json": schema70(),
         "action": {
           "type": "string",
           "enum": [
@@ -22659,7 +17810,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema72(),
+    "outputSchema": schema173(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -22679,7 +17830,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema73(),
+    "outputSchema": schema174(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurement-settings",
@@ -22717,15 +17868,9 @@ export const operationContracts: readonly OperationContract[] = [
             "faces"
           ]
         },
-        "snap": {
-          "type": "boolean"
-        },
-        "geo_readout": {
-          "type": "boolean"
-        },
-        "visible": {
-          "type": "boolean"
-        }
+        "snap": schema10(),
+        "geo_readout": schema10(),
+        "visible": schema10()
       },
       "required": [
         "mode",
@@ -22736,7 +17881,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema73(),
+    "outputSchema": schema174(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurement-settings",
@@ -22752,8 +17897,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema16(),
-    "outputSchema": schema73(),
+    "inputSchema": schema43(),
+    "outputSchema": schema174(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurement-settings",
@@ -22774,28 +17919,7 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "points": {
           "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 3,
-            "maxItems": 3
-          },
+          "items": schema40(),
           "minItems": 4,
           "maxItems": 4
         }
@@ -22805,7 +17929,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema74(),
+    "outputSchema": schema175(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurement-settings",
@@ -22824,60 +17948,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "points": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 3,
-            "maxItems": 3
-          },
-          "minItems": 2,
-          "maxItems": 2
-        },
-        "normals": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": [
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              },
-              {
-                "type": "number",
-                "minimum": -1000000000,
-                "maximum": 1000000000
-              }
-            ],
-            "minItems": 3,
-            "maxItems": 3
-          },
-          "minItems": 2,
-          "maxItems": 2
-        }
+        "points": schema176(),
+        "normals": schema176()
       },
       "required": [
         "points",
@@ -22885,7 +17957,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema74(),
+    "outputSchema": schema175(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-measurement-settings",
@@ -22905,21 +17977,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "distances": {
-          "type": "array"
-        },
-        "angles": {
-          "type": "array"
-        },
-        "radii": {
-          "type": "array"
-        },
-        "point": {
-          "type": [
-            "object",
-            "null"
-          ]
-        }
+        "distances": schema56(),
+        "angles": schema56(),
+        "radii": schema56(),
+        "point": schema113()
       },
       "required": [
         "distances",
@@ -22948,115 +18009,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "scope_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 200000
-        },
-        "settings": {
-          "type": "object",
-          "properties": {
-            "representationPolicy": {
-              "type": "string",
-              "enum": [
-                "preserve",
-                "evaluatedOccurrence"
-              ]
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "existingUv",
-                "planar",
-                "box"
-              ]
-            },
-            "plane": {
-              "type": "string",
-              "enum": [
-                "xy",
-                "xz",
-                "yz"
-              ]
-            },
-            "repeatU": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 10000
-            },
-            "repeatV": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 10000
-            },
-            "tileWidth": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "tileHeight": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "tileDepth": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "rotationDegrees": {
-              "type": "number",
-              "minimum": -360,
-              "maximum": 360
-            },
-            "offsetU": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "offsetV": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "offsetW": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "repeatS": {
-              "type": "boolean"
-            },
-            "repeatT": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "representationPolicy",
-            "kind",
-            "plane",
-            "repeatU",
-            "repeatV",
-            "tileWidth",
-            "tileHeight",
-            "tileDepth",
-            "rotationDegrees",
-            "offsetU",
-            "offsetV",
-            "offsetW",
-            "repeatS",
-            "repeatT"
-          ],
-          "additionalProperties": false
-        },
-        "preview_enabled": {
-          "type": "boolean"
-        }
+        "source_id": schema22(),
+        "scope_json": schema177(),
+        "settings": schema149(),
+        "preview_enabled": schema10()
       },
       "required": [
         "source_id",
@@ -23069,21 +18025,11 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "model_id": {
-          "type": "string"
-        },
-        "source_id": {
-          "type": "string"
-        },
-        "scope": {
-          "type": "object"
-        },
-        "settings": {
-          "type": "object"
-        },
-        "preview_enabled": {
-          "type": "boolean"
-        }
+        "model_id": schema4(),
+        "source_id": schema4(),
+        "scope": schema33(),
+        "settings": schema33(),
+        "preview_enabled": schema10()
       },
       "required": [
         "model_id",
@@ -23113,21 +18059,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "presets": {
-          "type": "array"
-        },
-        "rules": {
-          "type": "array"
-        },
-        "active_preset": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "type": "boolean"
-        }
+        "presets": schema56(),
+        "rules": schema56(),
+        "active_preset": schema60(),
+        "enabled": schema10()
       },
       "required": [
         "presets",
@@ -23156,13 +18091,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "preset_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "enabled": {
-          "type": "boolean"
-        }
+        "preset_id": schema51(),
+        "enabled": schema10()
       },
       "required": [
         "preset_id",
@@ -23170,7 +18100,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-settings",
@@ -23190,16 +18120,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 200000
-        },
-        "rule_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 200000
-        }
+        "expected_json": schema177(),
+        "rule_json": schema177()
       },
       "required": [
         "expected_json",
@@ -23207,7 +18129,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-settings",
@@ -23224,8 +18146,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema5(),
+    "inputSchema": schema21(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-settings",
@@ -23245,47 +18167,17 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "automatic_projection": {
-          "type": "boolean"
-        },
-        "projection_enabled": {
-          "type": "boolean"
-        },
-        "automatic_depth": {
-          "type": "boolean"
-        },
-        "depth_metres": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1000000
-        },
-        "scan_enabled": {
-          "type": "boolean"
-        },
-        "scan_thickness_metres": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1000000
-        },
-        "scan_opacity": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "scan_export": {
-          "type": "boolean"
-        },
-        "outline_enabled": {
-          "type": "boolean"
-        },
-        "outline_gap_metres": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1000000
-        },
-        "print_preview": {
-          "type": "boolean"
-        }
+        "automatic_projection": schema10(),
+        "projection_enabled": schema10(),
+        "automatic_depth": schema10(),
+        "depth_metres": schema178(),
+        "scan_enabled": schema10(),
+        "scan_thickness_metres": schema151(),
+        "scan_opacity": schema121(),
+        "scan_export": schema10(),
+        "outline_enabled": schema10(),
+        "outline_gap_metres": schema151(),
+        "print_preview": schema10()
       },
       "required": [
         "automatic_projection",
@@ -23302,7 +18194,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-settings",
@@ -23322,48 +18214,18 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "visible": {
-          "type": "boolean"
-        },
-        "visible_3d": {
-          "type": "boolean"
-        },
-        "opacity": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "map_coordinates": {
-          "type": "boolean"
-        },
+        "id": schema22(),
+        "visible": schema10(),
+        "visible_3d": schema10(),
+        "opacity": schema121(),
+        "map_coordinates": schema10(),
         "placement": {
           "type": "object",
           "properties": {
-            "offsetX": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "offsetY": {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            "rotationDeg": {
-              "type": "number",
-              "minimum": -360,
-              "maximum": 360
-            },
-            "scale": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            }
+            "offsetX": schema15(),
+            "offsetY": schema15(),
+            "rotationDeg": schema152(),
+            "scale": schema151()
           },
           "required": [
             "offsetX",
@@ -23379,14 +18241,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 10000
-              },
-              "visible": {
-                "type": "boolean"
-              }
+              "name": schema70(),
+              "visible": schema10()
             },
             "required": [
               "name",
@@ -23407,7 +18263,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-settings",
@@ -23424,8 +18280,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema5(),
+    "inputSchema": schema21(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-settings",
@@ -23442,7 +18298,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native",
@@ -23461,24 +18317,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 100
-        },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema122(),
+        "run_seq": schema34()
       },
       "required": [
         "offset",
@@ -23487,7 +18329,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native",
@@ -23516,23 +18358,14 @@ export const operationContracts: readonly OperationContract[] = [
             "rerun"
           ]
         },
-        "preset_id": {
-          "type": "string",
-          "maxLength": 200
-        },
+        "preset_id": schema51(),
         "expected_model_ids": {
           "type": "array",
           "maxItems": 100,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
+          "items": schema134()
         },
-        "expected_settings": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "expected_settings": schema62()
       },
       "required": [
         "kind",
@@ -23542,7 +18375,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native",
@@ -23578,7 +18411,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native",
@@ -23602,24 +18435,10 @@ export const operationContracts: readonly OperationContract[] = [
           "minItems": 1,
           "maxItems": 1000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "highlight",
-            "isolate",
-            "ghost"
-          ]
-        },
+        "run_seq": schema34(),
+        "mode": schema109(),
         "element": {
           "type": "string",
           "enum": [
@@ -23637,7 +18456,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "completion": "dispatched",
     "implementation": "native-store",
@@ -23665,43 +18484,17 @@ export const operationContracts: readonly OperationContract[] = [
             "distance"
           ]
         },
-        "hideTouching": {
-          "type": "boolean"
-        },
-        "focusMode": {
-          "type": "string",
-          "enum": [
-            "highlight",
-            "isolate",
-            "ghost"
-          ]
-        },
-        "showRegionBox": {
-          "type": "boolean"
-        },
+        "hideTouching": schema10(),
+        "focusMode": schema109(),
+        "showRegionBox": schema10(),
         "statusFilter": {
           "type": "array",
           "maxItems": 3,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "enum": [
-              "open",
-              "resolved",
-              "accepted"
-            ]
-          }
+          "items": schema179()
         },
-        "expected_settings": {
-          "type": "string",
-          "nullable": true,
-          "maxLength": 20000
-        },
-        "expected_view_settings": {
-          "type": "string",
-          "nullable": true,
-          "maxLength": 20000
-        }
+        "expected_settings": schema180(),
+        "expected_view_settings": schema180()
       },
       "required": [
         "sortBy",
@@ -23713,9 +18506,7 @@ export const operationContracts: readonly OperationContract[] = [
       "anyOf": [
         {
           "properties": {
-            "expected_settings": {
-              "type": "string"
-            }
+            "expected_settings": schema4()
           },
           "required": [
             "expected_settings"
@@ -23723,9 +18514,7 @@ export const operationContracts: readonly OperationContract[] = [
         },
         {
           "properties": {
-            "expected_view_settings": {
-              "type": "string"
-            }
+            "expected_view_settings": schema4()
           },
           "required": [
             "expected_view_settings"
@@ -23734,7 +18523,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-settings",
@@ -23753,14 +18542,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "settings_json": {
-          "type": "string",
-          "maxLength": 20000
-        },
-        "expected_settings": {
-          "type": "string",
-          "maxLength": 20000
-        }
+        "settings_json": schema72(),
+        "expected_settings": schema72()
       },
       "required": [
         "settings_json",
@@ -23768,7 +18551,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-settings",
@@ -23798,21 +18581,10 @@ export const operationContracts: readonly OperationContract[] = [
             "import"
           ]
         },
-        "id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "preset_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "expected_presets": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "id": schema51(),
+        "preset_json": schema66(),
+        "enabled": schema10(),
+        "expected_presets": schema66()
       },
       "required": [
         "action",
@@ -23823,7 +18595,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-settings",
@@ -23842,27 +18614,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "clash_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "open",
-            "resolved",
-            "accepted"
-          ]
-        },
-        "comment": {
-          "type": "string",
-          "maxLength": 10000
-        }
+        "clash_id": schema22(),
+        "run_seq": schema34(),
+        "status": schema179(),
+        "comment": schema62()
       },
       "required": [
         "clash_id",
@@ -23872,7 +18627,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-settings",
@@ -23902,29 +18657,12 @@ export const operationContracts: readonly OperationContract[] = [
             "clear"
           ]
         },
-        "clash_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "tag": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "id": {
-          "type": "string",
-          "maxLength": 500
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "expected_exclusions": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "clash_id": schema51(),
+        "run_seq": schema34(),
+        "tag": schema51(),
+        "id": schema68(),
+        "enabled": schema10(),
+        "expected_exclusions": schema66()
       },
       "required": [
         "action",
@@ -23937,7 +18675,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-settings",
@@ -23963,10 +18701,7 @@ export const operationContracts: readonly OperationContract[] = [
             "presets"
           ]
         },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "run_seq": schema34()
       },
       "required": [
         "kind",
@@ -23974,7 +18709,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -23996,10 +18731,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "run_seq": schema34(),
         "groupBy": {
           "type": "string",
           "enum": [
@@ -24024,24 +18756,9 @@ export const operationContracts: readonly OperationContract[] = [
             ]
           }
         },
-        "includeSnapshots": {
-          "type": "boolean"
-        },
-        "maxTopics": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10000
-        },
-        "clash_ids": {
-          "type": "array",
-          "maxItems": 50000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        }
+        "includeSnapshots": schema10(),
+        "maxTopics": schema111(),
+        "clash_ids": schema181()
       },
       "required": [
         "run_seq",
@@ -24053,7 +18770,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -24083,14 +18800,8 @@ export const operationContracts: readonly OperationContract[] = [
             "restore"
           ]
         },
-        "workspace_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "expected_library": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "workspace_id": schema51(),
+        "expected_library": schema137()
       },
       "required": [
         "action",
@@ -24099,7 +18810,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24115,8 +18826,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema60(),
-    "outputSchema": schema57(),
+    "inputSchema": schema136(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24140,16 +18851,9 @@ export const operationContracts: readonly OperationContract[] = [
           "minItems": 1,
           "maxItems": 2000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "run_seq": schema34()
       },
       "required": [
         "clash_ids",
@@ -24157,7 +18861,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24176,14 +18880,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "workspace_json": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "expected_library": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "workspace_json": schema66(),
+        "expected_library": schema137()
       },
       "required": [
         "workspace_json",
@@ -24191,7 +18889,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24208,7 +18906,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24227,14 +18925,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "config_json": {
-          "type": "string",
-          "maxLength": 20000
-        },
-        "expected_config": {
-          "type": "string",
-          "maxLength": 20000
-        }
+        "config_json": schema72(),
+        "expected_config": schema72()
       },
       "required": [
         "config_json",
@@ -24242,7 +18934,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24270,10 +18962,7 @@ export const operationContracts: readonly OperationContract[] = [
             "compare"
           ]
         },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "run_seq": schema34()
       },
       "required": [
         "action",
@@ -24281,7 +18970,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-review",
@@ -24297,8 +18986,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema60(),
-    "outputSchema": schema57(),
+    "inputSchema": schema136(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-reports",
@@ -24317,15 +19006,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        }
+        "name": schema22(),
+        "run_seq": schema34()
       },
       "required": [
         "name",
@@ -24333,7 +19015,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-reports",
@@ -24361,22 +19043,10 @@ export const operationContracts: readonly OperationContract[] = [
             "retry"
           ]
         },
-        "id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "report_json": {
-          "type": "string",
-          "maxLength": 10000000
-        },
-        "expected_reports": {
-          "type": "string",
-          "maxLength": 64
-        }
+        "id": schema51(),
+        "name": schema51(),
+        "report_json": schema182(),
+        "expected_reports": schema137()
       },
       "required": [
         "action",
@@ -24387,7 +19057,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-reports",
@@ -24403,8 +19073,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema8(),
-    "outputSchema": schema57(),
+    "inputSchema": schema21(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-reports",
@@ -24420,8 +19090,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-reports",
@@ -24437,8 +19107,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema57(),
+    "inputSchema": schema21(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-reports",
@@ -24470,28 +19140,11 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "array",
           "maxItems": 2000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "group_name": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "highlight",
-            "isolate",
-            "ghost"
-          ]
-        }
+        "run_seq": schema34(),
+        "group_name": schema94(),
+        "mode": schema109()
       },
       "required": [
         "kind",
@@ -24505,9 +19158,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "guid": {
-          "type": "string"
-        }
+        "guid": schema4()
       },
       "required": [
         "guid"
@@ -24531,7 +19182,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "candidateOnly": true,
@@ -24554,14 +19205,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "allow_normalization": {
-          "type": "boolean"
-        }
+        "token": schema46(),
+        "allow_normalization": schema10()
       },
       "required": [
         "token",
@@ -24569,7 +19214,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -24592,15 +19237,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "answer": {
-          "type": "string",
-          "maxLength": 1000000
-        }
+        "token": schema46(),
+        "answer": schema66()
       },
       "required": [
         "token",
@@ -24608,7 +19246,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-classification",
@@ -24628,11 +19266,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
+        "token": schema46(),
         "action": {
           "type": "string",
           "enum": [
@@ -24643,26 +19277,14 @@ export const operationContracts: readonly OperationContract[] = [
             "merge"
           ]
         },
-        "group": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "target": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 100
-        },
+        "group": schema51(),
+        "target": schema51(),
+        "name": schema94(),
         "occurrences": {
           "type": "array",
           "maxItems": 50000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "maxLength": 10000
-          }
+          "items": schema62()
         }
       },
       "required": [
@@ -24675,7 +19297,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-classification",
@@ -24695,20 +19317,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "workspace_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "token": schema46(),
+        "workspace_id": schema51(),
+        "name": schema22()
       },
       "required": [
         "token",
@@ -24717,7 +19328,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-classification",
@@ -24737,14 +19348,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "confirm_moves": {
-          "type": "boolean"
-        }
+        "token": schema46(),
+        "confirm_moves": schema10()
       },
       "required": [
         "token",
@@ -24752,7 +19357,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-classification",
@@ -24772,18 +19377,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "receipt_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "receipt_id": schema22()
       },
       "required": [
         "receipt_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "clash-native-classification",
@@ -24809,34 +19410,11 @@ export const operationContracts: readonly OperationContract[] = [
             "selection"
           ]
         },
-        "clash_ids": {
-          "type": "array",
-          "maxItems": 50000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "run_seq": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "expected_groups": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "clash_ids": schema181(),
+        "run_seq": schema34(),
+        "expected_groups": schema137(),
+        "name": schema22(),
+        "title": schema22()
       },
       "required": [
         "source",
@@ -24851,15 +19429,9 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "batch_id": {
-          "type": "string"
-        },
-        "topics": {
-          "type": "integer"
-        },
-        "persisted": {
-          "type": "boolean"
-        }
+        "batch_id": schema4(),
+        "topics": schema25(),
+        "persisted": schema10()
       },
       "required": [
         "batch_id",
@@ -24889,30 +19461,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "schema": {
-          "type": "string",
-          "enum": [
-            "IFC2X3",
-            "IFC4",
-            "IFC4X3"
-          ]
-        },
-        "include_geometry": {
-          "type": "boolean"
-        },
-        "apply_mutations": {
-          "type": "boolean"
-        },
-        "visible_only": {
-          "type": "boolean"
-        },
-        "section_mode": {
-          "type": "string",
-          "enum": [
-            "trim",
-            "whole"
-          ]
-        }
+        "schema": schema183(),
+        "include_geometry": schema10(),
+        "apply_mutations": schema10(),
+        "visible_only": schema10(),
+        "section_mode": schema184()
       },
       "required": [
         "schema",
@@ -24923,7 +19476,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -24948,41 +19501,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "schema": {
-          "type": "string",
-          "enum": [
-            "IFC2X3",
-            "IFC4",
-            "IFC4X3"
-          ]
-        },
-        "include_geometry": {
-          "type": "boolean"
-        },
-        "apply_mutations": {
-          "type": "boolean"
-        },
-        "visible_only": {
-          "type": "boolean"
-        },
-        "section_mode": {
-          "type": "string",
-          "enum": [
-            "trim",
-            "whole"
-          ]
-        },
-        "model_ids": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 100,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
+        "schema": schema183(),
+        "include_geometry": schema10(),
+        "apply_mutations": schema10(),
+        "visible_only": schema10(),
+        "section_mode": schema184(),
+        "model_ids": schema156(),
         "unit_reconciliation": {
           "type": "string",
           "enum": [
@@ -25003,7 +19527,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -25029,12 +19553,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "models_json": {
-          "type": "string"
-        },
-        "omitted_captures": {
-          "type": "integer"
-        }
+        "models_json": schema4(),
+        "omitted_captures": schema25()
       },
       "required": [
         "models_json",
@@ -25063,21 +19583,11 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "include_geometry": {
-          "type": "boolean"
-        },
-        "apply_mutations": {
-          "type": "boolean"
-        },
-        "visible_only": {
-          "type": "boolean"
-        },
-        "changes_only": {
-          "type": "boolean"
-        },
-        "only_known_properties": {
-          "type": "boolean"
-        }
+        "include_geometry": schema10(),
+        "apply_mutations": schema10(),
+        "visible_only": schema10(),
+        "changes_only": schema10(),
+        "only_known_properties": schema10()
       },
       "required": [
         "include_geometry",
@@ -25088,7 +19598,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -25110,8 +19620,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema76(),
-    "outputSchema": schema75(),
+    "inputSchema": schema186(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -25133,21 +19643,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "column_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 500000
-        },
+        "id": schema22(),
+        "column_id": schema22(),
+        "expected_json": schema88(),
         "source": {
           "type": "string",
           "enum": [
@@ -25155,15 +19653,8 @@ export const operationContracts: readonly OperationContract[] = [
             "quantity"
           ]
         },
-        "set_name": {
-          "type": "string",
-          "maxLength": 10000
-        },
-        "property_name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        }
+        "set_name": schema62(),
+        "property_name": schema70()
       },
       "required": [
         "id",
@@ -25175,7 +19666,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-list-controls",
@@ -25195,11 +19686,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "key": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 10000
-        },
+        "key": schema70(),
         "members": {
           "type": "array",
           "minItems": 1,
@@ -25207,15 +19694,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "model_id": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              "express_id": {
-                "type": "integer",
-                "minimum": 1
-              }
+              "model_id": schema22(),
+              "express_id": schema5()
             },
             "required": [
               "model_id",
@@ -25275,7 +19755,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-list-controls",
@@ -25295,18 +19775,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "properties": {
-          "type": "boolean"
-        },
-        "quantities": {
-          "type": "boolean"
-        },
-        "classifications": {
-          "type": "boolean"
-        },
-        "materials": {
-          "type": "boolean"
-        }
+        "properties": schema10(),
+        "quantities": schema10(),
+        "classifications": schema10(),
+        "materials": schema10()
       },
       "required": [
         "properties",
@@ -25319,12 +19791,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "data": {
-          "type": [
-            "object",
-            "null"
-          ]
-        }
+        "data": schema113()
       },
       "required": [
         "data"
@@ -25350,16 +19817,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_lens_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "id": schema22(),
+        "expected_lens_id": schema22(),
         "action": {
           "type": "string",
           "enum": [
@@ -25378,15 +19837,8 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "matched": {
-          "type": "integer"
-        },
-        "isolated_rule": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
+        "matched": schema25(),
+        "isolated_rule": schema60()
       },
       "required": [
         "matched",
@@ -25410,7 +19862,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema77(),
+    "outputSchema": schema187(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-schedule-controls",
@@ -25435,519 +19887,7 @@ export const operationContracts: readonly OperationContract[] = [
           "minLength": 2,
           "maxLength": 30000
         },
-        "settings": {
-          "type": "object",
-          "properties": {
-            "preparationDays": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 36500
-            },
-            "rampInFraction": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 0.5
-            },
-            "fadeOutFraction": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 0.5
-            },
-            "showPreparationGhost": {
-              "type": "boolean"
-            },
-            "colorizeByTaskType": {
-              "type": "boolean"
-            },
-            "paletteIntensity": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
-            },
-            "animateDemolition": {
-              "type": "boolean"
-            },
-            "hideBeforePreparation": {
-              "type": "boolean"
-            },
-            "hideUntaskedProducts": {
-              "type": "boolean"
-            },
-            "showCompletedTint": {
-              "type": "boolean"
-            },
-            "palette": {
-              "type": "object",
-              "properties": {
-                "ATTENDANCE": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "CONSTRUCTION": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "DEMOLITION": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "DISMANTLE": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "DISPOSAL": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "INSTALLATION": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "LOGISTIC": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "MAINTENANCE": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "MOVE": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "OPERATION": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "REMOVAL": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "RENOVATION": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "USERDEFINED": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "NOTDEFINED": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "PREPARATION": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                },
-                "COMPLETED": {
-                  "type": "array",
-                  "items": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    }
-                  ],
-                  "minItems": 4,
-                  "maxItems": 4
-                }
-              },
-              "required": [
-                "ATTENDANCE",
-                "CONSTRUCTION",
-                "DEMOLITION",
-                "DISMANTLE",
-                "DISPOSAL",
-                "INSTALLATION",
-                "LOGISTIC",
-                "MAINTENANCE",
-                "MOVE",
-                "OPERATION",
-                "REMOVAL",
-                "RENOVATION",
-                "USERDEFINED",
-                "NOTDEFINED",
-                "PREPARATION",
-                "COMPLETED"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "preparationDays",
-            "rampInFraction",
-            "fadeOutFraction",
-            "showPreparationGhost",
-            "colorizeByTaskType",
-            "paletteIntensity",
-            "animateDemolition",
-            "hideBeforePreparation",
-            "hideUntaskedProducts",
-            "showCompletedTint",
-            "palette"
-          ],
-          "additionalProperties": false
-        }
+        "settings": schema188()
       },
       "required": [
         "expected_json",
@@ -25955,7 +19895,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema77(),
+    "outputSchema": schema187(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-schedule-controls",
@@ -25974,21 +19914,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "new_index": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "id": schema22(),
+        "new_index": schema34(),
         "expected_order": {
           "type": "array",
           "maxItems": 100000,
-          "items": {
-            "type": "string"
-          }
+          "items": schema4()
         }
       },
       "required": [
@@ -26001,12 +19932,7 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "order": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
+        "order": schema26()
       },
       "required": [
         "order"
@@ -26032,8 +19958,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema8(),
-    "outputSchema": schema5(),
+    "inputSchema": schema21(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-controls",
@@ -26074,9 +20000,7 @@ export const operationContracts: readonly OperationContract[] = [
             "in"
           ]
         },
-        "register_to_drawing_plane": {
-          "type": "boolean"
-        }
+        "register_to_drawing_plane": schema10()
       },
       "required": [
         "filename",
@@ -26086,7 +20010,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema43(),
+    "outputSchema": schema103(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-controls",
@@ -26106,33 +20030,12 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100000
-        },
-        "font_size": {
-          "type": "number",
-          "minimum": 6,
-          "maximum": 96
-        },
-        "color": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        },
-        "background": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        },
-        "border": {
-          "type": "string",
-          "pattern": "^#[0-9a-fA-F]{6}$"
-        }
+        "id": schema22(),
+        "expected_json": schema190(),
+        "font_size": schema161(),
+        "color": schema24(),
+        "background": schema24(),
+        "border": schema24()
       },
       "required": [
         "id",
@@ -26144,7 +20047,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema5(),
+    "outputSchema": schema9(),
     "result": "value",
     "implementation": "native-store",
     "module": "analytics-drawing-controls",
@@ -26163,8 +20066,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema76(),
-    "outputSchema": schema75(),
+    "inputSchema": schema186(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26189,14 +20092,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "sequence": {
-          "type": "boolean"
-        }
+        "target_model_id": schema22(),
+        "sequence": schema10()
       },
       "required": [
         "target_model_id",
@@ -26204,7 +20101,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26224,7 +20121,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "search",
@@ -26243,16 +20140,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
-        "configuration_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        }
+        "expected_json": schema87(),
+        "configuration_json": schema87()
       },
       "required": [
         "expected_json",
@@ -26260,7 +20149,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "search",
@@ -26279,18 +20168,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        }
+        "expected_json": schema87()
       },
       "required": [
         "expected_json"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "search",
@@ -26309,20 +20194,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 500
-        }
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema105()
       },
       "required": [
         "offset",
@@ -26330,7 +20204,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "search",
@@ -26349,16 +20223,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
+        "expected_json": schema87(),
+        "name": schema135(),
         "action": {
           "type": "string",
           "enum": [
@@ -26366,11 +20232,7 @@ export const operationContracts: readonly OperationContract[] = [
             "delete"
           ]
         },
-        "expected_catalog_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        }
+        "expected_catalog_json": schema87()
       },
       "required": [
         "expected_json",
@@ -26380,7 +20242,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "search",
@@ -26402,11 +20264,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "expected_json": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 1000000
-        },
+        "expected_json": schema87(),
         "format": {
           "type": "string",
           "enum": [
@@ -26424,20 +20282,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "artifact_json": {
-          "type": "string"
-        },
-        "rows": {
-          "type": "integer"
-        },
+        "artifact_json": schema4(),
+        "rows": schema25(),
         "limit_hit": {
           "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
+            schema25(),
+            schema20()
           ]
         }
       },
@@ -26472,20 +20322,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "visible_only": {
-          "type": "boolean"
-        },
-        "include_metadata": {
-          "type": "boolean"
-        },
-        "lit": {
-          "type": "boolean"
-        },
+        "target_model_id": schema22(),
+        "visible_only": schema10(),
+        "include_metadata": schema10(),
+        "lit": schema10(),
         "color_source": {
           "type": "string",
           "enum": [
@@ -26503,7 +20343,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26525,8 +20365,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema76(),
-    "outputSchema": schema75(),
+    "inputSchema": schema186(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26551,11 +20391,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "target_model_id": schema22(),
         "settings": {
           "type": "object",
           "properties": {
@@ -26593,15 +20429,9 @@ export const operationContracts: readonly OperationContract[] = [
                 "none"
               ]
             },
-            "instancing": {
-              "type": "boolean"
-            },
-            "includeSpaces": {
-              "type": "boolean"
-            },
-            "visibleOnly": {
-              "type": "boolean"
-            },
+            "instancing": schema10(),
+            "includeSpaces": schema10(),
+            "visibleOnly": schema10(),
             "version": {
               "type": "integer",
               "enum": [
@@ -26629,7 +20459,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26654,11 +20484,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "target_model_id": schema22(),
         "format": {
           "type": "string",
           "enum": [
@@ -26673,7 +20499,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26698,11 +20524,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "target_model_id": schema22(),
         "altitude_mode": {
           "type": "string",
           "enum": [
@@ -26717,7 +20539,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26742,11 +20564,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "target_model_id": schema22(),
         "table": {
           "type": "string",
           "enum": [
@@ -26763,7 +20581,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26785,8 +20603,8 @@ export const operationContracts: readonly OperationContract[] = [
       "artifact"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema76(),
-    "outputSchema": schema75(),
+    "inputSchema": schema186(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26811,20 +20629,13 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "target_model_id": schema22(),
         "express_ids": {
           "type": "array",
           "minItems": 1,
           "maxItems": 100000,
           "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
+          "items": schema5()
         },
         "linear_unit": {
           "type": "string",
@@ -26845,14 +20656,8 @@ export const operationContracts: readonly OperationContract[] = [
           "items": {
             "type": "object",
             "properties": {
-              "express_id": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "name": {
-                "type": "string",
-                "maxLength": 10000
-              }
+              "express_id": schema5(),
+              "name": schema62()
             },
             "required": [
               "express_id",
@@ -26871,7 +20676,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26896,17 +20701,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "scope": {
-          "type": "string",
-          "const": "current-view"
-        }
+        "scope": schema191()
       },
       "required": [
         "scope"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26931,10 +20733,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "scope": {
-          "type": "string",
-          "const": "current-view"
-        },
+        "scope": schema191(),
         "scale_mode": {
           "type": "string",
           "enum": [
@@ -26942,14 +20741,8 @@ export const operationContracts: readonly OperationContract[] = [
             "numerical"
           ]
         },
-        "scale": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000000
-        },
-        "include_hidden_lines": {
-          "type": "boolean"
-        },
+        "scale": schema192(),
+        "include_hidden_lines": schema10(),
         "render_mode": {
           "type": "string",
           "enum": [
@@ -26957,9 +20750,7 @@ export const operationContracts: readonly OperationContract[] = [
             "lines"
           ]
         },
-        "include_scale_stamp": {
-          "type": "boolean"
-        }
+        "include_scale_stamp": schema10()
       },
       "required": [
         "scope",
@@ -26971,7 +20762,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -26996,138 +20787,13 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "seed_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "minItems": 1
-        },
-        "excluded_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "excluded_types": {
-          "type": "array",
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^Ifc[A-Za-z0-9]+$"
-          }
-        },
-        "file_stem": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "relations": {
-          "type": "object",
-          "properties": {
-            "IfcRelVoidsElement": {
-              "type": "boolean"
-            },
-            "IfcRelFillsElement": {
-              "type": "boolean"
-            },
-            "IfcRelAggregates": {
-              "type": "string",
-              "enum": [
-                "up",
-                "down",
-                "both",
-                "none"
-              ]
-            },
-            "IfcRelNests": {
-              "type": "string",
-              "enum": [
-                "up",
-                "down",
-                "both",
-                "none"
-              ]
-            },
-            "IfcRelDefinesByType": {
-              "type": "boolean"
-            },
-            "IfcRelAssociatesMaterial": {
-              "type": "boolean"
-            },
-            "IfcRelContainedInSpatialStructure": {
-              "type": "boolean"
-            },
-            "IfcRelDefinesByProperties": {
-              "type": "boolean"
-            },
-            "IfcRelConnectsPathElementsDepth": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 3
-            }
-          },
-          "required": [
-            "IfcRelVoidsElement",
-            "IfcRelFillsElement",
-            "IfcRelAggregates",
-            "IfcRelNests",
-            "IfcRelDefinesByType",
-            "IfcRelAssociatesMaterial",
-            "IfcRelContainedInSpatialStructure",
-            "IfcRelDefinesByProperties",
-            "IfcRelConnectsPathElementsDepth"
-          ],
-          "additionalProperties": false
-        },
-        "anonymize": {
-          "type": "object",
-          "properties": {
-            "names": {
-              "type": "boolean"
-            },
-            "otherNames": {
-              "type": "boolean"
-            },
-            "globalIds": {
-              "type": "boolean"
-            },
-            "propertySets": {
-              "type": "boolean"
-            },
-            "rootPlacementPosition": {
-              "type": "boolean"
-            },
-            "georeferencing": {
-              "type": "boolean"
-            },
-            "currency": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "names",
-            "otherNames",
-            "globalIds",
-            "propertySets",
-            "rootPlacementPosition",
-            "georeferencing",
-            "currency"
-          ],
-          "additionalProperties": false
-        }
+        "target_model_id": schema22(),
+        "seed_ids": schema193(),
+        "excluded_ids": schema194(),
+        "excluded_types": schema195(),
+        "file_stem": schema22(),
+        "relations": schema196(),
+        "anonymize": schema198()
       },
       "required": [
         "target_model_id",
@@ -27143,30 +20809,10 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "included_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "locked_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "groups": {
-          "type": "array"
-        },
-        "truncated": {
-          "type": "boolean"
-        }
+        "included_ids": schema194(),
+        "locked_ids": schema194(),
+        "groups": schema56(),
+        "truncated": schema10()
       },
       "required": [
         "included_ids",
@@ -27200,147 +20846,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "target_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "seed_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "minItems": 1
-        },
-        "excluded_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "excluded_types": {
-          "type": "array",
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^Ifc[A-Za-z0-9]+$"
-          }
-        },
-        "file_stem": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "relations": {
-          "type": "object",
-          "properties": {
-            "IfcRelVoidsElement": {
-              "type": "boolean"
-            },
-            "IfcRelFillsElement": {
-              "type": "boolean"
-            },
-            "IfcRelAggregates": {
-              "type": "string",
-              "enum": [
-                "up",
-                "down",
-                "both",
-                "none"
-              ]
-            },
-            "IfcRelNests": {
-              "type": "string",
-              "enum": [
-                "up",
-                "down",
-                "both",
-                "none"
-              ]
-            },
-            "IfcRelDefinesByType": {
-              "type": "boolean"
-            },
-            "IfcRelAssociatesMaterial": {
-              "type": "boolean"
-            },
-            "IfcRelContainedInSpatialStructure": {
-              "type": "boolean"
-            },
-            "IfcRelDefinesByProperties": {
-              "type": "boolean"
-            },
-            "IfcRelConnectsPathElementsDepth": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 3
-            }
-          },
-          "required": [
-            "IfcRelVoidsElement",
-            "IfcRelFillsElement",
-            "IfcRelAggregates",
-            "IfcRelNests",
-            "IfcRelDefinesByType",
-            "IfcRelAssociatesMaterial",
-            "IfcRelContainedInSpatialStructure",
-            "IfcRelDefinesByProperties",
-            "IfcRelConnectsPathElementsDepth"
-          ],
-          "additionalProperties": false
-        },
-        "anonymize": {
-          "type": "object",
-          "properties": {
-            "names": {
-              "type": "boolean"
-            },
-            "otherNames": {
-              "type": "boolean"
-            },
-            "globalIds": {
-              "type": "boolean"
-            },
-            "propertySets": {
-              "type": "boolean"
-            },
-            "rootPlacementPosition": {
-              "type": "boolean"
-            },
-            "georeferencing": {
-              "type": "boolean"
-            },
-            "currency": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "names",
-            "otherNames",
-            "globalIds",
-            "propertySets",
-            "rootPlacementPosition",
-            "georeferencing",
-            "currency"
-          ],
-          "additionalProperties": false
-        },
-        "expected_included_ids": {
-          "type": "array",
-          "maxItems": 100000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        }
+        "target_model_id": schema22(),
+        "seed_ids": schema193(),
+        "excluded_ids": schema194(),
+        "excluded_types": schema195(),
+        "file_stem": schema22(),
+        "relations": schema196(),
+        "anonymize": schema198(),
+        "expected_included_ids": schema194()
       },
       "required": [
         "target_model_id",
@@ -27354,7 +20867,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema75(),
+    "outputSchema": schema185(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -27376,18 +20889,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "source_id": schema22()
       },
       "required": [
         "source_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-sources",
@@ -27406,20 +20915,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_source": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "page": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000000
-        },
+        "source_id": schema22(),
+        "expected_source": schema66(),
+        "page": schema192(),
         "rotation": {
           "type": "integer",
           "enum": [
@@ -27432,11 +20930,7 @@ export const operationContracts: readonly OperationContract[] = [
         "crop_points": {
           "type": "array",
           "maxItems": 4,
-          "items": {
-            "type": "number",
-            "minimum": -1000000000,
-            "maximum": 1000000000
-          }
+          "items": schema15()
         },
         "dpi": {
           "type": "number",
@@ -27454,7 +20948,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-sources",
@@ -27473,54 +20967,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_source": {
-          "type": "string",
-          "maxLength": 1000000
-        },
+        "source_id": schema22(),
+        "expected_source": schema66(),
         "fractions": {
           "type": "array",
           "minItems": 2,
           "maxItems": 2,
           "items": [
-            {
-              "type": "array",
-              "minItems": 2,
-              "maxItems": 2,
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ]
-            },
-            {
-              "type": "array",
-              "minItems": 2,
-              "maxItems": 2,
-              "items": [
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                },
-                {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 1
-                }
-              ]
-            }
+            schema199(),
+            schema199()
           ]
         },
         "distance_metres": {
@@ -27537,7 +20992,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-sources",
@@ -27556,25 +21011,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "express_ids": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "settings_json": {
-          "type": "string",
-          "maxLength": 20000
-        }
+        "source_id": schema22(),
+        "express_ids": schema200(),
+        "settings_json": schema72()
       },
       "required": [
         "source_id",
@@ -27583,7 +21022,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-faces",
@@ -27602,18 +21041,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "candidate_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        }
+        "candidate_id": schema46()
       },
       "required": [
         "candidate_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-faces",
@@ -27632,14 +21067,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "candidate_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "original": {
-          "type": "boolean"
-        }
+        "candidate_id": schema46(),
+        "original": schema10()
       },
       "required": [
         "candidate_id",
@@ -27647,7 +21076,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-faces",
@@ -27666,54 +21095,23 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "candidate_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "express_ids": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
-        "settings_json": {
-          "type": "string",
-          "maxLength": 20000
-        },
+        "candidate_id": schema46(),
+        "source_id": schema22(),
+        "express_ids": schema200(),
+        "settings_json": schema72(),
         "masks": {
           "type": "array",
           "maxItems": 1000,
           "items": {
             "type": "object",
             "properties": {
-              "product_id": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "surface_fingerprint": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 4096
-              },
+              "product_id": schema5(),
+              "surface_fingerprint": schema167(),
               "triangles": {
                 "type": "array",
                 "maxItems": 200000,
                 "uniqueItems": true,
-                "items": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 10000000
-                }
+                "items": schema201()
               }
             },
             "required": [
@@ -27734,7 +21132,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-faces",
@@ -27751,7 +21149,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-references",
@@ -27771,18 +21169,14 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "reference_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        }
+        "reference_id": schema22()
       },
       "required": [
         "reference_id"
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-references",
@@ -27802,23 +21196,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_source": {
-          "type": "string",
-          "maxLength": 1000000
-        },
-        "settings_json": {
-          "type": "string",
-          "maxLength": 20000
-        },
-        "edit_reference_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "source_id": schema22(),
+        "expected_source": schema66(),
+        "settings_json": schema72(),
+        "edit_reference_id": schema51()
       },
       "required": [
         "source_id",
@@ -27828,7 +21209,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-references",
@@ -27845,8 +21226,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-references",
@@ -27863,8 +21244,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-references",
@@ -27895,29 +21276,12 @@ export const operationContracts: readonly OperationContract[] = [
             "import"
           ]
         },
-        "reference_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "reference_revision": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "visible": {
-          "type": "boolean"
-        },
-        "locked": {
-          "type": "boolean"
-        },
-        "opacity": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1
-        },
-        "content": {
-          "type": "string",
-          "maxLength": 10000000
-        }
+        "reference_id": schema51(),
+        "reference_revision": schema34(),
+        "visible": schema10(),
+        "locked": schema10(),
+        "opacity": schema121(),
+        "content": schema182()
       },
       "required": [
         "action",
@@ -27930,7 +21294,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-references",
@@ -27947,7 +21311,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -27967,7 +21331,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-capture",
@@ -27985,7 +21349,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "commands-and-edits",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-capture",
@@ -28004,36 +21368,17 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "mesh_ordinal": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        },
+        "source_model_id": schema22(),
+        "mesh_ordinal": schema201(),
         "triangles": {
           "type": "array",
           "minItems": 1,
           "maxItems": 200000,
           "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 10000000
-          }
+          "items": schema201()
         },
-        "container_id": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "Name": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 240
-        }
+        "container_id": schema5(),
+        "Name": schema141()
       },
       "required": [
         "source_model_id",
@@ -28044,7 +21389,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-capture",
@@ -28061,8 +21406,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -28081,8 +21426,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema56(),
-    "outputSchema": schema57(),
+    "inputSchema": schema128(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-capture",
@@ -28099,7 +21444,7 @@ export const operationContracts: readonly OperationContract[] = [
     ],
     "capability": "read",
     "inputSchema": schema1(),
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28118,11 +21463,7 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "source_model_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
+        "source_model_id": schema22(),
         "source_kind": {
           "type": "string",
           "enum": [
@@ -28130,11 +21471,7 @@ export const operationContracts: readonly OperationContract[] = [
             "points"
           ]
         },
-        "mesh_ordinal": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10000000
-        }
+        "mesh_ordinal": schema201()
       },
       "required": [
         "source_model_id",
@@ -28143,7 +21480,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28159,8 +21496,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema78(),
-    "outputSchema": schema57(),
+    "inputSchema": schema202(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28179,49 +21516,15 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "partition": {
-          "type": "string",
-          "enum": [
-            "fit",
-            "check"
-          ]
-        },
+        "token": schema46(),
+        "version": schema34(),
+        "partition": schema203(),
         "index": {
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000000
         },
-        "weights": {
-          "type": "array",
-          "items": [
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            },
-            {
-              "type": "number",
-              "minimum": -1000000000,
-              "maximum": 1000000000
-            }
-          ],
-          "minItems": 3,
-          "maxItems": 3
-        }
+        "weights": schema40()
       },
       "required": [
         "token",
@@ -28232,7 +21535,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28251,25 +21554,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "viewport_x": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 10000000
-        },
-        "viewport_y": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 10000000
-        }
+        "token": schema46(),
+        "version": schema34(),
+        "viewport_x": schema204(),
+        "viewport_y": schema204()
       },
       "required": [
         "token",
@@ -28279,7 +21567,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28295,8 +21583,8 @@ export const operationContracts: readonly OperationContract[] = [
       "configuration"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema78(),
-    "outputSchema": schema57(),
+    "inputSchema": schema202(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28315,15 +21603,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "version": {
-          "type": "integer",
-          "minimum": 0
-        },
+        "token": schema46(),
+        "version": schema34(),
         "action": {
           "type": "string",
           "enum": [
@@ -28334,17 +21615,8 @@ export const operationContracts: readonly OperationContract[] = [
             "cancelPending"
           ]
         },
-        "pair_id": {
-          "type": "string",
-          "maxLength": 200
-        },
-        "partition": {
-          "type": "string",
-          "enum": [
-            "fit",
-            "check"
-          ]
-        }
+        "pair_id": schema51(),
+        "partition": schema203()
       },
       "required": [
         "token",
@@ -28355,7 +21627,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-scan",
@@ -28374,81 +21646,27 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "express_ids": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 1000,
-          "uniqueItems": true,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          }
-        },
+        "token": schema46(),
+        "version": schema34(),
+        "express_ids": schema200(),
         "settings": {
           "type": "object",
           "properties": {
-            "toleranceMetres": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "reviewed": {
-              "type": "boolean"
-            },
-            "texelsPerMetre": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 1000000
-            },
-            "maxDistanceMetres": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1000000
-            },
+            "toleranceMetres": schema151(),
+            "reviewed": schema10(),
+            "texelsPerMetre": schema151(),
+            "maxDistanceMetres": schema178(),
             "minNormalDot": {
               "type": "number",
               "minimum": -1,
               "maximum": 1
             },
-            "ambiguityDistanceMetres": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1000000
-            },
-            "maxBehindMetres": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1000000
-            },
-            "neighborhoodRadiusMetres": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 0.5
-            },
-            "minNeighbors": {
-              "type": "integer",
-              "minimum": 3,
-              "maximum": 1000000
-            },
-            "maxNeighbors": {
-              "type": "integer",
-              "minimum": 3,
-              "maximum": 1000000
-            },
-            "surfaceBandMetres": {
-              "type": "number",
-              "exclusiveMinimum": 0,
-              "maximum": 0.5
-            }
+            "ambiguityDistanceMetres": schema178(),
+            "maxBehindMetres": schema178(),
+            "neighborhoodRadiusMetres": schema205(),
+            "minNeighbors": schema206(),
+            "maxNeighbors": schema206(),
+            "surfaceBandMetres": schema205()
           },
           "required": [
             "toleranceMetres",
@@ -28474,7 +21692,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-transfer",
@@ -28493,18 +21711,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "token": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "version": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "original": {
-          "type": "boolean"
-        }
+        "token": schema46(),
+        "version": schema34(),
+        "original": schema10()
       },
       "required": [
         "token",
@@ -28513,7 +21722,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema57(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-transfer",
@@ -28530,8 +21739,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema78(),
-    "outputSchema": schema57(),
+    "inputSchema": schema202(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -28551,8 +21760,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema78(),
-    "outputSchema": schema57(),
+    "inputSchema": schema202(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "policy": {
@@ -28571,8 +21780,8 @@ export const operationContracts: readonly OperationContract[] = [
       "view"
     ],
     "capability": "commands-and-edits",
-    "inputSchema": schema78(),
-    "outputSchema": schema57(),
+    "inputSchema": schema202(),
+    "outputSchema": schema129(),
     "result": "value",
     "implementation": "native-store",
     "module": "appearance-native-transfer",
@@ -28588,8 +21797,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema79(),
-    "outputSchema": schema80(),
+    "inputSchema": schema207(),
+    "outputSchema": schema209(),
     "result": "value",
     "implementation": "native-store",
     "module": "picking",
@@ -28605,8 +21814,8 @@ export const operationContracts: readonly OperationContract[] = [
       "read"
     ],
     "capability": "read",
-    "inputSchema": schema79(),
-    "outputSchema": schema80(),
+    "inputSchema": schema207(),
+    "outputSchema": schema209(),
     "result": "value",
     "implementation": "native-store",
     "module": "picking",
@@ -28625,25 +21834,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "page_revision": {
-          "type": "string",
-          "maxLength": 64,
-          "nullable": true
-        },
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 20
-        }
+        "id": schema22(),
+        "offset": schema34(),
+        "page_revision": schema49(),
+        "limit": schema50()
       },
       "required": [
         "id",
@@ -28655,27 +21849,12 @@ export const operationContracts: readonly OperationContract[] = [
     "outputSchema": {
       "type": "object",
       "properties": {
-        "document": {
-          "type": "object"
-        },
-        "page_metadata_json": {
-          "type": "string"
-        },
-        "blocks": {
-          "type": "array"
-        },
-        "total_blocks": {
-          "type": "integer"
-        },
-        "next_offset": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "page_revision": {
-          "type": "string"
-        }
+        "document": schema33(),
+        "page_metadata_json": schema4(),
+        "blocks": schema56(),
+        "total_blocks": schema25(),
+        "next_offset": schema106(),
+        "page_revision": schema4()
       },
       "required": [
         "document",
@@ -28705,25 +21884,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_revision": {
-          "type": "string",
-          "pattern": "^sha256:[a-f0-9]{64}$"
-        },
-        "block_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "patch_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100000
-        }
+        "id": schema22(),
+        "expected_revision": schema55(),
+        "block_id": schema22(),
+        "patch_json": schema190()
       },
       "required": [
         "id",
@@ -28733,7 +21897,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema81(),
+    "outputSchema": schema210(),
     "result": "value",
     "implementation": "native-store",
     "module": "document-native-edit",
@@ -28752,20 +21916,9 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_revision": {
-          "type": "string",
-          "pattern": "^sha256:[a-f0-9]{64}$"
-        },
-        "patch_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100000
-        }
+        "id": schema22(),
+        "expected_revision": schema55(),
+        "patch_json": schema190()
       },
       "required": [
         "id",
@@ -28774,7 +21927,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema81(),
+    "outputSchema": schema210(),
     "result": "value",
     "implementation": "native-store",
     "module": "document-native-edit",
@@ -28793,15 +21946,8 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_revision": {
-          "type": "string",
-          "pattern": "^sha256:[a-f0-9]{64}$"
-        },
+        "id": schema22(),
+        "expected_revision": schema55(),
         "action": {
           "type": "string",
           "enum": [
@@ -28815,16 +21961,9 @@ export const operationContracts: readonly OperationContract[] = [
           "minItems": 1,
           "maxItems": 10000,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
+          "items": schema22()
         },
-        "before_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "before_id": schema51()
       },
       "required": [
         "id",
@@ -28835,7 +21974,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema81(),
+    "outputSchema": schema210(),
     "result": "value",
     "implementation": "native-store",
     "module": "document-native-edit",
@@ -28854,24 +21993,10 @@ export const operationContracts: readonly OperationContract[] = [
     "inputSchema": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "expected_revision": {
-          "type": "string",
-          "pattern": "^sha256:[a-f0-9]{64}$"
-        },
-        "block_json": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100000
-        },
-        "before_id": {
-          "type": "string",
-          "maxLength": 200
-        }
+        "id": schema22(),
+        "expected_revision": schema55(),
+        "block_json": schema190(),
+        "before_id": schema51()
       },
       "required": [
         "id",
@@ -28881,7 +22006,7 @@ export const operationContracts: readonly OperationContract[] = [
       ],
       "additionalProperties": false
     },
-    "outputSchema": schema81(),
+    "outputSchema": schema210(),
     "result": "value",
     "implementation": "native-store",
     "module": "document-native-edit",

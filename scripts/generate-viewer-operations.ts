@@ -19,31 +19,63 @@ import type { Operation } from '../apps/viewer/src/lib/agent-tools/operations/co
 import type { OperationContract } from '../apps/viewer/src/lib/agent-tools/operations/metadata';
 
 const schemaFields = ['inputSchema', 'outputSchema'] as const;
+const minimumSharedObjectLength = 15;
+type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
+type JsonObject = { [key: string]: JsonValue };
+
+function countSchemaObjects(value: JsonValue, objects: Map<string, { value: JsonObject; count: number }>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) countSchemaObjects(item, objects);
+    return;
+  }
+  if (value === null || typeof value !== 'object') return;
+  const key = JSON.stringify(value);
+  // Small literals are cheaper to emit directly. No child can be larger.
+  if (key.length < minimumSharedObjectLength) return;
+  const existing = objects.get(key);
+  if (existing) {
+    existing.count++;
+    // A repeated parent is emitted once, so only count its children once.
+    return;
+  }
+  objects.set(key, { value, count: 1 });
+  for (const child of Object.values(value)) countSchemaObjects(child, objects);
+}
+
+function renderSchema(value: JsonValue, factories: ReadonlyMap<string, string>, indent: string, inline = false): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  const nextIndent = indent + '  ';
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    const items = value.map(item => renderSchema(item, factories, nextIndent));
+    return `[\n${nextIndent}${items.join(`,\n${nextIndent}`)}\n${indent}]`;
+  }
+  const factory = factories.get(JSON.stringify(value));
+  if (factory && !inline) return `${factory}()`;
+  const fields = Object.entries(value);
+  if (fields.length === 0) return '{}';
+  const properties = fields.map(([key, child]) => `${JSON.stringify(key)}: ${renderSchema(child, factories, nextIndent)}`);
+  return `{\n${nextIndent}${properties.join(`,\n${nextIndent}`)}\n${indent}}`;
+}
 
 function renderContracts(contracts: readonly OperationContract[]): string {
-  const occurrences = new Map<string, number>();
-  for (const contract of contracts) {
-    for (const field of schemaFields) {
-      const schema = JSON.stringify(contract[field], null, 2);
-      occurrences.set(schema, (occurrences.get(schema) ?? 0) + 1);
-    }
+  // Keep JSON serialization of optional properties and schema values identical.
+  const records: JsonObject[] = JSON.parse(JSON.stringify(contracts));
+  const objects = new Map<string, { value: JsonObject; count: number }>();
+  for (const contract of records) {
+    for (const field of schemaFields) countSchemaObjects(contract[field], objects);
   }
-
-  // A factory emits each repeated schema once while keeping every contract's
-  // schema object and its nested values independently owned.
-  const factories = new Map<string, string>();
-  for (const [schema, count] of occurrences) {
-    if (count > 1) factories.set(schema, `schema${factories.size + 1}`);
-  }
-
-  const declarations = Array.from(factories, ([schema, name]) => `const ${name} = () => (${schema});`);
-  const rows = contracts.map(contract => {
-    const properties = Object.entries(contract).flatMap(([key, value]) => {
-      if (value === undefined) return [];
-      const literal = JSON.stringify(value, null, 2);
-      const factory = key === 'inputSchema' || key === 'outputSchema' ? factories.get(literal) : undefined;
-      const expression = factory ? `${factory}()` : literal.replaceAll('\n', '\n    ');
-      return [`    ${JSON.stringify(key)}: ${expression}`];
+  const shared = [...objects].filter(([, object]) => object.count > 1);
+  const factories = new Map(shared.map(([key], i) => [key, `schema${i + 1}`]));
+  // Factories reuse source definitions while giving every call fresh objects.
+  const declarations = shared.map(([key, object]) =>
+    `const ${factories.get(key)} = () => (${renderSchema(object.value, factories, '', true)});`);
+  const rows = records.map(contract => {
+    const properties = Object.entries(contract).map(([key, value]) => {
+      const expression = key === 'inputSchema' || key === 'outputSchema'
+        ? renderSchema(value, factories, '    ')
+        : JSON.stringify(value, null, 2).replaceAll('\n', '\n    ');
+      return `    ${JSON.stringify(key)}: ${expression}`;
     });
     return `  {\n${properties.join(',\n')}\n  }`;
   });

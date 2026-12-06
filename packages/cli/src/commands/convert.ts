@@ -27,13 +27,22 @@ const VALID_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'];
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
 const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+function sniffPrefixBuffer(bytes: Uint8Array): ArrayBuffer {
+  const prefix = new Uint8Array(Math.min(128, bytes.byteLength));
+  prefix.set(bytes.subarray(0, prefix.byteLength));
+  return prefix.buffer;
+}
+
+function decodeStrictUtf8(bytes: Uint8Array): string {
+  const view = typeof SharedArrayBuffer !== 'undefined' && bytes.buffer instanceof SharedArrayBuffer
+    ? new Uint8Array(bytes)
+    : bytes;
+  return new TextDecoder('utf-8', { fatal: true }).decode(view);
 }
 
 export async function convertCommand(args: string[]): Promise<void> {
   const [filePath] = positionals(args, CONVERT_VALUE_FLAGS);
-  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc> --schema IFC4 --out output.ifc');
+  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx> --schema IFC4 --out output.ifc');
 
   const targetSchema = getFlag(args, '--schema');
   if (!targetSchema) fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
@@ -49,24 +58,26 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   process.stderr.write(`Loading ${filePath}...\n`);
   const input = await readModelInput(filePath);
-  const format = detectFormat(toArrayBuffer(input.bytes));
+  const format = detectFormat(sniffPrefixBuffer(input.bytes));
 
   let stepBytes = input.bytes;
   let sourceSchema: IfcSchemaVersion | undefined;
+  let extraWarnings: string[] = [];
 
   if (format === 'ifcx') {
     if (targetSchemaVersion === 'IFC5') {
-      // Validate IFCX structure before preserving the authored IFCX bytes verbatim.
-      let parsed: { header?: { ifcxVersion?: string }; data?: unknown };
+      // Strictly validate UTF-8 (stripping optional BOM) and IFCX structure before saving verbatim.
+      let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
       try {
-        parsed = JSON.parse(Buffer.from(input.bytes).toString('utf-8')) as {
-          header?: { ifcxVersion?: string };
+        parsed = JSON.parse(decodeStrictUtf8(input.bytes)) as {
+          header?: { ifcxVersion?: unknown };
           data?: unknown;
         };
       } catch (err) {
         fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
       }
-      if (!parsed?.header?.ifcxVersion?.toLowerCase().includes('ifcx') || !Array.isArray(parsed.data)) {
+      const version = parsed?.header?.ifcxVersion;
+      if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !Array.isArray(parsed.data)) {
         fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or data array.`);
       }
       await writeFile(outPath, input.bytes);
@@ -88,6 +99,7 @@ export async function convertCommand(args: string[]): Promise<void> {
     }
     stepBytes = reconstructed.content;
     sourceSchema = reconstructed.targetSchema;
+    extraWarnings = reconstructed.stats.warnings;
   }
 
   const store = await loadIfcBytes(stepBytes, input.label);
@@ -95,18 +107,25 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   if (targetSchemaVersion === 'IFC5') {
     process.stderr.write(`Converting ${resolvedSource} → IFC5 (IFCX)...\n`);
-    const result = new Ifc5Exporter(store).export({
-      preserveStep: true,
-      includeGeometry: false,
-      prettyPrint: stepBytes.byteLength < 4_000_000,
-    });
+    let result;
+    try {
+      result = new Ifc5Exporter(store).export({
+        preserveStep: true,
+        includeGeometry: false,
+        prettyPrint: stepBytes.byteLength < 4_000_000,
+      });
+    } catch (err) {
+      fatal(`Cannot convert ${filePath} to IFC5: ${err instanceof Error ? err.message : String(err)}`);
+    }
     const content = Buffer.from(result.content, 'utf-8');
     await writeFile(outPath, content);
     emitResult(outPath, resolvedSource, 'IFC5', content.byteLength, [], [], jsonOutput);
     return;
   }
 
-  process.stderr.write(`Converting ${resolvedSource} → ${targetSchemaVersion}...\n`);
+  if (format !== 'ifcx') {
+    process.stderr.write(`Converting ${resolvedSource} → ${targetSchemaVersion}...\n`);
+  }
 
   // Computed before attempting the export (#4206): a store-level classification
   // of what every entity TYPE present will become, so a type this schema pair
@@ -129,7 +148,7 @@ export async function convertCommand(args: string[]): Promise<void> {
   // dropped; `anonymize` and `merge` print theirs, and so does this.
   const result = new StepExporter(store).export({ schema: targetSchemaVersion, preserveSource: true });
   const content = result.content;
-  const warnings = result.stats.warnings;
+  const warnings = [...extraWarnings, ...result.stats.warnings];
 
   await writeFile(outPath, content);
 

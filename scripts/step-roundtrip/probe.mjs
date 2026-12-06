@@ -96,8 +96,7 @@ async function probe() {
         prettyPrint: false,
       });
       const ifcxBytes = new TextEncoder().encode(content);
-      const ifcxBuf = ifcxBytes.buffer.slice(ifcxBytes.byteOffset, ifcxBytes.byteOffset + ifcxBytes.byteLength);
-      const parsedIfcx = await parseIfcx(ifcxBuf);
+      const parsedIfcx = await parseIfcx(ifcxBytes.buffer);
       const reconstructed = exportIfcxToStep(ifcxBytes);
       const roundtripMs = performance.now() - start;
       ifc4ViaIfcx = {
@@ -119,7 +118,10 @@ async function reverseAttempt(_parser, bytes) {
     exportIfcxToStep(bytes);
     return blocked('IFCX reverse comparison pending');
   } catch (error) {
-    return { ...blocked('native IFCX->IFC4 converter not yet implemented'), detail: error.message };
+    if (error?.message?.includes('ifclite::step::header')) {
+      return { ...blocked('native IFCX->IFC4 converter not yet implemented'), detail: error.message };
+    }
+    return fail('IFCX->IFC4 converter threw unexpectedly', error);
   }
 }
 

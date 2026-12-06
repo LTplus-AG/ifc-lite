@@ -318,6 +318,7 @@ END-ISO-10303-21;`);
       expect(toIfcxReport).toMatchObject({ file: ifcxOut, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
       const ifcxText = await readFile(ifcxOut, 'utf-8');
       expect(toIfcxReport.fileSize).toBe(Buffer.byteLength(ifcxText, 'utf-8'));
+      expect(ifcxText.trimStart().startsWith('{')).toBe(true);
       const ifcxDoc = JSON.parse(ifcxText) as { header: { ifcxVersion: string }; data: unknown[] };
       expect(ifcxDoc.header.ifcxVersion).toContain('ifcx');
 
@@ -338,11 +339,27 @@ END-ISO-10303-21;`);
       expect(downReport).toMatchObject({ file: downgraded, sourceSchema: 'IFC5', targetSchema: 'IFC2X3' });
       expect(await readFile(downgraded, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
 
+      // BOM-prefixed IFCX preserves bytes verbatim under --schema IFC5
+      const bomIfcx = join(dir, 'bom.ifcx');
+      await writeFile(bomIfcx, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(ifcxText, 'utf-8')]));
       const sameIfcx = join(dir, 'same.ifcx');
       captureStdout();
       captureStderr();
-      await convertCommand([ifcxOut, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
-      expect(await readFile(sameIfcx, 'utf-8')).toBe(ifcxText);
+      await convertCommand([bomIfcx, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
+      expect(Buffer.compare(await readFile(sameIfcx), await readFile(bomIfcx))).toBe(0);
+
+      // Non-string ifcxVersion and invalid UTF-8 bytes fail cleanly via fatal()
+      const badVersion = join(dir, 'bad-ver.ifcx');
+      await writeFile(badVersion, '{"header":{"ifcxVersion":123},"data":[]}');
+      captureStderr();
+      await expect(convertCommand([badVersion, '--schema', 'IFC5', '--out', join(dir, 'nope.ifcx')])).rejects.toThrow();
+      expect(stderrBuf).toContain('Invalid IFCX file');
+
+      const badUtf8 = join(dir, 'bad-utf8.ifcx');
+      await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+      captureStderr();
+      await expect(convertCommand([badUtf8, '--schema', 'IFC5', '--out', join(dir, 'nope2.ifcx')])).rejects.toThrow();
+      expect(stderrBuf).toContain('Invalid IFCX file');
     });
   });
 });

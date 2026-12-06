@@ -15,14 +15,13 @@
  */
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
-import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcxNode, IfcxSchema } from '@ifc-lite/ifcx';
 import { readStepSlots } from './step-argument-parser.js';
-import { withoutComments } from './step-comment-skip.js';
-import { skipStepTrivia } from './step-slot-grammar.js';
+import { getIfcRootTypes } from './subset-roots.js';
 import { StepExporter } from './step-exporter.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { decodeStepStringSlot, scanStepForIfcx } from './ifc5-step-scan.js';
 
 export const IFCX_STEP_HEADER = 'ifclite::step::header';
 export const IFCX_STEP_INSTANCE = 'ifclite::step::instance';
@@ -78,17 +77,13 @@ const IFCX_STEP_SCHEMAS: Record<string, IfcxSchema> = {
   },
 };
 
-interface ScannedStepSource {
-  headerStatements: string[];
-  records: Array<{ id: number; body: string }>;
-  duplicateIds: Set<number>;
-}
-
-/** Decode STEP bytes without losing non-UTF-8 Latin-1 octets (SAB-safe). */
+/** Decode STEP bytes without losing non-UTF-8 Latin-1 octets (SAB-safe, strips UTF-8 BOM). */
 function decodeStepBytes(bytes: Uint8Array): { text: string; encoding: 'utf8' | 'latin1' } {
-  const view = typeof SharedArrayBuffer !== 'undefined' && bytes.buffer instanceof SharedArrayBuffer
-    ? new Uint8Array(bytes)
-    : bytes;
+  const hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const trimmed = hasBom ? bytes.subarray(3) : bytes;
+  const view = typeof SharedArrayBuffer !== 'undefined' && trimmed.buffer instanceof SharedArrayBuffer
+    ? new Uint8Array(trimmed)
+    : trimmed;
   try {
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(view), encoding: 'utf8' };
   } catch {
@@ -123,157 +118,6 @@ export function utf8ByteLength(text: string): number {
   return bytes;
 }
 
-/** Scan until the matching top-level `;` terminating a STEP statement, or -1. */
-function scanStatementEnd(text: string, from: number): number {
-  const n = text.length;
-  let depth = 0;
-  for (let i = from; i < n; i++) {
-    const code = text.charCodeAt(i);
-    if (code === 0x2f && text.charCodeAt(i + 1) === 0x2a) { // /*
-      const close = text.indexOf('*/', i + 2);
-      if (close < 0) return -1;
-      i = close + 1;
-    } else if (code === 0x27) { // '
-      const end = stepStringLiteralEnd(text, i);
-      if (end < 0) return -1;
-      i = end - 1;
-    } else if (code === 0x22) { // "
-      const close = text.indexOf('"', i + 1);
-      if (close < 0) return -1;
-      i = close;
-    } else if (code === 0x28) { // (
-      depth++;
-    } else if (code === 0x29) { // )
-      if (depth === 0) return -1;
-      depth--;
-    } else if (code === 0x3b && depth === 0) { // ;
-      return i;
-    }
-  }
-  return -1;
-}
-
-/** Extract STEP HEADER statements and DATA `#id=body;` records (simple and complex). */
-function scanStepForIfcx(rawText: string): ScannedStepSource {
-  const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
-  const n = text.length;
-
-  let cursor = skipStepTrivia(text, 0);
-  if (cursor < 0) throw new Error('Malformed STEP source: unclosed comment before ISO-10303-21.');
-  const magicEnd = scanStatementEnd(text, cursor);
-  if (magicEnd < 0 || withoutComments(text.slice(cursor, magicEnd + 1)).toUpperCase() !== 'ISO-10303-21;') {
-    throw new Error('Malformed STEP source: missing ISO-10303-21; header.');
-  }
-  cursor = skipStepTrivia(text, magicEnd + 1);
-  if (cursor < 0) throw new Error('Malformed STEP source: unclosed comment before HEADER.');
-  const headerStartEnd = scanStatementEnd(text, cursor);
-  if (headerStartEnd < 0 || withoutComments(text.slice(cursor, headerStartEnd + 1)).toUpperCase() !== 'HEADER;') {
-    throw new Error('Malformed STEP source: missing HEADER; section.');
-  }
-  cursor = headerStartEnd + 1;
-
-  const headerStatements: string[] = [];
-  let headerClosed = false;
-  while (cursor < n) {
-    cursor = skipStepTrivia(text, cursor);
-    if (cursor < 0 || cursor >= n) break;
-    const end = scanStatementEnd(text, cursor);
-    if (end < 0) throw new Error('Malformed STEP source: unterminated HEADER statement.');
-    const stmt = text.slice(cursor, end + 1);
-    cursor = end + 1;
-    if (withoutComments(stmt).toUpperCase() === 'ENDSEC;') {
-      headerClosed = true;
-      break;
-    }
-    headerStatements.push(stmt);
-  }
-  if (!headerClosed) throw new Error('Malformed STEP source: HEADER section missing ENDSEC;.');
-
-  const records: Array<{ id: number; body: string }> = [];
-  const seenIds = new Set<number>();
-  const duplicateIds = new Set<number>();
-  let foundData = false;
-  let foundEndIso = false;
-
-  while (cursor < n) {
-    cursor = skipStepTrivia(text, cursor);
-    if (cursor < 0) throw new Error('Malformed STEP source: unclosed comment between sections.');
-    if (cursor >= n) break;
-    const secEnd = scanStatementEnd(text, cursor);
-    if (secEnd < 0) throw new Error('Malformed STEP source: unterminated section header.');
-    const secHeader = withoutComments(text.slice(cursor, secEnd + 1)).toUpperCase();
-    cursor = secEnd + 1;
-    if (secHeader === 'END-ISO-10303-21;') {
-      foundEndIso = true;
-      break;
-    }
-    if (!secHeader.startsWith('DATA') || (secHeader !== 'DATA;' && !/^DATA\s*\(/.test(secHeader))) {
-      // Skip non-DATA sections (e.g. ANCHOR/REFERENCE/SIGNATURE) until their ENDSEC;
-      while (cursor < n) {
-        cursor = skipStepTrivia(text, cursor);
-        if (cursor < 0 || cursor >= n) break;
-        const skipEnd = scanStatementEnd(text, cursor);
-        if (skipEnd < 0) throw new Error('Malformed STEP source: unterminated section statement.');
-        const token = withoutComments(text.slice(cursor, skipEnd + 1)).toUpperCase();
-        cursor = skipEnd + 1;
-        if (token === 'ENDSEC;') break;
-      }
-      continue;
-    }
-    foundData = true;
-    let dataClosed = false;
-    while (cursor < n) {
-      cursor = skipStepTrivia(text, cursor);
-      if (cursor < 0) throw new Error('Malformed STEP source: unclosed comment in DATA section.');
-      if (cursor >= n) break;
-      if (text.charCodeAt(cursor) !== 0x23) { // '#'
-        const end = scanStatementEnd(text, cursor);
-        if (end < 0) throw new Error('Malformed STEP source: unexpected token in DATA section.');
-        const token = withoutComments(text.slice(cursor, end + 1)).toUpperCase();
-        cursor = end + 1;
-        if (token === 'ENDSEC;') {
-          dataClosed = true;
-          break;
-        }
-        throw new Error(`Malformed STEP source: unexpected DATA statement "${token.slice(0, 40)}".`);
-      }
-      let idEnd = cursor + 1;
-      while (idEnd < n) {
-        const d = text.charCodeAt(idEnd);
-        if (d < 0x30 || d > 0x39) break;
-        idEnd++;
-      }
-      if (idEnd === cursor + 1) throw new Error('Malformed STEP source: missing entity id after #.');
-      const id = Number(text.slice(cursor + 1, idEnd));
-      if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`Malformed STEP source: invalid entity id #${text.slice(cursor + 1, idEnd)}.`);
-      const eq = skipStepTrivia(text, idEnd);
-      if (eq < 0 || text.charCodeAt(eq) !== 0x3d) throw new Error(`Malformed STEP source: expected '=' after #${id}.`);
-      const bodyStart = skipStepTrivia(text, eq + 1);
-      if (bodyStart < 0 || bodyStart >= n) throw new Error(`Malformed STEP source: missing body for #${id}.`);
-      const semi = scanStatementEnd(text, bodyStart);
-      if (semi < 0) throw new Error(`Malformed STEP source: unterminated record #${id}.`);
-      const body = text.slice(bodyStart, semi + 1);
-      if (seenIds.has(id)) duplicateIds.add(id);
-      else seenIds.add(id);
-      records.push({ id, body });
-      cursor = semi + 1;
-    }
-    if (!dataClosed) throw new Error('Malformed STEP source: DATA section missing ENDSEC;.');
-  }
-
-  if (!foundData || !foundEndIso) {
-    throw new Error('Malformed STEP source: missing DATA section or END-ISO-10303-21; terminator.');
-  }
-  return { headerStatements, records, duplicateIds };
-}
-
-function decodeStepStringSlot(slot: string | undefined): string | undefined {
-  if (slot === undefined) return undefined;
-  const trimmed = withoutComments(slot);
-  if (!trimmed.startsWith("'") || stepStringLiteralEnd(trimmed, 0) !== trimmed.length) return undefined;
-  return decodeIfcString(trimmed.slice(1, -1).replace(/''/g, "'"));
-}
-
 function uniquePath(occupied: Set<string>, proposed: string): string {
   let path = proposed;
   for (let suffix = 1; occupied.has(path); suffix++) path = `${proposed}-${suffix}`;
@@ -298,14 +142,14 @@ export function attachStepRoundtrip(
     throw new Error('preserveStep cannot be combined with visibleOnly filtering.');
   }
   const source = asSourceBytes(dataStore.source);
-  if (source.byteLength === 0) return {};
+  if (source.byteLength === 0) {
+    throw new Error('preserveStep requires a STEP-backed IfcDataStore with source bytes.');
+  }
 
   const hasPendingEdits = applyMutations && mutationView !== null && mutationView.hasPendingChanges?.() !== false;
-  const stepBytes = hasPendingEdits
-    ? new StepExporter(dataStore, mutationView).export({ schema: sourceSchema, preserveSource: true }).content
-    : source.slice(0, source.byteLength);
-
-  const { text, encoding } = decodeStepBytes(stepBytes);
+  const { text, encoding } = hasPendingEdits
+    ? decodeStepBytes(new StepExporter(dataStore, mutationView).export({ schema: sourceSchema, preserveSource: true }).content)
+    : source.withMaterialized((raw) => decodeStepBytes(raw));
   const scanned = scanStepForIfcx(text);
 
   // Track occupied and duplicate paths so we never collide or overwrite a shared path.
@@ -316,17 +160,18 @@ export function attachStepRoundtrip(
     occupied.add(node.path);
   }
 
+  const rootedTypes = getIfcRootTypes();
   const remaining: string[] = [];
   for (const { id, body } of scanned.records) {
     const targetNode = !scanned.duplicateIds.has(id) ? emittedNodeByExpressId.get(id) : undefined;
     if (targetNode && pathCounts.get(targetNode.path) === 1) {
       const attrs = (targetNode.attributes ??= {});
       const instance: IfcxStepInstance = { id, record: body };
-      // Capture exported Name/Description only when they differ from the STEP
-      // literal (e.g. spatial-tree fallback display names), so unedited
-      // round-trips never invent phantom edits on reverse conversion.
+      // Capture exported Name/Description only on IfcRoot subtypes when they
+      // differ from the STEP literal (e.g. spatial-tree fallback names), so
+      // unedited round-trips never invent phantom edits on reverse conversion.
       const parsed = readStepSlots(`#${id}=${body}`);
-      if (parsed && parsed.slots.length >= 4) {
+      if (parsed && rootedTypes.has(parsed.type) && parsed.slots.length >= 4) {
         const exportedName = attrs['bsi::ifc::prop::Name'];
         const stepName = decodeStepStringSlot(parsed.slots[2]);
         if (typeof exportedName === 'string' && exportedName !== stepName) {

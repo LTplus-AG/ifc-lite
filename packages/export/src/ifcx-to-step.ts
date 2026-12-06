@@ -10,13 +10,11 @@
  * deletions back onto the preserved STEP records).
  */
 
-import { escapeStepString, safeUtf8Decode } from '@ifc-lite/data';
-import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { escapeStepString } from '@ifc-lite/data';
 import { composeIfcx, IFCLITE_ATTR, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { getIfcRootTypes } from './subset-roots.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
-import { skipStepTrivia } from './step-slot-grammar.js';
 import {
   IFCX_STEP_HEADER,
   IFCX_STEP_INSTANCE,
@@ -24,6 +22,13 @@ import {
   type IfcxStepHeader,
   type IfcxStepInstance,
 } from './ifc5-step-roundtrip.js';
+import {
+  decodeStepStringSlot,
+  parseStepChunkLine,
+  pruneDeletedStepRecords,
+  validateStepEntityBody,
+  validateStepHeaderStatement,
+} from './ifc5-step-scan.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 export type StepTargetSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -50,20 +55,35 @@ export interface IfcxToStepResult {
   };
 }
 
+function decodeStrictUtf8(bytes: Uint8Array): string {
+  const view = typeof SharedArrayBuffer !== 'undefined' && bytes.buffer instanceof SharedArrayBuffer
+    ? new Uint8Array(bytes)
+    : bytes;
+  return new TextDecoder('utf-8', { fatal: true }).decode(view);
+}
+
 function parseIfcxInput(input: Uint8Array | string | IfcxFile): IfcxFile {
   let file: IfcxFile;
   if (typeof input === 'string') {
-    file = JSON.parse(input) as IfcxFile;
+    const clean = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+    file = JSON.parse(clean) as IfcxFile;
   } else if (input instanceof Uint8Array) {
-    file = JSON.parse(safeUtf8Decode(input)) as IfcxFile;
+    file = JSON.parse(decodeStrictUtf8(input)) as IfcxFile;
   } else {
     file = input;
   }
-  if (!file || typeof file !== 'object' || !file.header?.ifcxVersion?.toLowerCase().includes('ifcx')) {
+  const version = file?.header?.ifcxVersion;
+  if (!file || typeof file !== 'object' || typeof version !== 'string' || !version.toLowerCase().includes('ifcx')) {
     throw new Error('Invalid IFCX input: missing or invalid header.ifcxVersion.');
   }
   if (!Array.isArray(file.data)) {
     throw new Error('Invalid IFCX input: missing data array.');
+  }
+  for (let i = 0; i < file.data.length; i++) {
+    const node = file.data[i];
+    if (!node || typeof node !== 'object' || typeof node.path !== 'string') {
+      throw new Error(`Invalid IFCX input: data[${i}] must be an object with a string path.`);
+    }
   }
   return file;
 }
@@ -89,13 +109,6 @@ function isStepInstance(value: unknown): value is IfcxStepInstance {
     && (obj.baselineDescription === undefined || typeof obj.baselineDescription === 'string');
 }
 
-function decodeStepStringSlot(slot: string | undefined): string | undefined {
-  if (slot === undefined) return undefined;
-  const trimmed = withoutComments(slot);
-  if (!trimmed.startsWith("'") || stepStringLiteralEnd(trimmed, 0) !== trimmed.length) return undefined;
-  return decodeIfcString(trimmed.slice(1, -1).replace(/''/g, "'"));
-}
-
 function patchHeaderTimestamp(statements: string[], timeStamp?: string): string[] {
   const stamp = timeStamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, '');
   const replacement = `'${escapeStepString(stamp)}'`;
@@ -107,28 +120,6 @@ function patchHeaderTimestamp(statements: string[], timeStamp?: string): string[
   });
 }
 
-function parseStepChunkLine(line: string): { id: number; line: string } {
-  const start = skipStepTrivia(line, 0);
-  if (start < 0 || line.charCodeAt(start) !== 0x23) {
-    throw new Error(`Invalid preserved STEP record: missing #id prefix in "${line.slice(0, 40)}".`);
-  }
-  let end = start + 1;
-  while (end < line.length) {
-    const d = line.charCodeAt(end);
-    if (d < 0x30 || d > 0x39) break;
-    end++;
-  }
-  const id = Number(line.slice(start + 1, end));
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new Error(`Invalid preserved STEP record id in "${line.slice(0, 40)}".`);
-  }
-  const eq = skipStepTrivia(line, end);
-  if (eq < 0 || line.charCodeAt(eq) !== 0x3d) {
-    throw new Error(`Invalid preserved STEP record: expected '=' after #${id}.`);
-  }
-  return { id, line };
-}
-
 function isPureRecordChunkNode(node: IfcxNode): boolean {
   if (node.children || node.inherits) return false;
   const attrs = node.attributes;
@@ -138,34 +129,30 @@ function isPureRecordChunkNode(node: IfcxNode): boolean {
 }
 
 function normalizeStepSchema(schema: string): StepTargetSchema {
-  const upper = schema.toUpperCase();
-  if (upper.startsWith('IFC2X3')) return 'IFC2X3';
-  if (upper.startsWith('IFC4X3') || upper.startsWith('IFC4.3')) return 'IFC4X3';
-  return 'IFC4';
+  const upper = schema.trim().toUpperCase();
+  if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
+  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper.startsWith('IFC4.3')) return 'IFC4X3';
+  if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
+  throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
 }
 
 function encodeChunks(chunks: string[], encoding: 'utf8' | 'latin1'): Uint8Array {
   if (encoding === 'latin1') {
     let total = 0;
-    let canLatin1 = true;
     for (const chunk of chunks) {
       total += chunk.length;
       for (let i = 0; i < chunk.length; i++) {
         if (chunk.charCodeAt(i) > 0xff) {
-          canLatin1 = false;
-          break;
+          throw new Error(`Cannot encode code point U+${chunk.charCodeAt(i).toString(16).toUpperCase()} in a latin1 STEP payload.`);
         }
       }
-      if (!canLatin1) break;
     }
-    if (canLatin1) {
-      const out = new Uint8Array(total);
-      let pos = 0;
-      for (const chunk of chunks) {
-        for (let i = 0; i < chunk.length; i++) out[pos++] = chunk.charCodeAt(i);
-      }
-      return out;
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const chunk of chunks) {
+      for (let i = 0; i < chunk.length; i++) out[pos++] = chunk.charCodeAt(i);
     }
+    return out;
   }
   const encoder = new TextEncoder();
   const encoded = chunks.map((chunk) => encoder.encode(chunk));
@@ -189,23 +176,30 @@ export function exportIfcxToStep(
 ): IfcxToStepResult {
   const file = parseIfcxInput(input);
 
-  // Resolve latest STEP header, instance records, record chunks, and explicit null masks per path.
-  let header: IfcxStepHeader | null = null;
+  // Resolve latest STEP header, instance records, record chunks, deletions, and null masks per path.
+  const headerByPath = new Map<string, IfcxStepHeader>();
   const instanceByPath = new Map<string, IfcxStepInstance>();
   const chunkRecordsByPath = new Map<string, string[]>();
   const explicitNullAttrs = new Map<string, Set<string>>();
+  const deletedFlagByPath = new Map<string, boolean>();
 
   for (const node of file.data) {
     const attrs = node.attributes;
     if (!attrs) continue;
 
+    if (IFCLITE_ATTR.DELETED in attrs) {
+      const del = attrs[IFCLITE_ATTR.DELETED];
+      if (typeof del === 'boolean') deletedFlagByPath.set(node.path, del);
+      else if (del === null) deletedFlagByPath.delete(node.path);
+    }
     if (IFCX_STEP_HEADER in attrs) {
       const raw = attrs[IFCX_STEP_HEADER];
       if (raw === null) {
-        header = null;
+        headerByPath.delete(node.path);
       } else {
         if (!isStepHeader(raw)) throw new Error(`Invalid ${IFCX_STEP_HEADER} attribute on node "${node.path}".`);
-        header = raw;
+        for (const stmt of raw.statements) validateStepHeaderStatement(stmt);
+        headerByPath.set(node.path, raw);
       }
     }
     if (IFCX_STEP_INSTANCE in attrs) {
@@ -214,6 +208,7 @@ export function exportIfcxToStep(
         instanceByPath.delete(node.path);
       } else {
         if (!isStepInstance(raw)) throw new Error(`Invalid ${IFCX_STEP_INSTANCE} attribute on node "${node.path}".`);
+        validateStepEntityBody(raw.record);
         instanceByPath.set(node.path, raw);
       }
     }
@@ -240,8 +235,20 @@ export function exportIfcxToStep(
     }
   }
 
+  let header: IfcxStepHeader | null = null;
+  for (const [path, candidate] of headerByPath) {
+    if (deletedFlagByPath.get(path) === true) continue;
+    header = candidate;
+  }
   if (!header) {
     throw new Error('IFCX file does not contain STEP provenance (ifclite::step::header); native IFCX-to-IFC4 conversion is not yet enabled.');
+  }
+
+  const preservedSchema = normalizeStepSchema(header.schemaVersion);
+  if (options.schema && options.schema !== preservedSchema) {
+    throw new Error(
+      `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${options.schema}.`,
+    );
   }
 
   const applyEdits = options.applyIfcxEdits !== false;
@@ -255,7 +262,8 @@ export function exportIfcxToStep(
 
   const rootedTypes = composed ? getIfcRootTypes() : null;
   let reconciledEditCount = 0;
-  let deletedEntityCount = 0;
+  const deletedIds = new Set<number>();
+  const instanceIds = new Set<number>();
 
   interface IndexedRecord {
     id: number;
@@ -266,18 +274,21 @@ export function exportIfcxToStep(
   let order = 0;
 
   for (const [path, instance] of instanceByPath) {
+    if (instanceIds.has(instance.id)) {
+      throw new Error(`Duplicate STEP entity id #${instance.id} across ${IFCX_STEP_INSTANCE} nodes.`);
+    }
+    instanceIds.add(instance.id);
     let line = `#${instance.id}=${instance.record}`;
     if (composed) {
       const compNode = composed.get(path);
       if (!compNode || compNode.attributes.get(IFCLITE_ATTR.DELETED) === true) {
-        deletedEntityCount++;
+        deletedIds.add(instance.id);
         continue;
       }
       const parsed = readStepSlots(line);
       if (parsed && rootedTypes?.has(parsed.type) && parsed.slots.length >= 4) {
         const nullMask = explicitNullAttrs.get(path);
 
-        // Reconcile bsi::ifc::prop::Name -> IfcRoot slot 2
         const compName = compNode.attributes.get('bsi::ifc::prop::Name');
         const stepName = decodeStepStringSlot(parsed.slots[2]);
         const baseName = instance.baselineName ?? stepName;
@@ -295,7 +306,6 @@ export function exportIfcxToStep(
           }
         }
 
-        // Reconcile bsi::ifc::prop::Description -> IfcRoot slot 3
         const compDesc = compNode.attributes.get('bsi::ifc::prop::Description');
         const stepDesc = decodeStepStringSlot(parsed.slots[3]);
         const baseDesc = instance.baselineDescription ?? stepDesc;
@@ -317,16 +327,22 @@ export function exportIfcxToStep(
     records.push({ id: instance.id, order: order++, line });
   }
 
-  for (const lines of chunkRecordsByPath.values()) {
+  for (const [path, lines] of chunkRecordsByPath) {
+    if (deletedFlagByPath.get(path) === true) continue;
     for (const rawLine of lines) {
       const { id, line } = parseStepChunkLine(rawLine);
+      if (instanceIds.has(id)) {
+        throw new Error(`Duplicate STEP entity id #${id} across ${IFCX_STEP_INSTANCE} and ${IFCX_STEP_RECORDS}.`);
+      }
       records.push({ id, order: order++, line });
     }
   }
 
-  records.sort((a, b) => (a.id - b.id) || (a.order - b.order));
+  const warnings: string[] = [];
+  const finalRecords = pruneDeletedStepRecords(records, deletedIds, preservedSchema, warnings);
+  finalRecords.sort((a, b) => (a.id - b.id) || (a.order - b.order));
 
-  const headerStatements = (reconciledEditCount > 0 || deletedEntityCount > 0)
+  const headerStatements = (reconciledEditCount > 0 || deletedIds.size > 0)
     ? patchHeaderTimestamp(header.statements, options.timeStamp)
     : header.statements;
 
@@ -336,30 +352,24 @@ export function exportIfcxToStep(
     headerStatements.length > 0 ? '\nENDSEC;\nDATA;\n' : 'ENDSEC;\nDATA;\n',
   ];
   const RECORD_JOIN_BATCH = 4096;
-  for (let i = 0; i < records.length; i += RECORD_JOIN_BATCH) {
-    const slice = records.slice(i, i + RECORD_JOIN_BATCH);
+  for (let i = 0; i < finalRecords.length; i += RECORD_JOIN_BATCH) {
+    const slice = finalRecords.slice(i, i + RECORD_JOIN_BATCH);
     textChunks.push(slice.map((r) => r.line).join('\n') + '\n');
   }
   textChunks.push('ENDSEC;\nEND-ISO-10303-21;\n');
 
   const content = encodeChunks(textChunks, header.encoding ?? 'utf8');
-  const preservedSchema = normalizeStepSchema(header.schemaVersion);
-  if (options.schema && options.schema !== preservedSchema) {
-    throw new Error(
-      `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${options.schema}.`,
-    );
-  }
 
   return {
     content,
     sourceSchema: 'IFC5',
     targetSchema: preservedSchema,
     stats: {
-      entityCount: records.length,
+      entityCount: finalRecords.length,
       reconciledEditCount,
-      deletedEntityCount,
+      deletedEntityCount: deletedIds.size,
       fileSize: content.byteLength,
-      warnings: [],
+      warnings,
     },
   };
 }

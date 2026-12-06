@@ -5,6 +5,7 @@ import type { LineVertices } from './section-2d-line-buffer.js';
 import { bindSectionExclusions, emptyBindGroup, sectionExclusions } from './section-exclusions.js';
 import { PickClipRevision } from './pick-clip-revision.js';
 import { PickSourceRevision } from './pick-source-revision.js';
+import { RendererGpuTessellation } from './renderer-gpu-tessellation.js';
 /**
  * The `Renderer` and the surface both package entries publish. The root entry
  * (`index.ts`) adds point-cloud rendering and scan deviation on top;
@@ -544,22 +545,20 @@ export class Renderer {
     private _activePickExtraPlanes: ExtraClipPlane[] | null = null;
     private readonly _pickClipRevision = new PickClipRevision(); // see getPickClipRevision()
     private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
-    private _sectionFrameInput: SectionFrameInput | null = null; // what the last frame resolved the section planes from
-
-    constructor(canvas: HTMLCanvasElement, { rasterHdr = false }: { rasterHdr?: boolean } = {}) {
-        this.rasterHdr = rasterHdr;
+    private _sectionFrameInput: SectionFrameInput | null = null;
+    private readonly gpuTessellation: RendererGpuTessellation;
+    constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
+        this.rasterHdr = rasterHdr; this.gpuTessellation = new RendererGpuTessellation(gpuTessellation);
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
-        this.device = new WebGPUDevice();
-        this.camera = new Camera();
-        this.scene = new Scene();
-
-        // Create composition managers
+        this.device = new WebGPUDevice(); this.camera = new Camera(); this.scene = new Scene();
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
-        this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) =>
-            this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
+        this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
     }
+    isGpuTessellationEnabled(): boolean { return this.gpuTessellation.isEnabled(); }
+    setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellation.setEnabled(enabled); }
+    getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { return this.gpuTessellation.get(() => !this.deviceLost && this.device.isInitialized(), () => this.initGeneration, () => this.device.getDevice()); }
 
     /**
      * Initialize renderer.
@@ -877,7 +876,7 @@ export class Renderer {
         // Latched: only the current device's `device.lost` signal is a replacement loss; anything else is a duplicate report.
         if (this.deviceLost) { if (options.fromDevicePromise) { this.deviceLossSequence++; this.recovery.replacementLostInfo = info; } return; }
         this.deviceLossSequence++;
-        this.deviceLost = true; cancelRendererColorFrame(this);
+        this.deviceLost = true; this.gpuTessellation.reset(); cancelRendererColorFrame(this);
         releaseRendererGpuTiming(this);
         this.recovery.lostReferenceImages = this.referenceImages.hasImages();
         this.referenceImages.destroy();
@@ -3529,7 +3528,7 @@ export class Renderer {
         releaseRendererGpuTiming(this);
         this._selectionHighlight.clear(); // borrowed uniform slots, never source geometry
         this.pipeline?.destroy();
-        this.pipeline = null;
+        this.pipeline = null; this.gpuTessellation.reset();
         this.scene.setQuantizedBatches(false);
 
         // Picker GPU resources. The manager holds its own reference, so clear

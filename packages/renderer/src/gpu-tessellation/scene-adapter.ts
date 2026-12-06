@@ -1,0 +1,311 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Renderer/Scene integration bridge, export strategy (`'cpu-on-demand'` default
+ * vs `'gpu-readback'`), readback converter, and dominant-load GPU mesh-placement pass.
+ *
+ * Compute outputs bind directly as `BatchedMesh` buffers (`STORAGE | VERTEX | COPY_SRC`,
+ * 28 B/vertex) so rendering, picking, selection, shadows, and sections run with zero
+ * CPU readback; export defaults to `'cpu-on-demand'` with optional `'gpu-readback'`.
+ */
+
+import type { MeshData } from '@ifc-lite/geometry';
+import { entityIdAnchor } from '../entity-color-table.js';
+import { meshUniformArena } from '../mesh-uniform-arena.js';
+import type { RenderPipeline } from '../pipeline.js';
+import type { BatchedMesh } from '../types.js';
+import { classifyGpuEquivalence, measurePackedGpuMesh } from './equivalence.js';
+import {
+  assertStorageBindingLimit, createGpuDataBuffer, createGpuTimestampPair, destroyGpuTimestampPair,
+  dispatchGrid, readGpuTimestampMs, withGpuErrorScopes, type GpuDispatchHandle, type GpuTessellator,
+} from './gpu-tessellator.js';
+import { MESH_PLACEMENT_STRIDE_WORDS, meshPlacementWgsl } from './mesh-placement.wgsl.js';
+import { writeAffine } from './pack-extrusions.js';
+import { GPU_VERTEX_BYTES, GPU_VERTEX_WORDS, type Affine3x4, type CpuReferenceMetrics, type GpuTessellationResult } from './types.js';
+
+export type GpuExportStrategy = 'cpu-on-demand' | 'gpu-readback';
+
+export interface GpuTessellationOptions {
+  /** Opt-in flag; default `false` keeps the CPU kernel as the sole default path. */
+  enabled?: boolean;
+  /** How CPU-side meshes are supplied to exporters when GPU tessellation is enabled. */
+  exportStrategy?: GpuExportStrategy;
+  /** When true, run GPU readback + mandatory equivalence oracle and fall back to CPU on mismatch. */
+  verifyEquivalence?: boolean;
+}
+
+export const DEFAULT_GPU_TESSELLATION_OPTIONS: Required<GpuTessellationOptions> = {
+  enabled: false, exportStrategy: 'cpu-on-demand', verifyEquivalence: false,
+};
+
+const isF32Finite = (x: number) => Number.isFinite(x) && Number.isFinite(Math.fround(x));
+
+/** Pre-multiply an IFC Z-up affine transform by the +1-det rotation `(x, y, z)_viewer = (x, z, -y)_ifc`. */
+export function ifcZUpToViewerYUp(m: Affine3x4): Affine3x4 {
+  return [m[0], m[1], m[2], m[3], m[8], m[9], m[10], m[11], -m[4], -m[5], -m[6], -m[7]];
+}
+
+/** Build per-entity world-space analytical `BoundingBox` entries from GPU spans for `Scene.addGpuTessellatedBatch`. */
+export function collectSpanEntityBounds(
+  spans: readonly { entityId: number; boundsMin: [number, number, number]; boundsMax: [number, number, number] }[],
+  origin?: readonly [number, number, number],
+): Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }> {
+  const ox = origin ? origin[0] : 0, oy = origin ? origin[1] : 0, oz = origin ? origin[2] : 0;
+  const out = new Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }>();
+  for (const sp of spans) {
+    const mnX = sp.boundsMin[0] + ox, mnY = sp.boundsMin[1] + oy, mnZ = sp.boundsMin[2] + oz;
+    const mxX = sp.boundsMax[0] + ox, mxY = sp.boundsMax[1] + oy, mxZ = sp.boundsMax[2] + oz;
+    const cur = out.get(sp.entityId);
+    if (!cur) {
+      out.set(sp.entityId, { min: { x: mnX, y: mnY, z: mnZ }, max: { x: mxX, y: mxY, z: mxZ } });
+    } else {
+      cur.min.x = Math.min(cur.min.x, mnX); cur.min.y = Math.min(cur.min.y, mnY); cur.min.z = Math.min(cur.min.z, mnZ);
+      cur.max.x = Math.max(cur.max.x, mxX); cur.max.y = Math.max(cur.max.y, mxY); cur.max.z = Math.max(cur.max.z, mxZ);
+    }
+  }
+  return out;
+}
+
+/**
+ * Wrap a non-empty `GpuTessellationResult` directly as a renderer `BatchedMesh` with ZERO CPU copies.
+ * Rejects empty batches or cross-2^24-page federated entity IDs. Await `handle.ready` (must be `null`)
+ * before adopting into `Scene` so an async GPU error cannot destroy buffers already scheduled to draw.
+ * `Scene.addGpuTessellatedBatch` assigns the authoritative `batch.id`. Pass `handle` (or `fallbackBuffer`)
+ * so the unused fallback flag buffer is destroyed and nulled out safely before any later `readbackBatchAsMeshData`.
+ */
+export function createGpuTessellatedBatchedMesh(
+  result: GpuTessellationResult,
+  options: {
+    id?: number; colorKey: string; color: [number, number, number, number];
+    device: GPUDevice; pipeline: RenderPipeline; modelIndex?: number; origin?: [number, number, number];
+    fallbackBuffer?: GPUBuffer | { fallbackBuffer: GPUBuffer | null } | null;
+  },
+): BatchedMesh {
+  if (result.spans.length === 0 || result.indexCount === 0) throw new RangeError('Cannot create a GPU BatchedMesh from an empty GpuTessellationResult');
+  const ox = options.origin ? options.origin[0] : 0, oy = options.origin ? options.origin[1] : 0, oz = options.origin ? options.origin[2] : 0;
+  let mnX = Infinity, mnY = Infinity, mnZ = Infinity, mxX = -Infinity, mxY = -Infinity, mxZ = -Infinity;
+  const expressIds: number[] = [], modelIndices: (number | undefined)[] = [];
+  for (const sp of result.spans) {
+    expressIds.push(sp.entityId); modelIndices.push(options.modelIndex);
+    const x0 = sp.boundsMin[0] + ox, y0 = sp.boundsMin[1] + oy, z0 = sp.boundsMin[2] + oz;
+    const x1 = sp.boundsMax[0] + ox, y1 = sp.boundsMax[1] + oy, z1 = sp.boundsMax[2] + oz;
+    if (x0 < mnX) mnX = x0; if (y0 < mnY) mnY = y0; if (z0 < mnZ) mnZ = z0;
+    if (x1 > mxX) mxX = x1; if (y1 > mxY) mxY = y1; if (z1 > mxZ) mxZ = z1;
+  }
+  if (entityIdAnchor(expressIds) === null) throw new RangeError('GPU BatchedMesh entity IDs must stay within a single 2^24 lane page');
+  const uniformSlot = meshUniformArena(options.device, options.pipeline.getUniformBufferSize()).allocate();
+  let bindGroup: GPUBindGroup;
+  try {
+    bindGroup = options.device.createBindGroup({
+      layout: options.pipeline.getBindGroupLayout(),
+      entries: [{ binding: 0, resource: { buffer: uniformSlot.buffer, offset: uniformSlot.offset, size: uniformSlot.size } }],
+    });
+  } catch (error) { uniformSlot.release(); throw error; }
+  const fb = options.fallbackBuffer;
+  if (fb && 'destroy' in fb) fb.destroy();
+  else if (fb?.fallbackBuffer) { fb.fallbackBuffer.destroy(); fb.fallbackBuffer = null; }
+  const bounds = Number.isFinite(mnX) ? { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] } : undefined;
+  return { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
+}
+
+/** Materialize GPU-tessellated spans back into CPU `MeshData[]` on demand (source-free export or equivalence fallback). */
+export async function readbackBatchAsMeshData(
+  tessellator: Pick<GpuTessellator, 'readback'>, handle: GpuDispatchHandle, color: [number, number, number, number],
+  options?: { modelIndex?: number; origin?: [number, number, number]; cpuReferences?: readonly (CpuReferenceMetrics | undefined)[]; modelSize?: number },
+): Promise<{ meshes: MeshData[]; fallbackInputIndices: number[]; gpuTimeMs: number | null }> {
+  if (options?.cpuReferences && !(typeof options.modelSize === 'number' && Number.isFinite(options.modelSize) && options.modelSize > 0)) {
+    throw new RangeError('readbackBatchAsMeshData requires a positive finite modelSize when cpuReferences is provided');
+  }
+  const gpuError = handle.ready ? await handle.ready : null;
+  if (gpuError) {
+    return {
+      meshes: [],
+      fallbackInputIndices: [...handle.result.fallbackIndices, ...handle.result.spans.map((sp) => sp.inputIndex)],
+      gpuTimeMs: handle.gpuTimePromise ? await handle.gpuTimePromise : handle.result.gpuTimeMs,
+    };
+  }
+  const rb = await tessellator.readback(handle.result, handle.fallbackBuffer, handle.gpuTimePromise);
+  const vf = new Float32Array(rb.vertexBytes), totalVerts = Math.floor(vf.length / GPU_VERTEX_WORDS);
+  const meshes: MeshData[] = [], fallbackInputIndices = [...handle.result.fallbackIndices];
+  for (let s = 0; s < handle.result.spans.length; s++) {
+    const sp = handle.result.spans[s]!;
+    if (rb.fallbackFlags[s] !== 0 || !Number.isInteger(sp.vertexOffset) || !Number.isInteger(sp.vertexCount)
+      || sp.vertexOffset < 0 || sp.vertexCount < 0 || sp.vertexOffset + sp.vertexCount > totalVerts
+      || !Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount)
+      || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > rb.indices.length) { fallbackInputIndices.push(sp.inputIndex); continue; }
+    if (options?.cpuReferences) {
+      const cpuRef = options.cpuReferences[sp.inputIndex];
+      if (!cpuRef || classifyGpuEquivalence(measurePackedGpuMesh(vf, rb.indices, sp.indexOffset, sp.indexCount, { offset: sp.vertexOffset, count: sp.vertexCount }), cpuRef, options.modelSize!).route === 'cpu-fallback') { fallbackInputIndices.push(sp.inputIndex); continue; }
+    }
+    const positions = new Float32Array(sp.vertexCount * 3), normals = new Float32Array(sp.vertexCount * 3);
+    let okVerts = true;
+    for (let v = 0; v < sp.vertexCount; v++) {
+      const src = (sp.vertexOffset + v) * GPU_VERTEX_WORDS;
+      const px = vf[src]!, py = vf[src + 1]!, pz = vf[src + 2]!, nx = vf[src + 3]!, ny = vf[src + 4]!, nz = vf[src + 5]!;
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) { okVerts = false; break; }
+      positions[v * 3] = px; positions[v * 3 + 1] = py; positions[v * 3 + 2] = pz; normals[v * 3] = nx; normals[v * 3 + 1] = ny; normals[v * 3 + 2] = nz;
+    }
+    if (!okVerts) { fallbackInputIndices.push(sp.inputIndex); continue; }
+    const rawIdx: number[] = [], vEnd = sp.vertexOffset + sp.vertexCount;
+    let corruptIdx = false;
+    for (let i = 0; i + 2 < sp.indexCount; i += 3) {
+      const a = rb.indices[sp.indexOffset + i]!, b = rb.indices[sp.indexOffset + i + 1]!, c = rb.indices[sp.indexOffset + i + 2]!;
+      if (a < sp.vertexOffset || a >= vEnd || b < sp.vertexOffset || b >= vEnd || c < sp.vertexOffset || c >= vEnd) { corruptIdx = true; break; }
+      if (a === b || b === c || a === c) continue;
+      rawIdx.push(a - sp.vertexOffset, b - sp.vertexOffset, c - sp.vertexOffset);
+    }
+    if (corruptIdx || (sp.indexCount >= 3 && rawIdx.length === 0)) { fallbackInputIndices.push(sp.inputIndex); continue; }
+    meshes.push({ expressId: sp.entityId, modelIndex: options?.modelIndex, positions, normals, indices: new Uint32Array(rawIdx), color, ...(options?.origin ? { origin: options.origin } : {}) });
+  }
+  return { meshes, fallbackInputIndices, gpuTimeMs: rb.gpuTimeMs };
+}
+
+export interface MeshPlacementInstance {
+  entityId: number; srcVertexOffset: number; srcVertexCount: number; srcIndexOffset: number; srcIndexCount: number; transform: Affine3x4;
+}
+
+export interface PackedMeshPlacementBatch { descriptors: ArrayBuffer; count: number; totalVertices: number; totalIndices: number; }
+
+export function packMeshPlacements(instances: readonly MeshPlacementInstance[]): PackedMeshPlacementBatch {
+  const descriptors = new ArrayBuffer(instances.length * MESH_PLACEMENT_STRIDE_WORDS * 4);
+  const u = new Uint32Array(descriptors), f = new Float32Array(descriptors);
+  let totalVertices = 0, totalTris = 0;
+  const isU32 = (n: number) => Number.isInteger(n) && n >= 0 && n <= 0xFFFFFFFF;
+  for (let i = 0; i < instances.length; i++) {
+    const inst = instances[i]!, m = inst.transform;
+    const triCount = Math.floor(inst.srcIndexCount / 3);
+    if (!isU32(inst.srcVertexOffset) || !isU32(inst.srcVertexCount)
+      || !isU32(inst.srcIndexOffset) || !isU32(inst.srcIndexCount)
+      || !isU32(inst.srcVertexOffset + inst.srcVertexCount)
+      || !isU32(inst.srcIndexOffset + triCount * 3)
+      || !isU32(totalVertices + inst.srcVertexCount)
+      || !isU32((totalTris + triCount) * 3)
+      || (triCount > 0 && inst.srcVertexCount === 0) || !m.every(isF32Finite)) {
+      throw new RangeError(`Invalid MeshPlacementInstance at index ${i}`);
+    }
+    const o = i * MESH_PLACEMENT_STRIDE_WORDS;
+    u[o] = inst.entityId >>> 0; u[o + 1] = inst.srcVertexOffset; u[o + 2] = inst.srcIndexOffset;
+    u[o + 3] = inst.srcVertexCount; u[o + 4] = totalVertices; u[o + 5] = triCount; u[o + 6] = totalTris;
+    // Hoisted signed-cofactor 3x3 normal matrix & determinant flip flag once per occurrence.
+    const c00 = m[5] * m[10] - m[6] * m[9], c01 = m[6] * m[8] - m[4] * m[10], c02 = m[4] * m[9] - m[5] * m[8];
+    const c10 = m[2] * m[9] - m[1] * m[10], c11 = m[0] * m[10] - m[2] * m[8], c12 = m[1] * m[8] - m[0] * m[9];
+    const c20 = m[1] * m[6] - m[2] * m[5],  c21 = m[2] * m[4] - m[0] * m[6],  c22 = m[0] * m[5] - m[1] * m[4];
+    const det = m[0] * c00 + m[1] * c01 + m[2] * c02;
+    if (!isF32Finite(det) || ![c00, c01, c02, c10, c11, c12, c20, c21, c22].every(isF32Finite)) {
+      throw new RangeError(`MeshPlacementInstance ${i} transform cofactors exceed f32 range`);
+    }
+    const s = Math.abs(det) > 1e-24 ? (det < 0 ? -1 : 1) : 0;
+    u[o + 7] = det < 0 ? 1 : 0;
+    writeAffine(f, o + 8, m);
+    f[o + 24] = c00 * s; f[o + 25] = c01 * s; f[o + 26] = c02 * s; f[o + 27] = 0;
+    f[o + 28] = c10 * s; f[o + 29] = c11 * s; f[o + 30] = c12 * s; f[o + 31] = 0;
+    f[o + 32] = c20 * s; f[o + 33] = c21 * s; f[o + 34] = c22 * s; f[o + 35] = 0;
+    totalVertices += inst.srcVertexCount; totalTris += triCount;
+  }
+  return { descriptors, count: instances.length, totalVertices, totalIndices: totalTris * 3 };
+}
+
+const placementPipeCache = new WeakMap<GPUDevice, { vPipe: GPUComputePipeline; tPipe: GPUComputePipeline }>();
+
+function getPlacementPipes(device: GPUDevice) {
+  let cached = placementPipeCache.get(device);
+  if (!cached) {
+    const mod = device.createShaderModule({ label: 'gpu-mesh-placement', code: meshPlacementWgsl });
+    cached = {
+      vPipe: device.createComputePipeline({ label: 'gpu-place-verts', layout: 'auto', compute: { module: mod, entryPoint: 'placeVertices' } }),
+      tPipe: device.createComputePipeline({ label: 'gpu-place-tris', layout: 'auto', compute: { module: mod, entryPoint: 'placeTriangles' } }),
+    };
+    placementPipeCache.set(device, cached);
+  }
+  return cached;
+}
+
+/**
+ * Dispatch the dominant-load GPU mesh-placement + 28-byte interleave compute pass directly into GPU buffers.
+ * Emits raw placed vertex/index `GPUBuffer` handles plus `ready: Promise<GPUError | null>`; callers pair
+ * them with per-instance bounds when wrapping into a `BatchedMesh` for `Scene.addGpuTessellatedBatch`.
+ */
+export function dispatchGpuMeshPlacement(
+  device: GPUDevice, srcPositions: Float32Array, srcNormals: Float32Array, srcIndices: Uint32Array,
+  packed: PackedMeshPlacementBatch, options?: { measureGpuTime?: boolean },
+): { vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; gpuTimePromise: Promise<number | null>; ready: Promise<GPUError | null>; destroy: () => void } {
+  const maxPosVerts = Math.floor(srcPositions.length / 3), maxNormVerts = Math.floor(srcNormals.length / 3);
+  if (packed.descriptors.byteLength < packed.count * MESH_PLACEMENT_STRIDE_WORDS * 4) {
+    throw new RangeError('PackedMeshPlacementBatch descriptor buffer is truncated');
+  }
+  const descU = new Uint32Array(packed.descriptors);
+  for (let i = 0; i < packed.count; i++) {
+    const o = i * MESH_PLACEMENT_STRIDE_WORDS;
+    const svOff = descU[o + 1]!, siOff = descU[o + 2]!, svCnt = descU[o + 3]!, triCnt = descU[o + 5]!;
+    if (svOff + svCnt > maxPosVerts || svOff + svCnt > maxNormVerts
+      || siOff + triCnt * 3 > srcIndices.length || (triCnt > 0 && svCnt === 0)) {
+      throw new RangeError(`MeshPlacementInstance ${i} source range exceeds input typed arrays`);
+    }
+  }
+  const totalTris = Math.floor(packed.totalIndices / 3);
+  const vOutBytes = Math.max(GPU_VERTEX_BYTES, packed.totalVertices * GPU_VERTEX_BYTES);
+  const iOutBytes = Math.max(16, packed.totalIndices * 4);
+  assertStorageBindingLimit(device, vOutBytes, 'place-out-v');
+  assertStorageBindingLimit(device, iOutBytes, 'place-out-i');
+  assertStorageBindingLimit(device, Math.max(16, srcPositions.byteLength), 'place-p');
+  assertStorageBindingLimit(device, Math.max(16, srcNormals.byteLength), 'place-n');
+  assertStorageBindingLimit(device, Math.max(16, srcIndices.byteLength), 'place-i');
+  assertStorageBindingLimit(device, Math.max(16, packed.descriptors.byteLength), 'place-d');
+
+  const hadPipes = placementPipeCache.has(device);
+  const { value, ready } = withGpuErrorScopes(
+    device,
+    () => {
+      const { vPipe, tPipe } = getPlacementPipes(device);
+      const [wxV, wyV] = dispatchGrid(packed.totalVertices), [wxT, wyT] = dispatchGrid(totalTris);
+      let uVBuf: GPUBuffer | undefined, uTBuf: GPUBuffer | undefined, dBuf: GPUBuffer | undefined;
+      let pBuf: GPUBuffer | undefined, nBuf: GPUBuffer | undefined, iBuf: GPUBuffer | undefined;
+      let vertexBuffer: GPUBuffer | undefined, indexBuffer: GPUBuffer | undefined;
+      let ts: ReturnType<typeof createGpuTimestampPair> = null;
+      try {
+        uVBuf = createGpuDataBuffer(device, new Uint32Array([packed.count, packed.totalVertices, totalTris, wxV]), GPUBufferUsage.UNIFORM, 'place-uv');
+        uTBuf = createGpuDataBuffer(device, new Uint32Array([packed.count, packed.totalVertices, totalTris, wxT]), GPUBufferUsage.UNIFORM, 'place-ut');
+        dBuf = createGpuDataBuffer(device, packed.descriptors, GPUBufferUsage.STORAGE, 'place-d');
+        pBuf = createGpuDataBuffer(device, srcPositions, GPUBufferUsage.STORAGE, 'place-p');
+        nBuf = createGpuDataBuffer(device, srcNormals, GPUBufferUsage.STORAGE, 'place-n');
+        iBuf = createGpuDataBuffer(device, srcIndices, GPUBufferUsage.STORAGE, 'place-i');
+        vertexBuffer = device.createBuffer({ label: 'place-out-v', size: vOutBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
+        indexBuffer = device.createBuffer({ label: 'place-out-i', size: iOutBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC });
+
+        const bgV = device.createBindGroup({ layout: vPipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uVBuf } }, { binding: 1, resource: { buffer: dBuf } },
+          { binding: 2, resource: { buffer: pBuf } }, { binding: 3, resource: { buffer: nBuf } }, { binding: 5, resource: { buffer: vertexBuffer } },
+        ] });
+        const bgT = device.createBindGroup({ layout: tPipe.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: uTBuf } }, { binding: 1, resource: { buffer: dBuf } },
+          { binding: 4, resource: { buffer: iBuf } }, { binding: 6, resource: { buffer: indexBuffer } },
+        ] });
+
+        ts = createGpuTimestampPair(device, options?.measureGpuTime);
+        const enc = device.createCommandEncoder({ label: 'gpu-mesh-placement' });
+        const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
+        if (packed.totalVertices > 0) { pass.setPipeline(vPipe); pass.setBindGroup(0, bgV); pass.dispatchWorkgroups(wxV, wyV); }
+        if (totalTris > 0) { pass.setPipeline(tPipe); pass.setBindGroup(0, bgT); pass.dispatchWorkgroups(wxT, wyT); }
+        pass.end();
+        if (ts) { enc.resolveQuerySet(ts.querySet, 0, 2, ts.resolveBuf, 0); enc.copyBufferToBuffer(ts.resolveBuf, 0, ts.readBuf, 0, 16); }
+        device.queue.submit([enc.finish()]);
+        return { vOut: vertexBuffer, iOut: indexBuffer, ts };
+      } catch (error) {
+        destroyGpuTimestampPair(ts);
+        indexBuffer?.destroy(); vertexBuffer?.destroy();
+        throw error;
+      } finally {
+        uVBuf?.destroy(); uTBuf?.destroy(); dBuf?.destroy(); pBuf?.destroy(); nBuf?.destroy(); iBuf?.destroy();
+      }
+    },
+    ({ vOut, iOut }) => {
+      vOut.destroy(); iOut.destroy();
+      if (!hadPipes) placementPipeCache.delete(device);
+    },
+  );
+
+  const { vOut, iOut, ts } = value;
+  return { vertexBuffer: vOut, indexBuffer: iOut, gpuTimePromise: readGpuTimestampMs(ts), ready, destroy: () => { vOut.destroy(); iOut.destroy(); } };
+}

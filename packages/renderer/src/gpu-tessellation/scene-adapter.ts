@@ -214,7 +214,11 @@ export function packMeshPlacements(instances: readonly MeshPlacementInstance[]):
     const c10 = m2 * m9 - m1 * m10, c11 = m0 * m10 - m2 * m8, c12 = m1 * m8 - m0 * m9;
     const c20 = m1 * m6 - m2 * m5,  c21 = m2 * m4 - m0 * m6,  c22 = m0 * m5 - m1 * m4;
     const det = m0 * c00 + m1 * c01 + m2 * c02;
-    if (!(Math.abs(det) > 1e-24) || !isF32Finite(det) || ![c00, c01, c02, c10, c11, c12, c20, c21, c22].every(isF32Finite)) {
+    if (!(Math.abs(det) > 1e-24) || !isF32Finite(det)
+      || ![c00, c01, c02, c10, c11, c12, c20, c21, c22,
+        Math.abs(c00) + Math.abs(c01) + Math.abs(c02),
+        Math.abs(c10) + Math.abs(c11) + Math.abs(c12),
+        Math.abs(c20) + Math.abs(c21) + Math.abs(c22)].every(isF32Finite)) {
       throw new RangeError(`MeshPlacementInstance ${i} transform is singular in f32 or cofactors exceed f32 range`);
     }
     const s = det < 0 ? -1 : 1;

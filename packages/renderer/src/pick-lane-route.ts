@@ -173,22 +173,37 @@ function pointNearBox(p: Vec3, box: { min: readonly number[]; max: readonly numb
   return true;
 }
 
-function pieceMatchesBox(
-  piece: { positions: Float32Array; entityIds?: Uint32Array; origin?: readonly [number, number, number] },
+function pieceMatchesSurface(
+  piece: { positions: Float32Array; indices: Uint32Array; entityIds?: Uint32Array; origin?: readonly [number, number, number] },
   id: number,
+  worldXYZ: Vec3 | undefined,
   matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean,
 ): boolean {
-  const pos = piece.positions, eids = piece.entityIds;
+  const pos = piece.positions, idx = piece.indices, eids = piece.entityIds;
   const ox = piece.origin ? piece.origin[0] : 0, oy = piece.origin ? piece.origin[1] : 0, oz = piece.origin ? piece.origin[2] : 0;
-  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
-  for (let v = 0, i = 0; i + 2 < pos.length; v++, i += 3) {
-    if (eids && eids[v] !== id) continue;
-    const x = pos[i]! + ox, y = pos[i + 1]! + oy, z = pos[i + 2]! + oz;
-    if (x < x0) x0 = x; if (x > x1) x1 = x;
-    if (y < y0) y0 = y; if (y > y1) y1 = y;
-    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  for (let t = 0; t + 2 < idx.length; t += 3) {
+    const i0 = idx[t]!, i1 = idx[t + 1]!, i2 = idx[t + 2]!;
+    if (eids && eids[i0] !== id) continue;
+    const o0 = i0 * 3, o1 = i1 * 3, o2 = i2 * 3;
+    const ax = pos[o0]! + ox, ay = pos[o0 + 1]! + oy, az = pos[o0 + 2]! + oz;
+    const bx = pos[o1]! + ox, by = pos[o1 + 1]! + oy, bz = pos[o1 + 2]! + oz;
+    const cx = pos[o2]! + ox, cy = pos[o2 + 1]! + oy, cz = pos[o2 + 2]! + oz;
+    const triBox = {
+      min: [Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.min(az, bz, cz)],
+      max: [Math.max(ax, bx, cx), Math.max(ay, by, cy), Math.max(az, bz, cz)],
+    };
+    if (!matchBox(triBox)) continue;
+    if (!worldXYZ) return true;
+    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen <= 1e-12) return true;
+    const coordScale = Math.max(Math.abs(worldXYZ.x), Math.abs(worldXYZ.y), Math.abs(worldXYZ.z));
+    const pad = 1e-3 + 1e-6 * coordScale;
+    const planeDist = Math.abs((worldXYZ.x - ax) * nx + (worldXYZ.y - ay) * ny + (worldXYZ.z - az) * nz) / nLen;
+    if (planeDist <= pad) return true;
   }
-  return Number.isFinite(x0) && matchBox({ min: [x0, y0, z0], max: [x1, y1, z1] });
+  return false;
 }
 
 export function refineLaneHit(
@@ -243,7 +258,7 @@ export function refineLaneHit(
   }
   const pieces = [...flat, ...instanced];
   if (gpuModels.length > 0) {
-    const matchingPieces = pieces.filter((piece) => pieceMatchesBox(piece, id, matchBox));
+    const matchingPieces = pieces.filter((piece) => pieceMatchesSurface(piece, id, hit.worldXYZ, matchBox));
     const modelIndex = soleModelIndex([...gpuModels, ...matchingPieces.map((piece) => piece.modelIndex)]);
     return {
       expressId: id,

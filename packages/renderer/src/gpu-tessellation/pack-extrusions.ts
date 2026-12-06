@@ -78,6 +78,33 @@ export function isFastAnalyticKind(kind: ParametricProfileKind): boolean {
 const f32Finite = (x: number) => Number.isFinite(x) && Number.isFinite(Math.fround(x));
 const f32Pos = (x: number) => f32Finite(x) && Math.fround(x) > 1e-12;
 
+/** Verify the packed f32 3x3 linear matrix stays finite and non-singular across WGSL `cross`/`dot` products and sums. */
+function isF32AffineInvertible(m: Affine3x4): boolean {
+  const m0 = Math.fround(m[0]), m1 = Math.fround(m[1]), m2 = Math.fround(m[2]);
+  const m4 = Math.fround(m[4]), m5 = Math.fround(m[5]), m6 = Math.fround(m[6]);
+  const m8 = Math.fround(m[8]), m9 = Math.fround(m[9]), m10 = Math.fround(m[10]);
+  const cross32 = (ax: number, ay: number, az: number, bx: number, by: number, bz: number): [number, number, number] | null => {
+    const p0 = Math.fround(ay * bz), p1 = Math.fround(az * by);
+    const p2 = Math.fround(az * bx), p3 = Math.fround(ax * bz);
+    const p4 = Math.fround(ax * by), p5 = Math.fround(ay * bx);
+    const x = Math.fround(p0 - p1), y = Math.fround(p2 - p3), z = Math.fround(p4 - p5);
+    return Number.isFinite(p0) && Number.isFinite(p1) && Number.isFinite(p2) && Number.isFinite(p3)
+      && Number.isFinite(p4) && Number.isFinite(p5) && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+      ? [x, y, z] : null;
+  };
+  const cof0 = cross32(m1, m5, m9, m2, m6, m10);
+  const cof1 = cross32(m2, m6, m10, m0, m4, m8);
+  const cof2 = cross32(m0, m4, m8, m1, m5, m9);
+  if (!cof0 || !cof1 || !cof2) return false;
+  const d0 = Math.fround(m0 * cof0[0]), d1 = Math.fround(m4 * cof0[1]), d2 = Math.fround(m8 * cof0[2]);
+  const s01 = Math.fround(d0 + d1), s12 = Math.fround(d1 + d2), s02 = Math.fround(d0 + d2);
+  const det32 = Math.fround(s01 + d2);
+  const det64 = m0 * (m5 * m10 - m6 * m9) - m1 * (m4 * m10 - m6 * m8) + m2 * (m4 * m9 - m5 * m8);
+  return Number.isFinite(d0) && Number.isFinite(d1) && Number.isFinite(d2)
+    && Number.isFinite(s01) && Number.isFinite(s12) && Number.isFinite(s02) && Number.isFinite(det32)
+    && Math.abs(det32) > 1e-24 && Math.abs(det64) > 1e-24 && Math.sign(det32) === Math.sign(det64);
+}
+
 /** Exact upper-bound (vertices, indices, half-extents, resolved segment count) for fast analytic kinds, or `null` for CPU fallback. */
 export function parametricExtrusionBudget(
   kind: ParametricProfileKind, p: readonly number[],
@@ -133,12 +160,7 @@ export function packParametricExtrusions(inputs: readonly ParametricExtrusionInp
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i]!;
     const m = inp.transform;
-    if (!f32Pos(inp.depth) || !m.every(f32Finite)) { fallbackIndices.push(i); continue; }
-    const m0 = Math.fround(m[0]), m1 = Math.fround(m[1]), m2 = Math.fround(m[2]);
-    const m4 = Math.fround(m[4]), m5 = Math.fround(m[5]), m6 = Math.fround(m[6]);
-    const m8 = Math.fround(m[8]), m9 = Math.fround(m[9]), m10 = Math.fround(m[10]);
-    const det = m0 * (m5 * m10 - m6 * m9) - m1 * (m4 * m10 - m6 * m8) + m2 * (m4 * m9 - m5 * m8);
-    if (!(Math.abs(det) > 1e-24) || !f32Finite(det)) { fallbackIndices.push(i); continue; }
+    if (!f32Pos(inp.depth) || !m.every(f32Finite) || !isF32AffineInvertible(m)) { fallbackIndices.push(i); continue; }
     const b = parametricExtrusionBudget(inp.kind, inp.params);
     if (!b) { fallbackIndices.push(i); continue; }
     const [bMin, bMax] = transformAabb(m, -b.hx, -b.hy, 0, b.hx, b.hy, inp.depth);

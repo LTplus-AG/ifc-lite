@@ -4,7 +4,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { readPerfFlagRaw } from '@ifc-lite/data';
-import { GEOMETRY_PERF_FLAG_BINDINGS, readOutOfCoreBudgetBytes, readOutOfCoreFlag } from './perf-flags.js';
+import * as perfFlags from './perf-flags.js';
+const { GEOMETRY_PERF_FLAG_BINDINGS, readOutOfCoreBudgetBytes, readOutOfCoreFlag } = perfFlags;
 
 const g = globalThis as Record<string, unknown>;
 
@@ -55,5 +56,22 @@ describe('out-of-core flags', () => {
       g.__IFC_LITE_OOC_BUDGET_MB = value;
       expect(readOutOfCoreBudgetBytes()).toBe(192 * 1024 * 1024);
     }
+    delete g.__IFC_LITE_OOC_BUDGET_MB;
+    // Files >= 512 MiB default to 96 MiB arena budget so 6 workers fit on 8 GB laptops
+    expect(readOutOfCoreBudgetBytes(512 * 1024 * 1024)).toBe(96 * 1024 * 1024);
+    expect(readOutOfCoreBudgetBytes(511 * 1024 * 1024)).toBe(192 * 1024 * 1024);
+  });
+
+  it('readOutOfCoreFlagForSize auto-arms at >= 200 MiB while honoring explicit 0/1 overrides', () => {
+    expect(perfFlags.readOutOfCoreFlagForSize).toBeDefined();
+    expect(perfFlags.AUTO_OUT_OF_CORE_MIN_BYTES).toBe(200 * 1024 * 1024);
+    expect(perfFlags.readOutOfCoreFlagForSize(199 * 1024 * 1024)).toBe(false);
+    expect(perfFlags.readOutOfCoreFlagForSize(200 * 1024 * 1024)).toBe(true);
+    g.__IFC_LITE_OOC = 0;
+    expect(perfFlags.readOutOfCoreFlagForSize(1024 * 1024 * 1024)).toBe(false);
+    g.__IFC_LITE_OOC = 'false';
+    expect(perfFlags.readOutOfCoreFlagForSize(1024 * 1024 * 1024)).toBe(false);
+    g.__IFC_LITE_OOC = 1;
+    expect(perfFlags.readOutOfCoreFlagForSize(1024)).toBe(true);
   });
 });

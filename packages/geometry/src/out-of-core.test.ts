@@ -3,19 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import {
-  batchRoots,
-  buildVoidLookup,
-  ensureSparseClosure,
-  installChunk,
-  findIndexRow,
-  planReads,
-  sabByteSource,
-  SPARSE_FULL_CLOSURE,
-  type OutOfCoreIndex,
-  type SparseFetchStats,
-  type SparseSourceApi,
-} from './out-of-core.js';
+import * as ooc from './out-of-core.js';
+import type { OutOfCoreByteSource, OutOfCoreIndex, SparseFetchStats, SparseSourceApi } from './out-of-core.js';
+const { batchRoots, buildVoidLookup, ensureSparseClosure, installChunk, findIndexRow, planReads, sabByteSource, SPARSE_FULL_CLOSURE } = ooc;
 
 /** Records `#id` at the given offsets; ids ascending as the pre-pass index is. */
 function indexOf(rows: Array<[id: number, start: number, length: number]>): OutOfCoreIndex {
@@ -152,5 +142,69 @@ describe('batchRoots', () => {
     // Jobs are [id, start, end] triples.
     const jobs = Uint32Array.from([10, 0, 5, 20, 5, 5, 30, 10, 5]);
     expect([...batchRoots(jobs, voids)]).toEqual([10, 101, 102, 20, 30, 301]);
+  });
+});
+
+describe('installSparseIds packing, class readInto binding, fallback, and EOF clamping', () => {
+  it('preserves this-binding on class-based readInto, packs multi-flush/oversized records, and supports read-only sources', () => {
+    expect(ooc.installSparseIds).toBeDefined();
+    expect(ooc.createSparseInstallScratch).toBeDefined();
+    const text = '#1=AAA();#2=BBBBBBBBBBBBBBBB();#3=CC();';
+    const raw = new TextEncoder().encode(text);
+    const index = indexOf([[1, 0, 9], [2, 9, 22], [3, 31, 8]]);
+
+    class ClassByteSource implements OutOfCoreByteSource {
+      private readonly data: Uint8Array;
+      readIntoCalls = 0;
+      constructor(data: Uint8Array) { this.data = data; }
+      get size() { return this.data.byteLength; }
+      read(offset: number, length: number): Uint8Array {
+        return this.data.subarray(offset, Math.min(this.data.byteLength, offset + length));
+      }
+      readInto(offset: number, length: number, dst: Uint8Array, dstOffset: number): number {
+        this.readIntoCalls++;
+        const slice = this.data.subarray(offset, Math.min(this.data.byteLength, offset + length));
+        dst.set(slice, dstOffset);
+        return slice.byteLength;
+      }
+    }
+
+    const installed = new Map<number, string>();
+    const api: SparseSourceApi = {
+      sparseExpand: () => new Uint32Array(0),
+      sparseInstall(spans, chunk) {
+        for (let i = 0; i < spans.length; i += 3) {
+          installed.set(spans[i], new TextDecoder().decode(chunk.slice(spans[i + 1], spans[i + 1] + spans[i + 2])));
+        }
+      },
+      sparseMarkAbsent() {},
+    };
+
+    // Tiny 12-byte scratch forces multi-flush for #1 and #3, and oversized direct read for #2 (22 B > 12 B)
+    const classSource = new ClassByteSource(raw);
+    const stats = newStats();
+    const scratch = ooc.createSparseInstallScratch(12, 8);
+    // Unsorted wanted IDs exercise both galloping search and start-offset sort
+    ooc.installSparseIds(api, classSource, index, Uint32Array.from([3, 1, 2]), stats, scratch);
+    expect(classSource.readIntoCalls).toBe(2);
+    expect([...installed]).toEqual([[1, '#1=AAA();'], [2, '#2=BBBBBBBBBBBBBBBB();'], [3, '#3=CC();']]);
+    expect(stats.reads).toBe(3);
+
+    // Read-only source (no readInto) produces identical result
+    installed.clear();
+    const readOnlySource: OutOfCoreByteSource = {
+      size: raw.byteLength,
+      read: (offset, length) => raw.subarray(offset, Math.min(raw.byteLength, offset + length)),
+    };
+    ooc.installSparseIds(api, readOnlySource, index, Uint32Array.from([1, 2, 3]), newStats(), scratch);
+    expect([...installed]).toEqual([[1, '#1=AAA();'], [2, '#2=BBBBBBBBBBBBBBBB();'], [3, '#3=CC();']]);
+
+    // sabByteSource.readInto clamps at EOF and returns actual bytes copied
+    const sab = new SharedArrayBuffer(5);
+    new Uint8Array(sab).set([1, 2, 3, 4, 5]);
+    const dst = new Uint8Array(10);
+    expect(sabByteSource(sab).readInto!(3, 10, dst, 0)).toBe(2);
+    expect([...dst.subarray(0, 2)]).toEqual([4, 5]);
+    expect(sabByteSource(sab).readInto!(-1, 5, dst, 0)).toBe(0);
   });
 });

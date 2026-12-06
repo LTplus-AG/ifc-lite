@@ -19,6 +19,8 @@ export interface ShardColumns {
   handoff: number;
   oversizedIdStarts?: Uint32Array;
   malformedStart?: number;
+  typeIndices?: Uint16Array;
+  typeStrings?: string[];
 }
 
 export interface ShardStyles {

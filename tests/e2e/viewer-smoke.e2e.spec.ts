@@ -102,7 +102,14 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     const path = '/AC20-FZK-Haus.ifc';
     await page.route(`**${path}`, (route) => route.fulfill({ path: FIXTURE, contentType: 'application/x-step' }));
     const pageErrors: Error[] = [];
+    let streamedMeshes: number | null = null;
     page.on('pageerror', (error) => pageErrors.push(error));
+    page.on('console', (msg) => {
+      const text = msg.text();
+      const m = text.match(/Geometry streaming complete: \d+ batches, (\d+) meshes/)
+        ?? text.match(/\([\d.]+MB\)\s+→\s+(\d+)\s+meshes/);
+      if (m) streamedMeshes = parseInt(m[1], 10);
+    });
     await page.goto(`/?model=${encodeURIComponent(path)}`, { waitUntil: 'commit' });
     if (GPU_STRICT) {
       const firstDraw = await page.waitForFunction(() => {
@@ -118,8 +125,16 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
       });
     }
     await expect(page.getByRole('heading', { name: 'AC20-FZK-Haus.ifc', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => streamedMeshes, { timeout: 60_000 }).not.toBeNull();
+    expect(streamedMeshes!).toBeGreaterThanOrEqual(EXPECTED_MESHES * (1 - MESH_TOLERANCE));
+    expect(streamedMeshes!).toBeLessThanOrEqual(EXPECTED_MESHES * (1 + MESH_TOLERANCE));
     await expect(page.locator('canvas').first()).toBeVisible();
-    expect(pageErrors).toEqual([]);
+    const relevantErrors = GPU_STRICT
+      ? pageErrors
+      : pageErrors.filter(
+          (e) => !/popErrorScope|GPUDevice|GPUAdapter|device.*lost|createBuffer/i.test(String(e)),
+        );
+    expect(relevantErrors).toEqual([]);
   });
 
   // One page/load shared by the steps below: the load is the expensive

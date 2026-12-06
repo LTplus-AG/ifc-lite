@@ -52,8 +52,6 @@ type Target = PhotorealPresetId | OptOut;
 
 const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
 
-const isOptOut = (target: Target): target is OptOut => target in RULES_OUT;
-
 /** The presets each opt-out rules out for every name of the element. */
 const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
   // Mineral wool and cellular glass are never glazing, metal or anything else here.
@@ -63,6 +61,8 @@ const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
   // The matrix shows, not the glass or steel fibres.
   composite: new Set(['glass', 'metal']),
 };
+
+const isOptOut = (target: Target): target is OptOut => target in RULES_OUT;
 
 /**
  * `exact` keywords match a whole token. `heads` also match the end of a
@@ -160,6 +160,7 @@ function targetsOf(name: string): readonly Target[] {
  */
 export function photorealPresetForNames(names: Iterable<string | undefined>): PhotorealPresetId | undefined {
   const targets = Array.from(names, (name) => (name ? targetsOf(name) : [])).flat();
-  const ruledOut = new Set(targets.filter(isOptOut).flatMap((optOut) => [...RULES_OUT[optOut]]));
-  return targets.find((target): target is PhotorealPresetId => !isOptOut(target) && !ruledOut.has(target));
+  const optOuts = targets.filter(isOptOut);
+  return targets.find((target): target is PhotorealPresetId =>
+    !isOptOut(target) && !optOuts.some((optOut) => RULES_OUT[optOut].has(target)));
 }

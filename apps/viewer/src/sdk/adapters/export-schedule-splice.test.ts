@@ -132,9 +132,16 @@ test('an attributed but untouched schedule preserves the original STEP bytes', (
   const schedule = genSchedule();
   schedule.tasks[0].expressId = 42;
   const out = spliceScheduleIntoExport({ content: bytes }, 'modelA', STUB_STORE, {
-    scheduleData: schedule,
-    scheduleIsEdited: false,
-    scheduleSourceModelId: 'modelA',
+    scheduleData: schedule, scheduleIsEdited: false, scheduleSourceModelId: 'modelA',
   });
   assert.deepEqual(out.content, bytes);
+});
+
+test('unattributed edited empty schedule strips deleted tasks from exported STEP', () => {
+  const withTask = SAMPLE_STEP.replace('#11=IFCWALL', "#12=IFCTASK('t1',#10,'Old',$,$,$,$,$,$,.F.,$,$,$);\n#11=IFCWALL");
+  const out = spliceScheduleIntoExport({ content: withTask }, 'modelA', STUB_STORE, {
+    scheduleData: { hasSchedule: true, workCalendars: [], workSchedules: [], tasks: [], sequences: [] },
+    scheduleIsEdited: true, scheduleSourceModelId: null,
+  });
+  assert.doesNotMatch(out.content as string, /=IFCTASK\(/);
 });

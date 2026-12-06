@@ -226,7 +226,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       // unattributed with pending tasks) — the same gate spliceScheduleIntoExport
       // uses — so count those tasks too, matching what actually gets written.
       const ownsSchedule = scheduleSourceModelId === selectedModelId
-        || (scheduleSourceModelId === null && (scheduleData?.tasks.length ?? 0) > 0);
+        || (scheduleSourceModelId === null && ((scheduleData?.tasks.length ?? 0) > 0 || scheduleIsEdited));
       if (ownsSchedule) {
         const generated = countGeneratedTasks(scheduleData);
         if (generated > 0) count += generated;

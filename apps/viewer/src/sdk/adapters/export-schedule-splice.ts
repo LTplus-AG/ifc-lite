@@ -38,9 +38,8 @@ export interface ExportResultLike {
 }
 
 export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState): boolean {
-  const taskCount = state.scheduleData?.tasks.length ?? 0;
-  const matches = state.scheduleSourceModelId === modelId || (state.scheduleSourceModelId === null && taskCount > 0);
-  return matches && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
+  if (state.scheduleSourceModelId !== modelId && state.scheduleSourceModelId !== null) return false;
+  return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
 }
 
 /**
@@ -57,8 +56,8 @@ export function hasScheduleChangesForModel(modelId: string, state: ExportSchedul
  *
  * Gate logic:
  *   • match if `scheduleSourceModelId === modelId` (federated session)
- *   • match if `scheduleSourceModelId === null` AND we have tasks
- *     (single-model session where the generate dialog didn't attribute)
+ *   • match if `scheduleSourceModelId === null` AND there are pending schedule
+ *     changes (generated tasks or edits, including deleting all tasks)
  */
 export function spliceScheduleIntoExport(
   result: ExportResultLike,

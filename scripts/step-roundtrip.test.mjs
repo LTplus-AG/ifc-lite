@@ -98,18 +98,8 @@ test('only the expected property and header timestamp may change', () => {
   assert.equal(compareStep(before, vtab).status, 'pass');
   assert.equal(chooseProperty(indexStep(byteView(vtab)))?.propId, 3);
   // 32+ shared candidates across distinct set keys must not hide a later private property.
-  const sharedLines = Array.from({ length: 34 }, (_, i) => [
-    `#${100 + i}=IFCPROPERTYSINGLEVALUE('S${i}',$,IFCLABEL('v'),$);`,
-    `#${200 + i}=IFCPROPERTYSET('0C${String(i).padStart(20, '0')}',$,'Pset_Shared_${i}',$,(#${100 + i}));`,
-    `#${400 + i}=IFCRELDEFINESBYPROPERTIES('0E${String(i).padStart(20, '0')}',$,$,$,(#1),#${200 + i});`,
-    `#${500 + i}=IFCRELDEFINESBYPROPERTIES('0F${String(i).padStart(20, '0')}',$,$,$,(#2),#${200 + i});`,
-  ].join('\n')).join('\n');
-  const laterPrivate = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$);
-#2=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$);
-${sharedLines}
-#300=IFCPROPERTYSINGLEVALUE('PrivateProp',$,IFCLABEL('mine'),$);
-#301=IFCPROPERTYSET('0GAAAAAAAAAAAAAAAAAAAA',$,'Pset_Private',$,(#300));
-#302=IFCRELDEFINESBYPROPERTIES('0HAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#301);`);
+  const sharedLines = Array.from({ length: 34 }, (_, i) => `#${100 + i}=IFCPROPERTYSINGLEVALUE('S${i}',$,IFCLABEL('v'),$);\n#${200 + i}=IFCPROPERTYSET('0C${String(i).padStart(20, '0')}',$,'Pset_Shared_${i}',$,(#${100 + i}));\n#${400 + i}=IFCRELDEFINESBYPROPERTIES('0E${String(i).padStart(20, '0')}',$,$,$,(#1),#${200 + i});\n#${500 + i}=IFCRELDEFINESBYPROPERTIES('0F${String(i).padStart(20, '0')}',$,$,$,(#2),#${200 + i});`).join('\n');
+  const laterPrivate = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$);\n#2=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$);\n${sharedLines}\n#300=IFCPROPERTYSINGLEVALUE('PrivateProp',$,IFCLABEL('mine'),$);\n#301=IFCPROPERTYSET('0GAAAAAAAAAAAAAAAAAAAA',$,'Pset_Private',$,(#300));\n#302=IFCRELDEFINESBYPROPERTIES('0HAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#301);`);
   assert.equal(chooseProperty(indexStep(byteView(laterPrivate)))?.propId, 300);
   // Raw #N mentions inside strings/comments match patchSourceProperty's conservative privacy scan.
   const stringMention = indexStep(byteView(Buffer.from(before.toString().replace("'before'", "'see #3'"))));
@@ -119,9 +109,6 @@ ${sharedLines}
 test('semantic DATA equivalence reports header metadata and byte changes independently', () => {
   const input = step("#1=A('Para \\S\\' 5',\"0FF\");");
   const changed = Buffer.from(input.toString().replace("'audit.ifc'", "'different.ifc'").replace('"0FF"', '"0ff"'));
-  assert.deepEqual(compareStep(input, changed), {
-    status: 'pass', correspondence: 'stable IDs', bytesIdentical: false, headerEqual: false,
-  });
-  const otherString = Buffer.from(changed.toString().replace(" 5'", " 6'"));
-  assert.notEqual(compareStep(input, otherString).status, 'pass');
+  assert.deepEqual(compareStep(input, changed), { status: 'pass', correspondence: 'stable IDs', bytesIdentical: false, headerEqual: false });
+  assert.notEqual(compareStep(input, Buffer.from(changed.toString().replace(" 5'", " 6'"))).status, 'pass');
 });

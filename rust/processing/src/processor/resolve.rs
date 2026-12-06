@@ -290,13 +290,12 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         && req.opening_filter == OpeningFilterMode::Default
         && !req.features.presentation_layers;
 
-    let prepass = crate::prepass::resolve_prepass(
-        &prepass_spans,
+    let mut prepass_spans = prepass_spans;
+    let prepass = crate::prepass_styled::resolve_prepass_native(
+        &mut prepass_spans,
         &mut decoder,
-        crate::prepass::ResolveOptions {
-            collect_indexed_colour_full: true,
-            defer_attached_styles: defer_style_updates,
-        },
+        defer_style_updates,
+        || entity_index.decoder(content).with_strict_reals(),
     );
     Scanned {
         decoder,

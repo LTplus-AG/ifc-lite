@@ -69,6 +69,47 @@ pub(super) fn parse_face_inner_indices(
     result
 }
 
+/// Fast raw-byte parser for plain `IfcIndexedPolygonalFace((i1, i2, ...))` records.
+/// Returns `None` for `IfcIndexedPolygonalFaceWithVoids`, comments, or unexpected syntax.
+fn try_parse_raw_indexed_polygonal_face(raw: &[u8], pn_index: Option<&[u32]>) -> Option<Vec<u32>> {
+    let eq = raw.iter().position(|&b| b == b'=')?;
+    let skip_ws = |mut s: &[u8]| -> &[u8] {
+        while s.first().is_some_and(u8::is_ascii_whitespace) { s = &s[1..]; }
+        s
+    };
+    const KW: &[u8] = b"IFCINDEXEDPOLYGONALFACE";
+    let rest = skip_ws(&raw[eq + 1..]);
+    if rest.len() <= KW.len() || !rest[..KW.len()].eq_ignore_ascii_case(KW) { return None; }
+    let rest = skip_ws(&rest[KW.len()..]);
+    if rest.first() != Some(&b'(') { return None; }
+    let rest = skip_ws(&rest[1..]);
+    if rest.first() != Some(&b'(') { return None; }
+    let (bytes, mut out, mut i) = (&rest[1..], Vec::with_capacity(4), 0);
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+        if i >= bytes.len() { return None; }
+        if bytes[i] == b')' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+            return (bytes.get(i) == Some(&b')')).then_some(out);
+        }
+        let (start, mut val) = (i, 0u64);
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            val = val.checked_mul(10)?.checked_add((bytes[i] - b'0') as u64)?;
+            i += 1;
+        }
+        if i == start || val == 0 || val > u32::MAX as u64 { return None; }
+        out.push(super::indices::through_pn_index((val as u32) - 1, pn_index).checked_add(1).unwrap_or(0));
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
+        match bytes.get(i) {
+            Some(b',') => i += 1,
+            Some(b')') => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Retain decoded rings, not their triangulated output. Preserve source
 /// admission order, including the empty-coordinate early return.
 pub(crate) fn lower(
@@ -115,6 +156,18 @@ pub(crate) fn lower(
         let face_id = face_ref
             .as_entity_ref()
             .ok_or_else(|| Error::geometry("Expected entity reference for face".to_string()))?;
+
+        if let Some(face_indices) = decoder
+            .get_raw_bytes(face_id)
+            .and_then(|raw| try_parse_raw_indexed_polygonal_face(raw, pn_index.as_deref()))
+        {
+            if face_indices.len() >= 3 {
+                parsed.push((IfcType::IfcIndexedPolygonalFace, face_indices, Vec::new()));
+                #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
+                face_positions.extend(face_position);
+            }
+            continue;
+        }
 
         let face_entity = match decoder.decode_by_id(face_id) {
             Ok(face) => face,
@@ -194,32 +247,54 @@ macro_rules! triangulate_faces {
                     ]
                 });
         let mut corners = StraightCorners::with_weld(1e-5 * f64::from(extent[1] - extent[0]));
+        let mut scratch: Vec<Point3<f64>> = Vec::with_capacity(8);
         for (_, outer, inner) in &$parsed {
             let holed = inner.iter().any(|l| l.len() >= 3);
             for (loop_indices, keep_all) in
                 std::iter::once((outer, holed)).chain(inner.iter().map(|l| (l, true)))
             {
-                if let Some(ring) = ring_points(loop_indices) {
-                    corners.note_ring(&ring, keep_all);
+                scratch.clear();
+                let mut valid = true;
+                for &idx in loop_indices {
+                    if let Some(p) = idx
+                        .checked_sub(1)
+                        .and_then(|z| z.checked_mul(3))
+                        .and_then(|b| $positions.get(b as usize..b as usize + 3))
+                    {
+                        scratch.push(Point3::new(p[0] as f64, p[1] as f64, p[2] as f64));
+                    } else {
+                        valid = false;
+                        break;
+                    }
+                }
+                if valid {
+                    corners.note_ring(&scratch, keep_all);
                 }
             }
         }
 
-        let hole_free: Vec<Vec<Point3<f64>>> = $parsed
-            .iter()
-            .filter(|(_, _, inner)| inner.iter().all(|l| l.len() < 3))
-            .filter_map(|(_, outer, _)| ring_points(outer))
-            .collect();
-        corners.settle(&hole_free);
+        let any_dissolvable = corners.has_dissolvable();
+        if any_dissolvable {
+            let hole_free: Vec<Vec<Point3<f64>>> = $parsed
+                .iter()
+                .filter(|(_, _, inner)| inner.iter().all(|l| l.len() < 3))
+                .filter_map(|(_, outer, _)| ring_points(outer))
+                .collect();
+            corners.settle(&hole_free);
+        }
 
         for (face_type, outer, inner) in &$parsed {
             // Straight corners every face agrees on leave the face, so no
             // ear-clipper can keep them on one side of an edge and cut them on
             // the other.
-            let dissolved: Option<Vec<u32>> = ring_points(outer)
-                .filter(|_| inner.iter().all(|l| l.len() < 3))
-                .and_then(|ring| corners.kept_corners(&ring))
-                .map(|kept| kept.into_iter().map(|i| outer[i]).collect());
+            let dissolved: Option<Vec<u32>> = if any_dissolvable {
+                ring_points(outer)
+                    .filter(|_| inner.iter().all(|l| l.len() < 3))
+                    .and_then(|ring| corners.kept_corners(&ring))
+                    .map(|kept| kept.into_iter().map(|i| outer[i]).collect())
+            } else {
+                None
+            };
             let outer = dissolved.as_ref().unwrap_or(outer);
             $(let $corners = $indices.len();)?
             PolygonalFaceSetProcessor::triangulate_polygon(

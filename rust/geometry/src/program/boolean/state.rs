@@ -16,11 +16,16 @@ pub(super) struct Walk {
     pub spine: Vec<DecodedEntity>,
     pub seen: HashSet<u32>,
     pub depth: u32,
+    /// When a batched polygonal group deferred because a specific cutter prism
+    /// failed its single-cutter trial, skip retrying batching on all spine nodes
+    /// above that cutter (they all include the same failing cutter) until we
+    /// step past it.
+    pub skip_batch_until_cutter_id: Option<u32>,
 }
 
 impl Walk {
     pub fn new(current: DecodedEntity, depth: u32) -> Self {
-        Self { current, depth, spine: Vec::new(), seen: HashSet::new() }
+        Self { current, depth, spine: Vec::new(), seen: HashSet::new(), skip_batch_until_cutter_id: None }
     }
 
     /// Start applying the spine to `(mesh, empty_recorded)`. `batched` is true
@@ -73,10 +78,14 @@ pub(super) struct Cut {
 pub(super) struct Batch {
     pub walk: Walk,
     pub cutters: Vec<DecodedEntity>,
+    /// Index of the next cutter in `cutters` to lower.
+    pub next_cutter: usize,
     /// The failure-log mark every deferral rewinds to.
     pub mark: usize,
     pub base: Mesh,
     pub prisms: Vec<Mesh>,
+    /// Express ID of the `IfcPolygonalBoundedHalfSpace` cutter for each prism in `prisms`.
+    pub prism_cutter_ids: Vec<u32>,
     /// The unit scale read by the latest cutter admission.
     pub length_unit_scale: f64,
 }

@@ -374,6 +374,19 @@ fn sig_walk_bytes(
     fold_bytes(acc, &bytes[lit_start..len])
 }
 
+impl super::GeometryRouter {
+    /// Zero-allocation variant of [`Self::geometry_routing_key`] that extracts
+    /// the product's `Representation` reference directly from its raw STEP bytes
+    /// via [`StepRecord::ref_at`], avoiding full `DecodedEntity` allocation for
+    /// tens of thousands of products during streaming affinity prepass.
+    pub fn geometry_routing_key_from_bytes(&self, raw: &[u8], decoder: &mut EntityDecoder) -> Option<u128> {
+        let rep = StepRecord::parse(raw)?.ref_at(ifc_lite_core::slot::IfcProduct::REPRESENTATION.index())?;
+        let mut memo = self.content_sig_memo.borrow_mut();
+        let mut refused = self.content_hash_oversized_ref_drops.borrow_mut();
+        Some(item_signature(decoder, rep, &mut memo, &mut refused))
+    }
+}
+
 #[cfg(test)]
 #[path = "content_hash_tests.rs"]
 mod tests;

@@ -264,6 +264,7 @@ export async function runShardedPrepass(api, pool, bytes, excludeTypesUpper, onE
     meta: collected.state.meta,
     columns: collected.state.columns,
     jobChunks: collected.state.jobChunks,
+    affinityChunks: collected.state.affinityChunks,
     styles: fin.styles,
     workersPrepared: true,
   };

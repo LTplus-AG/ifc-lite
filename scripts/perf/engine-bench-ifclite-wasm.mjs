@@ -24,7 +24,7 @@ import {
   isExcludedType,
   roundTo,
 } from './engine-bench-metrics.mjs';
-import { concatU32, toSabU32, WasmWorkerPool } from './engine-bench-wasm-pool.mjs';
+import { concatU32, runWorkStealingGeometry, toSabU32, WasmWorkerPool } from './engine-bench-wasm-pool.mjs';
 import { runShardedPrepass, SHARD_MIN_BYTES } from './engine-bench-wasm-sharded.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -57,7 +57,7 @@ function parseArgs(argv) {
 }
 
 function makePrepassCollector() {
-  const state = { meta: null, entityIndex: null, styles: null, columns: null, jobChunks: [] };
+  const state = { meta: null, entityIndex: null, styles: null, columns: null, jobChunks: [], affinityChunks: [] };
   const onEvent = (ev) => {
     if (!ev || !ev.type) return;
     if (ev.type === 'meta') {
@@ -86,6 +86,9 @@ function makePrepassCollector() {
       state.columns = ev;
     } else if (ev.type === 'jobs' && ev.jobs && ev.jobs.length > 0) {
       state.jobChunks.push(ev.jobs);
+      if (ev.affinity && ev.affinity.length * 3 === ev.jobs.length) {
+        state.affinityChunks.push(ev.affinity);
+      }
     }
   };
   return { state, onEvent };
@@ -284,22 +287,18 @@ async function measureMultiThread(api, pool, bytes, computeVolume) {
       await Promise.all(activeWorkers.map((w) => pool.callWorker(w, setupMsg)));
     }
 
-    const chunkJobs = Math.max(8, Math.min(256, Math.ceil(totalJobs / (activeCount * 8))));
-    let cursor = 0;
-    const workerLoops = activeWorkers.map(async (w) => {
-      while (cursor < totalJobs) {
-        const start = cursor;
-        const end = Math.min(totalJobs, start + chunkJobs);
-        cursor = end;
-        const slice = jobsAll.slice(start * 3, end * 3);
-        const res = await pool.callWorker(w, { type: 'batch', jobs: slice, needOrigin: computeVolume }, [slice.buffer]);
-        for (const mesh of res.meshes) {
-          tallyMesh(mesh, seen, byType, counts, captured);
-        }
-      }
-      await pool.callWorker(w, { type: 'clear' });
-    });
-    await Promise.all(workerLoops);
+    const affinityAll = pre.affinityChunks?.length === pre.jobChunks.length
+      ? concatU32(pre.affinityChunks)
+      : null;
+    await runWorkStealingGeometry(
+      pool,
+      activeWorkers,
+      jobsAll,
+      affinityAll,
+      pre.styles.voidKeys,
+      computeVolume,
+      (mesh) => tallyMesh(mesh, seen, byType, counts, captured),
+    );
     if (pre.workersPrepared && activeCount < pool.workers.length) {
       await Promise.all(pool.workers.slice(activeCount).map((w) => pool.callWorker(w, { type: 'clear' })));
     }

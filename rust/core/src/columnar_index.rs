@@ -253,42 +253,38 @@ impl ColumnarEntityIndex {
     /// order.
     fn from_unsorted(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Self {
         let n = ids.len();
-        // Argsort a permutation, ordering by (id, original_index). Ties break by
-        // original index ascending, so within an equal-id run the last element
-        // has the greatest original index == last-in-input-order.
-        let mut perm: Vec<u32> = (0..n as u32).collect();
-        perm.sort_unstable_by(|&a, &b| {
-            let ka = ids[a as usize];
-            let kb = ids[b as usize];
-            ka.cmp(&kb).then_with(|| a.cmp(&b))
-        });
-
-        let mut out_ids: Vec<u32> = Vec::with_capacity(n);
-        let mut out_starts: Vec<u32> = Vec::with_capacity(n);
-        let mut out_lengths: Vec<u32> = Vec::with_capacity(n);
-        for &p in &perm {
-            let p = p as usize;
-            let id = ids[p];
-            if out_ids.last() == Some(&id) {
-                // Duplicate id: overwrite the tail so the LAST occurrence wins.
-                let li = out_ids.len() - 1;
-                out_starts[li] = starts[p];
-                out_lengths[li] = lengths[p];
-            } else {
-                out_ids.push(id);
-                out_starts.push(starts[p]);
-                out_lengths.push(lengths[p]);
+        let max_id = ids.iter().copied().max().unwrap_or(0) as usize;
+        let (mut out_ids, mut out_starts, mut out_lengths) =
+            (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+        if n > 0 && max_id < n.saturating_mul(2).max(1024) && max_id < (1usize << 28) {
+            // O(n) direct scatter for dense id spaces; later index overwrites earlier (last-wins).
+            let mut slots = vec![u32::MAX; max_id + 1];
+            for (i, &id) in ids.iter().enumerate() { slots[id as usize] = i as u32; }
+            for (id, &p) in slots.iter().enumerate() {
+                if p != u32::MAX {
+                    let p = p as usize;
+                    out_ids.push(id as u32); out_starts.push(starts[p]); out_lengths.push(lengths[p]);
+                }
+            }
+        } else {
+            // Packed (id, original_index) avoids indirect lookups during sort; last-wins on ties.
+            let mut keys: Vec<u64> = ids.iter().enumerate()
+                .map(|(i, &id)| ((id as u64) << 32) | (i as u64)).collect();
+            keys.sort_unstable();
+            for key in keys {
+                let (id, p) = ((key >> 32) as u32, (key as u32) as usize);
+                if out_ids.last() == Some(&id) {
+                    let li = out_ids.len() - 1;
+                    out_starts[li] = starts[p]; out_lengths[li] = lengths[p];
+                } else {
+                    out_ids.push(id); out_starts.push(starts[p]); out_lengths.push(lengths[p]);
+                }
             }
         }
-        out_ids.shrink_to_fit();
-        out_starts.shrink_to_fit();
-        out_lengths.shrink_to_fit();
+        out_ids.shrink_to_fit(); out_starts.shrink_to_fit(); out_lengths.shrink_to_fit();
         Self {
-            ids: out_ids,
-            starts: out_starts,
-            lengths: out_lengths,
-            styled_item_index: std::sync::OnceLock::new(),
-            grid_axis_index: Arc::default(),
+            ids: out_ids, starts: out_starts, lengths: out_lengths,
+            styled_item_index: std::sync::OnceLock::new(), grid_axis_index: Arc::default(),
         }
     }
 

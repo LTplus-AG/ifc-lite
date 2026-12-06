@@ -42,10 +42,10 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
+import { MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
-  canUnifyByGlobalId, canUnifyEmittedRecord, recordOrigin, MergedGuids,
-  isRootedType, isRelationshipType, type ModelOrigin, mintUniqueGuid,
-  readLeadingGuid, replaceGlobalId, readLocalGuids,
+  canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids,
 } from './merged-guid.js';
 import {
   planEmptyContainerDrops,

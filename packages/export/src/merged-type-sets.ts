@@ -29,7 +29,8 @@
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
-import { isRelationshipType, textOf } from './merged-guid.js';
+import { textOf } from './merged-content-guids.js';
+import { isRelationshipType } from './merged-guid.js';
 import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { refsOutsideStrings } from './step-subset-relations.js';

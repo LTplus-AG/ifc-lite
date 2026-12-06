@@ -43,7 +43,8 @@
  */
 
 import { isTypeObject } from './merged-content-key.js';
-import { canUnifyByGlobalId, matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-guid.js';
+import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
+import { canUnifyByGlobalId } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */

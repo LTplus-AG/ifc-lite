@@ -17,6 +17,7 @@
  * trees are already name-sorted — so the panel renders it just for `spatial`.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { ChevronDown, ArrowDownWideNarrow, ArrowUpWideNarrow, ArrowDownAZ, ArrowUpAZ } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {

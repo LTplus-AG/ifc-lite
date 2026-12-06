@@ -8,6 +8,7 @@
  * shows what the loader actually knows, and its limitations, instead.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useState, type ReactNode } from 'react';
 import { Clock, HardDrive, Info, Move3D, Ruler, RotateCw, ScanLine, ShieldAlert, Sparkles } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';

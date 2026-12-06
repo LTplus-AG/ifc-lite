@@ -17,6 +17,7 @@
  * hidden. It needs no WebHID, so the switch shows in every browser.
  */
 
+import '@/i18n/catalogues/misc-panels-a.register';
 import { useEffect, useId, useState } from 'react';
 import { Activity, ChevronDown, ChevronUp, Copy, Unplug } from 'lucide-react';
 import { useViewerStore } from '@/store';

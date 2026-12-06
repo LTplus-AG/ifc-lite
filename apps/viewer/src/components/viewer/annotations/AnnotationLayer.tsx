@@ -30,6 +30,7 @@
  *     localStorage write — this layer never touches storage directly.
  */
 
+import '@/i18n/catalogues/annotations.register';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';

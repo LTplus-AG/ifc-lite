@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/hierarchy.register';
 import type { TreeNode } from './types';
 import { isLayerSubgroup } from './nodeVisibility';
 import { Eye, ListFilter, MoreHorizontal, SquareStack } from 'lucide-react';

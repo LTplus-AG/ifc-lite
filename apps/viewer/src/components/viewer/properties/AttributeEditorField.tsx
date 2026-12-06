@@ -13,6 +13,8 @@
  * unmount's blur could commit again; and GlobalId took any string.
  */
 
+import '@/i18n/catalogues/attribute-editor.register';
+import '@/i18n/catalogues/properties-panel.register';
 import { useCallback, useRef, useState } from 'react';
 import { Check, PenLine } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';

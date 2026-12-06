@@ -19,6 +19,7 @@
  * and raises a notice: nothing can be drawn until it has one.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChevronDown, Eye, EyeOff, Layers, TriangleAlert } from 'lucide-react';

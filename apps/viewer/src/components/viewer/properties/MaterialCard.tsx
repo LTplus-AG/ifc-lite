@@ -8,6 +8,7 @@
  * constituent sets, and material lists.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { CollapsibleContent } from '@/components/ui/collapsible';
 import { Layers } from 'lucide-react';
 import type { MaterialInfo } from '@ifc-lite/parser';

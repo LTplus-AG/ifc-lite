@@ -19,6 +19,7 @@
  * snapshots onto the undo stack so every field change is reversible.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { memo, useState } from 'react';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';

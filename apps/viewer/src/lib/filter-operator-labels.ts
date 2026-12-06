@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/filter-operators.register';
 import type { ConditionOperator } from '@ifc-lite/lists';
 import type { ClassificationOp, ModelTagOp, NumericOp, SetOp, StringOp, ValueOp } from '@ifc-lite/rules';
 import type { TranslationKey } from '@/i18n';

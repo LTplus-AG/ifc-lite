@@ -8,6 +8,7 @@
  * looks like itself wherever it appears.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { ModelTag } from '@ifc-lite/rules';

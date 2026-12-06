@@ -10,6 +10,7 @@
  * (`storeyContextSlice`) and applied by `useVisibilityState`.
  */
 
+import '@/i18n/catalogues/storey-context.register';
 import { ArrowDownToLine, Building2, Ghost } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useViewerStore } from '@/store';

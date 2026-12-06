@@ -13,6 +13,7 @@
  * Export is `Download` by the #5822 convention.
  */
 
+import '@/i18n/catalogues/analysis-panel.register';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';

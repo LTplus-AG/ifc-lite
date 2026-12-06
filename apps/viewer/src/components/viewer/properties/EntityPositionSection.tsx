@@ -9,6 +9,7 @@
  * teal "World" chip that truncated Z.
  */
 
+import '@/i18n/catalogues/properties-panel.register';
 import { Suspense, type ComponentProps } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';

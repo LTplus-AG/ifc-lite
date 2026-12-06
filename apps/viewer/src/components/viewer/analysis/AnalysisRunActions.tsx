@@ -18,6 +18,7 @@
  * rather than offering a Cancel that would do nothing.
  */
 
+import '@/i18n/catalogues/analysis-panel.register';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { Play, RotateCw, Square } from 'lucide-react';
 import { Button } from '@/components/ui/button';

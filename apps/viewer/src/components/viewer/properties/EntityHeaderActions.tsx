@@ -18,6 +18,7 @@
  * surroundings.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useCallback, useEffect } from 'react';
 import { Focus, EyeOff, Eye, Ghost } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';

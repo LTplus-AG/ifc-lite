@@ -9,6 +9,7 @@
  * another element of the same model.
  */
 
+import '@/i18n/catalogues/attribute-editor.register';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 

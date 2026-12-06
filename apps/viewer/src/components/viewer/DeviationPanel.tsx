@@ -19,6 +19,7 @@
  * `pointCloudAssetCount > 0`.
  */
 
+import '@/i18n/catalogues/misc-panels-a.register';
 import '@/i18n/catalogues/deviation-scan.register';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviationDistances } from '@ifc-lite/renderer';

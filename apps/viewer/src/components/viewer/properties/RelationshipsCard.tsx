@@ -6,6 +6,8 @@
  * Relationships display component for IFC element structural relationships.
  */
 
+import '@/i18n/catalogues/properties.register';
+import '@/i18n/catalogues/relationship-card.register';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Link2, Focus, ChevronDown } from 'lucide-react';
 import type { EntityRelationshipsData } from '@ifc-lite/sdk';

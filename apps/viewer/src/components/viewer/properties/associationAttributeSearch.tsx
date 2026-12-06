@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/properties.register';
 import { ChevronDown } from 'lucide-react';
 import type { ClassificationInfo, DocumentInfo, MaterialInfo } from '@ifc-lite/parser';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';

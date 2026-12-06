@@ -20,6 +20,7 @@
  * undo step.
  */
 
+import '@/i18n/catalogues/hosted-place.register';
 import '@/i18n/catalogues/modeling-command.register';
 import { slabCutFits, shaftOutline } from './hosted-slab-fit.js';
 import { ShaftOpeningScene } from '@/components/viewer/tools/command/ShaftOpeningScene';

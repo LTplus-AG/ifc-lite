@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/properties-panel.register';
+import '@/i18n/catalogues/properties-selection.register';
 import { useMemo, type ReactNode } from 'react';
 import { Boxes, Calculator, ChevronDown, FileText, Layers, ListTree, MousePointer2, Tag } from 'lucide-react';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';

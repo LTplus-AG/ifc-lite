@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Static Tools palette family. The key-command table remains the chord source. */
+import '@/i18n/catalogues/hosted-place.register';
+import '@/i18n/catalogues/stair-railing.register';
 import {
   AlignHorizontalJustifyStart, ArrowRightToLine, ArrowUpFromLine, GitFork, ScissorsLineDashed,
   Slice,

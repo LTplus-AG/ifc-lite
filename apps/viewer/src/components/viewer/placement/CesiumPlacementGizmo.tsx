@@ -32,6 +32,7 @@
  * `projectToScreen` only).
  */
 
+import '@/i18n/catalogues/cesium-geo.register';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';

@@ -10,6 +10,7 @@
  * dispatches to this component for `model-header` nodes.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { Suspense } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { isFeatureEnabled } from '@/lib/features';

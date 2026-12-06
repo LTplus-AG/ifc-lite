@@ -7,6 +7,7 @@
  * coordinate system info, and project information.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { Suspense, useMemo } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';

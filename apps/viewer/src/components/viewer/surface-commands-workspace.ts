@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Static workspace, schedule, preference, and help commands (#5870). */
+import '@/i18n/catalogues/storey-manager.register';
 import {
   CalendarPlus, ChevronsRight, Crosshair, Eraser, GraduationCap, Info, LayoutTemplate, Palette,
   PanelRight, RotateCcw, SlidersHorizontal, Sparkles, Sun,

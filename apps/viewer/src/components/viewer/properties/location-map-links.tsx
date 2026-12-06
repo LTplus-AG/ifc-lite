@@ -12,6 +12,7 @@
  * half-line cut off above the status bar.
  */
 
+import '@/i18n/catalogues/properties.register';
 import type { ReactNode } from 'react';
 import { Contrast, ExternalLink, Globe2 } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';

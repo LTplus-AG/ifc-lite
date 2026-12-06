@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/storey-manager.register';
 import { derivedState } from '@/lib/derived-state';
 import { parsePropertyValue } from '@ifc-lite/encoding';
 import { NEXT_STOREY_ABOVE, readStoreyInventory } from '@ifc-lite/create';

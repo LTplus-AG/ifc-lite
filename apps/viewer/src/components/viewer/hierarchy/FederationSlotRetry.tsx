@@ -7,6 +7,7 @@
  * Shown only while that slot is failed; its tooltip and description are the reason.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { RefreshCw } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n';

@@ -13,6 +13,7 @@
  * underlying draft itself already lives in the store (`cesiumPlacementDraft`),
  * so two independent calls to this hook stay in lock-step for free.
  */
+import '@/i18n/catalogues/cesium-geo.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { useCallback, useEffect, useMemo } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';

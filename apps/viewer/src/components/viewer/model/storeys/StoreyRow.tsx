@@ -9,6 +9,7 @@
  * field or action makes it the storey to draw on.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, Check, Trash2 } from 'lucide-react';
 import type { StoreySummary } from '@ifc-lite/create';

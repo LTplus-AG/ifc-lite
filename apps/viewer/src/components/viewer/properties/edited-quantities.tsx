@@ -9,6 +9,7 @@
  * a set that was. A set without the marker reads as the file wrote it.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useMemo } from 'react';
 import { hasRefreshableBaseQuantities, refreshedBaseQuantitySet } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';

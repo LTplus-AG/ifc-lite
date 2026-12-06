@@ -8,6 +8,7 @@
  * preview, so both explain the same rule the same way.
  */
 
+import '@/i18n/catalogues/workspace-migration.register';
 import { useTranslation, type UseTranslationResult } from '@/i18n';
 import { layoutChangeKey, type LayoutChange } from '@/lib/panels/layout-migration';
 import { panelTitleKey, type WorkspacePanelId } from '@/lib/panels/registry';

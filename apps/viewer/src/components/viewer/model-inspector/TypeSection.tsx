@@ -12,6 +12,7 @@
  * types every element a command builds with it (`authored-defaults.ts`).
  */
 
+import '@/i18n/catalogues/hosted-place.register';
 import '@/i18n/catalogues/model-inspector.register';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';

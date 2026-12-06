@@ -6,6 +6,7 @@
  * Document display component for IFC document references.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ChevronDown, FileText } from 'lucide-react';
 import type { DocumentInfo } from '@ifc-lite/parser';

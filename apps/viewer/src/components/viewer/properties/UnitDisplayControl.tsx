@@ -9,6 +9,7 @@
  * value, only what `resolveMeasureDisplay`/`resolveQuantityDisplay` render.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { Ruler, RotateCcw } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import {

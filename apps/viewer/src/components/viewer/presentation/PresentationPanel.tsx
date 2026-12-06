@@ -19,6 +19,7 @@
  * visibility toggle.
  */
 
+import '@/i18n/catalogues/misc-panels-a.register';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,

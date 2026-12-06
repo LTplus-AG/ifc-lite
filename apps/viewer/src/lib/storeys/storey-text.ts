@@ -10,6 +10,7 @@
  * stand above its wall's new top) keeps the core's own words, prefixed.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import type { StoreyLevelPlan, StoreyNotice, StoreyRefusal } from '@ifc-lite/create';
 import type { UseTranslationResult } from '@/i18n/useTranslation';
 import { formatElevation } from './storey-length.js';

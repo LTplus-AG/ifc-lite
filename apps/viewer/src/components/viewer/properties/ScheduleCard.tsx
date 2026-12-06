@@ -18,6 +18,7 @@
  * the user generates a schedule via the Gantt panel — no separate fetch.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useMemo } from 'react';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { CalendarClock, Diamond, Flag, ChevronDown } from 'lucide-react';

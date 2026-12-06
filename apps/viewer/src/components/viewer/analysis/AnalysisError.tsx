@@ -9,6 +9,7 @@
  * itself on the next run (IDS, Clash, Compare).
  */
 
+import '@/i18n/catalogues/analysis-panel.register';
 import { AlertCircle, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { IconButton } from '@/components/ui/icon-button';

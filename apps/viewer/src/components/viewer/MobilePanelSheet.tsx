@@ -13,6 +13,7 @@
  * Analysis extensions are not registry panels, so they keep their own branch.
  */
 
+import '@/i18n/catalogues/properties-panel.register';
 import { useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';

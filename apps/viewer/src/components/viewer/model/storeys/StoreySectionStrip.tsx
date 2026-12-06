@@ -10,6 +10,7 @@
  * the strip is a shortcut beside the list, not the only way to do anything.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import type { StoreyLevelPlan, StoreySummary } from '@ifc-lite/create';
 import { StoreyInsertionDiagram } from './StoreyInsertionDiagram';
 import { useTranslation } from '@/i18n';

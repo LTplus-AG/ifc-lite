@@ -6,13 +6,9 @@ import type { DeferredEnglishCatalogues } from './deferred-english-catalogues';
 import type { LazyTranslationKey } from './lazy-catalogues';
 import { spaceEnvelopeEn } from './catalogues/space-envelope.en';
 import { flowStartupEn } from './catalogues/flow-startup.en';
-import { analysisPanelEn } from './catalogues/analysis-panel.en';
 import { activityTrayEn } from './catalogues/activity-tray.en';
 import type { reviewWorkspaceEn } from './catalogues/review-workspace.en';
 import { panelNoModelEn } from './catalogues/panel-no-model.en';
-import { annotationsEn } from './catalogues/annotations.en';
-import { cesiumGeoEn } from './catalogues/cesium-geo.en';
-import { workspaceMigrationEn } from './catalogues/workspace-migration.en';
 import type { TranslationValue } from './types';
 import type { semanticAssistEn } from './catalogues/semantic-assist.en';
 import type { landXmlGeorefAssumptionsEn } from './catalogues/landxml-georef-assumptions.en';
@@ -20,21 +16,13 @@ import type { ifcFederationAssumptionsEn } from './catalogues/ifc-federation-ass
 import type { renderPanelEn } from './catalogues/render-panel.en';
 import { commandPaletteEn } from './catalogues/command-palette.en';
 import { commandsEn } from './catalogues/commands.en';
-import { filterOperatorsEn } from './catalogues/filter-operators.en';
-import { hierarchyEn } from './catalogues/hierarchy.en';
 import { settingsEn } from './catalogues/settings.en';
 import { landXmlEn } from './catalogues/landxml.en';
 import { measureEn } from './catalogues/measure.en';
 import { mutationPermissionEn } from './catalogues/mutation-permission.en';
 import { mergeLayersBannerEn } from './catalogues/merge-layers-banner.en';
 import { miscPanelsBEn } from './catalogues/misc-panels-b.en';
-import { miscPanelsAEn } from './catalogues/misc-panels-a.en';
-import { propertiesEn } from './catalogues/properties.en';
 import { gaussianCaptureEn } from './catalogues/gaussian-capture.en';
-import { propertiesPanelEn } from './catalogues/properties-panel.en';
-import { attributeEditorEn } from './catalogues/attribute-editor.en';
-import { propertiesSelectionEn } from './catalogues/properties-selection.en';
-import { relationshipCardEn } from './catalogues/relationship-card.en';
 import { ribbonToolbarEn } from './catalogues/ribbon-toolbar.en';
 import { sectionToolEn } from './catalogues/section-tool.en';
 import { sectionPlanesEn } from './catalogues/section-planes.en';
@@ -51,19 +39,14 @@ import { roomToolEn } from './catalogues/room-tool.en';
 import { curtainGridEn } from './catalogues/curtain-grid.en';
 import { copyArrayEn } from './catalogues/copy-array.en';
 import { moveRotateEn } from './catalogues/move-rotate.en';
-import { hostedPlaceEn } from './catalogues/hosted-place.en';
-import { stairRailingEn } from './catalogues/stair-railing.en';
 import { multiSplitEn } from './catalogues/multi-split.en';
 import { pushPullAlignEn } from './catalogues/push-pull-align.en';
 import { trimExtendEn } from './catalogues/trim-extend.en';
 import { remeshEn } from './catalogues/remesh.en';
-import { storeyContextEn } from './catalogues/storey-context.en';
-import { storeyManagerEn } from './catalogues/storey-manager.en';
 import { webgpuTroubleshootingEn } from './catalogues/webgpu-troubleshooting.en';
 
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
-  ...analysisPanelEn,
   ...activityTrayEn,
   // Panel titles & shell strings for lazily registered feature catalogues.
   'reviewWorkspace.title': 'Review',
@@ -156,18 +139,35 @@ export const en = {
   'keyboardShortcuts.tabs.shortcuts': 'Shortcuts',
   'keyboardShortcuts.privacy.banner': 'Local model viewing runs on your device.',
   'ionUpload.noModel': 'Load a STEP IFC model to upload. IFCX and LandXML are not supported.',
+  'cesiumGeo.axisHelper.labelX': 'X',
+  'cesiumGeo.axisHelper.labelY': 'Y',
+  'cesiumGeo.axisHelper.labelZ': 'Z',
+  'commands.model.door': 'Place doors in walls (Model workspace)',
+  'commands.model.opening': 'Cut openings into walls or slabs (Model workspace)',
+  'commands.model.railing': 'Draw a railing along a path (Model workspace)',
+  'commands.model.stair': 'Draw a stair up to the storey above (Model workspace)',
+  'commands.model.window': 'Place windows in walls (Model workspace)',
+  'hierarchy.panel.title': 'Hierarchy',
+  'panelHeader.close': 'Close',
+  'panelHeader.moreActions': 'More actions',
+  'properties.modelMetadata.ifcModel': 'IFC Model',
+  'properties.modelMetadata.loadingModel': 'Loading model',
+  'properties.modelMetadata.sourceModel': 'Source Model',
+  'properties.modelMetadata.unknownModel': 'Model',
+  'properties.panel.emptyHintMultiModel': 'Select a model or element to view details',
+  'properties.panel.emptyHintSingleModel': 'Select an element to view details',
+  'properties.panel.emptyTitle': 'No Selection',
+  'properties.panel.title': 'Properties',
+  'storeyManager.title': 'Storeys',
+  'workspaceMigration.deepLink.failed': 'The linked item could not be opened.',
   ...panelNoModelEn,
-  ...annotationsEn,
-  ...cesiumGeoEn,
   ...mergeLayersBannerEn,
   ...sectionToolEn,
   ...sectionPlanesEn,
   ...ribbonToolbarEn,
-  ...relationshipCardEn,
   ...sharedCommandsEn,
   ...commandPaletteEn,
   ...commandsEn,
-  ...filterOperatorsEn,
   ...toursEn,
   ...viewerShellEn,
   ...shellChromeEn,
@@ -179,30 +179,19 @@ export const en = {
   ...curtainGridEn,
   ...copyArrayEn,
   ...moveRotateEn,
-  ...hostedPlaceEn,
-  ...stairRailingEn,
   ...multiSplitEn,
   ...pushPullAlignEn,
   ...trimExtendEn,
   ...remeshEn,
-  ...storeyContextEn,
-  ...storeyManagerEn,
   ...settingsEn,
-  ...hierarchyEn,
-  ...propertiesEn,
   ...gaussianCaptureEn,
-  ...propertiesPanelEn,
-  ...attributeEditorEn,
-  ...propertiesSelectionEn,
   ...landXmlEn,
   ...flowStartupEn,
-  ...workspaceMigrationEn,
   ...searchModalEn,
   ...visibilityReasonsEn,
   ...webgpuTroubleshootingEn,
   ...miscPanelsBEn,
   ...viewportLightingEn,
-  ...miscPanelsAEn,
   ...spaceEnvelopeEn,
 } as const;
 

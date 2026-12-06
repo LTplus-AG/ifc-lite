@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Palette-only prerequisites. Shared ribbon/context enabled predicates stay intact (#8947). */
+import '@/i18n/catalogues/cesium-geo.register';
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { surfaceCommand } from './surface-command-registry';
 import { hasStructuralData, structuralGlyphsVisible } from '@/lib/visibility/structural-view';

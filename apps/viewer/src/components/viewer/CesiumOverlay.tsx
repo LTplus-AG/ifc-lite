@@ -18,7 +18,7 @@
  *     the coordinate bridge is rebuilt and the globe flies to the new location
  *   - The Cesium viewer itself is NOT recreated — only the bridge is updated
  */
-
+import '@/i18n/catalogues/cesium-geo.register';
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

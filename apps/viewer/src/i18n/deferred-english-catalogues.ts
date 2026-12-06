@@ -121,6 +121,22 @@ import { siteContextEn } from './catalogues/site-context.en';
 import { floodCheckEn } from './catalogues/flood-check.en';
 import { keyboardShortcutsEn } from './catalogues/keyboard-shortcuts.en';
 import { ionUploadEn } from './catalogues/ion-upload.en';
+import { propertiesEn } from './catalogues/properties.en';
+import { miscPanelsAEn } from './catalogues/misc-panels-a.en';
+import { hierarchyEn } from './catalogues/hierarchy.en';
+import { storeyManagerEn } from './catalogues/storey-manager.en';
+import { cesiumGeoEn } from './catalogues/cesium-geo.en';
+import { propertiesPanelEn } from './catalogues/properties-panel.en';
+import { workspaceMigrationEn } from './catalogues/workspace-migration.en';
+import { stairRailingEn } from './catalogues/stair-railing.en';
+import { annotationsEn } from './catalogues/annotations.en';
+import { hostedPlaceEn } from './catalogues/hosted-place.en';
+import { propertiesSelectionEn } from './catalogues/properties-selection.en';
+import { analysisPanelEn } from './catalogues/analysis-panel.en';
+import { filterOperatorsEn } from './catalogues/filter-operators.en';
+import { storeyContextEn } from './catalogues/storey-context.en';
+import { attributeEditorEn } from './catalogues/attribute-editor.en';
+import { relationshipCardEn } from './catalogues/relationship-card.en';
 
 export const deferredEnglishCatalogues = {
   ...aiReportsEn,
@@ -230,6 +246,22 @@ export const deferredEnglishCatalogues = {
   ...floodCheckEn,
   ...keyboardShortcutsEn,
   ...ionUploadEn,
+  ...propertiesEn,
+  ...miscPanelsAEn,
+  ...hierarchyEn,
+  ...storeyManagerEn,
+  ...cesiumGeoEn,
+  ...propertiesPanelEn,
+  ...workspaceMigrationEn,
+  ...stairRailingEn,
+  ...annotationsEn,
+  ...hostedPlaceEn,
+  ...propertiesSelectionEn,
+  ...analysisPanelEn,
+  ...filterOperatorsEn,
+  ...storeyContextEn,
+  ...attributeEditorEn,
+  ...relationshipCardEn,
 } as const;
 
 export type DeferredEnglishCatalogues = typeof deferredEnglishCatalogues;

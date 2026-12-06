@@ -12,6 +12,7 @@
  * rows (GlobalId, storey, elevation, assembly, position).
  */
 
+import '@/i18n/catalogues/properties-panel.register';
 import type { ReactNode } from 'react';
 import { Layers2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';

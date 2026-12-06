@@ -11,6 +11,7 @@
  * edit settles once, so the blur after Enter / Escape cannot commit again.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useCallback, useId, useRef, useState } from 'react';
 import { PenLine, X, Check, AlertCircle } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';

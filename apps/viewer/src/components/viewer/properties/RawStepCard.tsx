@@ -15,6 +15,7 @@
  * open can edit `XDim` without consulting the script panel.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight, FileBox, Info, Sparkles } from 'lucide-react';
 import { getAttributeNames } from '@ifc-lite/parser';

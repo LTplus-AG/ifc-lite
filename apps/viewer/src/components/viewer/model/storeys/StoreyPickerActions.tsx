@@ -8,6 +8,7 @@
  * (the toast offers Draw on), or open the storey manager.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useViewerStore, type ViewerState } from '@/store';
 import { useTranslation } from '@/i18n';

@@ -5,6 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { photorealVisibility } from './photoreal-viewer-lookups.js';
 import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
@@ -131,8 +132,7 @@ export class PhotorealSession {
       if (blocker) throw new PhotorealBlockedError(blocker);
       const revision = this.readContentRevision();
       const key = photorealContentKey(frame, revision);
-      const { hiddenIds, isolatedIds } = frame;
-      const scene = await collectPhotorealSceneAsync(this.options.renderer.getScene(), { hiddenIds, isolatedIds, ownerType: viewerEntityType }, {
+      const scene = await collectPhotorealSceneAsync(this.options.renderer.getScene(), photorealVisibility(frame), {
         signal: this.abort.signal, readGeometryRevision: () => this.geometryEvents,
       });
       if (this.disposed) return null;
@@ -297,9 +297,7 @@ export class PhotorealSession {
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
-        hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds, ownerType: viewerEntityType,
-      }, {
+      const data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), photorealVisibility(frame), {
         signal: this.abort.signal, unchangedFrom: this.signature, readGeometryRevision: () => this.readContentRevision(),
         onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
       });

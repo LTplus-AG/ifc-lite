@@ -42,10 +42,14 @@ export class PhotorealSignature {
     }
   }
 
-  *add(md: MeshData): Generator<void> {
+  *add(md: MeshData, preset?: string): Generator<void> {
     this.pieces++;
     this.vertices += md.positions.length;
     this.indices += md.indices.length;
+    // A renamed material changes the trace without touching the mesh (#12436).
+    const tag = preset ?? '';
+    for (let i = 0; i < tag.length; i++) this.mix(tag.charCodeAt(i));
+    this.mix(-2);
     this.mix(md.expressId);
     this.mix(md.modelIndex ?? 0);
     this.mix(md.positions.length);

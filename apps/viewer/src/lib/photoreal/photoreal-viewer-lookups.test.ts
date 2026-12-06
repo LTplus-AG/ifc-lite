@@ -1,0 +1,149 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import { it, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { access, readFile } from 'node:fs/promises';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { createPhotorealPresetLookup } from './photoreal-viewer-lookups';
+import type { PhotorealPresetId } from './photoreal-material-presets';
+import { collectPhotorealScene } from './photoreal-scene';
+import { photorealMaterialParams } from './photoreal-materials';
+
+async function parse(bytes: Uint8Array): Promise<IfcDataStore> {
+  return new IfcParser().parseColumnar(bytes.slice().buffer, { disableWorkerScan: true });
+}
+
+async function fixture(t: TestContext, name: string): Promise<IfcDataStore | null> {
+  try { return await parse(new Uint8Array(await readFile(new URL(`../../../../../tests/models/ara3d/${name}`, import.meta.url)))); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    t.skip(`run pnpm fixtures to fetch ${name}`); return null;
+  }
+}
+
+/** Preset per element of one IFC class, counted. */
+function presetsOf(store: IfcDataStore, type: string): Map<PhotorealPresetId | 'none', number> {
+  const lookup = createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id }));
+  const counts = new Map<PhotorealPresetId | 'none', number>();
+  for (const id of store.entityIndex.byType.get(type) ?? []) {
+    const preset = lookup({ expressId: id } as MeshData) ?? 'none';
+    counts.set(preset, (counts.get(preset) ?? 0) + 1);
+  }
+  return counts;
+}
+
+it('real Revit model: curtain-wall glass and mullions get presets, stud walls do not (#12436)', async (t) => {
+  const store = await fixture(t, 'dental_clinic.ifc');
+  if (!store) return;
+  const plates = presetsOf(store, 'IFCPLATE');
+  assert.equal(plates.get('glass'), 167);
+  assert.equal(plates.get('metal'), 5);
+  assert.equal(presetsOf(store, 'IFCMEMBER').get('metal'), 522);
+  // Plasterboard on metal studs: the thickest layer is metal, the faces are not.
+  assert.deepEqual([...presetsOf(store, 'IFCWALLSTANDARDCASE').keys()], ['none']);
+});
+
+it('real Archicad model: a layer slice names its own material, constituent-set windows stay unpreset (#12436)', async (t) => {
+  const store = await fixture(t, 'ISSUE_159_kleine_Wohnung_R22.ifc');
+  if (!store) return;
+  const lookup = createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id }));
+  const materialNamed = (name: string) => {
+    const id = [...store.entityIndex.byType.get('IFCMATERIAL') ?? []].find((m) => store.entities.getName(m) === name);
+    assert.ok(id, name);
+    return id;
+  };
+  const piece = (materialId: number) => ({ expressId: 1, materialId } as MeshData);
+  assert.equal(lookup(piece(materialNamed('Glas'))), 'glass');
+  assert.equal(lookup(piece(materialNamed('Stahlbeton - Fertigbeton'))), 'concrete');
+  assert.equal(lookup(piece(materialNamed('Ziegel'))), 'brick');
+  // Every window pairs `Glas` with a frame in one IfcMaterialConstituentSet.
+  assert.equal(presetsOf(store, 'IFCWINDOW').get('glass'), undefined);
+  assert.ok((presetsOf(store, 'IFCWALL').get('brick') ?? 0) > 0);
+});
+
+// Three styled triangles: authored roughness under a steel name, a glass name
+// with no transparency, and authored transparency under a steel name.
+const AUTHORED = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('render material presets'),'2;1');
+FILE_NAME('presets.ifc','2026-12-06',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0$ScRe4drECQ4DMSqUjd6d',$,'P',$,$,$,$,(#2),#3);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#5,$);
+#3=IFCUNITASSIGNMENT((#6));
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#7=IFCLOCALPLACEMENT($,#5);
+#10=IFCBUILDINGELEMENTPROXY('1ProxyPresetSteel000000',$,'Steel',$,$,#7,#11,$,$);
+#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#13));
+#13=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);
+#14=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
+#15=IFCSTYLEDITEM(#13,(#16),$);
+#16=IFCSURFACESTYLE('Steel finish',.BOTH.,(#17));
+#17=IFCSURFACESTYLERENDERING(#18,0.,$,$,$,$,$,IFCSPECULARROUGHNESS(0.2),.NOTDEFINED.);
+#18=IFCCOLOURRGB($,0.5,0.5,0.5);
+#20=IFCBUILDINGELEMENTPROXY('1ProxyPresetGlass000000',$,'Glass',$,$,#7,#21,$,$);
+#21=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));
+#22=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#23));
+#23=IFCTRIANGULATEDFACESET(#24,$,.F.,((1,2,3)),$);
+#24=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.)));
+#30=IFCBUILDINGELEMENTPROXY('1ProxyPresetTinted00000',$,'Tinted',$,$,#7,#31,$,$);
+#31=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));
+#32=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#33));
+#33=IFCTRIANGULATEDFACESET(#34,$,.F.,((1,2,3)),$);
+#34=IFCCARTESIANPOINTLIST3D(((4.,0.,0.),(5.,0.,0.),(4.,1.,0.)));
+#35=IFCSTYLEDITEM(#33,(#36),$);
+#36=IFCSURFACESTYLE('Tinted',.BOTH.,(#37));
+#37=IFCSURFACESTYLERENDERING(#38,0.6,$,$,$,$,$,$,.NOTDEFINED.);
+#38=IFCCOLOURRGB($,0.2,0.4,0.6);
+#40=IFCMATERIAL('Metal - Steel',$,$);
+#41=IFCMATERIAL('Glass',$,$);
+#42=IFCRELASSOCIATESMATERIAL('2RelPresetSteel00000000',$,$,$,(#10,#30),#40);
+#43=IFCRELASSOCIATESMATERIAL('2RelPresetGlass00000000',$,$,$,(#20),#41);
+ENDSEC;
+END-ISO-10303-21;`);
+
+it('authored style values win over presets through the real WASM path (#12436)', async (t) => {
+  const wasmUrl = new URL('../../../../../packages/wasm/pkg/ifc-lite_bg.wasm', import.meta.url);
+  try { await access(wasmUrl); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    t.skip('run pnpm build:wasm (or build:wasm:fetch) for the authored-style contract'); return;
+  }
+  // Initialise from bytes: the DOM test shim's fetch refuses file URLs.
+  const { default: init } = await import('@ifc-lite/wasm');
+  await init({ module_or_path: await readFile(wasmUrl) });
+  const store = await parse(AUTHORED);
+  const processor = new GeometryProcessor();
+  let meshes: MeshData[];
+  try {
+    await processor.init();
+    meshes = (await processor.process(AUTHORED.slice())).meshes;
+  } finally { processor.dispose(); }
+  const scene = collectPhotorealScene({ iterateMeshData: () => meshes }, {
+    materialPreset: createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id })),
+  });
+  const byPreset = (preset: PhotorealPresetId, alpha: (a: number) => boolean) => {
+    const group = scene.groups.find((g) => g.material.preset === preset && alpha(g.material.color[3]));
+    assert.ok(group, `${preset} group`);
+    return photorealMaterialParams(group.material);
+  };
+  // Steel name + authored IfcSpecularRoughness 0.2: the preset supplies metalness only.
+  const steel = byPreset('metal', (a) => a === 1);
+  assert.equal(steel.baseMetalness, 1);
+  assert.ok(Math.abs(steel.specularRoughness - 0.2) < 1e-6);
+  // Glass name, no style at all: transmissive from the name.
+  const glass = byPreset('glass', () => true);
+  assert.equal(glass.transmissionWeight, 1);
+  // Steel name + authored Transparency 0.6: still glazing.
+  const tinted = byPreset('metal', (a) => a < 0.95);
+  assert.equal(tinted.transmissionWeight, 1);
+  assert.equal(tinted.baseMetalness, 0);
+});

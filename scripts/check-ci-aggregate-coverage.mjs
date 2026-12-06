@@ -139,8 +139,6 @@ export const UNJUDGED_BY_DESIGN = {
   // would have been reused. The native-adapter job it shadows stays judged.
   'native-adapter-reuse-dry': 'shadow-only dry run of the native-adapter reuse decision; gates nothing, the native adapter itself stays in the aggregate',
   'native-adapter-reuse-shadow': 'report-only shadow of native-adapter verdict reuse; the native adapter itself stays in the aggregate',
-  // TS7 shadow typecheck: compares diagnostics, gates nothing. Typecheck (TS6) stays judged.
-  'typecheck-native': 'report-only TypeScript 7 shadow of the Typecheck lane; the TS6 typecheck itself stays in the aggregate',
 };
 
 /**

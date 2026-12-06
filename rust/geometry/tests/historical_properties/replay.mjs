@@ -8,7 +8,7 @@
  *
  * For source that has drifted, run `pairs COHORT RESULTS` instead. COHORT
  * contains `control` (main SHA) and ordered `records` with pr, landed and
- * parent. The scratch repository needs those commits locally. Both sides
+ * parent, plus the inventory class (legacy classification is accepted). The scratch repository needs those commits locally. Both sides
  * run the same Rust witness files from the branch. Report this score beside
  * current-tip reverts because the source trees and controls differ.
  *
@@ -22,6 +22,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainEntry } from '../../../../scripts/lib/is-main-entry.mjs';
 
 const root = fileURLToPath(new URL('../../../..', import.meta.url));
 const sourcePath = /^rust\/(?:core|geometry)\/src\/[a-zA-Z0-9_/-]+\.rs$/;
@@ -111,13 +112,44 @@ function run(command, args, cwd) {
   });
 }
 
+export function parseCargoMessages(output) {
+  const messages = [];
+  for (const line of output.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    try {
+      messages.push(JSON.parse(line));
+    } catch (error) {
+      // A timed-out Cargo process can leave a partial line. Remaining complete
+      // messages and stderr still provide build diagnostics.
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  return messages;
+}
+
+export function classifyLibtest(test) {
+  const output = ((test.stdout ?? '') + '\n' + (test.stderr ?? '')).trim();
+  const summary = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed;/m.exec(output);
+  const tests = [...output.matchAll(/^test (.+) \.\.\. (ok|FAILED|ignored)$/gm)];
+  const failedTests = tests.filter((match) => match[2] === 'FAILED').map((match) => match[1]);
+  const testNames = tests.filter((match) => match[2] !== 'ignored').map((match) => match[1]).sort();
+  let verdict = 'inconclusive';
+  if (!test.error && !test.signal && summary
+    && testNames.length === Number(summary[2]) + Number(summary[3])
+    && failedTests.length === Number(summary[3])) {
+    if (test.status === 0 && summary[1] === 'ok' && testNames.length > 0) verdict = 'passed';
+    if (test.status === 101 && summary[1] === 'FAILED' && failedTests.length > 0) verdict = 'caught';
+  }
+  return { verdict, failedTests, testNames, output };
+}
+
 function runTests(checkout, targets) {
   const build = run('cargo', [
     'test', '--locked', '--no-run', '--message-format=json',
     '-p', 'ifc-lite-core', '-p', 'ifc-lite-geometry', ...targets.flatMap((target) => ['--test', target]),
   ], checkout);
   if (build.error && build.error.code !== 'ETIMEDOUT') throw build.error;
-  const artifacts = (build.stdout ?? '').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const artifacts = parseCargoMessages(build.stdout ?? '');
   if (build.status !== 0) {
     const diagnostics = artifacts.filter((entry) => entry.reason === 'compiler-message')
       .map((entry) => entry.message.rendered).join('');
@@ -131,17 +163,7 @@ function runTests(checkout, targets) {
       && entry.target.name === target && entry.executable)?.executable;
     if (!executable) throw new Error('Cargo did not build ' + target);
     const test = run(executable, [], checkout);
-    const output = ((test.stdout ?? '') + '\n' + (test.stderr ?? '')).trim();
-    const summary = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed;/m.exec(output);
-    const verdict = test.status === 0 && summary?.[1] === 'ok' && Number(summary[2]) > 0
-      ? 'passed'
-      : summary?.[1] === 'FAILED' && Number(summary[3]) > 0 && /Test failed:|assertion failed|assertion `left == right` failed/.test(output)
-        ? 'caught'
-        : 'inconclusive';
-    const tests = [...output.matchAll(/^test (.+) \.\.\. (ok|FAILED|ignored)$/gm)];
-    const failedTests = tests.filter((match) => match[2] === 'FAILED').map((match) => match[1]);
-    const testNames = tests.filter((match) => match[2] !== 'ignored').map((match) => match[1]).sort();
-    results[target] = { verdict, failedTests, testNames, output };
+    results[target] = classifyLibtest(test);
   }
   return results;
 }
@@ -165,14 +187,16 @@ function score(sample, destination) {
       if (!Number.isSafeInteger(record.pr) || record.pr <= 0) throw new Error('Invalid pull request number');
       if (!record.paths.every(isProductionPath)) throw new Error('Invalid production path');
       const patch = join(sample, record.pr + '.patch');
-      const baseline = record.paths.some((path) => path.startsWith('rust/core/')) ? baselineTarget.core : baselineTarget.geometry;
+      const baselines = Object.entries(baselineTarget)
+        .filter(([crate]) => record.paths.some((path) => path.startsWith('rust/' + crate + '/')))
+        .map(([, target]) => target);
       // Keep baseline support code and all branch witnesses intact.
       const applied = spawnSync('git', ['apply', '--reverse', patch], { cwd: checkout, encoding: 'utf8' });
       if (applied.error) throw applied.error;
       let result;
       try {
         result = applied.status === 0
-          ? runTests(checkout, [baseline, propertyTarget])
+          ? runTests(checkout, [...baselines, propertyTarget])
           : { [propertyTarget]: { verdict: 'inconclusive', output: applied.stderr.trim() } };
       } finally {
         git(checkout, 'checkout', 'HEAD', '--', ...record.paths);
@@ -182,7 +206,7 @@ function score(sample, destination) {
       }
       results.results.push({ pr: record.pr, ...result });
       writeFileSync(destination, JSON.stringify(results, null, 2) + '\n');
-      console.error('Scored #' + record.pr, result[baseline]?.verdict ?? 'inconclusive', '->', result[propertyTarget].verdict);
+      console.error('Scored #' + record.pr, baselines.map((target) => target + '=' + (result[target]?.verdict ?? 'inconclusive')).join(', '), '->', result[propertyTarget].verdict);
     }
   });
 }
@@ -194,7 +218,7 @@ const historicalClasses = new Map([
   ['Attribute value decoding', 'attributes'],
   ['Schema dispatch and attribute layout', 'schema'],
   ['Project units', 'units'],
-  ['Placement composition and coordinate frames', 'mapped'],
+  ['Placement composition and coordinate frames', ['mapped', 'placement', 'crs']],
   ['Profile and surface tessellation', 'solid'],
   ['Mesh normals and winding', 'solid'],
   ['Mesh indexing and upload', 'solid'],
@@ -225,6 +249,16 @@ function runHistoricalWitness(checkout, commit, witness) {
   }
 }
 
+export function witnessesFor(record) {
+  return [historicalClasses.get(record.class ?? record.classification)].flat().filter(Boolean);
+}
+
+export function pairVerdict(fixed, before) {
+  if (fixed.verdict !== 'passed' || !fixed.testNames?.length
+    || JSON.stringify(before?.testNames) !== JSON.stringify(fixed.testNames)) return 'inconclusive';
+  return before.verdict;
+}
+
 function scorePairs(input, destination) {
   const { control, records } = JSON.parse(readFileSync(input, 'utf8'));
   const sha = /^[a-f0-9]{40}$/;
@@ -239,27 +273,24 @@ function scorePairs(input, destination) {
         throw new Error('Invalid or duplicate historical pair');
       }
       seen.add(pr);
-      const witness = historicalClasses.get(record.classification);
-      const row = { ...record, witness, verdict: 'inconclusive' };
+      const witnesses = witnessesFor(record);
+      const row = { ...record, witnesses: {}, verdict: 'inconclusive' };
       results.results.push(row);
       try {
-        if (!witness) {
+        if (!witnesses.length) {
           row.reason = 'No corresponding property module';
         } else if (git(checkout, 'rev-parse', landed + '^1') !== parent) {
           row.reason = 'Declared parent does not match landed first parent';
         } else {
           git(checkout, 'merge-base', '--is-ancestor', landed, control);
-          row.fixed = runHistoricalWitness(checkout, landed, witness);
-          if (row.fixed.verdict === 'passed') {
-            row.before = runHistoricalWitness(checkout, parent, witness);
-            if (row.fixed.testNames.length > 0
-              && JSON.stringify(row.before.testNames) === JSON.stringify(row.fixed.testNames)) {
-              if (row.before.verdict === 'passed') row.verdict = 'passed';
-              if (row.before.verdict === 'caught' && row.before.failedTests.length > 0) row.verdict = 'caught';
-            }
-          } else {
-            row.reason = 'Fixed-side control did not pass';
+          for (const witness of witnesses) {
+            const fixed = runHistoricalWitness(checkout, landed, witness);
+            const before = fixed.verdict === 'passed' ? runHistoricalWitness(checkout, parent, witness) : undefined;
+            row.witnesses[witness] = { fixed, before, verdict: pairVerdict(fixed, before) };
           }
+          const verdicts = Object.values(row.witnesses).map((entry) => entry.verdict);
+          if (verdicts.includes('caught')) row.verdict = 'caught';
+          else if (verdicts.every((verdict) => verdict === 'passed')) row.verdict = 'passed';
         }
       } catch (error) {
         row.reason = String(error.message);
@@ -271,10 +302,12 @@ function scorePairs(input, destination) {
   });
 }
 
-const [command, input, output, ...extra] = process.argv.slice(2);
-if (!input || !output || extra.length || !['prepare', 'score', 'pairs'].includes(command)) {
-  throw new Error('usage: replay.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS | pairs COHORT RESULTS');
+if (isMainEntry(import.meta.url)) {
+  const [command, input, output, ...extra] = process.argv.slice(2);
+  if (!input || !output || extra.length || !['prepare', 'score', 'pairs'].includes(command)) {
+    throw new Error('usage: replay.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS | pairs COHORT RESULTS');
+  }
+  if (command === 'prepare') prepare(resolve(input), resolve(output));
+  else if (command === 'score') score(resolve(input), resolve(output));
+  else scorePairs(resolve(input), resolve(output));
 }
-if (command === 'prepare') prepare(resolve(input), resolve(output));
-else if (command === 'score') score(resolve(input), resolve(output));
-else scorePairs(resolve(input), resolve(output));

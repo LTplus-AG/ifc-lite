@@ -10,7 +10,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { isMainEntry } from '../../../../scripts/lib/is-main-entry.mjs';
 
 const repository = 'LTplus-AG/ifc-lite'; // Formerly louistrue/ifc-lite.
 const firstDay = '2026-01-10';
@@ -110,4 +110,4 @@ async function main() {
   }, null, 2));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
+if (isMainEntry(import.meta.url)) await main();

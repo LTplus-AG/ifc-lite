@@ -37,7 +37,7 @@
 import { useCallback } from 'react';
 import { recordZoneGeometryExport } from '@/lib/zones/export-activity';
 import * as IfcWasm from '@ifc-lite/wasm';
-import type { MeshData } from '@ifc-lite/geometry';
+import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from './useBCF.js';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
@@ -360,7 +360,7 @@ async function runExport(
 function defaultBatch(split: SplitMeshByZonesFn): ZoneSplitBatchFn {
   const inProcess: ZoneSplitBatchFn = async (request, onProgress) => {
     if (split === splitFn) {
-      await (IfcWasm as { initExtras?: () => Promise<void> }).initExtras?.();
+      await ensureWasmExtras();
     }
     return runZoneSplitBatch(split, { ...request, zones: request.zones as Zone[] }, onProgress);
   };

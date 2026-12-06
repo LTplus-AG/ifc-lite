@@ -19,7 +19,13 @@ import { compareWasmExports } from './wasm-export-parity.mjs';
 
 const STITCH_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'stitch-wasm-extras.mjs');
 
-function createFixture({ failFirstInit = false, throwOnFree = false } = {}) {
+function createFixture({
+  failFirstInit = false,
+  throwOnFree = false,
+  initDelayMs = 0,
+  extraApiMember = '',
+  extraTopDecl = '',
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ifc-stitch-test-'));
   const pkgDir = join(root, 'pkg');
   const extrasDir = join(root, 'pkg-extras');
@@ -36,11 +42,11 @@ function createFixture({ failFirstInit = false, throwOnFree = false } = {}) {
   );
   writeFileSync(
     join(extrasDir, 'ifc-lite-extras.d.ts'),
-    `export type InitInput = string | URL | BufferSource;\nexport interface ExportStats { bytes: number; }\nexport class IfcAPI {\n  constructor();\n  free(): void;\n  exportGlb(n: number): number;\n  exportAsync(n: number): Promise<number>;\n  exportTrap(): number;\n}\nexport class ClashSession {\n  constructor(tag: string);\n  static createDefault(): ClashSession;\n  readonly tag: string;\n}\nexport function union2d(a: number, b: number): number;\nexport default function __wbg_init(module_or_path?: InitInput): Promise<void>;\n`,
+    `export type InitInput = string | URL | BufferSource;\nexport interface ExportStats { bytes: number; }\nexport const enum ExportFlag { Fast = 1 }\n${extraTopDecl}\nexport class IfcAPI {\n  constructor();\n  free(): void;\n  exportGlb(n: number): number;\n  exportAsync(n: number): Promise<number>;\n  exportAsyncReject(): Promise<number>;\n  exportTrap(): number;\n  ${extraApiMember}\n}\nexport class ClashSession {\n  constructor(tag: string);\n  static createDefault(): ClashSession;\n  readonly tag: string;\n}\nexport function union2d(a: number, b: number): number;\nexport default function __wbg_init(module_or_path?: InitInput): Promise<void>;\n`,
   );
   writeFileSync(
     join(extrasDir, 'ifc-lite-extras.js'),
-    `export let initCalls = 0;\nexport let freeCount = 0;\nlet failedOnce = false;\nexport class IfcAPI {\n  exportGlb(n) { return n * 2; }\n  exportAsync(n) { return { then(ok) { return Promise.resolve(n * 3).then(ok); } }; }\n  exportTrap() { throw new Error('wasm-trap'); }\n  free() { freeCount++; ${throwOnFree ? "throw new Error('free-failed');" : ''} }\n}\nexport class ClashSession {\n  constructor(tag) { this.tag = tag; }\n  static createDefault() { return new ClashSession('default'); }\n}\nexport function union2d(a, b) { return a + b; }\nexport function initSync() { initCalls++; }\nexport default async function __wbg_init() {\n  initCalls++;\n  ${failFirstInit ? "if (!failedOnce) { failedOnce = true; throw new Error('transient-fetch'); }" : ''}\n}\n`,
+    `export let initCalls = 0;\nexport let lastInitArg = null;\nexport let freeCount = 0;\nlet failedOnce = false;\nexport class IfcAPI {\n  exportGlb(n) { return n * 2; }\n  exportAsync(n) { return { then(ok) { return Promise.resolve(n * 3).then(ok); } }; }\n  exportAsyncReject() { return Promise.reject(new Error('async-wasm-trap')); }\n  exportTrap() { throw new Error('wasm-trap'); }\n  free() { freeCount++; ${throwOnFree ? "throw new Error('free-failed');" : ''} }\n}\nexport class ClashSession {\n  constructor(tag) { this.tag = tag; }\n  static createDefault() { return new ClashSession('default'); }\n}\nexport function union2d(a, b) { return a + b; }\nexport function initSync() { initCalls++; }\nexport default async function __wbg_init(arg) {\n  initCalls++;\n  lastInitArg = arg;\n  ${initDelayMs ? `await new Promise((r) => setTimeout(r, ${initDelayMs}));` : ''}\n  ${failFirstInit ? "if (!failedOnce) { failedOnce = true; throw new Error('transient-fetch'); }" : ''}\n}\n`,
   );
   writeFileSync(join(extrasDir, 'ifc-lite-extras_bg.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d]));
   return { root, pkgDir, extrasDir };
@@ -48,14 +54,17 @@ function createFixture({ failFirstInit = false, throwOnFree = false } = {}) {
 
 function runStitchCli(pkgDir, extrasDir) {
   assert.ok(existsSync(STITCH_SCRIPT), 'stitch-wasm-extras.mjs must exist');
-  return execFileSync(process.execPath, [STITCH_SCRIPT, pkgDir, extrasDir], { encoding: 'utf8' });
+  return execFileSync(process.execPath, [STITCH_SCRIPT, pkgDir, extrasDir], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 test('CLI stitches core + extras with full export parity and rejects double-stitch', () => {
   const { root, pkgDir, extrasDir } = createFixture();
   try {
     const out = runStitchCli(pkgDir, extrasDir);
-    assert.match(out, /3 IfcAPI methods, 1 functions, 1 classes, 1 types/);
+    assert.match(out, /4 IfcAPI methods, 1 functions, 1 classes, 2 types/);
     const dts = readFileSync(join(pkgDir, 'ifc-lite.d.ts'), 'utf8');
     const js = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
     const parity = compareWasmExports(dts, js);
@@ -66,7 +75,23 @@ test('CLI stitches core + extras with full export parity and rejects double-stit
   }
 });
 
-test('browser-mode proxies survive JS introspection without loading extras, then delegate cleanly after initExtras', async () => {
+test('stitcher rejects static IfcAPI members and non-const runtime enums in pkg-extras', () => {
+  const f1 = createFixture({ extraApiMember: 'static badStatic(): void;' });
+  try {
+    assert.throws(() => runStitchCli(f1.pkgDir, f1.extrasDir), /Unsupported non-method member 'badStatic'/);
+  } finally {
+    rmSync(f1.root, { recursive: true, force: true });
+  }
+
+  const f2 = createFixture({ extraTopDecl: 'export enum RuntimeMode { A = 0 }' });
+  try {
+    assert.throws(() => runStitchCli(f2.pkgDir, f2.extrasDir), /Unsupported runtime enum 'RuntimeMode'/);
+  } finally {
+    rmSync(f2.root, { recursive: true, force: true });
+  }
+});
+
+test('browser-mode proxies survive JS introspection without loading extras, enforce new, and preserve sync/async traps', async () => {
   const { root, pkgDir, extrasDir } = createFixture({ failFirstInit: true, throwOnFree: true });
   try {
     runStitchCli(pkgDir, extrasDir);
@@ -83,31 +108,58 @@ test('browser-mode proxies survive JS introspection without loading extras, then
       assert.equal(typeof mod.ClashSession.toString(), 'string');
       assert.equal(await Promise.resolve(mod.ClashSession), mod.ClashSession);
       assert.equal({} instanceof mod.ClashSession, false);
+      assert.throws(() => mod.ClashSession(), TypeError);
 
       // Real call before initExtras gives actionable error.
       assert.throws(() => mod.union2d(1, 2), /await initExtras\(\)/);
       assert.throws(() => new mod.ClashSession('x'), /await initExtras\(\)/);
 
-      // Transient initExtras failure clears cached promise so retry succeeds.
-      await assert.rejects(() => mod.initExtras({ module_or_path: 'http://example.invalid/e.wasm' }), /transient-fetch/);
-      const p1 = mod.initExtras({ module_or_path: 'http://example.invalid/e.wasm' });
-      const p2 = mod.initExtras({ module_or_path: 'http://example.invalid/e.wasm' });
-      const p3 = mod.initExtras();
-      assert.equal(p1, p2, 'wrapper objects with same inner value dedup');
-      assert.equal(p1, p3, 'undefined arg joins in-flight initExtras');
-      await p1;
+      // Concurrent initExtras(urlA) failing chains cleanly into urlB without racing.
+      const pFail = mod.initExtras({ module_or_path: 'http://example.invalid/a.wasm' });
+      const pFallback = mod.initExtras({ module_or_path: 'http://example.invalid/b.wasm' });
+      await assert.rejects(() => pFail, /transient-fetch/);
+      await pFallback;
 
       const api = new mod.IfcAPI();
       assert.equal(mod.union2d(4, 5), 9);
       const session = mod.ClashSession.createDefault();
       assert.equal(session instanceof mod.ClashSession, true);
       assert.equal(session.tag, 'default');
-      // Trap path preserves original error even if ext.free() also throws.
+      // Both sync and async trap paths preserve original error even if ext.free() also throws.
       assert.throws(() => api.exportTrap(), /wasm-trap/);
+      await assert.rejects(() => api.exportAsyncReject(), /async-wasm-trap/);
       // Moved / invalid receiver rejected.
       assert.throws(() => mod.IfcAPI.prototype.exportGlb.call({}), /moved value/);
       api.free();
       assert.throws(() => api.exportGlb(3), /moved value/);
+    } finally {
+      process.getBuiltinModule = savedGetBuiltin;
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('concurrent initExtras with distinct args serializes to one init and older Node fallback reads wasm bytes', async () => {
+  const { root, pkgDir, extrasDir } = createFixture({ initDelayMs: 15 });
+  try {
+    runStitchCli(pkgDir, extrasDir);
+    const savedGetBuiltin = process.getBuiltinModule;
+    process.getBuiltinModule = undefined;
+    try {
+      const mod = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?conc=${Date.now()}`);
+      const extrasMod = await import(pathToFileURL(join(extrasDir, 'ifc-lite-extras.js')).href);
+      // Distinct concurrent inputs must not double-instantiate pkg-extras.
+      const p1 = mod.initExtras();
+      const p2 = mod.initExtras({ module_or_path: 'http://example.invalid/other.wasm' });
+      await Promise.all([p1, p2]);
+      assert.equal(extrasMod.initCalls, 1);
+      // Without process.getBuiltinModule, no-arg initExtras() on Node reads wasm bytes via async fallback.
+      assert.ok(
+        extrasMod.lastInitArg && extrasMod.lastInitArg.module_or_path instanceof Uint8Array,
+        'older Node fallback must read pkg-extras wasm bytes instead of passing undefined',
+      );
+      assert.deepEqual([...extrasMod.lastInitArg.module_or_path], [0, 0x61, 0x73, 0x6d]);
     } finally {
       process.getBuiltinModule = savedGetBuiltin;
     }

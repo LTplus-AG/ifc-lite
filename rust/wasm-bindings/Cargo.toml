@@ -50,11 +50,9 @@ pdf-vector = ["dep:serde", "dep:serde_json"]
 # Appearance planning, calibration, transfer, annotation planes, captured meshes.
 appearance = ["dep:serde", "dep:serde_json"]
 # On-demand tools: door topology, diagnose, space-plate rooms, mesh simplify,
-# 2D booleans/outlines, zone split, analytic descriptions, profile extraction.
+# 2D booleans/outlines, zone split, analytic descriptions.
 tools = ["dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
 debug_geometry = ["ifc-lite-geometry/debug_geometry"]
-# Nightly wasm size/speed split: compile geometry/processing/wasm at opt-level="z"
-# while keeping profiled hot loops at #[optimize(speed)]. Off by default (stable-safe).
 # Threaded WASM bundle: in-instance rayon pool via wasm-bindgen-rayon. Built
 # separately with atomics/shared-memory flags (build-wasm.sh BUILD_THREADED=1).
 # Off by default — the default bundle stays single-threaded.

@@ -6,7 +6,7 @@
 //! published; #12570's spatial choice, which JavaScript passes to
 //! `doorTopology`, lives on `door_topology_with_spatial`.
 
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(all(not(target_arch = "wasm32"), feature = "tools"))]
 
 use ifc_lite_wasm::IfcAPI;
 use serde_json::{json, Value};

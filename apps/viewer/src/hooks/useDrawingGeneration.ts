@@ -29,7 +29,7 @@ import {
 } from '@ifc-lite/drawing-2d';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
-import { type GeometryResult } from '@ifc-lite/geometry';
+import { ensureWasmExtras, type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
@@ -554,7 +554,7 @@ export function useDrawingGeneration({
       // build → the generator falls back to the TS mesh silhouette.
       let outlineProvider: ReturnType<typeof createMeshOutlineProvider> | undefined;
       if (projectionOn && typeof meshOutline2dFn === 'function') {
-        await (IfcWasm as { initExtras?: () => Promise<void> }).initExtras?.();
+        await ensureWasmExtras();
         if (!isCurrent()) return;
         outlineProvider = createMeshOutlineProvider(meshOutline2dFn);
       }

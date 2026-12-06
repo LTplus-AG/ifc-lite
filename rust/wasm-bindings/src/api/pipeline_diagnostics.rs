@@ -13,7 +13,7 @@
 //! scan/prepass phases run in JS workers outside this module and report 0
 //! here (the native server/CLI surface those numbers through ProcessingStats +
 //! GeometryDiagnostics, not through this channel). Crossed to JS via
-//! a serde-wasm-bindgen serializer configured to emit plain JS objects.
+//! `crate::js_serialize::pipeline_diagnostics_to_js` as a plain JS object.
 
 use super::IfcAPI;
 use wasm_bindgen::prelude::*;

@@ -7,6 +7,7 @@ import type { ScanRegistrationRequest, ScanRegistrationReport } from '../lib/app
 
 import type { MeshTransferRequest, MeshTransferPlan, TransferPointPayload } from '../lib/appearance/scan/transfer-types';
 import init, * as wasmNs from '@ifc-lite/wasm';
+import { ensureWasmExtras } from '@ifc-lite/geometry';
 type IfcAPI = InstanceType<typeof wasmNs.IfcAPI>;
 import { decodePagePlan, decodeAtlasOutput } from '../lib/appearance/page-plan-output.js';
 import type { CapturedMeshPlan, CapturedMeshRequest, AnnotationPlanePlan, AnnotationPlaneRequest, PageAppearancePlan, PageAppearanceRequest, AppearanceCatalog, AppearanceCatalogRequest, AppearancePlan, AppearanceRequest, AppearanceWorkerRequest, AppearanceWorkerResponse } from '../lib/appearance/planner-types.js';
@@ -15,7 +16,7 @@ import type { CapturedMeshPlan, CapturedMeshRequest, AnnotationPlanePlan, Annota
  * within the viewer for real-WASM contract tests; production calls only in this
  * worker. One job per worker bounds retained WebAssembly.Memory to that job. */
 async function runAppearanceJob<T>(invoke: (api: IfcAPI) => Uint8Array, decode: (bytes: Uint8Array) => T = bytes => JSON.parse(new TextDecoder().decode(bytes)) as T): Promise<T> {
-  await Promise.all([init(), (wasmNs as { initExtras?: () => Promise<void> }).initExtras?.()]);
+  await Promise.all([init(), ensureWasmExtras()]);
   const api = new wasmNs.IfcAPI();
   try { return decode(invoke(api)); }
   finally { api.free(); }

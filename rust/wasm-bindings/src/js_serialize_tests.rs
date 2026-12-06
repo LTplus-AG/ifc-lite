@@ -56,17 +56,36 @@ fn geometry_diagnostics_serde_keys_match_js_serialize() {
         bbox: Some(HostBbox { min: [0.0; 3], max: [1.0; 3] }),
         triangle_count: Some(12),
     });
-    populated.budget_refusals.push(BudgetRefusal {
-        budget: "faces".into(),
-        limit: 100,
-        reached: 101,
-        source_id: 7,
-        product_id: None,
-        product_type: None,
-        global_id: None,
+    populated.failures_by_reason.push(ReasonCount {
+        reason: "non_manifold".into(),
+        count: 3,
     });
+    populated.unsupported_items_by_type.push(ReasonCount {
+        reason: "IfcSectionedSolidHorizontal".into(),
+        count: 2,
+    });
+    populated.budget_refusals.push(
+        serde_json::from_value(serde_json::json!({
+            "budget": "faces",
+            "limit": 100,
+            "reached": 101,
+            "sourceId": 7,
+            "productId": null,
+            "productType": null,
+            "GlobalId": null,
+        }))
+        .unwrap(),
+    );
     let pop_json = serde_json::to_value(&populated).unwrap();
     assert!(pop_json.as_object().unwrap().contains_key("budgetRefusals"));
+    assert_eq!(
+        keys_of(&pop_json["failuresByReason"][0]),
+        ["reason", "count"].into_iter().map(String::from).collect()
+    );
+    assert_eq!(
+        keys_of(&pop_json["unsupportedItemsByType"][0]),
+        ["reason", "count"].into_iter().map(String::from).collect()
+    );
     assert_eq!(
         keys_of(&pop_json["worstHosts"][0]),
         ["productId", "ifcType", "openings", "csgFailures"].into_iter().map(String::from).collect()
@@ -75,6 +94,10 @@ fn geometry_diagnostics_serde_keys_match_js_serialize() {
         keys_of(&pop_json["worstHosts"][1]),
         ["productId", "ifcType", "openings", "csgFailures", "firstFailureLabel", "bbox", "triangleCount"]
             .into_iter().map(String::from).collect()
+    );
+    assert_eq!(
+        keys_of(&pop_json["worstHosts"][1]["bbox"]),
+        ["min", "max"].into_iter().map(String::from).collect()
     );
     assert_eq!(
         keys_of(&pop_json["budgetRefusals"][0]),

@@ -5,7 +5,7 @@
 //! #5770: real JS/WASM boundary contract for exact swept-disk descriptions.
 //! Run with `wasm-pack test --node rust/wasm-bindings --test swept_disk_descriptions`.
 
-#![cfg(target_arch = "wasm32")]
+#![cfg(all(target_arch = "wasm32", feature = "tools"))]
 
 use ifc_lite_wasm::IfcAPI;
 use js_sys::JSON;

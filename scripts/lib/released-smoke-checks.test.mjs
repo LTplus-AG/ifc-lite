@@ -21,7 +21,7 @@ test('archive roots are stripped', () => {
 });
 
 test('wasm package: allowed wasm passes, retained engine, SDK and native binaries fail', () => {
-  const ok = ['pkg/ifc-lite_bg.wasm', 'pkg-diff/ifc-lite-diff_bg.wasm', 'retained.js', 'pkg-retained/ifc-lite.d.ts', 'THIRD_PARTY_NOTICES.txt'];
+  const ok = ['pkg/ifc-lite_bg.wasm', 'pkg-extras/ifc-lite-extras_bg.wasm', 'pkg-diff/ifc-lite-diff_bg.wasm', 'retained.js', 'pkg-retained/ifc-lite.d.ts', 'THIRD_PARTY_NOTICES.txt'];
   assert.deepEqual(boundaryViolations(ok, 'npm-wasm'), []);
   const bad = boundaryViolations(['pkg-retained/ifc-lite.js', 'pkg-retained/ifc-lite_bg.wasm', 'smlib/worker.mjs', 'bin/worker.node', 'extra.wasm'], 'npm-wasm');
   assert.equal(bad.length, 5);
@@ -107,6 +107,7 @@ test('native binaries are detected by content, not name', () => {
   const wasm = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
   assert.match(contentViolation('dist/renamed.dat', wasm, 'npm-cli'), /wasm by content/);
   assert.equal(contentViolation('pkg/ifc-lite_bg.wasm', wasm, 'npm-wasm'), null);
+  assert.equal(contentViolation('pkg-extras/ifc-lite-extras_bg.wasm', wasm, 'npm-wasm'), null);
   assert.match(contentViolation('pkg/ifc-lite_bg.wasm', wasm, 'crate'), /wasm by content/);
 });
 

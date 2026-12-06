@@ -6,11 +6,13 @@
 //! contracts so the core wasm bundle does not link `serde` / `serde_core` /
 //! `serde-wasm-bindgen` (~200 KB) solely for three small structs.
 //!
-//! Every struct is destructured exhaustively so adding a field to any
-//! diagnostics type fails compilation here instead of silently dropping it
-//! from the JS wire payload. Field names, omission rules
-//! (`skip_serializing_if`), and `u64` number conversion mirror the existing
-//! `serde_wasm_bindgen` plain-object output identically.
+//! Every non-`#[non_exhaustive]` struct is destructured exhaustively so
+//! adding a field fails compilation here instead of silently dropping it from
+//! the JS wire payload. `BudgetRefusal` and `PipelineDiagnosticsReport` are
+//! `#[non_exhaustive]` in their defining crates, so their field completeness
+//! is pinned against `serde_json` in `js_serialize_tests.rs`. Field names,
+//! omission rules (`skip_serializing_if`), and `u64` number conversion mirror
+//! the existing `serde_wasm_bindgen` plain-object output identically.
 
 use ifc_lite_geometry::{
     BudgetRefusal, ClassificationSummary, GeometryDiagnostics, HostBbox, ReasonCount,
@@ -144,6 +146,7 @@ fn budget_refusals_to_js(refusals: &[BudgetRefusal]) -> JsValue {
             product_id,
             product_type,
             global_id,
+            ..
         } = r;
         let obj = js_sys::Object::new();
         set(&obj, "budget", JsValue::from_str(budget));
@@ -213,6 +216,7 @@ pub(crate) fn pipeline_diagnostics_to_js(report: &PipelineDiagnosticsReport) -> 
         refused_input_elements,
         refused_prepass_records,
         omitted_type_records,
+        ..
     } = report;
     let PipelineDiagnostics {
         schema_version,
@@ -268,6 +272,6 @@ pub(crate) fn pipeline_diagnostics_to_js(report: &PipelineDiagnosticsReport) -> 
     obj.into()
 }
 
-#[cfg(all(test, feature = "full"))]
+#[cfg(test)]
 #[path = "js_serialize_tests.rs"]
 mod tests;

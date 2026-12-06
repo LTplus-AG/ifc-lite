@@ -10,6 +10,8 @@
     "rust-toolchain.toml",
     "scripts/build-wasm.sh",
     "scripts/lib/stitch-wasm-extras.mjs",
+    "scripts/lib/wasm-dts-scanner.mjs",
+    "scripts/lib/wasm-export-parity.mjs",
     "scripts/build-imported-geometry.mjs",
     "scripts/lib/imported-artifacts.mjs",
     "tsconfig.json",

@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import init, * as wasmNs from '@ifc-lite/wasm';
+import init from '@ifc-lite/wasm';
+import { ensureWasmExtras } from '@ifc-lite/geometry';
 
 interface NodeModuleApi {
   createRequire(url: string): { resolve(specifier: string): string };
@@ -14,10 +15,9 @@ interface NodeFsApi {
 
 /** Initialize the browser binding, including Node's file-backed wasm path. */
 export async function initLandXmlWasm(): Promise<void> {
-  const initExtras = (wasmNs as { initExtras?: () => Promise<void> }).initExtras;
   const process = (globalThis as { process?: { versions?: { node?: string } } }).process;
   if (!process?.versions?.node) {
-    await Promise.all([init(), initExtras?.()]);
+    await Promise.all([init(), ensureWasmExtras()]);
     return;
   }
 
@@ -28,5 +28,5 @@ export async function initLandXmlWasm(): Promise<void> {
   const wasmPath = nodeModule.createRequire(import.meta.url).resolve('@ifc-lite/wasm/ifc-lite_bg.wasm');
   const bytes = await nodeFs.readFile(wasmPath);
   await init({ module_or_path: bytes });
-  await initExtras?.();
+  await ensureWasmExtras();
 }

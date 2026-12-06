@@ -8,76 +8,26 @@
  * after wasm-pack builds both `pkg` (`--features core`) and `pkg-extras`
  * (`--features extras`).
  *
+ * Uses Node builtins only (no `node_modules` dependencies) so `build-wasm.sh`
+ * works in `pnpm install`-free CI jobs (`wasm-build-cache.yml`, `na-wasm`).
  * Keeps `@ifc-lite/wasm`'s public API surface 100% intact while ensuring
  * browsers never download or compile `ifc-lite-extras_bg.wasm` until a feature
  * calls `initExtras()` (or imports `@ifc-lite/wasm/extras` directly). Under
  * Node.js (20.19+ / 22.12+), calling an extras export auto-initializes
  * `pkg-extras` synchronously via `process.getBuiltinModule('node:module').createRequire`;
- * older Node runtimes fall back cleanly to `await initExtras()`.
+ * older Node 20/22 runtimes fall back cleanly to `await initExtras()`.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
 import { isMainEntry } from './is-main-entry.mjs';
+import { parseClassMembers, parseTopLevelDecls } from './wasm-dts-scanner.mjs';
 import { compareWasmExports } from './wasm-export-parity.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MARKER_JS = '// ifc-lite lazy extras bridge (scripts/lib/stitch-wasm-extras.mjs)';
 const MARKER_DTS = '// ifc-lite lazy extras declarations (scripts/lib/stitch-wasm-extras.mjs)';
-
-function parseDts(filename, text) {
-  return ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-}
-
-function fullNodeText(node, text) {
-  return text.slice(node.getFullStart(), node.getEnd()).trimStart();
-}
-
-function topLevelInfo(source, text) {
-  const names = new Set();
-  let ifcApi = null;
-  const decls = [];
-  for (const stmt of source.statements) {
-    if (ts.isClassDeclaration(stmt) && stmt.name) {
-      const name = stmt.name.text;
-      names.add(name);
-      if (name === 'IfcAPI') ifcApi = stmt;
-      decls.push({ kind: 'class', name, text: fullNodeText(stmt, text), node: stmt });
-    } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
-      const isDefault = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
-      if (!isDefault) {
-        const name = stmt.name.text;
-        names.add(name);
-        decls.push({ kind: 'function', name, text: fullNodeText(stmt, text), node: stmt });
-      }
-    } else if (ts.isInterfaceDeclaration(stmt) && stmt.name) {
-      names.add(stmt.name.text);
-      decls.push({ kind: 'interface', name: stmt.name.text, text: fullNodeText(stmt, text), node: stmt });
-    } else if (ts.isTypeAliasDeclaration(stmt) && stmt.name) {
-      names.add(stmt.name.text);
-      decls.push({ kind: 'type', name: stmt.name.text, text: fullNodeText(stmt, text), node: stmt });
-    } else if (ts.isEnumDeclaration(stmt) && stmt.name) {
-      names.add(stmt.name.text);
-      decls.push({ kind: 'enum', name: stmt.name.text, text: fullNodeText(stmt, text), node: stmt });
-    }
-  }
-  return { names, ifcApi, decls };
-}
-
-function classMembers(cls, text) {
-  const members = [];
-  for (const member of cls.members) {
-    if (ts.isConstructorDeclaration(member)) continue;
-    const nameNode = member.name;
-    if (!nameNode || (!ts.isIdentifier(nameNode) && !ts.isStringLiteral(nameNode))) continue;
-    const name = nameNode.text;
-    if (name === 'free') continue;
-    members.push({ name, text: fullNodeText(member, text), node: member });
-  }
-  return members;
-}
 
 export function buildLazyExtrasBridgeJs({ extrasMethods, extrasFunctions, extrasClasses }) {
   const methodList = JSON.stringify(extrasMethods);
@@ -113,6 +63,19 @@ function __resolveNodeExtrasPaths() {
   const extrasWasm = extrasJs.replace(/\\.js$/, '_bg.wasm');
   return { nodeModule, nodeFs, extrasJs, extrasWasm };
 }
+async function __readNodeExtrasBytesAsync() {
+  const proc = globalThis.process;
+  if (!proc || !proc.versions || !proc.versions.node || !import.meta.url.startsWith('file:')) return undefined;
+  const fsMod = 'node:fs/promises';
+  const pathMod = 'node:path';
+  const urlMod = 'node:url';
+  const [{ readFile }, { dirname, join }, { fileURLToPath }] = await Promise.all([
+    import(/* @vite-ignore */ fsMod),
+    import(/* @vite-ignore */ pathMod),
+    import(/* @vite-ignore */ urlMod),
+  ]);
+  return readFile(join(dirname(fileURLToPath(import.meta.url)), '..', 'pkg-extras', 'ifc-lite-extras_bg.wasm'));
+}
 function __resolveNodeExtras() {
   const ctx = __resolveNodeExtrasPaths();
   if (!ctx) return null;
@@ -133,26 +96,35 @@ function __resolveNodeExtras() {
 export function initExtras(module_or_path) {
   if (__extrasMod) return Promise.resolve();
   const key = __unwrapExtrasInput(module_or_path);
-  if (__extrasReady && (key === undefined || key === __extrasInitKey)) return __extrasReady;
+  if (__extrasReady) {
+    if (key === undefined || key === __extrasInitKey) return __extrasReady;
+    return __extrasReady.then(
+      () => undefined,
+      () => initExtras(module_or_path),
+    );
+  }
   __extrasInitKey = key;
-  const pending = (async () => {
-    const mod = await import('../pkg-extras/ifc-lite-extras.js');
-    if (__extrasMod) return;
-    let initInput = key;
-    if (initInput === undefined) {
-      const ctx = __resolveNodeExtrasPaths();
-      if (ctx) initInput = ctx.nodeFs.readFileSync(ctx.extrasWasm);
+  let pending;
+  pending = (async () => {
+    try {
+      const mod = await import('../pkg-extras/ifc-lite-extras.js');
+      if (__extrasMod) return;
+      let initInput = key;
+      if (initInput === undefined) {
+        const ctx = __resolveNodeExtrasPaths();
+        initInput = ctx ? ctx.nodeFs.readFileSync(ctx.extrasWasm) : await __readNodeExtrasBytesAsync();
+      }
+      const arg = initInput === undefined ? undefined : { module_or_path: initInput };
+      await mod.default(arg);
+      __extrasMod = mod;
+    } catch (err) {
+      if (__extrasReady === pending) {
+        __extrasReady = null;
+        __extrasInitKey = undefined;
+      }
+      throw err;
     }
-    const arg = initInput === undefined ? undefined : { module_or_path: initInput };
-    await mod.default(arg);
-    __extrasMod = mod;
   })();
-  pending.catch(() => {
-    if (__extrasReady === pending) {
-      __extrasReady = null;
-      __extrasInitKey = undefined;
-    }
-  });
   __extrasReady = pending;
   return pending;
 }
@@ -165,6 +137,7 @@ function __requireExtras(name) {
 function __wrapExtrasClass(name) {
   const target = function() {};
   return new Proxy(target, {
+    apply() { throw new TypeError(\`Class constructor \${name} cannot be invoked without 'new'\`); },
     construct(_t, args) { return new (__requireExtras(name)[name])(...args); },
     get(t, prop) {
       if (prop === Symbol.hasInstance) return (inst) => __extrasMod !== null && inst instanceof __extrasMod[name];
@@ -195,7 +168,10 @@ for (const __m of ${methodList}) {
       const res = ext[__m](...args);
       if (res && typeof res.then === 'function') {
         __async = true;
-        return Promise.resolve(res).finally(() => ext.free());
+        return Promise.resolve(res).then(
+          (val) => { ext.free(); return val; },
+          (err) => { try { ext.free(); } catch { /* swallow-ok: preserve original WASM trap/error */ } throw err; },
+        );
       }
       return res;
     } catch (err) {
@@ -230,20 +206,18 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
     throw new Error('pkg/ifc-lite.{js,d.ts} already stitched; rebuild pkg before stitching again.');
   }
 
-  const coreSrc = parseDts('ifc-lite.d.ts', coreDts);
-  const extrasSrc = parseDts('ifc-lite-extras.d.ts', extrasDts);
-  const coreInfo = topLevelInfo(coreSrc, coreDts);
-  const extrasInfo = topLevelInfo(extrasSrc, extrasDts);
+  const coreInfo = parseTopLevelDecls(coreDts);
+  const extrasInfo = parseTopLevelDecls(extrasDts);
 
   if (!coreInfo.ifcApi || !extrasInfo.ifcApi) {
     throw new Error('Expected export class IfcAPI in both core and extras declarations.');
   }
 
-  const coreApiMethods = new Set(classMembers(coreInfo.ifcApi, coreDts).map((m) => m.name));
-  const extrasApiMembers = classMembers(extrasInfo.ifcApi, extrasDts)
+  const coreApiMethods = new Set(parseClassMembers(coreDts, coreInfo.ifcApi).map((m) => m.name));
+  const extrasApiMembers = parseClassMembers(extrasDts, extrasInfo.ifcApi)
     .filter((m) => !coreApiMethods.has(m.name));
   for (const member of extrasApiMembers) {
-    if (!ts.isMethodDeclaration(member.node)) {
+    if (!member.isMethod) {
       throw new Error(
         `Unsupported non-method member '${member.name}' on extras IfcAPI; update stitch-wasm-extras.mjs to delegate it.`,
       );
@@ -251,8 +225,15 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   }
   const extrasMethods = [...new Set(extrasApiMembers.map((m) => m.name))].sort();
 
+  for (const decl of extrasInfo.decls) {
+    if ((decl.kind === 'enum' || decl.kind === 'var') && !coreInfo.names.has(decl.name)) {
+      throw new Error(
+        `Unsupported runtime ${decl.kind} '${decl.name}' in pkg-extras; update stitch-wasm-extras.mjs to proxy it.`,
+      );
+    }
+  }
   const extrasTypes = extrasInfo.decls.filter(
-    (d) => (d.kind === 'interface' || d.kind === 'type' || d.kind === 'enum') && !coreInfo.names.has(d.name),
+    (d) => (d.kind === 'interface' || d.kind === 'type' || d.kind === 'const-enum') && !coreInfo.names.has(d.name),
   );
   const extrasClassDecls = extrasInfo.decls.filter(
     (d) => d.kind === 'class' && d.name !== 'IfcAPI' && !coreInfo.names.has(d.name),
@@ -262,8 +243,7 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   );
 
   // Insert extras IfcAPI methods directly before the closing `}` of core's IfcAPI.
-  const closeIdx = coreDts.lastIndexOf('}', coreInfo.ifcApi.getEnd());
-  if (closeIdx < 0) throw new Error('Could not locate closing brace of IfcAPI in pkg/ifc-lite.d.ts.');
+  const closeIdx = coreInfo.ifcApi.closeBrace;
   const methodBlock = extrasApiMembers.map((m) => `  ${m.text.replace(/\n/g, '\n  ')}`).join('\n');
   let mergedDts = `${coreDts.slice(0, closeIdx)}\n${methodBlock}\n${coreDts.slice(closeIdx)}`;
 

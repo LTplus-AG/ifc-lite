@@ -4,6 +4,7 @@
 
 import type { ModelTranslations } from './model-translation.js';
 import { raycastBoundingBoxes, type BoundingBox, type RaycastHit } from './scene-raycaster.js';
+import { selectBoundingBoxesInRect, type RectangleRteFrame } from './scene-rect-select.js';
 import { destroyGpuResources, unionOfBoxes } from './scene-geometry.js';
 import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 
@@ -208,6 +209,24 @@ export class SceneGpuBatches {
     return true;
   }
 
+  private getLayers(b: BatchedMesh): Map<number, BoundingBox>[] | null {
+    const map = this.batchEntityBoxes.get(b);
+    if (!map || map.size === 0) return null;
+    let layers = this.cachedRaycastLayers.get(b);
+    if (!layers) {
+      layers = [];
+      for (const [id, list] of map) {
+        for (let k = 0; k < list.length; k++) {
+          let layer = layers[k];
+          if (!layer) { layer = new Map(); layers[k] = layer; }
+          layer.set(id, list[k]!);
+        }
+      }
+      this.cachedRaycastLayers.set(b, layers);
+    }
+    return layers;
+  }
+
   /** Per-span bounding-box fallback raycast when GPU lane picking is unavailable (matches `geometryReleased` fidelity for zero-CPU-copy GPU batches). */
   raycast(
     rayOrigin: Vec3, rayDir: Vec3, rayDirInv: Vec3, rayDirSign: [number, number, number],
@@ -215,21 +234,9 @@ export class SceneGpuBatches {
   ): RaycastHit | null {
     let best: RaycastHit | null = null;
     for (const b of this.batches) {
-      const map = this.batchEntityBoxes.get(b);
-      if (!map || map.size === 0) continue;
+      const layers = this.getLayers(b);
+      if (!layers) continue;
       const scope = b.modelIndices?.[0];
-      let layers = this.cachedRaycastLayers.get(b);
-      if (!layers) {
-        layers = [];
-        for (const [id, list] of map) {
-          for (let k = 0; k < list.length; k++) {
-            let layer = layers[k];
-            if (!layer) { layer = new Map(); layers[k] = layer; }
-            layer.set(id, list[k]!);
-          }
-        }
-        this.cachedRaycastLayers.set(b, layers);
-      }
       for (const layer of layers) {
         const hit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, layer, hiddenIds, isolatedIds, clip);
         if (!hit) continue;
@@ -241,6 +248,28 @@ export class SceneGpuBatches {
       }
     }
     return best;
+  }
+
+  /** Test each individual GPU span box against a selection rectangle so disjoint spans never match in the empty gap between them. */
+  selectRectInto(
+    out: Set<number>,
+    viewProj: Float32Array,
+    rect: { x0: number; y0: number; x1: number; y1: number },
+    viewportWidth: number,
+    viewportHeight: number,
+    hiddenIds?: Set<number>,
+    isolatedIds?: Set<number> | null,
+    clip?: PickClipState | null,
+    rte?: RectangleRteFrame | null,
+  ): void {
+    for (const b of this.batches) {
+      const layers = this.getLayers(b);
+      if (!layers) continue;
+      for (const layer of layers) {
+        const hit = selectBoundingBoxesInRect(layer, viewProj, rect, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
+        for (const id of hit) out.add(id);
+      }
+    }
   }
 
   matchingModelIndices(
@@ -297,17 +326,6 @@ export class SceneGpuBatches {
     const gpu = this.getUnionEntityBounds()?.get(expressId);
     if (!gpu) return base;
     return base ? mergeBox(base, gpu) : cloneBox(gpu);
-  }
-
-  mergedEntityBounds(base: Map<number, BoundingBox>): Map<number, BoundingBox> {
-    const union = this.getUnionEntityBounds();
-    if (!union) return base;
-    const merged = new Map<number, BoundingBox>(base);
-    for (const [id, box] of union) {
-      const prev = merged.get(id);
-      merged.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
-    }
-    return merged;
   }
 
   unionSceneBounds(base: BoundingBox | null): BoundingBox | null {

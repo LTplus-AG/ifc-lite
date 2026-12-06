@@ -164,7 +164,7 @@ export function checkMeshEquivalence(
   }
 
   const watertightOk = gpu.nonManifoldEdges <= cpu.nonManifoldEdges
-    && (cpu.openEdges === 0 ? gpu.openEdges === 0 : gpu.openEdges <= cpu.openEdges);
+    && (cpu.openEdges === 0 ? gpu.openEdges === 0 : (Math.abs(cpu.signedVolume) > 0 ? gpu.openEdges <= cpu.openEdges : gpu.openEdges === cpu.openEdges && gpu.nonDegenerateTris >= cpu.triangleCount));
   if (!watertightOk) reasons.push(`watertightness mismatch: gpu(${gpu.openEdges}/${gpu.nonManifoldEdges}) vs cpu(${cpu.openEdges}/${cpu.nonManifoldEdges})`);
 
   const signOk = Number.isFinite(gpu.signedVolume) && Number.isFinite(cpu.signedVolume)

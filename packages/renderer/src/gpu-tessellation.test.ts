@@ -290,6 +290,11 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(coplanarM.nonDegenerateTris, 2);
     const emptyRef: CpuReferenceMetrics = { bboxMin: [0, 0, 0], bboxMax: [0, 0, 0], signedVolume: 0, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 0, triangleCount: 0 };
     assert.equal(classifyGpuEquivalence(coplanarM, emptyRef, 100).route, 'cpu-fallback');
+    // Dropping one triangle from an open zero-volume planar square leaves 3 open edges (< 4) and same bbox: must still fail watertightOk.
+    const halfSquareV = new Float32Array([0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0]);
+    const halfSquareM = measurePackedGpuMesh(halfSquareV, new Uint32Array([0, 1, 2]), 0, 3);
+    const fullSquareRef: CpuReferenceMetrics = { bboxMin: [0, 0, 0], bboxMax: [1, 1, 0], signedVolume: 0, openEdges: 4, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 4, triangleCount: 2 };
+    assert.equal(classifyGpuEquivalence(halfSquareM, fullSquareRef, 10).report.watertightOk, false);
   });
 
   it('handles origin passthrough, required modelSize, async/readback failures, and corrupt spans in readbackBatchAsMeshData', async () => {
@@ -450,6 +455,10 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(scene.raycast({ x: 5, y: 50.5, z: 5 }, { x: 0, y: 0, z: -1 }), null);
     assert.equal(scene.raycast({ x: 0.5, y: 50.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 4206);
     assert.equal(scene.raycast({ x: 10.5, y: 50.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 4206);
+    // Rectangle selection confined to the projected gap at x=5 must NOT select 4206, while covering x=0..1 selects it.
+    const orthoGap = new Float32Array([1 / 6, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -5 / 6, -50.5, 0, 1]);
+    assert.equal(scene.selectRect(95, 95, 105, 105, 200, 200, orthoGap).has(4206), false);
+    assert.equal(scene.selectRect(0, 0, 40, 200, 200, 200, orthoGap).has(4206), true);
     // Two single-model GPU batches sharing expressId 4200 retain independent model bounds on translation.
     scene.addGpuTessellatedBatch(makeBatch(0, [4200], 0), collectSpanEntityBounds([{ entityId: 4200, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     scene.addGpuTessellatedBatch(makeBatch(0, [4200], 1), collectSpanEntityBounds([{ entityId: 4200, boundsMin: [10, 0, 0], boundsMax: [11, 1, 1] }]));

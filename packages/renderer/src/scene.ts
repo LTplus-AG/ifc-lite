@@ -3964,16 +3964,8 @@ export class Scene {
       }
     }
 
-    return selectBoundingBoxesInRect(
-      this.gpuBatches.mergedEntityBounds(this.boundingBoxes),
-      viewProj,
-      { x0, y0, x1, y1 },
-      viewportWidth,
-      viewportHeight,
-      hiddenIds,
-      isolatedIds,
-      clip,
-      rte,
-    );
+    const selected = selectBoundingBoxesInRect(this.boundingBoxes, viewProj, { x0, y0, x1, y1 }, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
+    this.gpuBatches.selectRectInto(selected, viewProj, { x0, y0, x1, y1 }, viewportWidth, viewportHeight, hiddenIds, isolatedIds, clip, rte);
+    return selected;
   }
 }

@@ -236,6 +236,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(checkMeshEquivalence(mInv, { ...BOX_CPU_REF, signedVolume: -24 }, 10).passed, true);
     assert.ok(measurePackedGpuMesh(ok.vf, ok.idx, 0, ok.idx.length, { offset: 4, count: 20 }).invalidIndices > 0);
     assert.ok(measurePackedGpuMesh(ok.vf, ok.idx, 0, ok.idx.length + 6).invalidIndices > 0);
+    const oobDegen = new Uint32Array([...ok.idx, 999, 999, 999]);
+    assert.ok(measurePackedGpuMesh(ok.vf, oobDegen, 0, oobDegen.length, { offset: 0, count: 24 }).invalidIndices > 0);
+    assert.equal(checkMeshEquivalence(measurePackedGpuMesh(ok.vf, oobDegen, 0, oobDegen.length, { offset: 0, count: 24 }), BOX_CPU_REF, 10).passed, false);
     const nanVerts = new Float32Array(ok.vf); nanVerts[GPU_VERTEX_WORDS + 4] = Number.NaN;
     assert.equal(checkMeshEquivalence(measurePackedGpuMesh(nanVerts, ok.idx, 0, ok.idx.length), BOX_CPU_REF, 10).passed, false);
     assert.equal(checkMeshEquivalence(mOk, BOX_CPU_REF, Number.NaN).passed, false);
@@ -268,6 +271,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(outOom.meshes.length, 0); assert.deepEqual(outOom.fallbackInputIndices, [99, 0, 1]);
     const outCorrupt = await run(new Uint32Array([...idxClean, 0, 4, 5]));
     assert.equal(outCorrupt.meshes.length, 0); assert.deepEqual(outCorrupt.fallbackInputIndices, [99, 0, 1]);
+    const outOobDegen = await run(new Uint32Array([...idxClean, 999, 999, 999]));
+    assert.equal(outOobDegen.meshes.length, 0); assert.deepEqual(outOobDegen.fallbackInputIndices, [99, 0, 1]);
     const nanBuf = new Float32Array(paddedVerts); nanBuf[4 * GPU_VERTEX_WORDS + 1] = Number.NaN;
     assert.equal((await run(idxClean, undefined, nanBuf)).meshes.length, 0);
   });
@@ -304,11 +309,15 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     scene.addMeshData({ expressId: 4242, positions: new Float32Array([-6, 0, 0, -5, 0, 0, -5, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
     assert.deepEqual(scene.getEntityBoundingBox(4242), { min: { x: -6, y: -2, z: 0 }, max: { x: 1, y: 2, z: 3 } });
     assert.ok(scene.getAllMeshDataExpressIds().includes(9999));
-    // PickingManager routes to lanes when GPU-tessellated batches exist.
+    // PickingManager routes to lanes when GPU-tessellated batches exist, and non-released CPU fallback raycast still hits GPU-only batches when canPickLanes() is false.
     const camera = new Camera(); camera.setPosition(0, 0, 10); camera.setTarget(0, 0, 0);
     let sawLanes = false;
     const pm = new PickingManager(camera, scene, { canPickLanes: () => true, pick: async (...a: unknown[]) => { sawLanes = Boolean(a[11]); return { expressId: 4242 }; } } as unknown as Picker, canvas, () => { throw new Error('unexpected CPU hydration'); });
     assert.equal((await pm.pick(100, 100))?.expressId, 4242); assert.equal(sawLanes, true);
+    assert.equal(scene.raycast({ x: 2.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 9999);
+    const camGpu = new Camera(); camGpu.setPosition(2.5, 0.5, 5); camGpu.setTarget(2.5, 0.5, 0);
+    const pmGpuOnly = new PickingManager(camGpu, scene, { canPickLanes: () => false, pick: async () => null } as unknown as Picker, canvas, () => { throw new Error('unexpected CPU hydration'); });
+    assert.equal((await pmGpuOnly.pick(100, 100))?.expressId, 9999);
     // Normal (non-released) device recovery succeeds, reports `'gpu-tessellated-batches'` omission, and clears stale GPU bounds.
     scene['restoreGpuResourcesAfterRecovery'] = () => {};
     const rec = await r.recoverDevice();

@@ -55,8 +55,8 @@ export function measurePackedGpuMesh(
 
   for (let i = indexOffset; i + 2 < safeEnd; i += 3) {
     const i0 = indices[i]!, i1 = indices[i + 1]!, i2 = indices[i + 2]!;
-    if (i0 === i1 || i1 === i2 || i0 === i2) continue;
     if (i0 < vStart || i0 >= vEnd || i1 < vStart || i1 >= vEnd || i2 < vStart || i2 >= vEnd) { invalidIndices++; continue; }
+    if (i0 === i1 || i1 === i2 || i0 === i2) continue;
     const o0 = i0 * GPU_VERTEX_WORDS, o1 = i1 * GPU_VERTEX_WORDS, o2 = i2 * GPU_VERTEX_WORDS;
     if (!isFiniteVert(vertexFloats, o0) || !isFiniteVert(vertexFloats, o1) || !isFiniteVert(vertexFloats, o2)) { invalidVertices++; continue; }
     const ax = vertexFloats[o0]!, ay = vertexFloats[o0 + 1]!, az = vertexFloats[o0 + 2]!;

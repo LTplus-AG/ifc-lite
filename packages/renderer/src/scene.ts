@@ -3913,10 +3913,10 @@ export class Scene {
       }
     }
 
-    if (flatHit && instancedHit) {
-      return instancedHit.distance < flatHit.distance ? instancedHit : flatHit;
-    }
-    return flatHit ?? instancedHit;
+    const gpuBounds = this.gpuBatches.getEntityBoundsMap();
+    const gpuHit = gpuBounds ? raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, gpuBounds, hiddenIds, isolatedIds, clip) : null;
+    const cpuHit = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : (flatHit ?? instancedHit);
+    return gpuHit && (!cpuHit || gpuHit.distance < cpuHit.distance) ? gpuHit : cpuHit;
   }
 
   /**

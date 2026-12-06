@@ -148,8 +148,8 @@ export async function readbackBatchAsMeshData(
     let corruptIdx = false;
     for (let i = 0; i + 2 < sp.indexCount; i += 3) {
       const a = rb.indices[sp.indexOffset + i]!, b = rb.indices[sp.indexOffset + i + 1]!, c = rb.indices[sp.indexOffset + i + 2]!;
-      if (a === b || b === c || a === c) continue;
       if (a < sp.vertexOffset || a >= vEnd || b < sp.vertexOffset || b >= vEnd || c < sp.vertexOffset || c >= vEnd) { corruptIdx = true; break; }
+      if (a === b || b === c || a === c) continue;
       rawIdx.push(a - sp.vertexOffset, b - sp.vertexOffset, c - sp.vertexOffset);
     }
     if (corruptIdx || (sp.indexCount >= 3 && rawIdx.length === 0)) { fallbackInputIndices.push(sp.inputIndex); continue; }

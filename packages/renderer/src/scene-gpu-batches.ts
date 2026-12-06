@@ -42,6 +42,15 @@ export class SceneGpuBatches {
         const prev = this.entityBounds.get(id);
         this.entityBounds.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
       }
+    } else if (batch.bounds) {
+      const box: BoundingBox = {
+        min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },
+        max: { x: batch.bounds.max[0], y: batch.bounds.max[1], z: batch.bounds.max[2] },
+      };
+      for (const id of batch.expressIds) {
+        const prev = this.entityBounds.get(id);
+        this.entityBounds.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
+      }
     }
     return true;
   }
@@ -59,6 +68,10 @@ export class SceneGpuBatches {
     this.cachedBaseLen = base.length;
     this.cachedCombined = [...base, ...this.batches];
     return this.cachedCombined;
+  }
+
+  getEntityBoundsMap(): Map<number, BoundingBox> | null {
+    return this.entityBounds.size > 0 ? this.entityBounds : null;
   }
 
   mergeEntityBounds(expressId: number, base: BoundingBox | null): BoundingBox | null {

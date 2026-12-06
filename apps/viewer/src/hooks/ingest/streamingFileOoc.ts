@@ -1,0 +1,137 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Eligibility check and deferred placement-identity bridge for the zero-whole-file-SAB
+ * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files).
+ */
+
+import {
+  AUTO_OUT_OF_CORE_MIN_BYTES,
+  canRunWorkerPool,
+  readGlobalInstancingFlag,
+  readOutOfCoreFlagForSize,
+  type BlockedSourceTransfer,
+} from '@ifc-lite/geometry';
+import { WorkerParser } from '@ifc-lite/parser/browser';
+import { detectFormat, sourceBytesFromTransferable, type IfcSourceBytes } from '@ifc-lite/parser';
+import { headIsZip } from './sourceBuffers.js';
+import { planCacheWrite } from '../cacheTier.js';
+import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
+import { CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE, CACHE_SIZE_THRESHOLD } from '../../utils/ifcConfig.js';
+import type { GeometryKernelLoad } from './geometryEventSource.js';
+
+export interface StreamingFileOocCheck {
+  fileSize: number;
+  headBuf: ArrayBuffer;
+  pointCloudFormat: string | null;
+  mergeLayers: boolean;
+  kernel: GeometryKernelLoad;
+}
+
+/**
+ * True when a plain `.ifc` file can stream directly from `File` across the
+ * parallel shard workers into one shared block-compressed SAB without ever
+ * allocating a contiguous whole-file `SharedArrayBuffer` on the main thread.
+ */
+export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
+  if (input.pointCloudFormat || headIsZip(input.headBuf)) return false;
+  if (detectFormat(input.headBuf) !== 'ifc') return false;
+  if (input.fileSize < AUTO_OUT_OF_CORE_MIN_BYTES) return false;
+  if (!canRunWorkerPool() || !WorkerParser.isSupported()) return false;
+  if (input.kernel.kind !== 'exact' || input.mergeLayers || readGlobalInstancingFlag()) return false;
+  if (!readOutOfCoreFlagForSize(input.fileSize)) return false;
+  const cache = input.kernel.cachePlan(planCacheWrite(input.fileSize, {
+    meshOnlyEnabled: isMeshOnlyCacheEnabled(),
+    minSize: CACHE_SIZE_THRESHOLD,
+    maxSourceSize: CACHE_MAX_SOURCE_SIZE,
+    maxMeshOnlySize: CACHE_MESH_ONLY_MAX_SIZE,
+  }));
+  return !cache.shouldCache;
+}
+
+interface DeferredPlacementIdentity {
+  promise: Promise<string | undefined>;
+  resolve: (value: string | undefined | PromiseLike<string | undefined>) => void;
+}
+
+function createDeferredPlacementIdentity(): DeferredPlacementIdentity {
+  let settled = false;
+  let resolveFn: (value: string | undefined | PromiseLike<string | undefined>) => void = () => {};
+  const promise = new Promise<string | undefined>((resolve) => { resolveFn = resolve; });
+  return {
+    promise,
+    resolve(value) { if (!settled) { settled = true; resolveFn(value); } },
+  };
+}
+
+export interface StreamingFileOocSession {
+  readonly active: boolean;
+  bindPlacementIdentity(publish: (identity: string) => void, isStale: () => boolean): Promise<string | undefined> | null;
+  getBlockedSource(): BlockedSourceTransfer | null;
+  isParserPending(): boolean;
+  onBlockedSource(
+    blocked: BlockedSourceTransfer,
+    identity: string | undefined,
+    fallbackIdentity: () => Promise<string | undefined>,
+    startParser: () => void,
+  ): void;
+  /** Launch the parser from the direct File when geometry falls off the blocked-source path without calling `onBlockedSource`. */
+  onFallbackToDirectFile(
+    fallbackIdentity: () => Promise<string | undefined>,
+    startParser: () => void,
+  ): void;
+  markParserStarted(): void;
+  resolveMainThreadSource(buffer: ArrayBuffer | SharedArrayBuffer, file: File): Promise<ArrayBuffer | IfcSourceBytes>;
+  cleanup(onUnlaunchedParser: () => void): void;
+}
+
+/**
+ * Coordinates the deferred placement identity, blocked source handoff, and
+ * parser-launch lifecycle for a `streamingFileOoc` load, ensuring abort/stale
+ * exits cleanly resolve the identity promise and settle the geometry handle.
+ */
+export function createStreamingFileOocSession(active: boolean): StreamingFileOocSession {
+  const deferred = active ? createDeferredPlacementIdentity() : null;
+  let blockedSource: BlockedSourceTransfer | null = null;
+  let parserLaunchPending = active;
+  return {
+    active,
+    bindPlacementIdentity(publish, isStale) {
+      if (!deferred) return null;
+      return deferred.promise.then((identity) => {
+        if (!identity || isStale()) return undefined;
+        publish(identity);
+        return identity;
+      });
+    },
+    getBlockedSource: () => blockedSource,
+    isParserPending: () => parserLaunchPending,
+    onBlockedSource(blocked, identity, fallbackIdentity, startParser) {
+      deferred?.resolve(identity ?? fallbackIdentity());
+      blockedSource = blocked;
+      if (parserLaunchPending) startParser();
+    },
+    onFallbackToDirectFile(fallbackIdentity, startParser) {
+      if (!parserLaunchPending) return;
+      deferred?.resolve(fallbackIdentity());
+      startParser();
+    },
+    markParserStarted() {
+      parserLaunchPending = false;
+    },
+    async resolveMainThreadSource(buffer, file) {
+      if (blockedSource) return sourceBytesFromTransferable(blockedSource);
+      if (active) return file.arrayBuffer();
+      return buffer instanceof ArrayBuffer ? buffer : new Uint8Array(buffer).slice().buffer;
+    },
+    cleanup(onUnlaunchedParser) {
+      deferred?.resolve(undefined);
+      if (parserLaunchPending) {
+        parserLaunchPending = false;
+        onUnlaunchedParser();
+      }
+    },
+  };
+}

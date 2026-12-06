@@ -62,7 +62,8 @@ export { type StallPhase, type StallPhaseHandle } from './stall-phase.js';
 export { prewarmSharedWasmModule, compileSharedWasmModule } from './wasm-shared-module.js';
 export type { GeometryMeshingSettings } from './meshing-settings.js';
 // `__IFC_LITE_*` flag bindings the host reads; the viewer registry spreads these (#6962).
-export { GEOMETRY_PERF_FLAG_BINDINGS, GLOBAL_INSTANCING_MIN_BYTES, globalInstancingApplies, inSmallFileTier, readGlobalInstancingFlag } from './perf-flags.js';
+export { AUTO_OUT_OF_CORE_MIN_BYTES, GEOMETRY_PERF_FLAG_BINDINGS, GLOBAL_INSTANCING_MIN_BYTES, globalInstancingApplies, inSmallFileTier, readGlobalInstancingFlag, readOutOfCoreFlagForSize } from './perf-flags.js';
+export type { BlockedSourceTransfer } from './blocked-source.js';
 // Stale-deployment WASM-asset detection (#1363). The host app subscribes to
 // WASM_ASSET_UNAVAILABLE_EVENT and uses `isWasmAssetUnavailableError` to
 // reload onto the deployment; `notifyIfWasmAssetUnavailable` stays internal.
@@ -725,40 +726,16 @@ export class GeometryProcessor {
   async *processParallel(
     buffer: Uint8Array,
     sharedRtcOffset?: { x: number; y: number; z: number },
-    /** Reuse a SAB the caller has already shared with another worker. */
     existingSab?: SharedArrayBuffer,
-    /** Callback fired when the streaming pre-pass exports its entity index. */
-    onEntityIndex?: (
-      ids: Uint32Array,
-      starts: Uint32Array,
-      lengths: Uint32Array, oversizedIdCount?: number, // #3395 refused records
-      malformedRecordCount?: number, // #3790 scan stopped: 0 or 1
-    ) => void,
-    /**
-     * Explicit wasm asset URL forwarded to the worker pool. See
-     * `ProcessParallelOptions.wasmUrls` in `geometry-parallel.ts` for
-     * the full rationale — needed only for bundlers that can't transform
-     * `new URL('ifc-lite_bg.wasm', import.meta.url)` inside the worker
-     * dist (or deployments that serve wasm from a separate origin).
-     * Vite + webpack 5 consumers leave this undefined.
-     */
+    onEntityIndex?: ProcessParallelOptions['onEntityIndex'],
     wasmUrls?: { wasm?: string },
-    /**
-     * Explicit geometry-worker count for A/B tuning (the viewer's
-     * `?geomWorkers=N` knob). Overrides the cores-tier heuristic but stays
-     * clamped to the memory budget. Geometry output is unaffected (workers
-     * process disjoint, deterministic element slices). Undefined ⇒ heuristic.
-     */
     workerCountOverride?: number,
     sourceFingerprint?: SharedArrayBuffer,
-    /** Terminates the worker pool and ends the stream (#4884). */
     signal?: AbortSignal,
-    /** Opt in to hung-call recovery; see `ProcessParallelOptions.hungJobTimeoutMs` (#4884). */
     hungJobTimeoutMs?: number,
-    /** See `ProcessParallelOptions.stallPhaseHandle` (#4902). */
     stallPhaseHandle?: StallPhaseHandle, trace?: ProcessParallelOptions['trace'], // #6956
+    fileOptions?: Pick<ProcessParallelOptions, 'file' | 'onBlockedSource'>,
   ): AsyncGenerator<StreamingGeometryEvent> {
-    // Initialize if needed
     if (!this.bridge?.isInitialized()) {
       await this.init();
     }
@@ -769,10 +746,10 @@ export class GeometryProcessor {
       signal,
       hungJobTimeoutMs,
       stallPhaseHandle, trace, outOfCore: this.outOfCore, onOutOfCoreDecision: this.onOutOfCoreDecision,
-      // Every pool worker meshes with this processor's settings (#540, #924, #976, #1286; meshing-settings.ts).
       ...this.meshingSettings(),
       compactCellSize: this.compactCellSize, globalInstancing: this.globalInstancing, onGlobalInstancingDecision: this.onGlobalInstancingDecision,
       wasmUrls, workerCountOverride,
+      ...fileOptions,
     });
   }
 
@@ -807,12 +784,11 @@ export class GeometryProcessor {
        * index. Enables a peer worker (e.g. parser) to skip its own scan.
        * Only fires on the parallel-streaming path.
        */
-      onEntityIndex?: (
-        ids: Uint32Array,
-        starts: Uint32Array,
-        lengths: Uint32Array, oversizedIdCount?: number, // #3395 refused records
-        malformedRecordCount?: number, // #3790 scan stopped: 0 or 1
-      ) => void;
+      onEntityIndex?: ProcessParallelOptions['onEntityIndex'];
+      /** Optional `File` backing for zero-whole-file-SAB out-of-core streaming (>= 200 MiB). */
+      file?: File;
+      /** Fires once file-backed shard scans finish assembling the shared compressed source. */
+      onBlockedSource?: ProcessParallelOptions['onBlockedSource'];
       /** Explicit wasm asset URL forwarded to the worker pool.
        * See `processParallel(...).wasmUrls` for rationale. */
       wasmUrls?: { wasm?: string };
@@ -847,8 +823,12 @@ export class GeometryProcessor {
     this.coordinateHandler.reset();
 
     // Small files: Load all at once (sync)
-    if (buffer.length < sizeThreshold) {
-      yield { type: 'start', totalEstimate: buffer.length / 1000 };
+    const effectiveBytes = options.file && buffer.length === 0 ? options.file.size : buffer.length;
+    if (effectiveBytes < sizeThreshold) {
+      const syncBuffer = options.file && buffer.length === 0
+        ? new Uint8Array(await options.file.arrayBuffer())
+        : buffer;
+      yield { type: 'start', totalEstimate: syncBuffer.length / 1000 };
 
       yield { type: 'model-open', modelID: 0 };
 
@@ -859,12 +839,12 @@ export class GeometryProcessor {
       if (this.isNative && this.platformBridge) {
         // NATIVE PATH - single batch processing
         console.time('[GeometryProcessor] native-adaptive-sync');
-        const result = await this.platformBridge.processGeometry(buffer);
+        const result = await this.platformBridge.processGeometry(syncBuffer);
         allMeshes = result.meshes;
         console.timeEnd('[GeometryProcessor] native-adaptive-sync');
       } else {
         // WASM PATH — Family-A pre-pass + job batches (SAB-safe, bytes in).
-        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = this.collectMeshesViaPrePass(buffer, options.sharedRtcOffset));
+        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = this.collectMeshesViaPrePass(syncBuffer, options.sharedRtcOffset));
       }
 
       // Process coordinate shifts
@@ -899,9 +879,13 @@ export class GeometryProcessor {
           options.signal,
           options.hungJobTimeoutMs,
           options.stallPhaseHandle, options.trace,
+          options.file ? { file: options.file, onBlockedSource: options.onBlockedSource } : undefined,
         );
       } else {
-        yield* this.processStreaming(buffer, options.entityIndex, batchConfig, options.sharedRtcOffset);
+        const streamBuffer = options.file && buffer.length === 0
+          ? new Uint8Array(await options.file.arrayBuffer())
+          : buffer;
+        yield* this.processStreaming(streamBuffer, options.entityIndex, batchConfig, options.sharedRtcOffset);
       }
     }
   }

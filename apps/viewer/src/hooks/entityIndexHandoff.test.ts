@@ -113,13 +113,12 @@ describe('forwardEntityIndexTo (#3790 pre-pass handoff)', () => {
     assert.equal(calls[0][4], 1);
   });
 
-  it('declares all five parameters, so a shortened forward is caught', () => {
+  it('declares all seven parameters, so a shortened forward is caught', () => {
     // The regression this guards: someone replaces the helper's body (or the
-    // call site's use of it) with a four-argument forward. TypeScript cannot
-    // see that -- the fifth parameter is optional on both sides, so dropping
-    // it compiles -- but `Function.length` counts declared parameters before
-    // the first optional one is bound, and this callback declares five.
-    assert.equal(forwardEntityIndexTo(() => null).length, 5);
+    // call site's use of it) with a shortened forward. TypeScript cannot see
+    // that -- optional parameters match on both sides -- so `Function.length`
+    // pins all seven parameters (columns, both refusal counts, and scan-time types).
+    assert.equal(forwardEntityIndexTo(() => null).length, 7);
   });
 });
 

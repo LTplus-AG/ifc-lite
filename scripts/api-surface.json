@@ -7084,6 +7084,8 @@
   ],
   "@ifc-lite/geometry": [
     "AABB: interface",
+    "AUTO_OUT_OF_CORE_MIN_BYTES: const",
+    "BlockedSourceTransfer: interface",
     "BufferBuilder: class",
     "CITYJSON_REFUSED: const",
     "CityJsonExport: interface",
@@ -7201,6 +7203,7 @@
     "prewarmSharedWasmModule: function",
     "projectedToLocalViewer: function",
     "readGlobalInstancingFlag: function",
+    "readOutOfCoreFlagForSize: function",
     "resolveSpatialPlacement: function",
     "terrainRefusalReason: function"
   ],

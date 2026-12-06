@@ -17,7 +17,8 @@ import type { PhotorealGroup, PhotorealSceneGroup } from './photoreal-scene.js';
 // Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
 const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
 
-it('Render shows only the current completed worker view and preserves the raster geometry (#12386)', async (t) => {
+it('Render follows the camera live, keeps its image through light edits and never shows stale geometry (#12386)', async (t) => {
+  const testStartedAt = performance.now();
   let animation: FrameRequestCallback | undefined;
   t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => {
     animation = callback;
@@ -111,20 +112,41 @@ it('Render shows only the current completed worker view and preserves the raster
   const firstRun = commands.find(command => command.type === 'run');
   assert.ok(firstRun);
   const first = firstRun.view.revision;
-  cameraX = 1;
+  assert.equal(overlay.style.opacity, '0', 'nothing shows before the first image');
+  worker.reply({ type: 'status', revision: first, status: 'compiling' });
+  assert.equal(overlay.style.opacity, '0', 'compiling has no image yet');
   worker.reply({ type: 'status', revision: first, status: 'finished' });
-  assert.equal(overlay.style.opacity, '0', 'camera may move before the next animation frame');
+  assert.equal(overlay.style.opacity, '1');
+  assert.equal(raster.style.opacity, '0');
+  assert.equal(photorealStats()?.presentedSceneRevision, 1);
+  const settle = photorealStats()?.settleToSmoothMs ?? -1;
+  assert.ok(settle >= 0 && settle <= performance.now() - testStartedAt,
+    'a first trace with a still camera times from that trace, not from page load');
+
+  // Navigation streams the camera to a running loop: same epoch, no pause,
+  // and the path-traced view stays up while its preview follows.
+  cameraX = 1;
+  animation?.(400);
+  const moveRun = commands.at(-1);
+  assert.equal(moveRun?.type, 'run');
+  assert.ok(moveRun.view.revision > first);
+  assert.equal(moveRun.view.epoch, firstRun.view.epoch, 'a camera move keeps the worker loop running');
+  assert.equal(commands.filter(({ type }) => type === 'pause').length, 0, 'navigation never pauses tracing');
+  assert.equal(overlay.style.opacity, '1', 'navigation keeps the path-traced view');
+  worker.reply({ type: 'status', revision: moveRun.view.revision, status: 'previewing' });
+  assert.equal(photorealStats()?.status, 'previewing');
+  worker.reply({ type: 'sample', revision: first, samples: 9 });
+  assert.notEqual(photorealStats()?.samples, 9, 'events of an older view are ignored');
+
   cameraX = 0;
   frame = { ...frame, environment: { sunDirection: [0, 0.8, 0.6] } } as RenderOptions;
   notifyPhotorealFrame();
   animation?.(500);
   const secondRun = commands.at(-1);
   assert.equal(secondRun?.type, 'run');
-  assert.ok(secondRun.view.revision > first);
-  worker.reply({ type: 'status', revision: first, status: 'finished' });
-  assert.equal(overlay.style.opacity, '0');
-  assert.equal(photorealStats()?.presentedSceneRevision, 0);
-
+  assert.ok(secondRun.view.revision > moveRun.view.revision);
+  assert.notEqual(secondRun.view.epoch, moveRun.view.epoch, 'a new sun restarts the trace');
+  assert.equal(overlay.style.opacity, '1', 'the previous image stays up while the new light traces');
   worker.reply({ type: 'status', revision: secondRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
   assert.equal(raster.style.opacity, '0');
@@ -139,7 +161,7 @@ it('Render shows only the current completed worker view and preserves the raster
   assert.equal(commands.at(-1)?.type, 'display');
   assert.equal(overlay.style.opacity, '1', 'grading keeps the converged image visible');
   updatePhotorealSettings({ quality: 'high' });
-  assert.equal(overlay.style.opacity, '0', 'new trace settings hide the previous image');
+  assert.equal(overlay.style.opacity, '1', 'the previous image stays up while new trace settings refine');
   animation?.(600);
   const settingsRun = commands.at(-1);
   assert.equal(settingsRun?.type, 'run');

@@ -8,7 +8,7 @@ import { recordBuild, recordMerge, resumeQueue } from '../src/core/memory.js';
 import { plan, step } from '../src/core/plan.js';
 import type { Action, World } from '../src/core/world.js';
 import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
-import { MAIN, T0, greenRun, pr, sha, world } from './helpers.js';
+import { MAIN, POLICY, T0, admitted, batch, greenRun, job, memory, pr, run, sha, world } from './helpers.js';
 
 const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'pause', 'resume', 'startTrain', 'label']);
 
@@ -178,5 +178,96 @@ describe('plan scenarios across ticks', () => {
     const resumed = step(world({ base: rogue, prs: [p1], memory: resumeQueue(paused.memory, { scope: 'safety', baseSha: rogue.sha }) }));
     expect(resumed.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
     expect(resumed.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: rogue.sha, prs: [1] }));
+  });
+});
+
+describe('a green batch is not discarded by batch_timeout_min', () => {
+  const timeoutMs = POLICY.queueRef.batchTimeoutMin * 60_000;
+  const required = POLICY.queueRef.requiredChecks;
+
+  /** Batches whose testing started at T0, observed `ageMs` later. */
+  function aged(ageMs: number, prs: ReturnType<typeof pr>[], batches: ReturnType<typeof batch>[], runs: World['runs']): World {
+    return world({
+      now: T0 + ageMs,
+      prs,
+      runs,
+      memory: memory((m) => {
+        for (const p of prs) admitted(m, p);
+        m.batches = batches.map((b) => ({ ...b, createdAt: T0, testingSince: T0 }));
+        m.counters.batchSeq = batches.length;
+      }),
+    });
+  }
+
+  function ofKind(actions: Action[], kind: Action['kind']): Action[] {
+    return actions.filter((a) => a.kind === kind);
+  }
+
+  it('merges a bottom batch whose required checks passed past batchTimeoutMin', () => {
+    const p = pr(1);
+    const b = batch('b-0001', p);
+    const actions = plan(aged(timeoutMs + 30_000, [p], [b], [greenRun(b.refSha ?? '')]));
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 1, expectTree: 'tree-b-0001' }));
+    expect(ofKind(actions, 'deleteRef')).toEqual([]);
+    expect(actions.filter((a) => a.kind === 'alert' && a.text.includes('timed out'))).toEqual([]);
+  });
+
+  it('keeps a stacked green batch when the bottom one passed past batchTimeoutMin', () => {
+    const p1 = pr(1);
+    const p2 = pr(2);
+    const b1 = batch('b-1', p1);
+    const b2 = batch('b-2', p2, { baseSha: b1.refSha ?? '' });
+    const actions = plan(aged(timeoutMs + 30_000, [p1, p2], [b1, b2], [greenRun(b1.refSha ?? ''), greenRun(b2.refSha ?? '')]));
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-1', pr: 1 }));
+    expect(ofKind(actions, 'deleteRef')).toEqual([]);
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, title: expect.stringContaining('queue/main/b-2') }));
+  });
+
+  it('still times out a pending batch past batchTimeoutMin and deletes its ref', () => {
+    const p = pr(1);
+    const b = batch('b-0001', p);
+    const pending = run(b.refSha ?? '', required.map((n) => job(n, null)), { status: 'in_progress' });
+    const actions = plan(aged(timeoutMs + 30_000, [p], [b], [pending]));
+    expect(actions).toContainEqual({ kind: 'deleteRef', name: b.ref });
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'alert', severity: 'info', text: `${b.ref} timed out after ${POLICY.queueRef.batchTimeoutMin} min; rebuilding (PRs keep their place)` }),
+    );
+    expect(ofKind(actions, 'mergeEntry')).toEqual([]);
+  });
+
+  it('times out a failed batch past batchTimeoutMin before failure handling', () => {
+    const p = pr(1);
+    const b = batch('b-0001', p);
+    const flake = job(required[0], 'failure', { failedStep: 'Run tests', logExcerpt: 'Error: Test timed out in 5000ms.' });
+    const jobs = required.map((n, i) => (i === 0 ? flake : job(n, 'success')));
+    const actions = plan(aged(timeoutMs + 30_000, [p], [b], [run(b.refSha ?? '', jobs)]));
+    expect(actions).toContainEqual({ kind: 'deleteRef', name: b.ref });
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'alert', text: `${b.ref} timed out after ${POLICY.queueRef.batchTimeoutMin} min; rebuilding (PRs keep their place)` }),
+    );
+    expect(ofKind(actions, 'rerunFailed')).toEqual([]);
+    expect(ofKind(actions, 'eject')).toEqual([]);
+  });
+
+  it('keeps a passed batch held by a pending PR check inside the grace, then drops it', () => {
+    const p = pr(1, { checksIncomplete: true });
+    const b = batch('b-0001', p);
+    const green = [greenRun(b.refSha ?? '')];
+    const held = plan(aged(timeoutMs + 60_000, [p], [b], green));
+    expect(ofKind(held, 'deleteRef')).toEqual([]);
+    expect(ofKind(held, 'mergeEntry')).toEqual([]);
+    expect(held).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 1, title: expect.stringContaining('waiting to merge') }));
+
+    const dropped = plan(aged(timeoutMs + 15 * 60_000 + 1_000, [p], [b], green));
+    expect(dropped).toContainEqual({ kind: 'deleteRef', name: b.ref });
+    expect(dropped).toContainEqual(
+      expect.objectContaining({
+        kind: 'alert',
+        severity: 'info',
+        text: `${b.ref} passed but remained waiting on a pending PR check past ${POLICY.queueRef.batchTimeoutMin} min + 15 min grace; rebuilding (PRs keep their place)`,
+      }),
+    );
+    expect(ofKind(dropped, 'mergeEntry')).toEqual([]);
+    expect(ofKind(dropped, 'eject')).toEqual([]);
   });
 });

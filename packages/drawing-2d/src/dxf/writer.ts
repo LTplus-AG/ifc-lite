@@ -47,7 +47,9 @@
  */
 
 import { cssToAci } from './aci-colors.js';
+import { truncateDxfText } from './encoding.js';
 import { dxfWidthFactor } from './text-layout.js';
+import { dxfSegmentKey, fmt } from './coincident.js';
 import type { Point2D } from '../types.js';
 
 /** Line style resolved to a DXF linetype. `dashed` maps to the `DASHED` LTYPE. */
@@ -118,23 +120,14 @@ export function sanitizeDxfLayerName(name: string): string {
   return safe.slice(0, MAX_LAYER_NAME_LENGTH);
 }
 
-/** Sanitize a single line of DXF TEXT content: strip control characters (no raw newlines). */
+/** One line of DXF TEXT: no control characters, and `%%` kept literal (`%%%` is one `%`, #12704) rather than read as a code. */
 function sanitizeDxfText(text: string): string {
-  return stripControlChars(text, ' ');
+  return stripControlChars(text, ' ').replace(/%{2,}/g, (run) => '%%%'.repeat(run.length));
 }
 
 /** Sanitize a `999` comment line: no raw newlines/control characters. */
 function sanitizeDxfComment(text: string): string {
   return stripControlChars(text, ' ');
-}
-
-function fmt(n: number): string {
-  // Non-finite input stays deterministic ('0.0'); the condition is surfaced
-  // to the caller via DxfWriter.extend()'s once-per-document console.warn.
-  if (!Number.isFinite(n)) return '0.0';
-  // Fixed precision keeps output deterministic (stable for golden/round-trip
-  // tests) while giving sub-micrometre resolution at metre scale.
-  return n.toFixed(6);
 }
 
 interface EntityWrite {
@@ -169,27 +162,24 @@ export class DxfWriter {
   private minY = Infinity;
   private maxX = -Infinity;
   private maxY = -Infinity;
-  /** One warning per document for non-finite input coordinates — see extend(). */
-  private warnedNonFinite = false;
+  /** Warnings already logged in this document (non-finite input, cut TEXT): each is logged once. */
+  private readonly warned = new Set<string>();
+  /** Keys of the LINEs written so far (layer, colour group and undirected endpoints), see addLine. */
+  private readonly lineKeys = new Set<string>();
 
   constructor(options: DxfWriterOptions = {}) {
     this.headerComment = sanitizeDxfComment(options.headerComment ?? DEFAULT_HEADER_COMMENT);
   }
 
+  private warnOnce(key: string, message: string): void {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    console.warn(`[DxfWriter] ${message} (further occurrences in this document are not logged)`);
+  }
+
   private extend(p: Point2D): void {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
-      // A bad upstream coordinate (e.g. a pathological georeference scale)
-      // would otherwise vanish silently: NaN fails every comparison below, so
-      // it never extends $EXTMIN/$EXTMAX, and fmt() writes it as a
-      // deterministic 0.0. Keep both behaviours (the file stays valid and
-      // reproducible) but surface the problem — once per document, not per
-      // vertex, so a fully-degenerate polyline can't spam the console.
-      if (!this.warnedNonFinite) {
-        this.warnedNonFinite = true;
-        console.warn(
-          `[DxfWriter] non-finite coordinate (${p.x}, ${p.y}) — written as 0.0 and excluded from $EXTMIN/$EXTMAX (further occurrences in this document are not logged)`,
-        );
-      }
+      this.warnOnce('non-finite', `non-finite coordinate (${p.x}, ${p.y}): read as 0.0 and excluded from $EXTMIN/$EXTMAX`);
       return;
     }
     if (p.x < this.minX) this.minX = p.x;
@@ -253,16 +243,24 @@ export class DxfWriter {
     });
   }
 
-  /** Add a single straight segment. `colorOverride`: see {@link addPolyline}. */
+  /** Count points that coincident LINEs already draw: extents and the non-finite warning, nothing written. */
+  notePoints(points: readonly Point2D[]): void { for (const p of points) this.extend(p); }
+
+  /** A straight segment (`colorOverride`: see {@link addPolyline}); a repeat on its layer and colour, either way round, is skipped. */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
-    this.extend(start);
-    this.extend(end);
+    const startPoint = { x: start.x, y: start.y };
+    const endPoint = { x: end.x, y: end.y };
+    this.extend(startPoint); // before the dedupe, so a skipped non-finite duplicate still warns
+    this.extend(endPoint);
     const colorGroup = this.colorOverrideGroup(layer, colorOverride);
+    const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(startPoint, endPoint);
+    if (this.lineKeys.has(key)) return;
+    this.lineKeys.add(key);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +
-        '10\n' + fmt(start.x) + '\n20\n' + fmt(start.y) + '\n30\n0.0\n' +
-        '11\n' + fmt(end.x) + '\n21\n' + fmt(end.y) + '\n31\n0.0\n',
+        '10\n' + fmt(startPoint.x) + '\n20\n' + fmt(startPoint.y) + '\n30\n0.0\n' +
+        '11\n' + fmt(endPoint.x) + '\n21\n' + fmt(endPoint.y) + '\n31\n0.0\n',
     );
   }
 
@@ -285,29 +283,27 @@ export class DxfWriter {
       widthScale?: number; fitTo?: Point2D; fitUniform?: boolean; // group 41 (omitted at 1); Fit (72=5), or Aligned (72=3) when uniform, replaces it
     } = {},
   ): void {
-    const clean = sanitizeDxfText(text);
-    // `height <= 0` alone lets NaN/Infinity through (both compare false), and
-    // `fmt` would then write them as the deterministic '0.0' fallback — i.e. a
-    // zero-height, invisible TEXT entity, exactly what the guard exists to
-    // skip. Reject non-finite heights outright instead.
+    const full = sanitizeDxfText(text);
+    const { text: clean, cut } = truncateDxfText(full);
+    const appliedFitTo = clean === full ? options.fitTo : undefined; // a cut or trimmed label is not stretched over the full one's span
+    // `height <= 0` alone lets NaN/Infinity through (both compare false), and `fmt` would write
+    // them as its '0.0' fallback: a zero-height, invisible TEXT entity. Reject non-finite heights.
     if (!clean.trim() || !Number.isFinite(height) || height <= 0) return;
-    this.extend(position); if (options.fitTo) this.extend(options.fitTo); // the fitted span is extent too
-    const rotationDeg = options.rotationDeg ?? 0;
-    const [hCode, vCode] = options.fitTo ? [options.fitUniform ? 3 : 5, 0] : [H_ALIGN_CODE[options.hAlign ?? 'left'], V_ALIGN_CODE[options.vAlign ?? 'baseline']];
-    const needsAlignPoint = hCode !== 0 || vCode !== 0;
+    if (cut) this.warnOnce('text-cut', `TEXT over the R12 255-byte limit was cut: ${JSON.stringify(text.slice(0, 60))}${text.length > 60 ? '…' : ''}`);
+    this.extend(position); if (options.fitTo) this.extend(options.fitTo); // the fitted span is extent too, cut or not
+    const [hCode, vCode] = appliedFitTo ? [options.fitUniform ? 3 : 5, 0] : [H_ALIGN_CODE[options.hAlign ?? 'left'], V_ALIGN_CODE[options.vAlign ?? 'baseline']];
+    const alignPoint = hCode !== 0 || vCode !== 0 ? appliedFitTo ?? position : undefined;
     const colorGroup = this.colorOverrideGroup(layer, options.colorOverride);
-    const widthScale = options.fitTo ? undefined : dxfWidthFactor(options.widthScale);
+    const rotationDeg = options.rotationDeg ?? 0;
+    const widthScale = appliedFitTo ? undefined : dxfWidthFactor(options.widthScale);
     this.entities.push(() => {
       let s =
         '0\nTEXT\n8\n' + layer + '\n' + colorGroup +
         '10\n' + fmt(position.x) + '\n20\n' + fmt(position.y) + '\n30\n0.0\n' +
         '40\n' + fmt(height) + '\n1\n' + clean + '\n' + (widthScale ? '41\n' + fmt(widthScale) + '\n' : '') +
         '50\n' + fmt(rotationDeg) + '\n' +
-        '72\n' + hCode + '\n' +
-        '73\n' + vCode + '\n';
-      if (needsAlignPoint) {
-        s += '11\n' + fmt((options.fitTo ?? position).x) + '\n21\n' + fmt((options.fitTo ?? position).y) + '\n31\n0.0\n';
-      }
+        '72\n' + hCode + '\n73\n' + vCode + '\n';
+      if (alignPoint) s += '11\n' + fmt(alignPoint.x) + '\n21\n' + fmt(alignPoint.y) + '\n31\n0.0\n';
       return s;
     });
   }

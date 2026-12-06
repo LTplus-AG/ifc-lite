@@ -36,6 +36,7 @@ import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
 
 export interface DXFExportOptions {
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
@@ -185,11 +186,11 @@ export class DXFExporter {
       categoryLayers.set(category, writer.layer(name, getLineStyle(category).color, linetype));
     }
     const fillLayer = writer.layer(FILL_LAYER, '#666666');
-
-    // Hatching first (bottom-most, like SVGExporter's hatching layer).
-    if (showHatching) {
+    // Skip hatch boundaries already drawn by IFC-CUT lines (#12666).
+    if (showHatching && drawing.cutPolygons.length > 0) {
+      const cutEdges = cutLineKeys(drawing.lines, map);
       for (const polygon of drawing.cutPolygons) {
-        this.writePolygonBoundary(writer, polygon, fillLayer, map);
+        this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges);
       }
     }
 
@@ -267,13 +268,14 @@ export class DXFExporter {
     polygon: DrawingPolygon,
     layer: string,
     map: (p: Point2D) => Point2D,
+    cutEdges: ReadonlySet<string>,
   ): void {
     const pattern = getHatchPattern(polygon.ifcType);
     if (pattern.type === 'none') return;
-    const outer = polygon.polygon.outer.map(map);
-    writer.addPolyline(outer, layer, true, pattern.strokeColor);
-    for (const hole of polygon.polygon.holes) {
-      writer.addPolyline(hole.map(map), layer, true, pattern.strokeColor);
+    for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
+      const mapped = ring.map(map);
+      if (ringIsDrawn(mapped, cutEdges)) writer.notePoints(mapped);
+      else writer.addPolyline(mapped, layer, true, pattern.strokeColor);
     }
   }
 

@@ -4,8 +4,11 @@
 
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
-import { setPhotorealNoticeHandler, togglePhotoreal, type PhotorealNotice } from './photoreal-host.js';
+import {
+  setPhotorealNoticeHandler, startPhotoreal, stopPhotoreal, type PhotorealNotice,
+} from './photoreal-host.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
+import { photorealActive, type PhotorealStartOutcome } from './photoreal-state.js';
 
 export { notifyPhotorealFrame, registerPhotorealHost } from './photoreal-host.js';
 
@@ -24,16 +27,30 @@ function showRenderNotice(notice: PhotorealNotice): void {
 // automation reports its notices the same way.
 setPhotorealNoticeHandler(showRenderNotice);
 
-export async function toggleRenderWithNotice(): Promise<void> {
+
+export { stopPhotoreal as stopRender };
+
+/** Start and say how it ended; a refusal is a notice unless it is a quiet empty scene. */
+export async function startRenderWithOutcome(
+  { quietWhenEmpty = false }: { quietWhenEmpty?: boolean } = {},
+): Promise<PhotorealStartOutcome> {
   try {
-    await togglePhotoreal();
+    await startPhotoreal();
+    return photorealActive() ? 'started' : 'cancelled';
   } catch (error) {
     const blocker = (error as { blocker?: PhotorealBlocker } | null)?.blocker;
-    if (blocker) {
-      showRenderNotice({ kind: 'blocked', blocker });
-      return;
-    }
-    console.error('[photoreal] Render mode failed to start', error);
-    showRenderNotice({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
+    if (blocker === 'empty' && quietWhenEmpty) return 'empty';
+    reportStartFailure(error);
+    return 'failed';
   }
+}
+
+function reportStartFailure(error: unknown): void {
+  const blocker = (error as { blocker?: PhotorealBlocker } | null)?.blocker;
+  if (blocker) {
+    showRenderNotice({ kind: 'blocked', blocker });
+    return;
+  }
+  console.error('[photoreal] Render mode failed to start', error);
+  showRenderNotice({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
 }

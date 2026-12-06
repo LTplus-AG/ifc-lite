@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Engine, RenderLoop } from '@meimu/mutracer';
+import { Engine, RenderLoop, type RenderLoopStatus } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
 import { PhotorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
@@ -12,6 +12,7 @@ import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-s
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import { photorealLoopSettingsKey, photorealRunOutcome } from './photoreal-run-outcome.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerView } from './photoreal-worker-protocol.js';
+import { PHOTOREAL_LOOP_OPTIONS, photorealCameraOnlyChange } from './photoreal-loop.js';
 
 const post = (message: PhotorealWorkerEvent) => self.postMessage(message);
 
@@ -35,6 +36,20 @@ function fail(error: unknown): void {
   post({ type: 'error', message: error instanceof Error ? error.message : String(error) });
 }
 
+/** Whether the canvas holds an image of the current scene at the current size. */
+let imageReady = false;
+/** A new scene arrived since the last full setup committed it. */
+let sceneReplaced = false;
+
+/** Statuses that tell the viewer to show the canvas. */
+const SHOWS_IMAGE = new Set<RenderLoopStatus>(['previewing', 'converging', 'denoising', 'finished']);
+
+/** Hold back statuses that would reveal the canvas before its first image. */
+function postStatus(status: RenderLoopStatus): void {
+  if (SHOWS_IMAGE.has(status) && !imageReady) return;
+  post({ type: 'status', revision, status });
+}
+
 self.addEventListener('unhandledrejection', (event) => {
   event.preventDefault();
   fail(event.reason);
@@ -51,19 +66,28 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
   engine = next;
   engine.bvhBuilder = 'tinybvh';
   engine.camera = camera;
-  loop = new RenderLoop(engine, {
-    preview: false,
-    final: { denoiser: { type: 'oidn' } },
-  });
+  loop = new RenderLoop(engine, PHOTOREAL_LOOP_OPTIONS);
+  // MuTracer reports 'previewing' while it still holds back the first preview
+  // frame, so the status alone does not say the canvas holds this scene's
+  // image. Only a successful presentation does.
+  const display = engine.display;
+  const present = display.present.bind(display);
+  display.present = (render) => {
+    const shown = present(render);
+    if (shown && !imageReady) {
+      imageReady = true;
+      if (loop) postStatus(loop.status);
+    }
+    return shown;
+  };
   loop.on('status', ({ status }) => {
     if (status === 'error') {
       fail(loop?.lastError ?? engine?.lastError ?? new Error('Render mode stopped: tracing failed'));
     } else {
-      if (status === 'finished') {
-        finishedRevision = revision;
-        loop?.stop();
-      }
-      post({ type: 'status', revision, status });
+      // A finished loop idles without GPU work and picks up the next camera
+      // edit on its own; stopping it here could strand an uncommitted edit.
+      if (status === 'finished') finishedRevision = revision;
+      postStatus(status);
     }
   });
   loop.on('sample', ({ samples }) => post({ type: 'sample', revision, samples }));
@@ -73,10 +97,35 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
 
 function run(view: PhotorealWorkerView): void {
   if (!engine || !loop || !scene || !engine.scene) return;
-  if (view.revision !== revision) {
+  if (view.revision === revision) {
+    if (finishedRevision === revision) {
+      // A pause can finish its last in-flight work without emitting a fresh
+      // status transition when the viewer comes back to the identical view.
+      post({ type: 'status', revision, status: 'finished' });
+      return;
+    }
+  } else if (lastView && photorealCameraOnlyChange(lastView, view)) {
+    // Navigation: keep the loop running. MuTracer sees consecutive camera
+    // edits, traces its low-resolution denoised preview while they continue
+    // and refines the final image as soon as they stop.
+    // The loop commits the edit on its next tick. Committing here would
+    // cancel the preview's in-flight denoise on every frame of a drag, and
+    // no preview would ever reach the canvas.
+    applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
+    revision = view.revision;
+    lastView = view;
+    // The canvas still holds this scene's last image, so the overlay stays
+    // up through the motion. A loop that just finished has not traced this
+    // camera yet: report the motion as previewing, not as a finished view.
+    // Its own 'finished' for this revision follows once the image exists.
+    postStatus(loop.status === 'finished' ? 'previewing' : loop.status);
+  } else {
     loop.stop();
     const resized = view.width !== lastView?.width || view.height !== lastView?.height;
-    if (resized) engine.display.setSize(view.width, view.height);
+    if (resized) {
+      engine.display.setSize(view.width, view.height);
+      imageReady = false;
+    }
     const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
     const nextSettingsKey = photorealLoopSettingsKey(view.settings);
@@ -90,6 +139,13 @@ function run(view: PhotorealWorkerView): void {
       committed: engine.update(), environmentChanged, resized, sameLoopSettings, finished: finishedRevision === revision,
     });
     if (outcome === 'restart') loop.final.restart();
+    // A paused loop can still present late work of the old scene after the
+    // 'scene' message. The commit above drops pending work, so only an image
+    // presented from here on shows the new scene.
+    if (sceneReplaced) {
+      imageReady = false;
+      sceneReplaced = false;
+    }
     revision = view.revision;
     lastView = view;
     post({ type: 'environment', revision, ...environment.state });
@@ -103,11 +159,6 @@ function run(view: PhotorealWorkerView): void {
       post({ type: 'status', revision, status: 'finished' });
       return;
     }
-  } else if (finishedRevision === revision) {
-    // A pause can finish its last in-flight work without emitting a fresh
-    // status transition when the viewer comes back to the identical view.
-    post({ type: 'status', revision, status: 'finished' });
-    return;
   }
   loop.start();
 }
@@ -123,6 +174,8 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
         if (engine) {
           const { anchor, bounds } = data.scene;
           scene = { anchor, bounds };
+          imageReady = false;
+          sceneReplaced = true;
           // One scene object, meshes replaced in place: MuTracer then builds
           // only the added meshes' BLASes. A new object is a full scene switch.
           engine.scene ??= { meshes: [], lights: [environment.light], background: [0, 0, 0, 0] };

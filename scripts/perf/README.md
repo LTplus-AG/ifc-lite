@@ -8,6 +8,16 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Indexed curves in IFC2X3 export (#12611)
+
+The WASM engine fits the bundle limit with one shared STEP scanner body.
+The indexed-curve converter caches the generated point ID beside its source
+coordinates and writes references directly into the polyline. Closed curves
+and curves sharing a point list retain the same generated IDs. The before
+and after engines emitted identical STEP bytes for the Archicad house and
+the indexed-curve and attribute-edit cases. Size-optimizing the entire
+export crate more aggressively also fit, but slowed the house export.
+
 ## IFC2X3 custom CRS from a property set (#12296)
 
 The native worker-pool probe on FZK-Haus produced identical ordered mesh

@@ -86,7 +86,7 @@ export class SceneCompact {
   }
 
   /** Work for the next `drain`: queued meshes, or a demotion asked for mid-frame. */
-  get hasQueued(): boolean { return this.queue.length > 0 || this.demotionPages.size > 0 || this.lod !== null || this.retired !== null; }
+  get hasQueued(): boolean { return this.queue.length > 0 || this.demotionPages.size > 0 || this.lod !== null || this.retired !== null || !!this.trimAfterDrain; }
 
   /** Move `page`'s meshes (only those) to buckets at the next `drain`: a need found while a frame is drawn
    *  (a page that would have to be split into sub-batches), when the batch list must not change under it. */
@@ -147,10 +147,10 @@ export class SceneCompact {
       }
       demoted = this.demoteChosen(chosen, false) || demoted;
     }
-    if (this.queue.length === 0) return demoted;
+    if (this.queue.length === 0 && !this.trimAfterDrain) return demoted; // an owed trim whose meshes left the queue (a removal, a throw below) is paid here
     const mode = pageMode(this.scene);
-    // Until the probe settles, nothing is uploaded: a decode now would be for good.
-    if (mode === 'wait') return demoted;
+    // Until the probe settles nothing is uploaded or judged: a decode now would be for good (an owed trim of no page decodes nothing).
+    if (mode === 'wait' && (this.queue.length > 0 || this.store.size > 0)) return demoted;
     // A queued mesh may have changed since `take`: its geometry written, or its id, colour, origin or
     // model placement set. Judged again here, it goes to the bucket queue when a page no longer draws it.
     const counted = { ...this.decodes }; // a part-way failure requeues every mesh: its decodes are counted again at the next drain
@@ -158,11 +158,11 @@ export class SceneCompact {
     for (const mesh of this.queue) (this.pageable(mesh, mode) ? queue : decoded).push(mesh);
     this.queue = [];
     if (queue.length === 0) {
-      const trim = this.store.untrimmed && this.trimAfterDrain; // nothing paged: this stream's pages are trimmed now
-      this.trimAfterDrain = false; // (a later stream's are its own to trim)
-      this.toBuckets(decoded);
-      if (trim) this.trim(device, trim === 'restore' ? 'all' : undefined);
-      return true;
+      this.toBuckets(decoded); // first: a throw keeps the trim owed
+      const owed = this.trimAfterDrain; this.trimAfterDrain = false; // nothing paged: paid as an upload's drain pays it (a later stream's are its own)
+      const trims = owed && (this.store.untrimmed || (owed === 'judge' && this.store.size > 0 && mode === 'pages')); // f32 writes since a settle may move a group
+      if (trims) this.trim(device, owed === 'restore' ? 'all' : undefined);
+      return decoded.length > 0 || trims || demoted;
     }
     this.lod = null; // appended pages drop their parts; the next settle builds every page's again
     try {

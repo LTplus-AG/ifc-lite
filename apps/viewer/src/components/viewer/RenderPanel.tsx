@@ -13,19 +13,20 @@
  */
 
 import { useCallback, useContext, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Crosshair, RotateCcw, X } from 'lucide-react';
+import { Crosshair, Play, RotateCcw, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import '@/i18n/catalogues/render-panel.register';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { IconButton } from '@/components/ui/icon-button';
 import { PanelHostHeaderContext } from '@/lib/panels/DeferredPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { toggleRenderWithNotice } from '@/lib/photoreal/photoreal-controls';
 import { HdriPicker, NumberField, SettingSelect, SettingSwitch, Slider } from './render-panel-controls';
 import { RenderPanelIcon } from './render-panel-icon';
 import {
   photorealActive, photorealAvailable, photorealStats, subscribePhotoreal,
 } from '@/lib/photoreal/photoreal-host';
+import { useRenderAutoStart } from './useRenderAutoStart';
+import { photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import {
   getPhotorealHdriName, getPhotorealSettings,
   resetPhotorealSettings, subscribePhotorealSettings, updatePhotorealSettings,
@@ -58,16 +59,19 @@ function useRenderState() {
   const active = useSyncExternalStore(subscribePhotoreal, photorealActive, photorealActive);
   const stats = useSyncExternalStore(subscribePhotoreal, photorealStats, photorealStats);
   const available = useSyncExternalStore(subscribePhotoreal, photorealAvailable, photorealAvailable);
-  return { settings, hdriName, active, stats, available };
+  // A start on its way already counts: the button reads Stop and cancels it.
+  const requested = useSyncExternalStore(subscribePhotoreal, photorealRequested, photorealRequested);
+  return { settings, hdriName, active, requested, stats, available };
 }
 
 export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const { t } = useTranslation();
-  const { settings, hdriName, active, stats, available } = useRenderState();
+  const { settings, hdriName, active, requested, stats, available } = useRenderState();
   const set = (patch: Partial<PhotorealSettings>) => updatePhotorealSettings(patch);
   const L = PHOTOREAL_LIMITS;
   const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
   const hostHasHeader = useContext(PanelHostHeaderContext);
+  const settleAutoStart = useRenderAutoStart(available);
 
   return (
     <div className="flex h-full flex-col">
@@ -78,14 +82,17 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
         </>}
         <Button
           type="button"
-          variant="toggle"
-          size="segment"
-          aria-pressed={active}
-          disabled={!active && !available}
-          onClick={toggleRenderWithNotice}
-          className="font-semibold uppercase"
+          variant={requested ? 'outline' : 'default'}
+          size="sm"
+          disabled={!requested && !available}
+          onClick={() => {
+            settleAutoStart();
+            if (photorealRequested()) stopPhotorealLazily(); else void requestPhotorealStart();
+          }}
+          className="h-7 gap-1.5 px-2.5 font-semibold"
         >
-          {t('renderPanel.toggle')}
+          {requested ? <Square className="h-3 w-3 fill-current" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />}
+          {t(requested ? 'renderPanel.stop' : 'renderPanel.start')}
         </Button>
         {onClose && !hostHasHeader && (
           <IconButton label={t('renderPanel.close')} className="h-6 w-6" onClick={onClose}>
@@ -98,7 +105,8 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
         {active ? t(photorealStatusKey(stats), {
           samples: stats?.samples ?? 0,
           total: samples,
-        }) : t(available ? 'renderPanel.status.off' : 'renderPanel.status.unavailable')}
+        }) : requested ? t('renderPanel.status.preparing')
+          : t(available ? 'renderPanel.status.off' : 'renderPanel.status.unavailable')}
         {active && stats?.sunClamped && (
           <span className="block text-warning">{t('renderPanel.light.sunClamped')}</span>
         )}

@@ -258,6 +258,38 @@ describe('fail fast: never early', () => {
     expect(kinds(r.actions)).not.toContain('eject');
     expect(r.memory.batches[0].failures?.['early:100#1']?.rule).toContain('no signature');
   });
+
+  it('acts on an answered pr decision even when that tick fails to download the job log', () => {
+    const first = step(world({ prs: [p1], runs: [running([unknownJob])], memory: testing() }));
+    const m = structuredClone(first.memory);
+    m.decisions[0].answer = 'pr';
+    const unreadAgain = job('Docs site build (mkdocs --strict)', 'timed_out', {
+      failedStep: 'mkdocs build',
+      logError: { stage: 'logs-request', status: 500, detail: 'HTTP 500' },
+    });
+    const second = step(world({ now: T0 + 60_000, prs: [p1], runs: [running([unreadAgain])], memory: m }));
+    expect(kinds(second.actions)).toEqual(expect.arrayContaining(['eject', 'deleteRef', 'cancelRuns']));
+    expect(second.actions.find((a) => a.kind === 'eject')).toMatchObject({ evidence: expect.stringContaining('Docs site build (mkdocs --strict)') });
+    expect(second.memory.batches).toEqual([]);
+  });
+
+  it('keys early decisions per workflow run so a finished run reuses its own early answer while another run still runs', () => {
+    const run100 = running([unknownJob], { runId: 100 });
+    const run101 = run(TIP, [realJob], { runId: 101, status: 'in_progress' });
+    const first = step(world({ prs: [p1], runs: [run100, run101], memory: testing() }));
+    expect(first.actions.filter((a) => a.kind === 'requestDecision')).toHaveLength(2);
+    expect(first.memory.batches[0].failures?.['early:100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0001' });
+    expect(first.memory.batches[0].failures?.['early:101#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+    expect(first.memory.batches[0].failures?.['early:100#1,101#1']).toBeUndefined();
+
+    const m = structuredClone(first.memory);
+    m.decisions[0].answer = 'flake';
+    const done100 = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const second = step(world({ now: T0 + 120_000, prs: [p1], runs: [done100, run101], memory: m }));
+    expect(kinds(second.actions)).not.toContain('requestDecision');
+    expect(second.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(second.memory.batches[0].failures?.['100#1']).toMatchObject({ class: 'flake-suspect', action: 'rerun' });
+  });
 });
 
 describe('jobNameMatches', () => {

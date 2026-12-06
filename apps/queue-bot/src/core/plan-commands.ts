@@ -171,6 +171,9 @@ function resumeSafety(ctx: PlanContext, cmd: Command): string {
     mem.baseSha = world.base.sha;
     mem.baseEquivalent = null;
   }
+  for (const b of mem.batches) {
+    if (b.entries.some((e) => e.merged)) b.lastMergedAt = world.now;
+  }
   ctx.mutate({ kind: 'resume', scope: 'safety', reason: `safety pause lifted by ${cmd.author}` });
   const manual = mem.pause.manual ? ` The manual pause (${mem.pause.manual.reason}) is still on.` : '';
   return `Safety pause lifted (${was}). main is adopted at ${world.base.sha.slice(0, 7)}; batches on an older base are rebuilt.${manual}`;

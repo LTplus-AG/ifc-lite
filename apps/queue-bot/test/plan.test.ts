@@ -323,21 +323,97 @@ describe('plan scenarios across ticks', () => {
       w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
       w.memory.pause.safety = { kind: 'safety', cause: 'breaker', reason: 'infra failed twice', since: T0 };
 
-      t = tick({ ...w, now: T0 + 30 * 60_000, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      const resumedAt = T0 + 30 * 60_000;
+      t = tick({ ...w, now: resumedAt, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
       expect(t.actions.filter((a) => a.kind === 'deleteRef' || a.kind === 'mergeEntry')).toEqual([]);
       const pausedMem = t.next({}).memory;
       expect(pausedMem.batches).toHaveLength(1);
 
       t = tick({
         ...w,
-        now: T0 + 30 * 60_000,
+        now: resumedAt,
         prs: [two[1]],
         runs: [greenRun(sha('tip1'))],
         base: mainAt(sha('m1'), 't1'),
-        memory: resumeQueue(pausedMem, { scope: 'safety', baseSha: sha('m1') }),
+        memory: resumeQueue(pausedMem, { scope: 'safety', baseSha: sha('m1') }, resumedAt),
       });
       expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
       expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 't12' }));
+
+      const resumedMem = t.next({}).memory;
+      t = tick({
+        ...w,
+        now: resumedAt + LANDING_TIMEOUT_MS + 1000,
+        prs: [two[1]],
+        runs: [greenRun(sha('tip1'))],
+        base: mainAt(sha('m1'), 't1'),
+        memory: resumedMem,
+      });
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'alert', severity: 'info', text: expect.stringContaining('timed out while landing') }));
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [2] }));
+      expect(t.next({}).memory.batches.map((b) => b.id)).toEqual(['b-0002']);
+    });
+
+    it('drops a partly merged green batch that stalls past LANDING_TIMEOUT_MS without mergeRefused (e.g. repeated 429s)', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+
+      t = tick({ ...w, now: T0 + 5 * 60_000, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 't12' }));
+      expect(t.next({}).memory.batches).toHaveLength(1);
+
+      t = tick({ ...w, now: T0 + LANDING_TIMEOUT_MS + 1000, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'alert', severity: 'info', text: expect.stringContaining('timed out while landing') }));
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [2] }));
+      expect(t.next({}).memory.batches.map((b) => b.id)).toEqual(['b-0002']);
+    });
+
+    it('/queue resume safety refreshes lastMergedAt on a partly merged green batch past LANDING_TIMEOUT_MS', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      w.memory.pause.safety = { kind: 'safety', cause: 'breaker', reason: 'infra failed twice', since: T0 };
+
+      const resumedAt = T0 + 30 * 60_000;
+      t = tick({
+        ...w,
+        now: resumedAt,
+        prs: [two[1]],
+        runs: [greenRun(sha('tip1'))],
+        base: mainAt(sha('m1'), 't1'),
+        commands: [
+          {
+            commentId: 901,
+            target: 'control',
+            author: 'louistrue',
+            authorCanWrite: true,
+            body: '/queue resume safety',
+            grokRun: null,
+            createdAt: resumedAt - 1000,
+          },
+        ],
+      });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'resume', scope: 'safety' }));
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 't12' }));
+      const resumedMem = t.next({}).memory;
+      expect(resumedMem.batches[0]?.lastMergedAt).toBe(resumedAt);
     });
 
     it('skips early fail-fast on a partly merged batch whose checks still read pending', () => {

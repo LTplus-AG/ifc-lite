@@ -175,7 +175,7 @@ export async function executeControl(cmd: ControlCommand, d: ControlDeps): Promi
       // The explicit human lift of a safety pause: adopt main as it is now.
       const ref = await needClient().get<{ object: { sha: string } }>(`${api}/git/ref/heads/main`, { cache: false });
       const baseSha = ref.data.object.sha;
-      return { status: 200, body: { ok: true, adopted: baseSha, by }, memory: resumeQueue(d.memory, { scope: 'safety', baseSha }), poke: true, effect: `safety pause lifted; main adopted at ${baseSha.slice(0, 7)}` };
+      return { status: 200, body: { ok: true, adopted: baseSha, by }, memory: resumeQueue(d.memory, { scope: 'safety', baseSha }, d.now), poke: true, effect: `safety pause lifted; main adopted at ${baseSha.slice(0, 7)}` };
     }
     case 'grok-halt':
       return { status: 200, body: { ok: true, grokManagerEnabled: false, by }, overrides: { ...d.overrides, grokHalted: true } };

@@ -149,7 +149,7 @@ export function pauseQueue(memory: DoMemory, request: PauseRequest, now: Millis)
  */
 export type ResumeRequest = { scope: 'manual' } | { scope: 'safety'; baseSha: string };
 
-export function resumeQueue(memory: DoMemory, request: ResumeRequest): DoMemory {
+export function resumeQueue(memory: DoMemory, request: ResumeRequest, now?: Millis): DoMemory {
   const m = cloneMemory(memory);
   if (request.scope === 'manual') {
     m.pause.manual = null;
@@ -159,6 +159,11 @@ export function resumeQueue(memory: DoMemory, request: ResumeRequest): DoMemory 
   if (m.baseSha !== request.baseSha) {
     m.baseSha = request.baseSha;
     m.baseEquivalent = null;
+  }
+  if (now !== undefined) {
+    for (const b of m.batches) {
+      if (b.entries.some((e) => e.merged)) b.lastMergedAt = now;
+    }
   }
   return m;
 }

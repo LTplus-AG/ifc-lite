@@ -283,8 +283,10 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     const since = b.testingSince ?? b.createdAt;
     const age = world.now - since;
     // A batch that has started landing gets a dedicated landing timeout (`LANDING_TIMEOUT_MS`)
-    // instead of the 90-min test timeout: a merge past minute 89 still finishes, while an
-    // entry stuck indefinitely on a pending PR check cannot stall the queue forever.
+    // instead of the 90-min test timeout: a merge past minute 89 still finishes, while any
+    // non-safety-paused stall (pending PR signals or repeated HTTP 429s that do not record
+    // `mergeRefused`) drops instead of leaving `main` on an intermediate tree indefinitely.
+    // Safety-paused time is excluded because `resumeQueue` / `resumeSafety` refresh `lastMergedAt`.
     // A green batch not yet landing gets PASSED_WAIT_GRACE_MS past batch_timeout_min.
     const landing = b.entries.some((e) => e.merged);
     if (!landing && result?.state === 'passed' && notYet.size > 0 && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
@@ -307,7 +309,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       broken = true;
       continue;
     }
-    if (landing && !mem.pause.safety && (notYet.size > 0 || result?.state !== 'passed')) {
+    if (landing && !mem.pause.safety) {
       const landingSince = b.lastMergedAt ?? since + timeoutMs;
       if (world.now - landingSince > LANDING_TIMEOUT_MS) {
         ctx.emit({

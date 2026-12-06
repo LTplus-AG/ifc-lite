@@ -45,7 +45,8 @@ describe('photorealPresetForNames (#12436)', () => {
     ['Glass wool insulation', undefined],
     ['Wärmedämmung - weich', undefined],
     ['Water resistant plasterboard', undefined],
-    ['Glass Fibre Reinforced Concrete', undefined],
+    ['Glass Fibre Reinforced Concrete', 'concrete'],
+    ['Steel fibre reinforced concrete', 'concrete'],
     ['FOAMGLAS T4+', undefined],
     ['Fiberglass door', undefined],
     ['Clamp', undefined],
@@ -63,11 +64,18 @@ describe('photorealPresetForNames (#12436)', () => {
     assert.equal(photorealPresetForNames([]), undefined);
   });
 
-  it('lets an opt-out in any name rule out glazing from another', () => {
+  it('lets insulation in any name cancel every preset', () => {
     assert.equal(photorealPresetForNames(['Glass', 'Glass wool insulation']), undefined);
     assert.equal(photorealPresetForNames(['Glass wool insulation', 'Glass']), undefined);
-    assert.equal(photorealPresetForNames(['Water', 'Mineral wool']), undefined);
+    assert.equal(photorealPresetForNames(['Metal', 'Steinwolle 100mm']), undefined);
+    assert.equal(photorealPresetForNames(['Wood', 'Holzfaserdämmung']), undefined);
+  });
+
+  it('lets a composite in any name rule out only the look of its fibres', () => {
+    assert.equal(photorealPresetForNames(['Glass', 'Glass fibre board']), undefined);
     assert.equal(photorealPresetForNames(['Concrete', 'Fibre reinforced concrete C30/37']), 'concrete');
+    assert.equal(photorealPresetForNames(['Fibre reinforced concrete C30/37']), 'concrete');
+    assert.equal(photorealPresetForNames(['Wood fibre board']), 'timber');
   });
 });
 

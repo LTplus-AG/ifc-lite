@@ -15,8 +15,10 @@
  * lower case and split into letter tokens. A token matches a keyword exactly,
  * or ends with a compound head (`Stahlbeton` ends with `beton`, `Isolierglas`
  * with `glas`), which covers German and Dutch compounds. Short keywords never
- * match as suffixes (`clamp` is not a lamp). Insulation names opt out
- * entirely, so `Glaswolle` and `Glass wool` are not glazing.
+ * match as suffixes (`clamp` is not a lamp). Insulation opts the whole
+ * element out, so `Glaswolle` and `Glass wool` are not glazing. A glass-fibre
+ * composite rules out only the look of its fibres, so `Glass fibre reinforced
+ * concrete` is concrete.
  */
 
 export type PhotorealPresetId = 'glass' | 'metal' | 'concrete' | 'timber' | 'brick' | 'water' | 'emissive';
@@ -43,27 +45,32 @@ export const PHOTOREAL_PRESETS: Readonly<Record<PhotorealPresetId, PhotorealPres
   emissive: { metalness: 0, roughness: 0.9, emissive: true },
 };
 
-/** A preset, or `null` to opt the whole name out ("Glass wool" is insulation, not glazing). */
-type Target = PhotorealPresetId | null;
+/**
+ * A preset, or an opt-out: `insulation` cancels every preset of the element
+ * ("Glass wool" is not glazing, "Steinwolle" is not metal), and `composite`
+ * cancels the looks its fibres would give it (see `REINFORCEMENT`).
+ */
+type Target = PhotorealPresetId | 'insulation' | 'composite';
+
+/** Presets a fibre composite cannot take from its fibres: the matrix is what shows. */
+const REINFORCEMENT: ReadonlySet<PhotorealPresetId> = new Set(['glass', 'water', 'metal']);
 
 /**
  * `exact` keywords match a whole token. `heads` also match the end of a
  * compound token and are at least four letters long. `unless` words anywhere
- * in the name cancel that target only. Across tokens, the first match wins;
- * an opt-out anywhere wins over all of them.
+ * in the name cancel that target only. Across tokens, the first match wins.
  */
 const LEXICON: ReadonlyArray<{
   target: Target; exact: readonly string[]; heads?: readonly string[]; unless?: readonly string[];
 }> = [
+  // Mineral wool and cellular glass. Not "insulation" on its own: "Isolatie glas" is insulating glazing.
   {
-    target: null,
-    // Mineral wool and opaque glass-fibre composites (GFRC, GRP, FOAMGLAS). Not "insulation" on its
-    // own: "Isolatie glas" is insulating glazing. Every entry is a glazing look-alike, which is why an
-    // opt-out rules out only the transmissive presets in an element's other names.
-    exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass', 'fiberglass', 'fibreglass',
-      'fibre', 'fiber', 'grp'],
+    target: 'insulation',
+    exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'],
     heads: ['wolle', 'dammung', 'dammstoff'],
   },
+  // Glass- and steel-fibre composites (GRP, fibre reinforced concrete).
+  { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fibre', 'fiber', 'grp'] },
   {
     target: 'glass',
     exact: ['glazing', 'beglazing', 'verre', 'vitrage', 'vetro', 'vidrio'],
@@ -119,36 +126,49 @@ function tokenTarget(token: string): Target | undefined {
   return HEADS.find(([head]) => token.length > head.length && token.endsWith(head))?.[1];
 }
 
+/** What one name says: an insulation opt-out, a composite, and its presets in token order. */
+interface NameClass {
+  insulation: boolean;
+  composite: boolean;
+  presets: readonly PhotorealPresetId[];
+}
+
 /** Material names repeat across thousands of elements; classify each string once. */
-const byName = new Map<string, Target | undefined>();
+const byName = new Map<string, NameClass>();
 /** Bounds the memo across a long session of loaded and unloaded models. */
 const MAX_MEMOISED_NAMES = 4096;
 
-/** A name's preset, `null` when it opts out, or `undefined` when nothing matches. */
-function targetForName(name: string): Target | undefined {
-  if (byName.has(name)) return byName.get(name);
+function classify(name: string): NameClass {
+  const known = byName.get(name);
+  if (known) return known;
   if (byName.size >= MAX_MEMOISED_NAMES) byName.clear();
   const words = tokens(name);
   const targets = words.map(tokenTarget);
   const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));
-  const target = targets.includes(null)
-    ? null
-    : targets.find((target): target is PhotorealPresetId => !!target && !cancelled.has(target));
-  byName.set(name, target);
-  return target;
+  const named: NameClass = {
+    insulation: targets.includes('insulation'),
+    composite: targets.includes('composite'),
+    presets: targets.filter((target): target is PhotorealPresetId =>
+      !!target && target !== 'insulation' && target !== 'composite' && !cancelled.has(target)),
+  };
+  byName.set(name, named);
+  return named;
 }
 
 /**
  * The preset implied by an element's material names, in the caller's order
  * (`IfcMaterial.Category`, a classifying term, before the free-text `Name`).
- * The first name that matches wins. A name that opts out gets no preset, and
- * it also rules out the transmissive presets for the other names: a `Glass`
- * category does not make `Glass wool insulation` glazing, but a `Concrete`
- * category still makes `Glass fibre reinforced concrete` concrete.
+ * The first preset named wins. Insulation in any name cancels them all; a
+ * composite in any name rules out the looks of its fibres for every name, so
+ * a `Glass` category does not make `Glass fibre board` glazing.
  */
 export function photorealPresetForNames(names: Iterable<string | undefined>): PhotorealPresetId | undefined {
-  const targets = Array.from(names, (name) => (name ? targetForName(name) : undefined));
-  const optedOut = targets.includes(null);
-  return targets.find((target): target is PhotorealPresetId =>
-    !!target && !(optedOut && PHOTOREAL_PRESETS[target].transmissive));
+  const classes = Array.from(names, (name) => (name ? classify(name) : undefined));
+  if (classes.some((named) => named?.insulation)) return undefined;
+  const composite = classes.some((named) => named?.composite);
+  for (const named of classes) {
+    const preset = named?.presets.find((target) => !(composite && REINFORCEMENT.has(target)));
+    if (preset) return preset;
+  }
+  return undefined;
 }

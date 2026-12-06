@@ -62,6 +62,7 @@ it('Render shows only the current completed worker view and preserves the raster
   const pieces = [mesh, wall2];
   let geometryChanged: (() => void) | undefined;
   let cameraX = 0;
+  let orthoSize = 2;
   const renderer = Object.assign(Object.create(null) as Renderer, {
     getCanvas: () => raster,
     getScene: () => ({
@@ -80,7 +81,7 @@ it('Render shows only the current completed worker view and preserves the raster
       getUp: () => ({ x: 0, y: 1, z: 0 }),
       getFOV: () => Math.PI / 4,
       getProjectionMode: () => 'perspective',
-      getOrthoSize: () => 2,
+      getOrthoSize: () => orthoSize,
       getAspect: () => 1,
     }),
   });
@@ -122,6 +123,11 @@ it('Render shows only the current completed worker view and preserves the raster
   assert.equal(overlay.style.opacity, '1');
   assert.equal(raster.style.opacity, '0');
   assert.equal(photorealStats()?.presentedSceneRevision, 1);
+  const runsBefore = commands.length;
+  orthoSize = 9;
+  animation?.(500);
+  assert.equal(overlay.style.opacity, '1', 'the inactive ortho size keeps the perspective image (#12609)');
+  assert.equal(commands.length, runsBefore, 'and sends the worker nothing to trace');
 
   updatePhotorealSettings({ exposureEv: 1 });
   assert.equal(commands.at(-1)?.type, 'display');

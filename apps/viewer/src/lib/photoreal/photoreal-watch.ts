@@ -14,7 +14,7 @@
  *     put a different picture on screen than the one the user set up.
  */
 
-import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import { isEntityVisible, type Renderer, type RenderOptions } from '@ifc-lite/renderer';
 import { isPhotorealExcludedType } from './photoreal-merged-mesh.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
 
@@ -63,22 +63,25 @@ export function photorealContentKey(frame: WatchedOptions, geometryRevision: num
   return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}`;
 }
 
-/** Check indexed geometry without expanding instances or extracting ordinary batches. */
+/** Check indexed geometry without expanding instances or extracting merged batches. */
 export function hasPhotorealEntity(
-  scene: Pick<ReturnType<Renderer['getScene']>, 'hasMeshData' | 'isInstancedEntity' | 'getMeshDataPieces'>,
+  scene: Pick<ReturnType<Renderer['getScene']>, 'hasMeshData' | 'isInstancedEntity' | 'getMeshDataPieceList' | 'getMeshDataPieces'>,
   id: number,
   ownerType: NonNullable<PhotorealVisibility['ownerType']>,
 ): boolean {
   if (!scene.hasMeshData(id) && !scene.isInstancedEntity(id)) return false;
   if (!isPhotorealExcludedType(ownerType(id))) return true;
-  // A typed flat piece takes precedence over its owner type. Extracted
-  // merged pieces and materialized instances carry no IFC type.
-  return scene.getMeshDataPieces(id)?.some(
-    (piece) => !!piece.ifcType && !isPhotorealExcludedType(piece.ifcType) && piece.geometryClass !== 2,
+  // A typed flat piece takes precedence over its owner type. A merged batch
+  // carries only a representative type, so it says nothing about this owner.
+  // An adapter without the stored list falls back to extracted pieces, which
+  // carry no IFC type for a merged batch.
+  const pieces = scene.getMeshDataPieceList ? scene.getMeshDataPieceList(id) : scene.getMeshDataPieces(id);
+  return pieces?.some(
+    (piece) => !piece.entityIds?.length && !!piece.ifcType && !isPhotorealExcludedType(piece.ifcType) && piece.geometryClass !== 2,
   ) ?? false;
 }
 
-/** Compare a small visibility edit against the scene's indexed owner IDs. */
+/** Compare a small visibility edit by effective visibility against the scene's indexed owner IDs. */
 function visibilityMayChange(
   previous: WatchedOptions,
   next: WatchedOptions,
@@ -97,7 +100,8 @@ function visibilityMayChange(
     if (from === to) return false;
     for (const id of from ?? []) {
       if (remainingVisits-- === 0) return true;
-      if (!to?.has(id) && hasEntity(id)) return true;
+      // Hiding an element outside the isolation set changes nothing on screen.
+      if (!to?.has(id) && isEntityVisible(id, previous.hiddenIds, previous.isolatedIds) !== isEntityVisible(id, next.hiddenIds, next.isolatedIds) && hasEntity(id)) return true;
     }
     return false;
   };

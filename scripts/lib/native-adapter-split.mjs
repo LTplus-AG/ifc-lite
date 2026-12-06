@@ -185,7 +185,7 @@ export function splitProblems(text) {
         if (!s || !has(s, 'continue-on-error: true')) out.push(`${WORKFLOW}: split job ${id} must run lane step ${step} with continue-on-error (the job's other lanes still report; the verdict step fails the job)`);
       }
       const verdict = steps(block).find((t) => has(t, 'id: verdict'));
-      if (!verdict || !has(verdict, 'if: always()') || !verdict.includes(`node scripts/native-adapter-split.mjs verdict --job ${id}`) || !has(block, `verdict: \${{ steps.verdict.outputs.verdict }}`) || has(verdict, 'continue-on-error: true')) {
+      if (!verdict || !has(verdict, 'if: always()') || !verdict.includes(`node scripts/native-adapter-split.mjs verdict --job ${id}`) || !has(block, `verdict: \${{ steps.verdict.outputs.verdict }}`) || /^\s*continue-on-error:/m.test(verdict)) {
         out.push(`${WORKFLOW}: split job ${id} must end with an if: always() step id verdict running scripts/native-adapter-split.mjs verdict --job ${id}, published as the job output verdict, and that step must not be continue-on-error (it exits non-zero when a lane it owns failed)`);
       }
     }
@@ -194,18 +194,18 @@ export function splitProblems(text) {
   // A named list dropped pkg-diff, which the viewer build imports.
   const wasmUpload = steps(jobBlock(text, 'na-wasm')).find((t) => has(t, 'name: na-split-wasm-pkg'));
   if (!wasmUpload || !has(wasmUpload, 'path: packages/wasm/pkg*') || !has(wasmUpload, 'include-hidden-files: true')) out.push(`${WORKFLOW}: na-wasm must hand over every bundle build-wasm.sh writes (path: packages/wasm/pkg*, include-hidden-files: true) as na-split-wasm-pkg`);
-  const viewer = jobBlock(text, 'na-viewer');
-  const engine = steps(viewer).find((t) => has(t, 'name: cli-retained-engine'));
-  const dist = steps(viewer).find((t) => has(t, 'name: cli-dist'));
+  const viewerUploads = steps(jobBlock(text, 'na-viewer')).filter((t) => /\buses: actions\/upload-artifact@/.test(t));
+  const engine = viewerUploads.find((t) => has(t, 'name: cli-retained-engine'));
+  const dist = viewerUploads.find((t) => has(t, 'name: cli-dist'));
   if (!engine || !has(engine, 'include-hidden-files: true') || !has(engine, 'path: ${{ runner.temp }}/cli-retained-engine')) {
     out.push(`${WORKFLOW}: na-viewer must upload cli-retained-engine (path: \${{ runner.temp }}/cli-retained-engine, include-hidden-files: true); browser-corpus downloads that artifact`);
   }
   if (!dist || !has(dist, 'path: packages/cli/dist')) out.push(`${WORKFLOW}: na-viewer must upload cli-dist (path: packages/cli/dist); browser-corpus downloads that artifact`);
   // An executed run: line, not a comment or an echo that only names the command. Not continue-on-error: the job is the verdict.
   const judge = jobBlock(text, SPLIT_JUDGE) ?? '';
-  const judgeStep = steps(judge).find((t) => /native-adapter-split\.mjs judge/.test(t));
-  if (!/^ {8}run: node scripts\/native-adapter-split\.mjs judge\s*$/m.test(judge) || !judgeStep || has(judgeStep, 'continue-on-error: true') || !has(judgeStep, 'if: always()')) {
-    out.push(`${WORKFLOW}: ${SPLIT_JUDGE} must run scripts/native-adapter-split.mjs judge in an if: always() step that is not continue-on-error (success only if every lane job succeeded, skipped included)`);
+  const judgeStep = steps(judge).find((t) => /^ {8}run: node scripts\/native-adapter-split\.mjs judge\s*$/m.test(t));
+  if (!judgeStep || /^\s*continue-on-error:/m.test(judgeStep) || !has(judgeStep, 'if: always()') || !has(judgeStep, 'NEEDS_JSON: ${{ toJSON(needs) }}')) {
+    out.push(`${WORKFLOW}: ${SPLIT_JUDGE} must run scripts/native-adapter-split.mjs judge in an if: always() step with NEEDS_JSON: \${{ toJSON(needs) }} and no continue-on-error (success only if every lane job succeeded, skipped included)`);
   }
   return out;
 }

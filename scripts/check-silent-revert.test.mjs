@@ -339,6 +339,8 @@ test("Mergify's `Merge of PR <n>` subject names the queued PR too (#12854)", () 
   assert.match(silent.err, /Judged on the declarations of queued #105/);
   const hashed = run(batchIncident([['feat', 'Merge of PR #105']]), BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
   assert.equal(hashed.code, 0, hashed.err);
+  const bare = run(batchIncident([['feat', 'Merge of 105']]), BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
+  assert.equal(bare.code, 2, bare.err);
 });
 
 test('only a draft opened by Mergify on its own branch reads other PRs', () => {

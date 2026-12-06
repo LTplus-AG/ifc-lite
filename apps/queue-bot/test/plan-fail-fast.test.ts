@@ -14,9 +14,9 @@ import { jobNameMatches } from '../src/core/glob.js';
 import { step } from '../src/core/plan.js';
 import type { Action, DoMemory, JobState, RunState, Verdict } from '../src/core/world.js';
 import { failFastPolicy } from './fixtures/fail-fast-jobs.js';
-import { REQUIRED, T0, admitted, batch, job, memory, pr, run, world as baseWorld } from './helpers.js';
+import { REQUIRED, T0, admitted, batch, job, memory, policy, pr, run, world as baseWorld } from './helpers.js';
 
-/** Worlds here run with fail fast on (the committed policy leaves `fail_fast_jobs` out). */
+/** Worlds here run with fail fast on, whether or not the committed policy sets `fail_fast_jobs`. */
 const world: typeof baseWorld = (over = {}) => baseWorld({ policy: failFastPolicy(), ...over });
 const p1 = pr(1);
 const b1 = batch('b-0001', p1);
@@ -106,8 +106,8 @@ describe('fail fast: an early unknown failure', () => {
 });
 
 describe('fail fast: never early', () => {
-  it('does nothing with the committed policy, which lists no fail-fast jobs', () => {
-    const r = step(baseWorld({ switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([realJob])], memory: testing() }));
+  it('does nothing when the policy lists no fail-fast jobs', () => {
+    const r = step(baseWorld({ policy: policy((p) => (p.queueRef.failFastJobs = [])), switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([realJob])], memory: testing() }));
     expect(kinds(r.actions)).not.toContain('eject');
     expect(kinds(r.actions)).not.toContain('cancelRuns');
   });

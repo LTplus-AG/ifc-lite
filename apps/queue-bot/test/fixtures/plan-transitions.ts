@@ -639,7 +639,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       { kind: 'deleteRef', name: 'queue/main/b-0001' },
     ],
   },
-  // --- fail fast (queue_ref.fail_fast_jobs; FAIL_FAST_JOBS, the committed key is absent) ---
+  // --- fail fast (queue_ref.fail_fast_jobs = FAIL_FAST_JOBS, whatever the committed policy says) ---
   {
     name: 'fail fast: a gated job failing with no signature asks classify_unknown now, as the aggregate would at the end',
     world: () => world({ policy: failFastPolicy(), prs: [p1], runs: [running(b1.refSha ?? '', [perfFail, job(NATIVE, null)])], memory: testing() }),
@@ -782,8 +782,8 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['eject', 'deleteRef', 'cancelRuns', 'requestDecision'],
   },
   {
-    name: 'fail fast is off with the committed policy (no fail_fast_jobs key)',
-    world: () => world({ switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running(b1.refSha ?? '', [perfFail])], memory: testing() }),
+    name: 'fail fast is off with an empty or absent fail_fast_jobs list',
+    world: () => world({ policy: policy((p) => (p.queueRef.failFastJobs = [])), switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running(b1.refSha ?? '', [perfFail])], memory: testing() }),
     excludes: ['eject', 'deleteRef', 'cancelRuns', 'requestDecision'],
   },
   {

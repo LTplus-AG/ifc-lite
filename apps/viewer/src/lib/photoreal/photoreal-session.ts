@@ -149,8 +149,8 @@ export class PhotorealSession {
   /**
    * Stop tracing but keep the worker, its GPU device and the traced scene,
    * so resume() can show an image again without rebuilding them. Geometry
-   * events are still counted and a scheduled rebuild completes: resume()
-   * traces the scene as it is now.
+   * events are still counted and a scheduled rebuild completes. A scene
+   * that changes while parked is not resumed: a fresh start checks it.
    */
   park(): void {
     this.parked = true;
@@ -172,6 +172,9 @@ export class PhotorealSession {
     if (!this.parked || !this.parkable) return false;
     const { renderer } = this.options;
     if (this.readBlocker(this.options.renderOptions())) return false;
+    // Geometry or visibility changed while parked: a fresh start collects
+    // the scene and rejects an empty one before Render turns on.
+    if (this.scene.rebuilding || this.scene.content.key !== this.scene.readKey()) return false;
     this.parked = false;
     // Settings, light and size may have changed while parked.
     this.applySettings();
@@ -179,8 +182,7 @@ export class PhotorealSession {
     this.resizeObserver?.observe(renderer.getCanvas());
     const camera = readViewerCamera(renderer);
     this.lastCameraKey = camera.key;
-    // A changed scene rebuilds as during tracing; an unchanged view shows
-    // its finished image again at once.
+    // An unchanged view shows its finished image again at once.
     if (this.checkInvalidated()) return false;
     this.syncTracing(camera);
     this.watchCamera();

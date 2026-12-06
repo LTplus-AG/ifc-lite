@@ -228,27 +228,32 @@ it('Render follows the camera live, keeps its image through light edits and neve
   assert.equal(raster.style.opacity, '');
   assert.equal(commands.at(-1)?.type, 'pause');
   const scenesBefore = commands.filter(({ type }) => type === 'scene').length;
-
-  // Render again resumes it at once: no new worker, and the rebuild that was
-  // pending at the stop has delivered the scene as it is now.
-  await startPhotoreal();
-  assert.equal(workersCreated, 1, 'the parked worker is reused');
+  // The rebuild pending at the stop still delivers the scene as it is now.
   t.mock.timers.tick(200);
   await Promise.resolve();
   await Promise.resolve();
-  animation?.(1100);
   const scenesAfter = commands.filter(({ type }) => type === 'scene');
   assert.ok(scenesAfter.length > scenesBefore, 'the change made before the stop is traced');
   const resumedScene = scenesAfter.at(-1);
   assert.equal(resumedScene?.type, 'scene');
   assert.equal(resumedScene.scene.groups.length, 1);
   assert.deepEqual(resumedScene.scene.groups[0].positions, wall3.positions);
+
+  // Render again resumes it at once: no new worker.
+  await startPhotoreal();
+  assert.equal(workersCreated, 1, 'the parked worker is reused');
+  animation?.(1100);
   const resumedRun = commands.at(-1);
   assert.equal(resumedRun?.type, 'run', 'a resumed session traces again');
   worker.reply({ type: 'status', revision: resumedRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
 
+  // Everything hidden while parked: Render starts fresh and rejects the
+  // empty scene before it turns on, as a first start does.
   stopPhotoreal();
+  frame = { ...frame, hiddenIds: new Set([1, 3]) };
+  await assert.rejects(startPhotoreal(), (error: Error & { blocker?: string }) => error.name === 'PhotorealBlockedError' && error.blocker === 'empty');
+  assert.equal(workersCreated, 2, 'a changed scene is not resumed');
   resetPhotorealSettings();
 });
 

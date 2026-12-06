@@ -293,8 +293,9 @@ pub fn assert_matches_pin() {
     revolve_cases(&mut actual);
     assert!(
         actual == EXPECTED.replace("\r\n", "\n"),
-        "geometry op output moved on {}; re-pin only an intended change and \
-         re-run the wasm32 legs (docs/architecture/wasm32-op-parity.md). \
+        "geometry op output moved on {}; check no IFC_LITE_* geometry env \
+         override is set, re-pin only an intended change and re-run the wasm32 \
+         legs (docs/architecture/wasm32-op-parity.md). \
          Actual lines:\n{actual}",
         std::env::consts::ARCH,
     );

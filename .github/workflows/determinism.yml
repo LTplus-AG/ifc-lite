@@ -105,10 +105,15 @@ jobs:
       # exact_predicate_determinism pins exact-predicate signs across
       # platforms; geometry_correctness_harness asserts the committed
       # x86_64-generated .snap files byte-for-byte against the pure-Rust
-      # exact kernel (the only CSG kernel since M9). wasm32_op_parity pins
-      # the ifcx-param geometry ops (docs/architecture/wasm32-op-parity.md).
+      # exact kernel (the only CSG kernel since M9).
       - name: Determinism tests (exact predicates + snapshot parity)
-        run: cargo test -p ifc-lite-geometry --test exact_predicate_determinism --test geometry_correctness_harness --test wasm32_op_parity
+        run: cargo test -p ifc-lite-geometry --test exact_predicate_determinism --test geometry_correctness_harness
+
+      # The geometry op parity pin is asserted by every target, wasm32
+      # included (docs/architecture/wasm32-op-parity.md).
+      - name: Geometry op parity (native)
+        if: ${{ !cancelled() }}
+        run: cargo test -p ifc-lite-geometry --test wasm32_op_parity
 
       # Mesh-output determinism manifest: the SAME x86_64-pinned manifest
       # (rust/processing/tests/manifests/mesh_determinism.json) asserted on

@@ -13,7 +13,9 @@ vertex and triangle counts, FNV-1a hashes of the exact `f32` bits of positions
 and normals and of the `u32` indices, and the failure flags
 (`ClippingProcessor::take_failures()` reasons, `kernel::budget::tripped()`).
 Every target asserts the same pinned file, `tests/wasm32_op_parity.expected`,
-so any wasm32 line that differs from native fails.
+so any wasm32 line that differs from native fails. The pin is absolute, not a
+native-vs-wasm32 diff, because no single run sees both targets: each leg can
+only compare itself with a recorded value, as `mesh_determinism` does.
 
 Inputs are built without trig except where a case says so: boxes, rotations by
 the exact 0.6/0.8 cosine/sine pair, and literal profile points.

@@ -26,6 +26,7 @@ name: SDK canary
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packages/a2ui/**'
       - 'packages/ai/**'
@@ -95,6 +96,10 @@ env:
 jobs:
   canary:
     name: Run canary bundles
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ${{ (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted')))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
 

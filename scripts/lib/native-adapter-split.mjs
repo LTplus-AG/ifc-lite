@@ -38,7 +38,7 @@ export const SPLIT_COMPARE = 'na-split-compare';
 export const SPLIT_JOBS = [...SPLIT_LANE_JOBS, SPLIT_JUDGE, SPLIT_COMPARE];
 
 /** The monolith's opt-in gate, whitespace collapsed (check-native-adapter-triggers.mjs holds its exact lines). */
-export const OPT_IN_GATE = "(!inputs.bisect_sha || inputs.bisect_adapter) && ( inputs.batch == true || github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') && (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')))";
+export const OPT_IN_GATE = "(!inputs.bisect_sha || inputs.bisect_adapter) && ( inputs.batch == true || github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')))";
 /** Shadow only: not on a batch, not on a bisect probe, and only when switched on. */
 export const SHADOW_GATE = "inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'";
 

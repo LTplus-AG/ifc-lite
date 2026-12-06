@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Let a rate coarser than the sequence sample a single frame: frame 0 then lands the end and the opening-camera test must go red.",
+  "key": "apps/viewer/src/lib/presentation/presentation-path.ts",
+  "mutation": "tests/evidence/12438-presentation-path/frame-floor.oracle.patch",
+  "test": "apps/viewer/src/lib/presentation/presentation-path.test.ts"
+}

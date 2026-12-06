@@ -329,6 +329,20 @@ test('a Mergify draft is judged on the queued PR behind it, read live', () => {
   assert.equal(labelled.code, 0, labelled.err);
 });
 
+test("Mergify's `Merge of PR <n>` subject names the queued PR too (#12854)", () => {
+  const repo = batchIncident([['feat', 'Merge of PR 105']]);
+  const declared = run(repo, BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
+  assert.equal(declared.code, 0, declared.err);
+  assert.match(declared.out, /queued #105 behind Mergify draft #900/);
+  const silent = run(repo, BATCH, fakeGhByPr({ 900: draft(), 105: source() }));
+  assert.equal(silent.code, 1, silent.err);
+  assert.match(silent.err, /Judged on the declarations of queued #105/);
+  const hashed = run(batchIncident([['feat', 'Merge of PR #105']]), BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
+  assert.equal(hashed.code, 0, hashed.err);
+  const bare = run(batchIncident([['feat', 'Merge of 105']]), BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
+  assert.equal(bare.code, 2, bare.err);
+});
+
 test('only a draft opened by Mergify on its own branch reads other PRs', () => {
   const repo = batchIncident();
   for (const over of [
@@ -361,7 +375,7 @@ test('a draft whose sources cannot be read exits 2, and a clean one reads none',
   assert.match(unread.err, /could not read PR #105/);
   const unknown = run(batchIncident([['feat', 'hand-made merge']]), BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
   assert.equal(unknown.code, 2, unknown.err);
-  assert.match(unknown.err, /not a `Merge of #N` commit/);
+  assert.match(unknown.err, /not a `Merge of PR N` or `Merge of #N` commit/);
 
   const repo = newRepo();
   save(repo, { 'a.txt': v('a', 0) }, 'init');

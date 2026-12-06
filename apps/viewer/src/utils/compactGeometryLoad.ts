@@ -47,8 +47,8 @@ export interface CacheLookupFacts {
  * - the compact entry, first, when the load is a compact load, the entry exists and the compact code is available
  *   (its meshes page again on reopen, which needs that code; a federated, small-tier or no-pool load never reads it);
  * - the f32 entry, whenever it exists: it holds no compact rows, so any load serves it, as f32 meshes.
- * The choice is made from what the lookup knows, before any decode: an entry served but then rejected by its decode
- * (a corrupt payload) is deleted and the load parses (`loadFromCache`); it does not fall back to the next entry.
+ * The choice is made before any decode. An entry served but then rejected by its decode (a corrupt payload) is deleted
+ * (`loadFromCache`), and the loader looks up again, so the next entry in this order is served before the load parses.
  * Only a miss writes, under the key of the records its parse returned (`-cg` only if it made compact rows). So an f32
  * entry is never upgraded in place: a compact load keeps serving it until it stops serving (the file changes or fails
  * its source check, the entry fails to decode, the cache format moves, or site data is cleared), and the parse after
@@ -66,17 +66,20 @@ export function servableCacheEntries({ compactLoad, codeAvailable, compactEntry,
  * the compact entry only for a compact load, asks for the compact code (`compactSize`, the load's one outcome) only
  * when that entry exists, and reads the f32 entry only when the compact one is not served: the f32 entry is last in
  * the order, so it changes nothing before then. A load serving f32 never waits on the compact code unless a compact
- * entry was there to try.
+ * entry was there to try. `rejected` is the key of an entry this load already served and its decode rejected: that
+ * entry counts as absent (and is not read) even if it is still stored, so the next servable entry is found.
  */
 export async function findServableCacheEntry<T>(
   compactLoad: boolean,
   keyFor: (compactRecords: boolean) => string,
   read: (key: string) => Promise<T | null>,
   compactSize: () => Promise<number | undefined>,
+  rejected?: string,
 ): Promise<{ entry: T | null; key: string }> {
-  const compact = compactLoad ? await read(keyFor(true)) : null;
+  const readUnrejected = (key: string) => (key === rejected ? Promise.resolve(null) : read(key));
+  const compact = compactLoad ? await readUnrejected(keyFor(true)) : null;
   const codeAvailable = compact !== null && isCompactCellSize(await compactSize());
-  const f32 = compact !== null && codeAvailable ? null : await read(keyFor(false));
+  const f32 = compact !== null && codeAvailable ? null : await readUnrejected(keyFor(false));
   const [served] = servableCacheEntries({ compactLoad, codeAvailable, compactEntry: compact !== null, f32Entry: f32 !== null });
   if (served === 'compact') return { entry: compact, key: keyFor(true) };
   if (served === 'f32') return { entry: f32, key: keyFor(false) };

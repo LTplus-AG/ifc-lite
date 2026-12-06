@@ -126,19 +126,22 @@ describe('the cache entries a load can serve (servableCacheEntries)', () => {
 
 /**
  * The loader's cache path for one load past the tier, over the whole matrix: compact code {available, failed, stalled}
- * × worker pool {yes, no} × entries already cached {none, -cg, f32, both} × what the parse returns {compact records,
- * encoder refused}. It runs as `useIfcLoader` does: the lookup (`findServableCacheEntry`, with the load's one compact
- * outcome), a hit served as is, a miss parsed with the engine taking that same outcome, the write keyed and
- * `compact_records` reported from the records returned (`compactRecordsSeen`), then a reopen in the same environment.
+ * × worker pool {yes, no} × entries already cached {none, -cg, f32, both, a corrupt -cg alone or beside f32} × what the
+ * parse returns {compact records, encoder refused}. It runs as `useIfcLoader` does: the lookup (`findServableCacheEntry`,
+ * with the load's one compact outcome); a served entry its decode rejects deleted and the lookup run again, once per key
+ * (only a compact entry has one behind it); a hit served as is; a miss parsed with the engine taking that same outcome,
+ * the write keyed and `compact_records` reported from the records returned (`compactRecordsSeen`); then a reopen in the
+ * same environment.
  */
 type Code = 'available' | 'failed' | 'stalled';
-type Entries = 'none' | '-cg' | 'f32' | 'both';
+type Entries = 'none' | '-cg' | 'f32' | 'both' | 'corrupt -cg' | 'corrupt -cg + f32';
 type Key = '-cg' | 'f32';
 /**
  * [code, pool, entries, keys the lookup reads, entry served, write key if the parse makes compact records, write key if
  * the encoder refuses every mesh]; a hit writes nothing. The rules: a compact entry is served only with a pool and the
  * compact code; an f32 entry is served by any load; a miss writes the key of what its parse returned (`-cg` only with a
- * pool, the code and a compact row). The f32 key is read only when the compact entry is not served.
+ * pool, the code and a compact row). The f32 key is read only when the compact entry is not served. A served entry
+ * that fails to decode is deleted and the next servable entry is tried before a parse.
  */
 const MATRIX: Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key | null]> = [
   ['available', true, 'none', ['-cg', 'f32'], null, '-cg', 'f32'],
@@ -153,19 +156,41 @@ const MATRIX: Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key 
   ['stalled', true, '-cg', ['-cg', 'f32'], null, 'f32', 'f32'],
   ['stalled', true, 'f32', ['-cg', 'f32'], 'f32', null, null],
   ['stalled', true, 'both', ['-cg', 'f32'], 'f32', null, null],
+  // r4813414875: a served -cg entry its decode rejects is deleted, and the lookup runs again for the next servable entry.
+  ['available', true, 'corrupt -cg', ['-cg', 'f32'], null, '-cg', 'f32'], // the retry skips the rejected key
+  ['available', true, 'corrupt -cg + f32', ['-cg', 'f32'], 'f32', null, null],
+  ...(['failed', 'stalled'] as const).flatMap((code): Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key | null]> => [
+    [code, true, 'corrupt -cg', ['-cg', 'f32'], null, 'f32', 'f32'], // without the code the corrupt entry is never served, so never decoded
+    [code, true, 'corrupt -cg + f32', ['-cg', 'f32'], 'f32', null, null],
+  ]),
   ...(['available', 'failed', 'stalled'] as const).flatMap((code): Array<[Code, boolean, Entries, Key[], Key | null, Key | null, Key | null]> => [
     [code, false, 'none', ['f32'], null, 'f32', 'f32'], // no pool: f32 throughout, the compact code never fetched
     [code, false, '-cg', ['f32'], null, 'f32', 'f32'],
     [code, false, 'f32', ['f32'], 'f32', null, null],
     [code, false, 'both', ['f32'], 'f32', null, null],
+    [code, false, 'corrupt -cg', ['f32'], null, 'f32', 'f32'],
+    [code, false, 'corrupt -cg + f32', ['f32'], 'f32', null, null],
   ]),
 ];
+
+describe('a lookup after a rejected entry (findServableCacheEntry, `rejected`)', () => {
+  const keyFor = (compact: boolean) => (compact ? 'k-cg' : 'k');
+  it('counts the rejected entry as absent even if its delete failed, so the next servable entry is served', async () => {
+    const stored: Record<string, string> = { 'k-cg': 'corrupt compact rows, still stored', k: 'f32 meshes' };
+    const reads: string[] = [];
+    const read = async (key: string) => { reads.push(key); return stored[key] ?? null; };
+    const lookup = await findServableCacheEntry(true, keyFor, read, async () => COMPACT_CELL_METRES, 'k-cg');
+    assert.deepEqual(lookup, { entry: 'f32 meshes', key: 'k' }, 'the f32 entry, not the rejected compact one again');
+    assert.deepEqual(reads, ['k'], 'the rejected entry is not read');
+  });
+});
 
 describe('the cache key matrix: lookup order, served entry, write key and compact_records', () => {
   const keyFor = (compact: boolean) => buildGeometryCacheKey(LARGE, 'abc', false, undefined, false, undefined, compact);
   const name = (key: string): Key => (key === keyFor(true) ? '-cg' : 'f32');
   const f32Mesh = () => ({ positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) } as unknown as MeshData);
   const PAYLOAD: Record<Key, string> = { '-cg': 'compact rows', f32: 'f32 meshes' };
+  const CORRUPT = 'corrupt compact rows';
   const LOAD_CODE: Record<Code, () => Promise<number>> = {
     available: async () => COMPACT_CELL_METRES,
     failed: () => Promise.reject(new Error('chunk 404')),
@@ -180,7 +205,8 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
         t.mock.timers.enable({ apis: ['setTimeout'] });
         const stored = new Map<string, string>();
         if (entries === '-cg' || entries === 'both') stored.set(keyFor(true), PAYLOAD['-cg']);
-        if (entries === 'f32' || entries === 'both') stored.set(keyFor(false), PAYLOAD.f32);
+        if (entries.startsWith('corrupt')) stored.set(keyFor(true), CORRUPT);
+        if (entries === 'f32' || entries === 'both' || entries === 'corrupt -cg + f32') stored.set(keyFor(false), PAYLOAD.f32);
         const keysRead: string[] = [];
         const read = async (key: string) => { keysRead.push(key); return stored.get(key) ?? null; };
 
@@ -202,7 +228,17 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
           const compactLoad = compactGeometryExpected('primary', LARGE, options);
           const sizeForLoad = compactCellSizeOnce('primary', LARGE, options);
           keysRead.length = 0;
-          const lookup = await settle(findServableCacheEntry(compactLoad, keyFor, read, sizeForLoad));
+          let hit: { entry: string | null; key: string } = { entry: null, key: '' };
+          for (let rejected = ''; ;) { // the loader's lookup loop
+            const lookup = await settle(findServableCacheEntry(compactLoad, keyFor, read, sizeForLoad, rejected));
+            if (lookup.entry !== null) {
+              if (lookup.entry !== CORRUPT) { hit = lookup; break; }
+              stored.delete(lookup.key); // `loadFromCache` deletes an entry its decode rejects
+            }
+            if (lookup.entry === null || name(lookup.key) !== '-cg') break;
+            rejected = lookup.key;
+          }
+          const lookup = hit;
           const lookupReads = keysRead.map(name);
           if (lookup.entry !== null) return { lookupReads, lookup, write: null, telemetry: { load_path: 'cache' }, fetches, waits };
           const size = await settle(sizeForLoad()); // engine init
@@ -220,7 +256,7 @@ describe('the cache key matrix: lookup order, served entry, write key and compac
         assert.equal(first.write, write, 'write key');
         assert.deepEqual(first.telemetry, write === null ? { load_path: 'cache' } : { load_path: 'wasm', compact_records: write === '-cg' }, 'telemetry follows the records returned');
         // The compact code is fetched only by a pool load that needs it (a compact entry to try, or a parse), and waited on at most once.
-        const needsCode = pool && (entries === '-cg' || entries === 'both' || served === null);
+        const needsCode = pool && (entries.includes('-cg') || entries === 'both' || served === null);
         assert.equal(first.fetches, needsCode ? 1 : 0, 'compact code fetches');
         assert.equal(first.waits, needsCode && code === 'stalled' ? 1 : 0, 'one 10 s wait at most');
         const reopen = await load();

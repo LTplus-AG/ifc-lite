@@ -167,7 +167,7 @@ test('losing the opt-in label gate or the labeled type is reported', (context) =
 
 test('dropping the draft skip or the ready_for_review type is reported', (context) => {
   const draftsRun = copyTree(context);
-  mutate(draftsRun, (t) => t.replace('      github.event.pull_request.draft != true &&\n', ''));
+  inVerdict(draftsRun, '      github.event.pull_request.draft != true &&\n', '');
   assert.ok(audit(draftsRun).some((f) => f.includes('must keep its opt-in gate')));
   const noReady = copyTree(context);
   mutate(noReady, (t) => t.replace('types: [opened, synchronize, reopened, labeled, ready_for_review]', 'types: [opened, synchronize, reopened, labeled]'));

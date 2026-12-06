@@ -225,45 +225,75 @@ fn walking_surface_is_continuous(
         }
         let mut before = f64::NEG_INFINITY;
         let mut after = f64::NEG_INFINITY;
-        let mut near_before = f64::NEG_INFINITY;
-        let mut near_after = f64::NEG_INFINITY;
         *budget = budget.checked_sub(active.len()).ok_or(PortalRefusal::WorkLimit)?;
-        active.retain(|&[[start, low], [end, high]]| {
+        active.retain(|&segment @ [[start, _], [end, _]]| {
             if end < x - SEAM_TOLERANCE {
                 return false;
             }
-            let position = x.clamp(start, end);
-            let z = low + (high - low) * (position - start) / (end - start);
-            if start < x {
-                if end >= x {
+            if start <= x && end >= x {
+                let z = section_elevation(segment, x);
+                if start < x {
                     before = before.max(z);
-                } else {
-                    near_before = near_before.max(z);
                 }
-            }
-            if end > x {
-                if start <= x {
+                if end > x {
                     after = after.max(z);
-                } else {
-                    near_after = near_after.max(z);
                 }
             }
             true
         });
-        // A nearby endpoint fills a mesh seam. When the surface reaches the
-        // transition, use its height there, even at a rounded tread edge.
-        if !before.is_finite() {
-            before = near_before;
-        }
-        if !after.is_finite() {
-            after = near_after;
-        }
-        let rise = if reversed { before - after } else { after - before };
-        if before.is_finite() && after.is_finite() && rise > MAX_RISER + SEAM_TOLERANCE {
-            return Ok(false);
+        let (lower, upper) = if reversed { (after, before) } else { (before, after) };
+        let step_limit = MAX_RISER + SEAM_TOLERANCE;
+        if upper.is_finite() && upper - lower > step_limit {
+            let lower = approach_height_across_seam(&active, x, reversed, lower, budget)?;
+            if lower.is_finite() && upper - lower > step_limit {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
+}
+
+/// A narrow gap can expose a lower base even though a tread reaches the seam.
+/// Use the end of that tread unless it joins a surface that continues toward
+/// the transition, as the individual chords of a rounded tread edge do.
+fn approach_height_across_seam(
+    active: &[SectionSegment],
+    x: f64,
+    reversed: bool,
+    mut height: f64,
+    budget: &mut usize,
+) -> Result<f64, PortalRefusal> {
+    const JOIN_TOLERANCE: f64 = 1e-7; // Rounding when a shared edge is sliced from both faces.
+    let (endpoint, direction) = if reversed { (0, -1.0) } else { (1, 1.0) };
+    for segment in active {
+        *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        let [edge, z] = segment[endpoint];
+        let gap = direction * (x - edge);
+        if gap <= 0.0 || gap > SEAM_TOLERANCE || z <= height {
+            continue;
+        }
+        let mut has_continuation = false;
+        for &other in active {
+            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+            let near = other[1 - endpoint][0];
+            let far = other[endpoint][0];
+            if direction * (near - edge) <= JOIN_TOLERANCE
+                && direction * (far - edge) > JOIN_TOLERANCE
+                && (section_elevation(other, edge.clamp(other[0][0], other[1][0])) - z).abs() <= JOIN_TOLERANCE
+            {
+                has_continuation = true;
+                break;
+            }
+        }
+        if !has_continuation {
+            height = z;
+        }
+    }
+    Ok(height)
+}
+
+fn section_elevation([[start, low], [end, high]]: SectionSegment, along: f64) -> f64 {
+    low + (high - low) * (along - start) / (end - start)
 }
 
 fn band_height([[start, low], [end, high]]: SectionSegment, min: f64, max: f64) -> f64 {

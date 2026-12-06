@@ -257,6 +257,22 @@ fn touching_tread_boxes_allow_normal_risers() {
     assert_eq!(stair_endpoints(&body, low, high), [Some(1), Some(2)]);
 }
 
+// #12540: a manufacturing seam can expose the lower stair base without
+// making the actual riser as high as the distance from the base.
+#[test]
+fn a_narrow_seam_preserves_the_approaching_tread_height_12540() {
+    let pieces = |upper| [
+        block([0., 0., -0.2], [2., 1., -0.1]),
+        block([0., 0., -0.1], [1., 1., 0.]),
+        block([1.0005, 0., -0.1], [2., 1., upper]),
+    ];
+    for (upper, expected) in [(0.18, [Some(1), Some(2)]), (0.32, [None, None])] {
+        let low = block([-2., 0., 0.], [0., 1., 2.]);
+        let high = block([2., 0., upper], [4., 1., 2. + upper]);
+        assert_eq!(stair_endpoints(&pieces(upper), low, high), expected);
+    }
+}
+
 // Discussion #12430. Section slicing uses the work budget even without rooms to probe.
 #[test]
 fn stair_section_exhaustion_marks_product_evidence_partial() {
@@ -264,13 +280,25 @@ fn stair_section_exhaustion_marks_product_evidence_partial() {
     let triangles = stair.indices.len() / 3;
     let meshes = BTreeMap::from([(20, vec![stair])]);
     let products = BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]);
-    for mut budget in [0, triangles, 2 * triangles - 1] {
-        let evidence = analyze_products(products.clone(), &meshes, &SpaceIndex::new(Vec::new()), Some(&[]), &mut budget);
+    let rooms = SpaceIndex::new(Vec::new());
+    let run = |budget: &mut usize| analyze_products(
+        products.clone(), &meshes, &rooms, Some(&[]), budget,
+    );
+    let generous = 1_000;
+    let mut remaining = generous;
+    let evidence = run(&mut remaining);
+    assert!(!evidence.work_limit_reached);
+    assert_eq!(evidence.circulation.len(), 1);
+    let cost = generous - remaining;
+    assert!(cost > 2 * triangles, "continuity work is also charged");
+
+    for mut budget in [0, triangles, cost - 1] {
+        let evidence = run(&mut budget);
         assert!(evidence.work_limit_reached);
         assert!(evidence.circulation.is_empty());
     }
-    let mut budget = 2 * triangles;
-    let evidence = analyze_products(products, &meshes, &SpaceIndex::new(Vec::new()), Some(&[]), &mut budget);
+    let mut budget = cost;
+    let evidence = run(&mut budget);
     assert!(!evidence.work_limit_reached);
     assert_eq!(evidence.circulation.len(), 1);
     assert_eq!(budget, 0);

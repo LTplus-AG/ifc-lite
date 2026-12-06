@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -29,20 +29,25 @@ function encodeWsText(text) {
   return Buffer.concat([hdr, payload]);
 }
 
-function createMockCdpServer() {
+function createMockCdpServer(opts = {}) {
   const detachedRequests = [];
   const sockets = new Set();
   const server = createHttpServer((req, res) => {
     if (req.url === '/json/version') {
       const port = server.address().port;
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/mock` }));
+      res.end(JSON.stringify({
+        webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/mock`,
+        'User-Agent': opts.userAgent ?? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0.0.0',
+      }));
       return;
     }
     res.writeHead(404).end();
   });
   let wsSend = null;
+  let activeSocket = null;
   server.on('upgrade', (req, socket) => {
+    activeSocket = socket;
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
     const key = req.headers['sec-websocket-key'];
@@ -76,8 +81,12 @@ function createMockCdpServer() {
           detachedRequests.push(msg.params.sessionId);
           wsSend({ id: msg.id, result: {} });
         } else if (msg.method === 'Runtime.getHeapUsage') {
+          if (opts.failHeapFor?.has(msg.sessionId)) {
+            wsSend({ id: msg.id, error: { code: -32000, message: 'heap busy' } });
+            continue;
+          }
           const isWorker = msg.sessionId === 'S-worker';
-          wsSend({ id: msg.id, result: { usedSize: isWorker ? 16 * 2 ** 20 : 32 * 2 ** 20, totalSize: 64 * 2 ** 20, backingStorageSize: isWorker ? 8 * 2 ** 20 : 0 } });
+          wsSend({ id: msg.id, result: { usedSize: isWorker ? 16 * 2 ** 20 : (opts.pageHeapBytes ?? 32 * 2 ** 20), totalSize: 64 * 2 ** 20, backingStorageSize: isWorker ? 8 * 2 ** 20 : 0 } });
         } else if (msg.method === 'Runtime.evaluate') {
           wsSend({ id: msg.id, result: { result: { value: { gpu: { total: 40 * 2 ** 20, renderTargets: { total: 10 * 2 ** 20 } }, cpuBytes: 4 * 2 ** 20 } } } });
         } else {
@@ -86,7 +95,10 @@ function createMockCdpServer() {
       }
     });
   });
-  return { server, sockets, detachedRequests, sendEvent: (ev) => wsSend?.(ev) };
+  return {
+    server, sockets, detachedRequests, sendEvent: (ev) => wsSend?.(ev),
+    dropSocket: () => { try { activeSocket?.write(Buffer.from([0x88, 0x00])); } catch { /* swallow-ok: test mock socket */ } activeSocket?.destroy(); },
+  };
 }
 
 function rawGet(port, path) {
@@ -380,9 +392,113 @@ describe('gigabyte-memory-probe helpers', () => {
       propSets = [{ name: 'Pset_WallCommon', properties: [] }];
       const loadedRes = VERIFY_PROPERTIES({ requestedGuids: ['033Ij_6zrF1A$9VrCZJBVg'], selectedId: 42 });
       assert.equal(loadedRes.ok, true);
+
+      // With multiple --guids or a picked entity having properties, EVERY requested GUID must have props or quantities.
+      const mockMulti = {
+        entityCount: 2,
+        entities: {
+          count: 2,
+          expressId: Uint32Array.of(42, 43),
+          getGlobalId: (id) => (id === 42 ? 'GUID_HAS_PROPS_0000001' : 'GUID_NO_PROPS_00000002'),
+          getTypeName: () => 'IfcWall',
+          getName: () => 'W',
+        },
+        getEntity: (id) => (id === 42 || id === 43 ? { id } : null),
+        getProperties: (id) => (id === 42 ? [{ name: 'Pset_WallCommon', properties: [] }] : []),
+        getQuantities: () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: mockMulti }]]) }) };
+      assert.equal(
+        VERIFY_PROPERTIES({ requestedGuids: ['GUID_NO_PROPS_00000002'], selectedId: 42 }).ok,
+        false,
+        'canvas pick with props must not mask requested GUID without props',
+      );
+      assert.equal(
+        VERIFY_PROPERTIES({ requestedGuids: ['GUID_HAS_PROPS_0000001', 'GUID_NO_PROPS_00000002'], selectedId: 42 }).ok,
+        false,
+        'one GUID with props must not mask a second requested GUID without props',
+      );
     } finally {
       if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
       else globalThis.__ifc_lite_viewer_store__ = prevStore;
+    }
+  });
+
+  it('handles worker heap failure without dropping workerCount, detaches off-origin navigation, detects CDP drops, and checks pageHeapSampleCount', async () => {
+    const { startCdpTargetSampler } = await import(pathToFileURL(SAMPLER_PATH).href);
+    const mock = createMockCdpServer({ failHeapFor: new Set(['S-worker']), pageHeapBytes: 0 });
+    await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
+    const port = mock.server.address().port;
+    try {
+      const sampler = await startCdpTargetSampler({
+        cdpHttpUrl: `http://127.0.0.1:${port}`,
+        originPrefix: 'http://127.0.0.1:5408',
+        intervalMs: 1000,
+      });
+      mock.sendEvent({
+        method: 'Target.attachedToTarget',
+        sessionId: 'S-page',
+        params: { sessionId: 'S-worker', targetInfo: { targetId: 'worker-1', type: 'worker', url: '' } },
+      });
+      const s1 = await sampler.sampleNow();
+      assert.equal(s1.workerCount, 1, 'attached worker whose heap read failed must still count in workerCount');
+      assert.equal(s1.targetCount, 2, 'attached worker + page must both appear in targetCount');
+
+      // Navigating page off-origin must detach its session.
+      mock.sendEvent({
+        method: 'Target.targetInfoChanged',
+        params: { targetInfo: { targetId: 'page-1', type: 'page', url: 'https://example.com/' } },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(mock.detachedRequests.includes('S-page'), 'cross-origin page navigation must trigger detach');
+
+      // Terminal CDP socket drop must stop publishing samples and set disconnectedError.
+      const beforeDrop = (await sampler.sampleNow()).tMs;
+      mock.dropSocket();
+      await new Promise((r) => setTimeout(r, 80));
+      const afterDrop = await sampler.sampleNow();
+      assert.equal(afterDrop.tMs, beforeDrop, 'post-drop sampleNow must not publish a new sample');
+      const summary = await sampler.stop();
+      assert.ok(summary.pageHeapSampleCount >= 1, 'valid 0-byte page heap reading must count in pageHeapSampleCount');
+      assert.match(String(summary.disconnectedError), /closed unexpectedly/);
+    } finally {
+      for (const s of mock.sockets) s.destroy();
+      await new Promise((r) => { mock.server.closeAllConnections?.(); mock.server.close(r); });
+    }
+  });
+
+  it('selects windowsPaths from browser User-Agent and invalidates stale result.json on failed rerun', async () => {
+    const { resolveWindowsPathsMode, runGigabyteProbe } = await import(pathToFileURL(CLI_PATH).href);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (X11; Linux x86_64)', isWsl: true }), false);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (Windows NT 10.0; Win64)', isWsl: true }), true);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (X11; Linux x86_64)', windowsPaths: true, isWsl: true }), true);
+    assert.equal(resolveWindowsPathsMode({ cdpUrl: null, browserUserAgent: 'Windows NT 10.0', isWsl: true }), false);
+
+    // Reusing --out with a failing --cdp-url must overwrite stale ok:true result.json with ok:false.
+    const badCdp = createHttpServer((_req, res) => { res.writeHead(500).end('unavailable'); });
+    await new Promise((r) => badCdp.listen(0, '127.0.0.1', r));
+    const badPort = badCdp.address().port;
+    const dir = mkdtempSync(join(tmpdir(), 'gigabyte-stale-out-'));
+    const dist = join(dir, 'dist');
+    const out = join(dir, 'out');
+    const fixture = join(dir, 'a.ifc');
+    try {
+      mkdirSync(dist, { recursive: true });
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(dist, 'index.html'), '<!doctype html>');
+      writeFileSync(fixture, 'ISO-10303-21;\n');
+      writeFileSync(join(out, 'result.json'), JSON.stringify({ ok: true, stale: true }));
+      await assert.rejects(() => runGigabyteProbe({
+        dist, fixture, port: 0, deviceMemory: 8, cores: 8, query: '', gl: 'swiftshader',
+        cdpUrl: `http://127.0.0.1:${badPort}`, timeoutSec: 5, sampleMs: 250, onMemoryDialog: 'continue',
+        orbitFrames: 1, guids: [], screenshot: null, cpuProfile: false, out,
+      }));
+      const written = JSON.parse(readFileSync(join(out, 'result.json'), 'utf8'));
+      assert.equal(written.ok, false, 'failed rerun must record ok:false in result.json');
+      assert.equal(written.stale, undefined, 'old stale result.json must be replaced');
+    } finally {
+      await new Promise((r) => { badCdp.closeAllConnections?.(); badCdp.close(r); });
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

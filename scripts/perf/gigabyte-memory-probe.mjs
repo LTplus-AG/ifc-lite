@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
+import { fetchBrowserVersion } from './raw-cdp-client.mjs';
 import { startCdpTargetSampler } from './cdp-target-sampler.mjs';
 import { HARNESS_INIT, SCENE_STATS } from './huge-geometry-page.mjs';
 import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
@@ -43,6 +44,13 @@ function loadPlaywright() {
   return createRequire(new URL('../../package.json', import.meta.url))('@playwright/test');
 }
 
+/** Decide whether fixture paths sent over CDP must be converted to Windows paths (WSL -> Windows Chrome). */
+export function resolveWindowsPathsMode({ cdpUrl, browserUserAgent = '', windowsPaths = null, isWsl = Boolean(process.env.WSL_DISTRO_NAME) }) {
+  if (!cdpUrl) return false;
+  if (typeof windowsPaths === 'boolean') return windowsPaths;
+  return isWsl && /\bWindows\b/i.test(String(browserUserAgent ?? ''));
+}
+
 export async function runGigabyteProbe(opts) {
   validateProbeOptions(opts);
   const fixturePath = resolve(opts.fixture);
@@ -56,6 +64,8 @@ export async function runGigabyteProbe(opts) {
   const outDir = opts.out ? resolve(opts.out) : mkdtempSync(join(tmpdir(), 'gigabyte-probe-'));
   mkdirSync(outDir, { recursive: true });
   const ndjsonPath = join(outDir, 'samples.ndjson');
+  const resultPath = join(outDir, 'result.json');
+  rmSync(resultPath, { force: true });
   writeFileSync(ndjsonPath, '');
 
   const { chromium } = loadPlaywright();
@@ -71,6 +81,7 @@ export async function runGigabyteProbe(opts) {
   let sampler = null;
   let pwCdp = null;
   let cpuProfileStarted = false;
+  let fatalError = null;
   const events = { console: [], pageErrors: [], crashed: false, closed: false, deviceLost: null };
   const cleanQuery = String(opts.query ?? '').replace(/^\?+/, '');
 
@@ -83,8 +94,12 @@ export async function runGigabyteProbe(opts) {
 
   try {
     let cdpHttpUrl = opts.cdpUrl;
-    const windowsPaths = Boolean(opts.cdpUrl && process.env.WSL_DISTRO_NAME);
+    let windowsPaths = false;
     if (opts.cdpUrl) {
+      const versionInfo = await fetchBrowserVersion(opts.cdpUrl).catch(() => /* swallow-ok: unreachable /json/version surfaces on connectOverCDP */ null);
+      windowsPaths = resolveWindowsPathsMode({
+        cdpUrl: opts.cdpUrl, browserUserAgent: versionInfo?.['User-Agent'] ?? '', windowsPaths: opts.windowsPaths ?? null,
+      });
       browser = await chromium.connectOverCDP(opts.cdpUrl);
       cleanups.push({ name: 'cdp-browser', fn: () => withTimeout(browser.close(), 5_000, () => { throw new Error('browser.close timed out'); }) });
       context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
@@ -275,26 +290,32 @@ export async function runGigabyteProbe(opts) {
       result.lastSnap = lastSnap;
       result.consoleTail = events.console.slice(-25);
     }
+  } catch (err) {
+    fatalError = err;
+    result.ok = false;
+    result.failure = { kind: 'setup-error', detail: String(err?.message ?? err).slice(0, 600) };
   } finally {
     const cleanupWarnings = await runCleanup(cleanups);
     if (cleanupWarnings.length > 0) {
       result.cleanupWarnings = cleanupWarnings;
       for (const w of cleanupWarnings) console.warn(`[gigabyte-probe] cleanup warning: ${w}`);
     }
+    const telemetryFailures = [];
+    if (result.memory?.disconnectedError) telemetryFailures.push(result.memory.disconnectedError);
+    if (!(result.memory?.sampleCount > 0)) telemetryFailures.push('no CDP memory samples recorded');
+    if (!(result.memory?.pageHeapSampleCount > 0)) telemetryFailures.push('no viewer-page heap readings recorded');
+    if (result.loaded) {
+      if (!(result.memory?.peaks?.maxConcurrentWorkers > 0)) telemetryFailures.push('no worker targets observed');
+      if (!(result.memory?.peaks?.gpuMiB > 0)) telemetryFailures.push('no GPU memory stats observed');
+      if (!(result.memory?.peaks?.osPrivateMiB > 0)) telemetryFailures.push('no OS process-tree memory samples observed');
+    }
+    if (telemetryFailures.length > 0) {
+      result.telemetryFailures = telemetryFailures;
+      result.ok = false;
+    }
+    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
   }
-
-  const telemetryFailures = [];
-  if (!(result.memory?.sampleCount > 0)) telemetryFailures.push('no CDP memory samples recorded');
-  if (result.loaded) {
-    if (!(result.memory?.peaks?.maxConcurrentWorkers > 0)) telemetryFailures.push('no worker targets observed');
-    if (!(result.memory?.peaks?.gpuMiB > 0)) telemetryFailures.push('no GPU memory stats observed');
-    if (!(result.memory?.peaks?.osPrivateMiB > 0)) telemetryFailures.push('no OS process-tree memory samples observed');
-  }
-  if (telemetryFailures.length > 0) {
-    result.telemetryFailures = telemetryFailures;
-    result.ok = false;
-  }
-  writeFileSync(join(outDir, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
+  if (fatalError) throw fatalError;
   return { result, outDir };
 }
 
@@ -303,14 +324,19 @@ function cli() {
     options: {
       dist: { type: 'string' }, fixture: { type: 'string' }, port: { type: 'string' },
       'device-memory': { type: 'string' }, cores: { type: 'string' }, query: { type: 'string' },
-      gl: { type: 'string' }, 'cdp-url': { type: 'string' }, 'timeout-sec': { type: 'string' },
+      gl: { type: 'string' }, 'cdp-url': { type: 'string' }, 'windows-paths': { type: 'boolean' },
+      'linux-paths': { type: 'boolean' }, 'timeout-sec': { type: 'string' },
       'sample-ms': { type: 'string' }, 'on-memory-dialog': { type: 'string' },
       'orbit-frames': { type: 'string' }, guids: { type: 'string' }, screenshot: { type: 'string' },
       'cpu-profile': { type: 'boolean' }, out: { type: 'string' },
     },
   });
   if (!v.dist || !v.fixture) {
-    console.error('Usage: node scripts/perf/gigabyte-memory-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--port 5408] [--device-memory 8] [--cores 8] [--query perfTrace=1] [--gl swiftshader|vulkan] [--cdp-url URL] [--timeout-sec 180] [--out DIR]');
+    console.error('Usage: node scripts/perf/gigabyte-memory-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--port 5408] [--device-memory 8] [--cores 8] [--query perfTrace=1] [--gl swiftshader|vulkan] [--cdp-url URL] [--windows-paths|--linux-paths] [--timeout-sec 180] [--out DIR]');
+    process.exit(2);
+  }
+  if (v['windows-paths'] && v['linux-paths']) {
+    console.error('--windows-paths and --linux-paths cannot both be set');
     process.exit(2);
   }
   const rawPort = v.port !== undefined ? v.port : (process.env.PLAYWRIGHT_PORT ?? '5408');
@@ -321,6 +347,7 @@ function cli() {
     cores: v.cores === 'auto' ? null : parseStrictNumber(v.cores ?? '8'),
     query: v.query ?? 'perfTrace=1', gl: v.gl ?? 'swiftshader',
     cdpUrl: v['cdp-url'] ?? (process.env.IFC_GPU_CDP_URL || null),
+    windowsPaths: v['windows-paths'] ? true : (v['linux-paths'] ? false : null),
     timeoutSec: parseStrictNumber(v['timeout-sec'] ?? '180'),
     sampleMs: parseStrictNumber(v['sample-ms'] ?? '250'),
     onMemoryDialog: v['on-memory-dialog'] ?? 'continue',

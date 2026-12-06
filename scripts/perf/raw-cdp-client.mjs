@@ -47,6 +47,17 @@ export class RawCdpClient {
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
+    this.closeListeners = [];
+    this.opened = false;
+    this.closedByCaller = false;
+  }
+
+  isOpen() {
+    return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+  }
+
+  onClose(fn) {
+    this.closeListeners.push(fn);
   }
 
   async connect(timeoutMs = 10_000) {
@@ -64,7 +75,7 @@ export class RawCdpClient {
         done(reject, new Error(`CDP WebSocket connect timed out after ${timeoutMs}ms`));
         try { ws.close(); } catch { /* swallow-ok: socket may already be closing on timeout */ }
       }, timeoutMs);
-      ws.addEventListener('open', () => done(resolve), { once: true });
+      ws.addEventListener('open', () => { this.opened = true; done(resolve); }, { once: true });
       ws.addEventListener('error', (err) => {
         const detail = err?.message || err?.error?.message || err?.type || 'connection failed';
         done(reject, new Error(`CDP WebSocket error: ${detail}`));
@@ -73,6 +84,9 @@ export class RawCdpClient {
       ws.addEventListener('close', () => {
         done(reject, new Error('CDP WebSocket closed before open'));
         this.#rejectAllPending(new Error('CDP WebSocket closed'));
+        if (this.opened && !this.closedByCaller) {
+          for (const fn of this.closeListeners) fn();
+        }
       });
     });
   }
@@ -135,17 +149,23 @@ export class RawCdpClient {
   }
 
   close() {
+    this.closedByCaller = true;
     this.#rejectAllPending(new Error('CDP client closed'));
     try { this.ws?.close(); } catch { /* swallow-ok: WebSocket may already be closed */ }
   }
 }
 
-/** Resolve browser `webSocketDebuggerUrl` from an HTTP CDP URL like `http://127.0.0.1:9222`. */
-export async function resolveBrowserWsUrl(httpUrl, timeoutMs = 10_000) {
+/** Fetch `/json/version` metadata from an HTTP CDP endpoint. */
+export async function fetchBrowserVersion(httpUrl, timeoutMs = 10_000) {
   const base = httpUrl.replace(/\/$/, '');
   const res = await fetch(`${base}/json/version`, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`CDP /json/version failed: HTTP ${res.status}`);
-  const info = await res.json();
+  return res.json();
+}
+
+/** Resolve browser `webSocketDebuggerUrl` from an HTTP CDP URL like `http://127.0.0.1:9222`. */
+export async function resolveBrowserWsUrl(httpUrl, timeoutMs = 10_000) {
+  const info = await fetchBrowserVersion(httpUrl, timeoutMs);
   if (!info.webSocketDebuggerUrl) throw new Error('CDP /json/version missing webSocketDebuggerUrl');
   return info.webSocketDebuggerUrl;
 }

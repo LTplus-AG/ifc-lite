@@ -137,6 +137,45 @@ proptest! {
         prop_assert!((transform.transform_point(&Point3::origin()) - expected).norm() < 1e-9);
     }
 
+    // #8401: omitted Axis2 in a 3D map is the projected positive Y axis.
+    // A reversal of exactly one of X and Z therefore reflects the source.
+    #[test]
+    fn mapped_3d_operator_with_omitted_axis2_keeps_positive_y(
+        (tx, ty, tz) in (-50i32..50, -50i32..50, -50i32..50),
+        (w, h, d) in (1i32..8, 1i32..8, 1i32..8),
+        scale in 1i32..4,
+        reverse_x in any::<bool>(),
+    ) {
+        use ifc_lite_geometry::GeometryRouter;
+        let (sx, sz) = if reverse_x { (-1, 1) } else { (1, -1) };
+        let file = format!(
+            "DATA;\n\
+             #1=IFCCARTESIANPOINT(({tx}.,{ty}.,{tz}.));\n\
+             #2=IFCCARTESIANPOINT((0.,0.,0.));\n\
+             #3=IFCAXIS2PLACEMENT3D(#2,$,$);\n\
+             #4=IFCBLOCK(#3,{w}.,{h}.,{d}.);\n\
+             #5=IFCSHAPEREPRESENTATION($,'Body','CSG',(#4));\n\
+             #6=IFCREPRESENTATIONMAP(#3,#5);\n\
+             #7=IFCCARTESIANTRANSFORMATIONOPERATOR3D(#12,$,#1,{scale}.,#13);\n\
+             #8=IFCMAPPEDITEM(#6,#7);\n\
+             #9=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#8));\n\
+             #10=IFCPRODUCTDEFINITIONSHAPE($,$,(#9));\n\
+             #11=IFCBUILDINGELEMENTPROXY('0000000000000000000000',$,$,$,$,$,#10,$,$);\n\
+             #12=IFCDIRECTION(({sx}.,0.,0.));\n\
+             #13=IFCDIRECTION((0.,0.,{sz}.));\nENDSEC;"
+        );
+        let mut decoder = EntityDecoder::new(&file);
+        let product = decoder.decode_by_id(11).unwrap();
+        let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
+        let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert!(!mesh.is_empty());
+        let (lo, hi) = mesh.bounds();
+        let dx = sx * w * scale;
+        let dz = sz * d * scale;
+        prop_assert_eq!([lo.x, lo.y, lo.z], [tx + dx.min(0), ty, tz + dz.min(0)].map(|v| v as f32));
+        prop_assert_eq!([hi.x, hi.y, hi.z], [tx + dx.max(0), ty + h * scale, tz + dz.max(0)].map(|v| v as f32));
+    }
+
     // The diagonal of a concave quad must stay inside the boundary for every
     // ring start and either winding. Otherwise it covers more than the two
     // analytic triangles on either side of the interior diagonal.

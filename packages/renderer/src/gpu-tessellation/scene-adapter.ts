@@ -70,7 +70,8 @@ export function createGpuTessellatedBatchedMesh(
     dispatchHandle?: { fallbackBuffer: GPUBuffer | null } | null;
   },
 ): BatchedMesh {
-  if (result.spans.length === 0 || result.indexCount === 0 || !Number.isInteger(result.indexCount) || result.indexCount % 3 !== 0) {
+  if (result.spans.length === 0 || !Number.isInteger(result.vertexCount) || result.vertexCount <= 0
+    || !Number.isInteger(result.indexCount) || result.indexCount <= 0 || result.indexCount % 3 !== 0) {
     throw new RangeError('Cannot create a GPU BatchedMesh from an empty or non-triangle GpuTessellationResult');
   }
   const ox = options.origin ? options.origin[0] : 0, oy = options.origin ? options.origin[1] : 0, oz = options.origin ? options.origin[2] : 0;
@@ -80,11 +81,13 @@ export function createGpuTessellatedBatchedMesh(
   const spanBounds = new Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }[]>();
   const indexRanges: [number, number][] = [];
   for (const sp of result.spans) {
-    if (!Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
-      || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > result.indexCount) {
-      throw new RangeError('GPU tessellation span index range is invalid or exceeds result.indexCount');
+    if (!Number.isInteger(sp.vertexOffset) || !Number.isInteger(sp.vertexCount) || sp.vertexOffset < 0 || sp.vertexCount <= 0
+      || sp.vertexOffset + sp.vertexCount > result.vertexCount
+      || !Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
+      || sp.indexOffset < 0 || sp.indexCount <= 0 || sp.indexOffset + sp.indexCount > result.indexCount) {
+      throw new RangeError('GPU tessellation span vertex/index range must be non-empty and within result bounds');
     }
-    if (sp.indexCount > 0) indexRanges.push([sp.indexOffset, sp.indexOffset + sp.indexCount]);
+    indexRanges.push([sp.indexOffset, sp.indexOffset + sp.indexCount]);
     const x0 = sp.boundsMin[0] + ox, y0 = sp.boundsMin[1] + oy, z0 = sp.boundsMin[2] + oz;
     const x1 = sp.boundsMax[0] + ox, y1 = sp.boundsMax[1] + oy, z1 = sp.boundsMax[2] + oz;
     if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0)

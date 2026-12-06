@@ -5,10 +5,17 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import {
   beginEarlyGeometryScout,
+  clearDirectScoutOnCancel,
+  clearGpuScoutOwnership,
+  clearScoutSlotsForOwner,
   getPrimaryLoadEpoch,
+  hasGpuScoutOwner,
   notifyPrimaryLoadReset,
+  registerEarlyScoutStarter,
+  setDirectUploadedScout,
   takeAuthoritativeScoutReplacement,
 } from './earlyScoutSlot.js';
 import { installEarlyGeometryScout } from './earlyGeometryScout.js';
@@ -81,5 +88,81 @@ describe('beginEarlyGeometryScout', () => {
     notifyPrimaryLoadReset();
     assert.equal(getPrimaryLoadEpoch(), before + 1);
     assert.equal(takeAuthoritativeScoutReplacement(), false);
+  });
+
+  it('retains GPU scout ownership across clearScoutSlotsForOwner so Cancel still clears GPU', () => {
+    let cleared = 0;
+    const unregister = registerEarlyScoutStarter(() => null, () => { cleared += 1; });
+    try {
+      const owner = {};
+      setDirectUploadedScout(owner, [makeMesh(7)], null);
+      assert.equal(hasGpuScoutOwner(), true);
+      // Simulates supersede(): drops direct/provisional slot refs while leaving GPU preview alive.
+      assert.equal(clearScoutSlotsForOwner(owner), true);
+      assert.equal(hasGpuScoutOwner(), true, 'GPU scout ownership survives supersede()');
+      clearDirectScoutOnCancel();
+      assert.equal(cleared, 1, 'Cancel after supersede() still clears GPU scout');
+      assert.equal(hasGpuScoutOwner(), false);
+      // Once authoritative geometry releases GPU ownership, Cancel does not double-clear.
+      setDirectUploadedScout(owner, [makeMesh(8)], null);
+      assert.equal(clearGpuScoutOwnership(), true);
+      clearDirectScoutOnCancel();
+      assert.equal(cleared, 1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('clears mirrored store geometry on supersede(setGeometryResult) and instanced-only clearProvisionalIfActive', async () => {
+    class MockScoutWorker {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: ErrorEvent) => void) | null = null;
+      postMessage(msg: { type?: string }) {
+        if (msg?.type === 'prefix-scout') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: {
+                type: 'scout-result',
+                meshes: [makeMesh(99)],
+                meta: { unitScale: 1, prefixBytes: 1024, scannedEntities: 10 },
+                elapsedMs: 5,
+              },
+            } as MessageEvent);
+          });
+        }
+      }
+      terminate() {}
+    }
+    const origRaf = globalThis.requestAnimationFrame;
+    Object.defineProperty(globalThis, 'Worker', { value: MockScoutWorker, configurable: true, writable: true });
+    Object.defineProperty(globalThis, 'requestAnimationFrame', { value: () => 1, configurable: true, writable: true });
+    try {
+      installEarlyGeometryScout();
+      const ifcFile = new File(['ISO-10303-21;\nEND-ISO-10303-21;'], 'cached.ifc');
+
+      // 1. Cache hit path: supersede(setGeometryResult) clears mirrored provisional store geometry.
+      const scout1 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+      assert.ok(scout1);
+      scout1.attach({ modelId: 'm1', fileName: 'cached.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(scout1.isProvisionalActive(), true);
+      const calls1: Array<GeometryResult | null> = [];
+      scout1.supersede((r) => { calls1.push(r); });
+      assert.deepEqual(calls1, [null], 'cache hit supersede clears mirrored provisional store meshes');
+      assert.equal(takeAuthoritativeScoutReplacement(), true);
+
+      // 2. Instanced-only complete path: preserveInstanced clears store to empty-meshes GeometryResult (not null).
+      const scout2 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+      assert.ok(scout2);
+      scout2.attach({ modelId: 'm2', fileName: 'cached.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(scout2.isProvisionalActive(), true);
+      const calls2: Array<GeometryResult | null> = [];
+      scout2.clearProvisionalIfActive((r) => { calls2.push(r); }, true);
+      assert.equal(calls2.length, 1);
+      assert.ok(calls2[0] !== null && calls2[0].meshes.length === 0, 'instanced-only completion replaces provisional store with empty-meshes result');
+    } finally {
+      Object.defineProperty(globalThis, 'requestAnimationFrame', { value: origRaf, configurable: true, writable: true });
+    }
   });
 });

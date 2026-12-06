@@ -96,15 +96,13 @@ export function scheduleWasmPrewarm(): void {
   };
 
   // Latch once outside `arm()`: when the HTML boot script finishes compiling WASM,
-  // mount fast-path lifecycle handlers (hidden/inactivity release) and warm 1 standby worker.
+  // warm 1 standby worker for immediate t=0 prefix scouting without triggering the
+  // full idle fast-path bundle (scheduleFastPath owns that at idle).
   const boot = (globalThis as { __ifcLiteWasmBoot?: { promise?: Promise<WebAssembly.Module | null> } }).__ifcLiteWasmBoot;
   if (boot?.promise && typeof Worker !== 'undefined') {
     void boot.promise.then((mod) => {
-      if (!mod) return;
-      return loadFastPathModule().then(({ prewarmStandbyGeometryPool, startFastPath }) => {
-        startFastPath();
-        if (!isLoading()) return prewarmStandbyGeometryPool(1);
-      });
+      if (!mod || isLoading()) return;
+      return loadFastPathModule().then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool(1));
     }).catch(() => { /* swallow-ok: optional standby prewarm */ });
   }
 

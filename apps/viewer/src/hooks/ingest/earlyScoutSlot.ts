@@ -26,7 +26,7 @@ export interface EarlyScoutAttach {
 
 export interface EarlyGeometryScout {
   attach(ctx: EarlyScoutAttach): void;
-  supersede(): void;
+  supersede(setGeometryResult?: (result: GeometryResult | null) => void): void;
   isProvisionalActive(): boolean;
   replaceWithAuthoritativeBatch(
     meshes: MeshData[],
@@ -50,6 +50,7 @@ let primaryLoadEpoch = 0;
 let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
 let authoritativeReplacementPending = false;
 let directUploadedScout: { owner: object; meshes: readonly MeshData[]; bounds: ScoutBounds | null } | null = null;
+let gpuScoutOwner: object | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
 let gpuClearer: (() => void) | null = null;
 
@@ -60,12 +61,13 @@ export function notifyPrimaryLoadReset(): void {
   primaryLoadEpoch += 1;
   directUploadedScout = null;
   provisionalSlot = null;
+  gpuScoutOwner = null;
   authoritativeReplacementPending = false;
 }
 
 /** Called on primary load Cancel so direct-uploaded provisional meshes never linger on an empty scene. */
 export function clearDirectScoutOnCancel(): void {
-  const hadGpuScout = directUploadedScout !== null || provisionalSlot !== null;
+  const hadGpuScout = directUploadedScout !== null || provisionalSlot !== null || gpuScoutOwner !== null;
   notifyPrimaryLoadReset();
   if (hadGpuScout) gpuClearer?.();
 }
@@ -90,9 +92,19 @@ export function takeAuthoritativeScoutReplacement(): boolean {
 
 export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], bounds: ScoutBounds | null): void {
   directUploadedScout = { owner, meshes, bounds };
+  gpuScoutOwner = owner;
 }
 
 export function hasDirectUploadedScout(): boolean { return directUploadedScout !== null; }
+export function hasGpuScoutOwner(): boolean { return gpuScoutOwner !== null; }
+
+/** Release GPU-resident scout ownership once authoritative geometry or cleanup replaces the GPU scene. */
+export function clearGpuScoutOwnership(owner?: object): boolean {
+  if (gpuScoutOwner === null) return false;
+  if (owner !== undefined && gpuScoutOwner !== owner) return false;
+  gpuScoutOwner = null;
+  return true;
+}
 
 /** Clear provisional/direct scout slots ONLY when owned by `owner` (prevents a superseded load wiping a newer load's scout). */
 export function clearScoutSlotsForOwner(owner: object): boolean {

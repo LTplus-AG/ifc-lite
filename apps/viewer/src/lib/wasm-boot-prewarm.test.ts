@@ -6,14 +6,18 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { wasmBootPrewarm } from '../../vite-plugins/wasm-boot-prewarm.js';
 
-function runTransform(bundle: Record<string, unknown>, base = '/'): string | { html: string; tags: Array<{ tag: string; children: string; injectTo: string }> } {
+function runTransform(
+  bundle: Record<string, unknown>,
+  base = '/',
+  path = '/index.html',
+): string | { html: string; tags: Array<{ tag: string; children: string; injectTo: string }> } {
   const plugin = wasmBootPrewarm();
   const configResolved = plugin.configResolved as (config: { base: string }) => void;
   configResolved({ base });
   const hook = plugin.transformIndexHtml as {
-    handler: (html: string, ctx: { bundle?: Record<string, unknown> }) => string | { html: string; tags: Array<{ tag: string; children: string; injectTo: string }> };
+    handler: (html: string, ctx: { path?: string; bundle?: Record<string, unknown> }) => string | { html: string; tags: Array<{ tag: string; children: string; injectTo: string }> };
   };
-  return hook.handler('<html><head></head><body></body></html>', { bundle });
+  return hook.handler('<html><head></head><body></body></html>', { path, bundle });
 }
 
 describe('wasmBootPrewarm Vite plugin', () => {
@@ -39,5 +43,8 @@ describe('wasmBootPrewarm Vite plugin', () => {
 
     const unchanged = runTransform({ 'assets/main-123.js': { type: 'chunk' } });
     assert.equal(typeof unchanged, 'string');
+
+    const probeHtml = runTransform({ 'assets/ifc-lite_bg-AbC123.wasm': { type: 'asset' } }, '/', '/laz-probe.html');
+    assert.equal(typeof probeHtml, 'string', 'non-index HTML entries skip the viewer engine boot prewarm');
   });
 });

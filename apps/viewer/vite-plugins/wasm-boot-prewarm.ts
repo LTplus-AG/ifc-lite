@@ -29,7 +29,7 @@ export function wasmBootPrewarm(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
-        if (!ctx.bundle) return html;
+        if (!ctx.bundle || (ctx.path && !/(?:^|\/)index\.html$/.test(ctx.path))) return html;
         const wasmAsset = Object.keys(ctx.bundle).find((k) => /(?:^|\/)ifc-lite_bg-[^/]+\.wasm$/.test(k));
         if (!wasmAsset) return html;
         const wasmUrl = `${base}${wasmAsset.replace(/^\/+/, '')}`;

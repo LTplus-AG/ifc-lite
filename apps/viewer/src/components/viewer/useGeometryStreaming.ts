@@ -31,7 +31,7 @@ import { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.j
 import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
-import { getPrimaryLoadEpoch, hasDirectUploadedScout, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
+import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { computeBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
@@ -203,7 +203,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         finalBoundsRefittedRef.current = false;
         cameraSnapshotRef.current = null;
         robustFitAccRef.current.reset();
-        if (renderer && isInitialized && !hasDirectUploadedScout() && !adoptedSceneOutlivesEmptyGeometry(renderer.getScene())) {
+        if (renderer && isInitialized && !hasDirectUploadedScout() && !hasGpuScoutOwner() && !adoptedSceneOutlivesEmptyGeometry(renderer.getScene())) {
           clearSceneSupersedingReplays(renderer.getScene());
           invalidateLandXmlGpuOwnershipAfterSceneClear();
           renderer.getCamera().reset();
@@ -232,6 +232,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const scoutDirect = takeScoutDirectUpload(geometry);
     if (scoutDirect) {
       lastGeometryLengthRef.current = currentLength; lastGeometryRef.current = geometry; lastReplacementVersionRef.current = geometryReplacementVersion;
+      prevModelCountRef.current = modelCount; lastContentVersionRef.current = geometryContentVersion ?? 0;
       finalBoundsRefittedRef.current = false; robustFitAccRef.current.reset();
       if (scoutDirect.bounds) {
         cameraFittedRef.current = true; geometryBoundsRef.current = scoutDirect.bounds;
@@ -282,11 +283,13 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const authoritativeScoutReplace = currentLength > 0 && takeAuthoritativeScoutReplacement();
     const isProvisionalScout = currentLength > 0 && isProvisionalScoutGeometry(geometry);
     if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming)) {
+      clearGpuScoutOwnership();
       if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
       return;
     }
 
     if (isCleared) {
+      clearGpuScoutOwnership();
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       processedMeshIdsRef.current.clear();
@@ -301,6 +304,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     }
 
     if (isNewFile) {
+      clearGpuScoutOwnership();
       traceGeometrySync(`new file currentLength=${currentLength} lastLength=${lastLength} releaseAfterFinalize=${releaseGeometryAfterFinalize}`);
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
@@ -309,7 +313,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       cameraFittedRef.current = false; finalBoundsRefittedRef.current = false; cameraSnapshotRef.current = null;
       robustFitAccRef.current.reset(); lastGeometryLengthRef.current = 0; lastGeometryRef.current = geometry;
       renderer.getCamera().reset(); geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
-    } else if (isReplacement || currentLength < lastLength) {
+    } else if (isReplacement || currentLength < lastLength || authoritativeScoutReplace) {
+      clearGpuScoutOwnership();
       traceGeometrySync(`geometry rebuilt after replacement/shrink currentLength=${currentLength} lastLength=${lastLength}`);
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();

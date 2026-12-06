@@ -1835,10 +1835,10 @@ export class Scene {
     }
   }
 
-  /** True if the mesh queue has pending work. */
-  hasQueuedMeshes(): boolean {
-    return this.compact?.hasQueued === true || this.meshQueueReadIndex < this.meshQueue.length;
-  }
+  /** True if the mesh queue or compact page store has pending work. */
+  hasQueuedMeshes(): boolean { return this.compact?.hasQueued === true || this.meshQueueReadIndex < this.meshQueue.length; }
+  /** True only while compact meshes/pages have pending upload or settle work. */
+  hasCompactQueued(): boolean { return this.compact?.hasQueued === true; }
 
   /** True while GPU fragments or retained streamed buckets await finalization.
    * Recovery retires old-device fragments without retiring their CPU owner. */

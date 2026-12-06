@@ -1196,7 +1196,7 @@ export function useIfcLoader() {
                   return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
                     loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
                 }).then((result) => (!result.success && removedSinceLookup() ? supersededHit : result))
-                : (earlyScout?.supersede(), await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace));
+                : (earlyScout?.supersede(setGeometryResult), await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace));
               // `loadFromCache` returns the SAME `{ success: false }` for a
               // superseded load as for an ordinary miss, so branching on
               // `success` alone would send a superseded load on to a full
@@ -1717,9 +1717,7 @@ export function useIfcLoader() {
                 // AS THEY STREAM IN. Primary-only: its id-offset
                 // is always 0 (the federation registry is cleared before every
                 // primary load), so there is nothing to wait on.
-                if (event.instancedShards && event.instancedShards.length > 0) {
-                  enqueueInstancedShards(modelId, event.instancedShards, shardGeneration);
-                }
+                if (event.instancedShards && event.instancedShards.length > 0) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
                 // Accumulate meshes for batched rendering
                 for (let i = 0; i < event.meshes.length; i++) pendingMeshes.push(event.meshes[i]);
 

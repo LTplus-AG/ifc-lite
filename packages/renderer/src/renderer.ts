@@ -1550,7 +1550,7 @@ export class Renderer {
             // as "did not fail" — see `frameContainedThrow`.
             if (!this.frameContainedThrow) this.consecutiveDegradedFrames = 0;
             retryRendererColorFrame(this, () => this.requestRender());
-            if (submitted && ((this.getFrameStats()?.drawCalls ?? 0) > 0 || (this.scene.hasQueuedMeshes() && this.scene.getBatchedMeshes().length === 0))) flushDeferredQuantizedProbe(this.recoveryHost());
+            if (submitted && (this.scene.hasCompactQueued() || (!options.deferPostPasses && !this.scene.hasStreamingFragments() && !this.scene.isFinalizeInProgress() && !this.scene.hasQueuedMeshes() && ((this.getFrameStats()?.drawCalls ?? 0) > 0 || this.scene.getBatchedMeshes().length > 0)))) flushDeferredQuantizedProbe(this.recoveryHost());
             return submitted;
         } catch (error) {
             // Safari (26.5) reports device loss SYNCHRONOUSLY: a call against a

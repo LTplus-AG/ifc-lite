@@ -66,11 +66,13 @@ export async function enableRendererQuantizedBatches(host: RendererRecoveryHost)
   // Hand off any pre-frame deferred hold seamlessly while our own hold is active.
   const deferred = deferredProbes.get(host);
   if (deferred) { deferredProbes.delete(host); deferred.release(); }
+  let settled = false;
+  const finishDeferred = (ok: boolean) => { if (!settled) { settled = true; deferred?.resolve(ok); } };
   try {
     const ok = await pipeline.ensureQuantizedPipelines();
     if (host.pipeline !== pipeline || host.initGeneration !== generation
       || host.deviceLossSequence !== lossSequence || host.destroyed || host.deviceLost) {
-      deferred?.resolve(false);
+      finishDeferred(false);
       return false;
     }
     if (ok) {
@@ -78,9 +80,10 @@ export async function enableRendererQuantizedBatches(host: RendererRecoveryHost)
       requantizeEarlyBatches(host.scene, () => host.device.getDevice(), pipeline,
         () => host.pipeline === pipeline && host.initGeneration === generation && !host.destroyed && !host.deviceLost);
     }
-    deferred?.resolve(ok);
+    finishDeferred(ok);
     return ok;
   } finally {
+    finishDeferred(false);
     settle();
   }
 }

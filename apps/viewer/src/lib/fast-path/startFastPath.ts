@@ -41,6 +41,26 @@ async function fetchWarmSamples(): Promise<Uint8Array[]> {
 }
 
 let runtime: FastPathRuntime | null = null;
+let offPreRuntimeVisibility: (() => void) | null = null;
+
+function armPreRuntimeStandbyRelease(): void {
+  if (runtime || offPreRuntimeVisibility || typeof document === 'undefined') return;
+  let timer: number | null = null;
+  const onVisibility = () => {
+    if (document.visibilityState !== 'visible') {
+      if (timer === null) timer = window.setTimeout(() => { timer = null; releaseWarmGeometryWorkers(); }, 30_000);
+    } else if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  offPreRuntimeVisibility = () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (timer !== null) { window.clearTimeout(timer); timer = null; }
+    offPreRuntimeVisibility = null;
+  };
+}
 
 /**
  * The switch: `?perf.fastPath=0` for a session, or the registry default
@@ -70,7 +90,7 @@ const isLoading = () => processedModelRequested() || !isSceneSettled(useViewerSt
 
 /** Pre-spawn standby geometry workers as soon as the shared WASM compiles at boot. */
 export function prewarmStandbyGeometryPool(count = 1): Promise<number> {
-  installEarlyGeometryScout();
+  if (!serverUploadsEnabled()) installEarlyGeometryScout();
   if (typeof Worker === 'undefined' || typeof document === 'undefined' || document.visibilityState !== 'visible') {
     return Promise.resolve(0);
   }
@@ -78,14 +98,16 @@ export function prewarmStandbyGeometryPool(count = 1): Promise<number> {
     return Promise.resolve(0);
   }
   if (fastPathSwitch() === 'parser') return Promise.resolve(0);
+  armPreRuntimeStandbyRelease();
   return prewarmGeometryWorkers(count);
 }
 
 /** Start the fast-path runtime once (idempotent). Returns whether it runs. */
 export function startFastPath(): boolean {
-  installEarlyGeometryScout();
+  if (!serverUploadsEnabled()) installEarlyGeometryScout();
   if (runtime) return true;
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return false;
+  offPreRuntimeVisibility?.();
   runtime = createFastPathRuntime({
     // A server-backed build meshes on the server; nothing to prepare here.
     allowed: () => !serverUploadsEnabled() && pageCanOpenModels() && mayWarmUp(fastPathSwitch()),

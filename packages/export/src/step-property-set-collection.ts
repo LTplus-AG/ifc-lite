@@ -169,10 +169,10 @@ export function collectPropertyAndQuantitySetMutations(
       for (const { relId, psetId: relatedPsetId } of rels) {
         // Check if this pset is one we're modifying
         const psetName = getPropertySetName(ctx, relatedPsetId);
-        if (psetName) {
+        if (psetName !== null) {
           relDefinedPsetNames.add(psetName);
         }
-        if (psetName && psetNames.has(psetName)) {
+        if (psetName !== null && psetNames.has(psetName)) {
           // Copy on write: this element leaves the relation, which with its
           // set is withheld only if nobody else is left on it (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
@@ -193,7 +193,7 @@ export function collectPropertyAndQuantitySetMutations(
 
       for (const psetId of typeOwnedPsetIds) {
         const psetName = getPropertySetName(ctx, psetId);
-        if (!psetName || !psetNames.has(psetName)) continue;
+        if (psetName === null || !psetNames.has(psetName)) continue;
         typeOwnedAffected.add(psetName);
         reuseSourceMembers(psetName, psetId);
         // Withheld only if no other type object or relation still names it:
@@ -335,7 +335,7 @@ export function collectPropertyAndQuantitySetMutations(
         const qsetName = getElementQuantityName(ctx, relatedPsetId);
         const deleted = qsetName !== null
           && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
-        if (qsetName && regeneratedQsetNames.has(qsetName)) {
+        if (qsetName !== null && regeneratedQsetNames.has(qsetName)) {
           const seen = sourceQsetByName.get(qsetName);
           if (seen === undefined) {
             sourceQsetByName.set(qsetName, relatedPsetId);
@@ -343,7 +343,7 @@ export function collectPropertyAndQuantitySetMutations(
             if (text) sourceText.set(qsetName, text);
           } else if (seen !== relatedPsetId && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
         }
-        if (qsetName && (regeneratedQsetNames.has(qsetName) || deleted)) {
+        if (qsetName !== null && (regeneratedQsetNames.has(qsetName) || deleted)) {
           // Same copy on write as the property branch above (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
           // The withheld half, exactly as the rel-defined property branch

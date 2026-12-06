@@ -132,7 +132,7 @@ export function collectModifications(
       // property-set edit.
       if (mutation.type === 'UPDATE_ATTRIBUTE') continue;
 
-      if (!mutation.psetName) continue;
+      if (typeof mutation.psetName !== 'string') continue;
 
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
         || mutation.type === 'DELETE_QUANTITY' || mutation.type === 'DELETE_QUANTITY_SET';

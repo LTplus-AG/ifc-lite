@@ -170,4 +170,37 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     });
     expect(record(cleared, 'IFCPROPERTYSET', 'Pset_Described')).toContain("'Pset_Described',$,(");
   });
+
+  it('a property set or quantity set with an empty-string name keeps its Description and MethodOfMeasurement (#12512)', async () => {
+    const emptyNamed = SOURCE.replace('ENDSEC;\nEND-ISO', `#90=IFCPROPERTYSINGLEVALUE('E',$,IFCLABEL('old'),$);
+#91=IFCPROPERTYSET('0x8Q_7Can5hOwBoiPhy1Q1',$,'','Empty-name pset desc',(#90));
+#92=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1Q2',$,$,$,(#8),#91);
+#93=IFCQUANTITYLENGTH('Span',$,$,1.,$);
+#94=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1Q3',$,'','Empty-name qset desc','Empty-name method',(#93));
+#95=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1Q4',$,$,$,(#8),#94);
+ENDSEC;
+END-ISO`);
+    const text = await exportEdited((v) => {
+      v.setProperty(WALL, '', 'E', 'new', PropertyValueType.Label);
+      v.setQuantity(WALL, '', 'Span', 2.5, QuantityType.Length);
+    }, emptyNamed);
+    const lines = text.split('\n');
+    const memberOf = (setLine: string): string => {
+      const ref = /\((#\d+)\)\);\s*$/.exec(setLine)?.[1];
+      if (!ref) throw new Error(`no member ref in ${setLine}`);
+      const member = lines.find((l) => l.startsWith(`${ref}=`));
+      if (!member) throw new Error(`missing member ${ref}`);
+      return member;
+    };
+    const psets = lines.filter((l) => l.includes('IFCPROPERTYSET(') && l.includes(",'',"));
+    expect(psets).toHaveLength(1);
+    expect(psets[0]).not.toMatch(/^#91=/);
+    expect(psets[0]).toContain(",'','Empty-name pset desc',(");
+    expect(memberOf(psets[0])).toContain("IFCPROPERTYSINGLEVALUE('E',$,IFCLABEL('new'),$)");
+    const qsets = lines.filter((l) => l.includes('IFCELEMENTQUANTITY(') && l.includes(",'',"));
+    expect(qsets).toHaveLength(1);
+    expect(qsets[0]).not.toMatch(/^#94=/);
+    expect(qsets[0]).toContain(",'','Empty-name qset desc','Empty-name method',(");
+    expect(memberOf(qsets[0])).toContain("IFCQUANTITYLENGTH('Span',$,$,2.5,$)");
+  });
 });

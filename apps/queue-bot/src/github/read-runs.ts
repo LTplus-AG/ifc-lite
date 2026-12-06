@@ -5,6 +5,7 @@
 /** Actions runs and jobs for each batch tip under test (`readWorld`, request plan step 3). */
 
 import { jobNameMatches } from '../core/glob.js';
+import { latestJobs } from '../core/plan-batches.js';
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { readJobLog, type JobLogResult } from './job-logs.js';
@@ -99,11 +100,32 @@ export async function readRuns(
       for (const n of names) set.add(n);
     }
   }
-  // Bottom-batch required (0) and unchecked fail-fast (1) outrank upper stacked batches (2/3),
-  // other failed jobs (4), and non-ejecting fail-fast jobs already checked in an earlier tick (5).
+  const runsBySha = new Map<string, RunState[]>();
+  for (const o of out) {
+    let list = runsBySha.get(o.run.headSha);
+    if (!list) {
+      list = [];
+      runsBySha.set(o.run.headSha, list);
+    }
+    list.push(o.run);
+  }
+  const latestBySha = new Map<string, Map<string, { runId: number; attempt: number }>>();
+  for (const [sha, runsForSha] of runsBySha) {
+    const latest = new Map<string, { runId: number; attempt: number }>();
+    for (const [name, hit] of latestJobs(sha, runsForSha)) {
+      latest.set(name, { runId: hit.run.runId, attempt: hit.run.attempt });
+    }
+    latestBySha.set(sha, latest);
+  }
+  // Bottom-batch required (0) and active latest unchecked fail-fast (1) outrank upper stacked
+  // batches (2/3), completed or superseded/other failures (4), and active non-ejecting fail-fast
+  // jobs already checked in an earlier tick (5).
   const rank = (run: RunState, bottom: boolean, name: string): number => {
     if (required.includes(name)) return bottom ? 0 : 2;
     if (jobNameMatches(name, failFast)) {
+      const latest = latestBySha.get(run.headSha)?.get(name);
+      const activeLatest = run.status !== 'completed' && latest?.runId === run.runId && latest?.attempt === run.attempt;
+      if (!activeLatest) return 4;
       if (checked.get(`${run.runId}#${run.attempt}`)?.has(name)) return 5;
       return bottom ? 1 : 3;
     }

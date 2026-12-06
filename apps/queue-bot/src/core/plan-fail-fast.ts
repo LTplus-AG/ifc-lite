@@ -179,7 +179,6 @@ function judgeJobs(
   if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
     if (verdictClass(hp.default) !== 'pr') {
       markEarlyChecked(b, early, jobs.map((j) => j.name));
-      if (b.failures?.[key]) b.failures[key].failedJobs = failedJobs;
       return 'keep';
     }
     return ejectCulprit(ctx, b, { failed: [...jobs] }, key, { class: 'pr', rule: `${rule}; classify_unknown default ${hp.default}` }, note);

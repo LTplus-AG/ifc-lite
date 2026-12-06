@@ -44,7 +44,7 @@ function workflow(file: string): { jobs: Record<string, WfJob> } {
   return parseYaml(readFileSync(join(WORKFLOWS, file), 'utf8')) as { jobs: Record<string, WfJob> };
 }
 
-const MATRIX_EXPR = /\$\{\{\s*matrix\.[A-Za-z0-9_-]+\s*\}\}/;
+const MATRIX_EXPR = /\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/;
 
 /** The name Actions gives a job, matrix values as `*`. A matrix job whose name has no matrix expression gets ` (values)` appended. */
 function displayPattern(id: string, j: WfJob): string {
@@ -53,9 +53,74 @@ function displayPattern(id: string, j: WfJob): string {
   return base.replace(new RegExp(MATRIX_EXPR.source, 'g'), '*');
 }
 
-/** The name with every matrix value as `0`, to probe patterns with. */
-function sampleName(id: string, j: WfJob): string {
-  return displayPattern(id, j).replaceAll('*', '0');
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function rowMatches(row: Record<string, unknown>, filter: Record<string, unknown>): boolean {
+  return Object.entries(filter).every(([k, v]) => row[k] === v);
+}
+
+/** Concrete matrix combinations from a static `strategy.matrix`, failing on dynamic expressions. */
+function expandMatrix(id: string, raw: unknown): Array<Record<string, unknown>> {
+  if (!isRecord(raw)) throw new Error(`${id}: strategy.matrix is not a static object; expand explicitly`);
+  const axes: Array<[string, unknown[]]> = [];
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === 'include' || k === 'exclude') continue;
+    if (!Array.isArray(v)) throw new Error(`${id}: matrix axis "${k}" is not a literal array (${String(v)})`);
+    axes.push([k, v]);
+  }
+  let rows: Array<Record<string, unknown>> = [{}];
+  for (const [k, vals] of axes) {
+    rows = rows.flatMap((row) => vals.map((v) => ({ ...row, [k]: v })));
+  }
+  if (raw.exclude !== undefined) {
+    if (!Array.isArray(raw.exclude) || !raw.exclude.every(isRecord)) throw new Error(`${id}: matrix.exclude must be an array of objects`);
+    const excludes = raw.exclude;
+    rows = rows.filter((row) => !excludes.some((ex) => rowMatches(row, ex)));
+  }
+  if (raw.include !== undefined) {
+    if (!Array.isArray(raw.include) || !raw.include.every(isRecord)) throw new Error(`${id}: matrix.include must be an array of objects`);
+    const axisKeys = new Set(axes.map(([k]) => k));
+    for (const inc of raw.include) {
+      const matchFilter = Object.fromEntries(Object.entries(inc).filter(([k]) => axisKeys.has(k)));
+      const matches = Object.keys(matchFilter).length > 0 ? rows.filter((row) => rowMatches(row, matchFilter)) : [];
+      if (matches.length > 0) {
+        for (const row of matches) Object.assign(row, inc);
+      } else {
+        rows.push({ ...inc });
+      }
+    }
+  }
+  if (rows.length === 0) throw new Error(`${id}: strategy.matrix expanded to 0 jobs`);
+  return rows;
+}
+
+/** Every concrete display name Actions emits for `j`, substituting real matrix values. */
+function sampleNames(id: string, j: WfJob): string[] {
+  const base = j.name ?? id;
+  if (j.strategy?.matrix === undefined) return [base];
+  const rows = expandMatrix(id, j.strategy.matrix);
+  const re = new RegExp(MATRIX_EXPR.source, 'g');
+  if (!MATRIX_EXPR.test(base)) {
+    return rows.map((row) => `${base} (${Object.values(row).map(String).join(', ')})`);
+  }
+  return rows.map((row) =>
+    base.replace(re, (_, key: string) => {
+      if (!(key in row)) throw new Error(`${id}: matrix key "${key}" absent from expanded row`);
+      return String(row[key]);
+    }),
+  );
+}
+
+/** Whether a called-workflow job can run on a merge-queue batch (`inputs.batch == true`); throws on unknown conditions. */
+function runsOnBatchCall(id: string, inner: WfJob): boolean {
+  if (inner.if === undefined) return true;
+  const cond = String(inner.if);
+  if (/inputs\.batch\s*!=\s*true/.test(cond)) return false;
+  if (/inputs\.batch\s*==\s*true/.test(cond)) return true;
+  if (/github\.event_name\s*==\s*'(?:schedule|workflow_dispatch)'/.test(cond) || /needs\.native-corpus-result\.result\s*==\s*'success'/.test(cond)) return false;
+  throw new Error(`${id}: unrecognized if: condition in called workflow (${cond}); classify explicitly whether it runs on a batch`);
 }
 
 /** A continue-on-error job's failure never fails what needs it. Only a literal `true` is certain; an expression is refused. */
@@ -107,7 +172,7 @@ function expectedPatterns(): string[] {
     // queue batch (`inputs.batch == true` in their `if:`) and are not continue-on-error fail the caller.
     const called = workflow(j.uses.replace(/^\.\/\.github\/workflows\//, ''));
     for (const [innerId, inner] of Object.entries(called.jobs)) {
-      if (continuesOnError(innerId, inner) || !/inputs\.batch == true/.test(String(inner.if ?? ''))) continue;
+      if (continuesOnError(innerId, inner) || !runsOnBatchCall(innerId, inner)) continue;
       out.push(`${j.name ?? id} / ${displayPattern(innerId, inner)}`);
     }
   }
@@ -140,7 +205,11 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
     const gated = new Set(needs.filter((id) => !excusedByGate().includes(id)));
     for (const [id, j] of Object.entries(testYml.jobs)) {
       if (gated.has(id) && !continuesOnError(id, j)) continue;
-      expect(jobNameMatches(sampleName(id, j), policy), `${id} (${sampleName(id, j)}) must not be fail-fast`).toBe(false);
+      const names = sampleNames(id, j);
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        expect(jobNameMatches(name, policy), `${id} (${name}) must not be fail-fast`).toBe(false);
+      }
     }
   });
 
@@ -151,8 +220,11 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
       const called = workflow(j.uses.replace(/^\.\/\.github\/workflows\//, ''));
       for (const [innerId, inner] of Object.entries(called.jobs)) {
         if (inner['continue-on-error'] !== true) continue;
-        const name = `${j.name ?? id} / ${sampleName(innerId, inner)}`;
-        expect(jobNameMatches(name, policy), `${name} must not be fail-fast`).toBe(false);
+        const names = sampleNames(innerId, inner).map((n) => `${j.name ?? id} / ${n}`);
+        expect(names.length).toBeGreaterThan(0);
+        for (const name of names) {
+          expect(jobNameMatches(name, policy), `${name} must not be fail-fast`).toBe(false);
+        }
       }
     }
   });

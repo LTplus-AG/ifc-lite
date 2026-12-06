@@ -243,7 +243,8 @@ function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key:
   // already covers every failed fail-fast job in the run. A second gated failure that
   // appeared later must open a fresh decision instead of reusing an earlier `flake`.
   const early = b.failures?.[EARLY_KEY_PREFIX + key];
-  if (early?.action === 'decide' && early.decisionId && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0) {
+  const onlyRunFailures = result.failed.every((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out');
+  if (early?.action === 'decide' && early.decisionId && onlyRunFailures && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0) {
     const id = early.decisionId;
     (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
     const verdict = decisionVerdict(ctx, id);

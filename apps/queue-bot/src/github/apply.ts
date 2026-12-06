@@ -325,8 +325,8 @@ interface RawRunForCancel {
  * batch tip AND whose branch is the batch's own ref (the planner only names
  * refs under the queue prefix), so a run on `main` or a PR branch is never
  * touched. Needs the App's `actions: write`, which `rerun-failed-jobs` needs
- * too. Best-effort: never throws, never retried (the batch is already gone
- * from memory); a refusal is logged and reported as `failed`.
+ * too. Best-effort: never throws, never retried across ticks (the batch is
+ * already gone from memory); a refusal is logged and reported as `failed`.
  */
 async function cancelRuns(ctx: ExecuteContext, api: string, a: Extract<Action, { kind: 'cancelRuns' }>): Promise<ApplyOutcome> {
   const fail = (detail: string): ApplyOutcome => {

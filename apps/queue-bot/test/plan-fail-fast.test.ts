@@ -290,6 +290,36 @@ describe('fail fast: never early', () => {
     expect(second.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
     expect(second.memory.batches[0].failures?.['100#1']).toMatchObject({ class: 'flake-suspect', action: 'rerun' });
   });
+
+  it('leaves a later non-pr kill-switch failure uncovered so run completion opens a fresh decision', () => {
+    const { second } = answered('flake');
+    const killTick = step(
+      world({
+        now: T0 + 120_000,
+        policy: failFastPolicy((p) => (p.hooks.classifyUnknown.default = 'infra')),
+        switches: { queueEnabled: true, grokKill: 'on' },
+        prs: [p1],
+        runs: [running([unknownJob, realJob])],
+        memory: second.memory,
+      }),
+    );
+    expect(killTick.memory.batches[0].failures?.['early:100#1']?.failedJobs).toEqual(['Docs site build (mkdocs --strict)']);
+
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob, realJob], { runId: 100 });
+    const third = step(world({ now: T0 + 180_000, prs: [p1], runs: [done], memory: killTick.memory }));
+    expect(kinds(third.actions)).toContain('requestDecision');
+    expect(kinds(third.actions)).not.toContain('rerunFailed');
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
+
+  it('does not reuse an early flake decision when the finished run also fails because a required check was skipped', () => {
+    const { second } = answered('flake');
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'skipped'), job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
+    expect(kinds(third.actions)).toContain('requestDecision');
+    expect(kinds(third.actions)).not.toContain('rerunFailed');
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
 });
 
 describe('jobNameMatches', () => {

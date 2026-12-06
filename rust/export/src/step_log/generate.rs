@@ -122,10 +122,7 @@ fn set_global_id(
     let set = replaces.map(|(set, _)| set);
     let rels = replaces.map(|(_, rels)| rels).unwrap_or(&[]);
     let candidates = match part {
-        Part::Set => match set.as_ref() {
-            Some(set) => std::slice::from_ref(set),
-            None => &[],
-        },
+        Part::Set => set.as_slice(),
         Part::Rel => rels,
     };
     kept_global_id(pass, claimed, candidates).unwrap_or_else(|| global_id(pass, host, id))

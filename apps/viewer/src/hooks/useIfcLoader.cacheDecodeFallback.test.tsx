@@ -8,8 +8,8 @@
  * The lookup chooses from what it knows before any decode (`servableCacheEntries`), so with the compact code loaded it
  * serves the compact entry (`-cg`) and never reads the f32 one. If that entry's payload is corrupt, `loadFromCache`
  * rejects it and deletes it; the loader then looks up again and serves the f32 entry beside it. (With no f32 entry the
- * load parses: that rule is a row of the cache key matrix in `compactGeometryConfig.test.ts`; it is not driven here,
- * where a parse would run on the stub worker pool.) A compact load needs a worker pool (`compactGeometryExpected`),
+ * load parses: a row of the cache key matrix in `compactGeometryConfig.test.ts`.) An entry that fails the source check
+ * (the file changed) does not fall to the f32 one, which a legacy entry's missing mtime would let serve stale geometry. A compact load needs a worker pool (`compactGeometryExpected`),
  * which node lacks, so the case stubs `Worker` for the load only; the compact code itself loads for real. Fixtures as
  * `useIfcLoader.cacheLookupRemoval`.
  */
@@ -152,26 +152,32 @@ afterEach(async () => {
   container = null;
 });
 
-/** Seed a corrupt compact entry beside a valid f32 one, load the file, and report what happened. */
-async function loadWithCorruptCompactEntry(name: string) {
+/**
+ * Seed a compact entry beside a legacy f32 one (no mtime, so the source check cannot see a change), load the file, and
+ * report what happened. `compact`: a corrupt payload, or a valid one whose stored mtime says the file changed since.
+ */
+async function loadBesideF32(name: string, compact: 'corrupt' | 'source changed') {
   const file = buildStepFile(name, CACHE_SIZE_THRESHOLD + 4096 + 512 * fileSerial++); // its own length, so its own keys
   const buffer = await file.arrayBuffer();
   assert.equal(compactGeometryExpected('primary', buffer.byteLength), true, 'with a worker pool this is a compact load');
   const compactKey = cacheKeyFor(buffer, true), f32Key = cacheKeyFor(buffer, false);
-  const corrupt = new Uint8Array(4096).fill(0xa5).buffer;
-  await setCached(compactKey, corrupt, file.name, buffer.byteLength, buffer);
-  await storePayloadAsArrayBuffer(compactKey, corrupt);
   const entry = await new BinaryCacheWriter().write(buildMinimalCacheDataStore(), undefined, buffer, { includeGeometry: false, omitSourceHash: true });
+  const compactPayload = compact === 'corrupt' ? new Uint8Array(4096).fill(0xa5).buffer : entry as ArrayBuffer;
+  await setCached(compactKey, compactPayload, file.name, buffer.byteLength, buffer, compact === 'corrupt' ? undefined : { lastModified: file.lastModified + 5000 });
+  await storePayloadAsArrayBuffer(compactKey, compactPayload);
   await setCached(f32Key, entry as ArrayBuffer, file.name, buffer.byteLength, buffer);
   await storePayloadAsArrayBuffer(f32Key, entry as ArrayBuffer);
   let parsed = false; // the parse a miss falls to announces itself
   const unsubscribe = useViewerStore.subscribe((state) => { if (state.progress?.phase === 'Starting geometry streaming') parsed = true; });
   const start = captured.length;
   try {
-    await act(async () => { await hookApi!.loadFile(file, { kind: 'primary', modelId: `model-${name}` }); });
-    globals.Worker = realWorker; // the lookups are done: nothing after them may start the stub pool
     const servedHit = () => captured.slice(start).some((p) => p.load_path === 'cache');
+    // Not awaited to the end: a load that parses would run on the failing stub pool. Its first parse step is enough.
+    let settled = false;
+    void hookApi!.loadFile(file, { kind: 'primary', modelId: `model-${name}` }).finally(() => { settled = true; });
+    for (let i = 0; i < 400 && !servedHit() && !parsed && !settled; i++) await act(async () => { await advance(5); });
     for (let i = 0; i < 200 && !servedHit() && !parsed; i++) await advance(5);
+    globals.Worker = realWorker; // the lookups are done: nothing after them may start the stub pool
     return { served: servedHit(), parsed, compactLeft: await getCached(compactKey), f32Left: await getCached(f32Key) };
   } finally {
     unsubscribe();
@@ -182,10 +188,21 @@ describe('useIfcLoader: a served cache entry that fails to decode', () => {
   it('falls to the f32 entry beside a corrupt compact entry, with no parse', async (t) => {
     t.mock.method(console, 'error', () => {});
     t.mock.method(console, 'warn', () => {});
-    const { served, parsed, compactLeft, f32Left } = await loadWithCorruptCompactEntry('decode-fallback-f32.ifc');
+    const { served, parsed, compactLeft, f32Left } = await loadBesideF32('decode-fallback-f32.ifc', 'corrupt');
     assert.equal(compactLeft, null, 'the compact entry was served and its decode rejected it (deleted)');
     assert.equal(served, true, 'the f32 entry was served');
     assert.equal(parsed, false, 'and the file was not parsed');
     assert.ok(f32Left, 'the f32 entry is kept');
+  });
+
+  // CodeRabbit r4813937674: an entry that fails the source check means the file changed. A legacy f32 entry has no mtime
+  // or hash for that check to compare, so it is not tried: the load parses.
+  it('a compact entry that fails the source check does not fall to a legacy f32 entry', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    t.mock.method(console, 'warn', () => {});
+    const { served, parsed, compactLeft } = await loadBesideF32('decode-fallback-stale.ifc', 'source changed');
+    assert.equal(compactLeft, null, 'the stale compact entry was deleted by the source check');
+    assert.equal(served, false, 'the legacy f32 entry was not served');
+    assert.equal(parsed, true, 'the load parses');
   });
 });

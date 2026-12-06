@@ -1149,10 +1149,10 @@ export function useIfcLoader() {
         loadStage = 'cache-lookup';
         const lookupEpoch = instancedShardSupplyToken(modelId).epoch; // before the lookups' awaits: a removal during them supersedes the load
         // One guard for a hit and a miss: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
-        // checks its own epoch too; the federated read checks this one through `isStale`. A served entry its decode rejects is deleted, so the lookup
-        // runs again and serves the next servable entry (a corrupt `-cg` entry falls to the f32 one; only a compact entry has one behind it).
+        // checks its own epoch too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check
+        // passed sends the lookup on to the f32 one behind it; a failed source check does not (the file changed: a legacy f32 entry would serve stale geometry).
         const removedSinceLookup = () => instancedShardSupplyToken(modelId).epoch !== lookupEpoch;
-        for (let rejectedKey = ''; ;) {
+        for (let rejectedKey = '', loadRejected = false; ; loadRejected = false) {
           const { entry: cacheResult, key: servedKey } = await trace.span('cache.lookup', () => findServableCacheEntry(compactKey, cacheKeyFor, getCached, compactSizeForLoad, rejectedKey));
           if (removedSinceLookup()) { if (!isStale()) { activity.cancelled = true; settleLoadUi(); } return; } // parse nothing
           if (cacheResult) { // never the rejected entry, even if its delete failed: the lookup counts it as absent
@@ -1253,9 +1253,10 @@ export function useIfcLoader() {
                 }
                 return;
               }
+              loadRejected = true; // passed the source check, then not adopted: the next servable entry may serve
             }
           }
-          if (!cacheResult || servedKey !== cacheKeyFor(true)) break; // only a compact entry has one behind it
+          if (!loadRejected || servedKey !== cacheKeyFor(true)) break; // only a compact entry has one behind it
           rejectedKey = servedKey;
         }
         trace.milestone('cache.miss'); // Looked up, not served. Gap to geometry.pool includes server, init and source copy.

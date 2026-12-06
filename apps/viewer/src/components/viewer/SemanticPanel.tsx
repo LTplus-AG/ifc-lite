@@ -80,12 +80,17 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
   const editDenial = useViewerStore(s => { const permission = mutationPermission(s); return permission.allowed ? null : permission.reason; });
   const entities = useMemo(() => liveEntities(), [models, mutationVersion]);
   const resources = pilot.document?.resources ?? [];
-  useEffect(() => {
-    const index = pilot.document?.resources.findIndex(resource => resource.id === requested?.resourceId) ?? -1;
+  const focusInputs = { requested, document: pilot.document };
+  const [seenFocus, setSeenFocus] = useState<typeof focusInputs>();
+  if (seenFocus?.requested !== requested || seenFocus?.document !== pilot.document) {
+    setSeenFocus(focusInputs);
+    const index = requested ? resources.findIndex(resource => resource.id === requested.resourceId) : -1;
     if (index >= 0 && requested) {
-      setOnlySelected(false); setActive(requested.resourceId); setRecordPage(Math.floor(index / 50));
+      setOnlySelected(false);
+      setActive(requested.resourceId);
+      setRecordPage(Math.floor(index / 50));
     }
-  }, [requested, pilot.document]);
+  }
   const resolution = (resource: SemanticResource) => resolveResource(resource, entities, pilot.revisions, scope || undefined);
   const selection = createSelectionAdapter(useViewerStore).get();
   // Subscribe to both numeric selection channels used by viewport and hierarchy.

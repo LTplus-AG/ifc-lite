@@ -18,7 +18,7 @@
 
 import { captureNativeFlavor, createNativeFlavor } from '@/services/extensions/flavor-capture';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
 import type { Flavor } from '@ifc-lite/extensions';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -56,7 +56,7 @@ export function FlavorDialog({ open, onClose }: FlavorDialogProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const failure = (operation: string, err: unknown) => flavorFailure(t, operation, err);
 
-  useEffect(() => { if (!open && mergeTarget) setMergeTarget(null); }, [open, mergeTarget]);
+  if (!open && mergeTarget) setMergeTarget(null);
   const handleExport = async (id: string) => {
     setBusy(true);
     try {

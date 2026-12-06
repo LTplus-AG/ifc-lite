@@ -31,11 +31,10 @@ export function SavedComparisonLibrary({ result, running }: { result: CompareRes
   const [selectedId, setSelectedId] = useState('');
   const [renamed, setRenamed] = useState('');
   const [confirming, setConfirming] = useState<SavedComparison | null>(null);
-  useEffect(() => {
-    if (confirming && !saved.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
-      setConfirming(null); setSelectedId('');
-    }
-  }, [confirming, saved, storage.items]);
+  if (confirming && !saved.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
+    setConfirming(null);
+    setSelectedId('');
+  }
   const requested = useSavedComparisonFocus(s => s.record);
   const consumed = useRef<typeof requested>(null);
   useEffect(() => {

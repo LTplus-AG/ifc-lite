@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -24,12 +24,9 @@ export function AlignmentSectionControls() {
   const [modelId, setModelId] = useState(binding?.modelId ?? activeModel ?? '');
   const candidates = useMemo(() => listExportModels(models, new Set(), legacyStore)
     .filter(model => model.schemaVersion !== 'IFC5' && model.sourceKind !== 'tabular' && !model.sourceSchema), [models, legacyStore]);
-  useEffect(() => {
-    if (binding) setModelId(binding.modelId);
-    else if (!candidates.some(model => model.id === modelId)) {
-      setModelId(preferredExportModelId(candidates.map(model => model.id), activeModel));
-    }
-  }, [binding, candidates, modelId, activeModel]);
+  const boundOrAvailableId = binding?.modelId ?? (candidates.some(model => model.id === modelId)
+    ? modelId : preferredExportModelId(candidates.map(model => model.id), activeModel));
+  if (boundOrAvailableId !== modelId) setModelId(boundOrAvailableId);
   const axes = useMemo(() => {
     const model = resolveExportModel(models, modelId, legacyStore, legacyGeometry);
     const store = model?.ifcDataStore;

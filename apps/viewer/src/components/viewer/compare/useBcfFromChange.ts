@@ -79,15 +79,15 @@ export function useBcfFromChange(
     });
   }, [runCapture, createViewpointFromState]);
 
-  // Grab a viewpoint when the create form opens (so the snapshot preview is
-  // ready); drop it when the form closes.
+  if (!formOpen && viewpoint !== null) setViewpoint(null);
+
+  // Grab a viewpoint when the form opens and cancel pending work on close.
   useEffect(() => {
     if (formOpen) {
       void captureViewpoint();
     } else {
       captureFlight.reset();
       submitFlight.reset();
-      setViewpoint(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formOpen]);

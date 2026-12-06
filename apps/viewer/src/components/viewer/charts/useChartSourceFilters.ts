@@ -17,9 +17,9 @@
  * `error` rather than the STALE previous match — a chart must never show
  * matches computed against a model that has since been reloaded.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ChartSourceFilter, ChartSpec } from '@ifc-lite/charts';
-import { useViewerStore, type ViewerState } from '@/store';
+import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { evaluatorModelsFromState, definedModelTagIdsOf } from '@/lib/model-tags/evaluator-models';
 import { chartElementFilterKey, resolveChartFilter } from '@/lib/charts/source-filter';
@@ -54,28 +54,12 @@ export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSource
   }, [charts]);
   const selectors = useMemo(() => [...filters.keys()], [filters]);
 
-  const [state, setState] = useState<ChartSourceFilters>(EMPTY);
-  const runId = useRef(0);
+  // A result belongs to the exact inputs that produced it. A replacement
+  // model or changed filter must show "resolving" on its first commit.
+  const request = useMemo(() => ({ id: Symbol(), selectors, filters, models, modelTags, modelTagAssignments, mutationVersion, schemaVersion }),
+    [selectors, filters, models, modelTags, modelTagAssignments, mutationVersion, schemaVersion]);
+  const [resolved, setResolved] = useState<{ requestId: symbol; filters: ChartSourceFilters }>();
 
-  // The inputs `state` was actually computed from. Set at the START of the
-  // effect below — synchronously, before the async resolve — so it always
-  // matches the render that scheduled it. A render that lands BETWEEN an
-  // input changing and that effect running (React can commit more than one
-  // render before an effect fires) would otherwise return the PREVIOUS
-  // `state`, whose ids were matched against the previous federation/tags/
-  // mutation snapshot; that render must never hand a chart ids computed
-  // for a dataset it no longer has (review finding).
-  const inputsOf = useRef<{
-    selectors: readonly string[]; models: ViewerState['models']; modelTags: ViewerState['modelTags'];
-    modelTagAssignments: ViewerState['modelTagAssignments']; mutationVersion: number; schemaVersion: string | undefined;
-  } | null>(null);
-  const inputsMatchState = inputsOf.current !== null
-    && inputsOf.current.selectors === selectors
-    && inputsOf.current.models === models
-    && inputsOf.current.modelTags === modelTags
-    && inputsOf.current.modelTagAssignments === modelTagAssignments
-    && inputsOf.current.mutationVersion === mutationVersion
-    && inputsOf.current.schemaVersion === schemaVersion;
   const resolvingForSelectors = useMemo(() => {
     const m = new Map<string, ChartSourceFilterState>();
     for (const text of selectors) m.set(text, { status: 'resolving' });
@@ -83,28 +67,19 @@ export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSource
   }, [selectors]);
 
   useEffect(() => {
-    inputsOf.current = { selectors, models, modelTags, modelTagAssignments, mutationVersion, schemaVersion };
-    if (selectors.length === 0) {
-      setState((prev) => (prev.size === 0 ? prev : EMPTY));
-      return;
-    }
-    const id = (runId.current += 1);
-    // ALWAYS reset to `resolving`, never carry a prior `ok` result into a new
-    // run (review finding): the federation, tags or a mutation just changed
-    // — that is why this effect re-ran — so a stale match set could select
-    // or filter by ids from a model that has since been replaced or edited.
-    setState(resolvingForSelectors);
+    const { filters, selectors, schemaVersion, models } = request;
+    if (selectors.length === 0) return;
 
     const live = useViewerStore.getState();
-    const evaluatorModels = evaluatorModelsFromState(live);
-    const definedModelTagIds = definedModelTagIdsOf(live);
+    const evaluatorModels = evaluatorModelsFromState({ ...request, mutationViews: live.mutationViews, savedLenses: live.savedLenses });
+    const definedModelTagIds = definedModelTagIdsOf(request);
     // The evaluator's default cap (5,000) exists to bound an UNBOUNDED search;
     // a chart filter has a known, finite universe — every expressId the
     // federation could ever assign — so pass that instead of truncating a
     // federation with more than 5,000 matches (#4946 plan).
     let limit = 0;
-    for (const m of live.models.values()) limit += (m.maxExpressId ?? 0) + 1;
-    const toGlobalId = (modelId: string, expressId: number): number => toGlobalIdFromModels(live.models, modelId, expressId);
+    for (const m of models.values()) limit += (m.maxExpressId ?? 0) + 1;
+    const toGlobalId = (modelId: string, expressId: number): number => toGlobalIdFromModels(models, modelId, expressId);
 
     let cancelled = false;
     // Aborts an in-flight federation scan this run supersedes (review
@@ -127,12 +102,11 @@ export function useChartSourceFilters(charts: readonly ChartSpec[]): ChartSource
           }
         }),
       );
-      if (cancelled || runId.current !== id) return;
-      setState(new Map(entries));
+      if (!cancelled) setResolved({ requestId: request.id, filters: new Map(entries) });
     })();
     return () => { cancelled = true; controller.abort(); };
-  }, [selectors, filters, models, modelTags, modelTagAssignments, mutationVersion, schemaVersion]);
+  }, [request]);
 
-  if (!inputsMatchState) return selectors.length === 0 ? EMPTY : resolvingForSelectors;
-  return state;
+  if (selectors.length === 0) return EMPTY;
+  return resolved?.requestId === request.id ? resolved.filters : resolvingForSelectors;
 }

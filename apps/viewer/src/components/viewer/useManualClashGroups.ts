@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { ClashFocusMode } from '@/hooks/useClash';
 import type { AsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
@@ -92,9 +93,11 @@ export function useManualClashGroups({
   const setBcfPanelVisible = useViewerStore((state) => state.setBcfPanelVisible);
   const { t } = useTranslation();
 
-  useEffect(() => dispatchSelection({ type: 'clear' }), [clashes, dispatchSelection]);
+  const workspaceChanged = useChanged([workspaceId]);
+  const clashesChanged = useChanged([clashes]);
+  if (workspaceChanged || clashesChanged) dispatchSelection({ type: 'clear' });
+  if (workspaceChanged) setDialog(null);
   useEffect(() => { void clashGroupLibrary.initialize(); }, []);
-  useEffect(() => { dispatchSelection({ type: 'clear' }); setDialog(null); }, [workspaceId, dispatchSelection]);
 
   const resolved = useMemo(
     () => resolveManualClashGroups(definitions, clashes ?? []),

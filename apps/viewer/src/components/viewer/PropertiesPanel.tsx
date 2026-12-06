@@ -484,7 +484,7 @@ export function PropertiesPanel() {
         properties: pset.properties.map(p => ({
           name: p.name,
           value: p.value,
-          isMutated: mutatedKeys.has(`${pset.name}:${p.name}`),
+          isMutated: !pset.predefined && mutatedKeys.has(`${pset.name}:${p.name}`),
           // Carry the value type so the editor can render the right control
           // even when the value is null/unset (e.g. a fresh bSDD Boolean).
           type: p.type,
@@ -492,7 +492,7 @@ export function PropertiesPanel() {
           // declared display unit (issue #1573).
           dataType: p.dataType,
         })),
-        isNewPset: newPsetNames.has(pset.name),
+        isNewPset: !pset.predefined && newPsetNames.has(pset.name),
         ...(pset.predefined ? { predefined: true as const } : {}),
       }));
     }

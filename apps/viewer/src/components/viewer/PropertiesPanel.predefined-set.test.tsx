@@ -204,4 +204,78 @@ END-ISO-10303-21;
       assert.equal(panelRows(container).includes(rowKey), false, `deleted ${rowKey} must stay absent`);
     }
   });
+
+  it('editing an ordinary set sharing a name and property with a predefined lining set marks only the ordinary card as edited', async () => {
+    const sharedNameModel = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('${guid('PROJ')}',$,'Proj',$,$,$,$,(#20),#30);
+#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);
+#21= IFCAXIS2PLACEMENT3D(#22,$,$);
+#22= IFCCARTESIANPOINT((0.,0.,0.));
+#30= IFCUNITASSIGNMENT((#31));
+#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#40= IFCLOCALPLACEMENT($,#21);
+#41= IFCBUILDINGSTOREY('${guid('STOR')}',$,'L01',$,$,#40,$,$,.ELEMENT.,0.);
+#42= IFCBUILDING('${guid('BLDG')}',$,'B',$,$,#40,$,$,.ELEMENT.,$,$,$);
+#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#42));
+#44= IFCRELAGGREGATES('${guid('AGG2')}',$,$,$,#42,(#41));
+#45= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('RELC')}',$,$,$,(#72),#41);
+#72= IFCDOOR('${guid('DOOR')}',$,'D1',$,$,#40,$,'tagD',2.1,0.9,$,$,$);
+#91= IFCDOORLININGPROPERTIES('${guid('LIN')}',$,'Door Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$,$,$);
+#92= IFCPROPERTYSINGLEVALUE('LiningDepth',$,IFCPOSITIVELENGTHMEASURE(0.05),$);
+#93= IFCPROPERTYSET('${guid('ORD')}',$,'Door Lining',$,(#92));
+#90= IFCDOORTYPE('${guid('DTYP')}',$,'DT',$,$,(#91,#93),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#94= IFCRELDEFINESBYTYPE('${guid('RDT')}',$,$,$,(#72),#90);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    for (const [label, selected] of [['type', DOOR_TYPE], ['door', DOOR]] as const) {
+      cleanup();
+      seedModel(MODEL_ID, ID_OFFSET, await parseStep(sharedNameModel), selected);
+      const container = render(<PropertiesPanel />);
+      await advance(0);
+      await settle();
+
+      const view = useViewerStore.getState().mutationViews.get(MODEL_ID);
+      assert.ok(view, `${label}: mutation view exists after mount`);
+      view.setProperty(DOOR_TYPE, 'Door Lining', 'LiningDepth', 0.25);
+      useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 });
+      await advance(0);
+      await settle();
+
+      const rows = Array.from(container.querySelectorAll('[data-prop-key="90:Door Lining:LiningDepth"]'));
+      assert.equal(rows.length, 2, `${label}: both predefined and ordinary Door Lining cards render`);
+
+      const cards = rows.map((row) => {
+        const card = row.closest('.group');
+        assert.ok(card, `${label}: row must sit inside its PropertySetCard`);
+        return { row, card };
+      });
+      const locked = cards.filter(({ card }) => card.querySelector('svg.lucide-lock') !== null);
+      const ordinary = cards.filter(({ card }) => card.querySelector('svg.lucide-lock') === null);
+      assert.equal(locked.length, 1, `${label}: exactly one card is locked`);
+      assert.equal(ordinary.length, 1, `${label}: exactly one card is ordinary`);
+
+      // Predefined (locked) card must stay unmutated: no edited badge, no pen icon, no accent bar.
+      assert.equal(locked[0].card.querySelector('svg.lucide-pen-line'), null, `${label}: locked card has no edited icon`);
+      assert.equal(locked[0].card.className.includes('border-l-overlay-accent'), false, `${label}: locked card has no edited accent`);
+      assert.equal(locked[0].row.className.includes('bg-overlay-accent-soft'), false, `${label}: locked row has no edited background`);
+      assert.equal(locked[0].row.textContent?.includes('edited') ?? false, false, `${label}: locked row has no edited badge`);
+      assert.equal(locked[0].row.textContent?.includes('0.1') ?? false, true, `${label}: locked row keeps original value`);
+      assert.equal(locked[0].row.querySelector('button[title="Click to edit"]'), null, `${label}: locked row is read-only`);
+
+      // Ordinary card reflects the edit with badge, icon, accent, and updated value.
+      assert.ok(ordinary[0].card.querySelector('svg.lucide-pen-line') !== null, `${label}: ordinary card shows edited icon`);
+      assert.equal(ordinary[0].card.className.includes('border-l-overlay-accent'), true, `${label}: ordinary card shows edited accent`);
+      assert.equal(ordinary[0].row.className.includes('bg-overlay-accent-soft'), true, `${label}: ordinary row shows edited background`);
+      assert.equal(ordinary[0].row.textContent?.includes('edited') ?? false, true, `${label}: ordinary row shows edited badge`);
+      assert.equal(ordinary[0].row.textContent?.includes('0.25') ?? false, true, `${label}: ordinary row displays edited value`);
+      assert.ok(ordinary[0].row.querySelector('button[title="Click to edit"]') !== null, `${label}: ordinary row stays editable`);
+    }
+  });
 });

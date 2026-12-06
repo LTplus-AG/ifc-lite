@@ -456,27 +456,30 @@ fn the_later_set_of_a_unified_type_is_withheld_when_its_only_other_namer_is_not_
 #[test]
 fn a_third_models_set_is_written_apart_when_the_only_matching_copy_was_a_withheld_type_set() {
     // B's type unifies; its set repeats A's p2 with other content, so it is kept apart, then withheld with the type.
-    // C's p2 set matches B's withheld one, which was never written, so it is kept apart too.
+    // C's p2 set matches B's withheld one (1.0 == 1.00 in content_key), which was never written, so C's own set is
+    // written apart rather than unifying onto B's. Distinct member ids & equivalent spellings prove rdpc targets C's set.
     let sets = |tag: &str, extra: Vec<String>| {
         let mut lines = building(tag, &Building::default());
-        lines.push("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);".into());
         lines.extend(extra);
         file("IFC4", &lines)
     };
     let a = sets("a", vec![
-        "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('y'),$);".into(),
+        "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(1.),$);".into(),
+        "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(2.),$);".into(),
         format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid("p1")),
         format!("#32=IFCPROPERTYSET('{}',$,'Pset_T',$,(#21));", guid("p2")),
         format!("#33=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#32);", guid("rdpa")),
         format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")),
     ]);
     let b = sets("b", vec![
+        "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(1.0),$);".into(),
         format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid("p2")),
         format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")),
     ]);
     let c = sets("c", vec![
-        format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid("p2")),
-        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdpc")),
+        "#25=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(1.00),$);".into(),
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_T',$,(#25));", guid("p2")),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#35);", guid("rdpc")),
     ]);
     let files: Vec<(String, String)> =
         [("a", a), ("b", b), ("c", c)].into_iter().map(|(id, f)| (id.to_string(), f)).collect();
@@ -487,7 +490,19 @@ fn a_third_models_set_is_written_apart_when_the_only_matching_copy_was_a_withhel
     let id_of = |line: &str| line[1..line.find('=').unwrap()].to_string();
     let p1_id = id_of(psets.iter().find(|l| l.contains(&format!("'{}'", guid("p1")))).unwrap());
     let p2_id = id_of(psets.iter().find(|l| l.contains(&format!("'{}'", guid("p2")))).unwrap());
-    let kept_id = id_of(psets.iter().find(|l| !l.contains(&format!("'{}'", guid("p1"))) && !l.contains(&format!("'{}'", guid("p2")))).unwrap());
+    let kept = psets.iter().find(|l| !l.contains(&format!("'{}'", guid("p1"))) && !l.contains(&format!("'{}'", guid("p2")))).unwrap();
+    let kept_id = id_of(kept);
+    let kept_member_id = &kept[kept.rfind("(#").unwrap() + 2..kept.rfind("));").unwrap()];
+    let props = lines_of(&out, "IFCPROPERTYSINGLEVALUE");
+    let kept_member = props.iter().find(|l| l.starts_with(&format!("#{kept_member_id}="))).unwrap();
+    assert!(kept_member.contains("IFCREAL(1.00)"), "rdpc must target C's emitted set, not B's: {kept} -> {kept_member}");
+    assert!(
+        !psets.iter().any(|p| {
+            let mid = &p[p.rfind("(#").unwrap() + 2..p.rfind("));").unwrap()];
+            props.iter().any(|l| l.starts_with(&format!("#{mid}=")) && l.contains("IFCREAL(1.0)"))
+        }),
+        "B's withheld set must be absent: {out}",
+    );
     let rels = lines_of(&out, "IFCRELDEFINESBYPROPERTIES");
     assert_eq!(rels.len(), 2, "{out}");
     assert!(rels.iter().any(|l| l.contains(&guid("rdpa")) && l.ends_with(&format!(",#{p2_id});"))), "{out}");

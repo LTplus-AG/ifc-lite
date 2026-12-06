@@ -352,23 +352,46 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
 
   it('writes a third model\'s set apart when the only matching copy was a withheld type set', async () => {
     // B's type unifies; its set repeats A's p2 with other content, so it is kept apart, then withheld with the type.
-    // C's p2 set matches B's withheld one, which was never written, so it is kept apart too.
-    const x = "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);";
-    const sets = (tag: string, lines: string[]) => [...building(tag), x, ...lines];
+    // C's p2 set matches B's withheld one (1.0 == 1.00 in stepContentKey), which was never written, so C's own set is
+    // written apart rather than unifying onto B's. Distinct member ids & equivalent spellings prove rdpc targets C's set.
+    const sets = (tag: string, lines: string[]) => [...building(tag), ...lines];
     const a = sets('a', [
-      "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('y'),$);",
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(1.),$);",
+      "#21=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(2.),$);",
       `#30=IFCPROPERTYSET('${guid('p1')}',$,'Pset_T',$,(#20));`,
       `#32=IFCPROPERTYSET('${guid('p2')}',$,'Pset_T',$,(#21));`,
       `#33=IFCRELDEFINESBYPROPERTIES('${guid('rdpa')}',$,$,$,(#7),#32);`,
       `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
     ]);
-    const later = `#30=IFCPROPERTYSET('${guid('p2')}',$,'Pset_T',$,(#20));`;
-    const b = sets('b', [later, `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`]);
-    const c = sets('c', [later, `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpc')}',$,$,$,(#6),#30);`]);
+    const b = sets('b', [
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(1.0),$);",
+      `#30=IFCPROPERTYSET('${guid('p2')}',$,'Pset_T',$,(#20));`,
+      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ]);
+    const c = sets('c', [
+      "#25=IFCPROPERTYSINGLEVALUE('A',$,IFCREAL(1.00),$);",
+      `#35=IFCPROPERTYSET('${guid('p2')}',$,'Pset_T',$,(#25));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpc')}',$,$,$,(#6),#35);`,
+    ]);
     const models = [await model('a', a), await model('b', b), await model('c', c)];
     const { content, warnings } = await merge(models, { dropEmptyContainers: true });
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
-    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(3);
+    const psets = linesOf(content, 'IFCPROPERTYSET');
+    expect(psets).toHaveLength(3);
+    const idOf = (line: string) => line.slice(1, line.indexOf('='));
+    const p1Id = idOf(psets.find(l => l.includes(`'${guid('p1')}'`))!);
+    const p2Id = idOf(psets.find(l => l.includes(`'${guid('p2')}'`))!);
+    const kept = psets.find(l => !l.includes(`'${guid('p1')}'`) && !l.includes(`'${guid('p2')}'`))!;
+    const keptId = idOf(kept);
+    const memberIdOf = (pset: string) => /\(#(\d+)\)\);$/.exec(pset)![1];
+    const props = linesOf(content, 'IFCPROPERTYSINGLEVALUE');
+    expect(props.find(l => l.startsWith(`#${memberIdOf(kept)}=`))).toContain('IFCREAL(1.00)');
+    expect(psets.some(p => props.some(l => l.startsWith(`#${memberIdOf(p)}=`) && l.includes('IFCREAL(1.0)')))).toBe(false);
+    const rels = linesOf(content, 'IFCRELDEFINESBYPROPERTIES');
+    expect(rels).toHaveLength(2);
+    expect(rels.some(l => l.includes(guid('rdpa')) && l.endsWith(`,#${p2Id});`))).toBe(true);
+    expect(rels.some(l => l.includes(guid('rdpc')) && l.endsWith(`,#${keptId});`))).toBe(true);
+    expect(linesOf(content, 'IFCWALLTYPE')[0]).toContain(`(#${p1Id})`);
     expect(dangling(content)).toEqual([]);
     expect(keptApart(warnings)).toEqual([
       `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('p2')}`,

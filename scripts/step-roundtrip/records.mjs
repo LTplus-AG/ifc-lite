@@ -15,6 +15,10 @@ function assertRecordShape(tokens, at, allowComplex) {
     if (depth < 0 || (depth === 0 && i !== last - 1) || (i === last - 1 && depth !== 0)) {
       throw new StepReadError(`Unbalanced parentheses at byte ${at}`);
     }
+    if (complex && depth === 1 && tokens[i] === ')' && i < last - 2
+      && (!IDENT.test(tokens[i + 1] ?? '') || tokens[i + 2] !== '(')) {
+      throw new StepReadError(`Malformed complex record at byte ${at}`);
+    }
   }
   return tokens;
 }

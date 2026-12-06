@@ -31,33 +31,21 @@ function graph(model) {
 }
 
 function refine(nodes, colors) {
-  return new Map([...nodes].map(([id, { edges, incoming }]) => [
-    id,
-    hash(JSON.stringify([
-      colors.get(id),
-      edges.map(([pos, target]) => [pos, colors.get(target)]),
-      incoming.map(([pos, source]) => `${pos}:${colors.get(source)}`).sort(),
-    ])),
-  ]));
+  return new Map([...nodes].map(([id, { edges, incoming }]) => [id, hash(JSON.stringify([
+    colors.get(id), edges.map(([pos, target]) => [pos, colors.get(target)]),
+    incoming.map(([pos, source]) => `${pos}:${colors.get(source)}`).sort(),
+  ]))]));
 }
-
 function buckets(colors) {
   const groups = new Map();
-  for (const [id, color] of colors) {
-    if (!groups.has(color)) groups.set(color, []);
-    groups.get(color).push(id);
-  }
+  for (const [id, color] of colors) { if (!groups.has(color)) groups.set(color, []); groups.get(color).push(id); }
   return groups;
 }
-
-// A matching hash is only a candidate. A pass requires exact token equality
-// and a complete bijection preserving every edge, even in symmetric cycles.
+// Exact token equality and a complete bijection preserving every edge, even in symmetric cycles.
 function verifies(a, b, mapping) {
   for (const [id, { tokens }] of a) {
     const other = b.get(mapping.get(id)).tokens;
-    if (tokens.length !== other.length || tokens.some((token, i) => (
-      token.startsWith('#') ? `#${mapping.get(Number(token.slice(1)))}` : token
-    ) !== other[i])) return false;
+    if (tokens.length !== other.length || tokens.some((t, i) => (t.startsWith('#') ? `#${mapping.get(Number(t.slice(1)))}` : t) !== other[i])) return false;
   }
   return true;
 }

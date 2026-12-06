@@ -48,8 +48,11 @@ test('structural hashes alone cannot equate one cycle with two disconnected cycl
 test('opaque extra sections, malformed framing and duplicate IDs cannot disappear silently', () => {
   const valid = step('#1=A($);');
   for (const bad of [
-    step('#1=A($);#1=A($);'), step('#1=A($)'), step('#1=A(@);'), step('#1=;'), step('#1=A();B();'), step('#1=A((;'),
-    Buffer.from('not STEP'),
+    step('#1=A($);#1=A($);'), step('#1=A($)'), step('#1=A(@);'), step('#1=;'), step('#1=A;'), step('#1=();'),
+    step('#1=(1);'), step('#1=A(();'), step('#1=A());'), step('#1=A()B();'), step('#1=(A() 1);'),
+    step('#1=(A() B);'), step('#1=(A(), B());'), step('#1=(A()());'), Buffer.from('not STEP'),
+    Buffer.from(valid.toString().replace('HEADER;', 'HEADER;;')),
+    Buffer.from(valid.toString().replace('HEADER;', 'HEADER;(A());')),
     Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ EXTRA /*b*/;')),
     Buffer.from(valid.toString().replace('END-ISO', 'DATA;#2=A(*);ENDSEC;END-ISO')),
   ]) {
@@ -59,6 +62,8 @@ test('opaque extra sections, malformed framing and duplicate IDs cannot disappea
   }
   assert.equal(compareStep(step('#1=A(@);'), Buffer.from(step('#1=A(@);').toString().replace("'audit.ifc'", "'b.ifc'"))).status, 'inconclusive');
   assert.equal(compareStep(valid, Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ /*b*/;'))).status, 'pass');
+  const complex = step('#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));');
+  assert.equal(compareStep(complex, Buffer.from(complex)).status, 'pass');
 });
 
 test('only the expected property and header timestamp may change', () => {

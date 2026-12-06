@@ -226,7 +226,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       // unattributed with pending tasks) — the same gate spliceScheduleIntoExport
       // uses — so count those tasks too, matching what actually gets written.
       const ownsSchedule = scheduleSourceModelId === selectedModelId
-        || (scheduleSourceModelId === null && ((scheduleData?.tasks.length ?? 0) > 0 || scheduleIsEdited));
+        || (scheduleSourceModelId === null && models.size <= 1 && ((scheduleData?.tasks.length ?? 0) > 0 || scheduleIsEdited));
       if (ownsSchedule) {
         const generated = countGeneratedTasks(scheduleData);
         if (generated > 0) count += generated;
@@ -477,15 +477,15 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             isolatedEntityIds: visibleOnly ? getLocalIsolatedIds(selectedModelId) : undefined,
             georefMutations: applyMutations ? state.georefMutations?.get(selectedModelId) ?? undefined : undefined,
             preserveSource,
-            description: `Exported from ifc-lite with ${modifiedCount} modifications`,
+            description: `Exported from ifc-lite with ${applyMutations ? modifiedCount : 0} modifications`,
             application: 'ifc-lite',
             onProgress: p => setExportProgress(stepExportProgress(p)),
           },
-          scheduleState: {
+          scheduleState: state.models.size <= 1 || state.scheduleSourceModelId === selectedModelId ? {
             scheduleData: state.scheduleData ?? null,
             scheduleIsEdited: state.scheduleIsEdited === true,
-            scheduleSourceModelId: state.scheduleSourceModelId ?? null,
-          },
+            scheduleSourceModelId: state.scheduleSourceModelId ?? (state.models.size <= 1 ? selectedModelId : null),
+          } : null,
         });
         setExportProgress(null);
 

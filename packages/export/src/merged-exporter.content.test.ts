@@ -456,4 +456,102 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const editedId = edited.slice(1, edited.indexOf('='));
     expect(linesOf(content, 'IFCRELCONTAINEDINSPATIALSTRUCTURE').filter(line => new RegExp(`[(,]#${editedId}[,)]`).test(line))).toHaveLength(1);
   });
+
+  it('keeps a property set apart when a child inside a nested IfcComplexProperty changes, and unifies identical trees', async () => {
+    const psetGuid = guid('psetcomplex');
+    const withComplex = (tag: string, leaf: string, reversed = false) => [
+      ...building(tag),
+      `#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('${leaf}'),$);`,
+      "#21=IFCPROPERTYSINGLEVALUE('Peer',$,IFCLABEL('same'),$);",
+      reversed
+        ? "#22=IFCCOMPLEXPROPERTY('Inner',$,'Usage',(#21,#20));"
+        : "#22=IFCCOMPLEXPROPERTY('Inner',$,'Usage',(#20,#21));",
+      "#23=IFCCOMPLEXPROPERTY('Outer',$,'Usage',(#22));",
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Nested',$,(#23));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rd${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+
+    const edited = await merge([await model('a', withComplex('a', 'v1')), await model('b', withComplex('b', 'v2'))]);
+    expect(linesOf(edited.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(edited.content).toContain("IFCLABEL('v1')");
+    expect(edited.content).toContain("IFCLABEL('v2')");
+    expect(dangling(edited.content)).toEqual([]);
+    expect(keptApart(edited.warnings).some(w => w.includes(psetGuid))).toBe(true);
+
+    const same = await merge([await model('a', withComplex('a', 'v1', false)), await model('b', withComplex('b', 'v1', true))]);
+    expect(linesOf(same.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+  });
+
+  it('handles cyclic IfcComplexProperty trees and edited IfcPhysicalComplexQuantity leaves safely', async () => {
+    const psetGuid = guid('psetcycle');
+    const cyclic = (tag: string, idA: number, idB: number) => [
+      ...building(tag),
+      `#${idA}=IFCCOMPLEXPROPERTY('LoopA',$,'Usage',(#${idB}));`,
+      `#${idB}=IFCCOMPLEXPROPERTY('LoopB',$,'Usage',(#${idA}));`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Cycle',$,(#${idA}));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rcy${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const looped = await merge([await model('a', cyclic('a', 20, 21)), await model('b', cyclic('b', 50, 51))]);
+    expect(linesOf(looped.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(looped.warnings)).toEqual([]);
+
+    const qtoGuid = guid('qtocomplex');
+    const withQto = (tag: string, length: string) => [
+      ...building(tag),
+      `#20=IFCQUANTITYLENGTH('Width',$,$,${length},$);`,
+      "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);",
+      `#30=IFCELEMENTQUANTITY('${qtoGuid}',$,'Qto_Nested',$,$,(#21));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rq${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const editedQto = await merge([await model('a', withQto('a', '1.5')), await model('b', withQto('b', '2.5'))]);
+    expect(linesOf(editedQto.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(keptApart(editedQto.warnings).some(w => w.includes(qtoGuid))).toBe(true);
+
+    const sameQto = await merge([await model('a', withQto('a', '1.5')), await model('b', withQto('b', '1.50'))]);
+    expect(linesOf(sameQto.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(keptApart(sameQto.warnings)).toEqual([]);
+
+    // 30-level shared diamond DAG (60 compound records, 2^30 paths): linear-time memoized digest.
+    const dagGuid = guid('psetdag');
+    const diamond = (tag: string, leaf: string) => {
+      const nodes: string[] = [];
+      for (let level = 0; level < 30; level++) {
+        const a = 20 + level * 2;
+        const b = a + 1;
+        const children = level === 29 ? '(#200)' : `(#${a + 2},#${a + 3})`;
+        nodes.push(`#${a}=IFCCOMPLEXPROPERTY('A${level}',$,'U',${children});`);
+        nodes.push(`#${b}=IFCCOMPLEXPROPERTY('B${level}',$,'U',${children});`);
+      }
+      return [
+        ...building(tag),
+        ...nodes,
+        `#200=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('${leaf}'),$);`,
+        `#201=IFCPROPERTYSET('${dagGuid}',$,'Pset_Dag',$,(#20,#21));`,
+        `#202=IFCRELDEFINESBYPROPERTIES('${guid(`rdg${tag}`)}',$,$,$,(#6),#201);`,
+      ];
+    };
+    const dagSame = await merge([await model('a', diamond('a', 'v1')), await model('b', diamond('b', 'v1'))]);
+    expect(linesOf(dagSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(dagSame.warnings)).toEqual([]);
+    const dagEdit = await merge([await model('a', diamond('a', 'v1')), await model('b', diamond('b', 'v2'))]);
+    expect(linesOf(dagEdit.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(dagEdit.warnings).some(w => w.includes(dagGuid))).toBe(true);
+
+    // Chains deeper than MAX_COMPOUND_DEPTH finish safely and stay separate rather than unifying unverified content.
+    const deepGuid = guid('psetdeep');
+    const deepChain = (tag: string) => {
+      const chain = Array.from({ length: 40 }, (_, i) => `#${20 + i}=IFCCOMPLEXPROPERTY('L${i + 1}',$,'U',(#${21 + i}));`);
+      return [
+        ...building(tag),
+        ...chain,
+        "#60=IFCPROPERTYSINGLEVALUE('Deep',$,IFCLABEL('v'),$);",
+        `#70=IFCPROPERTYSET('${deepGuid}',$,'Pset_Deep',$,(#20));`,
+        `#71=IFCRELDEFINESBYPROPERTIES('${guid(`rdeep${tag}`)}',$,$,$,(#6),#70);`,
+      ];
+    };
+    const deep = await merge([await model('a', deepChain('a')), await model('b', deepChain('b'))]);
+    expect(linesOf(deep.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(deep.warnings).some(w => w.includes(deepGuid))).toBe(true);
+  });
 });

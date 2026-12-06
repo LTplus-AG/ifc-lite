@@ -579,3 +579,98 @@ fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
         .count();
     assert_eq!(holders, 1, "{out}");
 }
+
+#[test]
+fn an_edited_leaf_inside_a_complex_property_keeps_the_property_set_apart() {
+    let pset_guid = guid("psetcomplex");
+    let with_complex = |tag: &str, leaf: &str, reversed: bool| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('{leaf}'),$);"),
+            "#21=IFCPROPERTYSINGLEVALUE('Peer',$,IFCLABEL('same'),$);".into(),
+            if reversed {
+                "#22=IFCCOMPLEXPROPERTY('Inner',$,'Usage',(#21,#20));".into()
+            } else {
+                "#22=IFCCOMPLEXPROPERTY('Inner',$,'Usage',(#20,#21));".into()
+            },
+            "#23=IFCCOMPLEXPROPERTY('Outer',$,'Usage',(#22));".into(),
+            format!("#30=IFCPROPERTYSET('{pset_guid}',$,'Pset_Nested',$,(#23));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rd{tag}"))),
+        ]);
+        lines
+    };
+
+    // Edited child inside nested IfcComplexProperty keeps the property set distinct.
+    let (out, warnings) = merge(&pair(with_complex("a", "v1", false), with_complex("b", "v2", false)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2, "{out}");
+    assert!(out.contains("IFCLABEL('v1')") && out.contains("IFCLABEL('v2')"), "{out}");
+    assert_eq!(dangling(&out), Vec::<String>::new());
+    assert!(warnings.iter().any(|w| w.contains(&pset_guid)), "{warnings:?}");
+
+    // Identical nested IfcComplexProperty (even with reordered child SET) unifies.
+    let (same, same_warnings) = merge(&pair(with_complex("a", "v1", false), with_complex("b", "v1", true)), &ifc4());
+    assert_eq!(lines_of(&same, "IFCPROPERTYSET").len(), 1, "{same}");
+    assert_eq!(same_warnings, Vec::<String>::new());
+}
+
+#[test]
+fn a_cyclic_complex_property_and_an_edited_complex_quantity_are_handled_safely() {
+    let pset_guid = guid("psetcycle");
+    let cyclic = |tag: &str, id_a: u32, id_b: u32| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#{id_a}=IFCCOMPLEXPROPERTY('LoopA',$,'Usage',(#{id_b}));"),
+            format!("#{id_b}=IFCCOMPLEXPROPERTY('LoopB',$,'Usage',(#{id_a}));"),
+            format!("#30=IFCPROPERTYSET('{pset_guid}',$,'Pset_Cycle',$,(#{id_a}));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rcy{tag}"))),
+        ]);
+        lines
+    };
+    let (out, warnings) = merge(&pair(cyclic("a", 20, 21), cyclic("b", 50, 51)), &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(warnings, Vec::<String>::new());
+
+    let qto_guid = guid("qtocomplex");
+    let with_qto = |tag: &str, length: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#20=IFCQUANTITYLENGTH('Width',$,$,{length},$);"),
+            "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);".into(),
+            format!("#30=IFCELEMENTQUANTITY('{qto_guid}',$,'Qto_Nested',$,$,(#21));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rq{tag}"))),
+        ]);
+        lines
+    };
+    let (q_out, q_warnings) = merge(&pair(with_qto("a", "1.5"), with_qto("b", "2.5")), &ifc4());
+    assert_eq!(lines_of(&q_out, "IFCELEMENTQUANTITY").len(), 2, "{q_out}");
+    assert!(q_warnings.iter().any(|w| w.contains(&qto_guid)), "{q_warnings:?}");
+
+    let (q_same, q_same_warnings) = merge(&pair(with_qto("a", "1.5"), with_qto("b", "1.50")), &ifc4());
+    assert_eq!(lines_of(&q_same, "IFCELEMENTQUANTITY").len(), 1, "{q_same}");
+    assert_eq!(q_same_warnings, Vec::<String>::new());
+
+    // 30-level shared diamond DAG (60 compound records, 2^30 paths): linear-time memoized digest.
+    let dag_guid = guid("psetdag");
+    let diamond = |tag: &str, leaf: &str| {
+        let mut lines = building(tag, &Building::default());
+        for level in 0..30u32 {
+            let a = 20 + level * 2;
+            let b = a + 1;
+            let children = if level == 29 { "(#200)".to_owned() } else { format!("(#{},#{})", a + 2, a + 3) };
+            lines.push(format!("#{a}=IFCCOMPLEXPROPERTY('A{level}',$,'U',{children});"));
+            lines.push(format!("#{b}=IFCCOMPLEXPROPERTY('B{level}',$,'U',{children});"));
+        }
+        lines.extend([
+            format!("#200=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('{leaf}'),$);"),
+            format!("#201=IFCPROPERTYSET('{dag_guid}',$,'Pset_Dag',$,(#20,#21));"),
+            format!("#202=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#201);", guid(&format!("rdg{tag}"))),
+        ]);
+        lines
+    };
+    let (dag_same, dag_same_w) = merge(&pair(diamond("a", "v1"), diamond("b", "v1")), &ifc4());
+    assert_eq!(lines_of(&dag_same, "IFCPROPERTYSET").len(), 1, "{dag_same}");
+    assert_eq!(dag_same_w, Vec::<String>::new());
+    let (dag_edit, dag_edit_w) = merge(&pair(diamond("a", "v1"), diamond("b", "v2")), &ifc4());
+    assert_eq!(lines_of(&dag_edit, "IFCPROPERTYSET").len(), 2, "{dag_edit}");
+    assert!(dag_edit_w.iter().any(|w| w.contains(&dag_guid)), "{dag_edit_w:?}");
+}

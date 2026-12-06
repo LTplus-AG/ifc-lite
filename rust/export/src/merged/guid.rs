@@ -127,12 +127,12 @@ impl<'a> Origin<'a> {
 pub(super) struct SourceRecord<'a> {
     origin: &'a Origin<'a>,
     line: &'a [u8],
-    key: OnceCell<String>,
+    key: OnceCell<Option<String>>,
 }
 
 impl SourceRecord<'_> {
-    fn key(&self) -> &str {
-        self.key.get_or_init(|| content_key(self.line, &|id| self.origin.line(id)))
+    fn key(&self) -> Option<&str> {
+        self.key.get_or_init(|| content_key(self.line, &|id| self.origin.line(id))).as_deref()
     }
 }
 
@@ -165,7 +165,7 @@ pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later
     is_shared_container_type(type_upper)
         || earlier.origin.schema != later.origin.schema
         || !units_compatible(earlier.origin.scale, later.origin.scale)
-        || earlier.key() == later.key()
+        || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
 }
 
 /// What a later record repeating a GlobalId unifies onto (#12648).

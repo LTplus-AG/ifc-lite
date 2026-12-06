@@ -31,11 +31,11 @@ export interface ModelOrigin {
   index: { get(localId: number): RecordSpan | undefined };
 }
 
-/** A record's source: its model, and its span there. `key` caches its content key once read. */
+/** A record's source: its model, and its span there. `key` caches its content key once read (`null` = unverified). */
 export interface RecordOrigin {
   origin: ModelOrigin;
   span: RecordSpan;
-  key?: string;
+  key?: string | null;
 }
 
 /** Local id `localId` of the model `origin` describes, as {@link unifiesByContent} reads it. */
@@ -44,7 +44,7 @@ export const recordOrigin = (origin: ModelOrigin, localId: number): RecordOrigin
 /** A record's source text. */
 export const textOf = (bytes: IfcSourceBytes, span: RecordSpan): string => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
-function contentKeyOf({ origin, span }: RecordOrigin): string {
+function contentKeyOf({ origin, span }: RecordOrigin): string | null {
   return stepContentKey(textOf(origin.bytes, span), id => {
     const member = origin.index.get(id);
     return member === undefined ? undefined : textOf(origin.bytes, member);
@@ -73,8 +73,11 @@ export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later
   if (isSharedContainerType(typeUpper)) return true;
   if (earlier.origin.schema !== later.origin.schema || !unitScalesEqual(earlier.origin.scale, later.origin.scale)) return true;
   // Both keys are kept: a self-merge, or N models repeating one record, reads the earlier once, and a
-  // later record compared with several copies (`matchCopy`) is read once too.
-  return (earlier.key ??= contentKeyOf(earlier)) === (later.key ??= contentKeyOf(later));
+  // later record compared with several copies (`matchCopy`) is read once too. `null` means the compound
+  // expansion budget was exceeded, so unverified records stay separate rather than unifying.
+  const earlierKey = earlier.key !== undefined ? earlier.key : (earlier.key = contentKeyOf(earlier));
+  const laterKey = later.key !== undefined ? later.key : (later.key = contentKeyOf(later));
+  return earlierKey !== null && laterKey !== null && earlierKey === laterKey;
 }
 
 /**

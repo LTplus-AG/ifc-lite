@@ -4,7 +4,7 @@
 use super::*;
 
 fn key(record: &str) -> String {
-    content_key(record.as_bytes(), &|_| None)
+    content_key(record.as_bytes(), &|_| None).unwrap()
 }
 
 #[test]
@@ -22,7 +22,7 @@ fn spelling_is_not_content() {
 
 #[test]
 fn numbers_compare_by_value() {
-    let door = |h: &str| content_key(format!("#7=IFCDOOR('g',$,'D',$,$,$,$,$,{h},0.9);").as_bytes(), &|_| None);
+    let door = |h: &str| content_key(format!("#7=IFCDOOR('g',$,'D',$,$,$,$,$,{h},0.9);").as_bytes(), &|_| None).unwrap();
     for spelling in ["2.1", "2.10", "2.1E0", "2.10e+00", "21.E-1", "+2.1", "2.1/* m */"] {
         assert_eq!(door(spelling), door("2.1"), "{spelling}");
     }
@@ -44,15 +44,15 @@ fn a_property_set_keys_its_members_one_level_deep() {
         (22, b"#22=IFCPROPERTYSINGLEVALUE( 'A' ,$,IFCLABEL('a'),#5);"),
     ];
     let members = |id: u32| lines.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
-    let set = |member: u32| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#{member}));").as_bytes(), &members);
+    let set = |member: u32| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#{member}));").as_bytes(), &members).unwrap();
     assert_ne!(set(20), set(21), "an edited value");
     assert_eq!(set(20), set(22), "the same value, its own references positions only");
     assert_ne!(set(20), set(99), "a member with no record");
-    assert_eq!(set(20), content_key(b"#30= ifcPropertySet('g',#5,'Pset_Own',$,(#22));", &members), "the type is read from the record");
+    assert_eq!(set(20), content_key(b"#30= ifcPropertySet('g',#5,'Pset_Own',$,(#22));", &members).unwrap(), "the type is read from the record");
     // Only list members are looked up: not the owner history, not a reference in a literal.
     let only_lists = |id: u32| if id == 20 { members(id) } else { panic!("looked up #{id}") };
     content_key(b"#30=IFCPROPERTYSET('g',#5,'(#7)',$,(#20));", &only_lists);
-    let pair = |list: &str| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,{list});").as_bytes(), &members);
+    let pair = |list: &str| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,{list});").as_bytes(), &members).unwrap();
     assert_eq!(pair("(#20,#21)"), pair("(#21,#20)"), "HasProperties is a SET");
     assert_ne!(pair("(#20,#21)"), pair("(#20,#20)"));
     // Not a property set definition: a list member is a position.
@@ -61,9 +61,12 @@ fn a_property_set_keys_its_members_one_level_deep() {
 }
 
 #[test]
-fn keyed_kinds_are_the_property_set_definitions_and_the_types() {
+fn keyed_kinds_are_the_property_set_definitions_compounds_and_types() {
     for ty in ["IFCPROPERTYSET", "IFCELEMENTQUANTITY"] {
         assert!(keyed_kind(ty) == Keyed::Members, "{ty}");
+    }
+    for ty in ["IFCCOMPLEXPROPERTY", "IFCPHYSICALCOMPLEXQUANTITY"] {
+        assert!(keyed_kind(ty) == Keyed::Compound, "{ty}");
     }
     for ty in ["IFCWALLTYPE", "IFCTYPEOBJECT", "IFCDOORSTYLE"] {
         assert!(keyed_kind(ty) == Keyed::TypeSets, "{ty}");
@@ -85,10 +88,74 @@ fn a_type_keys_its_property_sets_with_their_members() {
         (40, b"#40=IFCWALLTYPE('g',$,'WT',$,$,(#40),$,$,$,.STANDARD.);"),
     ];
     let members = |id: u32| lines.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
-    let ty = |sets: &str, maps: &str| content_key(format!("#40=IFCWALLTYPE('g',$,'WT',$,$,{sets},{maps},$,$,.STANDARD.);").as_bytes(), &members);
+    let ty = |sets: &str, maps: &str| content_key(format!("#40=IFCWALLTYPE('g',$,'WT',$,$,{sets},{maps},$,$,.STANDARD.);").as_bytes(), &members).unwrap();
     assert_ne!(ty("(#30)", "$"), ty("(#31)", "$"), "a set member's edited value");
     assert_eq!(ty("(#30,#32)", "$"), ty("(#32,#30)", "$"), "HasPropertySets is a SET");
     assert_eq!(ty("(#30)", "(#20)"), ty("(#30)", "(#21)"), "RepresentationMaps stays positions only");
     assert_eq!(ty("(#30)", "$"), ty("(#33)", "$"), "a set's own GlobalId is not its content");
     assert_eq!(ty("(#40)", "$"), ty("(#99)", "$").replace("#?", "#"), "a type in its own set list is a position");
+}
+
+#[test]
+fn compound_properties_and_quantities_recurse_with_cycle_and_depth_bounds() {
+    let lines: [(u32, &[u8]); 14] = [
+        (10, b"#10=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('a'),$);"),
+        (11, b"#11=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('edited'),$);"),
+        (12, b"#12=IFCPROPERTYSINGLEVALUE('Extra',$,IFCLABEL('b'),$);"),
+        (20, b"#20=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#10,#12));"),
+        (21, b"#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#12,#10));"),
+        (22, b"#22=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#11,#12));"),
+        (23, b"#23=IFCCOMPLEXPROPERTY('Outer',$,'Usage',(#20));"),
+        (24, b"#24=IFCCOMPLEXPROPERTY('Outer',$,'Usage',(#22));"),
+        (25, b"#25=IFCCOMPLEXPROPERTY('SharedA',$,'Usage',(#20));"),
+        (26, b"#26=IFCCOMPLEXPROPERTY('SharedB',$,'Usage',(#20));"),
+        (30, b"#30=IFCCOMPLEXPROPERTY('LoopA',$,'Usage',(#31));"),
+        (31, b"#31=IFCCOMPLEXPROPERTY('LoopB',$,'Usage',(#30));"),
+        (40, b"#40=IFCQUANTITYLENGTH('Len',$,$,1.5,$);"),
+        (41, b"#41=IFCQUANTITYLENGTH('Len',$,$,2.5,$);"),
+    ];
+    let extra: [(u32, &[u8]); 2] = [
+        (50, b"#50=IFCPHYSICALCOMPLEXQUANTITY('QGroup',$,(#40),'disc',$,$);"),
+        (51, b"#51=IFCPHYSICALCOMPLEXQUANTITY('QGroup',$,(#41),'disc',$,$);"),
+    ];
+    let members = |id: u32| {
+        lines.iter().chain(extra.iter()).find(|(n, _)| *n == id).map(|(_, line)| *line)
+    };
+    let pset = |list: &str| content_key(format!("#90=IFCPROPERTYSET('g',$,'Pset_C',$,{list});").as_bytes(), &members).unwrap();
+    assert_ne!(pset("(#20)"), pset("(#22)"), "edited leaf inside IfcComplexProperty");
+    assert_eq!(pset("(#20)"), pset("(#21)"), "IfcComplexProperty HasProperties is a SET");
+    assert_ne!(pset("(#23)"), pset("(#24)"), "edited leaf two levels deep");
+    assert_eq!(pset("(#25,#26)"), pset("(#26,#25)"), "shared DAG complex child is order-independent");
+    assert_eq!(pset("(#30)"), pset("(#30)"), "mutual cycle terminates deterministically");
+
+    let qset = |q: u32| content_key(format!("#91=IFCELEMENTQUANTITY('g',$,'Qto_C',$,$,(#{q}));").as_bytes(), &members).unwrap();
+    assert_ne!(qset(50), qset(51), "edited leaf inside IfcPhysicalComplexQuantity");
+
+    // 30-level shared diamond DAG (60 compound records, 2^30 paths): linear time & bounded size,
+    // identical DAGs match and an edited leaf at the bottom still changes the key.
+    let diamond = |leaf: &str| {
+        let mut nodes: Vec<(u32, String)> = Vec::new();
+        for level in 0..30u32 {
+            let a = 10 + level * 2;
+            let b = a + 1;
+            let children = if level == 29 { "(#999)".to_owned() } else { format!("(#{},#{})", a + 2, a + 3) };
+            nodes.push((a, format!("#{a}=IFCCOMPLEXPROPERTY('A{level}',$,'U',{children});")));
+            nodes.push((b, format!("#{b}=IFCCOMPLEXPROPERTY('B{level}',$,'U',{children});")));
+        }
+        nodes.push((999, format!("#999=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('{leaf}'),$);")));
+        let lookup = |id: u32| nodes.iter().find(|(n, _)| *n == id).map(|(_, line)| line.as_bytes());
+        content_key(b"#1=IFCPROPERTYSET('g',$,'Pset_Dag',$,(#10,#11));", &lookup).unwrap()
+    };
+    let d1 = diamond("v1");
+    assert_eq!(d1, diamond("v1"), "30-level diamond DAG produces a bounded, deterministic key");
+    assert_ne!(d1, diamond("v2"), "leaf edit at level 30 of a diamond DAG changes the key");
+    assert!(d1.len() < 256, "bounded digest prevents exponential key growth: len={}", d1.len());
+
+    // Depth past MAX_COMPOUND_DEPTH returns None so unverified deep chains stay separate.
+    let mut chain: Vec<(u32, String)> = (1..=40u32)
+        .map(|n| (n, format!("#{n}=IFCCOMPLEXPROPERTY('L{n}',$,'U',(#{}));", n + 1)))
+        .collect();
+    chain.push((41, "#41=IFCPROPERTYSINGLEVALUE('Deep',$,IFCLABEL('v'),$);".to_owned()));
+    let deep_members = |id: u32| chain.iter().find(|(n, _)| *n == id).map(|(_, line)| line.as_bytes());
+    assert_eq!(content_key(b"#92=IFCPROPERTYSET('g',$,'Pset_Deep',$,(#1));", &deep_members), None);
 }

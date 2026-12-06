@@ -17,7 +17,8 @@
 //! turned a quarter and shifted, metres away from every mesh vertex.
 
 use ifc_lite_processing::{
-    extract_symbolic_data_with_provenance_in_frame, process_geometry, ProcessingResult,
+    extract_symbolic_data, extract_symbolic_data_with_provenance_in_frame, process_geometry,
+    ProcessingResult,
 };
 
 const EPS: f32 = 1e-4;
@@ -105,4 +106,110 @@ fn footprint_on_a_rotated_model_context_lands_on_the_body() {
             outline.points
         );
     }
+}
+
+#[test]
+fn standalone_annotation_on_rotated_model_context_keeps_wcs() {
+    let source = MODEL.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#30=IFCSHAPEREPRESENTATION(#5,'Annotation','Annotation2D',(#12));\n\
+         #31=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));\n\
+         #32=IFCANNOTATION('46FTsOKg956eWgO6DwnT8U',$,'note',$,$,#22,#31);\n\
+         ENDSEC;\nEND-ISO-10303-21;",
+    );
+    let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
+    let note = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 32)
+        .expect("standalone annotation #32 must emit a polyline");
+    // Under WCS translation (10,0,0) + 90 deg CCW about Z, local (4, 1) maps
+    // to world (9, 4), which in plan (x, -y) is (9, -4).
+    assert!(
+        (note.points[0] - 10.0).abs() < EPS && note.points[1].abs() < EPS,
+        "standalone annotation must keep context WCS at origin: {:?}",
+        note.points
+    );
+    assert!(
+        (note.points[4] - 9.0).abs() < EPS && (note.points[5] - -4.0).abs() < EPS,
+        "standalone annotation must keep rotated context WCS: {:?}",
+        note.points
+    );
+}
+
+#[test]
+fn malformed_wcs_stays_unresolved_for_body_and_type_map_symbols() {
+    // Occurrence path: product with selected Body whose FootPrint context WCS
+    // has an absent Location (#9997) must still report non-finite elevation.
+    let occurrence_malformed = MODEL.replace(
+        "#4=IFCAXIS2PLACEMENT3D(#3,#80,#81);",
+        "#4=IFCAXIS2PLACEMENT3D(#9997,#80,#81);",
+    );
+    let occ_data =
+        extract_symbolic_data(&occurrence_malformed).expect("symbolic extraction must complete");
+    let occ_fp = occ_data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .expect("occurrence FootPrint must emit");
+    assert!(
+        !occ_fp.world_y.is_finite(),
+        "malformed WCS on occurrence with body must stay unresolved, got {}",
+        occ_fp.world_y
+    );
+
+    // Type-map path: occurrence with selected Body only, inheriting a FootPrint
+    // map whose context WCS has an absent Location (#9997), must also stay
+    // unresolved.
+    let type_malformed = occurrence_malformed
+        .replace(
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18,#24));",
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18));",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#40=IFCREPRESENTATIONMAP(#15,#24);\n\
+             #41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#40),$,$,.NOTDEFINED.);\n\
+             #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let type_data =
+        extract_symbolic_data(&type_malformed).expect("symbolic extraction must complete");
+    let type_fp = type_data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .expect("type-map FootPrint must emit");
+    assert!(
+        !type_fp.world_y.is_finite(),
+        "malformed WCS on type-map symbol accompanying a body must stay unresolved, got {}",
+        type_fp.world_y
+    );
+}
+
+#[test]
+fn type_map_symbol_without_selected_body_keeps_wcs() {
+    let source = MODEL
+        .replace(
+            "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,#19,$,$);",
+            "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,$,$,$);",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#40=IFCREPRESENTATIONMAP(#15,#24);\n\
+             #41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#40),$,$,.NOTDEFINED.);\n\
+             #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
+    let fp = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .expect("bodyless occurrence must inherit type-map FootPrint");
+    assert!(
+        (fp.points[0] - 10.0).abs() < EPS && fp.points[1].abs() < EPS,
+        "type-map symbol without selected body must keep context WCS: {:?}",
+        fp.points
+    );
 }

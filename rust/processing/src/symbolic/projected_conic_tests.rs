@@ -209,12 +209,15 @@ fn issue_7779_cartesian_arc_trims_use_the_unprojected_conic_frame() {
 }
 
 #[test]
-fn issue_7779_small_placement_tilt_keeps_its_full_3d_coupling() {
-    // A tiny placement rotation is not identity: with a large conic Z
-    // translation its off-plane term moves the final plan center by ten
-    // metres (#7779). The tilt sits on the ObjectPlacement: the context WCS
-    // contributes no frame (#12531).
+fn issue_7779_small_context_tilt_keeps_its_full_3d_coupling() {
+    // A tiny WCS rotation is not identity: with a large conic Z translation
+    // its off-plane term moves the final plan center by ten metres (#7779).
     let source = SOURCE
+        .replace("3,1.E-5,#11,$", "3,1.E-5,#21,$")
+        .replace(
+            "#22=IFCLOCALPLACEMENT($,#21)",
+            "#22=IFCLOCALPLACEMENT($,#11)",
+        )
         .replace("0.,-0.8660254037844386,0.5", "0.,-0.00001,0.99999999995")
         .replace(
             "#30=IFCAXIS2PLACEMENT2D(#31,$)",

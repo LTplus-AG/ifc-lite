@@ -18,11 +18,11 @@
 //!      `ty`, and the 2x2 rotation block, never `tz` — a WCS that is a pure
 //!      vertical offset was discarded as trivial even once read correctly.
 //!
-//! #12531 later dropped the WCS composition itself: the 3D placement path
-//! never reads the context WCS (nor does IfcOpenShell's geometry), so
-//! composing it turned plan symbols away from their bodies. The offset and
-//! rotated fixtures below now pin that the WCS moves nothing, while the
-//! mandatory-reference sentinels stay as they were.
+//! Both must be fixed together: fixing the index alone without the gate
+//! still drops a pure-Z-offset WCS, and the primary test below (a pure
+//! Z-offset WCS) is RED against either defect independently. Standalone
+//! annotations keep this WCS composition even after #12531 narrowed
+//! product-body plan symbols to the mesher's context-free frame.
 //!
 //! This file also proves the sentinel convention (#2352/#2355) is applied
 //! correctly to the four sites this composition touches:
@@ -178,26 +178,29 @@ fn polyline_for(express_id: u32) -> ifc_lite_processing::SymbolicPolyline {
         .unwrap_or_else(|| panic!("annotation #{express_id} should produce a polyline"))
 }
 
-/// A pure-Z-offset WCS does not lift the annotation (#12531): the 3D path
-/// ignores the context WCS, so the plan path does too.
+/// The critical test: a pure-Z-offset WCS must land on `world_y`. This is
+/// RED against BOTH pre-existing defects — the wrong attribute index (WCS
+/// never read) AND the gate that discards a WCS with zero tx/ty/rotation
+/// even once it IS read.
 #[test]
-fn pure_z_offset_wcs_is_not_composed_into_world_y() {
+fn pure_z_offset_wcs_is_composed_into_world_y() {
     let pl = polyline_for(28);
     assert_eq!(
-        pl.world_y, 0.0,
+        pl.world_y, 7.0,
         "IfcGeometricRepresentationContext #12's WorldCoordinateSystem is a \
-         pure Z=7 offset with identity ObjectPlacement; the WCS is ignored, \
-         so world_y stays 0. Got: {}",
+         pure Z=7 offset with identity ObjectPlacement; world_y must reflect \
+         it. Got: {}",
         pl.world_y
     );
 }
 
-/// An X/Y-offset WCS does not shift the annotation's plan coordinates.
+/// A WCS with an X/Y offset must also compose into the annotation's plan
+/// coordinates, not just its elevation.
 #[test]
-fn xy_offset_wcs_is_not_composed_into_plan_coordinates() {
+fn xy_offset_wcs_is_composed_into_plan_coordinates() {
     let pl = polyline_for(42);
-    assert_eq!(pl.points[0], 0.0, "x must not be shifted by WCS tx=10");
-    assert_eq!(pl.points[1], 0.0, "y must not be shifted by WCS ty=20");
+    assert_eq!(pl.points[0], 10.0, "x should be shifted by WCS tx=10");
+    assert_eq!(pl.points[1], -20.0, "y (screen, flipped) should be shifted by WCS ty=20");
 }
 
 /// A dangling `WorldCoordinateSystem` ref is malformed data (the attribute
@@ -303,8 +306,12 @@ fn identity_wcs_context_is_byte_identical_to_pre_fix_placement() {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// A non-identity ObjectPlacement under a translated AND rotated WCS: the
-// annotation lands where its placement alone puts it (#12531).
+// Composition-order pin. Every fixture above uses an identity
+// `IfcLocalPlacement` (`#40`, Location at the origin) — `compose(a, I) ==
+// compose(I, a)` for ANY `a`, so none of them can tell `compose_transforms`'s
+// argument order apart from its reverse. This fixture uses a non-identity
+// ObjectPlacement AND a non-identity (translated + rotated) WCS so the two
+// orders diverge.
 // ────────────────────────────────────────────────────────────────────────────
 
 const ORDER_FIXTURE: &str = r#"ISO-10303-21;
@@ -340,12 +347,19 @@ ENDSEC;
 END-ISO-10303-21;
 "#;
 
+/// Pins `compose_transforms(&context_transform, &placement_transform)` —
+/// context outer, placement inner — as the IFC-correct order: the object's
+/// local placement is expressed in the context's WCS frame, so the WCS
+/// transform must apply LAST (be the outer/left argument).
+///
 /// With ObjectPlacement translation (3,4,0) and a WCS translation of
-/// (10,20,0) with a 90-degree RefDirection, the polyline vertices (0,0) and
-/// (1,0) land at screen points [3, -4, 4, -4]: the placement alone. Composing
-/// the WCS would give [6, -23, 6, -24].
+/// (10,20,0) with a 90-degree RefDirection, the two polyline vertices
+/// (0,0) and (1,0) resolve to screen points [6, -23, 6, -24] in the
+/// correct order. Flipping the two `compose_transforms` arguments instead
+/// yields [13, -24, 13, -25] — a different, WRONG result — proving this
+/// test actually exercises the argument order (mutation-verified).
 #[test]
-fn rotated_wcs_leaves_the_placement_alone() {
+fn composition_order_is_context_outer_placement_inner() {
     let data = extract_symbolic_data(ORDER_FIXTURE).expect("symbolic extraction must complete");
     let pl = data
         .polylines
@@ -354,9 +368,9 @@ fn rotated_wcs_leaves_the_placement_alone() {
         .unwrap_or_else(|| panic!("annotation #28 should produce a polyline"));
     assert_eq!(
         pl.points,
-        vec![3.0, -4.0, 4.0, -4.0],
-        "the context WCS must not move the annotation; got {:?}. \
-         (Composing it would give [6, -23, 6, -24].)",
+        vec![6.0, -23.0, 6.0, -24.0],
+        "context-outer composition order gives a specific result; got {:?}. \
+         (The flipped order would give [13, -24, 13, -25] instead.)",
         pl.points
     );
 }

@@ -9,9 +9,16 @@
  */
 
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { canUseGpuCompute, getGpuCodecRuntime, type InstancedUploadBatch } from './gpu-codec-loader.js';
+
+/** Create a per-shard GPU expansion batch when compute is available on `device`. */
+export function beginInstancedUploadBatch(device: GPUDevice): InstancedUploadBatch | undefined {
+  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+  return codec ? codec.createInstancedUploadBatch(device) : undefined;
+}
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
-import { createInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
+import { createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
 import {
   foldOccurrenceWorldBox,
   INSTANCE_COLOR_OFFSET,
@@ -88,46 +95,95 @@ export function uploadInstancedTemplate(
   t: InstancedRenderTemplate,
   modelIndex: number,
   late: LateInstanceIds,
+  batch?: InstancedUploadBatch,
 ): void {
   if (Math.floor(t.positions.length / 3) === 0 || t.indices.length === 0 || t.instanceCount === 0) return;
-  const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
-  const indexBuffer = createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
-  // instanceBuffer is already the interleaved mat4 + entityId + rgba block
-  // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
-  host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
-  // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
-  const pooled = host.instancePool.enabled;
-  const instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+  const vertexBuffer = codec?.createExpandedTemplateVertexBuffer(device, t.positions, t.normals, batch)
+    ?? createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
+  let indexBuffer: GPUBuffer | undefined;
+  let instanceBuffer: GPUBuffer | undefined;
   let rteDeltas: InstancedRteDeltaStream;
   try {
-    rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount);
+    indexBuffer = codec?.createExpandedTemplateIndexBuffer(device, t.indices, batch)
+      ?? createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
+    // instanceBuffer is already the interleaved mat4 + entityId + rgba block
+    // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
+    host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
+    // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
+    const pooled = host.instancePool.enabled;
+    let instanceBufferHasStorage = false;
+    if (pooled) {
+      instanceBuffer = poolStandInBuffer(device);
+    } else if (codec) {
+      const dstInst = device.createBuffer({
+        label: 'inst-records-88b',
+        size: Math.max(4, t.instanceCount * INSTANCE_STRIDE_BYTES),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE,
+      });
+      instanceBuffer = dstInst;
+      if (codec.encodeExpandInstanceRecords(device, t.instanceBuffer, t.instanceCount, dstInst, 0, batch)) {
+        instanceBufferHasStorage = true;
+      } else {
+        instanceBuffer = undefined;
+        dstInst.destroy();
+        instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
+        instanceBufferHasStorage = true;
+      }
+    } else {
+      instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+    }
+    const matchesCol3 = !pooled && instanceBufferHasStorage && codec !== null
+      && codec.canonicalAnchorsMatchInstanceCol3(t.instanceBuffer, t.canonicalAnchors, t.instanceCount);
+    rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount, matchesCol3 ? instanceBuffer : undefined, matchesCol3);
   } catch (error) {
-    // Nothing references this template's buffers yet; free them rather than leak them.
-    vertexBuffer.destroy(); indexBuffer.destroy(); instanceBuffer.destroy();
+    // A shared batch encoder may already bind these buffers; retire them for post-submit destroy.
+    if (batch) {
+      batch.retired.push(vertexBuffer);
+      if (indexBuffer) batch.retired.push(indexBuffer);
+      if (instanceBuffer) batch.retired.push(instanceBuffer);
+    } else {
+      vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy();
+    }
     throw error;
   }
-  const templateIndex = host.instancedTemplates.length;
-  const template: InstancedTemplateGPU = {
-    modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
-    canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
+  const finalIndexBuffer = indexBuffer!;
+  const finalInstanceBuffer = instanceBuffer!;
+  const commit = (): void => {
+    const templateIndex = host.instancedTemplates.length;
+    const template: InstancedTemplateGPU = {
+      modelIndex, vertexBuffer, indexBuffer: finalIndexBuffer, indexCount: t.indices.length, instanceBuffer: finalInstanceBuffer, instanceCount: t.instanceCount,
+      canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
+    };
+    host.instancedTemplates[templateIndex] = template;
+    const box = templateLocalBox(t.positions);
+    // Retain the compact CPU geometry + the packed instance records (mat4 per
+    // occurrence) so CPU consumers can reach instanced geometry without a full
+    // per-occurrence MeshData each. These are references into the decoded shard.
+    // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
+    host.instancedTemplateCpu[templateIndex] = {
+      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
+      canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
+      localMin: box.min, localMax: box.max,
+    };
+    const pool = host.instancePool.ensure(device);
+    const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
+    const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
+    registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
+    if (pool && poolRadii) {
+      template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer: finalIndexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
+    }
   };
-  host.instancedTemplates[templateIndex] = template;
-  const box = templateLocalBox(t.positions);
-  // Retain the compact CPU geometry + the packed instance records (mat4 per
-  // occurrence) so CPU consumers can reach instanced geometry without a full
-  // per-occurrence MeshData each. These are references into the decoded shard.
-  // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
-  host.instancedTemplateCpu[templateIndex] = {
-    modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
-    canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
-    localMin: box.min, localMax: box.max,
-  };
-  const pool = host.instancePool.ensure(device);
-  const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
-  const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
-  registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
-  if (pool && poolRadii) {
-    template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
+  if (batch) {
+    batch.onCommitted.push(commit);
+    batch.onSubmitFailed.push(() => {
+      vertexBuffer.destroy();
+      finalIndexBuffer.destroy();
+      finalInstanceBuffer.destroy();
+      destroyInstancedRteDeltaStream(rteDeltas);
+    });
+  } else {
+    commit();
   }
 }
 

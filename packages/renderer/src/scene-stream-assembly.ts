@@ -45,6 +45,7 @@ import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import type { MeshUniformSlot } from './mesh-uniform-arena.js';
 import { LOD_MIN_TRIANGLES, lodCellSizeForBounds, simplifyIndicesByClustering } from './lod-simplify.js';
 import { laneIdsOf } from './batch-entities.js';
+import { getGpuCodecRuntime, type IndexRebaseRun } from './gpu-codec-loader.js';
 
 /** What one fragment uploaded: whole registered meshes, in upload order. */
 interface FragmentRun {
@@ -169,22 +170,38 @@ export class StreamAssembly {
 
     let vertexCount = 0;
     let indexCount = 0;
-    for (const mesh of meshes) {
-      vertexCount += mesh.positions.length / 3;
-      indexCount += mesh.indices.length;
+    const indexRuns: IndexRebaseRun[] = [];
+    for (const { fragment, meshes: own } of runs) {
+      let runIndices = 0;
+      let runVerts = 0;
+      for (const mesh of own) {
+        runVerts += mesh.positions.length / 3;
+        runIndices += mesh.indices.length;
+      }
+      indexRuns.push({ buffer: fragment.indexBuffer, indexCount: runIndices, dstOffset: indexCount, baseVertex: vertexCount });
+      vertexCount += runVerts;
+      indexCount += runIndices;
     }
-    const indices = new Uint32Array(indexCount);
-    let base = 0;
-    let at = 0;
-    for (const mesh of meshes) {
-      const source = mesh.indices;
-      for (let i = 0; i < source.length; i++) indices[at + i] = source[i] + base;
-      at += source.length;
-      base += mesh.positions.length / 3;
+    const codec = getGpuCodecRuntime();
+    const indexBytes = Math.max(4, indexCount * 4);
+    const gpuIndexAssembly = codec !== null && codec.canAssembleIndicesOnGpu(device, indexRuns, indexBytes);
+    const needsCpuIndices = !gpuIndexAssembly || Boolean(options.onMerged) || (options.lod && indexCount >= LOD_MIN_TRIANGLES * 3);
+    let indices: Uint32Array | null = null;
+    if (needsCpuIndices) {
+      indices = new Uint32Array(indexCount);
+      let base = 0;
+      let at = 0;
+      for (const mesh of meshes) {
+        const source = mesh.indices;
+        for (let i = 0; i < source.length; i++) indices[at + i] = source[i] + base;
+        at += source.length;
+        base += mesh.positions.length / 3;
+      }
     }
     const bounds = unionBounds(runs);
 
     const allocated: GPUBuffer[] = [];
+    const transient: GPUBuffer[] = [];
     let uniformSlot: MeshUniformSlot | undefined;
     const track = (buffer: GPUBuffer): GPUBuffer => { allocated.push(buffer); return buffer; };
     try {
@@ -202,16 +219,28 @@ export class StreamAssembly {
         if (bytes > 0) encoder.copyBufferToBuffer(fragment.vertexBuffer, 0, vertexBuffer, offset, bytes);
         offset += bytes;
       }
+      let indexBuffer: GPUBuffer;
+      if (gpuIndexAssembly) {
+        const hasRebase = indexRuns.some((r) => r.baseVertex > 0 && r.indexCount > 0);
+        indexBuffer = track(device.createBuffer({
+          size: indexBytes,
+          usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | (hasRebase ? GPUBufferUsage.STORAGE : 0) | arenaUsage,
+        }));
+        codec!.encodeAssembleIndicesOnGpu(device, encoder, indexRuns, indexBuffer, transient);
+      } else {
+        indexBuffer = track(createStaticGpuBuffer(device, indices!, GPUBufferUsage.INDEX | arenaUsage));
+      }
       device.queue.submit([encoder.finish()]);
-      perfTally('gpu.assembleCopy', offset);
-      const indexBuffer = track(createStaticGpuBuffer(device, indices, GPUBufferUsage.INDEX | arenaUsage));
+      for (const tmp of transient) tmp.destroy();
+      transient.length = 0;
+      perfTally('gpu.assembleCopy', offset + (gpuIndexAssembly ? indexCount * 4 : 0));
       const uniform = createBatchUniform(device, pipeline);
       uniformSlot = uniform.uniformSlot;
 
       let lod1IndexBuffer: GPUBuffer | undefined;
       let lod1IndexCount: number | undefined;
       let lodIndices: Uint32Array | null = null;
-      if (options.lod && indices.length >= LOD_MIN_TRIANGLES * 3) {
+      if (options.lod && indices && indices.length >= LOD_MIN_TRIANGLES * 3) {
         const cellSize = lodCellSizeForBounds(bounds.min, bounds.max);
         lodIndices = simplifyIndicesByClustering(mergedRecords(meshes, vertexCount, options.origin), 7, indices, cellSize,
           { frameOrigin: options.origin });
@@ -222,7 +251,7 @@ export class StreamAssembly {
       }
       perfTally('render.finalize.assembled', vertexCount, 'vertices');
       // The capture stores what the GPU copy holds: the same bytes, concatenated on the CPU.
-      options.onMerged?.({ vertexData: concatBytes(runs, vertexBytes, stride, !!quantized), indices,
+      options.onMerged?.({ vertexData: concatBytes(runs, vertexBytes, stride, !!quantized), indices: indices!,
         ...(lod1IndexBuffer ? { lod1Indices: lodIndices! } : {}) });
 
       return noteQuantization(options.quantized, {
@@ -245,7 +274,7 @@ export class StreamAssembly {
       });
     } catch (error) {
       uniformSlot?.release();
-      for (const buffer of allocated) {
+      for (const buffer of [...allocated, ...transient]) {
         try {
           buffer.destroy();
         } catch (disposeError) {

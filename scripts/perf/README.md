@@ -8,6 +8,47 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
+
+**Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**
+Keeping the renderer's existing 12-byte quantized / 28-byte f32 vertex, u32
+index, and 88-byte instance draw layouts while compressing CPU→GPU staging cut
+Snowdon's streaming-load `GPUQueue.writeBuffer` payload by well over half an
+order of magnitude (under 5 MiB), shortened streaming-load main-thread time,
+and cut orbit GPU writes by more than an order of magnitude, while preserving
+bit-exact vertex/matrix reconstruction, pixel parity on home and post-orbit
+framebuffers, and eager viewer JS under the bundle ceiling.
+
+What drove the gain:
+- **Gating streaming fragments while quantized pipelines validate** and awaiting
+  the probe before finalize eliminated early f32 fragment builds, full-scene
+  requantization rebuilds, and frame-to-frame streaming-load variance.
+- **GPU-side finalize index rebasing** (`StreamAssembly`) removed CPU index
+  re-uploads for assembled buckets; **device-scoped u16 topology and
+  bit-exact vertex dictionaries** (combining bias-coded IEEE-754 ULP deltas and
+  8-byte scalar exactness patches) plus compact 8B/16B raw uploads expanded
+  flat batches on the GPU in one command encoder per batch.
+- **Instanced GPU expansion and GPU RTE deltas** expanded 16B template
+  vertices, shared u16 template indices, and 32B bit-exact axis-permutation /
+  64B affine instance records in one submit per shard, and replaced
+  per-camera-move CPU RTE delta uploads with a cached per-template compute
+  dispatch writing a single camera uniform per move (reusing `instanceBuffer`
+  column 3 directly when exact, and split hi+lo anchors for georeferenced
+  models).
+- **Dynamic import split** (`gpu-codec-loader.ts` → `gpu-codec-runtime.ts`)
+  preloaded during `Renderer.init()` kept all codec shaders and dictionaries
+  out of the viewer's eager startup JS bundle.
+
+Lessons:
+- Never allocate a dynamic-offset uniform buffer per template on every camera
+  move — 256-byte uniform alignment turns hundreds of templates into hundreds
+  of kilobytes per frame. Cache one static 16-byte param buffer and bind group
+  per template and write only the shared camera uniform per move.
+- Keep small-batch thresholds on GPU expansion (tiny sub-batches cost more in
+  descriptors than raw uploads and stay on the direct path) and release
+  temporary geometry dictionaries on both normal and early-return finalize
+  paths.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

@@ -40,6 +40,7 @@ import { useViewerStore } from '@/store';
 import { CACHE_SIZE_THRESHOLD } from '@/utils/ifcConfig.js';
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { getCached, setCached } from '../services/cacheService.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { hasPersistedMarkupEntryFor, useDrawing2DPersistence } from './useDrawing2DPersistence.js';
@@ -147,7 +148,7 @@ function cacheDataStore(): CacheDataStore {
 function cacheKeyFor(buffer: ArrayBuffer): string {
   const state = useViewerStore.getState();
   return buildGeometryCacheKey(buffer.byteLength, computeSourceFingerprint(buffer).hex, state.mergeLayers, undefined,
-    state.geometryMode === 'fast', resolveLoadTessellationTier(buffer.byteLength / MIB, state.geometryMode));
+    state.geometryMode === 'fast', resolveLoadTessellationTier(buffer.byteLength / MIB, state.geometryMode), compactGeometryExpected('primary', buffer.byteLength));
 }
 
 /** `setCached` wraps the payload in a Blob that fake-indexeddb cannot clone;

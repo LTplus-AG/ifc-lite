@@ -133,25 +133,12 @@ pub(crate) fn widened(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-/// The scanner a section's chunk is read with. The first starts as the whole
-/// section's scan does, past a `DATA` marker in its first
-/// [`MAX_HEADER_BYTES`](ifc_lite_core::parser::header::MAX_HEADER_BYTES); a
-/// later one starts at its first byte, where the whole section's scan stands
-/// after the chunk before.
-pub(crate) fn scanner_for(chunk: &[u8], first: bool) -> ifc_lite_core::EntityScanner<'_> {
-    if first {
-        ifc_lite_core::EntityScanner::new(chunk)
-    } else {
-        ifc_lite_core::EntityScanner::new_at(chunk, 0)
-    }
-}
-
-/// The records of a section's `chunk` in order (`first` as for
-/// [`scanner_for`]), read as they are reached; `None` for an entity whose head
-/// does not read. [`Records::scan`] lists them; a pass that needs one look at each reads
-/// them from here and holds none.
-pub(crate) fn each_record(chunk: &str, first: bool) -> impl Iterator<Item = Option<Rec<'_>>> {
-    let mut scanner = scanner_for(chunk.as_bytes(), first);
+/// The records of a DATA section's `chunk` in order, read as they are
+/// reached; `None` for an entity whose head does not read. [`Records::scan`]
+/// lists them; a pass that needs one look at each reads them from here and
+/// holds none.
+pub(crate) fn each_record(chunk: &str) -> impl Iterator<Item = Option<Rec<'_>>> {
+    let mut scanner = crate::step_text::data_scanner(chunk);
     std::iter::from_fn(move || {
         let (id, _, start, end) = scanner.next_entity()?;
         let text = &chunk[start..end];
@@ -166,7 +153,7 @@ pub(crate) fn each_record(chunk: &str, first: bool) -> impl Iterator<Item = Opti
 impl<'a> Records<'a> {
     pub(crate) fn scan(body: &'a str) -> Self {
         let mut records = Records { list: Vec::new(), by_id: HashMap::new(), max_id: 0, owners: std::cell::OnceCell::new() };
-        for rec in each_record(body, true) {
+        for rec in each_record(body) {
             if let Some(rec) = &rec {
                 records.by_id.insert(rec.id, records.list.len());
                 records.max_id = records.max_id.max(rec.id);

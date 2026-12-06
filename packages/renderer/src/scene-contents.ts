@@ -130,12 +130,18 @@ export interface SceneContents {
    * paths (`useColorOverlaySync` does, per settled geometry batch).
    */
   hasMeshData(expressId: number, modelIndex?: number): boolean;
+  /**
+   * The pieces stored under an entity, as stored: a colour-merged batch is
+   * listed whole, never extracted. For metadata reads (type, geometry class)
+   * that must not copy geometry.
+   */
+  getMeshDataPieceList?(expressId: number): readonly MeshData[] | undefined;
   getAllMeshDataExpressIds(): number[];
   /** Live triangle occurrences by renderer entity ID, without expanding instances.
    * Null while a cached scene still awaits source-geometry hydration. */
   onGeometryChange?(listener: () => void): () => void;
   getTriangleCounts?(): ReadonlyMap<number, number> | null;
-  /** `?compactGeom`: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
+  /** Compact geometry: meshes drawn from compact pages, and those a load decoded to buckets by reason; null before the page code loaded. */
   getCompactStats?(): CompactSceneStats | null;
   /** The viewport has supplied the complete flat-source snapshot for this Scene. */
   isTriangleCountReplayComplete?(): boolean;

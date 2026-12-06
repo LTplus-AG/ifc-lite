@@ -46,6 +46,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **Batches.** Each batch holds one PR. Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
   A batch is built only once the batch below it has a tip.
 - **Singletons.** A PR touching `singletons.paths` (for example `tests/perf-ratchets/**`) runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
+- **Release trains.** A release-train PR (head branch `changeset-release/*`) is only built on `main` itself, never stacked on another batch. It waits at the head of the queue until the running batches finish, holding the freed slot so nothing behind it starts first. Ordinary PRs may stack on it. Stacked on a batch that adds a changeset, its tree would carry a changeset it did not consume, and test.yml's late-changeset gate (`scripts/check-release-late-changesets.mjs`) would refuse it. Mergify gets the same result by interrupting the running checks (`allow_checks_interruption`); the bot waits instead, so no lane's work is thrown away.
 - **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree the batch tested (`expectTree`).
   After a merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid.
 - **Ejection.** These events eject a PR, delete the batch's ref and rebuild every batch stacked above it:

@@ -1,10 +1,10 @@
 --- a/apps/viewer/src/lib/photoreal/photoreal-host.ts
 +++ b/apps/viewer/src/lib/photoreal/photoreal-host.ts
-@@ -111,6 +111,7 @@
+@@ -138,6 +138,7 @@
  
  export function stopPhotoreal(): void {
    generation++;
 +  starting = null;
+   unsubscribeSettings?.();
+   unsubscribeSettings = null;
    session?.dispose();
-   session = null;
-   notify();

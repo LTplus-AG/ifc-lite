@@ -13,13 +13,13 @@
  *  - Template indices expand via the shared device u16 topology dictionary.
  *  - Occurrence records upload at 44B/occurrence (unit quaternion + translation
  *    + entityId + unorm16x4 RGBA + flags) when every transform round-trips
- *    within 1e-5, or 64B/occurrence (3×4 affine) for scaled/mirrored templates,
- *    expanding on the GPU into the exact 88-byte layout.
+ *    through f32 matrix reconstruction within 1e-6, or 64B/occurrence (3×4
+ *    affine) for scaled/mirrored templates, expanding into the 88-byte layout.
  *  - An `InstancedUploadBatch` batches an entire shard's expansions into a
  *    single `GPUCommandEncoder` / `queue.submit()`.
  */
 
-import { canUseGpuCompute } from './gpu-index-rebase.js';
+import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D, INSTANCED_EXPAND_WGSL, packOct16x2 } from './gpu-geometry-codec-shaders.js';
 import { encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
 import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
@@ -74,10 +74,18 @@ export class InstancedUploadBatch {
     this.disposeStaging();
   }
 
-  /** Dispose transient buffers and reset topology dict on error without submitting. */
+  /** Flush already-encoded templates/prefix copies before disposing staging on shard error. */
   abort(): void {
-    releaseTopologyDict(this.device);
-    this.disposeStaging();
+    try {
+      if (this.encoder && this.encoded) {
+        this.device.queue.submit([this.encoder.finish()]);
+      }
+    } catch {
+      // swallow-ok: original upload error is rethrown by caller; reset dict on submit failure
+      releaseTopologyDict(this.device);
+    } finally {
+      this.disposeStaging();
+    }
   }
 
   private disposeStaging(): void {
@@ -142,7 +150,7 @@ export function createExpandedTemplateVertexBuffer(
   for (let i = 0; i < vcount; i++) {
     const s = i * 3, o = i * 4;
     cf[o] = positions[s]; cf[o + 1] = positions[s + 1]; cf[o + 2] = positions[s + 2];
-    cu[o + 3] = hasN ? packOct16x2(normals[s], normals[s + 1], normals[s + 2]) : packOct16x2(0, 0, 1);
+    cu[o + 3] = hasN ? packOct16x2(normals[s], normals[s + 1], normals[s + 2]) : 0xffffffff;
   }
 
   const dst = device.createBuffer({
@@ -225,12 +233,20 @@ function tryMat3ToQuat(
   const len = Math.hypot(x, y, z, w);
   if (!(len > 0.5) || !Number.isFinite(len)) return null;
   const qx = Math.fround(x / len), qy = Math.fround(y / len), qz = Math.fround(z / len), qw = Math.fround(w / len);
-  const xx = qx * qx, yy = qy * qy, zz = qz * qz, xy = qx * qy, xz = qx * qz, yz = qy * qz, wx = qw * qx, wy = qw * qy, wz = qw * qz;
-  const tol = 1e-5;
+  const xx = Math.fround(qx * qx), yy = Math.fround(qy * qy), zz = Math.fround(qz * qz);
+  const xy = Math.fround(qx * qy), xz = Math.fround(qx * qz), yz = Math.fround(qy * qz);
+  const wx = Math.fround(qw * qx), wy = Math.fround(qw * qy), wz = Math.fround(qw * qz);
+  const tol = 1e-6;
   if (
-    Math.abs((1 - 2 * (yy + zz)) - m00) > tol || Math.abs(2 * (xy + wz) - m10) > tol || Math.abs(2 * (xz - wy) - m20) > tol ||
-    Math.abs(2 * (xy - wz) - m01) > tol || Math.abs((1 - 2 * (xx + zz)) - m11) > tol || Math.abs(2 * (yz + wx) - m21) > tol ||
-    Math.abs(2 * (xz + wy) - m02) > tol || Math.abs(2 * (yz - wx) - m12) > tol || Math.abs((1 - 2 * (xx + yy)) - m22) > tol
+    Math.abs(Math.fround(1 - Math.fround(2 * Math.fround(yy + zz))) - m00) > tol ||
+    Math.abs(Math.fround(2 * Math.fround(xy + wz)) - m10) > tol ||
+    Math.abs(Math.fround(2 * Math.fround(xz - wy)) - m20) > tol ||
+    Math.abs(Math.fround(2 * Math.fround(xy - wz)) - m01) > tol ||
+    Math.abs(Math.fround(1 - Math.fround(2 * Math.fround(xx + zz))) - m11) > tol ||
+    Math.abs(Math.fround(2 * Math.fround(yz + wx)) - m21) > tol ||
+    Math.abs(Math.fround(2 * Math.fround(xz + wy)) - m02) > tol ||
+    Math.abs(Math.fround(2 * Math.fround(yz - wx)) - m12) > tol ||
+    Math.abs(Math.fround(1 - Math.fround(2 * Math.fround(xx + yy))) - m22) > tol
   ) return null;
   return [qx, qy, qz, qw];
 }
@@ -269,6 +285,8 @@ export function encodeExpandInstanceRecords(
     if (sf[o + 3] !== 0 || sf[o + 7] !== 0 || sf[o + 11] !== 0 || sf[o + 15] !== 1) return false;
     const r = sf[o + 17], g = sf[o + 18], b = sf[o + 19], a = sf[o + 20];
     if (!(r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1 && a >= 0 && a <= 1)) return false;
+    const ua = Math.round(a * 65535);
+    if ((a > 0 && ua === 0) || (a < 1 && ua === 65535)) return false;
     if (allRigid) {
       const q = tryMat3ToQuat(sf[o], sf[o + 1], sf[o + 2], sf[o + 4], sf[o + 5], sf[o + 6], sf[o + 8], sf[o + 9], sf[o + 10]);
       if (q) {

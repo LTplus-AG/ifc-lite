@@ -7,26 +7,24 @@
  *
  * Compresses CPU→GPU flat vertex transfers into the existing 12-byte quantized
  * and 28-byte f32 vertex buffer layouts:
- *  - Repeated shapes (verified translation matches within 50 µm) are stored
- *    once at 16B/vertex in a device-local dictionary and expanded via 32B
- *    per-mesh descriptors. Early streaming fragments also intern here so
- *    finalize reuses them even across f32→quantized upgrades.
+ *  - Repeated shapes are stored once at 16B/vertex in a device-local
+ *    dictionary and expanded via 32B per-mesh descriptors ONLY when simulating
+ *    the WGSL f32 addition reproduces every vertex's canonical output
+ *    bit-identically (quantized lattice node + oct8 normal, or exact f32 pos).
  *  - Unique quantized meshes upload at 8B/vertex (no entityId); GPU stamps
- *    each mesh's entity lane once.
- *  - Unique f32 meshes upload at 16B/vertex (pos f32x3 + 16×2-bit oct normal);
- *    GPU unpacks unit normals (≤0.004°) and stamps the entity lane into 28B.
+ *    each mesh's entity lane once, bit-identical to `quantizeInterleaved`.
+ *  - Unique f32 meshes upload at 16B/vertex (pos f32x3 + 16×2-bit oct normal,
+ *    preserving zero normals via `0xffffffff`); GPU unpacks and stamps entity.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { canUseGpuCompute } from './gpu-index-rebase.js';
+import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 import { entityLaneOf, frameShift, packEntityLane } from './scene-geometry.js';
 import { octEncode, QUANT_STEP } from './quantize.js';
 
 const INITIAL_DICT_VERTS = 16384; // 256 KiB @ 16B/vert
 const MAX_DICT_VERTS = 524288; // 8 MiB hard cap per device
-const TRANS_POS_TOL = 5e-5; // 50 µm max relative position error
-const TRANS_NORM_TOL = 2e-3;
 
 interface VertDictEntry { readonly positions: Float32Array; readonly normals: Float32Array; readonly vertOffset: number; }
 interface VertPipelineState {
@@ -57,6 +55,7 @@ export interface FlatVertexExpandOptions {
 
 const devicePipelines = new WeakMap<GPUDevice, VertPipelineState>();
 const deviceDicts = new WeakMap<GPUDevice, VertDictState>();
+let lastDictDevice: GPUDevice | null = null;
 
 function getVertPipeline(device: GPUDevice): VertPipelineState {
   let state = devicePipelines.get(device);
@@ -82,6 +81,7 @@ function getVertPipeline(device: GPUDevice): VertPipelineState {
 }
 
 function getVertDict(device: GPUDevice): VertDictState {
+  lastDictDevice = device;
   let dict = deviceDicts.get(device);
   if (!dict) {
     dict = { pool: null, poolCapacityVerts: 0, poolUsedVerts: 0, map: new Map() };
@@ -91,9 +91,11 @@ function getVertDict(device: GPUDevice): VertDictState {
 }
 
 /** Release GPU vertex dictionary memory (keeps compiled compute pipelines warm). */
-export function releaseVertexDict(device: GPUDevice | null | undefined): void {
-  if (!device) return;
-  const dict = deviceDicts.get(device);
+export function releaseVertexDict(device?: GPUDevice | null): void {
+  const target = device ?? lastDictDevice;
+  if (!target) return;
+  if (target === lastDictDevice) lastDictDevice = null;
+  const dict = deviceDicts.get(target);
   if (!dict) return;
   dict.pool?.destroy();
   dict.pool = null;
@@ -121,19 +123,42 @@ function translationShapeKey(pos: Float32Array, vc: number): string {
   return `${vc}:${h1}:${h2}`;
 }
 
-function translationMatches(pos: Float32Array, norm: Float32Array, tPos: Float32Array, tNorm: Float32Array, vc: number): boolean {
+const quantAxis = (v: number): number => Math.min(65535, Math.max(0, Math.round(v / QUANT_STEP)));
+const gpuQuantAxis = (rel: number, fOff: number): number => Math.min(65535, Math.max(0, Math.floor(Math.fround(rel + fOff) * 1024 + 0.5)));
+
+/** Verify that WGSL `dictVert + f32(off)` reproduces every vertex's canonical output bit-identically. */
+function dictReproducesExact(
+  pos: Float32Array, norm: Float32Array, tPos: Float32Array, tNorm: Float32Array,
+  vc: number, dox: number, doy: number, doz: number, qMin: readonly [number, number, number] | undefined,
+): boolean {
   if (pos.length !== tPos.length) return false;
-  const x0 = pos[0], y0 = pos[1], z0 = pos[2], tx0 = tPos[0], ty0 = tPos[1], tz0 = tPos[2];
   const hasN = norm.length >= vc * 3;
   if (hasN !== (tNorm.length >= vc * 3)) return false;
+  const tx0 = tPos[0], ty0 = tPos[1], tz0 = tPos[2];
+  if (qMin) {
+    const [qx0, qy0, qz0] = qMin;
+    const fOffX = Math.fround(pos[0] + dox - qx0), fOffY = Math.fround(pos[1] + doy - qy0), fOffZ = Math.fround(pos[2] + doz - qz0);
+    for (let i = 0; i < vc; i++) {
+      const o = i * 3;
+      if (gpuQuantAxis(Math.fround(tPos[o] - tx0), fOffX) !== quantAxis(Math.fround(pos[o] + dox) - qx0)
+        || gpuQuantAxis(Math.fround(tPos[o + 1] - ty0), fOffY) !== quantAxis(Math.fround(pos[o + 1] + doy) - qy0)
+        || gpuQuantAxis(Math.fround(tPos[o + 2] - tz0), fOffZ) !== quantAxis(Math.fround(pos[o + 2] + doz) - qz0)) return false;
+      if (hasN && (norm[o] !== tNorm[o] || norm[o + 1] !== tNorm[o + 1] || norm[o + 2] !== tNorm[o + 2])) {
+        const [bx, by] = octEncode(norm[o], norm[o + 1], norm[o + 2]);
+        const [tbx, tby] = octEncode(tNorm[o], tNorm[o + 1], tNorm[o + 2]);
+        if (bx !== tbx || by !== tby) return false;
+      }
+    }
+    return true;
+  }
+  const fOffX = Math.fround(pos[0] + dox), fOffY = Math.fround(pos[1] + doy), fOffZ = Math.fround(pos[2] + doz);
   for (let i = 0; i < vc; i++) {
     const o = i * 3;
-    if (!(Math.abs((pos[o] - x0) - (tPos[o] - tx0)) <= TRANS_POS_TOL)
-      || !(Math.abs((pos[o + 1] - y0) - (tPos[o + 1] - ty0)) <= TRANS_POS_TOL)
-      || !(Math.abs((pos[o + 2] - z0) - (tPos[o + 2] - tz0)) <= TRANS_POS_TOL)) return false;
-    if (hasN && (!(Math.abs(norm[o] - tNorm[o]) <= TRANS_NORM_TOL)
-      || !(Math.abs(norm[o + 1] - tNorm[o + 1]) <= TRANS_NORM_TOL)
-      || !(Math.abs(norm[o + 2] - tNorm[o + 2]) <= TRANS_NORM_TOL))) return false;
+    if (Math.fround(Math.fround(tPos[o] - tx0) + fOffX) !== Math.fround(pos[o] + dox)
+      || Math.fround(Math.fround(tPos[o + 1] - ty0) + fOffY) !== Math.fround(pos[o + 1] + doy)
+      || Math.fround(Math.fround(tPos[o + 2] - tz0) + fOffZ) !== Math.fround(pos[o + 2] + doz)) return false;
+    if (hasN && (norm[o] !== tNorm[o] || norm[o + 1] !== tNorm[o + 1] || norm[o + 2] !== tNorm[o + 2])
+      && packOct16x2(norm[o], norm[o + 1], norm[o + 2]) !== packOct16x2(tNorm[o], tNorm[o + 1], tNorm[o + 2])) return false;
   }
   return true;
 }
@@ -169,13 +194,13 @@ function packRawMeshes(planned: readonly PlannedMesh[], totalRawVerts: number, q
       const item = planned[p];
       if (item.mode !== 1) continue;
       const pos = item.mesh.positions, norm = item.mesh.normals, hasN = norm.length >= item.vc * 3;
-      const dx = item.offX - qx0, dy = item.offY - qy0, dz = item.offZ - qz0;
+      const dox = item.offX, doy = item.offY, doz = item.offZ;
       let out = item.srcVertOff * 2;
       for (let i = 0; i < item.vc; i++) {
         const s = i * 3;
-        const qx = Math.min(65535, Math.max(0, Math.round((pos[s] + dx) / QUANT_STEP)));
-        const qy = Math.min(65535, Math.max(0, Math.round((pos[s + 1] + dy) / QUANT_STEP)));
-        const qz = Math.min(65535, Math.max(0, Math.round((pos[s + 2] + dz) / QUANT_STEP)));
+        const qx = quantAxis(Math.fround(pos[s] + dox) - qx0);
+        const qy = quantAxis(Math.fround(pos[s + 1] + doy) - qy0);
+        const qz = quantAxis(Math.fround(pos[s + 2] + doz) - qz0);
         const [ox, oy] = hasN ? octEncode(norm[s], norm[s + 1], norm[s + 2]) : [128, 128];
         ru[out++] = ((qy << 16) | qx) >>> 0;
         ru[out++] = ((((ox << 8) | oy) << 16) | qz) >>> 0;
@@ -192,7 +217,7 @@ function packRawMeshes(planned: readonly PlannedMesh[], totalRawVerts: number, q
       for (let i = 0; i < item.vc; i++) {
         const s = i * 3;
         rf[out] = pos[s] + dx; rf[out + 1] = pos[s + 1] + dy; rf[out + 2] = pos[s + 2] + dz;
-        ru[out + 3] = hasN ? packOct16x2(norm[s], norm[s + 1], norm[s + 2]) : packOct16x2(0, 0, 1);
+        ru[out + 3] = hasN ? packOct16x2(norm[s], norm[s + 1], norm[s + 2]) : 0xffffffff;
         out += 4;
       }
     }
@@ -255,7 +280,7 @@ export function encodeExpandFlatVertices(
       const existing = dict.map.get(key);
       if (existing) {
         for (let b = 0; b < existing.length; b++) {
-          if (translationMatches(mesh.positions, mesh.normals, existing[b].positions, existing[b].normals, vc)) {
+          if (dictReproducesExact(mesh.positions, mesh.normals, existing[b].positions, existing[b].normals, vc, dox, doy, doz, qMin)) {
             dictOff = existing[b].vertOffset; break;
           }
         }
@@ -263,12 +288,14 @@ export function encodeExpandFlatVertices(
       if (dictOff < 0) {
         for (let k = 0; k < newlyInterned.length; k++) {
           const item = newlyInterned[k];
-          if (item.key === key && translationMatches(mesh.positions, mesh.normals, item.positions, item.normals, vc)) {
+          if (item.key === key && dictReproducesExact(mesh.positions, mesh.normals, item.positions, item.normals, vc, dox, doy, doz, qMin)) {
             dictOff = item.vertOffset; break;
           }
         }
       }
-      if (dictOff < 0 && (options.internAll === true || (keyCounts.get(key) ?? 0) >= 2) && startUsedVerts + pendingDictVerts + vc <= capVerts) {
+      if (dictOff < 0 && (options.internAll === true || (keyCounts.get(key) ?? 0) >= 2)
+        && startUsedVerts + pendingDictVerts + vc <= capVerts
+        && dictReproducesExact(mesh.positions, mesh.normals, mesh.positions, mesh.normals, vc, dox, doy, doz, qMin)) {
         dictOff = startUsedVerts + pendingDictVerts;
         pendingDictVerts += vc;
         newlyInterned.push({ key, positions: mesh.positions, normals: mesh.normals, vertOffset: dictOff });
@@ -304,7 +331,7 @@ export function encodeExpandFlatVertices(
       for (let i = 0; i < vc; i++) {
         const s = i * 3, o = cursor * 4;
         df[o] = pos[s] - x0; df[o + 1] = pos[s + 1] - y0; df[o + 2] = pos[s + 2] - z0;
-        du[o + 3] = hasN ? packOct16x2(norm[s], norm[s + 1], norm[s + 2]) : packOct16x2(0, 0, 1);
+        du[o + 3] = hasN ? packOct16x2(norm[s], norm[s + 1], norm[s + 2]) : 0xffffffff;
         cursor++;
       }
       let bucket = dict.map.get(key);

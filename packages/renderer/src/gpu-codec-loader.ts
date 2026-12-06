@@ -26,16 +26,17 @@ export interface GpuCodecRuntime {
   encodeAssembleIndicesOnGpu(device: GPUDevice, encoder: GPUCommandEncoder, runs: readonly IndexRebaseRun[], dstBuffer: GPUBuffer, transient: GPUBuffer[]): void;
   encodeExpandFlatIndices(device: GPUDevice, encoder: GPUCommandEncoder, meshes: readonly MeshData[], totalIndices: number, dstBuffer: GPUBuffer, transient: GPUBuffer[], retired: GPUBuffer[]): boolean;
   encodeExpandSingleIndexArray(device: GPUDevice, encoder: GPUCommandEncoder, indices: Uint32Array, dstBuffer: GPUBuffer, transient: GPUBuffer[], retired: GPUBuffer[], intern: boolean): boolean;
-  releaseTopologyDict(device: GPUDevice | null | undefined): void;
+  releaseTopologyDict(device?: GPUDevice | null): void;
   encodeExpandFlatVertices(device: GPUDevice, encoder: GPUCommandEncoder, meshes: readonly MeshData[], totalVerts: number, dstBuffer: GPUBuffer, options: FlatVertexExpandOptions, transient: GPUBuffer[], retired: GPUBuffer[]): boolean;
-  releaseVertexDict(device: GPUDevice | null | undefined): void;
+  releaseVertexDict(device?: GPUDevice | null): void;
   createInstancedUploadBatch(device: GPUDevice): InstancedUploadBatch;
   createExpandedTemplateVertexBuffer(device: GPUDevice, positions: Float32Array, normals: Float32Array, batch?: InstancedUploadBatch): GPUBuffer | null;
   createExpandedTemplateIndexBuffer(device: GPUDevice, indices: Uint32Array, batch?: InstancedUploadBatch): GPUBuffer | null;
   encodeExpandInstanceRecords(device: GPUDevice, srcRecords: ArrayBuffer, count: number, dstBuffer: GPUBuffer, dstInstanceOffset: number, batch?: InstancedUploadBatch): boolean;
   canonicalAnchorsMatchInstanceCol3(instanceBuffer: ArrayBuffer, canonicalAnchors: Float64Array, count: number): boolean;
   canComputeRteDeltasOnGpu(device: GPUDevice, dstBuffer: GPUBuffer): boolean;
-  createGpuRteStreamCache(device: GPUDevice, canonicalAnchors: Float64Array, count: number, dstBuffer: GPUBuffer, sourceInstanceBuffer?: GPUBuffer, sourceMatchesAnchors?: boolean): GpuRteStreamCache | null;
+  createGpuRteStreamCache(device: GPUDevice, canonicalAnchors: Float64Array, count: number, dstBuffer: GPUBuffer, sourceInstanceBuffer?: GPUBuffer, sourceMatchesAnchors?: boolean, capacity?: number): GpuRteStreamCache | null;
+  extendGpuRteStreamCache(device: GPUDevice, cache: GpuRteStreamCache, canonicalAnchors: Float64Array, first: number, appended: number): boolean;
   destroyGpuRteStreamCache(cache: GpuRteStreamCache | undefined): void;
   dispatchGpuRteDeltas(device: GPUDevice, camera: WorldPoint, caches: readonly GpuRteStreamCache[]): void;
 }

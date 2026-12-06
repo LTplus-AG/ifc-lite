@@ -10,6 +10,8 @@
  * streaming fragment indices during finalize.
  */
 
+import { canUseGpuCompute } from './gpu-codec-loader.js';
+
 const WORKGROUP_SIZE = 64;
 const MAX_WORKGROUPS_X = 65535;
 
@@ -46,18 +48,6 @@ interface RebasePipelineState {
 }
 
 const devicePipelines = new WeakMap<GPUDevice, RebasePipelineState>();
-
-/** True when `device` exposes the WebGPU compute API needed for GPU index rebasing. */
-export function canUseGpuCompute(device: GPUDevice): boolean {
-  return (
-    typeof device.createComputePipeline === 'function' &&
-    typeof device.createShaderModule === 'function' &&
-    typeof device.createCommandEncoder === 'function' &&
-    typeof device.createBindGroup === 'function' &&
-    typeof device.createBindGroupLayout === 'function' &&
-    typeof device.createPipelineLayout === 'function'
-  );
-}
 
 function getRebasePipeline(device: GPUDevice): RebasePipelineState {
   let state = devicePipelines.get(device);

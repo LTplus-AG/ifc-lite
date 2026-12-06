@@ -27,7 +27,7 @@ import {
 export const builtUnquantized = new WeakSet<BatchedMesh>();
 
 /** Release temporary GPU geometry dictionaries after finalize or scene reset. */
-export function releaseGpuGeometryDictionaries(device: GPUDevice | null | undefined): void {
+export function releaseGpuGeometryDictionaries(device?: GPUDevice | null): void {
   const codec = getGpuCodecRuntime();
   codec?.releaseTopologyDict(device);
   codec?.releaseVertexDict(device);
@@ -135,7 +135,9 @@ export function createSceneBatch(
     const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
     const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
     let vertexExpanded = false;
-    if (useGpuExpand && vertexCount > 0) {
+    // When `onMerged` captures an f32 batch, keep exact CPU normals so captured
+    // bytes match the GPU buffer bit-for-bit (quantized GPU expansion is exact).
+    if (useGpuExpand && vertexCount > 0 && !(options.onMerged && !quantFrame)) {
       const dstVertex = device.createBuffer({
         size: Math.max(4, vertexCount * (quantFrame ? 12 : BATCH_CONSTANTS.BYTES_PER_VERTEX)),
         usage: vertexUsage | GPUBufferUsage.STORAGE,

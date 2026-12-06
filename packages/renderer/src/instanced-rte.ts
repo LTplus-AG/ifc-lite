@@ -140,9 +140,10 @@ export function uploadInstancedRteDeltas(
         let cache = stream.gpuCache;
         if (!cache || cache.device !== device || cache.count !== template.instanceCount) {
           codec.destroyGpuRteStreamCache(cache);
+          const capacity = Math.max(template.instanceCount, Math.floor(stream.buffer.size / INSTANCED_RTE_DELTA_STRIDE_BYTES));
           cache = codec.createGpuRteStreamCache(
             device, template.canonicalAnchors, template.instanceCount, stream.buffer,
-            stream.sourceInstanceBuffer, stream.sourceMatchesAnchors,
+            stream.sourceInstanceBuffer, stream.sourceMatchesAnchors, capacity,
           ) ?? undefined;
           stream.gpuCache = cache;
         }
@@ -199,6 +200,10 @@ export function extendInstancedRteDeltas(
 ): void {
   const codec = getGpuCodecRuntime();
   if (stream.gpuCache || (codec && codec.canComputeRteDeltasOnGpu(device, stream.buffer))) {
+    if (codec && stream.gpuCache && codec.extendGpuRteStreamCache(device, stream.gpuCache, anchors, first, count)) {
+      stream.camera = null;
+      return;
+    }
     invalidateInstancedRteDeltas(stream);
     return;
   }

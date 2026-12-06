@@ -393,7 +393,7 @@ export class Scene {
     if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
     return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
   }
-  discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); /* its fragments are gone */ }
+  discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); releaseGpuGeometryDictionaries(); /* its fragments are gone */ }
   restoreGpuResourcesAfterRecovery(device: GPUDevice, pipeline: RenderPipeline): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); restoreSceneGpuResourcesAfterRecovery(this as unknown as SceneRecoveryHost, device, pipeline); this.bumpPickGeometryRevision(); }
 
   /**
@@ -2216,7 +2216,7 @@ export class Scene {
   finishEphemeralStreaming(): void {
     this.compact?.demote(); // pages cannot follow this: draw from buckets first
     this.snapshots.dropCapture();
-    this.streamWork.clear();
+    this.streamWork.clear(); releaseGpuGeometryDictionaries();
     this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; this.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
     if (this.streamingFragments.length === 0) {
       this.ephemeralStreamingMode = false;
@@ -3598,7 +3598,7 @@ export class Scene {
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
     this.destroyAllInstancedTemplates(); // templates own their buffers; freed slots are already-destroyed holes (no double-destroy)
-    this.clearFlatGeometry();
+    this.clearFlatGeometry(); releaseGpuGeometryDictionaries();
   }
 
   /**
@@ -3635,7 +3635,7 @@ export class Scene {
 
   private clearFlatBuffers(): void {
     this.triangleCounts.clear(); this.compact?.clear();
-    this.streamWork.clear();
+    this.streamWork.clear(); releaseGpuGeometryDictionaries();
     for (const mesh of this.meshes) destroyGpuResources(mesh);
     for (const batch of this.batchedMeshes) destroyGpuResources(batch);
     for (const tm of this.texturedMeshes) {

@@ -12,7 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { canUseGpuCompute } from './gpu-index-rebase.js';
+import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D, TOPO_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 
 const INITIAL_POOL_WORDS = 65536; // 256 KiB = 131,072 u16 indices
@@ -37,6 +37,7 @@ interface TopoDictState {
 
 const devicePipelines = new WeakMap<GPUDevice, TopoPipelineState>();
 const deviceDicts = new WeakMap<GPUDevice, TopoDictState>();
+let lastDictDevice: GPUDevice | null = null;
 
 function getTopoPipeline(device: GPUDevice): TopoPipelineState {
   let state = devicePipelines.get(device);
@@ -64,6 +65,7 @@ function getTopoPipeline(device: GPUDevice): TopoPipelineState {
 }
 
 function getTopoDict(device: GPUDevice): TopoDictState {
+  lastDictDevice = device;
   let dict = deviceDicts.get(device);
   if (!dict) {
     dict = { pool: null, poolCapacityWords: 0, poolUsedWords: 0, map: new Map() };
@@ -73,9 +75,11 @@ function getTopoDict(device: GPUDevice): TopoDictState {
 }
 
 /** Release GPU topology dictionary memory (keeps compiled compute pipeline warm). */
-export function releaseTopologyDict(device: GPUDevice | null | undefined): void {
-  if (!device) return;
-  const dict = deviceDicts.get(device);
+export function releaseTopologyDict(device?: GPUDevice | null): void {
+  const target = device ?? lastDictDevice;
+  if (!target) return;
+  if (target === lastDictDevice) lastDictDevice = null;
+  const dict = deviceDicts.get(target);
   if (!dict) return;
   dict.pool?.destroy();
   dict.pool = null;

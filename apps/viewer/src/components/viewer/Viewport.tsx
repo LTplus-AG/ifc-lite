@@ -653,7 +653,7 @@ export function Viewport({
         // may produce 12B buffers; batches built in the meantime stay f32.
         const probe = renderer.enableQuantizedBatches().then((on) => {
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
-        });
+        }, (err) => { console.warn('[Viewport] quantized pipeline probe failed:', err); });
         quantizedReadyRef.current = probe;
         void probe.finally(() => { if (quantizedReadyRef.current === probe) quantizedReadyRef.current = null; });
       }

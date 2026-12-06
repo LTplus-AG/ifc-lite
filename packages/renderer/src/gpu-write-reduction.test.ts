@@ -20,9 +20,12 @@ import { createSceneBatch } from './scene-batch-upload.js';
 import { StreamAssembly } from './scene-stream-assembly.js';
 import {
   createInstancedRteDeltaStream,
+  extendInstancedRteDeltas,
   invalidateInstancedRteDeltas,
   uploadInstancedRteDeltas,
 } from './instanced-rte.js';
+import { mergeGeometry } from './scene-geometry.js';
+import { quantizeInterleaved } from './quantize.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh } from './types.js';
 
@@ -42,7 +45,7 @@ interface MockBuffer {
 }
 
 function createComputeMockDevice() {
-  const writes: Array<{ label: string; bytes: number; buffer: MockBuffer }> = [];
+  const writes: Array<{ label: string; bytes: number; offset: number; data: Uint8Array; buffer: MockBuffer }> = [];
   const copies: Array<{ src: MockBuffer; dst: MockBuffer; size: number }> = [];
   const dispatches: Array<{ pass: string; wx: number; wy: number }> = [];
   const buffers: MockBuffer[] = [];
@@ -86,10 +89,12 @@ function createComputeMockDevice() {
       finish() { return {}; },
     }),
     queue: {
-      writeBuffer(buffer: GPUBuffer, _offset: number, data: ArrayBufferView | ArrayBuffer, _dataOff?: number, size?: number) {
+      writeBuffer(buffer: GPUBuffer, offset: number, data: ArrayBufferView | ArrayBuffer, dataOff = 0, size?: number) {
         const b = buffer as unknown as MockBuffer;
-        const len = size ?? (ArrayBuffer.isView(data) ? data.byteLength : data.byteLength);
-        writes.push({ label: b.label, bytes: len, buffer: b });
+        const raw = ArrayBuffer.isView(data)
+          ? new Uint8Array(data.buffer, data.byteOffset + dataOff, size ?? (data.byteLength - dataOff))
+          : new Uint8Array(data, dataOff, size ?? (data.byteLength - dataOff));
+        writes.push({ label: b.label, bytes: raw.byteLength, offset, data: new Uint8Array(raw), buffer: b });
       },
       submit() { submits++; },
     },
@@ -318,5 +323,130 @@ describe('GPU write reduction pipeline', () => {
     scene.addInstancedShard(mock.device, makeInstancedShard(1, 10, false, 'key-1'), 0);
     assert.ok(mock.copies.some((c) => c.size === 10 * 88), 'copies existing 10-instance prefix via copyBufferToBuffer');
     assert.ok(mock.writes.every((w) => w.bytes !== 10 * 88), 'does not re-upload prefix via writeBuffer');
+  });
+
+  it('reproduces quantizeInterleaved bit-for-bit across non-zero frame shift, dict hits, raw fallback, and zero normals', () => {
+    const mock = createComputeMockDevice();
+    const origin: [number, number, number] = [13.37, -7.123, 4.987];
+    // Repeated boxes (dict hits) + a unique mesh with zero/missing normals (raw 8B fallback)
+    const m1 = makeBox(11, 13.5, -7.0, 5.1);
+    const m2 = makeBox(12, 16.25, -5.75, 5.1);
+    const m3 = makeBox(13, 18.111, -6.333, 5.444);
+    m3.normals = new Float32Array(0);
+    const meshes = [m1, m2, m3];
+
+    const cpuMerged = mergeGeometry(meshes, origin);
+    const cpuQuant = quantizeInterleaved(cpuMerged.vertexData, 7);
+    assert.ok(cpuQuant, 'CPU quantization succeeds');
+
+    const batch = createSceneBatch(meshes, GREY, mock.device, fakePipeline, {
+      id: 9, colorKey: 'parity', origin, quantized: 'auto', lod: false,
+    }, 'parity');
+    assert.ok(batch.quantized, 'GPU batch is quantized');
+
+    const dictW = mock.writes.find((w) => w.label === 'vert-dict-16b');
+    const rawW = mock.writes.find((w) => w.label === 'vert-raw-8b');
+    const descW = mock.writes.find((w) => w.label === 'vert-expand-descs');
+    assert.ok(descW, 'uploads vertex expansion descriptors');
+
+    // Simulate WGSL expand_quantized in exact IEEE-754 f32 arithmetic.
+    const dictU32 = dictW ? new Uint32Array(dictW.data.buffer, dictW.data.byteOffset, dictW.bytes / 4) : new Uint32Array(0);
+    const dictF32 = dictW ? new Float32Array(dictW.data.buffer, dictW.data.byteOffset, dictW.bytes / 4) : new Float32Array(0);
+    const rawU32 = rawW ? new Uint32Array(rawW.data.buffer, rawW.data.byteOffset, rawW.bytes / 4) : new Uint32Array(0);
+    const descU32 = new Uint32Array(descW.data.buffer, descW.data.byteOffset, descW.bytes / 4);
+    const descF32 = new Float32Array(descW.data.buffer, descW.data.byteOffset, descW.bytes / 4);
+    const totalVerts = cpuMerged.vertexData.length / 7;
+    const gpuOut = new Uint32Array(totalVerts * 3);
+    const descCount = descW.bytes / 32;
+    const oct16ToOct8 = (packed: number): number => {
+      if (packed === 0xffffffff) return (128 << 8) | 128;
+      const ux = Math.fround((packed >>> 16) / 65535);
+      const uy = Math.fround((packed & 65535) / 65535);
+      const bx = Math.min(255, Math.max(0, Math.floor(Math.fround(Math.fround(ux * 255) + 0.5))));
+      const by = Math.min(255, Math.max(0, Math.floor(Math.fround(Math.fround(uy * 255) + 0.5))));
+      return (bx << 8) | by;
+    };
+    for (let d = 0; d < descCount; d++) {
+      const o = d * 8;
+      const srcOff = descU32[o]!, dstEnd = descU32[o + 1]!, dstOff = descU32[o + 2]!, lane = descU32[o + 3]!;
+      const offX = descF32[o + 4]!, offY = descF32[o + 5]!, offZ = descF32[o + 6]!, mode = descU32[o + 7]!;
+      for (let i = dstOff; i < dstEnd; i++) {
+        const local = i - dstOff, out = i * 3;
+        if (mode === 1) {
+          const r = (srcOff + local) * 2;
+          gpuOut[out] = rawU32[r]!; gpuOut[out + 1] = rawU32[r + 1]!; gpuOut[out + 2] = lane;
+        } else {
+          const s = (srcOff + local) * 4;
+          const qx = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(dictF32[s]! + offX) * 1024 + 0.5))));
+          const qy = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(dictF32[s + 1]! + offY) * 1024 + 0.5))));
+          const qz = Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(dictF32[s + 2]! + offZ) * 1024 + 0.5))));
+          const oct8 = oct16ToOct8(dictU32[s + 3]!);
+          gpuOut[out] = ((qy << 16) | qx) >>> 0;
+          gpuOut[out + 1] = ((oct8 << 16) | qz) >>> 0;
+          gpuOut[out + 2] = lane;
+        }
+      }
+    }
+    const cpuOut = new Uint32Array(cpuQuant.vertexData);
+    assert.deepEqual(gpuOut, cpuOut, 'GPU-expanded 12B vertices must be bit-identical to quantizeInterleaved');
+  });
+
+  it('preserves zero normals via sentinel on f32 batches and keeps f32 snapshot capture exact', () => {
+    const mock = createComputeMockDevice();
+    const m = makeBox(21, 0);
+    m.normals = new Float32Array(0);
+    createSceneBatch([m], GREY, mock.device, fakePipeline, {
+      id: 1, colorKey: 'f32-zero', origin: [0, 0, 0], quantized: 'off', lod: false,
+    }, 'f32-zero');
+    const rawF32 = mock.writes.find((w) => w.label === 'vert-raw-16b');
+    assert.ok(rawF32, 'f32 batch uploads 16B compact vertices');
+    const u32 = new Uint32Array(rawF32.data.buffer, rawF32.data.byteOffset, rawF32.bytes / 4);
+    assert.equal(u32[3], 0xffffffff, 'missing normal encodes as zero-normal sentinel, not +Z');
+
+    // Snapshot capture (onMerged) on an f32 batch uses CPU upload so captured bytes match GPU bit-for-bit.
+    mock.resetCounters();
+    let capturedLen = 0;
+    createSceneBatch([m], GREY, mock.device, fakePipeline, {
+      id: 2, colorKey: 'f32-snap', origin: [0, 0, 0], quantized: 'off', lod: false,
+      onMerged: (bytes) => { capturedLen = bytes.vertexData.byteLength; },
+    }, 'f32-snap');
+    assert.equal(capturedLen, 24 * 28);
+    assert.ok(!mock.dispatches.some((d) => d.pass === 'vert-expand-f32-pass'), 'skips oct16 lossy f32 normal expand when capturing snapshot');
+  });
+
+  it('flushes already-registered templates in addInstancedShard when a later template throws', () => {
+    const mock = createComputeMockDevice();
+    const origCreate = mock.device.createBuffer.bind(mock.device);
+    let tplVertCreates = 0;
+    mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
+      if (desc.label === 'inst-tpl-vb' && ++tplVertCreates === 2) throw new Error('boom-template-2');
+      return origCreate(desc);
+    };
+    const scene = new Scene();
+    assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(2, 4, false), 0), /boom-template-2/);
+    assert.equal(mock.getSubmits(), 1, 'flushes encoder so template 1 already in scene does not draw zeroed buffers');
+  });
+
+  it('extends georeferenced keyed RTE anchor buffers in O(appended) without full re-upload', () => {
+    const mock = createComputeMockDevice();
+    const capacity = 16;
+    const anchors = new Float64Array(capacity * 3);
+    for (let i = 0; i < 10; i++) { anchors[i * 3] = 5_000_000.015625 + i; }
+    const stream = createInstancedRteDeltaStream(mock.device, capacity);
+    const tpl = { instanceCount: 6, canonicalAnchors: anchors.subarray(0, 18), rteDeltas: stream };
+
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_000, 0, 0]);
+    const initialAnchorBufs = mock.buffers.filter((b) => b.label === 'inst-rte-anchors-24b').length;
+    assert.equal(initialAnchorBufs, 1, 'allocates capacity-sized 24B anchor buffer once');
+
+    mock.resetCounters();
+    tpl.instanceCount = 10;
+    tpl.canonicalAnchors = anchors.subarray(0, 30);
+    extendInstancedRteDeltas(mock.device, stream, tpl.canonicalAnchors, 6, 4);
+    assert.equal(mock.buffers.filter((b) => b.label === 'inst-rte-anchors-24b').length, initialAnchorBufs, 'reuses anchor buffer without reallocation');
+    const tailWrite = mock.writes.find((w) => w.label === 'inst-rte-anchors-24b');
+    assert.ok(tailWrite, 'writes appended anchor tail');
+    assert.equal(tailWrite.offset, 6 * 24, 'writes at appended slot byte offset');
+    assert.equal(tailWrite.bytes, 4 * 24, 'uploads only the 4 appended anchors, not all 10');
   });
 });

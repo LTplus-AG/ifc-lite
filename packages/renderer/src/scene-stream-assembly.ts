@@ -183,7 +183,7 @@ export class StreamAssembly {
       indexCount += runIndices;
     }
     const codec = getGpuCodecRuntime();
-    const indexBytes = Math.max(4, Math.ceil((indexCount * 4) / 4) * 4);
+    const indexBytes = Math.max(4, indexCount * 4);
     const gpuIndexAssembly = codec !== null && codec.canAssembleIndicesOnGpu(device, indexRuns, indexBytes);
     const needsCpuIndices = !gpuIndexAssembly || Boolean(options.onMerged) || (options.lod && indexCount >= LOD_MIN_TRIANGLES * 3);
     let indices: Uint32Array | null = null;

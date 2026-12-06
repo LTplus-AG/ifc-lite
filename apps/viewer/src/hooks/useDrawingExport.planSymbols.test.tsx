@@ -115,7 +115,7 @@ it('the PDF strokes the swing lines and not the body line (#12672)', async () =>
   assert.equal(await strokes(drawing(true)) - await strokes(drawing(false)), symbol.lines.length - 1, 'two swing lines in, one body line out');
 });
 
-it('applies graphic override stroke colour to plan symbols in SVG and sheet SVG (#12672)', async () => {
+it('applies graphic override stroke colour to plan symbols in SVG, sheet SVG, and vector PDF (#12672)', async () => {
   const engine = new GraphicOverrideEngine([{
     id: 'red-doors', name: 'Red doors', enabled: true, priority: 10,
     criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
@@ -125,4 +125,8 @@ it('applies graphic override stroke colour to plan symbols in SVG and sheet SVG 
   const onSheet = await svgOf(drawing(true), true, { enabled: true, engine });
   assert.match(direct, /data-symbol="door" stroke="#cc0000"/);
   assert.match(onSheet, /data-symbol="door" stroke="#cc0000"/);
+  const pdf = new TextDecoder('latin1').decode(
+    await (await (await exporter(drawing(true), false, { enabled: true, engine })).createPdfArtifact(50)).blob.arrayBuffer(),
+  );
+  assert.match(pdf, /0\.80* 0\.0* 0\.0* RG/, 'vector PDF applies the #cc0000 stroke override to the door symbol');
 });

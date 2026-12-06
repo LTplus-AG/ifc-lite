@@ -39,18 +39,25 @@ export function planSymbolsSvg(
   return svg + '  </g>\n';
 }
 
-/** The symbol lines on a PDF page, styled as visible projection lines. */
-export function drawPlanSymbolsPdf(doc: jsPDF, drawing: Drawing2D, map: MapPoint): void {
+/** The symbol lines on a PDF page, styled as visible projection lines (honouring stroke overrides when provided). */
+export function drawPlanSymbolsPdf(
+  doc: jsPDF,
+  drawing: Drawing2D,
+  map: MapPoint,
+  colorFor?: (symbol: PlanSymbol) => string,
+): void {
   if (!drawing.planSymbols?.length) return;
   const { lineWidthMm, dash } = pdfLineStyleFor('projection', 'visible');
   doc.setLineWidth(lineWidthMm);
   doc.setLineDashPattern(dash, 0);
   for (const symbol of drawing.planSymbols) {
+    doc.setDrawColor(colorFor?.(symbol) || '#000000');
     for (const { start, end } of symbol.lines) {
       const a = map(start.x, start.y);
       const b = map(end.x, end.y);
       if (isPagePoint(a) && isPagePoint(b)) doc.line(a.x, a.y, b.x, b.y);
     }
   }
+  doc.setDrawColor('#000000');
   doc.setLineDashPattern([], 0);
 }

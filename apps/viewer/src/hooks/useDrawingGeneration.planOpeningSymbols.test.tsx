@@ -23,6 +23,9 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { settle } from '@/test/render.js';
+import { fixtureModel } from '@/test/store-fixture.js';
+import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
+import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { getDefaultDrawing2DState } from '@/store/slices/drawing2DSlice';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 
@@ -81,6 +84,7 @@ let lastDrawing: Drawing2D | null = null;
 function Harness(): null {
   const sectionPlane = useViewerStore((s) => s.sectionPlane);
   const displayOptions = useViewerStore((s) => s.drawing2DDisplayOptions);
+  const models = useViewerStore((s) => s.models);
   const { generateDrawing } = useDrawingGeneration({
     activeTool: 'select',
     geometryResult,
@@ -90,7 +94,7 @@ function Harness(): null {
     combinedHiddenIds: new Set<number>(),
     combinedIsolatedIds: null,
     computedIsolatedIds: null,
-    models: new Map(),
+    models,
     panelVisible: false,
     typeVisibility: { spaces: true, spatialZones: true, openings: true, virtualElements: true, site: true, ifcAnnotations: true },
     drawing: null,
@@ -169,4 +173,52 @@ it('the SVG and DXF export of a plan carry the door swings', async () => {
 it('a section cut has no plan symbols', async () => {
   const drawing = await generate('front', 0.15, 0.2);
   assert.equal(drawing.planSymbols, undefined);
+});
+
+it('lets an authored door symbol win in a federated model when ifcDataStore is null (#12672)', async () => {
+  const store = useViewerStore.getState().ifcDataStore!;
+  const flat = createEmptyFlatSymbolic();
+  flat.typeNames = ['IfcDoor'];
+  flat.polyPoints = Float32Array.from([1, 0, 1.9, 0.9]);
+  flat.polyStart = Uint32Array.from([0, 2]);
+  flat.polyOwner = Uint32Array.from([RIGHT_DOOR]);
+  flat.polyWorldY = Float32Array.from([1.2]);
+  flat.polyFlags = Uint8Array.from([0]);
+  flat.polyType = Uint16Array.from([0]);
+
+  const previous = __setOverlayWorkerFactoryForTest(() => {
+    const worker = {
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      postMessage(request: { id: number }) {
+        queueMicrotask(() => worker.onmessage?.({ data: { id: request.id, ok: true, flat } }));
+      },
+      terminate() {},
+    };
+    return worker as unknown as Worker;
+  });
+
+  try {
+    const fed = { ...fixtureModel('fed-a'), idOffset: 0, maxExpressId: 200, visible: true, ifcDataStore: store, geometryResult };
+    await act(async () => {
+      useViewerStore.setState({
+        ifcDataStore: null,
+        activeModelId: fed.id,
+        models: new Map([[fed.id, fed]]),
+        loading: false,
+        drawing2DDisplayOptions: { ...getDefaultDrawing2DState().drawing2DDisplayOptions, useSymbolicRepresentations: true },
+      });
+    });
+    const drawing = await generate('down', 1.2, 2.5);
+    assert.deepEqual(
+      (drawing.planSymbols ?? []).map((s) => s.entityId).sort(),
+      [TYPED_RIGHT_DOOR, LEFT_DOOR],
+      'authored door #10 must not also receive a generated swing',
+    );
+    assert.ok(
+      drawing.lines.some((l) => l.entityId === RIGHT_DOOR),
+      'authored door #10 retains its authored symbolic linework in the hybrid drawing',
+    );
+  } finally {
+    __setOverlayWorkerFactoryForTest(previous);
+  }
 });

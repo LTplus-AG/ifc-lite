@@ -116,12 +116,14 @@ function resolvePlacementLocalToWorld(
   return placed ? conjugateZupToYup(placed, store.lengthUnitScale ?? 1) : undefined;
 }
 
-/** Find one mesh triangle crossing `cutY` so the compact window summary cuts cleanly. */
-function findCrossingTriangle(mesh: MeshData, cutY: number): [Vec3Tuple, Vec3Tuple, Vec3Tuple] | null {
+/** Find one mesh triangle that actually produces a section segment at `cutY`. */
+function findCrossingTriangle(mesh: MeshData, cutY: number, cutter: SectionCutter): [Vec3Tuple, Vec3Tuple, Vec3Tuple] | null {
   const p = mesh.positions;
   const idx = mesh.indices;
   const o = mesh.origin ?? [0, 0, 0];
-  let fallback: [Vec3Tuple, Vec3Tuple, Vec3Tuple] | null = null;
+  const triPos = new Float32Array(9);
+  const triIdx = new Uint32Array([0, 1, 2]);
+  const triNormals = new Float32Array(9);
   for (let i = 0; i + 2 < idx.length; i += 3) {
     const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3;
     if (a + 2 >= p.length || b + 2 >= p.length || c + 2 >= p.length) continue;
@@ -133,10 +135,14 @@ function findCrossingTriangle(mesh: MeshData, cutY: number): [Vec3Tuple, Vec3Tup
       [p[b] + o[0], by, p[b + 2] + o[2]],
       [p[c] + o[0], cy, p[c + 2] + o[2]],
     ];
-    if (minY < cutY && maxY > cutY) return tri;
-    fallback ??= tri;
+    triPos[0] = p[a]; triPos[1] = p[a + 1]; triPos[2] = p[a + 2];
+    triPos[3] = p[b]; triPos[4] = p[b + 1]; triPos[5] = p[b + 2];
+    triPos[6] = p[c]; triPos[7] = p[c + 1]; triPos[8] = p[c + 2];
+    if (cutter.cutSingleMesh({ ...mesh, positions: triPos, normals: triNormals, indices: triIdx }).segments.length > 0) {
+      return tri;
+    }
   }
-  return fallback;
+  return null;
 }
 
 function addMeshToSummary(summary: OpeningSummary, mesh: MeshData, plane: SectionPlaneConfig, cutter: SectionCutter): void {
@@ -169,7 +175,7 @@ function addMeshToSummary(summary: OpeningSummary, mesh: MeshData, plane: Sectio
     }
   }
   if (!DOOR_TYPES.test(summary.ifcType) && !summary.cutTri && pieceMinY < plane.position && pieceMaxY > plane.position) {
-    if (cutter.cutSingleMesh(mesh).segments.length > 0) summary.cutTri = findCrossingTriangle(mesh, plane.position);
+    summary.cutTri = findCrossingTriangle(mesh, plane.position, cutter);
   }
 }
 
@@ -342,7 +348,9 @@ export function planOpeningSymbols(config: SectionConfig): PlanOpeningSymbols {
       if (symbols.length === 0) return drawing;
       let bounds = drawing.bounds;
       for (const symbol of symbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
-      return { ...drawing, planSymbols: symbols, bounds };
+      const existing = drawing.planSymbols;
+      const planSymbols = existing?.length ? [...existing, ...symbols] : symbols;
+      return { ...drawing, planSymbols, bounds };
     },
   };
 }

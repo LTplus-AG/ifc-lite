@@ -10,7 +10,7 @@
 
 import { beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSectionConfig, withoutSymbolizedBodies, type Drawing2D, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
+import { createSectionConfig, exportToDXF, exportToSVG, parseDxf, withoutSymbolizedBodies, type Drawing2D, type DrawingMeshSource, type PlanSymbol } from '@ifc-lite/drawing-2d';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
@@ -175,4 +175,45 @@ it('releases opening mesh buffers during tee instead of retaining them until att
   }
   const drawing = plan.attach(cutPlan(config), none);
   assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[10, 'door'], [11, 'window']]);
+});
+
+it('preserves existing stair-arrow symbols when attaching generated opening symbols (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const { plan } = await cut(config, door(10, 'IfcDoor'));
+  const stairArrow: PlanSymbol = {
+    kind: 'stair-arrow', entityId: 50, ifcType: 'IfcStairFlight', modelIndex: 0,
+    lines: [{ start: { x: 3, y: 0 }, end: { x: 3, y: 2 } }],
+    symbol: { type: 'stair-arrow', position: { x: 3, y: 1 }, rotation: 0, scale: 1, parameters: {} },
+  };
+  const input: Drawing2D = { ...cutPlan(config), planSymbols: [stairArrow] };
+  const drawing = plan.attach(input, none);
+  assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[50, 'stair-arrow'], [10, 'door']]);
+  const svg = exportToSVG(drawing);
+  assert.match(svg, /data-symbol="stair-arrow"/, 'existing stair arrow survives in SVG');
+  assert.match(svg, /data-symbol="door"/, 'generated door swing is also in SVG');
+  const dxf = parseDxf(exportToDXF(drawing));
+  assert.ok(dxf.entities.some((e) => e.kind === 'line' && e.layer === 'IFC-SYMBOLS' && Math.abs(e.x1 - 3) < 1e-6 && Math.abs(e.x2 - 3) < 1e-6), 'existing stair arrow survives in DXF');
+});
+
+it('skips a degenerate vertical triangle or near-plane sliver ahead of a valid crossing window triangle (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const base = door(11, 'IfcWindow');
+  const prependTriangles = (extra: Float32Array): MeshData => {
+    const extraVerts = extra.length / 3;
+    const positions = new Float32Array(extra.length + base.positions.length);
+    positions.set(extra, 0);
+    positions.set(base.positions, extra.length);
+    const indices = new Uint32Array(extraVerts + base.indices.length);
+    for (let i = 0; i < extraVerts; i++) indices[i] = i;
+    for (let i = 0; i < base.indices.length; i++) indices[extraVerts + i] = base.indices[i] + extraVerts;
+    return { ...base, positions, normals: new Float32Array(positions.length), indices };
+  };
+  // Collinear vertical needle spanning y=0..2.1 AND near-plane sliver with one vertex within planeEps below cutY=1.2.
+  const degenerate = new Float32Array([
+    1, 0, 0.1, 1, 2.1, 0.1, 1, 1.2, 0.1,
+    1, 1.2 - 2e-7, 0.1, 1.5, 1.8, 0.1, 1, 1.8, 0.2,
+  ]);
+  const { plan } = await cut(config, prependTriangles(degenerate));
+  const drawing = plan.attach(cutPlan(config), none);
+  assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[11, 'window']]);
 });

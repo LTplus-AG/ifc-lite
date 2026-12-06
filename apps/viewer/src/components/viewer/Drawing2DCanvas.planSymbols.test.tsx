@@ -14,8 +14,12 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { IfcParser } from '@ifc-lite/parser';
 import {
   GraphicOverrideEngine,
+  andCriteria,
+  ifcTypeCriterion,
+  propertyCriterion,
   PAPER_SIZE_REGISTRY,
   FRAME_PRESETS,
   TITLE_BLOCK_PRESETS,
@@ -27,6 +31,7 @@ import {
   type DrawingSheet,
   type PlanSymbol,
 } from '@ifc-lite/drawing-2d';
+import { useViewerStore } from '@/store';
 import { Drawing2DCanvas } from './Drawing2DCanvas.js';
 import { resolveDrawingPaperTheme } from './drawing/paper-theme.js';
 
@@ -76,7 +81,7 @@ const RED_DOORS = new GraphicOverrideEngine([{
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function strokedColors(options: { sheetEnabled: boolean; dark?: boolean }): string[] {
+function strokedColors(options: { sheetEnabled: boolean; dark?: boolean; overrideEngine?: GraphicOverrideEngine }): string[] {
   const colors: string[] = [];
   let current = '';
   const ctx = new Proxy({}, {
@@ -107,7 +112,7 @@ function strokedColors(options: { sheetEnabled: boolean; dark?: boolean }): stri
           drawing={DRAWING}
           transform={{ x: 0, y: 0, scale: 10 }}
           showHiddenLines={false}
-          overrideEngine={RED_DOORS}
+          overrideEngine={options.overrideEngine ?? RED_DOORS}
           overridesEnabled={true}
           entityColorMap={new Map()}
           useIfcMaterials={false}
@@ -125,11 +130,27 @@ function strokedColors(options: { sheetEnabled: boolean; dark?: boolean }): stri
 }
 
 afterEach(() => {
+  useViewerStore.getState().setIfcDataStore(null);
   for (const { root, container } of mounted.splice(0)) {
     act(() => root.unmount());
     container.remove();
   }
 });
+
+const FIRE_DOOR_IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10= IFCDOOR('DOOR000000000000000001',$,'D1',$,$,$,$,'D01',2.1,0.9,$,$,$);
+#20= IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('T30'),$);
+#21= IFCPROPERTYSET('PSET000000000000000001',$,'Pset_DoorCommon',$,(#20));
+#22= IFCRELDEFINESBYPROPERTIES('REL0000000000000000001',$,$,$,(#10),#21);
+ENDSEC;
+END-ISO-10303-21;
+`;
 
 describe('Drawing2DCanvas plan symbol graphic overrides (#12672)', () => {
   it('applies override stroke colour in direct mode and preserves dark-theme ink for unmatched symbols', () => {
@@ -141,5 +162,18 @@ describe('Drawing2DCanvas plan symbol graphic overrides (#12672)', () => {
     const strokes = strokedColors({ sheetEnabled: true });
     const tail = strokes.slice(-2);
     assert.deepEqual(tail, ['#cc0000', '#000000']);
+  });
+
+  it('resolves element properties for planSymbols without cutPolygons on live canvas (#12672)', async () => {
+    const bytes = new TextEncoder().encode(FIRE_DOOR_IFC);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    useViewerStore.getState().setIfcDataStore(store);
+    const fireDoorEngine = new GraphicOverrideEngine([{
+      id: 'fire-door', name: 'Fire Door', enabled: true, priority: 20,
+      criteria: andCriteria(ifcTypeCriterion(['IfcDoor']), propertyCriterion('FireRating', 'exists')),
+      style: { strokeColor: '#cc0000' },
+    }]);
+    const strokes = strokedColors({ sheetEnabled: false, dark: false, overrideEngine: fireDoorEngine });
+    assert.deepEqual(strokes, ['#cc0000', '#1f2335']);
   });
 });

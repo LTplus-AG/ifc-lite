@@ -861,7 +861,8 @@ export function createDrawingExport({
     // Prepared before the reference snapshot is taken, so a throw here cannot
     // strand it.
     const shown = withoutSymbolizedBodies(drawing); // door swings stand in for their bodies (#12672)
-    const cutPolygons = prepareCutPolygonsPdf(shown.cutPolygons, cutPolygonStyleContext(), mapPoint);
+    const pdfStyleContext = cutPolygonStyleContext();
+    const cutPolygons = prepareCutPolygonsPdf(shown.cutPolygons, pdfStyleContext, mapPoint);
     const referenceSnapshot = snapshotDrawingReferences(useViewerStore.getState(), drawing.config.plane);
     // Own mapped vectors at click time; model/reference edits during async export
     // cannot replace the geometry whose bounds/scale were used above.
@@ -926,7 +927,7 @@ export function createDrawingExport({
           doc.line(p0.x, p0.y, p1.x, p1.y);
         }
         doc.setLineDashPattern([], 0);
-        drawPlanSymbolsPdf(doc, drawing, mapPoint); // door swings (#12672)
+        drawPlanSymbolsPdf(doc, drawing, mapPoint, planSymbolColorFor(pdfStyleContext)); // door swings (#12672)
         drawElementTagsPdf(doc, tagSnapshot, mapPoint);
         drawDimensionsPdf(doc, dimensionSnapshot, mapPoint);
         // v1 has no title block, so this filename is the SOLE record of the

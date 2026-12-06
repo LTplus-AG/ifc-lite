@@ -36,7 +36,7 @@ import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-par
 import { type SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
 import type { SpatialHierarchy } from '@ifc-lite/data';
 import * as IfcWasm from '@ifc-lite/wasm';
-import { customPlaneCenter, useViewerStore } from '@/store';
+import { customPlaneCenter, toGlobalIdFromModels, useViewerStore } from '@/store';
 import { saveGeneratedSectionConfig, consumeRestoredSectionConfig } from './useDrawing2DPersistence.js';
 import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibility';
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
@@ -164,9 +164,17 @@ export function useDrawingGeneration({
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
   const retypedClasses = useRetypedClasses();
+  const symbolicStore = useViewerStore((s) => {
+    if (ifcDataStore) return ifcDataStore;
+    if (models.size === 0) return null;
+    const active = s.activeModelId ? s.models.get(s.activeModelId) : undefined;
+    if (active?.visible && active.ifcDataStore) return active.ifcDataStore;
+    for (const m of s.models.values()) if (m.visible && m.ifcDataStore) return m.ifcDataStore;
+    return null;
+  });
   // Subscribe to all provenance channels so pending → standalone/explicit retriggers the drawing.
   const { context: drawingRtcContext, key: drawingRtcContextKey } =
-    useDrawingRtcContext(ifcDataStore);
+    useDrawingRtcContext(symbolicStore);
 
   // Cache for symbolic representations - these don't change with section position
   // Only re-parse when model or display options change
@@ -235,7 +243,7 @@ export function useDrawingGeneration({
     // and sibling federation models are intentionally not interchangeable.
     const modelCacheKey = drawingRtcContextKey;
 
-    const useSymbolic = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source;
+    const useSymbolic = displayOptions.useSymbolicRepresentations && !!symbolicStore?.source;
 
     // Check if we can use cached symbolic data
     const cache = symbolicCacheRef.current;
@@ -258,19 +266,8 @@ export function useDrawingGeneration({
             setDrawingProgress(5, 'Parsing symbolic representations...');
           }
 
-          // The WASM walk runs in the overlay worker, which is terminated the
-          // moment the job settles (#2183). Running it here instead grew a
-          // main-thread `WebAssembly.Memory` that never shrinks — ~470 MB on a
-          // 342 MB model, pinned for the lifetime of the tab, the first time
-          // the user generated a drawing. Only the flat primitive stream comes
-          // back; `buildSymbolicDrawingLines` is the same walk, transcribed
-          // over those arrays.
-          //
-          // `'all'`, not the overlay's IfcAnnotation/IfcGridAxis filter: the
-          // drawing renders every product type's plan symbol (not its Axis, #12671).
-          // Single-model (legacy) mode, so model index is always 0. Multi-model
-          // symbolic parsing would require iterating over each model separately.
-          const symbolic = await roomDrawingSymbolic(ifcDataStore!, drawingRtcContext!);
+          // Runs in the overlay worker so WASM memory is released on settle (#2183); `'all'` renders every product's plan symbol (#12671).
+          const symbolic = await roomDrawingSymbolic(symbolicStore!, drawingRtcContext!);
           symbolicLines = symbolic.lines;
           entitiesWithSymbols = symbolic.entities;
 
@@ -676,18 +673,20 @@ export function useDrawingGeneration({
           return signedDist <= 0 && signedDist >= -ANNOTATION_VIEW_DEPTH;
         });
 
-        // Only include symbolic lines for entities that are ACTUALLY being cut
-        // This filters out symbols from other floors/levels not intersected by the section plane
-        const relevantSymbolicLines = annotationCulled.filter(line =>
-          line.entityId !== undefined && cutEntityIds.has(line.entityId)
-        );
-
-        // Get the set of entities that have both symbols AND are being cut
+        // Only include symbolic lines for cut entities; convert local symbolic ids to global for federated models.
+        const liveModels = useViewerStore.getState().models;
+        const symbolicModelId = [...liveModels].find(([, m]) => m.ifcDataStore === symbolicStore)?.[0];
+        const toGlobal = (id: number) => symbolicModelId ? toGlobalIdFromModels(liveModels, symbolicModelId, id) : id;
+        const authoredLocalIds = new Set<number>();
+        const relevantSymbolicLines: SymbolicDrawingLine[] = [];
         const entitiesWithRelevantSymbols = new Set<number>();
-        for (const line of relevantSymbolicLines) {
-          if (line.entityId !== undefined) {
-            entitiesWithRelevantSymbols.add(line.entityId);
-          }
+        for (const line of annotationCulled) {
+          if (line.entityId === undefined) continue;
+          const globalId = toGlobal(line.entityId);
+          if (!cutEntityIds.has(globalId)) continue;
+          authoredLocalIds.add(line.entityId);
+          entitiesWithRelevantSymbols.add(globalId);
+          relevantSymbolicLines.push(globalId === line.entityId ? line : { ...line, entityId: globalId });
         }
 
         // Align symbolic geometry with section cut geometry using bounding box matching
@@ -830,9 +829,9 @@ export function useDrawingGeneration({
           },
         };
 
-        completedDrawing = hybridDrawing; authoredSymbols = entitiesWithRelevantSymbols;
+        completedDrawing = hybridDrawing; authoredSymbols = authoredLocalIds;
       }
-      completedDrawing = planSymbols.attach(completedDrawing, { store: ifcDataStore, entities: authoredSymbols }); // an authored symbol wins
+      completedDrawing = planSymbols.attach(completedDrawing, { store: symbolicStore, entities: authoredSymbols }); // an authored symbol wins
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup
@@ -860,6 +859,7 @@ export function useDrawingGeneration({
   }, [
     geometryResult,
     ifcDataStore,
+    symbolicStore,
     sectionPlane,
     displayOptions,
     typeVisibility, structuralViewMode, retypedClasses,

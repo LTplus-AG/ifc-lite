@@ -34,64 +34,29 @@ export type Affine3x4 = readonly [
 
 export const IDENTITY_3X4: Affine3x4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
-export interface ParametricExtrusionInput {
-  entityId: number;
-  kind: ParametricProfileKind;
-  params: readonly number[];
-  depth: number;
-  transform: Affine3x4;
-}
+export interface ParametricExtrusionInput { entityId: number; kind: ParametricProfileKind; params: readonly number[]; depth: number; transform: Affine3x4; }
 
 export interface GpuMeshSpan {
-  entityId: number;
-  inputIndex: number;
-  vertexOffset: number;
-  vertexCount: number;
-  indexOffset: number;
-  indexCount: number;
-  boundsMin: [number, number, number];
-  boundsMax: [number, number, number];
+  entityId: number; inputIndex: number; vertexOffset: number; vertexCount: number;
+  indexOffset: number; indexCount: number; boundsMin: [number, number, number]; boundsMax: [number, number, number];
 }
 
 export interface PackedParametricExtrusionBatch {
-  descriptors: ArrayBuffer;
-  count: number;
-  totalVertices: number;
-  totalIndices: number;
-  spans: GpuMeshSpan[];
-  fallbackIndices: number[];
+  descriptors: ArrayBuffer; count: number; totalVertices: number; totalIndices: number;
+  spans: GpuMeshSpan[]; fallbackIndices: number[];
 }
 
 export interface GpuTessellationResult {
-  vertexBuffer: GPUBuffer;
-  indexBuffer: GPUBuffer;
-  vertexCount: number;
-  indexCount: number;
-  spans: GpuMeshSpan[];
-  fallbackIndices: number[];
-  gpuTimeMs: number | null;
-  destroy(): void;
+  vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; vertexCount: number; indexCount: number;
+  spans: GpuMeshSpan[]; fallbackIndices: number[]; gpuTimeMs: number | null; destroy(): void;
 }
 
 export interface CpuReferenceMetrics {
-  bboxMin: [number, number, number];
-  bboxMax: [number, number, number];
-  signedVolume: number;
-  openEdges: number;
-  nonManifoldEdges: number;
-  outwardNormalRatio: number;
-  vertexCount: number;
-  triangleCount: number;
+  bboxMin: [number, number, number]; bboxMax: [number, number, number]; signedVolume: number;
+  openEdges: number; nonManifoldEdges: number; outwardNormalRatio: number; vertexCount: number; triangleCount: number;
 }
 
 export interface MeshEquivalenceReport {
-  passed: boolean;
-  bboxRelError: number;
-  volumeRelError: number;
-  gpuOpenEdges: number;
-  gpuNonManifoldEdges: number;
-  watertightOk: boolean;
-  normalOrientationOk: boolean;
-  outwardNormalRatio: number;
-  reasons: string[];
+  passed: boolean; bboxRelError: number; volumeRelError: number; gpuOpenEdges: number;
+  gpuNonManifoldEdges: number; watertightOk: boolean; normalOrientationOk: boolean; outwardNormalRatio: number; reasons: string[];
 }

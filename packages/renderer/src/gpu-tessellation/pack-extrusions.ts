@@ -51,6 +51,11 @@ export function parametricExtrusionBudget(
 ): { verts: number; indices: number; hx: number; hy: number; segs?: number } | null {
   const p0 = p[0] ?? 0, p1 = p[1] ?? 0, p2 = p[2] ?? 0, p3 = p[3] ?? 0;
   const ok = (...xs: number[]) => xs.every(Number.isFinite);
+  const f32Pos = (x: number) => Number.isFinite(x) && Math.fround(x) > 1e-12;
+  const resolveSegs = (raw: number): number | null => {
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    return raw < 1 ? 36 : Math.max(Math.round(raw), 3);
+  };
   const solid = (n: number, hx: number, hy: number, segs?: number) =>
     ok(hx, hy) && n >= 3 && n <= MAX_FAST_EXTRUSION_SEGMENTS ? { verts: 6 * n, indices: 2 * (n - 2) * 3 + n * 6, hx, hy, segs } : null;
   const hollow = (n: number, hx: number, hy: number, segs?: number) =>
@@ -58,15 +63,23 @@ export function parametricExtrusionBudget(
 
   switch (kind) {
     case ParametricProfileKind.Rectangle:
-      return ok(p0, p1) && p0 > 0 && p1 > 0 ? solid(4, p0 * 0.5, p1 * 0.5) : null;
-    case ParametricProfileKind.Circle:
-      return ok(p0, p1) && p0 > 0 ? (() => { const s = Math.max(Math.round(p1 || 36), 3); return solid(s, p0, p0, s); })() : null;
-    case ParametricProfileKind.CircleHollow:
-      return ok(p0, p1, p2) && p0 > 0 && p1 > 0 && p1 < p0 ? (() => { const s = Math.max(Math.round(p2 || 36), 3); return hollow(s, p0, p0, s); })() : null;
-    case ParametricProfileKind.Ellipse:
-      return ok(p0, p1, p2) && p0 > 0 && p1 > 0 ? (() => { const s = Math.max(Math.round(p2 || 36), 3); return solid(s, p0, p1, s); })() : null;
+      return f32Pos(p0) && f32Pos(p1) ? solid(4, p0 * 0.5, p1 * 0.5) : null;
+    case ParametricProfileKind.Circle: {
+      const s = resolveSegs(p1);
+      return f32Pos(p0) && s !== null ? solid(s, p0, p0, s) : null;
+    }
+    case ParametricProfileKind.CircleHollow: {
+      const s = resolveSegs(p2);
+      const rInF32 = Math.fround(p0) - Math.fround(p1);
+      return f32Pos(p0) && f32Pos(p1) && rInF32 > 1e-12 && s !== null ? hollow(s, p0, p0, s) : null;
+    }
+    case ParametricProfileKind.Ellipse: {
+      const s = resolveSegs(p2);
+      return f32Pos(p0) && f32Pos(p1) && s !== null ? solid(s, p0, p1, s) : null;
+    }
     case ParametricProfileKind.Trapezium:
-      return ok(p0, p1, p2, p3) && p0 > 0 && p1 > 0 && p2 > 0 ? solid(4, (Math.max(p0, p3 + p1) - Math.min(0, p3)) * 0.5, p2 * 0.5) : null;
+      return f32Pos(p0) && f32Pos(p1) && f32Pos(p2) && Number.isFinite(p3)
+        ? solid(4, (Math.max(p0, p3 + p1) - Math.min(0, p3)) * 0.5, p2 * 0.5) : null;
     default:
       return null;
   }
@@ -79,7 +92,10 @@ export function packParametricExtrusions(inputs: readonly ParametricExtrusionInp
 
   for (let i = 0; i < inputs.length; i++) {
     const inp = inputs[i]!;
-    if (!(inp.depth > 0 && Number.isFinite(inp.depth)) || !inp.transform.every(Number.isFinite)) { fallbackIndices.push(i); continue; }
+    const m = inp.transform;
+    if (!(Number.isFinite(inp.depth) && Math.fround(inp.depth) > 1e-12) || !m.every(Number.isFinite)) { fallbackIndices.push(i); continue; }
+    const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+    if (!(Math.abs(det) > 1e-24)) { fallbackIndices.push(i); continue; }
     const b = parametricExtrusionBudget(inp.kind, inp.params);
     if (!b) { fallbackIndices.push(i); continue; }
     accepted.push({ input: inp, idx: i, ...b });

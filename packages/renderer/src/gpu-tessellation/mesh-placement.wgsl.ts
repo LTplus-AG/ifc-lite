@@ -57,7 +57,8 @@ fn placeVertices(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation
   let nr2 = vec3<f32>(bitcast<f32>(descs[b + 32u]), bitcast<f32>(descs[b + 33u]), bitcast<f32>(descs[b + 34u]));
   let tn = vec3<f32>(dot(nr0, n), dot(nr1, n), dot(nr2, n));
   let nLen = length(tn);
-  writeVertex(gv, transformPos(m, p), select(vec3<f32>(0.0), tn / nLen, nLen > 1e-20), entityId);
+  let safeN = tn / max(nLen, 1e-20);
+  writeVertex(gv, transformPos(m, p), select(vec3<f32>(0.0), safeN, nLen > 1e-20), entityId);
 }
 
 @compute @workgroup_size(${GPU_TESS_WORKGROUP})

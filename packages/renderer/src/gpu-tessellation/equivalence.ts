@@ -45,7 +45,15 @@ export function measurePackedGpuMesh(
   const activeTris: [number, number, number][] = [];
   let invalidVertices = 0, invalidIndices = 0;
 
-  for (let i = indexOffset; i + 2 < end; i += 3) {
+  if (!Number.isInteger(indexOffset) || !Number.isInteger(indexCount) || indexOffset < 0 || indexCount < 0) {
+    return { bboxMin: [0, 0, 0], bboxMax: [0, 0, 0], signedVolume: 0, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 0, nonDegenerateTris: 0, invalidVertices: 0, invalidIndices: 1 };
+  }
+  const safeEnd = Math.min(end, indices.length);
+  if (end > indices.length) {
+    invalidIndices += Math.max(1, Math.ceil((end - indices.length) / 3));
+  }
+
+  for (let i = indexOffset; i + 2 < safeEnd; i += 3) {
     const i0 = indices[i]!, i1 = indices[i + 1]!, i2 = indices[i + 2]!;
     if (i0 === i1 || i1 === i2 || i0 === i2) continue;
     if (i0 < vStart || i0 >= vEnd || i1 < vStart || i1 >= vEnd || i2 < vStart || i2 >= vEnd) { invalidIndices++; continue; }
@@ -78,7 +86,9 @@ export function measurePackedGpuMesh(
     if (id === undefined) { id = vertKeyMap.size; vertKeyMap.set(k, id); }
     return id;
   };
-  const edgeUses = new Map<string, number>();
+  // Track directed half-edges `[fwd, rev]` per undirected welded edge so same-direction
+  // inconsistent winding or duplicate coincident triangles are flagged as non-manifold.
+  const edgeUses = new Map<string, [number, number]>();
 
   for (const [i0, i1, i2] of activeTris) {
     const o0 = i0 * GPU_VERTEX_WORDS, o1 = i1 * GPU_VERTEX_WORDS, o2 = i2 * GPU_VERTEX_WORDS;
@@ -101,13 +111,20 @@ export function measurePackedGpuMesh(
     const w0 = vertIdOf(i0), w1 = vertIdOf(i1), w2 = vertIdOf(i2);
     if (w0 === w1 || w1 === w2 || w0 === w2) continue;
     for (const [ea, eb] of [[w0, w1], [w1, w2], [w2, w0]] as const) {
-      const ek = ea < eb ? `${ea}:${eb}` : `${eb}:${ea}`;
-      edgeUses.set(ek, (edgeUses.get(ek) ?? 0) + 1);
+      const fwd = ea < eb;
+      const ek = fwd ? `${ea}:${eb}` : `${eb}:${ea}`;
+      let counts = edgeUses.get(ek);
+      if (!counts) { counts = [0, 0]; edgeUses.set(ek, counts); }
+      counts[fwd ? 0 : 1]++;
     }
   }
 
   let openEdges = 0, nonManifoldEdges = 0;
-  for (const cnt of edgeUses.values()) { if (cnt === 1) openEdges++; else if (cnt > 2) nonManifoldEdges++; }
+  for (const [fwd, rev] of edgeUses.values()) {
+    if (fwd === 1 && rev === 1) continue;
+    if (fwd + rev === 1) openEdges++;
+    else nonManifoldEdges++;
+  }
   return {
     bboxMin: [mnX, mnY, mnZ], bboxMax: [mxX, mxY, mxZ], signedVolume: sixVol / 6.0, openEdges, nonManifoldEdges,
     outwardNormalRatio: totalArea > 0 ? alignedArea / totalArea : 1, nonDegenerateTris: activeTris.length, invalidVertices, invalidIndices,
@@ -118,30 +135,36 @@ export function measurePackedGpuMesh(
 export function checkMeshEquivalence(
   gpu: MeshMetrics, cpu: CpuReferenceMetrics, modelSize: number, options?: { bboxRelTol?: number; volumeRelTol?: number },
 ): MeshEquivalenceReport {
-  const bboxTol = (options?.bboxRelTol ?? EQUIVALENCE_BBOX_REL_TOL) * Math.max(modelSize, 1.0);
+  const safeModelSize = Number.isFinite(modelSize) && modelSize > 0 ? modelSize : NaN;
+  const bboxRelTol = options?.bboxRelTol ?? EQUIVALENCE_BBOX_REL_TOL;
   const volRelTol = options?.volumeRelTol ?? EQUIVALENCE_VOLUME_REL_TOL;
+  const bboxTol = bboxRelTol * Math.max(safeModelSize, 1.0);
   const reasons: string[] = [];
 
+  if (!Number.isFinite(safeModelSize) || !(bboxRelTol >= 0) || !(volRelTol >= 0)) reasons.push(`invalid equivalence tolerance or modelSize=${modelSize}`);
   if (gpu.invalidVertices > 0 || gpu.invalidIndices > 0) reasons.push(`invalid GPU geometry: verts=${gpu.invalidVertices}, idx=${gpu.invalidIndices}`);
   if (gpu.nonDegenerateTris === 0 && cpu.triangleCount > 0) reasons.push(`empty GPU mesh: 0 active tris vs cpu=${cpu.triangleCount}`);
 
   let maxBboxDiff = 0;
   for (let a = 0; a < 3; a++) maxBboxDiff = Math.max(maxBboxDiff, Math.abs(gpu.bboxMin[a]! - cpu.bboxMin[a]!), Math.abs(gpu.bboxMax[a]! - cpu.bboxMax[a]!));
-  const bboxRelError = maxBboxDiff / Math.max(modelSize, 1.0);
-  if (maxBboxDiff > bboxTol) reasons.push(`bbox diff ${maxBboxDiff.toExponential(3)} exceeds tol ${bboxTol.toExponential(3)}`);
+  const bboxRelError = maxBboxDiff / Math.max(safeModelSize, 1.0);
+  if (!(maxBboxDiff <= bboxTol)) reasons.push(`bbox diff ${maxBboxDiff.toExponential(3)} exceeds tol ${bboxTol.toExponential(3)}`);
 
   const cpuVol = Math.abs(cpu.signedVolume), gpuVol = Math.abs(gpu.signedVolume);
-  const volumeRelError = cpuVol > 1e-12 ? Math.abs(gpuVol - cpuVol) / cpuVol : (gpuVol > 1e-9 ? 1 : 0);
-  if ((cpuVol > 1e-12 || gpuVol > 1e-9) && volumeRelError > volRelTol) reasons.push(`volume rel err ${(volumeRelError * 100).toFixed(4)}% exceeds ${(volRelTol * 100).toFixed(2)}%`);
+  const volumeRelError = !Number.isFinite(cpuVol) || !Number.isFinite(gpuVol)
+    ? NaN : (cpuVol > 1e-12 ? Math.abs(gpuVol - cpuVol) / cpuVol : (gpuVol > 1e-9 ? 1 : 0));
+  if (!Number.isFinite(volumeRelError) || ((cpuVol > 1e-12 || gpuVol > 1e-9) && !(volumeRelError <= volRelTol))) {
+    reasons.push(`volume rel err ${(volumeRelError * 100).toFixed(4)}% exceeds ${(volRelTol * 100).toFixed(2)}%`);
+  }
 
   const watertightOk = gpu.nonManifoldEdges <= cpu.nonManifoldEdges
     && (cpu.openEdges === 0 ? gpu.openEdges === 0 : gpu.openEdges <= cpu.openEdges);
   if (!watertightOk) reasons.push(`watertightness mismatch: gpu(${gpu.openEdges}/${gpu.nonManifoldEdges}) vs cpu(${cpu.openEdges}/${cpu.nonManifoldEdges})`);
 
-  const signOk = cpu.signedVolume > 1e-12
-    ? gpu.signedVolume > 0
-    : (cpu.signedVolume < -1e-12 ? gpu.signedVolume < 0 : true);
-  const normalOrientationOk = signOk && gpu.outwardNormalRatio >= Math.min(0.99, Math.max(0, cpu.outwardNormalRatio - 0.01));
+  const signOk = Number.isFinite(gpu.signedVolume) && Number.isFinite(cpu.signedVolume)
+    && (cpu.signedVolume > 1e-12 ? gpu.signedVolume > 0 : (cpu.signedVolume < -1e-12 ? gpu.signedVolume < 0 : true));
+  const normalOrientationOk = signOk && Number.isFinite(gpu.outwardNormalRatio) && Number.isFinite(cpu.outwardNormalRatio)
+    && gpu.outwardNormalRatio >= Math.min(0.99, Math.max(0, cpu.outwardNormalRatio - 0.01));
   if (!normalOrientationOk) reasons.push(`normal orientation mismatch: ratio=${gpu.outwardNormalRatio.toFixed(4)}, gpuVol=${gpu.signedVolume.toExponential(3)}`);
 
   return {

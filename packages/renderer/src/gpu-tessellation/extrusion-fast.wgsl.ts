@@ -84,10 +84,12 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     writeTri(iCur + 6u, topB, topB + 1u, topB + 2u, flip); writeTri(iCur + 9u, topB, topB + 2u, topB + 3u, flip);
     iCur = iCur + 12u;
     let e0 = c1 - c0; let e1 = c2 - c1; let e2 = c3 - c2; let e3 = c0 - c3;
-    let n0 = transformNorm(m, normalize(vec3<f32>(e0.y, -e0.x, 0.0)));
-    let n1 = transformNorm(m, normalize(vec3<f32>(e1.y, -e1.x, 0.0)));
-    let n2 = transformNorm(m, normalize(vec3<f32>(e2.y, -e2.x, 0.0)));
-    let n3 = transformNorm(m, normalize(vec3<f32>(e3.y, -e3.x, 0.0)));
+    let l0 = max(length(e0), 1e-12); let l1 = max(length(e1), 1e-12);
+    let l2 = max(length(e2), 1e-12); let l3 = max(length(e3), 1e-12);
+    let n0 = transformNorm(m, vec3<f32>(e0.y / l0, -e0.x / l0, 0.0));
+    let n1 = transformNorm(m, vec3<f32>(e1.y / l1, -e1.x / l1, 0.0));
+    let n2 = transformNorm(m, vec3<f32>(e2.y / l2, -e2.x / l2, 0.0));
+    let n3 = transformNorm(m, vec3<f32>(e3.y / l3, -e3.x / l3, 0.0));
     emitQuadSide(c0, c1, n0, n0, depth, m, flip, entityId, &vCur, &iCur);
     emitQuadSide(c1, c2, n1, n1, depth, m, flip, entityId, &vCur, &iCur);
     emitQuadSide(c2, c3, n2, n2, depth, m, flip, entityId, &vCur, &iCur);
@@ -96,7 +98,9 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     let isEllipse = (kind == 5u);
     let rx = p0; let ry = select(p0, p1, isEllipse);
     let rawN = select(p1, p2, isEllipse);
-    let n = select(36u, max(u32(rawN), 3u), rawN >= 1.0);
+    let maxN = vBudget / 6u;
+    let n = min(select(36u, max(u32(rawN), 3u), rawN >= 1.0), maxN);
+    if (n < 3u || iBudget < (2u * (n - 2u) + 2u * n) * 3u) { fallbackFlags[idx] = 1u; } else {
     let botB = vCur; let topB = vCur + n;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
       let a = TAU * f32(i) / f32(n); let px = rx * cos(a); let py = ry * sin(a);
@@ -123,9 +127,12 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       }
       emitQuadSide(q0, q1, n0, n1, depth, m, flip, entityId, &vCur, &iCur);
     }
+    }
   } else if (kind == 4u) {
     let rOut = p0; let rIn = p0 - p1;
-    let n = select(36u, max(u32(p2), 3u), p2 >= 1.0);
+    let maxN = vBudget / 12u;
+    let n = min(select(36u, max(u32(p2), 3u), p2 >= 1.0), maxN);
+    if (n < 3u || rIn <= 0.0 || iBudget < 24u * n) { fallbackFlags[idx] = 1u; } else {
     let botOutB = vCur; let botInB = vCur + n; let topOutB = vCur + 2u * n; let topInB = vCur + 3u * n;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
       let a = TAU * f32(i) / f32(n); let ca = cos(a); let sa = sin(a);
@@ -149,6 +156,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       let c0 = cos(a0); let s0 = sin(a0); let c1 = cos(a1); let s1 = sin(a1);
       emitQuadSide(vec2<f32>(rOut * c0, rOut * s0), vec2<f32>(rOut * c1, rOut * s1), transformNorm(m, vec3<f32>(c0, s0, 0.0)), transformNorm(m, vec3<f32>(c1, s1, 0.0)), depth, m, flip, entityId, &vCur, &iCur);
       emitQuadSide(vec2<f32>(rIn * c0, rIn * s0), vec2<f32>(rIn * c1, rIn * s1), transformNorm(m, vec3<f32>(-c0, -s0, 0.0)), transformNorm(m, vec3<f32>(-c1, -s1, 0.0)), depth, m, !flip, entityId, &vCur, &iCur);
+    }
     }
   } else {
     fallbackFlags[idx] = 1u;

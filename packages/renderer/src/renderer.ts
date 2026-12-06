@@ -544,7 +544,7 @@ export class Renderer {
     private _activePickExtraPlanes: ExtraClipPlane[] | null = null;
     private readonly _pickClipRevision = new PickClipRevision(); // see getPickClipRevision()
     private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
-    private _sectionFrameInput: SectionFrameInput | null = null; private gpuTessellationEnabled = false; private gpuTessellator: import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null = null;
+    private _sectionFrameInput: SectionFrameInput | null = null; private gpuTessellationEnabled = false; private gpuTessellator: import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null = null; private gpuTessellatorLoad: Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> | null = null;
     constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
         this.rasterHdr = rasterHdr; this.gpuTessellationEnabled = gpuTessellation;
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
@@ -557,8 +557,8 @@ export class Renderer {
     }
     /** Opt-in WebGPU compute tessellation flag (default `false`; CPU kernel stays the fallback). */
     isGpuTessellationEnabled(): boolean { return this.gpuTessellationEnabled; }
-    setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellationEnabled = enabled; if (!enabled) this.gpuTessellator = null; }
-    async getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { if (!this.gpuTessellationEnabled || !this.device.isInitialized()) return null; if (!this.gpuTessellator) { const { GpuTessellator } = await import('./gpu-tessellation/gpu-tessellator.js'); this.gpuTessellator = new GpuTessellator(this.device.getDevice()); } return this.gpuTessellator; }
+    setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellationEnabled = enabled; if (!enabled) { this.gpuTessellator = null; this.gpuTessellatorLoad = null; } }
+    getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { if (!this.gpuTessellationEnabled || this.deviceLost || !this.device.isInitialized()) return Promise.resolve(null); if (this.gpuTessellator) return Promise.resolve(this.gpuTessellator); if (this.gpuTessellatorLoad) return this.gpuTessellatorLoad; const gen = this.initGeneration; const p = import('./gpu-tessellation/gpu-tessellator.js').then(({ GpuTessellator }) => (!this.gpuTessellationEnabled || this.deviceLost || !this.device.isInitialized() || this.initGeneration !== gen ? null : (this.gpuTessellator ??= new GpuTessellator(this.device.getDevice())))).finally(() => { if (this.gpuTessellatorLoad === p) this.gpuTessellatorLoad = null; }); this.gpuTessellatorLoad = p; return p; }
 
     /**
      * Initialize renderer.
@@ -876,7 +876,7 @@ export class Renderer {
         // Latched: only the current device's `device.lost` signal is a replacement loss; anything else is a duplicate report.
         if (this.deviceLost) { if (options.fromDevicePromise) { this.deviceLossSequence++; this.recovery.replacementLostInfo = info; } return; }
         this.deviceLossSequence++;
-        this.deviceLost = true; cancelRendererColorFrame(this);
+        this.deviceLost = true; this.gpuTessellator = null; this.gpuTessellatorLoad = null; cancelRendererColorFrame(this);
         releaseRendererGpuTiming(this);
         this.recovery.lostReferenceImages = this.referenceImages.hasImages();
         this.referenceImages.destroy();
@@ -3528,7 +3528,7 @@ export class Renderer {
         releaseRendererGpuTiming(this);
         this._selectionHighlight.clear(); // borrowed uniform slots, never source geometry
         this.pipeline?.destroy();
-        this.pipeline = null; this.gpuTessellator = null;
+        this.pipeline = null; this.gpuTessellator = null; this.gpuTessellatorLoad = null;
         this.scene.setQuantizedBatches(false);
 
         // Picker GPU resources. The manager holds its own reference, so clear

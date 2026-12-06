@@ -389,11 +389,11 @@ export class Scene {
 
   prepareDeviceRecovery(): SceneDeviceRecoveryPreparation {
     this.snapshots.onDeviceLost(); this.compact?.onDeviceLost(); this.keyedInstancing.seal(this as unknown as InstanceUploadHost);
-    // Content awaiting a released rebuild has no CPU piece, even after a reshape cleared the flag.
-    if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
+    // Content awaiting a released rebuild or GPU-only batches have no CPU pieces.
+    if (this.releasedMembership?.awaitsRebuild(this) || this.gpuBatches.length > 0) return { ok: false, reason: 'cpu-geometry-released' };
     return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
   }
-  discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); /* its fragments are gone */ }
+  discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); for (const b of this.gpuBatches) destroyGpuResources(b); this.gpuBatches = []; discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); /* its fragments are gone */ }
   restoreGpuResourcesAfterRecovery(device: GPUDevice, pipeline: RenderPipeline): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); restoreSceneGpuResourcesAfterRecovery(this as unknown as SceneRecoveryHost, device, pipeline); this.bumpPickGeometryRevision(); }
 
   /**
@@ -420,7 +420,7 @@ export class Scene {
 
   /** Every batch the frame draws: buckets/streaming fragments, compact pages, and opt-in GPU-tessellated batches. */
   getBatchedMeshes(): BatchedMesh[] { const base = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes; return this.gpuBatches.length ? [...base, ...this.gpuBatches] : base; }
-  addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { this.gpuBatches.push(batch); if (entityBounds) for (const [id, b] of entityBounds) { const p = this.boundingBoxes.get(id); this.boundingBoxes.set(id, p ? { min: { x: Math.min(p.min.x, b.min.x), y: Math.min(p.min.y, b.min.y), z: Math.min(p.min.z, b.min.z) }, max: { x: Math.max(p.max.x, b.max.x), y: Math.max(p.max.y, b.max.y), z: Math.max(p.max.z, b.max.z) } } : b); } this.bumpPickGeometryRevision(); }
+  addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { if (batch.indexCount === 0 || batch.expressIds.length === 0) return; if (batch.id >= this.nextBatchId) this.nextBatchId = batch.id + 1; this.gpuBatches.push(batch); if (entityBounds) for (const [id, b] of entityBounds) { const p = this.boundingBoxes.get(id) ?? (this.meshDataMap.has(id) ? this.getEntityBoundingBox(id) : null); this.boundingBoxes.set(id, p ? { min: { x: Math.min(p.min.x, b.min.x), y: Math.min(p.min.y, b.min.y), z: Math.min(p.min.z, b.min.z) }, max: { x: Math.max(p.max.x, b.max.x), y: Math.max(p.max.y, b.max.y), z: Math.max(p.max.z, b.max.z) } } : { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } }); } this.bumpPickGeometryRevision(); }
   hasGpuTessellatedBatches(): boolean { return this.gpuBatches.length > 0; }
 
   /** The shared local-frame origin all batches relativize against (null until
@@ -3692,7 +3692,7 @@ export class Scene {
    */
   getBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
     // A released scene keeps only its cached per-entity boxes.
-    const base = this.geometryReleased ? unionOfBoxes(this.boundingBoxes.values()) : worldAabbOfPieceLists(this.meshDataMap.values()); return !this.gpuBatches.length || this.geometryReleased ? base : unionOfBoxes([...(base ? [base] : []), ...this.gpuBatches.flatMap((b) => (b.bounds ? [{ min: { x: b.bounds.min[0], y: b.bounds.min[1], z: b.bounds.min[2] }, max: { x: b.bounds.max[0], y: b.bounds.max[1], z: b.bounds.max[2] } }] : []))]);
+    const base = this.geometryReleased ? unionOfBoxes(this.boundingBoxes.values()) : worldAabbOfPieceLists(this.meshDataMap.values()); return !this.gpuBatches.length ? base : unionOfBoxes([...(base ? [base] : []), ...this.gpuBatches.flatMap((b) => (b.bounds ? [{ min: { x: b.bounds.min[0], y: b.bounds.min[1], z: b.bounds.min[2] }, max: { x: b.bounds.max[0], y: b.bounds.max[1], z: b.bounds.max[2] } }] : []))]);
   }
 
   /**
@@ -3703,13 +3703,13 @@ export class Scene {
     if (this.geometryReleased) {
       // boundingBoxes already includes instanced occurrences (their AABBs are
       // stored there at upload), so the released path needs no extra union.
-      return Array.from(this.boundingBoxes.keys());
+      if (!this.gpuBatches.length) return Array.from(this.boundingBoxes.keys()); const ids = new Set<number>(this.boundingBoxes.keys()); for (const b of this.gpuBatches) for (const eid of b.expressIds) ids.add(eid); return Array.from(ids);
     }
     // Union instanced-only occurrences (absent from meshDataMap) so CPU consumers
     // enumerating geometry see them too. IDs only — no geometry materialized.
     // (#1238 review)
     const ids = new Set<number>(this.meshDataMap.keys());
-    for (const eid of this.getInstancedEntityIds()) ids.add(eid);
+    for (const eid of this.getInstancedEntityIds()) ids.add(eid); for (const b of this.gpuBatches) for (const eid of b.expressIds) ids.add(eid);
     return Array.from(ids);
   }
 

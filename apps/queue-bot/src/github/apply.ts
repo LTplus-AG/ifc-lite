@@ -232,7 +232,7 @@ async function build(ctx: ExecuteContext, a: BuildAction, entries: Extract<Prepa
   return {
     status: 'done',
     detail: `${a.ref} published at ${result.record.tipSha.slice(0, 7)}`,
-    effects: [{ kind: 'build', batchId: a.batchId, result: { ok: true, refSha: result.record.tipSha, trees } }],
+    effects: [{ kind: 'build', batchId: a.batchId, result: { ok: true, refSha: result.record.tipSha, trees, tipTree: result.record.tipTree } }],
   };
 }
 

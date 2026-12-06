@@ -10,6 +10,7 @@
  * tick plans from the result. Each reducer returns a new object.
  */
 
+import { pushOutcome } from './batching.js';
 import type { DoMemory, ManualPauseSource, Millis, Priority, SafetyCause, Verdict } from './world.js';
 
 export function cloneMemory(m: DoMemory): DoMemory {
@@ -17,7 +18,8 @@ export function cloneMemory(m: DoMemory): DoMemory {
 }
 
 export type BuildResult =
-  | { ok: true; refSha: string; trees: string[] }
+  /** `tipTree`: the tree of `refSha`, which the last entry's tree must equal. Optional for older journals. */
+  | { ok: true; refSha: string; trees: string[]; tipTree?: string }
   | { ok: false; conflictPr: number; detail: string };
 
 /** Tree builder finished `batchId`: either the tip and per-entry trees, or the entry that conflicted. */
@@ -36,6 +38,7 @@ export function recordBuild(memory: DoMemory, batchId: string, result: BuildResu
     e.tree = result.trees[i];
   });
   b.refSha = result.refSha;
+  if (result.tipTree !== undefined) b.tipTree = result.tipTree;
   b.status = 'testing';
   b.testingSince = now;
   return m;
@@ -82,7 +85,9 @@ export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBa
   const b = m.batches[idx];
   const entry = b.entries.find((e) => e.pr === pr);
   if (!entry) return m;
+  if (!entry.merged) pushOutcome(m, 'merged');
   entry.merged = true;
+  entry.mergeSha = newBaseSha;
   m.baseSha = newBaseSha;
   m.counters.consecutiveInfra = 0;
   delete m.entries[String(pr)];
@@ -92,7 +97,8 @@ export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBa
     m.baseEquivalent = b.refSha;
     m.batches.splice(idx, 1);
   } else {
-    // Partly merged batch: main equals this entry's tree, not the tip's.
+    // Partly merged batch: main equals this entry's tree, not the tip's. The
+    // batch stays valid while main is still `entry.mergeSha` (plan-batches.ts).
     m.baseEquivalent = null;
   }
   return m;

@@ -40,6 +40,9 @@ export function replay(timeline, core, policy, opts = {}) {
   const tickMs = opts.tickMs ?? DEFAULT_TICK_MS;
   const pol = structuredClone(policy);
   if (opts.parallel) pol.batching.parallel = opts.parallel;
+  // The recording has one CI outcome per PR head, never one for a set of PRs
+  // tested together, so the replay can only simulate one PR per batch,
+  // whatever the policy's max_size (C-8 batching is covered by the queue-bot tests).
   pol.batching.maxSize = 1;
   const ci = new SimulatedCi(timeline);
   const prsByNumber = new Map(timeline.prs.map((p) => [p.number, p]));

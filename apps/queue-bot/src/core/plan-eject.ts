@@ -4,6 +4,7 @@
 
 /** Ejection and its evidence, shared by batch validation and the failure policy. */
 
+import { pushOutcome } from './batching.js';
 import type { PlanContext } from './plan-context.js';
 import type { EjectReason, JobState } from './world.js';
 
@@ -15,6 +16,8 @@ export function failureEvidence(failed: readonly JobState[]): string {
 
 export function eject(ctx: PlanContext, pr: number, headSha: string, reason: EjectReason, evidence: string): void {
   ctx.mutate({ kind: 'eject', pr, reason, evidence });
+  // A real CI failure is a PR outcome for the adaptive batch size; conflicts and readiness losses are not.
+  if (reason === 'ci-failure') pushOutcome(ctx.mem, 'failed');
   ctx.event({
     kind: reason === 'conflict' ? 'pr.conflict' : 'pr.ejected',
     pr,

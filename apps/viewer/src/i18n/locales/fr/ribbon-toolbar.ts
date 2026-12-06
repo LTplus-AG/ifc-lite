@@ -62,7 +62,7 @@ export const ribbonToolbarFr = {
   'ribbon.view.viewGroup': 'Vue',
   'ribbon.view.contextGroup': 'Contexte',
   'ribbon.view.render': 'Rendu',
-  'ribbon.view.renderTooltip': 'Rendu en lancer de chemins de la vue actuelle : éclairage global, ombres solaires douces et reflets, selon le soleil de l’éclairage. La navigation reste sur la visionneuse rapide.',
+  'ribbon.view.renderTooltip': 'Rendu en lancer de chemins de la vue actuelle : éclairage global, ombres solaires douces et reflets, selon le soleil de l’éclairage. Se met à jour en direct pendant la navigation. Appuyez à nouveau pour arrêter.',
   'ribbon.view.renderFailed': 'Échec du mode rendu : {reason}',
   'ribbon.view.renderBlockedSection': 'Le mode rendu ne prend pas encore en charge les plans ou boîtes de coupe. Désactivez la coupe pour lancer le rendu.',
   'ribbon.view.renderBlockedWorld': 'Le mode rendu ne peut pas encore afficher le contexte 3D du monde. Désactivez « Monde » pour lancer le rendu.',

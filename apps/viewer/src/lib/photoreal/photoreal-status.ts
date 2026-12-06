@@ -11,7 +11,7 @@ import type { PhotorealStats } from './photoreal-types.js';
 
 export type PhotorealStatusKey =
   | 'renderPanel.status.preparing'
-  | 'renderPanel.status.paused'
+  | 'renderPanel.status.previewing'
   | 'renderPanel.status.rendering'
   | 'renderPanel.status.denoising'
   | 'renderPanel.status.ready'
@@ -20,8 +20,8 @@ export type PhotorealStatusKey =
 export function photorealStatusKey(stats: PhotorealStats | null): PhotorealStatusKey {
   if (!stats) return 'renderPanel.status.preparing';
   if (stats.status === 'error') return 'renderPanel.status.error';
-  if (stats.paused) return 'renderPanel.status.paused';
   switch (stats.status) {
+    case 'previewing': return 'renderPanel.status.previewing';
     case 'finished': return 'renderPanel.status.ready';
     case 'denoising': return 'renderPanel.status.denoising';
     case 'converging': return 'renderPanel.status.rendering';

@@ -33,6 +33,11 @@ import { fileURLToPath } from 'node:url';
 const SESSION = fileURLToPath(new URL('../../packages/geometry/dist/geometry-worker-sparse.js', import.meta.url));
 const BUILT = existsSync(SESSION);
 const { WorkerSparseSession } = BUILT ? await import('../../packages/geometry/dist/geometry-worker-sparse.js') : {};
+const SPARSE_PREPASS_DIST = fileURLToPath(new URL('../../packages/geometry/dist/worker-sparse-prepass.js', import.meta.url));
+const SPARSE_PREPASS_BUILT = existsSync(SPARSE_PREPASS_DIST);
+const { runSparsePrepass } = SPARSE_PREPASS_BUILT ? await import('../../packages/geometry/dist/worker-sparse-prepass.js') : {};
+const { buildSortedSabIndex } = SPARSE_PREPASS_BUILT ? await import('../../packages/geometry/dist/shard-stitch-index.js') : {};
+const { compressLz4Block, createLz4CompressScratch } = SPARSE_PREPASS_BUILT ? await import('../../packages/geometry/dist/lz4-block.js') : {};
 
 const FIXTURES = [
   { path: 'rust/geometry/tests/fixtures/issue_1910_building_shell_geometry.ifc', committed: true },
@@ -124,9 +129,95 @@ function sameMeshes(actual, expected, where) {
   });
 }
 
+function makeLz4BlockedBacking(bytes, blockSize = 4096) {
+  const scratch = createLz4CompressScratch(blockSize);
+  const parts = [];
+  const index = [0];
+  const mask = [];
+  let total = 0;
+  for (let pos = 0; pos < bytes.byteLength; pos += blockSize) {
+    const slice = bytes.subarray(pos, Math.min(bytes.byteLength, pos + blockSize));
+    const len = compressLz4Block(slice, scratch);
+    if (len < slice.byteLength) {
+      parts.push(scratch.out.slice(0, len));
+      total += len;
+      mask.push(2);
+    } else {
+      parts.push(slice.slice());
+      total += slice.byteLength;
+      mask.push(1);
+    }
+    index.push(total);
+  }
+  const blocks = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { blocks.set(p, off); off += p.byteLength; }
+  return {
+    kind: 'blocked', blocks, index: Uint32Array.from(index), storedMask: Uint8Array.from(mask),
+    blockSize, totalLength: bytes.byteLength, contentKey: 'test-lz4',
+  };
+}
+
+function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
+  assert.ok(SPARSE_PREPASS_BUILT, 'worker-sparse-prepass dist must exist');
+  const api = new IfcAPI();
+  try {
+    const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
+    assert.ok(shard.typeIndices && shard.typeStrings, 'scanEntityIndexShard must emit typeIndices and typeStrings');
+    const sorted = buildSortedSabIndex(shard.ids, shard.starts, shard.lengths, shard.typeIndices);
+    const sab = new SharedArrayBuffer(bytes.byteLength);
+    new Uint8Array(sab).set(bytes);
+    const blocked = makeLz4BlockedBacking(bytes);
+
+    for (const [label, source] of [['SAB', sab], ['LZ4-blocked', blocked]]) {
+      const got = { jobs: [] };
+      runSparsePrepass(api, {
+        type: 'prepass-streaming-sparse', source,
+        sortedIds: sorted.ids, sortedStarts: sorted.starts, sortedLengths: sorted.lengths,
+        fileIds: shard.ids, fileStarts: shard.starts, fileLengths: shard.lengths,
+        fileClasses: shard.classes, fileTypeIndices: shard.typeIndices, typeStrings: shard.typeStrings,
+        totalRecords: shard.ids.length, chunkSize: 50_000,
+      }, (evt) => {
+        if (evt.type === 'jobs') got.jobs.push(evt.jobs);
+        else got[evt.type] = evt;
+      });
+
+      assert.equal(got.meta.unitScale, refEvents.meta.unitScale, `${label}: unitScale`);
+      assert.equal(got.meta.planeAngleToRadians, refEvents.meta.planeAngleToRadians, `${label}: planeAngleToRadians`);
+      // Streaming early-meta emits before late IfcSite records (e.g. duplex.ifc #38274),
+      // leaving refEvents.meta.buildingRotation null; when serial saw IfcSite, require exact match.
+      if (refEvents.meta.buildingRotation != null) {
+        assert.equal(got.meta.buildingRotation, refEvents.meta.buildingRotation, `${label}: buildingRotation`);
+      }
+      assert.equal(got.meta.needsShift, refEvents.meta.needsShift, `${label}: needsShift`);
+      assert.deepEqual(Array.from(got.meta.rtcOffset), Array.from(refEvents.meta.rtcOffset), `${label}: rtcOffset`);
+      // Sparse arena installs closure records in BFS depth order rather than file order,
+      // so compare preamble length and exact sorted set of lines (header + records).
+      assert.equal(got['sparse-facts'].preamble.byteLength, refEvents['sparse-facts'].preamble.byteLength, `${label}: preamble length`);
+      const normLines = (u8) => new TextDecoder().decode(u8).split('\n').sort();
+      assert.deepEqual(normLines(got['sparse-facts'].preamble), normLines(refEvents['sparse-facts'].preamble), `${label}: preamble records`);
+      sameBytes(got['sparse-facts'].inverseTargets, refEvents['sparse-facts'].inverseTargets, `${label}: inverseTargets`);
+      sameBytes(got.styles.styleIds, refEvents.styles.styleIds, `${label}: styleIds`);
+      sameBytes(got.styles.styleColors, refEvents.styles.styleColors, `${label}: styleColors`);
+      sameBytes(got.styles.styleFinishes, refEvents.styles.styleFinishes, `${label}: styleFinishes`);
+      sameBytes(got.styles.voidKeys, refEvents.styles.voidKeys, `${label}: voidKeys`);
+      sameBytes(got.styles.voidValues, refEvents.styles.voidValues, `${label}: voidValues`);
+      sameBytes(got.styles.materialElementIds, refEvents.styles.materialElementIds, `${label}: materialElementIds`);
+      sameBytes(got['prepass-columns'].referencedRepmaps, refEvents['prepass-columns'].referencedRepmaps, `${label}: referencedRepmaps`);
+      sameBytes(got['prepass-columns'].instantiatedTypeIds, refEvents['prepass-columns'].instantiatedTypeIds, `${label}: instantiatedTypeIds`);
+      const gotJobs = Uint32Array.from(got.jobs.flatMap((c) => Array.from(c)));
+      const refJobs = Uint32Array.from(refEvents.jobs.flatMap((c) => Array.from(c)));
+      sameBytes(gotJobs, refJobs, `${label}: emitted geometry jobs`);
+    }
+  } finally {
+    api.free();
+  }
+}
+
 function checkFixture(IfcAPI, bytes) {
   assert.equal(prepass(IfcAPI, bytes, false)['sparse-facts'], undefined, 'no sparse-facts event unless asked');
   const events = prepass(IfcAPI, bytes, true);
+  checkSparsePrepassParity(IfcAPI, bytes, events);
   const { meta, styles } = events;
   const index = events['entity-index'];
   const facts = events['sparse-facts'];

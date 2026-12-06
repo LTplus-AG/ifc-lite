@@ -24,6 +24,7 @@ import {
   useState,
   type HTMLAttributes,
   type MouseEvent,
+  type PointerEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
@@ -31,10 +32,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import type { ExportDialogComponent } from './export-commands';
 
-interface TriggerElementProps {
-  onClick?: (event: MouseEvent) => void;
-  onPointerEnter?: (event: MouseEvent) => void;
-  hidden?: boolean;
+interface TriggerElementProps extends HTMLAttributes<HTMLElement> {
   ref?: React.Ref<HTMLElement>;
 }
 
@@ -92,11 +90,11 @@ export function createLazyExportDialog(
       const origClick = trigger.props.onClick;
       const origEnter = trigger.props.onPointerEnter;
       return cloneElement(trigger, {
-        onPointerEnter: (event: MouseEvent) => {
+        onPointerEnter: (event: PointerEvent<HTMLElement>) => {
           warm();
           origEnter?.(event);
         },
-        onClick: (event: MouseEvent) => {
+        onClick: (event: MouseEvent<HTMLElement>) => {
           origClick?.(event);
           if (!trigger.props.hidden) setReplayOpen(true);
           setActivated(true);

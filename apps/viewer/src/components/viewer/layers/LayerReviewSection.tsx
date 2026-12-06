@@ -106,11 +106,13 @@ function CandidateReview({
     // Only an action aimed at this candidate and ref changes what this section has staged.
     if (!automationReview || automationReview.candidateId !== candidateId || automationReview.refName !== refName) return;
     if (automationReview.action !== 'comment') {
-      // A newer action withdraws a staged comment the user has not edited (editing releases the binding),
-      // once per action, so re-running for a later staging change never repeats it.
-      if (withdrawnBy.current === automationReview.id) return;
+      // A newer action withdraws a staged comment the user has not edited. Record it only
+      // once it clears one: a comment staged in the same turn is not visible yet, and
+      // marking the action handled would leave that comment in place.
+      if (stagedEntity === null || withdrawnBy.current === automationReview.id) return;
       withdrawnBy.current = automationReview.id;
-      if (stagedEntity !== null) { withdrawals.current += 1; setStagedEntity(null); setTitle(''); setDescription(''); }
+      withdrawals.current += 1;
+      setStagedEntity(null); setTitle(''); setDescription('');
       return;
     }
     if (!claimLayerAutomationReview(automationReview, 'review')) return;

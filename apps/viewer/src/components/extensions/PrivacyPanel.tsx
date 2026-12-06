@@ -64,6 +64,8 @@ export function PrivacyPanel() {
   dirtyRef.current = dirty;
 
   const refresh = () => host.flavors.getActive().then(flavor => {
+    // Hydration loads persisted events without notifying subscribers. Re-read after it can have finished.
+    setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
     setActiveFlavor(flavor);
     if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
   }, err => {

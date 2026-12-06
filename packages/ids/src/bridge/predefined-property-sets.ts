@@ -66,15 +66,20 @@ function hasPropertySetIds(store: IfcDataStore, typeId: number): number[] {
 }
 
 /**
- * Marks `PropertySetInfo` entries originating from predefined records with their
- * record identity (`gid:<GlobalId>` or `id:<expressId>`). Kept off the public
+ * Marks `PropertySetInfo` entries bound to a predefined record with that
+ * record's identity (`gid:<GlobalId>` or `id:<expressId>`). Kept off the public
  * `PropertySetInfo` shape so:
- *  - same-named ordinary/predefined pairs merge into the ordinary set;
- *  - distinct same-named predefined records (e.g. double-leaf LEFT + RIGHT
- *    `IfcDoorPanelProperties`) stay separate; and
+ *  - the first predefined record sharing an ordinary set's name augments that
+ *    ordinary set in place (and snapshots its original ordinary properties in
+ *    `ordinaryBase`);
+ *  - each additional distinct same-named predefined record gets its own
+ *    ordinary-augmented view cloned from `ordinaryBase` (so double-leaf LEFT +
+ *    RIGHT `IfcDoorPanelProperties` beside an ordinary `Door Panel` set stay
+ *    distinct and both carry the ordinary properties); and
  *  - repeated reads of the same predefined record deduplicate by record identity.
  */
 const predefinedIdentity = new WeakMap<PropertySetInfo, string>();
+const ordinaryBase = new WeakMap<PropertySetInfo, readonly PropertySetInfo['properties'][number][]>();
 
 function predefinedKey(globalId: string | undefined, psetId?: number): string {
   if (globalId) return `gid:${globalId}`;
@@ -82,11 +87,23 @@ function predefinedKey(globalId: string | undefined, psetId?: number): string {
   return '';
 }
 
+function appendMissingProperties(
+  target: PropertySetInfo['properties'],
+  source: readonly PropertySetInfo['properties'][number][]
+): void {
+  for (const prop of source) {
+    if (!target.some((p) => p.name === prop.name)) {
+      target.push(prop);
+    }
+  }
+}
+
 /**
  * Merge a predefined property set into any same-named ordinary sets in `out`,
- * or append it as its own predefined entry when no ordinary set shares its name.
- * Never merges one predefined set into another previously appended predefined
- * set; deduplicates repeated reads of the same record by identity.
+ * giving each distinct predefined identity its own ordinary-augmented view when
+ * multiple predefined records share an ordinary set's name, or appending it as
+ * its own predefined entry when no ordinary set shares its name. Deduplicates
+ * repeated reads of the same record by identity.
  */
 export function mergePredefinedPropertySet(
   out: PropertySetInfo[],
@@ -95,20 +112,29 @@ export function mergePredefinedPropertySet(
 ): void {
   if (pset.properties.length === 0) return;
   if (identity && out.some((p) => predefinedIdentity.get(p) === identity)) return;
-  const ordinary = pset.name ? out.filter((p) => !predefinedIdentity.has(p) && p.name === pset.name) : [];
-  if (ordinary.length === 0) {
-    const entry: PropertySetInfo = { name: pset.name, properties: [...pset.properties] };
-    predefinedIdentity.set(entry, identity);
-    out.push(entry);
+  const pureOrdinary = pset.name ? out.filter((p) => !predefinedIdentity.has(p) && p.name === pset.name) : [];
+  if (pureOrdinary.length > 0) {
+    for (const target of pureOrdinary) {
+      ordinaryBase.set(target, [...target.properties]);
+      appendMissingProperties(target.properties, pset.properties);
+      predefinedIdentity.set(target, identity);
+    }
     return;
   }
-  for (const target of ordinary) {
-    for (const prop of pset.properties) {
-      if (!target.properties.some((p) => p.name === prop.name)) {
-        target.properties.push(prop);
-      }
+  const ordinaryAnchors = pset.name ? out.filter((p) => ordinaryBase.has(p) && p.name === pset.name) : [];
+  if (ordinaryAnchors.length > 0) {
+    for (const anchor of ordinaryAnchors) {
+      const properties = [...ordinaryBase.get(anchor)!];
+      appendMissingProperties(properties, pset.properties);
+      const entry: PropertySetInfo = { name: pset.name, properties };
+      predefinedIdentity.set(entry, identity);
+      out.push(entry);
     }
+    return;
   }
+  const entry: PropertySetInfo = { name: pset.name, properties: [...pset.properties] };
+  predefinedIdentity.set(entry, identity);
+  out.push(entry);
 }
 
 /**

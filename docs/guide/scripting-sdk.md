@@ -627,9 +627,11 @@ is sampled just beyond the host faces. A separate wall or curtain-wall
 panel touching the path from the opening to the room stops the probe.
 A wall with `PredefinedType = USERDEFINED` and `ObjectType` set to
 `Finish`, `Lining`, or `Cladding` is treated as an applied finish. For
-IFC2X3 walls, the `ObjectType` designation is sufficient. Applied finishes,
-coverings, and independent plates such as wall sheathing do not stop
-probes. Obstacle triangles that
+IFC2X3 walls, the occurrence uses `ObjectType`. A conflicting wall type,
+such as `PARTITIONING`, makes the wall a partition. Applied finishes let
+door and shared-wall probes reach the room. Ramp and stair probes still
+stop at finish walls. Coverings and independent plates such as wall
+sheathing do not stop probes. Obstacle triangles that
 cannot be read are left out. Shared-wall probes stop the same way, from the wall's
 centre plane, and stair and ramp landing probes from the run end. When host
 faces are missing, insufficient clearance still gives `blocked_aperture`.

@@ -99,6 +99,7 @@ END-ISO-10303-21;"
     }
 }
 
+const FINISH_WALL: &str = "IFCWALL('GUID',$,'Wall',$,'Lining',#4,SHAPE,$,.USERDEFINED.)";
 const WALL: &str = "IFCWALL('GUID',$,'Wall',$,$,#4,SHAPE,$,.NOTDEFINED.)";
 const LINING: &str = "IFCCOVERING('GUID',$,'Lining',$,$,#4,SHAPE,$,.CLADDING.)";
 
@@ -115,6 +116,10 @@ struct DoorAndWall {
 /// Host wall y = 0..0.2 with a door, room A before it, room B from y = 0.23.
 /// `flush` is the record of an element filling the 30 mm gap, if any.
 fn door_and_wall(flush: Option<&str>) -> DoorAndWall {
+    door_and_wall_with_type(flush, false)
+}
+
+fn door_and_wall_with_type(flush: Option<&str>, partition_type: bool) -> DoorAndWall {
     let mut step = Step::default();
     let host = step.wall([-2.0, 2.0, 0.0, 0.2, 0.0, 3.0]);
     let shape = step.cuboid([-0.5, 0.5, -0.05, 0.25, 0.0, 2.0]);
@@ -127,6 +132,10 @@ fn door_and_wall(flush: Option<&str>) -> DoorAndWall {
     if let Some(record) = flush {
         let shape = step.cuboid([-2.0, 2.0, 0.2, 0.23, 0.0, 3.0]);
         let element = step.product(record, shape);
+        if partition_type {
+            let type_id = step.add("IFCWALLTYPE('000000000000000000type',$,'Partition',$,$,$,$,$,$,.PARTITIONING.)".into());
+            step.add(format!("IFCRELDEFINESBYTYPE('000000000000000000relt',$,$,$,(#{element}),#{type_id})"));
+        }
         if record == CURTAIN_PANEL {
             let parent = step.add("IFCCURTAINWALL('000000000000000curtain',$,'Partition',$,$,#4,$,$,.NOTDEFINED.)".into());
             step.add(format!("IFCRELAGGREGATES('00000000000000000agg',$,$,$,#{parent},(#{element}))"));
@@ -174,8 +183,7 @@ fn a_thin_partition_flush_against_a_shared_wall_stops_the_probe_12540() {
 // #12690: identical thin wall geometry, with different IFC classifications.
 #[test]
 fn only_a_wall_declared_as_a_lining_is_transparent_to_room_probes_12690() {
-    let lining = "IFCWALL('GUID',$,'Wall',$,'Lining',#4,SHAPE,$,.USERDEFINED.)";
-    let lined = door_and_wall(Some(lining));
+    let lined = door_and_wall(Some(FINISH_WALL));
     let [a, b] = lined.rooms;
     assert_eq!((lined.status, lined.sides), (DoorStatus::Connected, Some([Some(a), Some(b)])));
     assert_eq!(lined.pairs, [lined.rooms]);
@@ -184,6 +192,13 @@ fn only_a_wall_declared_as_a_lining_is_transparent_to_room_probes_12690() {
     let parted = door_and_wall(Some(partition));
     assert_eq!((parted.status, parted.sides), (DoorStatus::Unresolved, Some([Some(a), None])));
     assert!(parted.pairs.is_empty());
+}
+
+#[test]
+fn a_partition_type_keeps_a_finish_named_wall_opaque_12690() {
+    let result = door_and_wall_with_type(Some(FINISH_WALL), true);
+    assert_eq!(result.status, DoorStatus::Unresolved);
+    assert!(result.pairs.is_empty());
 }
 
 /// A 0.2 m wall with a 0.1 m pilaster on the B side, so its fitted face
@@ -230,14 +245,15 @@ fn sheathing_plates_do_not_stop_the_probe_12540() {
 
 /// A ramp rising 2 m over x = 0..4 between a low and a high room. The high
 /// room begins 30 mm past the top end.
-fn ramp(partition: bool) -> ([Option<u32>; 2], [u32; 2]) {
+fn ramp(partition: Option<&str>) -> ([Option<u32>; 2], [u32; 2]) {
     let mut step = Step::default();
     let low = step.space([-2.0, 0.0, 0.0, 2.0, 0.0, 2.0]);
     let high = step.space([4.03, 6.0, 0.0, 2.0, 2.0, 4.0]);
     let shape = step.slope([0.0, 4.0, 0.25, 1.75, -0.2, 0.0], 2.0);
     let ramp = step.product("IFCRAMPFLIGHT('GUID',$,'Ramp',$,$,#4,SHAPE,$,.STRAIGHT.)", shape);
-    if partition {
-        step.wall([4.0, 4.03, -1.0, 3.0, 0.0, 5.0]);
+    if let Some(record) = partition {
+        let shape = step.cuboid([4.0, 4.03, -1.0, 3.0, 0.0, 5.0]);
+        step.product(record, shape);
     }
     let graph = step.analyze();
     let row = graph.circulation.iter().find(|row| row.element == ramp).unwrap();
@@ -246,8 +262,14 @@ fn ramp(partition: bool) -> ([Option<u32>; 2], [u32; 2]) {
 
 #[test]
 fn a_thin_partition_flush_against_a_ramp_end_stops_the_probe_12540() {
-    let (ends, [low, high]) = ramp(false);
+    let (ends, [low, high]) = ramp(None);
     assert_eq!(ends, [Some(low), Some(high)]);
-    let (ends, [low, _]) = ramp(true);
+    let (ends, [low, _]) = ramp(Some(WALL));
+    assert_eq!(ends, [Some(low), None]);
+}
+
+#[test]
+fn a_finish_wall_still_stops_a_landing_probe_12690() {
+    let (ends, [low, _]) = ramp(Some(FINISH_WALL));
     assert_eq!(ends, [Some(low), None]);
 }

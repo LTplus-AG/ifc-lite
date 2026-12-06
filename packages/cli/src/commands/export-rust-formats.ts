@@ -42,6 +42,7 @@ async function rustExportContext(
   const bytes = store.source.materialize();
   const gp = new GeometryProcessor();
   await gp.init();
+  await gp.ensureExtras();
   return { bytes, gp };
 }
 

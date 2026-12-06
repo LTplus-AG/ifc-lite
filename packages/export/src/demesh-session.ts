@@ -281,18 +281,35 @@ export class DemeshSession {
   }
 
   private ensureProcessor(): Promise<GeometryProcessor> {
-    this.gpPromise ??= (async () => {
-      if (this.options.geometryProcessor) {
-        this.gp = this.options.geometryProcessor;
-        return this.gp;
-      }
-      const gp = new GeometryProcessor();
-      // Track before init so destroy() during a pending init still disposes.
-      this.gp = gp;
-      this.ownsGp = true;
-      await gp.init();
-      return gp;
-    })();
+    if (!this.gpPromise) {
+      const pending = (async () => {
+        if (this.options.geometryProcessor) {
+          this.gp = this.options.geometryProcessor;
+          await this.gp.ensureExtras();
+          return this.gp;
+        }
+        const gp = new GeometryProcessor();
+        // Track before init so destroy() during a pending init still disposes.
+        this.gp = gp;
+        this.ownsGp = true;
+        try {
+          await gp.init();
+          await gp.ensureExtras();
+          return gp;
+        } catch (err) {
+          if (this.gp === gp) {
+            this.gp = null;
+            this.ownsGp = false;
+          }
+          gp.dispose();
+          throw err;
+        }
+      })();
+      pending.catch(() => {
+        if (this.gpPromise === pending) this.gpPromise = null;
+      });
+      this.gpPromise = pending;
+    }
     return this.gpPromise;
   }
 

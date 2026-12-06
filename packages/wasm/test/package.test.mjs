@@ -42,6 +42,9 @@ describe('@ifc-lite/wasm packaging', () => {
       assert.match(listing, /package\/pkg\/ifc-lite\.js/);
       assert.match(listing, /package\/pkg\/ifc-lite\.d\.ts/);
       assert.match(listing, /package\/pkg\/ifc-lite_bg\.wasm/);
+      assert.match(listing, /package\/pkg-extras\/ifc-lite-extras\.js/);
+      assert.match(listing, /package\/pkg-extras\/ifc-lite-extras\.d\.ts/);
+      assert.match(listing, /package\/pkg-extras\/ifc-lite-extras_bg\.wasm/);
     } finally {
       rmSync(packDir, { recursive: true, force: true });
     }

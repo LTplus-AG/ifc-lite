@@ -25,8 +25,8 @@ export interface CalibratedPlane {
 /** Rust owns calibration math. This fixed-size calculation does not process IFC
  * geometry or pixels; expensive appearance planning still runs in its worker. */
 export async function calibrateAppearancePlane(request: PlaneCalibrationRequest): Promise<CalibratedPlane> {
-  const { default: init, IfcAPI } = await import('@ifc-lite/wasm');
-  await init();
+  const { default: init, initExtras, IfcAPI } = await import('@ifc-lite/wasm');
+  await Promise.all([init(), initExtras?.()]);
   const api = new IfcAPI();
   try {
     return JSON.parse(new TextDecoder().decode(api.calibrateAppearancePlane(JSON.stringify(request)))) as CalibratedPlane;

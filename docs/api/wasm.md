@@ -249,7 +249,7 @@ instance for another model. JavaScript input arrays remain usable after
 
 #### Export
 
-Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`.
+Each exporter takes the raw IFC bytes (or already-produced meshes) and returns a `Uint8Array`. Exporters live in the lazy `@ifc-lite/wasm/extras` bundle; in a browser, call `await initExtras()` once before invoking them (Node.js 20.19+/22.12+ auto-initializes extras on first call).
 
 ```typescript
 exportGlb(content, includeMetadata, hidden, isolated, hiddenTypesCsv, lit?, emissive?): Uint8Array;

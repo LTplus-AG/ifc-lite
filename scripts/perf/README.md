@@ -8,6 +8,21 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Lazy `@ifc-lite/wasm/extras` split and core `serde` elimination (`perf/wasm-lazy-extras`)
+
+Splitting non-cold-load WASM subsystems (exporters, LandXML, clash, scan, PDF
+vector, appearance, and on-demand 2D/topology/room tools) into a lazy secondary
+bundle (`pkg-extras/ifc-lite-extras_bg.wasm`, compiled with `[profile.wasm-extras]`
+at `-Oz`) while keeping cold-load parsing/meshing/overlays in `pkg/ifc-lite_bg.wasm`
+(`--no-default-features --features core,console_error_panic_hook` with
+`[profile.wasm-core]` `-O3` Fat LTO), replacing `serde`/`serde-wasm-bindgen` on
+the core diagnostics path with exhaustive direct `js_sys::Object` serializers
+(`js_serialize.rs`), and stitching a transparent lazy bridge into
+`pkg/ifc-lite.{js,d.ts}` (`scripts/lib/stitch-wasm-extras.mjs`) cuts the cold-load
+WASM binary by more than half while preserving full API parity, `#1196/#2527`
+panic-location telemetry, default std sort algorithms (no `optimize_for_size`),
+and byte-identical mesh output.
+
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 
 Compacting generated `IfcType` dispatch tables (replacing per-variant match

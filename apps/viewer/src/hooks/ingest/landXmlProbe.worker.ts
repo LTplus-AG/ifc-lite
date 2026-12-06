@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import init, { IfcAPI } from '@ifc-lite/wasm';
+import init, * as wasmNs from '@ifc-lite/wasm';
 import type { LandXmlSourceBuffer } from './landXmlIngest.js';
 import {
   inspectLandXmlAlignmentAtDistanceWithApi,
@@ -25,8 +25,8 @@ const workerScope = self as unknown as {
 
 workerScope.onmessage = async (event: MessageEvent<ProbeRequest>): Promise<void> => {
   try {
-    await init();
-    const api = new IfcAPI();
+    await Promise.all([init(), (wasmNs as { initExtras?: () => Promise<void> }).initExtras?.()]);
+    const api = new wasmNs.IfcAPI();
     try {
       const probes = event.data.mode === 'distance'
         ? [probeLandXmlAlignmentAtDistanceWithApi(api, event.data.buffer, event.data.alignmentSourceId, event.data.value, event.data.offsetRight)]

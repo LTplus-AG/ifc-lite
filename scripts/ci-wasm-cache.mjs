@@ -64,6 +64,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const KEY_VERSION = 'v1';
 export const OUTPUT_DIRS = [
   'packages/wasm/pkg',
+  'packages/wasm/pkg-extras',
   'packages/wasm/pkg-diff',
   'packages/wasm/pkg-rhino',
   'packages/wasm/pkg-geoparquet',
@@ -73,21 +74,18 @@ const MANIFEST_DIR = '.ci-wasm-cache';
 export const MANIFEST = `${MANIFEST_DIR}/manifest.json`;
 export const CACHE_PATHS = [...OUTPUT_DIRS, MANIFEST_DIR];
 /** A record without these is not a build, whatever else it holds. */
+const pkgOutputs = (dir, stem, dts = true) => [
+  `packages/wasm/${dir}/${stem}_bg.wasm`,
+  `packages/wasm/${dir}/${stem}.js`,
+  ...(dts ? [`packages/wasm/${dir}/${stem}.d.ts`] : []),
+];
 export const REQUIRED_OUTPUTS = [
-  'packages/wasm/pkg/ifc-lite_bg.wasm',
-  'packages/wasm/pkg/ifc-lite.js',
-  'packages/wasm/pkg/ifc-lite.d.ts',
-  'packages/wasm/pkg-diff/ifc-lite-diff_bg.wasm',
-  'packages/wasm/pkg-diff/ifc-lite-diff.js',
-  'packages/wasm/pkg-diff/ifc-lite-diff.d.ts',
-  'packages/wasm/pkg-rhino/ifc-lite-rhino_bg.wasm',
-  'packages/wasm/pkg-rhino/ifc-lite-rhino.js',
-  'packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts',
-  'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet_bg.wasm',
-  'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js',
-  'packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts',
-  'packages/wasm/pkg-diff-decode-test/ifc-lite-diff_bg.wasm',
-  'packages/wasm/pkg-diff-decode-test/ifc-lite-diff.js',
+  ...pkgOutputs('pkg', 'ifc-lite'),
+  ...pkgOutputs('pkg-extras', 'ifc-lite-extras'),
+  ...pkgOutputs('pkg-diff', 'ifc-lite-diff'),
+  ...pkgOutputs('pkg-rhino', 'ifc-lite-rhino'),
+  ...pkgOutputs('pkg-geoparquet', 'ifc-lite-geoparquet'),
+  ...pkgOutputs('pkg-diff-decode-test', 'ifc-lite-diff', false),
 ];
 
 export function normalizeMode(raw) {

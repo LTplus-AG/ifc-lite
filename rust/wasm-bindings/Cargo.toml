@@ -23,29 +23,38 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # Opt-in #6516 route-work diagnostic; absent from shipping builds.
-opening-perf-trace = ["ifc-lite-geometry/opening-perf-trace"]
+opening-perf-trace = ["ifc-lite-geometry/opening-perf-trace", "dep:serde-wasm-bindgen"]
 default = ["console_error_panic_hook", "full"]
-# Optional JS API families. `full` (on by default) is the published engine,
-# `pkg/`. The geometry-core bundle (`pkg-core/`, `@ifc-lite/wasm/core`) is
-# built with `--no-default-features --features console_error_panic_hook`:
-# IFC parsing, mesh streaming, styles and the 2D/symbolic helpers the
-# geometry package exposes, without the subsystems below. Each gates only
-# whole `IfcAPI` impl modules (`src/api/mod.rs`), never a code path inside the
-# mesh pipeline, so both bundles mesh with the same code.
-full = ["export", "landxml", "clash", "scan", "pdf-vector"]
+# Optional JS API families. `full` (on by default for `cargo test` and
+# `wasm-pack test`) enables both `core` and `extras`. The shipped browser
+# bundles split them: `pkg/` builds `--no-default-features --features core`
+# (cold IFC load, streaming, geometry meshing, styles, 2D/grid/alignment
+# overlays) and `pkg-extras/` builds `--no-default-features --features extras`
+# (exporters, LandXML, clash, scan, PDF vector, appearance, authoring tools),
+# loaded lazily on first use.
+full = ["core", "extras"]
+core = []
+extras = ["export", "landxml", "clash", "scan", "pdf-vector", "appearance", "tools"]
 # Domain-format exporters (`export*` methods): glTF/GLB, OBJ, STEP, IFC5,
 # JSON/JSON-LD/CSV, HBJSON/DFJSON, USD, merged.
-export = ["dep:ifc-lite-export"]
+export = ["dep:ifc-lite-export", "dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
 # LandXML import/streaming (and, with `export`, LandXML terrain export).
-landxml = ["dep:ifc-lite-landxml"]
+landxml = ["dep:ifc-lite-landxml", "dep:serde", "dep:serde-wasm-bindgen"]
 # Clash detection (triangle and solid).
 clash = ["dep:ifc-lite-clash"]
 # Point-cloud scan operations: registration, segmentation, element proposals,
 # outlines.
-scan = []
+scan = ["dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
 # PDF vector underlay import.
-pdf-vector = []
+pdf-vector = ["dep:serde", "dep:serde_json"]
+# Appearance planning, calibration, transfer, annotation planes, captured meshes.
+appearance = ["dep:serde", "dep:serde_json"]
+# On-demand tools: door topology, diagnose, space-plate rooms, mesh simplify,
+# 2D booleans/outlines, zone split, analytic descriptions, profile extraction.
+tools = ["dep:serde", "dep:serde_json", "dep:serde-wasm-bindgen"]
 debug_geometry = ["ifc-lite-geometry/debug_geometry"]
+# Nightly wasm size/speed split: compile geometry/processing/wasm at opt-level="z"
+# while keeping profiled hot loops at #[optimize(speed)]. Off by default (stable-safe).
 # Threaded WASM bundle: in-instance rayon pool via wasm-bindgen-rayon. Built
 # separately with atomics/shared-memory flags (build-wasm.sh BUILD_THREADED=1).
 # Off by default — the default bundle stays single-threaded.
@@ -61,10 +70,10 @@ console-tracing = ["dep:tracing", "ifc-lite-processing/observability"]
 # engine bundle every viewer load fetches never carries it, nor the
 # authored-source capture it needs. Built as the separate pkg-retained bundle
 # with `BUILD_RETAINED=1 scripts/build-wasm.sh`.
-retained-browser = ["dep:wasm-bindgen-futures", "ifc-lite-geometry/retained-runtime", "ifc-lite-processing/retained-runtime"]
+retained-browser = ["core", "dep:serde", "dep:serde-wasm-bindgen", "dep:wasm-bindgen-futures", "ifc-lite-geometry/retained-runtime", "ifc-lite-processing/retained-runtime"]
 
 [dependencies]
-serde_json.workspace = true
+serde_json = { workspace = true, optional = true }
 # Optional: only compiled for the threaded bundle (--features threads). Needs
 # the atomics/shared-memory target-features to build, so it must stay optional.
 wasm-bindgen-rayon = { version = "1.3.0", optional = true }
@@ -96,8 +105,8 @@ js-sys = "=0.3.107"
 # than N-worker baseline before this fix.)
 rayon-core = { version = "1", features = ["web_spin_lock"] }
 rustc-hash.workspace = true
-serde.workspace = true
-serde-wasm-bindgen = "=0.6.5"
+serde = { workspace = true, optional = true }
+serde-wasm-bindgen = { version = "=0.6.5", optional = true }
 wasm-bindgen = "=0.2.130"
 tracing = { workspace = true, optional = true, features = ["std"] }
 web-sys = { version = "=0.3.107", features = ["console", "Performance", "Window"] }
@@ -111,6 +120,7 @@ wasm-bindgen-futures = { version = "=0.4.80", optional = true }
 ifc-lite-processing = { workspace = true, features = ["parity-test-support"] }
 # Test-only (publish = false). Path-only: cargo strips it when packaging.
 ifc-lite-testkit = { path = "../testkit" }
+serde_json.workspace = true
 wasm-bindgen-test = "=0.3.80"
 
 [lints]

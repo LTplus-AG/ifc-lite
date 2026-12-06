@@ -57,7 +57,8 @@ export async function produceNativeEnergy(selectedModel: { id: string; name: str
         // deterministically") — mirrors the CLI-side `runEnergyExport` helper.
         const processor = new GeometryProcessor();
         try {
-          await processor.init(); checkpoint();
+          await processor.init();
+          await processor.ensureExtras(); checkpoint();
           if (format === 'hbjson') {
             const result = processor.exportHbjsonWithStats(content, baseName);
             if (result === null) {

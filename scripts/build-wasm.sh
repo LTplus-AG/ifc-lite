@@ -60,6 +60,7 @@ echo "📦 Running wasm-pack..."
 # job and Vercel do install Rust and rebuild from source.)
 EXPECTED_DTS="packages/wasm/pkg/ifc-lite.d.ts"
 EXPECTED_WASM="packages/wasm/pkg/ifc-lite_bg.wasm"
+EXPECTED_EXTRAS_WASM="packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm"
 
 WASM_PACK="wasm-pack"
 if ! command -v wasm-pack &> /dev/null; then
@@ -76,7 +77,7 @@ if ! command -v wasm-pack &> /dev/null; then
     # surface is already on disk. Type-checking works either way; running or
     # bundling the app still needs the real runtime (the viewer's vite build
     # demands the .js/.wasm), so this can't silently mask a missing runtime.
-    if [ -f "$EXPECTED_WASM" ]; then
+    if [ -f "$EXPECTED_WASM" ] && [ -f "$EXPECTED_EXTRAS_WASM" ]; then
       echo "⚠️  wasm-pack not found — using the wasm runtime already on disk at $EXPECTED_WASM"
       echo "   (To rebuild from Rust sources, install Rust + wasm-pack:"
       echo "    https://rustwasm.github.io/wasm-pack/installer/)"
@@ -96,14 +97,15 @@ if ! command -v wasm-pack &> /dev/null; then
 fi
 
 # Check if debug_geometry feature should be enabled
-FEATURES=""
+CORE_FEATURES="core,console_error_panic_hook"
 if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then
-  FEATURES="--features debug_geometry"
+  CORE_FEATURES="$CORE_FEATURES,debug_geometry"
   echo "🔍 Building with debug_geometry feature enabled"
 fi
 
 OUT_DIR="../../packages/wasm/pkg"
-echo "🟢 Building single-thread bundle → $OUT_DIR"
+EXTRAS_OUT="../../packages/wasm/pkg-extras"
+echo "🟢 Building single-thread core bundle → $OUT_DIR"
 
 # The same soft-skip the missing-wasm-pack branch above applies, for the
 # symmetric case: wasm-pack is INSTALLED but its build fails (it fetches a
@@ -117,11 +119,11 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # NEVER on CI: a real build failure there must stay a failure, so the fallback
 # is gated on $CI being unset. Anything that ships an artifact -- the release
 # and docker workflows, Vercel -- sets it.
-# Scoped `[profile.wasm-core]` lives in workspace `Cargo.toml`: keeps our own
-# engine crates (`ifc-lite-*`) and exact-CSG deps at `-O3` with full Fat LTO,
-# keeps `ifc-lite-export`/`ifc-lite-landxml` at `-Os` and cold external leaf
-# crates at `-Oz`, keeps `panic = "abort"` (`#1196/#2527` panic-location
-# telemetry intact), and keeps default std sort algorithms (avoiding
+# Scoped `[profile.wasm-core]` and `[profile.wasm-extras]` live in workspace
+# `Cargo.toml`: core keeps our own engine crates (`ifc-lite-*`) and exact-CSG
+# deps at `-O3` with full Fat LTO and cold external leaf crates at `-Oz`, extras
+# uses `-Oz` globally, and both keep `panic = "abort"` (`#1196/#2527`
+# panic-location telemetry intact) plus default std sort algorithms (avoiding
 # `optimize_for_size` heapsort divergence). Native builds keep their existing profiles.
 if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
@@ -130,9 +132,10 @@ if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   --out-name ifc-lite \
   --profile wasm-core \
   --no-opt \
-  $FEATURES
+  --no-default-features \
+  --features "$CORE_FEATURES"
 then
-  if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then
+  if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ] && [ -f "$EXPECTED_EXTRAS_WASM" ]; then
     echo ""
     echo "⚠️  wasm-pack build FAILED — falling back to the runtime already on disk at $EXPECTED_WASM"
     echo "   That artifact is whatever was built or fetched previously, NOT this checkout's"
@@ -151,10 +154,23 @@ then
   exit 1
 fi
 
+echo ""
+echo "🧩 Building lazy extras bundle → $EXTRAS_OUT (--features extras)"
+CARGO_PROFILE_WASM_EXTRAS_TRIM_PATHS="all" \
+rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
+  --target web \
+  --out-dir "$EXTRAS_OUT" \
+  --out-name ifc-lite-extras \
+  --profile wasm-extras \
+  --no-opt \
+  --no-default-features \
+  --features "extras,console_error_panic_hook"
+
 # wasm-pack's pkg/.gitignore contains `*`. An explicit npm ignore file keeps
 # generated snippet directories publishable; packages/wasm/package.json's files
 # list remains the authoritative package allowlist. Keep this generated.
 printf '\n' > packages/wasm/pkg/.npmignore
+printf '\n' > packages/wasm/pkg-extras/.npmignore
 
 # NOTE: wasm-opt is disabled (`--no-opt` on custom `--profile wasm-core`
 # because `[package.metadata.wasm-pack.profile.release]` only binds `--release`).
@@ -171,11 +187,23 @@ echo "ℹ️  wasm-opt disabled — using LLVM only"
 # packages/wasm/pkg/ ever references them. Removing them makes pkg/ifc-lite.d.ts
 # platform-independent so the CI "types in sync" gate can do an exact diff. The
 # runtime .js still carries them; only the .d.ts type omits them.
-DTS_PATH="$(echo "$OUT_DIR" | sed 's|^../../||')/ifc-lite.d.ts"
+PKG_REL="$(echo "$OUT_DIR" | sed 's|^../../||')"
+EXTRAS_REL="$(echo "$EXTRAS_OUT" | sed 's|^../../||')"
+DTS_PATH="$PKG_REL/ifc-lite.d.ts"
+EXTRAS_DTS_PATH="$EXTRAS_REL/ifc-lite-extras.d.ts"
 if [ -f "$DTS_PATH" ]; then
   grep -v '__wasm_bindgen_func_elem_' "$DTS_PATH" > "$DTS_PATH.tmp" && mv "$DTS_PATH.tmp" "$DTS_PATH"
   echo "🧹 stripped internal __wasm_bindgen_func_elem_* indices from $DTS_PATH"
 fi
+if [ -f "$EXTRAS_DTS_PATH" ]; then
+  grep -v '__wasm_bindgen_func_elem_' "$EXTRAS_DTS_PATH" > "$EXTRAS_DTS_PATH.tmp" && mv "$EXTRAS_DTS_PATH.tmp" "$EXTRAS_DTS_PATH"
+  echo "🧹 stripped internal __wasm_bindgen_func_elem_* indices from $EXTRAS_DTS_PATH"
+fi
+
+# Stitch the lazy `@ifc-lite/wasm/extras` bridge into `pkg/ifc-lite.{js,d.ts}`
+# so `@ifc-lite/wasm` keeps its complete API surface while browsers never load
+# `pkg-extras/ifc-lite-extras_bg.wasm` until `initExtras()` is called.
+node scripts/lib/stitch-wasm-extras.mjs "$PKG_REL" "$EXTRAS_REL"
 
 # Engine-binary marker. `@ifc-lite/geometry` compiles the engine binary once
 # and hands the compiled module to every glue instance (wasm-shared-module.ts).
@@ -198,8 +226,9 @@ echo ""
 echo "📊 Bundle size:"
 # OUT_DIR is relative to rust/wasm-bindings/ from wasm-pack's perspective;
 # resolve from repo root for the size check.
-SIZE_PATH="$(echo "$OUT_DIR" | sed 's|^../../||')/ifc-lite_bg.wasm"
-ls -lh "$SIZE_PATH" | awk '{print "   WASM: " $5}'
+SIZE_PATH="$PKG_REL/ifc-lite_bg.wasm"
+ls -lh "$SIZE_PATH" | awk '{print "   Core WASM:   " $5}'
+ls -lh "$EXTRAS_REL/ifc-lite-extras_bg.wasm" | awk '{print "   Extras WASM: " $5}'
 
 WASM_SIZE=$(wc -c < "$SIZE_PATH")
 # Single-thread bundle budget: 1100 KB. This slim bundle is what every
@@ -224,10 +253,10 @@ fi
 # (docs/guide/geometry-core.md).
 if [ "${BUILD_CORE:-}" = "1" ]; then
   CORE_OUT="../../packages/wasm/pkg-core"
-  CORE_FEATURES="console_error_panic_hook"
-  if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_FEATURES="$CORE_FEATURES,debug_geometry"; fi
+  CORE_ONLY_FEATURES="core,console_error_panic_hook"
+  if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_ONLY_FEATURES="$CORE_ONLY_FEATURES,debug_geometry"; fi
   echo ""
-  echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features)"
+  echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features --features $CORE_ONLY_FEATURES)"
   CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
     --target web \
@@ -236,7 +265,7 @@ if [ "${BUILD_CORE:-}" = "1" ]; then
     --profile wasm-core \
     --no-opt \
     --no-default-features \
-    --features "$CORE_FEATURES"
+    --features "$CORE_ONLY_FEATURES"
   CORE_REL="$(echo "$CORE_OUT" | sed 's|^../../||')"
   printf '\n' > "$CORE_REL/.npmignore"
   CORE_DTS="$CORE_REL/ifc-lite.d.ts"

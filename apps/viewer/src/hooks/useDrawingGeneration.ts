@@ -552,10 +552,12 @@ export function useDrawingGeneration({
       // copies the contour data off the WASM heap and frees the handle inline.
       // Undefined when projection is off or the binding isn't in this wasm
       // build → the generator falls back to the TS mesh silhouette.
-      const outlineProvider =
-        projectionOn && typeof meshOutline2dFn === 'function'
-          ? createMeshOutlineProvider(meshOutline2dFn)
-          : undefined;
+      let outlineProvider: ReturnType<typeof createMeshOutlineProvider> | undefined;
+      if (projectionOn && typeof meshOutline2dFn === 'function') {
+        await (IfcWasm as { initExtras?: () => Promise<void> }).initExtras?.();
+        if (!isCurrent()) return;
+        outlineProvider = createMeshOutlineProvider(meshOutline2dFn);
+      }
 
       // GPU-instanced occurrences are cut like flat geometry, one entity (or
       // one bounded read-back group) at a time; they were missing before.
@@ -584,15 +586,11 @@ export function useDrawingGeneration({
         // Get entity IDs that actually appear in the section cut (these are being cut by the plane)
         const cutEntityIds = new Set<number>();
         for (const line of result.lines) {
-          if (line.entityId !== undefined) {
-            cutEntityIds.add(line.entityId);
-          }
+          if (line.entityId !== undefined) cutEntityIds.add(line.entityId);
         }
         // Also check cut polygons for entity IDs
         for (const poly of result.cutPolygons ?? []) {
-          if ((poly as { entityId?: number }).entityId !== undefined) {
-            cutEntityIds.add((poly as { entityId?: number }).entityId!);
-          }
+          if ((poly as { entityId?: number }).entityId !== undefined) cutEntityIds.add((poly as { entityId?: number }).entityId!);
         }
 
         // When the user toggles `sectionPlane.flipped` on a cardinal axis,

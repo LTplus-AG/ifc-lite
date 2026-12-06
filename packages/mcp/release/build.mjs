@@ -67,7 +67,12 @@ function pruneStage(dir) {
  * The wasm runtimes, gitignored and built by scripts/build-wasm.sh: the core
  * one, plus those @ifc-lite/wasm/diff and /rhino load. Without them no model loads.
  */
-const WASM = [join('pkg', 'ifc-lite_bg.wasm'), join('pkg-diff', 'ifc-lite-diff_bg.wasm'), join('pkg-rhino', 'ifc-lite-rhino_bg.wasm')];
+const WASM = [
+  join('pkg', 'ifc-lite_bg.wasm'),
+  join('pkg-extras', 'ifc-lite-extras_bg.wasm'),
+  join('pkg-diff', 'ifc-lite-diff_bg.wasm'),
+  join('pkg-rhino', 'ifc-lite-rhino_bg.wasm'),
+];
 
 /**
  * Every package in a hoisted node_modules: name@version mapped to the folder

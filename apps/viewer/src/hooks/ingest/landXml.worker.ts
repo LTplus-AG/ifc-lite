@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import init, { IfcAPI } from '@ifc-lite/wasm';
+import init, * as wasmNs from '@ifc-lite/wasm';
+type IfcAPI = InstanceType<typeof wasmNs.IfcAPI>;
 import {
   parseLandXmlGeometry, type LandXmlGeometryPayload, type LandXmlGeometryPreflight,
   type LandXmlSourceBuffer, type LandXmlStreamedComponent,
@@ -120,8 +121,8 @@ workerScope.onmessage = async (event: MessageEvent<LandXmlSourceBuffer | LandXml
     return;
   }
   try {
-    await init();
-    const api = new IfcAPI();
+    await Promise.all([init(), (wasmNs as { initExtras?: () => Promise<void> }).initExtras?.()]);
+    const api = new wasmNs.IfcAPI();
     try {
       if (isBlobRequest(input)) {
         const streamed = await streamBlobRequest(api, input);

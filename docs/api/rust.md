@@ -1773,21 +1773,26 @@ impl IfcAPI {
 
 ```toml
 default = ["console_error_panic_hook", "full"]
-full = ["export", "landxml", "clash", "scan", "pdf-vector"]
-export = [...]        # domain-format exporters (export* methods)
-landxml = [...]       # LandXML import/streaming (and terrain export with `export`)
-clash = [...]         # clash detection (triangle and solid)
-scan = []             # point-cloud scan operations
-pdf-vector = []       # PDF vector underlay import
-threads = [...]       # threaded bundle via wasm-bindgen-rayon (built separately)
-console-tracing = [...] # forward structured diagnostics to the DevTools console
-debug_geometry = [...]  # forwards to ifc-lite-geometry/debug_geometry
-retained-browser = [...] # retained browser executor (pkg-retained bundle)
+full = ["core", "extras"]
+core = []                 # cold-load IFC parsing, streaming, geometry meshing, overlays
+extras = ["export", "landxml", "clash", "scan", "pdf-vector", "appearance", "tools"]
+export = [...]            # domain-format exporters (export* methods)
+landxml = [...]           # LandXML import/streaming (and terrain export with `export`)
+clash = [...]             # clash detection (triangle and solid)
+scan = [...]              # point-cloud scan operations
+pdf-vector = [...]        # PDF vector underlay import
+appearance = [...]        # appearance planning, calibration, transfer, captured meshes
+tools = [...]             # door topology, diagnose, room plates, simplify, 2D/zone tools
+threads = [...]           # threaded bundle via wasm-bindgen-rayon (built separately)
+console-tracing = [...]   # forward structured diagnostics to the DevTools console
+debug_geometry = [...]    # forwards to ifc-lite-geometry/debug_geometry
+retained-browser = [...]  # retained browser executor (pkg-retained bundle)
 opening-perf-trace = [...] # opt-in route-work diagnostic
 ```
 
-`--no-default-features` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
-parsing, mesh streaming, styles and 2D helpers without the `full` subsystems.
+`--no-default-features --features core` builds the geometry-core bundle (`@ifc-lite/wasm/core`):
+parsing, mesh streaming, styles, and 2D/grid/alignment helpers without the `extras` subsystems.
+The default shipped package builds `pkg/` (`--features core`) plus the lazy secondary `pkg-extras/` (`--features extras`).
 
 ---
 

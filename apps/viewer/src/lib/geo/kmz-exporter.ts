@@ -46,7 +46,8 @@ export interface KmzOptions {
 }
 
 /** The slice of `GeometryProcessor` this helper drives — a test seam (see kmz-exporter.test.ts). */
-export type KmzProcessor = Pick<GeometryProcessor, 'init' | 'exportKmzFromMeshes' | 'dispose'>;
+export type KmzProcessor = Pick<GeometryProcessor, 'init' | 'exportKmzFromMeshes' | 'dispose'>
+  & Partial<Pick<GeometryProcessor, 'ensureExtras'>>;
 
 /**
  * Build a KMZ archive (`doc.kml` + `model.dae`) from the viewer's meshes via the
@@ -66,6 +67,7 @@ export async function buildKmz(
   const gp = createProcessor();
   try {
     await gp.init();
+    await gp.ensureExtras?.();
     const kmz = gp.exportKmzFromMeshes(
       meshes,
       opts.latLon.lat,

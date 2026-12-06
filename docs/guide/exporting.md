@@ -165,7 +165,9 @@ Export IFC to GLB directly in the browser with zero setup:
                 const result = await processor.process(buffer);
 
                 // GLB is assembled in Rust (ifc-lite-export) over the meshes the
-                // processor already produced — no re-meshing.
+                // processor already produced — no re-meshing. Load the lazy extras
+                // WASM module once before calling Rust exporters in the browser.
+                await processor.ensureExtras();
                 const glb = processor.exportGlbFromMeshes(result.meshes);
 
                 // Download the GLB file

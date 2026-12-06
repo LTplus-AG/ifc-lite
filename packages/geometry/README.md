@@ -216,7 +216,7 @@ arena cannot serve).
 - `@ifc-lite/geometry/scan-segmentation`: `segmentScan` detects planes and cylinders in a point cloud (Rust via wasm)
 - `@ifc-lite/geometry/scan-proposals`: `proposeScanElements` turns a segmentation report into wall, slab, column and pipe proposals
 
-`GeometryProcessor` also carries the Rust exporters: `exportGlb`, `exportGlbFromMeshes`, `exportObj`, `exportUsd`, `exportIfcx`, `exportStep`, `exportMerged`, `exportCsv`, `exportJson`, `exportJsonld`, `exportHbjson`, `exportDfjson`, `exportKmzFromMeshes` and `exportLandXmlTerrain`. Each returns `null` until the processor is initialized. See the [`@ifc-lite/export` README](../export/README.md).
+`GeometryProcessor` also carries the Rust exporters: `exportGlb`, `exportGlbFromMeshes`, `exportObj`, `exportUsd`, `exportIfcx`, `exportStep`, `exportMerged`, `exportCsv`, `exportJson`, `exportJsonld`, `exportHbjson`, `exportDfjson`, `exportKmzFromMeshes` and `exportLandXmlTerrain`. In a browser, call `await processor.ensureExtras()` once to load the lazy `@ifc-lite/wasm/extras` binary before calling them. Each returns `null` until the processor is initialized. See the [`@ifc-lite/export` README](../export/README.md).
 
 ## API
 

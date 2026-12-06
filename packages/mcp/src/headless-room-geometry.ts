@@ -36,7 +36,11 @@ const prepareHeadlessRoomGeometry: RoomGeometryProvider = async (model, storeyId
     const spaces = existingSpaceFootprintEntriesByStorey(source).get(storeyId) ?? [];
     const { cx, cy } = roomFramePlanOffsets(coord), shiftY = coord?.originShift?.y ?? 0;
     const triangles = spaceMeshTriangles(meshes, { lo: floor.elev - shiftY + .2, hi: floor.elev + floorToFloorHeight(storeys, storeyId) - shiftY - .2 }, (x, _y, z) => local([x + cx, cy - z]), () => true);
-    const runtime = await import('@ifc-lite/wasm');
+    const [runtime, { ensureWasmExtras }] = await Promise.all([
+      import('@ifc-lite/wasm'),
+      import('@ifc-lite/geometry'),
+    ]);
+    await ensureWasmExtras();
     return { walls, spaces, occupied: occupancyTest(spaces.map(space => space.footprint), triangles), factory: nativeRoomFactory(runtime) };
   });
 };

@@ -10,6 +10,13 @@ Pre-built WebAssembly bindings for the IFClite Rust core, covering STEP parsing 
 npm install @ifc-lite/wasm
 ```
 
+The package splits cold-load IFC parsing/meshing (`pkg/ifc-lite_bg.wasm`) from
+on-demand secondary features (`pkg-extras/ifc-lite-extras_bg.wasm`: exporters,
+LandXML, clash, scan, PDF vector, appearance, and 2D/topology/room tools). In a
+browser, call `await initExtras()` (re-exported from `@ifc-lite/wasm`) before
+invoking any extras-backed export or tool; cold IFC loads never fetch or compile
+`ifc-lite-extras_bg.wasm`.
+
 The package includes generated private JavaScript helpers under `pkg/snippets/`
 when the WASM bindings import them. Keep these files beside the generated glue;
 copying only `ifc-lite.js` and the `.wasm` file can leave an incomplete runtime.

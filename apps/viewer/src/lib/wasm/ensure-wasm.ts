@@ -10,16 +10,24 @@
  */
 
 import init from '@ifc-lite/wasm';
+import { ensureWasmExtras } from '@ifc-lite/geometry';
 
 let ready: Promise<void> | null = null;
 let loaded = false;
 
-/** Initialise the wasm module once (idempotent; safe from every call site). */
+/** Initialise the wasm module once (idempotent; retries cleanly after transient failures). */
 export function ensureWasm(): Promise<void> {
   if (!ready) {
-    ready = init().then(() => {
-      loaded = true;
-    });
+    const pending = Promise.all([init(), ensureWasmExtras()]).then(
+      () => {
+        loaded = true;
+      },
+      (err) => {
+        if (ready === pending) ready = null;
+        throw err;
+      },
+    );
+    ready = pending;
   }
   return ready;
 }

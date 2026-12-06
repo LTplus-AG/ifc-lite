@@ -67,6 +67,7 @@ pub use utils::stash_location_parts;
 pub use wasm_bindgen_rayon::init_thread_pool;
 
 mod api;
+#[cfg(feature = "core")]
 mod progress_hook;
 // Private retained-geometry module-Worker executor (opt-in; see the module docs).
 #[cfg(feature = "retained-browser")]
@@ -75,17 +76,29 @@ mod retained_browser;
 mod opening_perf_trace;
 #[cfg(feature = "console-tracing")]
 mod tracing_console;
+#[cfg(any(
+    feature = "core",
+    all(feature = "export", feature = "landxml"),
+    feature = "retained-browser"
+))]
 mod js_catch;
+#[cfg(feature = "core")]
+pub(crate) mod js_serialize;
 #[cfg(all(feature = "retained-browser", target_arch = "wasm32"))]
 mod js_sequence;
 mod utils;
+#[cfg(feature = "core")]
 mod zero_copy;
 
 pub use api::IfcAPI;
+#[cfg(feature = "core")]
 pub use progress_hook::set_geometry_progress_callback;
+#[cfg(feature = "core")]
 mod alignment_axis;
+#[cfg(feature = "core")]
 pub use alignment_axis::AlignmentAxisJs;
 pub use utils::set_panic_hook as init_panic_hook;
+#[cfg(feature = "core")]
 pub use zero_copy::{
     get_memory, MeshCollection, MeshDataJs, SymbolicCircle, SymbolicFillArea, SymbolicPolyline,
     SymbolicRepresentationCollection, SymbolicText,

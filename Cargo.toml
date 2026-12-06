@@ -118,13 +118,9 @@ opt-level = 3
 # Slim single-thread browser WASM core profile (`packages/wasm/pkg` and
 # `pkg-core`): inherits `opt-level = 3`, Fat LTO, `strip = true`, `panic = "abort"`
 # (`#1196/#2527` telemetry intact), `package."*"` `-O3`/`strip = true`, and
-# `ifc-lite-landxml` `-Os` from `release`; preserves `-Os` on `ifc-lite-export`
-# and sets cold external leaf crates to `-Oz`.
+# `ifc-lite-landxml` `-Os` from `release`; sets cold external leaf crates to `-Oz`.
 [profile.wasm-core]
 inherits = "release"
-
-[profile.wasm-core.package.ifc-lite-export]
-opt-level = "s"
 
 [profile.wasm-core.package.png]
 opt-level = "z"
@@ -151,4 +147,15 @@ opt-level = "z"
 [profile.wasm-core.package.wasm-bindgen]
 opt-level = "z"
 [profile.wasm-core.package.web-sys]
+opt-level = "z"
+
+# Lazy secondary WASM extras profile (`packages/wasm/pkg-extras`): exporters,
+# LandXML, clash, scan, appearance, and 2D/zone tools. Size-optimized (`-Oz`)
+# since it loads on demand off the cold-start IFC load path; inherits `lto = true`,
+# `strip = true`, and `panic = "abort"` (`#1196/#2527` telemetry intact) from `release`.
+[profile.wasm-extras]
+inherits = "release"
+opt-level = "z"
+
+[profile.wasm-extras.package."*"]
 opt-level = "z"

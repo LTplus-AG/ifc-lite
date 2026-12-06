@@ -358,8 +358,12 @@ async function runExport(
  * and "the UI locked up and we know why" are different bug reports.
  */
 function defaultBatch(split: SplitMeshByZonesFn): ZoneSplitBatchFn {
-  const inProcess: ZoneSplitBatchFn = async (request, onProgress) =>
-    runZoneSplitBatch(split, { ...request, zones: request.zones as Zone[] }, onProgress);
+  const inProcess: ZoneSplitBatchFn = async (request, onProgress) => {
+    if (split === splitFn) {
+      await (IfcWasm as { initExtras?: () => Promise<void> }).initExtras?.();
+    }
+    return runZoneSplitBatch(split, { ...request, zones: request.zones as Zone[] }, onProgress);
+  };
   if (!zoneSplitWorkerSupported()) return inProcess;
   return async (request, onProgress) => {
     try {

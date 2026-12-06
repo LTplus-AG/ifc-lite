@@ -537,7 +537,7 @@ jobs:
       - name: Committed declarations match both bundles
         id: generated-types
         continue-on-error: true
-        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts
+        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts
       - name: Opt-in package boundary (default engine, loader, retained engine)
         id: package-boundary
         continue-on-error: true
@@ -1108,7 +1108,7 @@ jobs:
       - name: Committed declarations match both bundles
         id: generated-types
         continue-on-error: true
-        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts
+        run: git diff --exit-code -- packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-extras/ifc-lite-extras.d.ts packages/wasm/pkg-retained/ifc-lite.d.ts
       - name: Opt-in package boundary (default engine, loader, retained engine)
         id: package-boundary
         continue-on-error: true
@@ -1210,7 +1210,7 @@ jobs:
             echo "::error::wasm-pack is on this runner: build-wasm.sh would rebuild instead of using na-wasm's packages"
             exit 1
           fi
-          for f in packages/wasm/pkg/ifc-lite_bg.wasm packages/wasm/pkg/ifc-lite.js packages/wasm/pkg-retained/ifc-lite_bg.wasm packages/wasm/pkg-retained/ifc-lite.js \
+          for f in packages/wasm/pkg/ifc-lite_bg.wasm packages/wasm/pkg/ifc-lite.js packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm packages/wasm/pkg-extras/ifc-lite-extras.js packages/wasm/pkg-retained/ifc-lite_bg.wasm packages/wasm/pkg-retained/ifc-lite.js \
             packages/wasm/pkg-diff/ifc-lite-diff.js packages/wasm/pkg-rhino/ifc-lite-rhino.js \
             packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.js; do
             test -s "$f"

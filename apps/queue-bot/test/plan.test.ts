@@ -134,6 +134,33 @@ describe('plan scenarios across ticks', () => {
     expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
   });
 
+  it('a release train never stacks on a running batch: it waits for it to land, then builds on main', () => {
+    // A changeset-release/* PR stacked on a batch that adds a changeset would be
+    // refused by test.yml's late-changeset gate (it would land a version commit
+    // with a changeset it did not consume). Mergify interrupts the running
+    // checks to avoid that; the bot waits instead.
+    const switches = { queueEnabled: true, grokKill: 'on' as const };
+    const p1 = pr(1);
+    const train = pr(2, { headRef: 'changeset-release/main' });
+    let t = tick(world({ prs: [p1], switches }));
+    expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ base: MAIN, prs: [1] });
+
+    let w = t.next({ now: T0 + 10_000 });
+    w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['tree-1'] }, T0 + 10_000) };
+    t = tick({ ...w, prs: [p1, train] });
+    expect(t.actions.filter((a) => a.kind === 'buildBatch'), 'the train must not stack on b-0001').toEqual([]);
+    expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'queued' }));
+
+    t = tick(t.next({ runs: [greenRun(sha('tip1'))] }));
+    expect(t.actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ pr: 1 });
+    expect(t.actions.filter((a) => a.kind === 'buildBatch')).toEqual([]);
+
+    w = t.next({});
+    const after = recordMerge(w.memory, 'b-0001', 1, sha('main2'));
+    t = tick({ ...w, memory: after, prs: [train], runs: [], base: { ref: 'main', sha: sha('main2'), tree: 'tree-1' } });
+    expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ base: sha('main2'), prs: [2] });
+  });
+
   it('E-8: a manual resume keeps a base-move safety pause; the safety resume adopts main and rebuilds', () => {
     const p1 = pr(1);
     const t0 = step(world({ prs: [p1], memory: step(world({ prs: [p1], switches: { queueEnabled: true, grokKill: 'on' } })).memory }));

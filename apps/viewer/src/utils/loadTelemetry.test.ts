@@ -16,11 +16,14 @@
 import test, { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
+import type { MeshData } from '@ifc-lite/geometry';
 import { posthog } from '@/lib/analytics';
 import {
   buildModelLoadedPayload,
   captureModelLoaded,
   clearModelLoadedSnapshot,
+  compactRecordsSeen,
   getModelLoadedSnapshot,
   resetModelLoadedSnapshotForTests,
   snapshotFromGeometry,
@@ -44,6 +47,7 @@ function inputs(over: Partial<ModelLoadedInputs> = {}): ModelLoadedInputs {
     streamCompleteMs: 32508.9,
     totalCsgFailures: 3,
     wasHidden: false,
+    compactRecords: true,
     ...over,
   };
 }
@@ -75,6 +79,31 @@ test('#2388 total_csg_failures: 0 survives, and is distinct from "cannot tell yo
 
 test('#2385 a nonzero CSG failure count is carried through unrounded', () => {
   assert.equal(buildModelLoadedPayload(inputs({ totalCsgFailures: 3 })).total_csg_failures, 3);
+});
+
+test('compact_records reports what the load ran, false included', () => {
+  assert.equal(buildModelLoadedPayload(inputs()).compact_records, true);
+  const f32 = buildModelLoadedPayload(inputs({ compactRecords: false }));
+  assert.ok('compact_records' in f32, 'an f32 load (small-file tier, federated, or the compact code failed to fetch) must say so');
+  assert.equal(f32.compact_records, false);
+});
+
+test('compact_records follows the meshes the workers returned, not the cell size the load asked for', () => {
+  const f32Mesh = () => ({ positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]) }) as unknown as MeshData;
+  // A load past the tier sets the cell size; a run with no worker pool (single-threaded or native) still returns f32 meshes.
+  const poolless = compactRecordsSeen();
+  poolless.add([f32Mesh(), f32Mesh()]);
+  poolless.add([f32Mesh()]);
+  assert.equal(poolless.produced(), false);
+  // A worker-pool run returns compact shells; a later decode of one (CPU release, appearance) drops its row.
+  const pooled = compactRecordsSeen();
+  const shell = { ...f32Mesh(), compact: { row: 0 } } as unknown as MeshData;
+  pooled.add([f32Mesh()]);
+  pooled.add([shell]);
+  materializeCompactMesh(shell);
+  assert.equal(shell.compact, undefined, 'the decode dropped the row');
+  pooled.add([f32Mesh()]);
+  assert.equal(pooled.produced(), true, 'the load made compact records even though none is left by the capture');
 });
 
 test('#2385 an unreached milestone is omitted, not sent as null or 0', () => {

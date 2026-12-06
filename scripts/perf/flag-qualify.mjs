@@ -16,7 +16,7 @@
  *   node scripts/perf/flag-qualify.mjs dist --flags SPEC --dist DIR --out FLAGGED_DIST
  *   node scripts/perf/flag-qualify.mjs report --out DIR
  *
- * SPEC is a registry flag id (gpuInstancing, compactGeom: its URL param and
+ * SPEC is a registry flag id (gpuInstancing, hugeGeometry: its URL param and
  * global set to 1), the preset drawStream-full, or `name=value,...`: a `__IFC_LITE_*` name sets that page global (JSON value),
  * any other name a URL param. Each stage writes DIR/<stage>.json and prints
  * its table; `report` joins them into DIR/report.md. `gpu` needs a real GPU

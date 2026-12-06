@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/photoreal/photoreal-export-size.ts b/apps/viewer/src/lib/photoreal/photoreal-export-size.ts
+--- a/apps/viewer/src/lib/photoreal/photoreal-export-size.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-export-size.ts
+@@ -59,7 +59,7 @@ export function photorealExportSize(
+   custom: PhotorealExportSize,
+ ): PhotorealExportSize {
+   if (preset === 'viewport') return { width: Math.round(viewport.width), height: Math.round(viewport.height) };
+-  if (preset === 'custom') return { width: Math.round(custom.width), height: Math.round(custom.height) }; // as typed: a fraction is refused, not rounded
++  if (preset === 'custom') return custom; // as typed: a fraction is refused, not rounded
+   return PRESETS[preset];
+ }
+ 

@@ -2262,5 +2262,13 @@
   "a2ui.card.classifications": {
     "value": "Classifications",
     "reason": "The French word for classification systems is spelled the same as the English one."
+  },
+  "geometryExport.renderStill.size.1080p": {
+    "value": "1080p (1920 × 1080)",
+    "reason": "geometryExport.renderStill.size.1080p: French uses the same video resolution name and pixel dimensions."
+  },
+  "geometryExport.renderStill.size.4k": {
+    "value": "4K (3840 × 2160)",
+    "reason": "geometryExport.renderStill.size.4k: French uses the same video resolution name and pixel dimensions."
   }
 }

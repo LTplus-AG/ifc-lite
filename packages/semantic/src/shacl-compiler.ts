@@ -26,7 +26,7 @@ import {
   serializeSparqlTerm,
   termKey,
 } from './shacl-compiler-ir.js';
-import { buildConformanceClause, compileValueConstraints } from './shacl-compiler-clauses.js';
+import { assertSupportedShapePredicates, buildConformanceClause, compileValueConstraints } from './shacl-compiler-clauses.js';
 
 export interface CompiledShaclCheck {
   sourceShape: string;
@@ -48,6 +48,29 @@ const PAIR_COMPARE_OPS: ReadonlyArray<[string, string, string]> = [
   ['lessThan', '<', 'LessThanConstraintComponent'],
   ['lessThanOrEquals', '<=', 'LessThanOrEqualsConstraintComponent'],
 ];
+
+const TARGETED_NODE_SHAPE_PREDICATES = new Set([
+  'targetClass', 'targetNode', 'targetSubjectsOf', 'targetObjectsOf',
+  'property', 'closed', 'ignoredProperties', 'sparql', 'declare', 'prefixes',
+  'datatype', 'class', 'nodeKind', 'minExclusive', 'minInclusive', 'maxExclusive', 'maxInclusive',
+  'minLength', 'maxLength', 'pattern', 'flags', 'in', 'languageIn', 'hasValue',
+  'severity', 'message', 'name', 'description', 'deactivated', 'order', 'group',
+]);
+
+const PROPERTY_SHAPE_PREDICATES = new Set([
+  'path', 'minCount', 'maxCount', 'hasValue',
+  'lessThan', 'lessThanOrEquals', 'equals', 'disjoint', 'uniqueLang',
+  'qualifiedValueShape', 'qualifiedMinCount', 'qualifiedMaxCount',
+  'datatype', 'class', 'nodeKind', 'minExclusive', 'minInclusive', 'maxExclusive', 'maxInclusive',
+  'minLength', 'maxLength', 'pattern', 'flags', 'in', 'languageIn',
+  'severity', 'message', 'name', 'description', 'deactivated', 'order', 'group',
+]);
+
+const TARGETED_PROP_SHAPE_PREDICATES = new Set([
+  ...PROPERTY_SHAPE_PREDICATES,
+  'targetClass', 'targetNode', 'targetSubjectsOf', 'targetObjectsOf',
+  'sparql', 'declare', 'prefixes',
+]);
 
 /** Compile a Turtle or N-Triples SHACL shapes document into bounded SPARQL SELECT checks. */
 export function compileShaclShapes(
@@ -75,19 +98,31 @@ export function compileShaclShapes(
     const defaultSeverity = readSeverity(store, shape);
     const defaultMessage = readMessage(store, shape);
 
-    compileValueConstraints(store, shape, distinctFocus, undefined, shapeId, defaultSeverity, defaultMessage, pushCheck);
-    compileClosedConstraint(store, shape, distinctFocus, shapeId, defaultSeverity, defaultMessage, pushCheck);
-
-    for (const propObj of store.getObjects(shape, SH + 'property', null)) {
-      if (propObj.termType !== 'NamedNode' && propObj.termType !== 'BlankNode') continue;
-      if (isDeactivated(store, propObj)) continue;
-      const pathNode = store.getObjects(propObj, SH + 'path', null)[0];
+    const pathNode = store.getObjects(shape, SH + 'path', null)[0];
+    const isTypedPropShape = store.countQuads(shape, RDF + 'type', SH + 'PropertyShape', null) > 0;
+    if (pathNode || isTypedPropShape) {
       if (!pathNode || pathNode.termType !== 'NamedNode') {
-        throw new Error('SHACL property shape is missing a direct IRI sh:path');
+        throw new Error('Targeted SHACL property shape is missing a direct IRI sh:path');
       }
-      const severity = store.getObjects(propObj, SH + 'severity', null).length > 0 ? readSeverity(store, propObj) : defaultSeverity;
-      const message = readMessage(store, propObj) ?? defaultMessage;
-      compilePropertyShape(store, propObj, distinctFocus, pathNode.value, shapeId, severity, message, nextVar, pushCheck);
+      assertSupportedShapePredicates(store, shape, TARGETED_PROP_SHAPE_PREDICATES, 'targeted sh:PropertyShape');
+      compilePropertyShape(store, shape, distinctFocus, pathNode.value, shapeId, defaultSeverity, defaultMessage, nextVar, pushCheck);
+    } else {
+      assertSupportedShapePredicates(store, shape, TARGETED_NODE_SHAPE_PREDICATES, 'sh:NodeShape');
+      compileValueConstraints(store, shape, distinctFocus, undefined, shapeId, defaultSeverity, defaultMessage, pushCheck);
+      compileClosedConstraint(store, shape, distinctFocus, shapeId, defaultSeverity, defaultMessage, pushCheck);
+
+      for (const propObj of store.getObjects(shape, SH + 'property', null)) {
+        if (propObj.termType !== 'NamedNode' && propObj.termType !== 'BlankNode') continue;
+        if (isDeactivated(store, propObj)) continue;
+        assertSupportedShapePredicates(store, propObj, PROPERTY_SHAPE_PREDICATES, 'sh:property shape');
+        const propPath = store.getObjects(propObj, SH + 'path', null)[0];
+        if (!propPath || propPath.termType !== 'NamedNode') {
+          throw new Error('SHACL property shape is missing a direct IRI sh:path');
+        }
+        const severity = store.getObjects(propObj, SH + 'severity', null).length > 0 ? readSeverity(store, propObj) : defaultSeverity;
+        const message = readMessage(store, propObj) ?? defaultMessage;
+        compilePropertyShape(store, propObj, distinctFocus, propPath.value, shapeId, severity, message, nextVar, pushCheck);
+      }
     }
 
     for (const sparqlObj of store.getObjects(shape, SH + 'sparql', null)) {
@@ -283,6 +318,9 @@ function compilePropertyShape(
   const qvsNodes = store.getObjects(prop, SH + 'qualifiedValueShape', null);
   const qMinLit = store.getObjects(prop, SH + 'qualifiedMinCount', null)[0];
   const qMaxLit = store.getObjects(prop, SH + 'qualifiedMaxCount', null)[0];
+  if ((qMinLit || qMaxLit) && qvsNodes.length === 0) {
+    throw new Error('SHACL qualifiedMinCount/qualifiedMaxCount requires sh:qualifiedValueShape');
+  }
   if (qvsNodes.length > 0 && (qMinLit || qMaxLit)) {
     if (qvsNodes.length > 1) throw new Error('SHACL qualifiedValueShape requires at most one shape per property shape');
     const qvs = qvsNodes[0];

@@ -248,24 +248,27 @@ impl BoundedGraph {
 
         for quad in pending {
             let is_fresh = !self.store.contains(&quad).map_err(|e| e.to_string())?;
-            let should_emit = match opts.return_mode {
-                ReturnTriplesMode::None => false,
-                ReturnTriplesMode::Constructed => true,
-                ReturnTriplesMode::Added => is_fresh,
-            };
-            if should_emit {
-                if let Some(ser) = serializer.as_mut() {
-                    ser.serialize_triple(quad.as_ref())
-                        .map_err(|e| e.to_string())?;
-                }
-            }
-            if opts.accumulate && is_fresh {
+            let did_add = if opts.accumulate && is_fresh {
                 if count == self.max_graph_triples {
                     return Err("private graph triple limit".to_string());
                 }
                 self.store.insert(&quad).map_err(|e| e.to_string())?;
                 count += 1;
                 added += 1;
+                true
+            } else {
+                false
+            };
+            let should_emit = match opts.return_mode {
+                ReturnTriplesMode::None => false,
+                ReturnTriplesMode::Constructed => true,
+                ReturnTriplesMode::Added => did_add,
+            };
+            if should_emit {
+                if let Some(ser) = serializer.as_mut() {
+                    ser.serialize_triple(quad.as_ref())
+                        .map_err(|e| e.to_string())?;
+                }
             }
         }
         let triples_text = match serializer {

@@ -165,4 +165,33 @@ describe('compileShaclShapes — fail-closed rejections', () => {
         ] .
     `)).toThrow(/SELECT and CONSTRUCT/);
   });
+
+  it('compiles targeted sh:PropertyShape and fails closed on unhandled constraints in any context', () => {
+    const targetedProp = compileShaclShapes(`${PREFIXES}
+      ex:MustHaveName a sh:PropertyShape ;
+        sh:targetNode ex:w1 ;
+        sh:path ex:name ;
+        sh:minCount 1 .
+    `);
+    expect(targetedProp.checks).toHaveLength(1);
+    expect(targetedProp.checks[0].path).toBe('https://example.invalid/code#name');
+
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:BadNodeShape a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:minCount 1 .
+    `)).toThrow(/Unsupported SHACL constraint/);
+
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:BadNested a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:property [
+          sh:path ex:part ;
+          sh:qualifiedValueShape [
+            sh:closed true ;
+          ] ;
+          sh:qualifiedMinCount 1 ;
+        ] .
+    `)).toThrow(/Unsupported SHACL constraint/);
+  });
 });

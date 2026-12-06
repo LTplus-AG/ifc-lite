@@ -24,6 +24,34 @@ export const VALUE_RANGE_OPS: ReadonlyArray<[string, string, string]> = [
   ['maxInclusive', '<=', 'MaxInclusiveConstraintComponent'],
 ];
 
+const NESTED_SHAPE_SH_PREDICATES = new Set([
+  'datatype', 'class', 'nodeKind', 'minExclusive', 'minInclusive', 'maxExclusive', 'maxInclusive',
+  'minLength', 'maxLength', 'pattern', 'flags', 'in', 'languageIn', 'hasValue', 'property',
+  'severity', 'message', 'name', 'description', 'deactivated', 'order', 'group',
+]);
+
+const NESTED_PROP_SH_PREDICATES = new Set([
+  'path', 'hasValue', 'minCount', 'maxCount', 'datatype', 'class', 'nodeKind',
+  'minExclusive', 'minInclusive', 'maxExclusive', 'maxInclusive',
+  'minLength', 'maxLength', 'pattern', 'flags', 'in', 'languageIn',
+  'severity', 'message', 'name', 'description', 'deactivated', 'order', 'group',
+]);
+
+export function assertSupportedShapePredicates(
+  store: Store,
+  subject: Quad_Subject,
+  allowed: ReadonlySet<string>,
+  contextLabel: string,
+): void {
+  for (const quad of store.getQuads(subject, null, null, null)) {
+    if (!quad.predicate.value.startsWith(SH)) continue;
+    const local = quad.predicate.value.slice(SH.length);
+    if (!allowed.has(local)) {
+      throw new Error(`Unsupported SHACL constraint ${quad.predicate.value} in ${contextLabel}`);
+    }
+  }
+}
+
 export function negatedNodeKindExpr(v: string, kindIri: string): string {
   switch (kindIri) {
     case SH + 'IRI': return `!isIRI(${v})`;
@@ -57,6 +85,11 @@ export function compileValueConstraints(
     hasValueBinding: true,
   });
 
+  if (!pathIri) {
+    for (const reqVal of store.getObjects(shape, SH + 'hasValue', null)) {
+      emit('HasValueConstraintComponent', `FILTER(?value != ${serializeSparqlTerm(reqVal)})`);
+    }
+  }
   for (const dt of store.getObjects(shape, SH + 'datatype', null)) {
     emit('DatatypeConstraintComponent', `FILTER(!isLiteral(?value) || DATATYPE(?value) != ${serializeSparqlTerm(dt)})`);
   }
@@ -104,6 +137,7 @@ export function buildConformanceClause(
   nextVar: (p: string) => string,
 ): string {
   if (isDeactivated(store, shape)) return '';
+  assertSupportedShapePredicates(store, shape, NESTED_SHAPE_SH_PREDICATES, 'sh:qualifiedValueShape');
   const parts: string[] = [];
 
   for (const dt of store.getObjects(shape, SH + 'datatype', null)) {
@@ -120,9 +154,23 @@ export function buildConformanceClause(
       parts.push(`FILTER(${nodeVar} ${op} ${serializeSparqlTerm(bound)})`);
     }
   }
+  for (const minLen of store.getObjects(shape, SH + 'minLength', null)) {
+    parts.push(`FILTER(!isBlank(${nodeVar}) && STRLEN(STR(${nodeVar})) >= ${Number(minLen.value)})`);
+  }
+  for (const maxLen of store.getObjects(shape, SH + 'maxLength', null)) {
+    parts.push(`FILTER(!isBlank(${nodeVar}) && STRLEN(STR(${nodeVar})) <= ${Number(maxLen.value)})`);
+  }
   for (const listRoot of store.getObjects(shape, SH + 'in', null)) {
     const items = readRdfList(store, listRoot, new Set()).map(serializeSparqlTerm);
     parts.push(items.length === 0 ? 'FILTER(false)' : `FILTER(${nodeVar} IN (${items.join(', ')}))`);
+  }
+  for (const listRoot of store.getObjects(shape, SH + 'languageIn', null)) {
+    const tags = readRdfList(store, listRoot, new Set()).map((t) => {
+      if (t.termType !== 'Literal') throw new Error('SHACL languageIn requires string literals');
+      return `LANGMATCHES(LANG(${nodeVar}), ${JSON.stringify(t.value)})`;
+    });
+    const cond = tags.length === 0 ? 'false' : `(${tags.join(' || ')})`;
+    parts.push(`FILTER(isLiteral(${nodeVar}) && LANG(${nodeVar}) != "" && ${cond})`);
   }
   const pat = store.getObjects(shape, SH + 'pattern', null)[0];
   if (pat) {
@@ -136,6 +184,7 @@ export function buildConformanceClause(
   for (const propObj of store.getObjects(shape, SH + 'property', null)) {
     if (propObj.termType !== 'NamedNode' && propObj.termType !== 'BlankNode') continue;
     if (isDeactivated(store, propObj)) continue;
+    assertSupportedShapePredicates(store, propObj, NESTED_PROP_SH_PREDICATES, 'nested sh:property inside sh:qualifiedValueShape');
     const pathNode = store.getObjects(propObj, SH + 'path', null)[0];
     if (!pathNode || pathNode.termType !== 'NamedNode') {
       throw new Error('Nested SHACL property shape requires a direct IRI sh:path');
@@ -163,16 +212,38 @@ export function buildConformanceClause(
     for (const cls of store.getObjects(propObj, SH + 'class', null)) {
       parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(isLiteral(${vVar}) || NOT EXISTS { ${vVar} <${RDF}type>/<${RDFS}subClassOf>* ${serializeSparqlTerm(cls)} }) }`);
     }
+    for (const nk of store.getObjects(propObj, SH + 'nodeKind', null)) {
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(${negatedNodeKindExpr(vVar, nk.value)}) }`);
+    }
     for (const [pred, op] of VALUE_RANGE_OPS) {
       for (const bound of store.getObjects(propObj, SH + pred, null)) {
         const okVar = nextVar('qok');
         parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . BIND((${vVar} ${op} ${serializeSparqlTerm(bound)}) AS ${okVar}) FILTER(!BOUND(${okVar}) || !${okVar}) }`);
       }
     }
+    for (const minLen of store.getObjects(propObj, SH + 'minLength', null)) {
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(isBlank(${vVar}) || STRLEN(STR(${vVar})) < ${Number(minLen.value)}) }`);
+    }
+    for (const maxLen of store.getObjects(propObj, SH + 'maxLength', null)) {
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(isBlank(${vVar}) || STRLEN(STR(${vVar})) > ${Number(maxLen.value)}) }`);
+    }
+    const propPat = store.getObjects(propObj, SH + 'pattern', null)[0];
+    if (propPat) {
+      const propFlags = store.getObjects(propObj, SH + 'flags', null)[0]?.value ?? '';
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(isBlank(${vVar}) || !REGEX(STR(${vVar}), ${JSON.stringify(propPat.value)}, ${JSON.stringify(propFlags)})) }`);
+    }
     for (const listRoot of store.getObjects(propObj, SH + 'in', null)) {
       const items = readRdfList(store, listRoot, new Set()).map(serializeSparqlTerm);
       const cond = items.length === 0 ? 'true' : `${vVar} NOT IN (${items.join(', ')})`;
       parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(${cond}) }`);
+    }
+    for (const listRoot of store.getObjects(propObj, SH + 'languageIn', null)) {
+      const tags = readRdfList(store, listRoot, new Set()).map((t) => {
+        if (t.termType !== 'Literal') throw new Error('SHACL languageIn requires string literals');
+        return `LANGMATCHES(LANG(${vVar}), ${JSON.stringify(t.value)})`;
+      });
+      const cond = tags.length === 0 ? 'true' : `!(${tags.join(' || ')})`;
+      parts.push(`FILTER NOT EXISTS { ${nodeVar} ${pTerm} ${vVar} . FILTER(!isLiteral(${vVar}) || LANG(${vVar}) = "" || ${cond}) }`);
     }
   }
   return parts.join(' ');

@@ -68,6 +68,24 @@ fn construct_accumulates_skolemizes_and_enforces_output_caps() {
     assert!(triples.contains("<urn:skolem:op1:b0>"), "{triples}");
     assert!(triples.contains("\"1.5\"^^<http://www.w3.org/2001/XMLSchema#decimal>"), "{triples}");
 
+    // With accumulate=false and return_mode=Added, nothing is inserted so triples is empty.
+    let no_acc = graph
+        .construct(
+            "CONSTRUCT { <urn:a> <urn:ephemeral> ?v } WHERE { <urn:a> <urn:p> ?v }",
+            ConstructOptions {
+                triple_limit: 10,
+                byte_limit: 4096,
+                skolem_prefix: None,
+                canonicalize_numbers: false,
+                accumulate: false,
+                return_mode: ReturnTriplesMode::Added,
+            },
+        )
+        .unwrap();
+    assert_eq!(no_acc.constructed, 1);
+    assert_eq!(no_acc.added, 0);
+    assert_eq!(no_acc.triples.as_deref(), Some(""));
+
     // Byte cap rejects before returning and poisons the graph.
     let err = graph
         .construct(

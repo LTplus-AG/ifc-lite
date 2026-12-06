@@ -303,5 +303,52 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
     });
     expect(boundaryResult.findings).toHaveLength(1);
     expect(boundaryResult.findings[0].path).toBe('https://example.invalid/ex#missing');
+
+    // Targeted sh:PropertyShape + sh:minLength inside sh:qualifiedValueShape + accumulate:false/returnTriples:'added'
+    const propAndQvsResult = await evaluateSemanticRules({
+      inputs: [{
+        content: `
+          @prefix ex: <https://example.invalid/ex#> .
+          ex:a a ex:Item ;
+            ex:part ex:p1 .
+          ex:p1 ex:code "ab" .
+        `,
+        format: 'turtle',
+      }],
+      operations: [{
+        id: 'ephemeral',
+        query: 'CONSTRUCT { <https://example.invalid/ex#a> <https://example.invalid/ex#tmp> "1" } WHERE { <https://example.invalid/ex#a> a ?t }',
+        accumulate: false,
+        returnTriples: 'added',
+      }],
+      shapes: `
+        @prefix sh: <http://www.w3.org/ns/shacl#> .
+        @prefix ex: <https://example.invalid/ex#> .
+        ex:TargetedProp a sh:PropertyShape ;
+          sh:targetNode ex:a ;
+          sh:path ex:missing ;
+          sh:minCount 1 .
+        ex:QvsMinLen a sh:NodeShape ;
+          sh:targetNode ex:a ;
+          sh:property [
+            sh:path ex:part ;
+            sh:qualifiedValueShape [
+              sh:property [
+                sh:path ex:code ;
+                sh:minLength 4 ;
+              ] ;
+            ] ;
+            sh:qualifiedMinCount 1 ;
+          ] .
+      `,
+    });
+    expect(propAndQvsResult.operations[0].constructed).toBe(1);
+    expect(propAndQvsResult.operations[0].added).toBe(0);
+    expect(propAndQvsResult.operations[0].triples).toBe('');
+    expect(propAndQvsResult.findings).toHaveLength(2);
+    expect(propAndQvsResult.findings.map((f) => f.path).sort()).toEqual([
+      'https://example.invalid/ex#missing',
+      'https://example.invalid/ex#part',
+    ]);
   });
 });

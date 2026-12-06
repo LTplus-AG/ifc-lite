@@ -45,7 +45,7 @@ queue_rules:
     queue_conditions:
       - label=mergify-trial
       - -draft
-      - status-success=CLA
+      - check-success=CLA
       - head=changeset-release/main
     merge_conditions:
       - check-success=Build + WASM + Rust + Node
@@ -66,7 +66,7 @@ queue_rules:
     queue_conditions:
       - label=mergify-trial
       - -draft
-      - status-success=CLA
+      - check-success=CLA
       - -head=changeset-release/main
       - -files~=^tests/perf-ratchets/
     # Skipped jobs do not satisfy check-success, so a queue run that ran only the fast
@@ -90,7 +90,7 @@ queue_rules:
     queue_conditions:
       - label=mergify-trial
       - -draft
-      - status-success=CLA
+      - check-success=CLA
       - -head=changeset-release/main
       - files~=^tests/perf-ratchets/
     merge_conditions:
@@ -112,7 +112,7 @@ pull_request_rules:
     conditions:
       - label=mergify-trial
       - -draft
-      - status-success=CLA
+      - check-success=CLA
       - -head=changeset-release/main
       - -files~=^tests/perf-ratchets/
     actions:
@@ -123,7 +123,7 @@ pull_request_rules:
     conditions:
       - label=mergify-trial
       - -draft
-      - status-success=CLA
+      - check-success=CLA
       - -head=changeset-release/main
       - files~=^tests/perf-ratchets/
     actions:
@@ -134,7 +134,7 @@ pull_request_rules:
     conditions:
       - label=mergify-trial
       - -draft
-      - status-success=CLA
+      - check-success=CLA
       - head=changeset-release/main
     actions:
       queue:

@@ -14,6 +14,7 @@
  * here.
  */
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,10 +71,24 @@ const aggregate = testYml.jobs[AGGREGATE_ID];
 const needs = Array.isArray(aggregate.needs) ? aggregate.needs : [aggregate.needs ?? ''];
 const gate = aggregate.steps?.find((s) => s.name === 'Gate on dependencies')?.run ?? '';
 
-/** Needed jobs the gate excuses outright: the `a|b) continue ;;` arm of its `case "$j"`. */
+const allSuccess = Object.fromEntries(needs.map((id) => [id, 'success']));
+
+/** Executes the aggregate's Gate step with supplied dependency outcomes (`true` = exit 0). */
+function runGate(results: Record<string, string>, outputs: Record<string, string> = {}): boolean {
+  const rendered = gate
+    .replace(/\$\{\{\s*needs\.([a-z0-9-]+)\.result\s*\}\}/g, (_, id: string) => results[id] ?? 'success')
+    .replace(/\$\{\{\s*needs\.([a-z0-9-]+)\.outputs\.([a-z0-9_-]+)\s*\}\}/g, (_, id: string, key: string) => outputs[`${id}.${key}`] ?? 'false');
+  if (/\$\{\{/.test(rendered)) throw new Error(`unrendered template in gate step:\n${rendered}`);
+  const res = spawnSync('bash', ['-c', rendered], {
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_STEP_SUMMARY: '/dev/null' },
+  });
+  return res.status === 0;
+}
+
+/** Needed jobs the gate excuses outright: failing them still lets the gate pass. */
 function excusedByGate(): string[] {
-  const arm = /^\s*([a-z0-9-]+(?:\|[a-z0-9-]+)*)\)\s*\n\s*continue ;;/m.exec(gate);
-  return arm ? arm[1].split('|') : [];
+  return needs.filter((id) => runGate({ ...allSuccess, [id]: 'failure' }));
 }
 
 /** Every pattern the policy must hold, derived from test.yml (and the workflows it calls). */
@@ -111,7 +126,8 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
   it('reads the aggregate the policy requires', () => {
     expect(aggregate.name).toBe(AGGREGATE_NAME);
     expect(POLICY.queueRef.requiredChecks).toContain(AGGREGATE_NAME);
-    expect(gate).toMatch(/success\|skipped\) ;;/);
+    expect(runGate(allSuccess)).toBe(true);
+    for (const id of needs) expect(runGate({ ...allSuccess, [id]: 'skipped' }), `${id} skipped`).toBe(true);
     // The two excused jobs are evidence for native-adapter reuse, not tests.
     expect(excusedByGate()).toEqual(['native-adapter-reuse', 'native-adapter-verdict']);
   });

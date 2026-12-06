@@ -38,7 +38,8 @@
  */
 
 import { classifyBatch, type Classification, type FailureClass } from './classify.js';
-import { evaluateRuns, isPassing, type BatchResult } from './plan-batches.js';
+import { jobNameMatches } from './glob.js';
+import { evaluateRuns, isPassing, latestJobs, settledJob, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { eject, failureEvidence } from './plan-eject.js';
 import type { BatchMemory, FailureRecord, JobState, Verdict } from './world.js';
@@ -238,10 +239,11 @@ export function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: Pick<Fail
 
 function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
   // Fail fast (plan-fail-fast.ts) may already have asked about this same run attempt
-  // while it was going: one question per failure, so its decision is reused, never
-  // asked twice. Only an `unknown` result reuses it; any other class is judged as before.
+  // while it was going: one question per failure, so its decision is reused when it
+  // already covers every failed fail-fast job in the run. A second gated failure that
+  // appeared later must open a fresh decision instead of reusing an earlier `flake`.
   const early = b.failures?.[EARLY_KEY_PREFIX + key];
-  if (early?.action === 'decide' && early.decisionId) {
+  if (early?.action === 'decide' && early.decisionId && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0) {
     const id = early.decisionId;
     (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
     const verdict = decisionVerdict(ctx, id);
@@ -258,8 +260,32 @@ function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key:
   return 'keep';
 }
 
+function uncoveredFailFastJobs(ctx: PlanContext, b: BatchMemory, result: FailedResult, covered?: readonly string[]): JobState[] {
+  if (covered === undefined || !b.refSha) return [];
+  const failFast = ctx.policy.queueRef.failFastJobs;
+  if (failFast.length === 0) return [];
+  const runKeys = new Set(result.runs.map((r) => `${r.runId}#${r.attempt}`));
+  const coveredSet = new Set(covered);
+  const out: JobState[] = [];
+  for (const [name, hit] of latestJobs(b.refSha, ctx.world.runs)) {
+    if (!runKeys.has(`${hit.run.runId}#${hit.run.attempt}`)) continue;
+    const job = settledJob(hit.job, hit.run);
+    if (!job || (job.conclusion !== 'failure' && job.conclusion !== 'timed_out')) continue;
+    if (!jobNameMatches(name, failFast) || coveredSet.has(name)) continue;
+    out.push(job);
+  }
+  return out;
+}
+
 /** Asks `classify_unknown` about `culprit` and records the open decision under `key`. */
-export function openUnknownDecision(ctx: PlanContext, b: BatchMemory, key: string, rule: string, culprit: { pr: number; headSha: string }): void {
+export function openUnknownDecision(
+  ctx: PlanContext,
+  b: BatchMemory,
+  key: string,
+  rule: string,
+  culprit: { pr: number; headSha: string },
+  failedJobs?: string[],
+): void {
   const hp = ctx.policy.hooks.classifyUnknown;
   const { mem, world } = ctx;
   mem.counters.decisionSeq += 1;
@@ -275,7 +301,7 @@ export function openUnknownDecision(ctx: PlanContext, b: BatchMemory, key: strin
     default: hp.default,
     answer: null,
   });
-  (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule, decisionId: id };
+  (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule, decisionId: id, ...(failedJobs ? { failedJobs } : {}) };
   ctx.emit({ kind: 'requestDecision', decisionId: id, hook: 'classify_unknown', subject: culprit.pr, deadline, default: hp.default });
 }
 

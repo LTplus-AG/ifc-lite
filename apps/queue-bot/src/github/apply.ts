@@ -335,8 +335,12 @@ async function cancelRuns(ctx: ExecuteContext, api: string, a: Extract<Action, {
   };
   let runs: RawRunForCancel[];
   try {
-    const res = await ctx.client.get<{ workflow_runs: RawRunForCancel[] }>(`${api}/actions/runs`, { query: { head_sha: a.sha, per_page: 50 }, cache: false });
-    runs = res.data.workflow_runs;
+    const pages = await ctx.client.paginatePages<{ workflow_runs: RawRunForCancel[] }>(
+      `${api}/actions/runs`,
+      { query: { head_sha: a.sha, per_page: 50 }, cache: false },
+      10,
+    );
+    runs = pages.flatMap((p) => p.workflow_runs);
   } catch (error) {
     return fail(`cancel of ${a.ref} CI not done: listing its runs failed: ${errorText(error)}`);
   }

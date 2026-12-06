@@ -223,6 +223,28 @@ describe('cancelRuns', () => {
     expect(writes(h.gh).map((r) => r.path)).toEqual([`${API}/actions/runs/7/cancel`]);
   });
 
+  it('pages past the first 50 runs via Link rel="next" so later-page unfinished runs are cancelled too', async () => {
+    const h = harness();
+    h.gh.on(
+      'GET',
+      `${API}/actions/runs`,
+      {
+        status: 200,
+        headers: { link: `<https://api.github.com${API}/actions/runs?head_sha=${TIP}&per_page=50&page=2>; rel="next"` },
+        body: { workflow_runs: [{ id: 1, head_sha: TIP, head_branch: REF, status: 'completed' }] },
+      },
+      {
+        status: 200,
+        body: { workflow_runs: [{ id: 2, head_sha: TIP, head_branch: REF, status: 'in_progress' }] },
+      },
+    );
+    h.gh.on('POST', `${API}/actions/runs/2/cancel`, { status: 202, body: {} });
+    const out = await executeAction(cancel, ctx(h));
+    expect(h.gh.calls('GET', `${API}/actions/runs`)).toHaveLength(2);
+    expect(writes(h.gh).map((r) => r.path)).toEqual([`${API}/actions/runs/2/cancel`]);
+    expect(out).toMatchObject({ status: 'done', detail: `${REF}: cancelled 1 of 1 unfinished run(s) (2)` });
+  });
+
   it('is never executed in report-only mode', async () => {
     const h = harness();
     const out = await executeAction({ key: null, action: { kind: 'shadow', would: cancel.action as Extract<Action, { kind: 'cancelRuns' }> } }, ctx(h));

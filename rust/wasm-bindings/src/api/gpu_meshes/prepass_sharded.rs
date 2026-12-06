@@ -118,8 +118,7 @@ impl IfcAPI {
         let total = data.len();
         let start = (range_start as usize).min(total);
         let end = (range_end as usize).min(total);
-        // Shared named-result scanner; preserve the established JS wire.
-        let scan = ifc_lite_processing::scan_shard_result(data, start, end, true);
+        let scan = ifc_lite_processing::scan_shard_with_types(data, start, end);
         let records = scan.records;
         let classes = scan.classes.expect("classified scan");
         let handoff = scan.handoff;
@@ -167,6 +166,7 @@ impl IfcAPI {
             refusals.set_index(i as u32, offset as u32);
         }
         crate::api::set_js_prop(&result, "oversizedIdStarts", &refusals);
+        super::prepass_sparse::attach_shard_type_columns(&result, scan.type_indices, scan.type_strings);
         result.into()
     }
 

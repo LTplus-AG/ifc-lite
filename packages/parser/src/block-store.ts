@@ -30,6 +30,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { inflateSync } from 'fflate';
+import { decompressLz4Block } from './lz4-block.js';
 
 /**
  * Reject a payload that cannot describe a real source.
@@ -192,13 +193,19 @@ export class BlockStore {
     const length = this.#blockLength(i);
 
     let out: Uint8Array;
-    if (this.#storedMask[i] === 1) {
+    const mode = this.#storedMask[i];
+    if (mode === 1) {
       // Stored verbatim: still copied, because the caller-visible bytes must
       // not alias the compressed backing store. NOT counted as an inflate --
       // conflating the two would make the dev counter overstate decompression
       // work on exactly the models with incompressible content.
       out = this.#take(length);
       out.set(compressed.subarray(0, length));
+    } else if (mode === 2) {
+      out = this.#take(length);
+      decompressLz4Block(compressed, out);
+      this.counters.inflates++;
+      this.counters.bytesInflated += out.byteLength;
     } else {
       const reused = this.#takeExact(length);
       out = reused !== null
@@ -284,6 +291,28 @@ export class BlockStore {
       written += to - from;
     }
     return out;
+  }
+
+  /**
+   * Copy `[start, end)` into `dst` starting at `dstOffset` without allocating
+   * a temporary buffer. Returns the number of bytes written.
+   */
+  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
+    if (end <= start) return 0;
+    const first = Math.floor(start / this.blockSize);
+    const last = Math.floor((end - 1) / this.blockSize);
+    let written = 0;
+    for (let i = first; i <= last; i++) {
+      const block = this.#block(i);
+      const blockStart = i * this.blockSize;
+      const from = Math.max(start, blockStart) - blockStart;
+      const to = Math.min(end, blockStart + this.#blockLength(i)) - blockStart;
+      if (to > from) {
+        dst.set(block.subarray(from, to), dstOffset + written);
+        written += to - from;
+      }
+    }
+    return written;
   }
 
   /**

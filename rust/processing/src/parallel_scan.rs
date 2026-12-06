@@ -157,6 +157,10 @@ pub struct ShardScan {
     pub records: ShardRecords,
     /// Present only when classification was requested.
     pub classes: Option<Vec<u8>>,
+    /// Present when type interning was requested and distinct keywords fit `u16`.
+    pub type_indices: Option<Vec<u16>>,
+    /// Interned STEP keywords addressed by `type_indices` (exact file spelling).
+    pub type_strings: Option<Vec<String>>,
     pub handoff: Option<usize>,
     pub refusals: ShardRefusals,
     pub malformed_starts: Vec<usize>,
@@ -165,7 +169,23 @@ pub struct ShardScan {
 /// Scan one shard, optionally classifying it without making index-only callers
 /// pay for keyword classification. Preserve file order and speculative diagnostics.
 pub fn scan_shard_result(content: &[u8], range_start: usize, range_end: usize, classified: bool) -> ShardScan {
-    // Index-only scans do not allocate or compute a class column.
+    scan_shard_inner(content, range_start, range_end, classified, false)
+}
+
+/// [`scan_shard_result`] with classification and per-record interned type columns.
+/// If a shard contains more than 65,535 distinct type keywords, `type_indices`
+/// and `type_strings` are returned as `None` so callers fall back to lexing.
+pub fn scan_shard_with_types(content: &[u8], range_start: usize, range_end: usize) -> ShardScan {
+    scan_shard_inner(content, range_start, range_end, true, true)
+}
+
+fn scan_shard_inner(
+    content: &[u8],
+    range_start: usize,
+    range_end: usize,
+    classified: bool,
+    intern_types: bool,
+) -> ShardScan {
     let mut scanner = if range_start == 0 {
         EntityScanner::new(content)
     } else {
@@ -173,6 +193,9 @@ pub fn scan_shard_result(content: &[u8], range_start: usize, range_end: usize, c
     };
     let mut records = Vec::new();
     let mut classes = classified.then(Vec::new);
+    let mut type_indices = intern_types.then(Vec::new);
+    let mut type_strings: Option<Vec<String>> = intern_types.then(Vec::new);
+    let mut type_table: rustc_hash::FxHashMap<String, u16> = rustc_hash::FxHashMap::default();
     let mut handoff = None;
     while let Some((id, type_name, start, entity_end)) = scanner.next_entity() {
         if start >= range_end {
@@ -186,10 +209,27 @@ pub fn scan_shard_result(content: &[u8], range_start: usize, range_end: usize, c
                 &content[start..entity_end],
             ));
         }
+        if let (Some(indices), Some(strings)) = (type_indices.as_mut(), type_strings.as_mut()) {
+            let idx = if let Some(&existing) = type_table.get(type_name) {
+                existing
+            } else if let Ok(next) = u16::try_from(strings.len()) {
+                let owned = type_name.to_string();
+                type_table.insert(owned.clone(), next);
+                strings.push(owned);
+                next
+            } else {
+                type_indices = None;
+                type_strings = None;
+                continue;
+            };
+            indices.push(idx);
+        }
     }
     ShardScan {
         records,
         classes,
+        type_indices,
+        type_strings,
         handoff,
         refusals: scanner.skipped_oversized_id_starts().to_vec(),
         malformed_starts: scanner.malformed_record_starts().to_vec(),

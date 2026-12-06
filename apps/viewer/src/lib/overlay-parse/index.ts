@@ -252,6 +252,7 @@ async function dispatch(
 }
 
 export { getWholeSourceForWorker } from './source-handoff.js';
+export { getOverlaySourceForWorker, extractOverlaySubgraph } from './extract-overlay-subgraph.js';
 export type {
   OverlayParseKind,
   OverlayLineKind,

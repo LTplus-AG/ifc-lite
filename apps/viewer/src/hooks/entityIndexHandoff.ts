@@ -28,6 +28,8 @@ export interface EntityIndexSink {
     lengths: Uint32Array,
     oversizedIdCount?: number,
     malformedRecordCount?: number,
+    typeIndices?: Uint16Array,
+    typeStrings?: string[],
   ): void;
 }
 
@@ -63,8 +65,12 @@ export function forwardEntityIndexTo(
     lengths: Uint32Array,
     oversizedIdCount?: number,
     malformedRecordCount?: number,
+    typeIndices?: Uint16Array,
+    typeStrings?: string[],
   ): void => {
-    const args: Parameters<EntityIndexSink['setEntityIndex']> = [ids, starts, lengths, oversizedIdCount, malformedRecordCount];
+    const args: Parameters<EntityIndexSink['setEntityIndex']> = [
+      ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings,
+    ];
     if (!ready) { pending = args; return; }
     resolveSink()?.setEntityIndex(...args);
   };

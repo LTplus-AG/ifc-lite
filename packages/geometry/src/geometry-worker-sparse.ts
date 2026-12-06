@@ -10,11 +10,16 @@
 
 import type { IfcAPI } from '@ifc-lite/wasm';
 import {
+  byteSourceFromBacking,
+  sharedSourceByteLength,
+  type SharedSourceBacking,
+} from './blocked-source.js';
+import {
   batchRoots,
   buildVoidLookup,
+  createSparseInstallScratch,
   ensureSparseClosure,
   findIndexRow,
-  sabByteSource,
   type OutOfCoreByteSource,
   type OutOfCoreIndex,
   type SparseFetchStats,
@@ -23,7 +28,7 @@ import { isWasmRuntimeTrap } from './wasm-runtime-trap.js';
 
 export interface GeometryWorkerSetSparseSourceMessage {
   type: 'set-sparse-source';
-  sharedBuffer: SharedArrayBuffer;
+  sharedBuffer: SharedSourceBacking;
   /** HEADER plus the records every worker needs (pre-pass `sparse-facts`). */
   preamble: Uint8Array;
   inverseTargets: Uint32Array;
@@ -78,6 +83,7 @@ export const MAX_MISS_RETRIES = 4;
 export class WorkerSparseSession {
   private readonly source: OutOfCoreByteSource;
   private readonly index: OutOfCoreIndex;
+  private readonly scratch = createSparseInstallScratch();
   private voidColumns: Uint32Array | null = null;
   private voids = new Map<number, Uint32Array>();
   readonly stats: WorkerSparseStats = {
@@ -86,22 +92,22 @@ export class WorkerSparseSession {
   };
 
   constructor(private readonly setup: GeometryWorkerSetSparseSourceMessage) {
-    this.source = sabByteSource(setup.sharedBuffer);
+    this.source = byteSourceFromBacking(setup.sharedBuffer);
     this.index = { ids: setup.indexIds, starts: setup.indexStarts, lengths: setup.indexLengths };
   }
 
   /** Start (or, after a recovery re-init, restart) the wasm session. */
   applyTo(api: SparseBatchApi): void {
-    // Reserve the arena once: it then never reallocates. The budget plus headroom for the batch that
-    // crosses it, and never more than the arena can hold (every record of the file after the preamble).
-    const { preamble, sharedBuffer, budgetBytes } = this.setup;
-    const reserve = Math.min(MAX_RESERVE_BYTES, Math.ceil(budgetBytes * 1.25), preamble.byteLength + sharedBuffer.byteLength);
+    // Pass reserve=0 so the wasm arena grows on demand up to its working set
+    // instead of committing `budgetBytes * 1.25` of OS private memory upfront
+    // across every worker before a single batch runs.
+    const { preamble } = this.setup;
     try {
-      api.sparseBegin(preamble, reserve);
+      api.sparseBegin(preamble, 0);
     } catch (error) {
       // The pool shares one preamble among its workers: a runtime that refuses that view gets a copy.
       if (isWasmRuntimeTrap(error) || !(preamble.buffer instanceof SharedArrayBuffer)) throw error;
-      api.sparseBegin(preamble.slice(), reserve);
+      api.sparseBegin(preamble.slice(), 0);
     }
     api.sparseSetInverseEdges(this.setup.inverseTargets, this.setup.inverseReferrers);
   }
@@ -140,7 +146,7 @@ export class WorkerSparseSession {
     call: () => T,
   ): T {
     const fetchStart = performance.now();
-    ensureSparseClosure(api, this.source, this.index, batchRoots(jobs, this.voidLookup(voids.keys, voids.counts, voids.values)), this.stats);
+    ensureSparseClosure(api, this.source, this.index, batchRoots(jobs, this.voidLookup(voids.keys, voids.counts, voids.values)), this.stats, undefined, this.scratch);
     this.stats.fetchMs += performance.now() - fetchStart;
     this.stats.batches++;
     // The output is a wasm handle this method owns until it returns it: every other way out frees it.
@@ -157,7 +163,7 @@ export class WorkerSparseSession {
         }
         this.stats.retries++;
         const retryStart = performance.now();
-        ensureSparseClosure(api, this.source, this.index, misses, this.stats);
+        ensureSparseClosure(api, this.source, this.index, misses, this.stats, undefined, this.scratch);
         this.stats.fetchMs += performance.now() - retryStart;
         api.sparseInvalidateDerived();
         output = call();

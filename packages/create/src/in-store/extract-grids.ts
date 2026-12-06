@@ -8,7 +8,9 @@
  * land on grid lines and grid intersections (#6232).
  *
  * An IfcGrid is contained in a storey, or (very often) in the building or site
- * above it, so grids contained in any spatial ancestor of the storey count.
+ * above it, so grids contained in any spatial ancestor of the storey count, and
+ * so do grids contained in a sibling storey of the same building: a grid shows
+ * on every storey plan (#12775).
  * Both file grids and grids authored this session (`addGridToStore`) are read
  * through the same overlay-aware entity reader the wall extractor uses, so an
  * axis edited or deleted this session reads as it now is.
@@ -217,6 +219,14 @@ export function extractGridAxesForStorey(
   // The storey and every spatial ancestor (building, site, project), storey first.
   const hosts: number[] = [];
   for (let id: number | undefined = storeyId; id !== undefined && !hosts.includes(id); id = parentOf.get(id)) hosts.push(id);
+  // Architect convention: a grid shows on every storey plan. A grid contained
+  // in a sibling storey of the same building applies here too; its frame is
+  // converted through the same storey chain as any other grid.
+  for (const ancestor of hosts.slice(1)) {
+    for (const child of aggregated.get(ancestor) ?? []) {
+      if (!hosts.includes(child) && (effectiveMemberType(store, lookup, child) ?? '').toUpperCase() === 'IFCBUILDINGSTOREY') hosts.push(child);
+    }
+  }
   const gridIds = new Set<number>();
   for (const host of hosts) {
     for (const member of [...(contained.get(host) ?? []), ...(aggregated.get(host) ?? [])]) {

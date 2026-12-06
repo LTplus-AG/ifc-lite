@@ -23,10 +23,15 @@ function indexSourceOf(store: object): object {
   return (store as { entities?: object }).entities ?? store;
 }
 
+/** Models at or above this size build Tier-1 search lazily when search opens; Tier-0 answers immediately. */
+const HUGE_MODEL_LAZY_TIER1_BYTES = 512 * 1024 * 1024;
+
 export function useSearchIndex(): void {
   const {
     models,
     searchIndexes,
+    searchOpen,
+    searchQuery,
     setSearchIndexRecord,
     removeSearchIndexRecord,
     searchFilterSchema,
@@ -35,6 +40,8 @@ export function useSearchIndex(): void {
     useShallow((s) => ({
       models: s.models,
       searchIndexes: s.searchIndexes,
+      searchOpen: s.searchOpen,
+      searchQuery: s.searchQuery,
       setSearchIndexRecord: s.setSearchIndexRecord,
       removeSearchIndexRecord: s.removeSearchIndexRecord,
       searchFilterSchema: s.searchFilterSchema,
@@ -69,6 +76,7 @@ export function useSearchIndex(): void {
     }
 
     // Kick off builds for models that are loaded but not yet indexed.
+    const searchActive = searchOpen || searchQuery.length > 0;
     for (const [modelId, model] of models) {
       if (!model.ifcDataStore) continue;
       const claimed = controllers.get(modelId);
@@ -83,6 +91,7 @@ export function useSearchIndex(): void {
       } else if (claimed) continue;
       const existing = useViewerStore.getState().searchIndexes.get(modelId);
       if (existing && existing.status !== 'pending') continue;
+      if (!searchActive && (model.fileSize ?? 0) >= HUGE_MODEL_LAZY_TIER1_BYTES) continue;
 
       const controller = new AbortController();
       controllers.set(modelId, controller);
@@ -130,7 +139,7 @@ export function useSearchIndex(): void {
       controller.signal.addEventListener('abort', runAfterModelSettled({ job: 'search-index', modelId, store }, build, release), { once: true });
     }
 
-  }, [models, searchIndexes, setSearchIndexRecord, removeSearchIndexRecord, searchFilterSchema, removeFilterSchema]);
+  }, [models, searchIndexes, searchOpen, searchQuery, setSearchIndexRecord, removeSearchIndexRecord, searchFilterSchema, removeFilterSchema]);
 
   // Cleanup must release claims, including StrictMode's setup/cleanup/setup.
   // Old promise handlers cannot delete a replacement controller or its result.

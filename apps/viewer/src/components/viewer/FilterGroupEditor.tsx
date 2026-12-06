@@ -33,7 +33,7 @@
  * layout that used to sit directly in the builder.
  */
 
-import { useCallback } from 'react';
+import { useCallback, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { FilterRule } from '@ifc-lite/rules';
@@ -61,6 +61,13 @@ export interface FilterGroupEditorState {
   activeGroup: number;
 }
 
+export interface FilterGroupRuleRenderContext {
+  activeRules: FilterRule[];
+  ruleOptions: ReturnType<typeof useFilterRuleOptions>;
+  modelOptions: Array<{ label: string; value: string }>;
+  setActiveRules: (rules: FilterRule[]) => void;
+}
+
 export interface FilterGroupEditorProps {
   groups: FilterGroup[];
   activeGroup: number;
@@ -78,6 +85,8 @@ export interface FilterGroupEditorProps {
   /** Scope discovered class/property suggestions to this model when the caller has a model picker. */
   optionModelId?: string;
   models: ReadonlyArray<FilterGroupEditorModel>;
+  /** Optional custom rule-list renderer (used by `FoldedGroupEditor` for between-range chips). */
+  renderRules?: (ctx: FilterGroupRuleRenderContext) => ReactNode;
 }
 
 function updateActiveGroup(
@@ -97,6 +106,7 @@ export function FilterGroupEditor({
   allowedKinds,
   optionModelId,
   models,
+  renderRules,
 }: FilterGroupEditorProps) {
   const { t } = useTranslation();
   const activeIndex = clampGroupIndex(activeGroup, groups.length);
@@ -172,6 +182,16 @@ export function FilterGroupEditor({
     [onChange],
   );
 
+  const setActiveRules = useCallback(
+    (rules: FilterRule[]) => {
+      onChange((prev) => ({
+        groups: updateActiveGroup(prev, (g) => ({ ...g, rules })),
+        activeGroup: prev.activeGroup,
+      }));
+    },
+    [onChange],
+  );
+
   const setCombinator = useCallback(
     (combinator: FilterGroup['combinator']) => {
       onChange((prev) => ({
@@ -204,16 +224,18 @@ export function FilterGroupEditor({
             {t('searchModal.filterBuilder.emptyRulesHint')}
           </p>
         )}
-        {activeRules.map((rule, i) => (
-          <RuleRow
-            key={i}
-            rule={rule}
-            {...ruleOptions}
-            modelOptions={modelOptions}
-            onChange={(next) => updateRule(i, next)}
-            onRemove={() => removeRule(i)}
-          />
-        ))}
+        {renderRules
+          ? renderRules({ activeRules, ruleOptions, modelOptions, setActiveRules })
+          : activeRules.map((rule, i) => (
+              <RuleRow
+                key={i}
+                rule={rule}
+                {...ruleOptions}
+                modelOptions={modelOptions}
+                onChange={(next) => updateRule(i, next)}
+                onRemove={() => removeRule(i)}
+              />
+            ))}
         <AddRuleMenu onAdd={addRuleOfKind} allowedKinds={allowedKinds} />
       </div>
     </>

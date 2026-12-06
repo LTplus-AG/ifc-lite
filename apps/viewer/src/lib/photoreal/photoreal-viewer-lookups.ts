@@ -21,9 +21,10 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions } from '@ifc-lite/renderer';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
-  collectMaterialLeaves, extractAllMaterialsOnDemand, resolveAllMaterialDefIds, type MaterialInfo, type MaterialLeaf,
+  collectMaterialLeaves, extractAllMaterialsOnDemand, resolveAllMaterialDefIds,
+  type IfcDataStore, type MaterialInfo, type MaterialLeaf,
 } from '@ifc-lite/parser';
-import { viewerEntityStore, viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
+import { viewerEntityStore, viewerEntityType, type ViewerEntityStore } from '@/components/viewer/walk/walkEntityType.js';
 import { photorealPresetForNames, type PhotorealPresetId } from './photoreal-material-presets.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
 
@@ -58,13 +59,25 @@ function agreedPreset(members: Iterable<MaterialNames> | null): PhotorealPresetI
 
 const leafNames = (leaf: MaterialLeaf): MaterialNames => [leaf.category, leaf.name];
 
+/** Entities whose edits can change an element's materials. */
+const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
+
+/** Whether any live edit touches a material, its assignment, or a type link. Unknown kinds count. */
+function editsMaterials(store: IfcDataStore, view: MutablePropertyView): boolean {
+  return view.getEffectiveChanges().some(({ entityId }) => {
+    // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
+    const type = store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type;
+    return type === undefined || MATERIAL_KINDS.test(type.toUpperCase());
+  });
+}
+
 /**
  * Every member material of one piece, or null when a set cannot be opened.
- * The common case (an unedited model with source bytes) goes through the
- * parser's per-definition memo; edited or source-less models take the full
- * effective reader, which re-reads each association (about 100 µs per element).
+ * Usually this goes through the parser's per-definition memo. Models with
+ * material edits, or without source bytes, take the full effective reader,
+ * which re-reads each association (about 100 µs per element).
  */
-function membersFor(md: MeshData, entityStore: PhotorealEntityStore, edited: (view: MutablePropertyView) => boolean):
+function membersFor(md: MeshData, entityStore: PhotorealEntityStore, edited: (element: ViewerEntityStore) => boolean):
   MaterialNames[] | null {
   // `materialId` shares the global id space with `expressId` (#3525).
   if (md.materialId !== undefined) {
@@ -74,7 +87,7 @@ function membersFor(md: MeshData, entityStore: PhotorealEntityStore, edited: (vi
   const element = entityStore(md.expressId);
   if (!element) return null;
   const { dataStore, expressId, view } = element;
-  if (dataStore.source?.length && !(view && edited(view))) {
+  if (dataStore.source?.length && !edited(element)) {
     return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => collectMaterialLeaves(dataStore, defId).map(leafNames));
   }
   const members: MaterialNames[] = [];
@@ -97,9 +110,10 @@ export function createPhotorealPresetLookup(
   // Element and material ids share one id space, so one numeric key covers both.
   const memo = new Map<number, PhotorealPresetId | undefined>();
   const editedViews = new Map<MutablePropertyView, boolean>();
-  const edited = (view: MutablePropertyView): boolean => {
+  const edited = ({ dataStore, view }: ViewerEntityStore): boolean => {
+    if (!view) return false;
     let value = editedViews.get(view);
-    if (value === undefined) editedViews.set(view, value = view.getEffectiveChanges().length > 0);
+    if (value === undefined) editedViews.set(view, value = editsMaterials(dataStore, view));
     return value;
   };
   return (md) => {

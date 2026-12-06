@@ -170,6 +170,8 @@ it('reads live material edits, every association, and no set it cannot open (#12
   // Without source bytes the layer set is opaque: its own name must not stand in for its layers.
   assert.equal(preset(50, { ...store, source: EMPTY_SOURCE_BYTES }), undefined);
   const view = new MutablePropertyView(store.properties ?? null, 'presets');
+  view.setAttribute(10, 'Name', 'Renamed proxy');
+  assert.equal(preset(10, store, view), 'metal', 'an unrelated edit changes nothing');
   view.setAttribute(40, 'Name', 'Glass');
   assert.equal(preset(10, store, view), 'glass');
 });

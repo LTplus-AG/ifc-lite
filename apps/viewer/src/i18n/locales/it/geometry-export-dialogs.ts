@@ -175,5 +175,14 @@ export const geometryExportDialogsIt = {
   "geometryExport.renderStill.exported": "Immagine renderizzata salvata.",
   "geometryExport.renderStill.cancelled": "Esportazione interrotta.",
   "geometryExport.renderStill.failed": "Esportazione del render non riuscita: {reason}",
-  "geometryExport.renderStill.unavailable": "La modalità render richiede WebGPU e la vista 3D."
+  "geometryExport.renderStill.unavailable": "La modalità render richiede WebGPU e la vista 3D.",
+  "geometryExport.renderVideo.description": "Calcola in path tracing ogni fotogramma delle viste di presentazione salvate con le impostazioni di render e salva un MP4. I fotogrammi seguono la camera e la transizione di ogni vista; il modello resta come è mostrato ora.",
+  "geometryExport.renderVideo.fpsLabel": "Frequenza fotogrammi",
+  "geometryExport.renderVideo.fps": "{fps} fotogrammi al secondo",
+  "geometryExport.renderVideo.sequence": "Viste salvate: {views}. Fotogrammi: {frames}, {seconds} s.",
+  "geometryExport.renderVideo.noViews": "Salva prima delle viste di presentazione con una camera.",
+  "geometryExport.renderVideo.progress": "Fotogramma {frame} di {frames}: {status}",
+  "geometryExport.renderVideo.exported": "Video renderizzato salvato.",
+  "geometryExport.renderVideo.refused.webcodecs": "Questo browser non può codificare video (manca WebCodecs). Usa una versione recente di Chrome, Edge o Safari.",
+  "geometryExport.renderVideo.refused.codec": "Questo browser non ha un encoder video MP4 per questa dimensione. Prova una dimensione più piccola."
 } satisfies Catalogue;

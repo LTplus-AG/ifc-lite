@@ -4,10 +4,11 @@
 import { useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { isToolAvailable } from '@/lib/features/tools';
+import { DEFAULT_TRANSITION_MS } from '@/store/basket/view-transition';
 /** How long one saved view stays up during playback: its dispatched transition plus a settle margin. */
 export function presentationStepMs(view: { transitionMs?: number | null }): number {
   const t = view.transitionMs;
-  return (t && Number.isFinite(t) && t > 0 ? t : 700) + 180;
+  return (t && Number.isFinite(t) && t > 0 ? t : DEFAULT_TRANSITION_MS) + 180;
 }
 export interface PresentationPlaybackState { state: 'idle' | 'running' | 'succeeded' | 'cancelled' | 'failed'; current_view_id: string | null; played: number; error: string | null }
 let snapshot: PresentationPlaybackState = { state: 'idle', current_view_id: null, played: 0, error: null };

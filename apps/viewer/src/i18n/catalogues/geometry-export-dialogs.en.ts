@@ -222,4 +222,13 @@ export const geometryExportDialogsEn = {
   'geometryExport.renderStill.cancelled': 'Export stopped.',
   'geometryExport.renderStill.failed': 'Render export failed: {reason}',
   'geometryExport.renderStill.unavailable': 'Render mode needs WebGPU and the 3D view.',
+  'geometryExport.renderVideo.description': "Path-traces each frame of the saved presentation views with the Render settings and saves an MP4. Frames follow each view's camera and transition; the model stays as it is shown now.",
+  'geometryExport.renderVideo.fpsLabel': 'Frame rate',
+  'geometryExport.renderVideo.fps': '{fps} frames per second',
+  'geometryExport.renderVideo.sequence': 'Saved views: {views}. Frames: {frames}, {seconds} s.',
+  'geometryExport.renderVideo.noViews': 'Save presentation views with a camera first.',
+  'geometryExport.renderVideo.progress': 'Frame {frame} of {frames}: {status}',
+  'geometryExport.renderVideo.exported': 'Rendered video saved.',
+  'geometryExport.renderVideo.refused.webcodecs': 'This browser cannot encode video (WebCodecs is missing). Use a current Chrome, Edge or Safari.',
+  'geometryExport.renderVideo.refused.codec': 'This browser has no MP4 video encoder for this size. Try a smaller size.',
 } as const satisfies Record<string, TranslationValue>;

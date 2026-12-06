@@ -28,6 +28,8 @@ interface PostedMessage {
   type?: string;
   oversizedIdCount?: number;
   malformedRecordCount?: number;
+  typeIndices?: Uint16Array;
+  typeStrings?: string[];
 }
 
 class StubWorker {
@@ -182,5 +184,31 @@ describe('WorkerParser.setEntityIndex and the #3790 malformed-record stop', () =
 
     expect(entityIndexMessage(worker).malformedRecordCount).toBeUndefined();
     parser.terminate();
+  });
+
+  it('forwards pre-interned typeIndices and typeStrings on both live and queued setEntityIndex paths', () => {
+    (globalThis as { Worker?: unknown }).Worker = StubWorker;
+    const typeIndices = new Uint16Array([0, 1]);
+    const typeStrings = ['IFCWALL', 'IFCSLAB'];
+
+    // Live path
+    const liveParser = new WorkerParser({ workerUrl: 'stub://parser.worker' });
+    liveParser.parseColumnar(new SharedArrayBuffer(64), {}).catch(() => {});
+    const liveWorker = StubWorker.last!;
+    liveParser.setEntityIndex(IDS, STARTS, LENGTHS, 0, 0, typeIndices, typeStrings);
+    expect(entityIndexMessage(liveWorker).typeIndices).toBe(typeIndices);
+    expect(entityIndexMessage(liveWorker).typeStrings).toEqual(typeStrings);
+    liveParser.terminate();
+
+    // Queued path (arrives before worker exists)
+    StubWorker.last = null;
+    const queuedParser = new WorkerParser({ workerUrl: 'stub://parser.worker' });
+    queuedParser.setEntityIndex(IDS, STARTS, LENGTHS, 0, 0, typeIndices, typeStrings);
+    expect(StubWorker.last).toBeNull();
+    queuedParser.parseColumnar(new SharedArrayBuffer(64), {}).catch(() => {});
+    const queuedWorker = StubWorker.last!;
+    expect(entityIndexMessage(queuedWorker).typeIndices).toBe(typeIndices);
+    expect(entityIndexMessage(queuedWorker).typeStrings).toEqual(typeStrings);
+    queuedParser.terminate();
   });
 });

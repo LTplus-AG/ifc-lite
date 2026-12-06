@@ -43,6 +43,10 @@ export interface PreScannedEntityIndex {
    * is not the claim `0` makes.
    */
   malformedRecordCount?: number;
+  /** Optional pre-interned STEP type indices aligned with `ids`, skipping source lexing. */
+  typeIndices?: Uint16Array;
+  /** Optional interned UPPERCASE type table indexed by `typeIndices`. */
+  typeStrings?: string[];
 }
 
 export interface WasmScanApi {
@@ -143,8 +147,9 @@ async function scanEntities(
   let malformedReported = true;
 
   if (options.preScannedEntityIndex) {
-    const { ids, starts, lengths } = options.preScannedEntityIndex;
-    if (keepColumns) entityColumns = buildEntityColumnsFromIndex(uint8Buffer, ids, starts, lengths);
+    const { ids, starts, lengths, typeIndices, typeStrings } = options.preScannedEntityIndex;
+    const preTypes = typeIndices && typeStrings ? { typeIndices, typeStrings } : undefined;
+    if (keepColumns) entityColumns = buildEntityColumnsFromIndex(uint8Buffer, ids, starts, lengths, preTypes);
     else entityRefs = buildEntityRefsFromIndex(uint8Buffer, ids, starts, lengths);
     processed = ids.length;
     scanPath = 'pre-scanned';

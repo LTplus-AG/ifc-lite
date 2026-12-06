@@ -45,6 +45,7 @@ export function packEntityIndex(
   packer: PayloadPacker,
   entityIndex: IfcDataStore['entityIndex'],
 ): SerializedEntityIndex | undefined {
+  // @raw-entity-enumeration-ok OPFS cache snapshot serializes the parsed source index before any live mutation view
   const byId = entityIndex?.byId;
   if (!byId || byId.size === 0) return undefined;
   if (byId instanceof CompactEntityIndex) {

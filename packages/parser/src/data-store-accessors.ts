@@ -27,6 +27,7 @@ function isUnmaterializedLazyMap(store: IfcDataStore, prop: 'onDemandPropertyMap
 function directDefinedSetIds(store: IfcDataStore, expressId: number, targetType: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): number[] {
   const targets = store.relationships?.inverse.getTargets(expressId, RelationshipType.DefinesByProperties);
   if (!targets || targets.length === 0) return [];
+  // @raw-entity-enumeration-ok point lookup of parsed source pset/qset STEP type matching onDemandPropertyMap
   const byId = store.entityIndex?.byId;
   if (!byId) return [];
   const ids: number[] = [];

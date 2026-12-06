@@ -40,7 +40,14 @@ import {
 } from './tile-real-ifc-step.mjs';
 
 const U32_MAX = 0xFFFFFFFF;
-const SI_PREFIX_PER_METRE = { '.MILLI.': 1000, '.CENTI.': 100, '.DECI.': 10, '$': 1, '.KILO.': 0.001 };
+// Full IFC EXPRESS IfcSIPrefix scale table (project length units per metre).
+const SI_PREFIX_PER_METRE = {
+  '.EXA.': 1e-18, '.PETA.': 1e-15, '.TERA.': 1e-12, '.GIGA.': 1e-9,
+  '.MEGA.': 1e-6, '.KILO.': 1e-3, '.HECTO.': 1e-2, '.DECA.': 1e-1,
+  '$': 1,
+  '.DECI.': 1e1, '.CENTI.': 1e2, '.MILLI.': 1e3, '.MICRO.': 1e6,
+  '.NANO.': 1e9, '.PICO.': 1e12, '.FEMTO.': 1e15, '.ATTO.': 1e18,
+};
 const CONVERSION_NAME_PER_METRE = { FOOT: 1 / 0.3048, FEET: 1 / 0.3048, INCH: 1 / 0.0254, INCHES: 1 / 0.0254 };
 
 function parseMeasureNumeric(token) {
@@ -49,6 +56,11 @@ function parseMeasureNumeric(token) {
 }
 
 function formatStepReal(value) {
+  if (value === 0) return '0.0';
+  const abs = Math.abs(value);
+  if (abs < 1e-4 || abs >= 1e15) {
+    return value.toExponential(6).toUpperCase();
+  }
   const rounded = +value.toFixed(6);
   const s = String(Object.is(rounded, -0) ? 0 : rounded);
   return (s.includes('.') || s.includes('e') || s.includes('E')) ? s : `${s}.0`;
@@ -73,15 +85,25 @@ function sameFilePath(inputPath, outputPath) {
   return false;
 }
 
-function resolveProjectUnitsPerMetre({ unitsInContextId, unitAssignments, siLengthUnits, conversionLengthUnits, measureWithUnits }) {
+function resolveProjectUnitsPerMetre({
+  unitsInContextId, unitAssignments, siLengthUnits, unknownSiPrefixes, conversionLengthUnits, measureWithUnits,
+}) {
   const resolveUnit = (uid) => {
     if (siLengthUnits.has(uid)) return siLengthUnits.get(uid);
+    if (unknownSiPrefixes.has(uid)) {
+      throw new Error(`Unrecognised IfcSIPrefix ${unknownSiPrefixes.get(uid)} on length unit #${uid}; pass explicit --spacing`);
+    }
     const conv = conversionLengthUnits.get(uid);
     if (!conv) return null;
     const mwu = conv.factorId !== null ? measureWithUnits.get(conv.factorId) : null;
-    if (mwu && mwu.value > 0 && siLengthUnits.has(mwu.baseUnitId)) {
-      const metresPerUnit = mwu.value / siLengthUnits.get(mwu.baseUnitId);
-      if (metresPerUnit > 0) return 1 / metresPerUnit;
+    if (mwu && mwu.value > 0) {
+      if (unknownSiPrefixes.has(mwu.baseUnitId)) {
+        throw new Error(`Unrecognised IfcSIPrefix ${unknownSiPrefixes.get(mwu.baseUnitId)} on base unit #${mwu.baseUnitId}; pass explicit --spacing`);
+      }
+      if (siLengthUnits.has(mwu.baseUnitId)) {
+        const metresPerUnit = mwu.value / siLengthUnits.get(mwu.baseUnitId);
+        if (metresPerUnit > 0) return 1 / metresPerUnit;
+      }
     }
     return CONVERSION_NAME_PER_METRE[conv.name] ?? null;
   };
@@ -92,15 +114,21 @@ function resolveProjectUnitsPerMetre({ unitsInContextId, unitAssignments, siLeng
     }
   }
   const firstSi = siLengthUnits.values().next();
-  return firstSi.done ? 1 : firstSi.value;
+  if (!firstSi.done) return firstSi.value;
+  if (unknownSiPrefixes.size > 0) {
+    const [uid, prefix] = unknownSiPrefixes.entries().next().value;
+    throw new Error(`Unrecognised IfcSIPrefix ${prefix} on length unit #${uid}; pass explicit --spacing`);
+  }
+  return 1;
 }
 
 /** First pass over source to collect max express ID, project, project aggregates, and length units. */
-async function inspectSource(sourcePath) {
+async function inspectSource(sourcePath, explicitSpacing) {
   let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0;
   const aggregates = [];
   const unitAssignments = new Map();
   const siLengthUnits = new Map();
+  const unknownSiPrefixes = new Map();
   const conversionLengthUnits = new Map();
   const measureWithUnits = new Map();
 
@@ -136,8 +164,10 @@ async function inspectSource(sourcePath) {
       case 'IFCSIUNIT': {
         const args = splitStepArgs(hdr.argsStr);
         if (args[1]?.toUpperCase() === '.LENGTHUNIT.' && args[3]?.toUpperCase() === '.METRE.') {
-          const perMetre = SI_PREFIX_PER_METRE[args[2]?.toUpperCase()];
+          const prefix = args[2]?.toUpperCase() ?? '$';
+          const perMetre = SI_PREFIX_PER_METRE[prefix];
           if (perMetre !== undefined) siLengthUnits.set(hdr.id, perMetre);
+          else unknownSiPrefixes.set(hdr.id, prefix);
         }
         break;
       }
@@ -164,9 +194,11 @@ async function inspectSource(sourcePath) {
   const projectAggIds = new Set(
     projectId === null ? [] : aggregates.filter((a) => a.relatingId === projectId).map((a) => a.id),
   );
-  const lengthUnitsPerMetre = resolveProjectUnitsPerMetre({
-    unitsInContextId, unitAssignments, siLengthUnits, conversionLengthUnits, measureWithUnits,
-  });
+  const lengthUnitsPerMetre = explicitSpacing !== null
+    ? 1
+    : resolveProjectUnitsPerMetre({
+      unitsInContextId, unitAssignments, siLengthUnits, unknownSiPrefixes, conversionLengthUnits, measureWithUnits,
+    });
   const stride = Math.ceil((maxId + 1000) / 1_000_000) * 1_000_000;
   return { maxId, stride, projectId, projectAggIds, rootPlacementCount, lengthUnitsPerMetre };
 }
@@ -217,7 +249,7 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
     throw new Error(`Refusing to overwrite input file in place: ${resolve(input)}`);
   }
 
-  const info = await inspectSource(input);
+  const info = await inspectSource(input, spacing);
   if (info.projectId === null || info.projectAggIds.size === 0) {
     throw new Error(`Could not locate IFCPROJECT and project IFCRELAGGREGATES in ${input}`);
   }
@@ -228,7 +260,8 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
   if (maxEmittedId > U32_MAX) {
     throw new Error(`Tiled express IDs (${maxEmittedId}) would exceed IFC u32::MAX (${U32_MAX})`);
   }
-  const tileSpacing = spacing ?? +(200 * info.lengthUnitsPerMetre).toFixed(4);
+  const rawDefaultSpacing = 200 * info.lengthUnitsPerMetre;
+  const tileSpacing = spacing ?? (rawDefaultSpacing >= 1e-3 ? +rawDefaultSpacing.toFixed(4) : rawDefaultSpacing);
 
   const out = createWriteStream(output, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
   const writer = createSafeWriter(out);

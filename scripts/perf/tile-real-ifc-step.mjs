@@ -26,7 +26,7 @@ const NON_ROOT_TYPES = new Set([
   'IFCORGANIZATION', 'IFCPERSON', 'IFCAPPLICATION', 'IFCCLASSIFICATION',
   'IFCCLASSIFICATIONREFERENCE', 'IFCDOCUMENTINFORMATION', 'IFCDOCUMENTREFERENCE',
   'IFCLIBRARYINFORMATION', 'IFCLIBRARYREFERENCE', 'IFCSHAPEREPRESENTATION',
-  'IFCTOPOLOGYREPRESENTATION', 'IFCPRODUCTDEFINITIONSHAPE',
+  'IFCTOPOLOGYREPRESENTATION', 'IFCPRODUCTDEFINITIONSHAPE', 'IFCGRIDAXIS',
   'IFCGEOMETRICREPRESENTATIONCONTEXT', 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
 ]);
 
@@ -153,6 +153,15 @@ export function remapGuid(orig, tile) {
   return out;
 }
 
+function hasIfcRootArgShape(record) {
+  const hdr = parseEntityHeader(record);
+  if (!hdr) return false;
+  const args = splitStepArgs(hdr.argsStr);
+  // Every IfcRoot subtype carries at least 4 attributes: (GlobalId, OwnerHistory, Name, Description)
+  // where OwnerHistory (arg 1) is `#<id>` or `$`. Non-root entities like IFCGRIDAXIS have 3 args.
+  return args.length >= 4 && /^(?:\$|#\d+)$/.test(args[1] ?? '');
+}
+
 /**
  * Shift `#<digits>` references outside STEP string literals and inline comments
  * (keeping refs to `projectId` pointed at tile 0's `IfcProject` for `tile > 0`),
@@ -201,7 +210,7 @@ export function rewriteStepRecord(record, offset, tile, projectId = null) {
             const code = cand.charCodeAt(k);
             if (code >= 128 || IFC_B64_REV[code] < 0) ok = false;
           }
-          if (ok) { out += `'${remapGuid(cand, tile)}'`; i = end + 1; continue; }
+          if (ok && hasIfcRootArgShape(record)) { out += `'${remapGuid(cand, tile)}'`; i = end + 1; continue; }
         }
       }
       inQuote = true; out += "'"; i++; continue;

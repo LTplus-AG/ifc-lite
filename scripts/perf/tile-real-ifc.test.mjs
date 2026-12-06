@@ -42,6 +42,7 @@ DATA;
 #11=IFCWALL('30ZWCgJUDEBg2JHAwBEUZv',$,'Wall ''#99'' #12',/* don't break */$,$,#8,$,$,$);
 #12=IFCWALL('0123456789abcdefghijkl''tail #1',$,'EscGuidGuard',$,$,#8,$,$,$);
 #13=IFCMATERIAL('20260101_Wall_Type_001');
+#14=IFCGRIDAXIS('20260101_Wall_Type_001',#2,.T.);
 #98=IFCSITE('2agYHi$sn9YRZHYv5blz1H',$,'Site2',$,$,#5001,$,$,.ELEMENT.,$,$,$,$,$);
 /* comment before highest ID */
 #5002=IFCBUILDING('3000000000000000000003',$,'Extra',$,$,#5001,$,$,.ELEMENT.,$,$,$);
@@ -168,8 +169,9 @@ describe('tile-real-ifc CLI', () => {
       // First-arg escaped '' right after 22 chars on an IfcRoot (IFCWALL, mayHaveGuid === true) stays verbatim AND #8 shifts.
       assert.equal(byId.get(12 + s)?.args, `'0123456789abcdefghijkl''tail #1',$,'EscGuidGuard',$,$,#${8 + s},$,$,$`);
 
-      // Non-IfcRoot first-arg 22-char name (IFCMATERIAL) is NOT hashed into a GUID.
+      // Non-IfcRoot first-arg 22-char strings (IFCMATERIAL and IFCGRIDAXIS) are NOT hashed into GUIDs.
       assert.equal(byId.get(13 + s)?.args, "'20260101_Wall_Type_001'");
+      assert.equal(byId.get(14 + s)?.args, `'20260101_Wall_Type_001',#${2 + s},.T.`);
 
       // Inline comment with apostrophe does not corrupt subsequent #ref shifting.
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
@@ -208,13 +210,34 @@ describe('tile-real-ifc CLI', () => {
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
       assert.equal(emitted.includes("FILE_DESCRIPTION(('SYNTHETIC_TILED_MODEL"), true, 'FILE_DESCRIPTION($) rewritten with synthetic list');
 
-      // Fractional spacing (--spacing 0.04) is not rounded away to 0.0.
+      // Fractional and very small positive spacings (--spacing 0.04 and --spacing 0.0000001) are never rounded away to 0.0.
       const fracOut = join(dir, 'sci-frac.ifc');
       const fracRun = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', fracOut, '--tiles', '2', '--spacing', '0.04'], { encoding: 'utf8' });
       assert.equal(fracRun.status, 0);
       const fracRes = JSON.parse(fracRun.stdout);
       const { byId } = parseAndValidateStepGraph(readFileSync(fracOut, 'latin1'));
       assert.equal(byId.get(fracRes.stride + fracRes.info.maxId + 1)?.args, '(0.04,0.0,0.)');
+
+      const tinyOut = join(dir, 'sci-tiny.ifc');
+      const tinyRun = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', tinyOut, '--tiles', '2', '--spacing', '0.0000001'], { encoding: 'utf8' });
+      assert.equal(tinyRun.status, 0);
+      const tinyRes = JSON.parse(tinyRun.stdout);
+      const tinyGraph = parseAndValidateStepGraph(readFileSync(tinyOut, 'latin1'));
+      assert.equal(tinyGraph.byId.get(tinyRes.stride + tinyRes.info.maxId + 1)?.args, '(1.000000E-7,0.0,0.)');
+
+      // .MICRO. SI prefix scales default spacing to 200,000,000 units instead of falling back to metres,
+      // while an unrecognised SI prefix fails fast unless explicit --spacing is supplied.
+      const microIn = join(dir, 'micro.ifc');
+      const microOut = join(dir, 'micro-2x.ifc');
+      writeFileSync(microIn, SCIENTIFIC_UNIT_IFC.replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MICRO.,.METRE.);').replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#2));'), 'latin1');
+      const microRun = spawnSync(process.execPath, [CLI_PATH, '--input', microIn, '--output', microOut, '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(microRun.status, 0, microRun.stderr);
+      assert.equal(JSON.parse(microRun.stdout).spacing, 200_000_000);
+
+      const unknownPrefixIn = join(dir, 'unknown-prefix.ifc');
+      writeFileSync(unknownPrefixIn, SCIENTIFIC_UNIT_IFC.replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);').replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#2));'), 'latin1');
+      const badPrefixRun = spawnSync(process.execPath, [CLI_PATH, '--input', unknownPrefixIn, '--output', join(dir, 'bad-prefix-2x.ifc'), '--tiles', '2'], { encoding: 'utf8' });
+      assert.notEqual(badPrefixRun.status, 0, 'unknown IfcSIPrefix must fail fast when no explicit --spacing is given');
 
       // Refuses --input === --output without truncating input.
       const same = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', input, '--tiles', '2'], { encoding: 'utf8' });

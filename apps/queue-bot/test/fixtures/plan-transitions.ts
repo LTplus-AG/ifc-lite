@@ -302,11 +302,11 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['buildBatch'],
   },
   {
-    // .github/queue-bot.yml ships parallel 3: a third batch stacks on the second tip.
-    name: 'parallel 3 (the shipped policy): the third batch stacks on the second tip',
+    name: 'parallel 3: the third batch stacks on the second tip',
     world: () =>
       world({
         prs: [p1, p2, p3],
+        policy: policy((p) => (p.batching.parallel = 3)),
         memory: testing((m) => {
           admitted(m, p2);
           admitted(m, p3);

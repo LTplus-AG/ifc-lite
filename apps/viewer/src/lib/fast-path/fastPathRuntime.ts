@@ -30,6 +30,7 @@ import type { GeometryMeshingSettings, StreamingGeometryEvent } from '@ifc-lite/
 import type { PickStartContext, PickStarter } from '@/hooks/ingest/pickStart';
 import { sameMeshingSettings, type FastClaim, type FastGeometryRun } from '@/hooks/ingest/fastPath';
 import { inSmallFileTier } from '@ifc-lite/geometry';
+import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { CACHE_SIZE_THRESHOLD } from '@/utils/ifcConfig';
 
 /**
@@ -199,7 +200,8 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
   };
 
   const startRun = (spare: GeometrySpare, file: File, settings: GeometryMeshingSettings): FastGeometryRun => {
-    const { worker } = spare;
+    // Count the user's geometry run without including the spare's prewarm.
+    const worker = accountWorkerMessages(spare.worker, 'geometry');
     const queue: StreamingGeometryEvent[] = [];
     let waiter: { resolve: () => void } | null = null;
     let ended = false;

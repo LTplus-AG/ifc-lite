@@ -85,13 +85,16 @@ describe('shared View palette commands (#5870)', () => {
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'render', 'the next press opens Render again');
   });
 
-  it('marks nothing as opening without a model: the pane shows the no-model prompt (#12386)', () => {
+  it('marks nothing as opening without a model, and a second press closes the prompt (#12386)', () => {
     useViewerStore.setState({ models: new Map() });
     const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {})
       .find((command) => command.id === 'view:render');
     assert.ok(renderCommand);
     renderCommand.action();
     assert.equal(photorealRequested(), false);
+    assert.equal(useViewerStore.getState().sidebarActivePanel, 'render');
+    renderCommand.action();
+    assert.equal(useViewerStore.getState().sidebarActivePanel, 'properties');
   });
 
   it('closes Render in the lower split half when a press stops it (#12386)', () => {

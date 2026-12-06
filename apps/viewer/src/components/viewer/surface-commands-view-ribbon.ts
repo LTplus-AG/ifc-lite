@@ -67,16 +67,26 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     // before it appears leaves nothing tracing.
     run: ({ surface }) => {
       const store = useViewerStore.getState();
-      if (photorealRequested()) {
-        stopPhotorealLazily();
-        // Hand back whichever right-pane slot Render holds: the lower split
-        // half closes, the main slot returns to Properties.
+      // Hand back whichever right-pane slot Render holds: the lower split
+      // half closes, the main slot returns to Properties.
+      const handBack = () => {
         if (store.sidebarSecondaryPanel === 'render') store.setSidebarSecondaryPanel(null);
         else if (store.sidebarActivePanel === 'render') store.showWorkspacePanel('properties');
+      };
+      if (photorealRequested()) {
+        stopPhotorealLazily();
+        handBack();
         return;
       }
       if (photorealPanelShown()) {
         void requestPhotorealStart();
+        return;
+      }
+      // Render already holds a slot without its panel mounted (the no-model
+      // prompt, or a panel still loading from the rail): the button reads
+      // active, so the press closes it.
+      if (store.sidebarActivePanel === 'render' || store.sidebarSecondaryPanel === 'render') {
+        handBack();
         return;
       }
       store.showWorkspacePanel('render', surface);

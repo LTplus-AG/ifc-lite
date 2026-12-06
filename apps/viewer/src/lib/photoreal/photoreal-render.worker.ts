@@ -111,9 +111,11 @@ function run(view: PhotorealWorkerView): void {
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
     revision = view.revision;
     lastView = view;
-    // Re-tag the current state for the new revision: the canvas still holds
-    // this scene's last image, so the overlay stays up through the motion.
-    postStatus(loop.status);
+    // The canvas still holds this scene's last image, so the overlay stays
+    // up through the motion. A loop that just finished has not traced this
+    // camera yet: report the motion as previewing, not as a finished view.
+    // Its own 'finished' for this revision follows once the image exists.
+    postStatus(loop.status === 'finished' ? 'previewing' : loop.status);
   } else {
     loop.stop();
     const resized = view.width !== lastView?.width || view.height !== lastView?.height;

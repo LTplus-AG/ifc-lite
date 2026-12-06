@@ -66,11 +66,11 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
 /** Whether any live edit touches a material, its assignment, or a type link. Unknown kinds count. */
 function editsMaterials(store: IfcDataStore, view: MutablePropertyView): boolean {
   const retyped = view.getTypeMutations();
+  const isMaterial = (type: string | undefined) => type !== undefined && MATERIAL_KINDS.test(type.toUpperCase());
   return view.getEffectiveChanges().some(({ entityId }) => {
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
     const type = store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type;
-    return type === undefined || MATERIAL_KINDS.test(type.toUpperCase())
-      || MATERIAL_KINDS.test(retyped.get(entityId)?.newType.toUpperCase() ?? '');
+    return type === undefined || isMaterial(type) || isMaterial(retyped.get(entityId)?.newType);
   });
 }
 
@@ -80,7 +80,7 @@ interface PresetCache {
   revision: number;
   /** Any live edit touches materials: read every element through the effective reader. */
   edited: boolean;
-  /** By element or layer-material id: the two share one id space (#3525). */
+  /** By element id, or by layer-material id for unedited slices: one id space (#3525). */
   byId: Map<number, PhotorealPresetId | undefined>;
   warned: boolean;
 }
@@ -133,20 +133,28 @@ function membersFor(md: MeshData, element: ViewerEntityStore, edited: boolean, e
 export function createPhotorealPresetLookup(
   entityStore: PhotorealEntityStore = viewerEntityStore,
 ): (md: MeshData) => PhotorealPresetId | undefined {
+  // The pieces of one element arrive together: skip the store lookup for all but the first.
+  const walk = new Map<number, PhotorealPresetId | undefined>();
   return (md) => {
+    const sliced = md.materialId !== undefined;
+    if (!sliced && walk.has(md.expressId)) return walk.get(md.expressId);
     const element = entityStore(md.expressId);
     if (!element) return undefined;
     const cache = cacheFor(element);
-    const key = md.materialId ?? md.expressId;
-    if (cache.byId.has(key)) return cache.byId.get(key);
-    let preset: PhotorealPresetId | undefined;
-    try {
-      preset = agreedPreset(membersFor(md, element, cache.edited, entityStore));
-    } catch (error) {
-      if (!cache.warned) console.warn('[photoreal] Could not read materials for Render presets', error);
-      cache.warned = true;
+    // An unedited slice is its layer material, shared by every element cut from it; otherwise the element.
+    const key = md.materialId !== undefined && !cache.edited ? md.materialId : md.expressId;
+    if (!cache.byId.has(key)) {
+      let preset: PhotorealPresetId | undefined;
+      try {
+        preset = agreedPreset(membersFor(md, element, cache.edited, entityStore));
+      } catch (error) {
+        if (!cache.warned) console.warn('[photoreal] Could not read materials for Render presets', error);
+        cache.warned = true;
+      }
+      cache.byId.set(key, preset);
     }
-    cache.byId.set(key, preset);
+    const preset = cache.byId.get(key);
+    if (!sliced) walk.set(md.expressId, preset);
     return preset;
   };
 }

@@ -180,6 +180,9 @@ it('reads live material edits, every association, and no set it cannot open (#12
   view.setAttribute(40, 'Name', 'Glass');
   assert.equal(preset(10, store, view), 'glass');
   assert.equal(slice(view), 'glass', 'the edited element is read whole');
+  const shared = createPhotorealPresetLookup((globalId) => ({ dataStore: store, expressId: globalId, view }));
+  assert.equal(shared({ expressId: 10, materialId: 54 } as MeshData), 'glass');
+  assert.equal(shared({ expressId: 50, materialId: 54 } as MeshData), undefined, 'another element cut from the same material');
 });
 
 it('gives no preset, once logged, when the material graph cannot be read (#12436)', async (t) => {

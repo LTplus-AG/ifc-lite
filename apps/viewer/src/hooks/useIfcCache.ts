@@ -50,6 +50,31 @@ export type { CacheLoadResult } from './ifcCacheDecode.js';
 export { getCached, setCached, deleteCached } from '../services/cacheService.js';
 
 // ============================================================================
+// Types
+// ============================================================================
+
+/**
+ * Progress callback for cache operations
+ */
+export interface CacheProgress {
+  phase: string;
+  percent: number;
+}
+
+/**
+ * Geometry result from cache
+ */
+export interface CacheGeometryResult {
+  meshes: MeshData[];
+  totalVertices: number;
+  totalTriangles: number;
+  coordinateInfo?: {
+    originShift: { x: number; y: number; z: number };
+    bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
+  };
+}
+
+// ============================================================================
 // Hook
 // ============================================================================
 

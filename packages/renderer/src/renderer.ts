@@ -218,9 +218,9 @@ import { batchEntityIdAnchor, batchHasColorOverride, packOverrideParams } from '
 import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.js';
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
-import type { PointCloudRenderer, PointCloudAssetHandle, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { RasterResolve } from './raster-resolve.js';
-import { createLazyDeviationComputer, createLazyPointCloudRenderer, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
+import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
 import {
     appendPointCloudChunk as appendPointCloudChunkImpl,
     beginPointCloudStream as beginPointCloudStreamImpl,
@@ -405,7 +405,7 @@ export class Renderer {
     private deviceLostListeners = new Set<(info: { message: string; reason: string }) => void>();
     private deviceLossSequence = 0;
     private readonly recovery = {
-        inFlight: null as Promise<DeviceRecoveryResult> | null, lostReferenceImages: false, quantizedBatchesRequested: false, omissions: new Set<DeviceRecoveryOmission>(), pointCloudOptions: null as Readonly<ResolvedPointCloudRenderOptions> | null, replacementLostInfo: null as { message: string; reason: string } | null, releasedRebuild: null as ReleasedSceneRebuild | null, initStartedGeneration: 0,
+        inFlight: null as Promise<DeviceRecoveryResult> | null, lostReferenceImages: false, quantizedBatchesRequested: false, omissions: new Set<DeviceRecoveryOmission>(), pointCloudOptions: null as PointCloudRenderOptions | null, replacementLostInfo: null as { message: string; reason: string } | null, releasedRebuild: null as ReleasedSceneRebuild | null, initStartedGeneration: 0,
     };
     /** BIM ↔ scan deviation: owns the compute pipeline + its BVH cache. Null under `@ifc-lite/renderer/core`. */
     private deviationComputer: DeviationComputer | null = pointCloudSupport()?.createDeviationComputer() ?? null;
@@ -1053,7 +1053,7 @@ export class Renderer {
      */
     beginPointCloudStream(meta: { expressId: number; ifcType?: string; modelIndex?: number }): PointCloudAssetHandle {
         if (!pointCloudSupport()) throw pointCloudsUnavailableError();
-        if (!this.deviceLost) this.ensurePointCloudRenderer();
+        this.ensurePointCloudRenderer();
         return beginPointCloudStreamImpl(this as unknown as PointCloudStreamHost, meta);
     }
 
@@ -1093,7 +1093,8 @@ export class Renderer {
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
-        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...opts };
+        this.pendingPointCloudOptions = mergePendingPointCloudOptions(this.pendingPointCloudOptions, opts);
+        if (this.recovery.pointCloudOptions) this.recovery.pointCloudOptions = mergePendingPointCloudOptions(this.recovery.pointCloudOptions, opts);
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
         this.requestRender();
     }
@@ -1171,7 +1172,9 @@ export class Renderer {
      * `deviation/deviation-computer.ts` for the full contract.
      */
     async computeDeviations(opts: DeviationComputeOptions = {}): Promise<DeviationComputeResult> {
-        return this.requireDeviationComputer().compute(opts, this.deviationContext());
+        const computer = this.requireDeviationComputer();
+        if (!this.pointCloudRenderer && !this.deviceLost && this.pipeline && this.device.isInitialized()) this.ensurePointCloudRenderer();
+        return computer.compute(opts, this.deviationContext());
     }
 
     /** Read per-scan-asset signed-distance statistics after a completed run. */

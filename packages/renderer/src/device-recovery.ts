@@ -7,7 +7,7 @@ import { WebGPUDevice } from './device.js';
 import { acquireStreamingRecoveryLease, restoredGpuRollback } from './scene-streaming-recovery.js';
 import type { SceneRecoveryHost } from './scene-device-recovery.js';
 import type { RenderPipeline } from './pipeline.js';
-import type { PointCloudRenderer, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import type { PointCloudRenderOptions, PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
 import type { Scene } from './scene.js';
 import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 
@@ -48,7 +48,7 @@ export interface RendererRecoveryHost {
     quantizedBatchesRequested: boolean;
     omissions: Set<DeviceRecoveryOmission>;
     /** Point-cloud presentation captured before the first attempt tore the renderer down. */
-    pointCloudOptions: Readonly<ResolvedPointCloudRenderOptions> | null;
+    pointCloudOptions: PointCloudRenderOptions | null;
     /** The latest `device.lost` settlement while already latched: the replacement's own loss. */
     replacementLostInfo: { message: string; reason: string } | null;
     /** The host's rebuild for a released scene (#10264); without it such a scene is refused. */

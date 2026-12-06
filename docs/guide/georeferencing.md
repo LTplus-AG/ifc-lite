@@ -20,6 +20,8 @@ ifc-lite georef show model.ifc          # CRS, map conversion, rotation, site po
 ifc-lite georef show model.ifc --json   # the bim.georef shape (EXPRESS attribute names)
 ```
 
+On IFC2X3, an omitted ePSet offset reads as zero. A missing or blank `ePSet_ProjectedCRS.Name` falls back to `ePSet_MapConversion.TargetCRS`. If both labels are absent and the offsets are zero, the site location applies when available. `bim.georef.get()` uses the same rules after editing the property sets.
+
 ## Set
 
 ```bash

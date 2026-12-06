@@ -53,8 +53,8 @@ export interface EPSetLocation {
   hostId: number;
   /** The set's own spelling in the file (`ePset_…` is common). */
   name: string;
-  /** Property name → value, as the mutation view reports it. */
-  values: Record<string, unknown>;
+  /** Nominal values in property order, including repeated names. */
+  nominals: Array<readonly [string, unknown]>;
   /** The host is an IfcSite, IfcProject or IfcBuilding, where the convention puts the sets. */
   managed: boolean;
   /** The session edited or created this copy, so the exported file re-emits it. */

@@ -121,10 +121,11 @@ export function uploadInstancedTemplate(
         size: Math.max(4, t.instanceCount * INSTANCE_STRIDE_BYTES),
         usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE,
       });
+      instanceBuffer = dstInst;
       if (codec.encodeExpandInstanceRecords(device, t.instanceBuffer, t.instanceCount, dstInst, 0, batch)) {
-        instanceBuffer = dstInst;
         instanceBufferHasStorage = true;
       } else {
+        instanceBuffer = undefined;
         dstInst.destroy();
         instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
         instanceBufferHasStorage = true;
@@ -136,8 +137,14 @@ export function uploadInstancedTemplate(
       && codec.canonicalAnchorsMatchInstanceCol3(t.instanceBuffer, t.canonicalAnchors, t.instanceCount);
     rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount, matchesCol3 ? instanceBuffer : undefined, matchesCol3);
   } catch (error) {
-    // Nothing references this template's buffers yet; free them rather than leak them.
-    vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy();
+    // A shared batch encoder may already bind these buffers; retire them for post-submit destroy.
+    if (batch) {
+      batch.retired.push(vertexBuffer);
+      if (indexBuffer) batch.retired.push(indexBuffer);
+      if (instanceBuffer) batch.retired.push(instanceBuffer);
+    } else {
+      vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy();
+    }
     throw error;
   }
   const templateIndex = host.instancedTemplates.length;

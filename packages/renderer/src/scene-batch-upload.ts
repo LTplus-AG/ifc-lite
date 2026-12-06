@@ -149,20 +149,21 @@ export function createSceneBatch(
     // When `onMerged` captures an f32 batch, keep exact CPU normals so captured
     // bytes match the GPU buffer bit-for-bit (quantized GPU expansion is exact).
     if (useGpuExpand && vertexCount > 0 && !(options.onMerged && !quantFrame)) {
-      const dstVertex = device.createBuffer({
+      const dstVertex = track(device.createBuffer({
         size: Math.max(4, vertexCount * (quantFrame ? 12 : BATCH_CONSTANTS.BYTES_PER_VERTEX)),
         usage: vertexUsage | GPUBufferUsage.STORAGE,
-      });
+      }));
       if (codec!.encodeExpandFlatVertices(
         device, getEncoder(), meshDataArray, vertexCount, dstVertex,
         { origin: merged.origin, quantMin: quantFrame?.quantMin, internAll: options.copySource === true },
         transient, retired,
       )) {
-        vertexBuffer = track(dstVertex);
+        vertexBuffer = dstVertex;
         if (quantFrame) quantized = { min: quantFrame.quantMin, step: quantFrame.step };
         vertexExpanded = true;
         encodedAny = true;
       } else {
+        allocated.pop();
         dstVertex.destroy();
       }
     }
@@ -183,14 +184,15 @@ export function createSceneBatch(
     const indexUsage = GPUBufferUsage.INDEX | (options.copySource ? GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE : 0) | arenaUsage;
     let indexBuffer: GPUBuffer | null = null;
     if (useGpuExpand && merged.indices.length > 0) {
-      const dstIndex = device.createBuffer({
+      const dstIndex = track(device.createBuffer({
         size: Math.max(4, merged.indices.length * 4),
         usage: indexUsage | GPUBufferUsage.STORAGE,
-      });
+      }));
       if (codec!.encodeExpandFlatIndices(device, getEncoder(), meshDataArray, merged.indices.length, dstIndex, transient, retired)) {
-        indexBuffer = track(dstIndex);
+        indexBuffer = dstIndex;
         encodedAny = true;
       } else {
+        allocated.pop();
         dstIndex.destroy();
       }
     }
@@ -230,14 +232,15 @@ export function createSceneBatch(
       );
       if (lodIndices) {
         if (useGpuExpand && lodIndices.length > 0 && vertexCount <= 65536) {
-          const dstLod = device.createBuffer({
+          const dstLod = track(device.createBuffer({
             size: Math.max(4, lodIndices.length * 4),
             usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | arenaUsage,
-          });
+          }));
           if (codec!.encodeExpandSingleIndexArray(device, getEncoder(), lodIndices, dstLod, transient, retired, false)) {
-            lod1IndexBuffer = track(dstLod);
+            lod1IndexBuffer = dstLod;
             encodedAny = true;
           } else {
+            allocated.pop();
             dstLod.destroy();
           }
         }

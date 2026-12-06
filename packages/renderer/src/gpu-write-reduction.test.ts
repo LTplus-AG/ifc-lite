@@ -192,8 +192,6 @@ describe('GPU write reduction pipeline', () => {
     const dev = renderer['device'] as unknown as { init: () => Promise<void> };
     dev.init = async () => { throw new Error('preload-only'); };
     await renderer.init().catch(() => {});
-    // Allow microtasks from parallel preload promise to settle.
-    await new Promise((r) => setTimeout(r, 20));
     renderer.destroy();
   });
 
@@ -261,6 +259,12 @@ describe('GPU write reduction pipeline', () => {
     const written = indexWrites.reduce((s, w) => s + w.bytes, 0);
     assert.ok(written < rawIndexBytes, `expected GPU rebase uploads (${written} B) < raw u32 indices (${rawIndexBytes} B)`);
     assert.ok(mock.writes.every((w) => w.bytes !== rawIndexBytes), 'must not re-upload full u32 index array');
+    const paramW = mock.writes.find((w) => w.label === 'index-rebase-params');
+    assert.ok(paramW, 'uploads index rebase parameter block');
+    const params = new Uint32Array(paramW.data.buffer, paramW.data.byteOffset, 4);
+    assert.equal(params[0], 36, 'second fragment writes starting at dstOffset 36');
+    assert.equal(params[1], 36, 'second fragment rebases 36 indices');
+    assert.equal(params[2], 24, 'second fragment adds baseVertex 24');
   });
 
   it('compresses instanced templates and axis-aligned vs affine occurrence records in one shard submit', () => {
@@ -420,11 +424,12 @@ describe('GPU write reduction pipeline', () => {
   it('patches f32 tie-to-even +0.5 quantization rounding boundaries to stay bit-identical to quantizeInterleaved', () => {
     const mock = createComputeMockDevice();
     const tieX = Math.fround((0.5 - 2 ** -25) / 1024);
+    const halfX = Math.fround(0.5 / 1024);
     const b1 = makeBox(31, 0, 0, 0);
     const b2 = makeBox(32, 0, 2, 0);
-    // Vertex 0 stays at x=0 (so quantMin.x === 0); vertex 1 sits on the f32 tie-to-even +0.5 boundary.
-    b1.positions[3] = tieX;
-    b2.positions[3] = tieX;
+    // Vertex 0 stays at x=0 (quantMin.x === 0); vertex 1 sits just below half-step, vertex 2 sits at exact half-step.
+    b1.positions[3] = tieX; b1.positions[6] = halfX;
+    b2.positions[3] = tieX; b2.positions[6] = halfX;
     const meshes = [b1, b2];
     const cpuMerged = mergeGeometry(meshes, [0, 0, 0]);
     const cpuQuant = quantizeInterleaved(cpuMerged.vertexData, 7);
@@ -574,13 +579,69 @@ describe('GPU write reduction pipeline', () => {
 
     // Snapshot capture (onMerged) on an f32 batch uses CPU upload so captured bytes match GPU bit-for-bit.
     mock.resetCounters();
-    let capturedLen = 0;
-    createSceneBatch([m], GREY, mock.device, fakePipeline, {
+    let capturedBytes: Uint8Array | null = null;
+    const snapBatch = createSceneBatch([m], GREY, mock.device, fakePipeline, {
       id: 2, colorKey: 'f32-snap', origin: [0, 0, 0], quantized: 'off', lod: false,
-      onMerged: (bytes) => { capturedLen = bytes.vertexData.byteLength; },
+      onMerged: (bytes) => {
+        const view = bytes.vertexData;
+        capturedBytes = new Uint8Array(view instanceof ArrayBuffer ? view : view.buffer, view instanceof ArrayBuffer ? 0 : view.byteOffset, view.byteLength);
+      },
     }, 'f32-snap');
-    assert.equal(capturedLen, 24 * 28);
+    assert.ok(capturedBytes, 'captures snapshot vertex payload');
+    assert.equal(capturedBytes.byteLength, 24 * 28);
+    const vbWrite = mock.writes.find((w) => w.buffer === (snapBatch.vertexBuffer as unknown));
+    assert.ok(vbWrite, 'uploads f32 vertex buffer directly from CPU');
+    assert.deepEqual(capturedBytes, vbWrite.data, 'captured snapshot vertex bytes must equal GPU vertex buffer bytes');
     assert.ok(!mock.dispatches.some((d) => d.pass === 'vert-expand-f32-pass'), 'skips oct16 lossy f32 normal expand when capturing snapshot');
+  });
+
+  it('retires failed template buffers until after submit and rolls back keyed grow if submit fails', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    // Seed a keyed template with 16 occurrences (fills initial capacity = 16).
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 16, false, 'grow-key'), 0);
+    const liveBefore = scene['instancedTemplates'][0]!;
+    const origBuf = liveBefore.instanceBuffer as unknown as MockBuffer;
+    assert.equal(liveBefore.instanceCount, 16);
+
+    // Next shard grows 'grow-key' AND includes a plain template whose index buffer creation throws
+    // AFTER its vertex buffer has already been bound to the shared encoder.
+    mock.resetCounters();
+    const origCreate = mock.device.createBuffer.bind(mock.device);
+    const boundBeforeSubmit: MockBuffer[] = [];
+    const origSubmit = mock.device.queue.submit.bind(mock.device.queue);
+    let destroyedAtSubmit = false;
+    mock.device.queue.submit = (cbs) => {
+      for (const b of boundBeforeSubmit) if (b.destroyed) destroyedAtSubmit = true;
+      return origSubmit(cbs);
+    };
+    mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
+      if (desc.label === 'inst-tpl-ib') throw new Error('boom-plain-ib');
+      const buf = origCreate(desc);
+      if (desc.label === 'inst-tpl-vb') boundBeforeSubmit.push(buf as unknown as MockBuffer);
+      return buf;
+    };
+    const mixed = makeInstancedShard(1, 2, false, 'grow-key');
+    const plain = makeInstancedShard(1, 2, false);
+    const combined = {
+      templates: [...mixed.templates, ...plain.templates],
+      instances: [...mixed.instances, ...plain.instances.map((inst) => ({ ...inst, templateIndex: 1, entityId: inst.entityId + 5000 }))],
+      templateKeys: ['grow-key', ''],
+    } as unknown as DecodedInstancedShard;
+    assert.throws(() => scene.addInstancedShard(mock.device, combined, 0), /boom-plain-ib/);
+    assert.equal(destroyedAtSubmit, false, 'must not destroy a buffer already bound in the shared batch encoder before submit');
+    assert.equal(boundBeforeSubmit[0]?.destroyed, true, 'retired failed vertex buffer is destroyed after submit');
+    assert.equal(origBuf.destroyed, true, 'committed grow destroys old backing after copy submit');
+
+    // Now test submit failure during grow: old live backing must stay alive and be restored.
+    mock.device.createBuffer = origCreate;
+    const preFailBuf = liveBefore.instanceBuffer as unknown as MockBuffer;
+    const preFailCount = liveBefore.instanceCount;
+    mock.device.queue.submit = () => { throw new Error('boom-submit'); };
+    assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(1, 20, false, 'grow-key'), 0), /boom-submit/);
+    assert.equal(liveBefore.instanceBuffer as unknown, preFailBuf, 'restores original live instanceBuffer when grow submit fails');
+    assert.equal(preFailBuf.destroyed, false, 'keeps original live instanceBuffer alive on submit failure');
+    assert.equal(liveBefore.instanceCount, preFailCount, 'restores pre-grow instanceCount on submit failure');
   });
 
   it('flushes already-registered templates in addInstancedShard when a later template throws', () => {
@@ -617,5 +678,8 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(tailWrite, 'writes appended anchor tail');
     assert.equal(tailWrite.offset, 6 * 24, 'writes at appended slot byte offset');
     assert.equal(tailWrite.bytes, 4 * 24, 'uploads only the 4 appended anchors, not all 10');
+    const tailF32 = new Float32Array(tailWrite.data.buffer, tailWrite.data.byteOffset, 6);
+    assert.equal(tailF32[0], 5_000_006, 'first appended anchor preserves high X');
+    assert.equal(tailF32[3], 0.015625, 'first appended anchor preserves low X f64 residual');
   });
 });

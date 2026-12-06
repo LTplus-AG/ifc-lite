@@ -58,6 +58,8 @@ export class InstancedUploadBatch {
   private encoder: GPUCommandEncoder | null = null;
   readonly transient: GPUBuffer[] = [];
   readonly retired: GPUBuffer[] = [];
+  readonly onCommitted: Array<() => void> = [];
+  readonly onSubmitFailed: Array<() => void> = [];
   private encoded = false;
 
   constructor(readonly device: GPUDevice) {}
@@ -69,31 +71,46 @@ export class InstancedUploadBatch {
 
   /** Submit all recorded expansions in one queue submit and destroy transient staging buffers. */
   finish(): void {
-    if (this.encoder && this.encoded) {
-      this.device.queue.submit([this.encoder.finish()]);
+    try {
+      if (this.encoder && this.encoded) {
+        this.device.queue.submit([this.encoder.finish()]);
+      }
+    } catch (err) {
+      releaseTopologyDict(this.device);
+      this.disposeStaging(false);
+      throw err;
     }
-    this.disposeStaging();
+    this.disposeStaging(true);
   }
 
   /** Flush already-encoded templates/prefix copies before disposing staging on shard error. */
   abort(): void {
+    let submitted = true;
     try {
       if (this.encoder && this.encoded) {
         this.device.queue.submit([this.encoder.finish()]);
       }
     } catch {
-      // swallow-ok: original upload error is rethrown by caller; reset dict on submit failure
+      // swallow-ok: original upload error is rethrown by caller; reset dict & restore live slots
+      submitted = false;
       releaseTopologyDict(this.device);
     } finally {
-      this.disposeStaging();
+      this.disposeStaging(submitted);
     }
   }
 
-  private disposeStaging(): void {
+  private disposeStaging(submitted: boolean): void {
     for (const b of this.transient) b.destroy();
     for (const b of this.retired) b.destroy();
     this.transient.length = 0;
     this.retired.length = 0;
+    if (submitted) {
+      for (const fn of this.onCommitted) fn();
+    } else {
+      for (let i = this.onSubmitFailed.length - 1; i >= 0; i--) this.onSubmitFailed[i]!();
+    }
+    this.onCommitted.length = 0;
+    this.onSubmitFailed.length = 0;
     this.encoder = null;
     this.encoded = false;
   }
@@ -168,8 +185,8 @@ export function createExpandedTemplateVertexBuffer(
     if (ownBatch) active.finish();
     return dst;
   } catch (err) {
-    dst.destroy();
-    if (ownBatch) active.abort();
+    if (batch) batch.retired.push(dst);
+    else { dst.destroy(); active.abort(); }
     throw err;
   }
 }
@@ -201,8 +218,8 @@ export function createExpandedTemplateIndexBuffer(
     if (ownBatch) active.finish();
     return dst;
   } catch (err) {
-    dst.destroy();
-    if (ownBatch) active.abort();
+    if (batch) batch.retired.push(dst);
+    else { dst.destroy(); active.abort(); }
     throw err;
   }
 }

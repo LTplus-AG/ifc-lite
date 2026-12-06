@@ -35,6 +35,7 @@ const QUANTITY_UNITS: Record<QuantityType, string> = {
   [QuantityType.Weight]: 'kg',
   [QuantityType.Count]: '',
   [QuantityType.Time]: 's',
+  [QuantityType.Number]: '',
 };
 
 const { Length: Len, Area, Volume: Vol, Weight: Wt } = QuantityType;

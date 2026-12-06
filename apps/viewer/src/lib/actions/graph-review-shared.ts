@@ -129,7 +129,7 @@ export function graphReviewDigest(review: { proposal: unknown; approved: Readonl
 }
 
 interface ReceiptReview<W, TPrior> {
-  proposal: { modelId: string; title: string; operations: ReadonlyArray<{ op: string }> };
+  proposal: { modelId: string; title: string; operations: ReadonlyArray<{ op: ModelChangeReceipt['applied'][number]['op'] }> };
   approved: ReadonlySet<number>;
   snapshot: { records: ReadonlyArray<TPrior> };
   delta: unknown;
@@ -145,7 +145,7 @@ interface GlobalIdContext<W, TPrior> {
   view: MutablePropertyView;
 }
 
-export function commitReviewedGraphReceipt<W extends { index: number; expressId?: number }, TPrior extends { expressId: number }>(
+export function commitReviewedGraphReceipt<W extends { index: number; expressId?: number | null }, TPrior extends { expressId: number }>(
   store: StoreApi<ViewerState>,
   review: ReceiptReview<W, TPrior>,
   kind: ModelChangeReceipt['kind'],

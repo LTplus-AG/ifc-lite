@@ -6,9 +6,12 @@
  * `queue_ref.fail_fast_jobs` must name exactly the jobs whose failure fails
  * the required aggregate `Build + WASM + Rust + Node` (test.yml job `test`):
  * every job in its `needs:` that its "Gate on dependencies" step judges, as
- * Actions names it. A job added to `needs:` without a policy entry would only
- * lose the speed-up; an advisory or continue-on-error job in the list would
- * eject PRs for failures that never fail the aggregate. Both fail here.
+ * Actions names them. That list is pinned in `FAIL_FAST_JOBS`
+ * (test/fixtures/fail-fast-jobs.ts); the committed policy key must be absent
+ * (fail fast off) or equal to it. A job added to `needs:` without an entry
+ * would only lose the speed-up; an advisory or continue-on-error job in the
+ * list would eject PRs for failures that never fail the aggregate. Both fail
+ * here.
  */
 
 import { readFileSync } from 'node:fs';
@@ -19,7 +22,8 @@ import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 
 import { jobNameMatches } from '../src/core/glob.js';
-import { POLICY } from './helpers.js';
+import { FAIL_FAST_JOBS } from './fixtures/fail-fast-jobs.js';
+import { POLICY, POLICY_TEXT } from './helpers.js';
 
 const WORKFLOWS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.github', 'workflows');
 const AGGREGATE_ID = 'test';
@@ -96,7 +100,13 @@ function expectedPatterns(): string[] {
 }
 
 describe('queue_ref.fail_fast_jobs against test.yml', () => {
-  const policy = POLICY.queueRef.failFastJobs;
+  const policy = FAIL_FAST_JOBS;
+
+  it('the committed policy leaves the key out (fail fast off) or sets it to exactly FAIL_FAST_JOBS', () => {
+    const raw = (parseYaml(POLICY_TEXT) as { queue_ref: Record<string, unknown> }).queue_ref.fail_fast_jobs;
+    if (raw === undefined) expect(POLICY.queueRef.failFastJobs).toEqual([]);
+    else expect(POLICY.queueRef.failFastJobs).toEqual(FAIL_FAST_JOBS);
+  });
 
   it('reads the aggregate the policy requires', () => {
     expect(aggregate.name).toBe(AGGREGATE_NAME);
@@ -106,7 +116,7 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
     expect(excusedByGate()).toEqual(['native-adapter-reuse', 'native-adapter-verdict']);
   });
 
-  it('lists exactly the jobs the aggregate gates, in needs: order', () => {
+  it('FAIL_FAST_JOBS lists exactly the jobs the aggregate gates, in needs: order', () => {
     expect(policy).toEqual(expectedPatterns());
   });
 

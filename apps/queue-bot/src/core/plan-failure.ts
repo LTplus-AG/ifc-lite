@@ -45,6 +45,9 @@ import type { BatchMemory, FailureRecord, JobState, Verdict } from './world.js';
 
 export type FailedResult = Extract<BatchResult, { state: 'failed' }>;
 
+/** Key prefix of the records fail fast (plan-fail-fast.ts) keeps in `batch.failures`: `early:<runId>#<attempt>`. */
+export const EARLY_KEY_PREFIX = 'early:';
+
 /** Refused rerun requests for one run before its failure is handled without a rerun. */
 export const MAX_RERUN_REFUSALS = 3;
 
@@ -234,6 +237,17 @@ export function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: Pick<Fail
 }
 
 function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
+  // Fail fast (plan-fail-fast.ts) may already have asked about this same run attempt
+  // while it was going: one question per failure, so its decision is reused, never
+  // asked twice. Only an `unknown` result reuses it; any other class is judged as before.
+  const early = b.failures?.[EARLY_KEY_PREFIX + key];
+  if (early?.action === 'decide' && early.decisionId) {
+    const id = early.decisionId;
+    (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
+    const verdict = decisionVerdict(ctx, id);
+    if (verdict === null) return 'keep';
+    return act(ctx, b, result, key, { class: verdictClass(verdict), rule: `classify_unknown ${id} answered ${verdict}` });
+  }
   const hp = ctx.policy.hooks.classifyUnknown;
   const culprit = b.entries.find((e) => !e.merged);
   // Kill switch on (or unknown): nobody can answer, take the default now.

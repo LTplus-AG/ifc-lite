@@ -10,7 +10,8 @@ import { GitHubApiError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
-import { POLICY } from '../helpers.js';
+import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
+import { POLICY, POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness, sha, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
@@ -530,7 +531,9 @@ describe('readWorld', () => {
   it('spends the next excerpts on failed fail-fast jobs (queue_ref.fail_fast_jobs), before any other failed job', async () => {
     const { gh, client } = harness();
     const tip = sha('tip1');
-    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
+    const withFailFast = POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    expect(withFailFast).not.toBe(POLICY_TEXT);
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
     gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } });
     const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
     gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {

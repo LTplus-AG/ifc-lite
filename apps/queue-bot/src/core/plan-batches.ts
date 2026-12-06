@@ -221,8 +221,9 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         kept.push(b);
         continue;
       }
-      // Fail fast: a job the aggregate gates failed for real before the aggregate reported (plan-fail-fast.ts).
-      if (result.state === 'pending' && handleEarlyFailure(ctx, b) === 'discard') {
+      // Fail fast: a job the aggregate gates failed for real before the aggregate reported
+      // (plan-fail-fast.ts). Bottom batch only: a stacked batch holds the PRs below it.
+      if (result.state === 'pending' && !prev && handleEarlyFailure(ctx, b) === 'discard') {
         discard(ctx, b);
         broken = true;
         continue;

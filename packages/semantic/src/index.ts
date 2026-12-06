@@ -19,7 +19,3 @@ export type { BindingMapping } from './projection.js';
 export { recordsFromGraph } from './graph.js';
 export { DEFAULT_RESOURCE_URI_CONFIG, assertResourceUriIdentityConfig, resourceUriForGlobalId, createResourceUriStrategy } from './uri-resolver.js';
 export type { ResourceUriIdentityConfig } from './uri-resolver.js';
-export { compileShaclShapes } from './shacl-compiler.js';
-export type { CompiledShaclCheck, CompiledShaclProgram } from './shacl-compiler.js';
-export { evaluateSemanticRules, setCompiledSemanticWasmModule } from './rule-runner.js';
-export type { SemanticRuleEvalOptions } from './rule-runner.js';

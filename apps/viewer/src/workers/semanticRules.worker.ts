@@ -10,7 +10,7 @@
  * worker immediately without poisoning future invocations.
  */
 
-import { evaluateSemanticRules } from '@ifc-lite/semantic';
+import { evaluateSemanticRules } from '@ifc-lite/semantic/rules';
 import type { SemanticRuleRequest, SemanticRuleResult } from '@ifc-lite/sandbox';
 
 export interface SemanticRulesWorkerRequest {

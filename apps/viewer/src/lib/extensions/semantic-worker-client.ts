@@ -53,10 +53,10 @@ export function createSemanticWorkerRunner(
   options: SemanticWorkerClientOptions = {},
 ): SemanticRuleRunner {
   const factory = options.workerFactory ?? defaultWorkerFactory;
-  const maxConcurrent = Math.min(
-    Math.max(1, Math.floor(options.maxConcurrent ?? HOST_MAX_CONCURRENT_SEMANTIC_WORKERS)),
-    HOST_MAX_CONCURRENT_SEMANTIC_WORKERS,
-  );
+  const rawMax = options.maxConcurrent;
+  const maxConcurrent = typeof rawMax === 'number' && Number.isFinite(rawMax)
+    ? Math.min(Math.max(1, Math.floor(rawMax)), HOST_MAX_CONCURRENT_SEMANTIC_WORKERS)
+    : HOST_MAX_CONCURRENT_SEMANTIC_WORKERS;
 
   return (request: SemanticRuleRequest, signal?: AbortSignal): Promise<SemanticRuleResult> => {
     if (signal?.aborted) {
@@ -137,16 +137,25 @@ export function createSemanticWorkerRunner(
 
 let sharedBrowserRunner: SemanticRuleRunner | undefined;
 
+interface SemanticRulesModule {
+  evaluateSemanticRules: (
+    request: SemanticRuleRequest,
+    options?: { signal?: AbortSignal },
+  ) => Promise<SemanticRuleResult>;
+}
+
 /**
  * Default host runner: uses a disposable Web Worker whenever `Worker` exists
- * (browser / viewer), and falls back to lazy `@ifc-lite/semantic` evaluation
- * in worker-less Node test environments.
+ * (browser / viewer), and falls back to lazy `@ifc-lite/semantic/rules` evaluation
+ * in worker-less Node test environments without pulling the rules compiler into
+ * the viewer's eager browser bundle.
  */
 export const defaultSemanticRuleRunner: SemanticRuleRunner = async (request, signal) => {
   if (typeof Worker !== 'undefined') {
     sharedBrowserRunner ??= createSemanticWorkerRunner();
     return sharedBrowserRunner(request, signal);
   }
-  const { evaluateSemanticRules } = await import('@ifc-lite/semantic');
-  return evaluateSemanticRules(request, { signal });
+  const rulesSpecifier = '@ifc-lite/semantic/rules';
+  const mod = await (import(/* @vite-ignore */ rulesSpecifier) as Promise<SemanticRulesModule>);
+  return mod.evaluateSemanticRules(request, { signal });
 };

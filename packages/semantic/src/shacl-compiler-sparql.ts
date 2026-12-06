@@ -18,6 +18,31 @@ function isIdentChar(ch: string | undefined): boolean {
   return ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 }
 
+/**
+ * If `source[start]` opens a valid SPARQL `IRIREF` token (`<...>`), return the
+ * index of its closing `>`. Otherwise return `-1` (e.g., comparison `<` / `<=`).
+ */
+function matchIriRefEnd(source: string, start: number): number {
+  if (source[start + 1] === '=') return -1;
+  let j = start + 1;
+  while (j < source.length) {
+    const code = source.charCodeAt(j);
+    const c = source[j];
+    if (c === '>') {
+      if (source[j + 1] === '=') return -1;
+      const inner = source.slice(start + 1, j);
+      if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(inner)) return j;
+      if (!/[?$=()&|!,;]/.test(inner)) return j;
+      return -1;
+    }
+    if (code <= 0x20 || c === '<' || c === '"' || c === '{' || c === '}' || c === '|' || c === '^' || c === '`' || c === '\\') {
+      return -1;
+    }
+    j += 1;
+  }
+  return -1;
+}
+
 /** Rewrite `$this` -> `?this` and optionally `$PATH`/`?PATH` -> `<pathIri>` outside strings, IRIs, and comments. */
 function rewriteSparqlVars(source: string, pathIri?: string): string {
   let out = '';
@@ -25,10 +50,14 @@ function rewriteSparqlVars(source: string, pathIri?: string): string {
   while (i < source.length) {
     const ch = source[i];
     if (ch === '<') {
-      const end = source.indexOf('>', i + 1);
-      if (end === -1) { out += source.slice(i); break; }
-      out += source.slice(i, end + 1);
-      i = end + 1;
+      const end = matchIriRefEnd(source, i);
+      if (end !== -1) {
+        out += source.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+      out += ch;
+      i += 1;
     } else if (ch === '"' || ch === "'") {
       const triple = source.slice(i, i + 3) === ch.repeat(3);
       const quote = triple ? ch.repeat(3) : ch;
@@ -66,9 +95,12 @@ function findExecutableWhereBrace(source: string): number {
   while (i < source.length) {
     const ch = source[i];
     if (ch === '<') {
-      const end = source.indexOf('>', i + 1);
-      if (end === -1) return -1;
-      i = end + 1;
+      const end = matchIriRefEnd(source, i);
+      if (end !== -1) {
+        i = end + 1;
+        continue;
+      }
+      i += 1;
     } else if (ch === '"' || ch === "'") {
       const triple = source.slice(i, i + 3) === ch.repeat(3);
       const quote = triple ? ch.repeat(3) : ch;

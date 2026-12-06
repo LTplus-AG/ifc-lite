@@ -222,15 +222,16 @@ SELECT $this WHERE { $this <urn:p> ?v }""" ] .
     `);
     expect(commentWhere.checks[0].query).toMatch(/SELECT \?this WHERE \{ \{ SELECT DISTINCT \?this/);
 
-    // $PATH resolved on targeted sh:PropertyShape and rejected on sh:NodeShape
+    // $PATH resolved on targeted sh:PropertyShape (even after comparison `<` operator) and rejected on sh:NodeShape
     const propPathSparql = compileShaclShapes(`${PREFIXES}
       ex:PropSparql a sh:PropertyShape ;
         sh:targetNode ex:w1 ;
         sh:path ex:height ;
-        sh:sparql [ sh:select "SELECT $this WHERE { $this $PATH ?v . FILTER(?v < 0) }" ] .
+        sh:sparql [ sh:select "SELECT $this (?a < ?b AS ?cmp) WHERE { $this <urn:flag> ?n . FILTER(?n < 5) $this $PATH ?v . FILTER(?v > 15) }" ] .
     `);
     expect(propPathSparql.checks[0].query).toContain('<https://example.invalid/code#height>');
     expect(propPathSparql.checks[0].query).not.toContain('$PATH');
+    expect(propPathSparql.checks[0].query).toMatch(/WHERE \{ \{ SELECT DISTINCT \?this/);
 
     expect(() => compileShaclShapes(`${PREFIXES}
       ex:NodePathSparql a sh:NodeShape ;

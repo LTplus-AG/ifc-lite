@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ExtensionRuntime, type Bundle, type InstalledExtensionRecord } from '@ifc-lite/extensions';
 import { createBimContext } from '@ifc-lite/sdk';
-import { evaluateSemanticRules, setCompiledSemanticWasmModule } from '@ifc-lite/semantic';
+import { evaluateSemanticRules, setCompiledSemanticWasmModule } from '@ifc-lite/semantic/rules';
 import type { SemanticRuleRunner } from '@ifc-lite/sandbox';
 import { LocalBackend } from '@/sdk/local-backend';
 import { useViewerStore } from '@/store';
@@ -262,4 +262,30 @@ test('createSemanticWorkerRunner enforces concurrent worker admission cap and re
   await assert.rejects(p2, /cancelled/);
   await assert.rejects(p3, /cancelled/);
   assert.equal(terminated, 3);
+
+  // Non-finite maxConcurrent (NaN) must still enforce the host cap (2), not bypass it.
+  let nanCreated = 0;
+  const nanRunner = createSemanticWorkerRunner({
+    maxConcurrent: Number.NaN,
+    workerFactory: () => {
+      nanCreated += 1;
+      return {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage() {},
+        terminate() {},
+      };
+    },
+  });
+  const n1 = new AbortController();
+  const n2 = new AbortController();
+  const np1 = nanRunner(req, n1.signal);
+  const np2 = nanRunner(req, n2.signal);
+  await assert.rejects(nanRunner(req), /Too many concurrent semantic rule evaluations/);
+  assert.equal(nanCreated, 2);
+  n1.abort();
+  n2.abort();
+  await assert.rejects(np1, /cancelled/);
+  await assert.rejects(np2, /cancelled/);
 });

@@ -45,11 +45,17 @@ pub fn canonical_decimal_or_integer(lex: &str, integer: bool) -> Option<String> 
     let a = if trimmed_int.is_empty() { "0" } else { trimmed_int };
     let b = frac_part.map_or("", |f| f.trim_end_matches('0'));
     let magnitude = if b.is_empty() {
-        a.to_string()
+        if integer {
+            a.to_string()
+        } else {
+            format!("{a}.0")
+        }
     } else {
         format!("{a}.{b}")
     };
-    if negative && magnitude != "0" {
+    if negative && a == "0" && b.is_empty() {
+        Some(magnitude)
+    } else if negative {
         Some(format!("-{magnitude}"))
     } else {
         Some(magnitude)

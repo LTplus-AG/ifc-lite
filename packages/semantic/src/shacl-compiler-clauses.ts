@@ -54,15 +54,19 @@ export function assertSupportedShapePredicates(
 }
 
 const DIRECT_CASTABLE_XSD = new Set([
-  XSD + 'integer', XSD + 'decimal', XSD + 'double', XSD + 'float',
-  XSD + 'boolean', XSD + 'dateTime', XSD + 'date',
+  XSD + 'double', XSD + 'float', XSD + 'boolean', XSD + 'dateTime', XSD + 'date',
 ]);
 
-const INTEGER_SUBTYPE_BOUNDS: Record<string, [string | null, string | null]> = {
-  [XSD + 'nonNegativeInteger']: ['0', null],
-  [XSD + 'positiveInteger']: ['1', null],
-  [XSD + 'nonPositiveInteger']: [null, '0'],
-  [XSD + 'negativeInteger']: [null, '-1'],
+const LEXICAL_REGEX_XSD: Record<string, string> = {
+  [XSD + 'integer']: '^[+-]?[0-9]+$',
+  [XSD + 'decimal']: '^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)$',
+  [XSD + 'nonNegativeInteger']: '^(\\+?[0-9]+|-0+)$',
+  [XSD + 'positiveInteger']: '^\\+?0*[1-9][0-9]*$',
+  [XSD + 'nonPositiveInteger']: '^(-[0-9]+|\\+?0+)$',
+  [XSD + 'negativeInteger']: '^-0*[1-9][0-9]*$',
+};
+
+const SIGNED_I64_SUBTYPE_BOUNDS: Record<string, [string, string]> = {
   [XSD + 'byte']: ['-128', '127'],
   [XSD + 'short']: ['-32768', '32767'],
   [XSD + 'int']: ['-2147483648', '2147483647'],
@@ -70,21 +74,25 @@ const INTEGER_SUBTYPE_BOUNDS: Record<string, [string | null, string | null]> = {
   [XSD + 'unsignedByte']: ['0', '255'],
   [XSD + 'unsignedShort']: ['0', '65535'],
   [XSD + 'unsignedInt']: ['0', '4294967295'],
-  [XSD + 'unsignedLong']: ['0', '18446744073709551615'],
 };
 
 function datatypeValidExpr(v: string, dtIri: string, dtTerm: string): string {
   const base = `isLiteral(${v}) && DATATYPE(${v}) = ${dtTerm}`;
-  if (DIRECT_CASTABLE_XSD.has(dtIri)) {
-    return `${base} && COALESCE(ISLITERAL(<${dtIri}>(STR(${v}))), false)`;
+  const regex = LEXICAL_REGEX_XSD[dtIri];
+  if (regex) {
+    return `${base} && REGEX(STR(${v}), ${JSON.stringify(regex)})`;
   }
-  const intBounds = INTEGER_SUBTYPE_BOUNDS[dtIri];
+  if (dtIri === XSD + 'unsignedLong') {
+    const dec = `<${XSD}decimal>(STR(${v}))`;
+    return `${base} && REGEX(STR(${v}), "^(\\\\+?[0-9]+|-0+)$") && COALESCE(${dec} >= 0.0 && ${dec} <= 18446744073709551615.0, false)`;
+  }
+  const intBounds = SIGNED_I64_SUBTYPE_BOUNDS[dtIri];
   if (intBounds) {
     const cast = `<${XSD}integer>(STR(${v}))`;
-    const checks = [`ISLITERAL(${cast})`];
-    if (intBounds[0] !== null) checks.push(`${cast} >= ${intBounds[0]}`);
-    if (intBounds[1] !== null) checks.push(`${cast} <= ${intBounds[1]}`);
-    return `${base} && COALESCE(${checks.join(' && ')}, false)`;
+    return `${base} && REGEX(STR(${v}), "^[+-]?[0-9]+$") && COALESCE(${cast} >= ${intBounds[0]} && ${cast} <= ${intBounds[1]}, false)`;
+  }
+  if (DIRECT_CASTABLE_XSD.has(dtIri)) {
+    return `${base} && COALESCE(ISLITERAL(<${dtIri}>(STR(${v}))), false)`;
   }
   return base;
 }

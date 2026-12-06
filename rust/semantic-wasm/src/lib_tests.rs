@@ -7,10 +7,11 @@ use crate::graph::{BoundedGraph, ConstructOptions, ReturnTriplesMode};
 
 #[test]
 fn canonicalizes_xsd_decimals_and_integers() {
-    assert_eq!(canonical_decimal_or_integer("07.000", false).as_deref(), Some("7"));
-    assert_eq!(canonical_decimal_or_integer("-0.00", false).as_deref(), Some("0"));
+    assert_eq!(canonical_decimal_or_integer("07.000", false).as_deref(), Some("7.0"));
+    assert_eq!(canonical_decimal_or_integer("-0.00", false).as_deref(), Some("0.0"));
     assert_eq!(canonical_decimal_or_integer("+001.9580", false).as_deref(), Some("1.958"));
     assert_eq!(canonical_decimal_or_integer("0042", true).as_deref(), Some("42"));
+    assert_eq!(canonical_decimal_or_integer("-0", true).as_deref(), Some("0"));
     assert_eq!(canonical_decimal_or_integer("1.5", true), None);
     assert_eq!(canonical_decimal_or_integer("abc", false), None);
 }

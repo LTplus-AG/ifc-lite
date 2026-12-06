@@ -96,18 +96,21 @@ function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): M
   const renamed = new Set<number>();
   if (!view) return { edits: 'none', renamed };
   const retyped = view.getTypeMutations();
-  let links = false;
+  let links = false, relabelled = false;
   for (const change of view.getEffectiveChanges()) {
     if (inert(change)) continue;
     const { entityId } = change;
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
     const kind = editKind(store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,
       retyped.get(entityId)?.newType);
+    if (kind === 'none') continue;
     // Keep walking after a link edit: a source-less store still needs every renamed id.
-    if (kind === 'links') links = true;
     if (kind === 'names') renamed.add(entityId);
+    // Renaming a set, layer or relationship moves no layer, but its name may label a member.
+    else if (change.kind === 'attribute' && change.name === 'Name') relabelled = true;
+    else links = true;
   }
-  return { edits: links ? 'links' : renamed.size ? 'names' : 'none', renamed };
+  return { edits: links ? 'links' : renamed.size || relabelled ? 'names' : 'none', renamed };
 }
 
 /** Presets of one model at one mutation revision. A model without material edits keeps them across unrelated edits. */
@@ -209,21 +212,32 @@ export function createPhotorealPresetLookup(
   };
 }
 
-/** Sum of every model's mutation revision; a change means a material may have been edited. */
-export function photorealEditRevision(): number {
-  let revision = 0;
-  for (const view of useViewerStore.getState().mutationViews.values()) revision += view.getMutationRevision();
-  return revision;
+const viewSerials = new WeakMap<MutablePropertyView, number>();
+let nextViewSerial = 0;
+
+/**
+ * Every model's mutation view and revision; a change means a material may have
+ * been edited. Views are told apart by instance, so swapping in a different
+ * view at the same revision still counts.
+ */
+export function photorealEditKey(): string {
+  const parts: string[] = [];
+  for (const [modelId, view] of useViewerStore.getState().mutationViews) {
+    let serial = viewSerials.get(view);
+    if (serial === undefined) viewSerials.set(view, serial = nextViewSerial++);
+    parts.push(`${modelId}:${serial}:${view.getMutationRevision()}`);
+  }
+  return parts.join('|');
 }
 
 /** Notices model edits between watch ticks, so Render re-collects presets without a geometry event. */
 export class PhotorealEditWatch {
-  private revision = photorealEditRevision();
+  private key = photorealEditKey();
 
   changed(): boolean {
-    const revision = photorealEditRevision();
-    if (revision === this.revision) return false;
-    this.revision = revision;
+    const key = photorealEditKey();
+    if (key === this.key) return false;
+    this.key = key;
     return true;
   }
 }

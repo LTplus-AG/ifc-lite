@@ -119,32 +119,36 @@ function tokenTarget(token: string): Target | undefined {
 }
 
 /** Material names repeat across thousands of elements; classify each string once. */
-const byName = new Map<string, PhotorealPresetId | undefined>();
+const byName = new Map<string, Target | undefined>();
 /** Bounds the memo across a long session of loaded and unloaded models. */
 const MAX_MEMOISED_NAMES = 4096;
 
-function presetForName(name: string): PhotorealPresetId | undefined {
+/** A name's preset, `null` when it opts out, or `undefined` when nothing matches. */
+function targetForName(name: string): Target | undefined {
   if (byName.has(name)) return byName.get(name);
   if (byName.size >= MAX_MEMOISED_NAMES) byName.clear();
   const words = tokens(name);
   const targets = words.map(tokenTarget);
   const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));
-  const preset = targets.includes(null)
-    ? undefined
+  const target = targets.includes(null)
+    ? null
     : targets.find((target): target is PhotorealPresetId => !!target && !cancelled.has(target));
-  byName.set(name, preset);
-  return preset;
+  byName.set(name, target);
+  return target;
 }
 
 /**
  * The preset implied by an element's material names, in the caller's order
  * (`IfcMaterial.Category`, a classifying term, before the free-text `Name`).
- * The first name that matches wins.
+ * The first name that matches wins, unless any name opts out: a `Glass`
+ * category does not make `Glass wool insulation` glazing.
  */
 export function photorealPresetForNames(names: Iterable<string | undefined>): PhotorealPresetId | undefined {
+  let preset: PhotorealPresetId | undefined;
   for (const name of names) {
-    const preset = name ? presetForName(name) : undefined;
-    if (preset) return preset;
+    const target = name ? targetForName(name) : undefined;
+    if (target === null) return undefined;
+    preset ??= target;
   }
-  return undefined;
+  return preset;
 }

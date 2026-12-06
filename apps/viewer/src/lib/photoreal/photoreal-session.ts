@@ -5,7 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
-import { PhotorealEditWatch, photorealEditRevision, photorealVisibility } from './photoreal-viewer-lookups.js';
+import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
 import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
@@ -293,7 +293,7 @@ export class PhotorealSession {
     const frame = this.options.renderOptions();
     const key = this.readContentKey(frame);
     const startedAt = performance.now();
-    const edits = photorealEditRevision();
+    const edits = photorealEditKey();
     const worker = this.worker;
     if (!worker) return;
     let retry = false;
@@ -305,7 +305,7 @@ export class PhotorealSession {
         onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
       });
       if (this.disposed || this.checkInvalidated()) return;
-      retry = key !== this.content.key || edits !== photorealEditRevision();
+      retry = key !== this.content.key || edits !== photorealEditKey();
       if (retry) return;
       if (data) {
         if (data.pieces === 0) {

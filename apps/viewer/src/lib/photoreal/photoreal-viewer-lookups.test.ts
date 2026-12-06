@@ -208,8 +208,10 @@ it('reads live material edits, every association, and no set it cannot open (#12
   assert.equal(kept({ expressId: 10 } as MeshData), 'timber');
   view.setAttribute(51, 'Description', 'Partition');
   assert.equal(slice(50), 'glass', 'glass over oak studs still: a description edit on the layer set moves no layer');
-  view.setAttribute(42, 'Name', 'Reassigned');
-  assert.equal(slice(50), undefined, 'an association edit reads the element whole: glass over oak studs disagree');
+  view.setAttribute(42, 'Name', 'Renamed association');
+  assert.equal(slice(50), 'glass', 'renaming an unrelated association moves no layer');
+  view.deleteEntity(52);
+  assert.equal(slice(50), undefined, 'a layer edit reads the element whole, where glass and oak disagree');
   assert.equal(slice(10), 'timber', 'and keys each element apart');
 });
 
@@ -234,5 +236,11 @@ it('notices model edits so Render re-collects presets without a geometry event (
     view.setAttribute(40, 'Name', 'Glass');
     assert.equal(watch.changed(), true);
     assert.equal(watch.changed(), false);
+    // A different view at the same revision is still a change.
+    const swapped = new MutablePropertyView(store.properties ?? null, 'edits');
+    swapped.setAttribute(40, 'Name', 'Oak');
+    assert.equal(swapped.getMutationRevision(), view.getMutationRevision());
+    useViewerStore.setState({ mutationViews: new Map([['edits', swapped]]) });
+    assert.equal(watch.changed(), true);
   } finally { useViewerStore.setState({ mutationViews: new Map() }); }
 });

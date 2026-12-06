@@ -106,7 +106,7 @@ fn collect_door_topology(
     content: &[u8],
     scanned: &mut Scanned<'_>,
     sink: &mut dyn ProcessingSink,
-    router: &GeometryRouter,
+    router: Option<&GeometryRouter>,
     spatial: bool,
 ) {
     let mut inputs = crate::door_topology::DoorTopologyInputs::default();
@@ -119,7 +119,7 @@ fn collect_door_topology(
     );
     inputs.collect_curtain_panels(&scanned.spans.aggregate_rels, &mut scanned.decoder);
     inputs.collect_boundaries(content, &mut scanned.decoder);
-    if !spatial {
+    if let Some(router) = router {
         inputs.keep_nearby_separators(router, &mut scanned.decoder);
     }
     scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
@@ -177,13 +177,20 @@ pub(super) fn resolve<'c>(
             &mut scanned.decoder,
         ))
     });
+    // Spatial probes and refused units need the original list of geometry
+    // records as evidence, even when none will be meshed.
+    let filter_nearby = req.door_topology && !req.spatial_topology && unit_scales.length_unit_refused.is_none();
+    if req.door_topology && !filter_nearby {
+        collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
+    }
+    let mut geometry_entity_count = scanned.jobs.len();
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
-    if req.door_topology {
-        collect_door_topology(content, &mut scanned, sink, &router, req.spatial_topology);
+    if filter_nearby {
+        collect_door_topology(content, &mut scanned, sink, Some(&router), false);
+        geometry_entity_count = scanned.jobs.len();
     }
-    let geometry_entity_count = scanned.jobs.len();
     tracing::info!(target: "ifc_lite_processing::processor",
         total_entities = scanned.total_entities,
         geometry_entities = geometry_entity_count,

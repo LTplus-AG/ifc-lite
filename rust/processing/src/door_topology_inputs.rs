@@ -275,6 +275,11 @@ DATA;
 #15=IFCWALL('0000000000000000000015',$,$,$,$,#4,#13,$,.PARTITIONING.);
 #16=IFCWALL('0000000000000000000016',$,$,$,$,#7,#13,$,.PARTITIONING.);
 #17=IFCWALL('0000000000000000000017',$,$,$,$,#7,$,$,.PARTITIONING.);
+#21=IFCEXTRUDEDAREASOLID(#9,#6,#8,2.);
+#22=IFCBOOLEANRESULT(.DIFFERENCE.,#10,#21);
+#23=IFCSHAPEREPRESENTATION(#11,'Body','CSG',(#22));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+#25=IFCWALL('0000000000000000000025',$,$,$,$,#7,#24,$,.PARTITIONING.);
 ENDSEC;
 END-ISO-10303-21;";
         let mut decoder = EntityDecoder::new(model);
@@ -284,7 +289,7 @@ END-ISO-10303-21;";
             openings: BTreeSet::from([14]),
             hosts: BTreeMap::from([(14, BTreeSet::from([20]))]),
             host_mesh_ids: BTreeSet::from([20]),
-            separators: BTreeSet::from([15, 16, 17]),
+            separators: BTreeSet::from([15, 16, 17, 25]),
             ..DoorTopologyInputs::default()
         };
         let router = ifc_lite_geometry::GeometryRouter::new();
@@ -292,6 +297,7 @@ END-ISO-10303-21;";
         assert!(inputs.needs_mesh(15), "nearby wall");
         assert!(!inputs.needs_mesh(16), "distant wall with known bounds");
         assert!(inputs.needs_mesh(17), "wall whose bounds could not be read");
+        assert!(inputs.needs_mesh(25), "wall whose boolean meshing can change its bounds");
         assert!(inputs.needs_mesh(20), "door host");
     }
 }

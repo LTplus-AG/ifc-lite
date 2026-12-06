@@ -30,8 +30,8 @@ impl GeometryRouter {
     }
 
     /// Conservative probe bounds in world metres for products whose bodies
-    /// consist of extrusions and subtractive clipping. Unknown bodies return
-    /// no bounds and must stay in the topology mesh pass.
+    /// consist of plain extrusions. Boolean results can move operand vertices
+    /// during snapping. Bodies without certified bounds stay in the mesh pass.
     pub fn topology_extrusion_bounds(
         &self,
         product: &DecodedEntity,
@@ -57,7 +57,9 @@ impl GeometryRouter {
                 continue;
             }
             for item in rep_items(rep, decoder).ok()? {
-                let item = extrusion_source(item, decoder)?;
+                if item.ifc_type != IfcType::IfcExtrudedAreaSolid {
+                    return None;
+                }
                 let plan = processor.lower(&item, decoder, self.tessellation_quality()).ok()?;
                 let ExtrusionPlan::Regions { regions, direction, depth, position, .. } = plan else {
                     return None;
@@ -93,16 +95,4 @@ impl GeometryRouter {
         bounds.max.iter_mut().for_each(|value| *value += pad);
         Some(bounds)
     }
-}
-
-fn extrusion_source(mut item: DecodedEntity, decoder: &mut EntityDecoder<'_>) -> Option<DecodedEntity> {
-    let mut depth = 32_u32;
-    while item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) {
-        depth = depth.checked_sub(1)?;
-        if item.enum_at(slot::IfcBooleanResult::OPERATOR) != Some("DIFFERENCE") {
-            return None;
-        }
-        item = decoder.decode_by_id(item.ref_at(slot::IfcBooleanResult::FIRST_OPERAND)?).ok()?;
-    }
-    (item.ifc_type == IfcType::IfcExtrudedAreaSolid).then_some(item)
 }

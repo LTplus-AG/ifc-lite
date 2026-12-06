@@ -122,10 +122,12 @@ function resolveProjectUnitsPerMetre({
   return 1;
 }
 
-/** First pass over source to collect max express ID, project, project aggregates, and length units. */
+/** First pass over source to collect max express ID, project, project aggregates, owner histories, and length units. */
 async function inspectSource(sourcePath, explicitSpacing) {
   let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0;
-  const aggregates = [];
+  let sawAggregateBeforeProject = false;
+  const projectAggIds = new Set();
+  const ownerHistoryIds = new Set();
   const unitAssignments = new Map();
   const siLengthUnits = new Map();
   const unknownSiPrefixes = new Map();
@@ -144,11 +146,16 @@ async function inspectSource(sourcePath, explicitSpacing) {
           unitsInContextId = parseRef(args[8]);
         }
         break;
+      case 'IFCOWNERHISTORY':
+        ownerHistoryIds.add(hdr.id);
+        break;
       case 'IFCRELAGGREGATES': {
+        if (projectId === null) {
+          sawAggregateBeforeProject = true;
+          break;
+        }
         const args = splitStepArgs(hdr.argsStr);
-        const relatingId = parseRef(args[4]);
-        const relatedIds = parseRefList(args[5]);
-        if (relatingId !== null && relatedIds.length > 0) aggregates.push({ id: hdr.id, relatingId, relatedIds });
+        if (parseRef(args[4]) === projectId && parseRefList(args[5]).length > 0) projectAggIds.add(hdr.id);
         break;
       }
       case 'IFCLOCALPLACEMENT': {
@@ -191,16 +198,22 @@ async function inspectSource(sourcePath, explicitSpacing) {
     }
   });
 
-  const projectAggIds = new Set(
-    projectId === null ? [] : aggregates.filter((a) => a.relatingId === projectId).map((a) => a.id),
-  );
+  // Only rescan when an IFCRELAGGREGATES preceded IFCPROJECT, keeping pass 1 O(1) in non-project aggregates.
+  if (sawAggregateBeforeProject && projectId !== null) {
+    await forEachDataRecord(sourcePath, (record) => {
+      const hdr = parseEntityHeader(record);
+      if (hdr?.type !== 'IFCRELAGGREGATES') return;
+      const args = splitStepArgs(hdr.argsStr);
+      if (parseRef(args[4]) === projectId && parseRefList(args[5]).length > 0) projectAggIds.add(hdr.id);
+    });
+  }
   const lengthUnitsPerMetre = explicitSpacing !== null
     ? 1
     : resolveProjectUnitsPerMetre({
       unitsInContextId, unitAssignments, siLengthUnits, unknownSiPrefixes, conversionLengthUnits, measureWithUnits,
     });
   const stride = Math.ceil((maxId + 1000) / 1_000_000) * 1_000_000;
-  return { maxId, stride, projectId, projectAggIds, rootPlacementCount, lengthUnitsPerMetre };
+  return { maxId, stride, projectId, projectAggIds, ownerHistoryIds, rootPlacementCount, lengthUnitsPerMetre };
 }
 
 function createSafeWriter(stream) {
@@ -308,7 +321,7 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
         if (tile === 0 && info.projectAggIds.has(origId)) {
           rewritten = expandProjectAggregate(record, tiles, info.stride);
         } else {
-          rewritten = rewriteStepRecord(record, offset, tile, info.projectId);
+          rewritten = rewriteStepRecord(record, offset, tile, info.projectId, info.ownerHistoryIds);
           if (tile > 0 && hdr?.type === 'IFCLOCALPLACEMENT') {
             const attached = attachRootPlacementParent(rewritten, tileParentId);
             rewritten = attached.rewritten;
@@ -336,9 +349,10 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
   }
 
   const bytes = statSync(output).size;
+  const { ownerHistoryIds: _ownerHistoryIds, ...publicInfo } = info;
   return {
     output, tiles, spacing: tileSpacing, bytes, totalLines, stride: info.stride,
-    info: { ...info, projectAggIds: [...info.projectAggIds] },
+    info: { ...publicInfo, projectAggIds: [...info.projectAggIds] },
   };
 }
 

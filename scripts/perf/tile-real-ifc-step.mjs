@@ -39,6 +39,7 @@ function isNonRootEntityType(upperType) {
     || upperType.startsWith('IFCPRESENTATION')
     || upperType.startsWith('IFCQUANTITY')
     || upperType.startsWith('IFCPHYSICAL')
+    || upperType.startsWith('IFCLIGHTSOURCE')
   ) {
     return true;
   }
@@ -153,13 +154,18 @@ export function remapGuid(orig, tile) {
   return out;
 }
 
-function hasIfcRootArgShape(record) {
+function hasIfcRootArgShape(record, ownerHistoryIds) {
   const hdr = parseEntityHeader(record);
   if (!hdr) return false;
   const args = splitStepArgs(hdr.argsStr);
   // Every IfcRoot subtype carries at least 4 attributes: (GlobalId, OwnerHistory, Name, Description)
-  // where OwnerHistory (arg 1) is `#<id>` or `$`. Non-root entities like IFCGRIDAXIS have 3 args.
-  return args.length >= 4 && /^(?:\$|#\d+)$/.test(args[1] ?? '');
+  // where OwnerHistory (arg 1) is `$` or an `#<id>` referencing an IFCOWNERHISTORY entity.
+  if (args.length < 4) return false;
+  const ownerArg = args[1] ?? '';
+  if (ownerArg === '$') return true;
+  const ownerId = parseRef(ownerArg);
+  if (ownerId === null) return false;
+  return ownerHistoryIds ? ownerHistoryIds.has(ownerId) : true;
 }
 
 /**
@@ -167,7 +173,7 @@ function hasIfcRootArgShape(record) {
  * (keeping refs to `projectId` pointed at tile 0's `IfcProject` for `tile > 0`),
  * and remap an `IfcRoot` entity's first-argument 22-char IFC GlobalId.
  */
-export function rewriteStepRecord(record, offset, tile, projectId = null) {
+export function rewriteStepRecord(record, offset, tile, projectId = null, ownerHistoryIds = null) {
   if (offset === 0) return record;
   const defMatch = /^\s*#\d+\s*=\s*([A-Za-z0-9_]+)?/.exec(record);
   const defEnd = defMatch ? defMatch[0].indexOf('=') + 1 : 0;
@@ -210,7 +216,7 @@ export function rewriteStepRecord(record, offset, tile, projectId = null) {
             const code = cand.charCodeAt(k);
             if (code >= 128 || IFC_B64_REV[code] < 0) ok = false;
           }
-          if (ok && hasIfcRootArgShape(record)) { out += `'${remapGuid(cand, tile)}'`; i = end + 1; continue; }
+          if (ok && hasIfcRootArgShape(record, ownerHistoryIds)) { out += `'${remapGuid(cand, tile)}'`; i = end + 1; continue; }
         }
       }
       inQuote = true; out += "'"; i++; continue;
@@ -377,8 +383,12 @@ export async function forEachDataRecord(filePath, onRecord) {
       }
       if (done) break;
     }
-    if (!done && inStmt && buf.trim().length > 0 && !isEndSectionStmt(buf)) {
-      await onRecord(buf.trim(), stmtLines);
+    if (!passedData) throw new Error(`DATA; section not found in ${filePath}`);
+    if (!done) {
+      const detail = inStmt && buf.trim().length > 0
+        ? `Truncated STEP record at EOF in ${filePath}`
+        : `Missing ENDSEC; terminator in ${filePath}`;
+      throw new Error(detail);
     }
   } finally {
     rl.close();

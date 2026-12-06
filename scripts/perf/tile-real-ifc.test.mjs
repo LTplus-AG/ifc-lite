@@ -43,6 +43,9 @@ DATA;
 #12=IFCWALL('0123456789abcdefghijkl''tail #1',$,'EscGuidGuard',$,$,#8,$,$,$);
 #13=IFCMATERIAL('20260101_Wall_Type_001');
 #14=IFCGRIDAXIS('20260101_Wall_Type_001',#2,.T.);
+#15=IFCCOLOURRGB($,1.,1.,1.);
+#17=IFCLIGHTSOURCEAMBIENT('0123456789abcdefghijkl',#15,$,$);
+#18=IFCRELAGGREGATES('3QuYkH5Hn1oOlgk0OYiOpA',$,$,$,#5,(#9));
 #98=IFCSITE('2agYHi$sn9YRZHYv5blz1H',$,'Site2',$,$,#5001,$,$,.ELEMENT.,$,$,$,$,$);
 /* comment before highest ID */
 #5002=IFCBUILDING('3000000000000000000003',$,'Extra',$,$,#5001,$,$,.ELEMENT.,$,$,$);
@@ -169,9 +172,12 @@ describe('tile-real-ifc CLI', () => {
       // First-arg escaped '' right after 22 chars on an IfcRoot (IFCWALL, mayHaveGuid === true) stays verbatim AND #8 shifts.
       assert.equal(byId.get(12 + s)?.args, `'0123456789abcdefghijkl''tail #1',$,'EscGuidGuard',$,$,#${8 + s},$,$,$`);
 
-      // Non-IfcRoot first-arg 22-char strings (IFCMATERIAL and IFCGRIDAXIS) are NOT hashed into GUIDs.
+      // Non-IfcRoot first-arg 22-char strings (IFCMATERIAL, IFCGRIDAXIS, IFCLIGHTSOURCEAMBIENT) are NOT hashed into GUIDs.
       assert.equal(byId.get(13 + s)?.args, "'20260101_Wall_Type_001'");
       assert.equal(byId.get(14 + s)?.args, `'20260101_Wall_Type_001',#${2 + s},.T.`);
+      assert.equal(byId.get(17 + s)?.args, `'0123456789abcdefghijkl',#${15 + s},$,$`);
+      // Non-project IFCRELAGGREGATES (#18) stays tile-local and is NOT merged into tile 0.
+      assert.equal(byId.has(18 + s), true);
 
       // Inline comment with apostrophe does not corrupt subsequent #ref shifting.
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
@@ -247,6 +253,12 @@ describe('tile-real-ifc CLI', () => {
       // Non-existent output directory must fail non-zero.
       const badOut = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', join(dir, 'no-such-dir', 'out.ifc'), '--tiles', '2'], { encoding: 'utf8' });
       assert.notEqual(badOut.status, 0);
+
+      // Truncated DATA record at EOF without ENDSEC; must fail non-zero rather than writing invalid IFC.
+      const truncIn = join(dir, 'truncated.ifc');
+      writeFileSync(truncIn, `${SCIENTIFIC_UNIT_IFC.replace(/ENDSEC;[\s\S]*$/, '')}#99=IFCWALL('abc`, 'latin1');
+      const truncRun = spawnSync(process.execPath, [CLI_PATH, '--input', truncIn, '--output', join(dir, 'trunc-2x.ifc'), '--tiles', '2'], { encoding: 'utf8' });
+      assert.notEqual(truncRun.status, 0, 'truncated DATA record at EOF must fail fast');
 
       for (const extra of [['--spacing', ''], ['--spacing', '0'], ['--cols', '0'], ['--tiles', '0']]) {
         const bad = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', output, '--tiles', '2', ...extra], { encoding: 'utf8' });

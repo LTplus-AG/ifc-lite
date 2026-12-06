@@ -9,7 +9,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
 import { RibbonToolbar } from './ribbon/RibbonToolbar';
-import { HierarchyPanel } from './HierarchyPanel';
+import { HierarchyPanelHost } from './HierarchyPanelHost';
 import { StatusBar } from './StatusBar';
 import { FlavorDialogHost } from '@/components/extensions/FlavorDialogHost';
 import { lazyChunk } from '@/lib/lazy-chunk';
@@ -298,7 +298,7 @@ export function ViewerLayout() {
                   >
                     <div className="shell-dock-left h-full w-full overflow-hidden panel-container flex flex-col">
                       <div className="flex-1 min-h-0 overflow-hidden">
-                        <HierarchyPanel />
+                        <HierarchyPanelHost />
                       </div>
                       {/* Extension dock.left — collapses when no extension
                           contributes. Sits beneath the hierarchy panel. */}

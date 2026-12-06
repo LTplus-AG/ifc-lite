@@ -7,7 +7,7 @@
  * The autoload hook takes each request and starts the canonical model-load lifecycle.
  */
 
-import { assertProcessedModelHash, normalizeProcessedModelHash, processedModelSize, type ProcessedModelRef } from '@ifc-lite/server-client';
+import { assertProcessedModelHash, normalizeProcessedModelHash, processedModelSize, type ProcessedModelRef } from '@ifc-lite/server-client/processed-model';
 import { getProcessingServerUrl, normalizeProcessingServerUrl, setProcessingServerUrl } from './processing-server';
 import type { ProcessedFederationStart, ViewerRuntimeConfig } from './features/runtime-config';
 import type { HostSavedView } from './host-view/host-view';

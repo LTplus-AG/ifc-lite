@@ -9,12 +9,12 @@
  * activated, then remains mounted so deactivation clears GPU/store state.
  */
 
-import { Suspense, useEffect, useState, type RefObject } from 'react';
+import { Suspense, useEffect, useState, type MutableRefObject, type RefObject } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import type { SolarEnvironmentGeoref } from '@/hooks/useSolarEnvironment';
 import { lazyChunk } from '@/lib/lazy-chunk';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type SectionPlane } from '@/store';
 
 const CentrelineOverlayActive = lazyChunk(() =>
   import('./CentrelineOverlayActive').then((m) => ({ default: m.CentrelineOverlayActive })),
@@ -26,6 +26,10 @@ const DxfUnderlay3DActive = lazyChunk(() =>
 
 const SolarStudyActive = lazyChunk(() =>
   import('./SolarStudyActive').then((m) => ({ default: m.SolarStudyActive })),
+);
+
+const ViewportModelOverlaysActive = lazyChunk(() =>
+  import('./ViewportModelOverlaysActive').then((m) => ({ default: m.ViewportModelOverlaysActive })),
 );
 
 export function CentrelineOverlayHost({
@@ -99,6 +103,52 @@ export function SolarStudyHost({ georef }: { georef: SolarEnvironmentGeoref | nu
   return (
     <Suspense fallback={null}>
       <SolarStudyActive georef={georef} />
+    </Suspense>
+  );
+}
+
+export function ViewportModelOverlaysHost({
+  rendererRef,
+  isInitialized,
+  gpuRecoveryEpoch,
+  coordinateInfo,
+  sectionPlane,
+  sectionRange,
+  hiddenEntities,
+  isolatedEntities,
+  annotationLineVertexCountRef,
+}: {
+  rendererRef: RefObject<Renderer | null>;
+  isInitialized: boolean;
+  gpuRecoveryEpoch: number;
+  coordinateInfo: CoordinateInfo | undefined;
+  sectionPlane: SectionPlane;
+  sectionRange: { min: number; max: number } | null;
+  hiddenEntities: Set<number>;
+  isolatedEntities: Set<number> | null;
+  annotationLineVertexCountRef: MutableRefObject<number>;
+}) {
+  const hasModel = useViewerStore((s) => s.models.size > 0 || s.ifcDataStore !== null);
+  const [activated, setActivated] = useState(hasModel);
+
+  useEffect(() => {
+    if (hasModel) setActivated(true);
+  }, [hasModel]);
+
+  if (!activated && !hasModel) return null;
+  return (
+    <Suspense fallback={null}>
+      <ViewportModelOverlaysActive
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
+        coordinateInfo={coordinateInfo}
+        sectionPlane={sectionPlane}
+        sectionRange={sectionRange}
+        hiddenEntities={hiddenEntities}
+        isolatedEntities={isolatedEntities}
+        annotationLineVertexCountRef={annotationLineVertexCountRef}
+      />
     </Suspense>
   );
 }

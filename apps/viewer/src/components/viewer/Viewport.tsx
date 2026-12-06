@@ -68,16 +68,8 @@ import { useAnimationLoop, type SunShadowSettings } from './useAnimationLoop.js'
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { useModelAssetsSync } from './useModelAssetsSync.js';
 import { useRenderUpdates } from './useRenderUpdates.js';
-import {
-  useSymbolicAnnotations,
-  useSymbolicAnnotationsRichData,
-  type SectionClipForGrid,
-} from '../../hooks/useSymbolicAnnotations.js';
-import { useAlignmentLines3D } from '../../hooks/useAlignmentLines3D.js';
-import { useLandXmlRendererOverlay } from '../../hooks/useLandXmlOverlayLines.js';
 import { selectPickedGlobalId, toggleGlobalIdInSelection } from './viewport-selection.js';
-import { CentrelineOverlayHost, DxfUnderlay3DHost } from './ViewportRendererLazyHosts.js';
-import { useViewportSymbolicUploads } from './useViewportSymbolicUploads.js';
+import { CentrelineOverlayHost, DxfUnderlay3DHost, ViewportModelOverlaysHost } from './ViewportRendererLazyHosts.js';
 import { subscribeViewportHealth } from './device-loss-report.js';
 import { useAuthoringOverlay } from './useAuthoringOverlay.js';
 import { useClashRendererOverlays } from './useClashRendererOverlays';
@@ -1127,73 +1119,8 @@ export function Viewport({
   // segment is lifted to its containing storey's elevation, so a multi-
   // storey model shows all storeys' annotations layered correctly in 3D
   // (issue #653). Parsing is lazy and only runs while the toggle is on.
-  const ifcAnnotationsVisible = useViewerStore((s) => s.typeVisibility.ifcAnnotations);
-  // Issue #862: IfcGrid is a separate toggle from IfcAnnotation. Default
-  // is on so existing users see no change; when the user disables it the
-  // grid axes + bubble tags drop out without affecting dimension/leader
-  // annotation rendering.
-  const ifcGridVisible = useViewerStore((s) => s.typeVisibility.ifcGrid);
-  // For annotations whose storey can't be resolved (or whose authored
-  // elevation is 0 because the storey Z lives on the placement instead),
-  // lift to the middle of the model's vertical span so they don't end up
-  // buried inside ground-floor geometry.
-  const annotationFallbackY = useMemo(() => {
-    const bounds = coordinateInfo?.shiftedBounds;
-    if (!bounds) return 0;
-    const min = bounds.min.y;
-    const max = bounds.max.y;
-    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0;
-    return (min + max) * 0.5;
-  }, [coordinateInfo]);
-
-  // Issue #862: section-clip grid lines so dense-grid models stay
-  // readable when a horizontal cut is active. Use a 1.5 m band on each
-  // side of the cut so the cut storey's grids are visible but storeys
-  // 1.5 m+ away are hidden (matches typical residential floor heights).
-  // Only applies to the floor-plan axis (`'down'`) — vertical cuts
-  // don't clip grids since grid lines are inherently vertical.
-  const gridSectionClip = useMemo<SectionClipForGrid | undefined>(() => {
-    if (!sectionPlane.enabled || sectionPlane.axis !== 'down' || !sectionRange) {
-      return undefined;
-    }
-    const posWorld = sectionRange.min + (sectionPlane.position / 100) * (sectionRange.max - sectionRange.min);
-    const GRID_CLIP_HALF_BAND_M = 1.5;
-    return {
-      enabled: true,
-      posWorld,
-      viewDepth: GRID_CLIP_HALF_BAND_M,
-      axis: sectionPlane.axis,
-    };
-  }, [sectionPlane.enabled, sectionPlane.axis, sectionPlane.position, sectionRange]);
-
-  const symbolicVisibility = useMemo(() => ({ hidden: hiddenEntities, isolated: isolatedEntities }), [hiddenEntities, isolatedEntities]);
-  const symbolicLineChannels = useSymbolicAnnotations({ // two buffers, not one (issue #3359)
-    enabled: ifcAnnotationsVisible,
-    gridEnabled: ifcGridVisible,
-    gridSectionClip,
-    fallbackY: annotationFallbackY,
-    visibility: symbolicVisibility,
-  });
-  const { texts: annotationTexts3D, fills: annotationFills3D } = useSymbolicAnnotationsRichData({
-    enabled: ifcAnnotationsVisible,
-    gridEnabled: ifcGridVisible,
-    gridSectionClip,
-    fallbackY: annotationFallbackY,
-    visibility: symbolicVisibility,
-  });
-  // Each independent symbolic upload is contained and replayed on device recovery.
-  const alignmentVertices3D = useAlignmentLines3D();
-  useViewportSymbolicUploads({
-    rendererRef, isInitialized, gpuRecoveryEpoch,
-    annotation: symbolicLineChannels.annotation, alignment: alignmentVertices3D,
-    grid: symbolicLineChannels.grid, gridVisible: ifcGridVisible,
-    annotationCountRef: annotationLineVertexCountRef,
-    fills: annotationFills3D, texts: annotationTexts3D,
-  });
-
-  // DXF 3D underlay lines (#2043) and selected-source centrelines mount lazily
-  // via DxfUnderlay3DHost / CentrelineOverlayHost below once activated.
-  useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
+  // Symbolic annotations, alignment lines, LandXML lines, DXF 3D underlay lines,
+  // and selected-source centrelines mount lazily via ViewportRendererLazyHosts below.
 
   // ===== Streaming progress =====
   const isStreaming = useViewerStore((state) => state.geometryStreamingActive);
@@ -1457,6 +1384,17 @@ export function Viewport({
       <SceneOverlayRoot>
         <RectSelectionOverlay rect={rectSelection} />
       </SceneOverlayRoot>
+      <ViewportModelOverlaysHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
+        coordinateInfo={coordinateInfo}
+        sectionPlane={sectionPlane}
+        sectionRange={sectionRange}
+        hiddenEntities={hiddenEntities}
+        isolatedEntities={isolatedEntities}
+        annotationLineVertexCountRef={annotationLineVertexCountRef}
+      />
       <DxfUnderlay3DHost
         rendererRef={rendererRef}
         coordinateInfo={coordinateInfo}

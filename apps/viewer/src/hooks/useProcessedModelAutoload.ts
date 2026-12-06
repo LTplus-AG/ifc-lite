@@ -27,7 +27,7 @@ import { showLoadError } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
-import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
+import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client/processed-model';
 import { isFederationRequest, onProcessedModelRequest, processedModelId, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
 import { trackStartView } from '@/lib/host-view/host-view-bridge';
 

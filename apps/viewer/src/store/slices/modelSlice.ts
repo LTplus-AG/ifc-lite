@@ -22,7 +22,7 @@ import { endClashScenePresentation, type ClashSceneTeardown } from '@/lib/clash/
 import { markupTransitionPatch } from './drawing2DSlice.markupTransition.js';
 import { isolateModelsPatch, modelFieldPatch, modelsVisibilityPatch } from './modelSlice.visibility.js';
 import { upsertModelPatch } from './modelSlice.upsert.js';
-import { clearModelLayouts } from '@/lib/rooms/room-layout';
+import { clearModelLayouts } from '@/lib/rooms/room-layout-cache-hook';
 import { endChartVisibilityPresentation } from '@/lib/charts/visibility-ownership';
 import { resetStructuralModeWithoutData } from '@/lib/visibility/structural-view';
 import { toPublishedGlobalIdFromState } from '../federation-overlay-publication.js';

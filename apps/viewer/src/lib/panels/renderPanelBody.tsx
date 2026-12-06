@@ -23,7 +23,7 @@ import { Suspense, type ReactNode } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { panelModelGateMode, type WorkspacePanelId } from './registry';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
-import { HierarchyPanel } from '@/components/viewer/HierarchyPanel';
+import { HierarchyPanelHost } from '@/components/viewer/HierarchyPanelHost';
 import { PropertiesPanelHost } from '@/components/viewer/PropertiesPanelHost';
 const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPanel').then(module => ({ default: module.InfluxPanel })));
 
@@ -195,7 +195,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'influx': return <ChunkErrorBoundary key="influx" label="InfluxDB 2"><Suspense fallback={null}><InfluxPanel /></Suspense></ChunkErrorBoundary>;
     case 'assistant': return <ChunkErrorBoundary label="Assistant panel"><Suspense fallback={null}><AssistantPanel /></Suspense></ChunkErrorBoundary>;
     case 'appearance': return <AppearancePanelBody />;
-    case 'hierarchy': return <HierarchyPanel />;
+    case 'hierarchy': return <HierarchyPanelHost />;
     // The anchor wraps every Information branch (entity, model metadata,
     // multi-selection, empty): the welcome tour's "Read its data" step broke
     // whenever the panel showed one of the branches that lacked it.

@@ -16,9 +16,9 @@
 
 import { traceScanOutline, type ScanOutlineDiagnosticsJs } from '@ifc-lite/wasm';
 import type { DXFPolylineLayer, Point2D } from '@ifc-lite/drawing-2d';
+import { DEFAULT_SCAN_OUTLINE_MAX_GAP } from './scan-outline-defaults.js';
 
-/** Default widest gap the outline bridges (metres): about a wall thickness. */
-export const DEFAULT_SCAN_OUTLINE_MAX_GAP = 0.3;
+export { DEFAULT_SCAN_OUTLINE_MAX_GAP };
 /** Slider bounds for the bridge distance; the Rust side clamps at 0.5 m. */
 export const SCAN_OUTLINE_MAX_GAP_MIN = 0.05;
 export const SCAN_OUTLINE_MAX_GAP_MAX = 0.5;

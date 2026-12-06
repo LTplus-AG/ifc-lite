@@ -269,9 +269,13 @@ describe('an edited quantity set keeps its GlobalId (#12656)', () => {
       { id: 'a', name: 'A', dataStore: original },
       { id: 'b', name: 'B', dataStore: edited, mutationView: view },
     ]).exportAsync({ schema: 'IFC4' });
-    const text = new TextDecoder().decode(content);
-    const value = /^#(\d+)=IFCQUANTITYLENGTH\('Length',\$,\$,7\./m.exec(text)?.[1];
-    expect(value).toBeDefined();
-    expect(recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Own').some((l) => new RegExp(`[(,]#${value}[,)]`).test(l))).toBe(true);
+    const merged = await parse(new TextDecoder().decode(content));
+    const walls = (merged.entityIndex.byType.get('IFCWALL') ?? [])
+      .filter((id) => merged.entities.getGlobalId(id) === original.entities.getGlobalId(WALL));
+    expect(walls).toHaveLength(1);
+    const values = extractQuantitiesOnDemand(merged, walls[0])
+      .filter((set) => set.name === 'Qto_Own')
+      .flatMap((set) => set.quantities.filter((q) => q.name === 'Length').map((q) => q.value));
+    expect(values).toContain(7);
   });
 });

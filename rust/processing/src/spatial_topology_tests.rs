@@ -73,7 +73,7 @@ fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
     let flight = slope([0., 0.25, -0.2], [4., 1.75, 0.], 2.);
     for kind in [CirculationKind::Stair, CirculationKind::Ramp] {
         let result =
-            circulation(20, kind, std::slice::from_ref(&flight), &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+            circulation(20, kind, std::slice::from_ref(&flight), &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
         assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
         assert_eq!(result.kind, kind);
         let mut graph = SpatialTopology {
@@ -105,6 +105,7 @@ fn sloping_flight_needs_distinct_landing_rooms_and_enables_vertical_routing() {
         CirculationKind::Ramp,
         &[flight],
         &SpaceIndex::new(rooms[..1].to_vec()),
+        None,
         &mut 10_000,
     )
     .unwrap();
@@ -124,7 +125,7 @@ fn stair_endpoints(body: &[Mesh], first_room: Mesh, second_room: Mesh) -> [Optio
         (1, SpaceVolume::new(&first_room).unwrap()),
         (2, SpaceVolume::new(&second_room).unwrap()),
     ];
-    let result = circulation(20, CirculationKind::Stair, body, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Stair, body, &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
     [result.lower_space, result.upper_space]
 }
 
@@ -143,7 +144,7 @@ fn detached_landings_in_one_stair_body_have_no_endpoints() {
         .extend(upper.indices.iter().map(|index| index + 8));
     body.positions.extend(upper.positions);
 
-    let result = circulation(20, CirculationKind::Stair, &[body], &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Stair, &[body], &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [None, None]);
 }
 
@@ -300,7 +301,7 @@ fn stair_section_exhaustion_marks_product_evidence_partial() {
     let products = BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]);
     let rooms = SpaceIndex::new(Vec::new());
     let run = |budget: &mut usize| analyze_products(
-        products.clone(), &meshes, &rooms, Some(&[]), budget,
+        products.clone(), &meshes, &rooms, None, Some(&[]), budget,
     );
     let generous = 1_000;
     let mut remaining = generous;
@@ -335,7 +336,7 @@ fn a_body_that_rises_and_falls_has_no_endpoints() {
         slope([0., 0.25, -0.2], [2., 1.75, 0.], 2.),
         slope([2., 0.25, 1.8], [4., 1.75, 2.], -1.),
     ];
-    let result = circulation(20, CirculationKind::Ramp, &body, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Ramp, &body, &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [None, None]);
 }
 
@@ -349,7 +350,7 @@ fn wide_short_ramp_uses_the_axis_that_rises() {
         (2, SpaceVolume::new(&high).unwrap()),
     ];
     let ramp = slope([0., 0., -0.1], [2., 4., 0.], 0.2);
-    let result = circulation(20, CirculationKind::Ramp, &[ramp], &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Ramp, &[ramp], &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
 }
 
@@ -367,7 +368,7 @@ fn switchback_body_has_no_straight_run() {
         block([3., 0., 0.8], [4., 2.2, 1.]),
         slope([0., 1.2, 1.8], [3., 2.2, 2.], -1.),
     ];
-    let result = circulation(20, CirculationKind::Stair, &body, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Stair, &body, &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [None, None]);
 }
 
@@ -396,6 +397,7 @@ fn unrelated_unavailable_space_keeps_a_vertical_link_12430() {
             BTreeMap::from([(20, ProductKind::Circulation(CirculationKind::Stair))]),
             &meshes,
             &SpaceIndex::new(rooms.to_vec()),
+            None,
             unavailable.as_deref(),
             &mut 10_000,
         );
@@ -540,6 +542,6 @@ fn a_near_square_ramp_connects_its_landings_12540() {
         (2, SpaceVolume::new(&high).unwrap()),
     ];
     let ramp = slope([0., 0., -0.2], [2., 2., 0.], 0.3);
-    let result = circulation(20, CirculationKind::Ramp, &[ramp], &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let result = circulation(20, CirculationKind::Ramp, &[ramp], &SpaceIndex::new(rooms.to_vec()), None, &mut 10_000).unwrap();
     assert_eq!([result.lower_space, result.upper_space], [Some(1), Some(2)]);
 }

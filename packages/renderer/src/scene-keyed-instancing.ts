@@ -237,7 +237,7 @@ export class KeyedInstancing {
     return slot;
   }
 
-  private grow(device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float64Array }, capacity: number, batch?: InstancedUploadBatch): void {
+  private grow(device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float32Array }, capacity: number, batch?: InstancedUploadBatch): void {
     const count = template.instanceCount;
     const oldBuf = template.instanceBuffer;
     const oldRteDeltas = template.rteDeltas;

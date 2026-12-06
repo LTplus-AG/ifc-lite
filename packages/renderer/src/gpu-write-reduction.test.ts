@@ -579,19 +579,19 @@ describe('GPU write reduction pipeline', () => {
 
     // Snapshot capture (onMerged) on an f32 batch uses CPU upload so captured bytes match GPU bit-for-bit.
     mock.resetCounters();
-    let capturedBytes: Uint8Array | null = null;
+    const captured: Uint8Array[] = [];
     const snapBatch = createSceneBatch([m], GREY, mock.device, fakePipeline, {
       id: 2, colorKey: 'f32-snap', origin: [0, 0, 0], quantized: 'off', lod: false,
       onMerged: (bytes) => {
         const view = bytes.vertexData;
-        capturedBytes = new Uint8Array(view instanceof ArrayBuffer ? view : view.buffer, view instanceof ArrayBuffer ? 0 : view.byteOffset, view.byteLength);
+        captured.push(new Uint8Array(view instanceof ArrayBuffer ? view : view.buffer, view instanceof ArrayBuffer ? 0 : view.byteOffset, view.byteLength));
       },
     }, 'f32-snap');
-    assert.ok(capturedBytes, 'captures snapshot vertex payload');
-    assert.equal(capturedBytes.byteLength, 24 * 28);
+    assert.equal(captured.length, 1, 'captures snapshot vertex payload');
+    assert.equal(captured[0]!.byteLength, 24 * 28);
     const vbWrite = mock.writes.find((w) => w.buffer === (snapBatch.vertexBuffer as unknown));
     assert.ok(vbWrite, 'uploads f32 vertex buffer directly from CPU');
-    assert.deepEqual(capturedBytes, vbWrite.data, 'captured snapshot vertex bytes must equal GPU vertex buffer bytes');
+    assert.deepEqual(captured[0], vbWrite.data, 'captured snapshot vertex bytes must equal GPU vertex buffer bytes');
     assert.ok(!mock.dispatches.some((d) => d.pass === 'vert-expand-f32-pass'), 'skips oct16 lossy f32 normal expand when capturing snapshot');
   });
 

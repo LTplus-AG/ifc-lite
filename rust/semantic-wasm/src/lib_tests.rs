@@ -146,3 +146,31 @@ fn separate_loads_do_not_merge_blank_node_labels() {
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["rows"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn rejects_empty_skolem_prefix() {
+    let mut load_graph = BoundedGraph::new(100, 64 * 1024).unwrap();
+    let load_err = load_graph
+        .load("_:x <urn:p> \"a\" .", "ntriples", Some(""), false)
+        .unwrap_err();
+    assert!(load_err.contains("skolem_prefix must be non-empty"), "{load_err}");
+
+    let mut construct_graph = BoundedGraph::new(100, 64 * 1024).unwrap();
+    construct_graph
+        .load("<urn:a> <urn:p> \"1\" .", "ntriples", None, false)
+        .unwrap();
+    let construct_err = construct_graph
+        .construct(
+            "CONSTRUCT { _:b <urn:q> ?o } WHERE { ?s <urn:p> ?o }",
+            ConstructOptions {
+                triple_limit: 10,
+                byte_limit: 4096,
+                skolem_prefix: Some(""),
+                canonicalize_numbers: false,
+                accumulate: true,
+                return_mode: ReturnTriplesMode::None,
+            },
+        )
+        .unwrap_err();
+    assert!(construct_err.contains("skolem_prefix must be non-empty"), "{construct_err}");
+}

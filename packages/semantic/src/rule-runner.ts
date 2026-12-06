@@ -203,7 +203,7 @@ export async function evaluateSemanticRules(
   // prefix uniqueness BEFORE touching WebAssembly memory.
   const usedSkolemPrefixes = new Set<string>();
   const claimSkolemPrefix = (prefix: string | undefined, label: string) => {
-    if (!prefix) return;
+    if (prefix === undefined) return;
     if (usedSkolemPrefixes.has(prefix)) {
       throw new Error(`Duplicate skolemPrefix "${prefix}" in ${label} is not permitted`);
     }

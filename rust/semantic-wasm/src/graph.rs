@@ -160,8 +160,9 @@ impl BoundedGraph {
             _ => return Err(format!("unsupported RDF format: {format}")),
         };
         let mut skolem = match skolem_prefix {
-            Some(prefix) if !prefix.is_empty() => SkolemMode::ByLabel(prefix),
-            _ => SkolemMode::None,
+            Some("") => return Err("skolem_prefix must be non-empty".to_string()),
+            Some(prefix) => SkolemMode::ByLabel(prefix),
+            None => SkolemMode::None,
         };
         let mut count = self.store.len().map_err(|e| e.to_string())?;
         let mut loaded = 0usize;
@@ -214,11 +215,12 @@ impl BoundedGraph {
             return Err("expected CONSTRUCT".to_string());
         };
         let mut skolem = match opts.skolem_prefix {
-            Some(prefix) if !prefix.is_empty() => SkolemMode::Sequential {
+            Some("") => return Err("skolem_prefix must be non-empty".to_string()),
+            Some(prefix) => SkolemMode::Sequential {
                 prefix,
                 assigned: HashMap::new(),
             },
-            _ => SkolemMode::None,
+            None => SkolemMode::None,
         };
         let mut pending: Vec<Quad> = Vec::new();
         for triple in triples {

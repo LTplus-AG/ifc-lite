@@ -197,8 +197,8 @@ export function validateSemanticRuleRequest(raw: unknown): SemanticRuleRequest {
     if (format !== 'turtle' && format !== 'ntriples') {
       throw new TypeError(`bim.semantic.evaluate: inputs[${idx}].format must be "turtle" or "ntriples"`);
     }
-    if (item.skolemPrefix !== undefined && typeof item.skolemPrefix !== 'string') {
-      throw new TypeError(`bim.semantic.evaluate: inputs[${idx}].skolemPrefix must be a string`);
+    if (item.skolemPrefix !== undefined && (typeof item.skolemPrefix !== 'string' || item.skolemPrefix.length === 0)) {
+      throw new TypeError(`bim.semantic.evaluate: inputs[${idx}].skolemPrefix must be a non-empty string`);
     }
     return {
       content: item.content,
@@ -223,8 +223,8 @@ export function validateSemanticRuleRequest(raw: unknown): SemanticRuleRequest {
       if (returnTriples !== 'none' && returnTriples !== 'added' && returnTriples !== 'constructed') {
         throw new TypeError(`bim.semantic.evaluate: operations[${idx}].returnTriples must be "none", "added", or "constructed"`);
       }
-      if (op.skolemPrefix !== undefined && typeof op.skolemPrefix !== 'string') {
-        throw new TypeError(`bim.semantic.evaluate: operations[${idx}].skolemPrefix must be a string`);
+      if (op.skolemPrefix !== undefined && (typeof op.skolemPrefix !== 'string' || op.skolemPrefix.length === 0)) {
+        throw new TypeError(`bim.semantic.evaluate: operations[${idx}].skolemPrefix must be a non-empty string`);
       }
       if (op.accumulate !== undefined && typeof op.accumulate !== 'boolean') {
         throw new TypeError(`bim.semantic.evaluate: operations[${idx}].accumulate must be a boolean`);

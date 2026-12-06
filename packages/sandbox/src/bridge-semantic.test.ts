@@ -109,6 +109,25 @@ describe('bim.semantic bridge', () => {
           { typescript: false },
         ),
       ).rejects.toThrow(/positive integer/);
+
+      await expect(
+        sandbox.eval(
+          `bim.semantic.evaluate({
+            inputs: [{ content: '_:x <urn:p> "1" .', format: 'ntriples', skolemPrefix: '' }],
+          })`,
+          { typescript: false },
+        ),
+      ).rejects.toThrow(/skolemPrefix must be a non-empty string/);
+
+      await expect(
+        sandbox.eval(
+          `bim.semantic.evaluate({
+            inputs: [{ content: '<urn:a> <urn:p> "1" .', format: 'ntriples' }],
+            operations: [{ id: 'op1', skolemPrefix: '', query: 'CONSTRUCT { _:b <urn:q> ?o } WHERE { ?s <urn:p> ?o }' }],
+          })`,
+          { typescript: false },
+        ),
+      ).rejects.toThrow(/skolemPrefix must be a non-empty string/);
     } finally {
       sandbox.dispose();
     }

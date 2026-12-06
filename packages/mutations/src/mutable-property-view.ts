@@ -336,13 +336,12 @@ export class MutablePropertyView extends MutableOverlayState {
 
   /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string): void {
-    const sets = this.getBasePropertiesForEntity(entityId);
-    // A predefined record with no valued attribute is absent from the display read, but an edit would still
-    // create an ordinary set beside it, so the guard asks for the record itself.
-    for (const name of this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this) ?? []) {
-      if (!sets.some(set => set.name === name && set.predefined)) sets.push({ name, globalId: '', properties: [], predefined: true });
-    }
-    const refusal = predefinedSetRefusal(sets, psetName, action, propName);
+    const refusal = predefinedSetRefusal(
+      this.getForEntity(entityId), psetName, action, propName,
+      this.getBasePropertiesForEntity(entityId),
+      name => this.deletedPsets.has(`${entityId}:${name}`),
+      this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this),
+    );
     if (refusal) throw new Error(refusal);
   }
 
@@ -512,7 +511,7 @@ export class MutablePropertyView extends MutableOverlayState {
     // 2(b)) — so drop the mutation entry outright instead.
     const basePsets = this.getBasePropertiesForEntity(entityId);
     const propExistsInBase = basePsets.some(
-      p => p.name === psetName && p.properties.some(prop => prop.name === propName),
+      p => !p.predefined && p.name === psetName && p.properties.some(prop => prop.name === propName),
     );
     if (propExistsInBase) {
       this.setPropertyMutation(entityId, key, { operation: 'DELETE' }, [psetName, propName]);

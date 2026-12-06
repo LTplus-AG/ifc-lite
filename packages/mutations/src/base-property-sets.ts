@@ -42,8 +42,29 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
  * claims it (falling back to the predefined one only when no ordinary set
  * shares the name).
  */
-export function predefinedSetRefusal(sets: readonly PropertySet[], psetName: string, action: string, propName?: string): string | null {
-  const named = sets.filter(set => set.name === psetName);
+export function predefinedSetRefusal(
+  sets: readonly PropertySet[],
+  psetName: string,
+  action: string,
+  propName?: string,
+  baseSets?: readonly PropertySet[],
+  isDeletedPset?: (name: string) => boolean,
+  predefinedNames?: readonly string[],
+): string | null {
+  const effective = [...sets];
+  // An ordinary base set whose properties were all individually deleted is absent from `getForEntity`
+  // while still claiming new members on `setProperty`; include it so refusal matches `computeSetClaims`.
+  for (const base of baseSets ?? []) {
+    if (!base.predefined && !isDeletedPset?.(base.name) && !effective.some(set => !set.predefined && set.name === base.name)) {
+      effective.push({ name: base.name, globalId: base.globalId, properties: [] });
+    }
+  }
+  // A predefined record with no valued attribute is absent from the display read, but an edit would still
+  // create an ordinary set beside it, so the guard asks for the record itself.
+  for (const name of predefinedNames ?? []) {
+    if (!effective.some(set => set.name === name && set.predefined)) effective.push({ name, globalId: '', properties: [], predefined: true });
+  }
+  const named = effective.filter(set => set.name === psetName);
   const owner = propName === undefined
     ? named.find(set => set.predefined)
     : [editableOwner(named, propName) ?? named.find(set => !set.predefined) ?? named[0]].find(set => set?.predefined);

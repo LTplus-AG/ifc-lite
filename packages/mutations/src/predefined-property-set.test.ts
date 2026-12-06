@@ -159,23 +159,28 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
   });
 
-  it('a new property recorded before a predefined set is renamed to share the name stays on the ordinary set and remains editable (#12375)', () => {
+  it('a new property recorded before a predefined set is renamed to share the name stays on the ordinary set and remains editable, even when its name collides with a predefined attribute (#12375)', () => {
     let renamed = false;
     const view = new MutablePropertyView(null, 'm');
     view.setOnDemandExtractor(() => [
       { name: renamed ? 'Twin' : 'Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
       { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
     ]);
-    view.setProperty(60, 'Twin', 'Added', 'x', PropertyValueType.String);
+    // Record an overlay-only property whose name matches the predefined set's own `LiningDepth`.
+    view.setProperty(60, 'Twin', 'LiningDepth', 200, PropertyValueType.Real);
     renamed = true;
     const sets = view.getForEntity(60);
-    expect(sets.find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
-    expect(sets.find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Other', 'Added']);
-    // Updating and deleting the overlay-only property on the ordinary set still succeed after the rename.
-    view.setProperty(60, 'Twin', 'Added', 'y', PropertyValueType.String);
-    expect(view.getForEntity(60).find(s => !s.predefined)?.properties.find(p => p.name === 'Added')?.value).toBe('y');
-    view.deleteProperty(60, 'Twin', 'Added');
+    expect(sets.find(s => s.predefined)?.properties).toEqual([{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }]);
+    expect(sets.find(s => !s.predefined)?.properties.map(p => [p.name, p.value])).toEqual([['Other', 5], ['LiningDepth', 200]]);
+    // Updating and deleting the overlay-only `LiningDepth` on the ordinary set both succeed after the rename.
+    view.setProperty(60, 'Twin', 'LiningDepth', 250, PropertyValueType.Real);
+    expect(view.getForEntity(60).find(s => !s.predefined)?.properties.find(p => p.name === 'LiningDepth')?.value).toBe(250);
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(100);
+    view.deleteProperty(60, 'Twin', 'LiningDepth');
     expect(view.getForEntity(60).find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Other']);
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(100);
+    // Once removed from the ordinary set, `LiningDepth` belongs only to the predefined set and is refused again.
+    expect(() => view.setProperty(60, 'Twin', 'LiningDepth', 300, PropertyValueType.Real)).toThrow(/predefined property set/);
   });
 
   it('adding a new property succeeds on the ordinary set even when a same-named predefined set comes first (#12375)', () => {

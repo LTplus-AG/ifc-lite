@@ -110,8 +110,8 @@ describe('generateRust — type_ids.rs', () => {
 
 describe('generateRust — schema.rs IfcType enum', () => {
   it('declares variants in PascalCase, not SCREAMING_CASE', () => {
-    expect(rust.schema).toMatch(/    IfcWall = \d+,\n/);
-    expect(rust.schema).not.toMatch(/    IFCWALL\b/);
+    expect(rust.schema).toContain('    IfcWall,\n');
+    expect(rust.schema).not.toContain('    IFCWALL,\n');
   });
 
   it('emits one perfect-hash slot per uppercase schema name', () => {
@@ -176,8 +176,12 @@ describe('generateRust — schema.rs IfcType enum', () => {
   });
 
   it('emits a parent() table entry only for entities that declare SUBTYPE OF', () => {
-    const wallTag = Number(rust.schema.match(/IfcWall = (\d+),/)?.[1]);
-    const rootTag = Number(rust.schema.match(/IfcRoot = (\d+),/)?.[1]);
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    const rootTag = variants.indexOf('IfcRoot');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    expect(rootTag).toBeGreaterThanOrEqual(0);
     const parentsMatch = rust.schema.match(/const KNOWN_PARENTS: \[u16; \d+\] = \[([^\]]+)\];/);
     expect(parentsMatch).not.toBeNull();
     const parents = parentsMatch![1].split(',').map((s) => Number(s.trim()));
@@ -214,7 +218,7 @@ describe('generateRust — supported schema type universe (#4203)', () => {
   const universeRust = generateRust(schema, [legacySchema]);
 
   it('resolves an entity that exists only in a supplemental schema by exact name', () => {
-    expect(universeRust.schema).toMatch(/    IfcLegacyDoorStyle = \d+,\n/);
+    expect(universeRust.schema).toContain('    IfcLegacyDoorStyle,\n');
     expect(universeRust.schema).toContain('IFCLEGACYDOORSTYLE');
     expect(universeRust.schema).toContain('IfcLegacyDoorStyle');
   });
@@ -262,8 +266,8 @@ describe('generateRust — entity categorisation', () => {
     const declaration = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1];
     expect(declaration).toBeDefined();
     for (const entity of schema.entities) {
-      const matches = declaration?.match(new RegExp(`^    ${entity.name} = \\d+,$`, 'gm')) ?? [];
-      expect(matches.length, entity.name).toBe(1);
+      const variant = `    ${entity.name},\n`;
+      expect(declaration?.split(variant).length, entity.name).toBe(2);
     }
   });
 });

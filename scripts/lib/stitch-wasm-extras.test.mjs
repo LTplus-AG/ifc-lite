@@ -8,7 +8,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
 import { stitchWasmExtras } from './stitch-wasm-extras.mjs';
+import { compareWasmExports, declaredExports, providedExports } from './wasm-export-parity.mjs';
 
 function createFixture(t, { extraApiMember = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'stitch-wasm-extras-'));
@@ -121,16 +123,49 @@ test('stitchWasmExtras merges declarations & keeps pkg free of static extras/was
   const dts = readFileSync(join(pkgDir, 'ifc-lite.d.ts'), 'utf8');
   const js = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
 
-  assert.match(dts, /exportWidget\(x: number\): number;/);
-  assert.match(dts, /export interface ExtraReport/);
-  assert.match(dts, /export class ExtraHandle/);
-  assert.match(dts, /export function helperFn\(n: number\): number;/);
-  assert.match(dts, /export function initExtras\(/);
+  // Behavioral export & AST verification on the stitched outputs.
+  assert.deepEqual(compareWasmExports(dts, js), { missing: [], extra: [] });
+  const declared = declaredExports(dts);
+  const provided = providedExports(js);
+  for (const name of ['ExtraHandle', 'helperFn', 'initExtras', 'IfcAPI', 'default']) {
+    assert.ok(declared.has(name), `missing declared export ${name}`);
+    assert.ok(provided.has(name), `missing provided export ${name}`);
+  }
+  const dtsAst = ts.createSourceFile('ifc-lite.d.ts', dts, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const hasExtraReport = dtsAst.statements.some((s) => ts.isInterfaceDeclaration(s) && s.name.text === 'ExtraReport');
+  assert.equal(hasExtraReport, true);
+  const ifcApiDecl = dtsAst.statements.find((s) => ts.isClassDeclaration(s) && s.name?.text === 'IfcAPI');
+  assert.ok(ifcApiDecl && ts.isClassDeclaration(ifcApiDecl));
+  const apiMemberNames = new Set(ifcApiDecl.members.map((m) => (m.name && ts.isIdentifier(m.name) ? m.name.text : '')));
+  assert.ok(apiMemberNames.has('exportWidget'));
+  assert.ok(apiMemberNames.has('exportWidgetAsync'));
 
-  // Lazy-loading invariant: no static import of pkg-extras and no literal wasm asset name in core glue.
-  assert.doesNotMatch(js, /^\s*import\s+.*pkg-extras/m);
-  assert.doesNotMatch(js, /ifc-lite-extras_bg/);
-  assert.match(js, /await import\('\.\.\/pkg-extras\/ifc-lite-extras\.js'\)/);
+  // Lazy-loading invariant via JS AST: zero static imports of pkg-extras, zero wasm asset literals, dynamic import present.
+  const jsAst = ts.createSourceFile('ifc-lite.js', js, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const staticImports = [];
+  const dynamicImports = [];
+  const wasmAssetLiterals = [];
+  const walk = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      staticImports.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments.length > 0
+      && ts.isStringLiteral(node.arguments[0])
+    ) {
+      dynamicImports.push(node.arguments[0].text);
+    // @source-text-assertion-ok AST check on freshly stitched temp-dir output (code emitter under test)
+    } else if (ts.isStringLiteralLike(node) && node.text.includes('ifc-lite-extras_bg')) {
+      wasmAssetLiterals.push(node.text);
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(jsAst);
+  // @source-text-assertion-ok AST check on freshly stitched temp-dir output (code emitter under test)
+  assert.deepEqual(staticImports.filter((s) => s.includes('pkg-extras')), []);
+  assert.deepEqual(wasmAssetLiterals, []);
+  assert.ok(dynamicImports.includes('../pkg-extras/ifc-lite-extras.js'));
 
   // Rejects duplicate stitch.
   assert.throws(() => stitchWasmExtras({ pkgDir, extrasDir }), /already stitched/);
@@ -193,13 +228,12 @@ test('stitched bridge auto-loads synchronously in Node, frees handles cleanly, a
 });
 
 test('stitched bridge requires await initExtras() in browser-like realms without node builtins', async (t) => {
-  const { pkgDir, extrasDir } = createFixture(t);
-  stitchWasmExtras({ pkgDir, extrasDir });
-
   const origGetBuiltin = process.getBuiltinModule;
   t.after(() => {
     process.getBuiltinModule = origGetBuiltin;
   });
+  const { pkgDir, extrasDir } = createFixture(t);
+  stitchWasmExtras({ pkgDir, extrasDir });
   process.getBuiltinModule = undefined;
 
   const core = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?case=browser`);

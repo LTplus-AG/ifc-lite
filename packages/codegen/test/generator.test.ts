@@ -147,10 +147,17 @@ describe('generateFromSchema — supplemental Rust schemas (#4203)', () => {
       );
       const generatedSchema = readFileSync(join(outputDir, 'rust', 'schema.rs'), 'utf8');
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
-      expect(generatedSchema).toMatch(/    IfcAlignmentCurve = \d+,/);
+      expect(generatedSchema).toContain('    IfcAlignmentCurve,');
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
-      const curveTag = Number(generatedSchema.match(/IfcAlignmentCurve = (\d+),/)?.[1]);
-      const boundedTag = Number(generatedSchema.match(/IfcBoundedCurve = (\d+),/)?.[1]);
+      const enumBody = generatedSchema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+      const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+      // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
+      const curveTag = variants.indexOf('IfcAlignmentCurve');
+      // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
+      const boundedTag = variants.indexOf('IfcBoundedCurve');
+      expect(curveTag).toBeGreaterThanOrEqual(0);
+      expect(boundedTag).toBeGreaterThanOrEqual(0);
+      // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source
       const parents = generatedSchema.match(/const KNOWN_PARENTS: \[u16; \d+\] = \[([^\]]+)\];/)?.[1].split(',').map((s) => Number(s.trim()));
       expect(parents?.[curveTag]).toBe(boundedTag);
       // @source-text-assertion-ok asserts on the real generator's emitted artifact, not unexecuted production source

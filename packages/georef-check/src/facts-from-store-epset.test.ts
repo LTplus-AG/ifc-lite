@@ -45,7 +45,11 @@ describe('collectGeorefFacts: IFC4X3 operation ePsets (#12262)', () => {
     expect(facts?.ePSet?.crs?.source).toBe('ePSet_ProjectedCRS');
   });
 
-  it('samples geometry and placement points over LazyByTypeMap without materializing buckets', async () => {
+  it('samples geometry, placement, and point-list points over LazyByTypeMap with exact strided parity and deferredEntityIndex support', async () => {
+    const pointLines: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      pointLines.push(`#${10 + i}=IFCCARTESIANPOINT((${i * 10}.,${i * 20}.,${i * 30}.));`);
+    }
     const ifc = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -56,13 +60,13 @@ DATA;
 #1=IFCPROJECT('1mj5Hja8yfJfRTJSXP39EZ',$,'P',$,$,$,$,$,$);
 #2=IFCCARTESIANPOINT((0.,0.,0.));
 #3=IFCAXIS2PLACEMENT3D(#2,$,$);
-#4=IFCCARTESIANPOINT((10.,20.,30.));
-#5=IFCCARTESIANPOINT((40.,50.,60.));
+${pointLines.join('\n')}
+#50=IFCCARTESIANPOINTLIST3D(((1.,2.,3.),(4.,5.,6.)));
 ENDSEC;
 END-ISO-10303-21;
 `;
     const bytes = new TextEncoder().encode(ifc);
-    const baseStore = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+    const baseStore = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true, deferPropertyAtomIndex: true });
     const types: string[] = [];
     const ids: number[] = [];
     const typeIdx: number[] = [];
@@ -79,21 +83,32 @@ END-ISO-10303-21;
     let bucketGets = 0;
     const origGet = lazy.get.bind(lazy);
     lazy.get = (k: string) => {
-      if (k === 'IFCCARTESIANPOINT' || k === 'IFCAXIS2PLACEMENT3D') bucketGets++;
+      if (k === 'IFCCARTESIANPOINT' || k === 'IFCAXIS2PLACEMENT3D' || k === 'IFCCARTESIANPOINTLIST3D') bucketGets++;
       return origGet(k);
     };
-    const reader = storeEntityReader({
+    const lazyStore = {
       ...baseStore,
       entityIndex: { ...baseStore.entityIndex, byType: lazy },
-    });
+    };
+    const reader = storeEntityReader(lazyStore);
     expect(reader).not.toBeNull();
     expect(typeof reader!.forEachIdOfType).toBe('function');
+    expect(typeof reader!.countOfType).toBe('function');
     expect(typeof reader!.sampleIdsOfType).toBe('function');
+
+    // Strided sampling (20 geometry points > maxPoints=5) + point lists without materializing buckets
     const placementPoints = placementLocationUses(reader!);
-    const families = samplePointFamilies(reader!, 10, placementPoints);
+    const families = samplePointFamilies(reader!, 5, placementPoints);
     expect(bucketGets).toBe(0);
     expect(placementPoints.size).toBe(1);
     expect(placementPoints.get(2)).toBe(1);
-    expect(families.cartesianPoints.length).toBe(2);
+    expect(families.cartesianPoints.length).toBe(5);
+    expect(families.pointLists.length).toBe(2);
+
+    // Exact end-to-end collectGeorefFacts parity against eager plain-Map store
+    const eagerFacts = collectGeorefFacts(baseStore, { maxSampledPoints: 5 });
+    const lazyFacts = collectGeorefFacts(lazyStore, { maxSampledPoints: 5 });
+    expect(bucketGets).toBe(0);
+    expect(lazyFacts).toEqual(eagerFacts);
   });
 });

@@ -31,6 +31,8 @@ export interface EntityReader {
   firstReference?(id: number): number | undefined;
   /** Visit every entity ID of an upper-case STEP type without materialising a full array. */
   forEachIdOfType?(type: string, fn: (id: number) => void): void;
+  /** Entity count for an upper-case STEP type without materialising its ID array. */
+  countOfType?(type: string): number;
   /** Evenly strided sample of up to `max` entity IDs of `type`, skipping keys in `exclude`. */
   sampleIdsOfType?(type: string, max: number, exclude?: ReadonlyMap<number, unknown>): number[];
 }
@@ -260,11 +262,23 @@ export function samplePointFamilies(
   }
   // The two list types are strided separately: one stride over their
   // concatenation could skip the few lists of the minority type entirely.
-  const ids3d = reader.idsOfType('IFCCARTESIANPOINTLIST3D');
-  const ids2d = reader.idsOfType('IFCCARTESIANPOINTLIST2D');
-  const budget2d = Math.min(ids2d.length, Math.max(0, MAX_SAMPLED_POINT_LISTS - Math.min(ids3d.length, Math.floor(MAX_SAMPLED_POINT_LISTS / 2))));
-  const budget3d = Math.min(ids3d.length, MAX_SAMPLED_POINT_LISTS - budget2d);
-  const lists = [...stride(ids3d, budget3d), ...stride(ids2d, budget2d)];
+  let lists: number[];
+  if (reader.countOfType && reader.sampleIdsOfType) {
+    const count3d = reader.countOfType('IFCCARTESIANPOINTLIST3D');
+    const count2d = reader.countOfType('IFCCARTESIANPOINTLIST2D');
+    const budget2d = Math.min(count2d, Math.max(0, MAX_SAMPLED_POINT_LISTS - Math.min(count3d, Math.floor(MAX_SAMPLED_POINT_LISTS / 2))));
+    const budget3d = Math.min(count3d, MAX_SAMPLED_POINT_LISTS - budget2d);
+    lists = [
+      ...(budget3d > 0 ? reader.sampleIdsOfType('IFCCARTESIANPOINTLIST3D', budget3d) : []),
+      ...(budget2d > 0 ? reader.sampleIdsOfType('IFCCARTESIANPOINTLIST2D', budget2d) : []),
+    ];
+  } else {
+    const ids3d = reader.idsOfType('IFCCARTESIANPOINTLIST3D');
+    const ids2d = reader.idsOfType('IFCCARTESIANPOINTLIST2D');
+    const budget2d = Math.min(ids2d.length, Math.max(0, MAX_SAMPLED_POINT_LISTS - Math.min(ids3d.length, Math.floor(MAX_SAMPLED_POINT_LISTS / 2))));
+    const budget3d = Math.min(ids3d.length, MAX_SAMPLED_POINT_LISTS - budget2d);
+    lists = [...stride(ids3d, budget3d), ...stride(ids2d, budget2d)];
+  }
   const perList = Math.max(1, Math.floor(maxPoints / Math.max(1, lists.length)));
   const pointLists: Vec3[] = [];
   for (const id of lists) pointLists.push(...stride(pointListTuples(reader, id), perList));

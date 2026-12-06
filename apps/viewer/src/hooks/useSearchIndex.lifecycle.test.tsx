@@ -271,4 +271,39 @@ describe('one search-index owner across viewer lifecycle (#3993)', () => {
     assert.equal(useViewerStore.getState().searchIndexes.has('one'), false);
     assert.deepEqual(completions, []);
   });
+
+  it('defers Tier-1 build for >= 512 MiB models until search opens (inline or modal) and still invalidates stale index on same-id swap', async () => {
+    const huge = { ...model('huge'), fileSize: 600 * 1024 * 1024 };
+    useViewerStore.setState({
+      ...fixtureModels(huge),
+      searchIndexes: new Map(),
+      searchOpen: false,
+      searchModalOpen: false,
+      searchQuery: '',
+    });
+    render(<Owner />);
+    await settle();
+    assert.equal(useViewerStore.getState().searchIndexes.has('huge'), false, 'huge model stays unindexed while search is closed');
+    assert.deepEqual(starts, []);
+
+    // Opening the advanced search modal (searchModalOpen) wakes up the deferred Tier-1 build.
+    act(() => useViewerStore.setState({ searchModalOpen: true }));
+    await settle();
+    assert.equal(useViewerStore.getState().searchIndexes.get('huge')?.status, 'ready');
+    assert.deepEqual(completions, ['huge']);
+
+    // Closing search and replacing 'huge' with a new >= 512 MiB store must invalidate the old ready index without eagerly rebuilding.
+    const replacement = { ...model('huge'), fileSize: 650 * 1024 * 1024 };
+    act(() => useViewerStore.setState({ searchModalOpen: false }));
+    act(() => useViewerStore.setState({ ...fixtureModels(replacement) }));
+    await settle();
+    assert.equal(useViewerStore.getState().searchIndexes.get('huge')?.status, 'pending');
+    assert.deepEqual(completions, ['huge']);
+
+    // Typing a query wakes the replacement model's Tier-1 build.
+    act(() => useViewerStore.setState({ searchQuery: 'Wall' }));
+    await settle();
+    assert.equal(useViewerStore.getState().searchIndexes.get('huge')?.status, 'ready');
+    assert.deepEqual(completions, ['huge', 'huge']);
+  });
 });

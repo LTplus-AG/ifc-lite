@@ -105,8 +105,8 @@ async function parseAnnotations(
   // ~471 MB on a 342 MB model (#2183). Only the flat primitive stream crosses
   // back — bucketing stays here, so the storey lookups never leave the main
   // thread and `ensureBucket` keeps its exact semantics.
-  // `getWholeSourceForWorker` is the single seam for handing a model's bytes
-  // to a worker — see `lib/overlay-parse/source-handoff.ts`.
+  // `getOverlaySourceForWorker` extracts a sparse subgraph when an explicit RTC
+  // frame is known, falling back to `getWholeSourceForWorker` otherwise.
   let flat = sourceFlat ?? await parseFlatAnnotations(store, source, frame);
   const completion = flatParseCompletion(flat);
   if (roomSource) flat = placeRoomSymbolic(flat, roomSource);

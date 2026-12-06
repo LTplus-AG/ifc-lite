@@ -16,7 +16,7 @@
  * same overlay primitives in a few dozen kilobytes instead of gigabytes.
  */
 
-import { LazyByTypeMap, type IfcDataStore, type IfcSourceBytes, type IfcSourceTransfer } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes, IfcSourceTransfer } from '@ifc-lite/parser';
 import { getWholeSourceForWorker } from './source-handoff.js';
 
 /** Below this source size, whole-source overlay parsing is already cheap. */
@@ -42,29 +42,40 @@ export interface OverlaySubgraphOptions {
   minBytes?: number;
 }
 
+/** ISO 10303-21 `\S\'` PAGE escape (#7540): test before doubled `''` so `'` inside `\S\'` never closes a string. */
+function isPageQuoteOperand(buf: Uint8Array, pos: number): boolean {
+  return pos >= 3 && buf[pos - 1] === 0x5c && buf[pos - 2] === 0x53 && buf[pos - 3] === 0x5c;
+}
+
+/** Advance past a `/* ... *\/` comment starting at `i` (caller checked `buf[i]=='/' && buf[i+1]=='*'`). */
+function skipBlockComment(buf: Uint8Array, i: number, len: number): number {
+  i += 2;
+  while (i + 1 < len && !(buf[i] === 0x2a && buf[i + 1] === 0x2f)) i++;
+  return i + 2;
+}
+
+/** Advance past a STEP string literal starting at `i` (caller checked `buf[i]==="'"`), honouring `\S\'` (#7540) and `''`. */
+function skipStringLiteral(buf: Uint8Array, i: number, len: number): number {
+  i++;
+  while (i < len) {
+    if (buf[i] === 0x27) {
+      if (isPageQuoteOperand(buf, i)) { i++; continue; }
+      if (i + 1 < len && buf[i + 1] === 0x27) { i += 2; continue; }
+      return i + 1;
+    }
+    i++;
+  }
+  return len;
+}
+
 /** Find the byte offset immediately after the STEP `DATA;` section token in `head`. */
 function findDataSectionEnd(head: Uint8Array): number {
   const len = head.byteLength;
-  let inString = false;
-  for (let i = 0; i < len; i++) {
+  let i = 0;
+  while (i < len) {
     const b = head[i];
-    if (inString) {
-      if (b === 0x27) {
-        if (i + 1 < len && head[i + 1] === 0x27) i++;
-        else inString = false;
-      }
-      continue;
-    }
-    if (b === 0x27) {
-      inString = true;
-      continue;
-    }
-    if (b === 0x2f && i + 1 < len && head[i + 1] === 0x2a) {
-      i += 2;
-      while (i + 1 < len && !(head[i] === 0x2a && head[i + 1] === 0x2f)) i++;
-      i++;
-      continue;
-    }
+    if (b === 0x27) { i = skipStringLiteral(head, i, len); continue; }
+    if (b === 0x2f && i + 1 < len && head[i + 1] === 0x2a) { i = skipBlockComment(head, i, len); continue; }
     // Match `DATA` (ASCII case-insensitive) followed by optional whitespace and `;`.
     if (
       (b === 0x44 || b === 0x64)
@@ -76,11 +87,26 @@ function findDataSectionEnd(head: Uint8Array): number {
       const prev = i > 0 ? head[i - 1] : 0x0a;
       const prevIsIdent = (prev >= 0x41 && prev <= 0x5a) || (prev >= 0x61 && prev <= 0x7a)
         || (prev >= 0x30 && prev <= 0x39) || prev === 0x5f;
-      if (prevIsIdent) continue;
-      let j = i + 4;
-      while (j < len && (head[j] === 0x20 || head[j] === 0x09 || head[j] === 0x0a || head[j] === 0x0d)) j++;
-      if (j < len && head[j] === 0x3b) return j + 1;
+      if (!prevIsIdent) {
+        let j = i + 4;
+        while (j < len && (head[j] === 0x20 || head[j] === 0x09 || head[j] === 0x0a || head[j] === 0x0d)) j++;
+        if (j < len && head[j] === 0x3b) return j + 1;
+      }
     }
+    i++;
+  }
+  return -1;
+}
+
+/** Find the index immediately after `targetByte` outside `/* ... *\/` comments (used to reach `=` or `(`). */
+function skipToDelimiter(bytes: Uint8Array, targetByte: number): number {
+  const len = bytes.byteLength;
+  let i = 0;
+  while (i < len) {
+    const b = bytes[i];
+    if (b === 0x2f && i + 1 < len && bytes[i + 1] === 0x2a) { i = skipBlockComment(bytes, i, len); continue; }
+    if (b === targetByte) return i + 1;
+    i++;
   }
   return -1;
 }
@@ -88,35 +114,12 @@ function findDataSectionEnd(head: Uint8Array): number {
 /** Collect every `#<digits>` reference after `=` outside strings and block comments. */
 function collectEntityRefs(bytes: Uint8Array, out: number[]): void {
   const len = bytes.byteLength;
-  let i = 0;
-  // Skip leading `#<id>=` so the record does not self-reference.
-  while (i < len && bytes[i] !== 0x3d) i++;
-  if (i >= len) return;
-  i++;
-
-  let inString = false;
+  let i = skipToDelimiter(bytes, 0x3d); // '='
+  if (i < 0) return;
   while (i < len) {
     const b = bytes[i];
-    if (inString) {
-      if (b === 0x27) {
-        if (i + 1 < len && bytes[i + 1] === 0x27) i += 2;
-        else { inString = false; i++; }
-      } else {
-        i++;
-      }
-      continue;
-    }
-    if (b === 0x27) {
-      inString = true;
-      i++;
-      continue;
-    }
-    if (b === 0x2f && i + 1 < len && bytes[i + 1] === 0x2a) {
-      i += 2;
-      while (i + 1 < len && !(bytes[i] === 0x2a && bytes[i + 1] === 0x2f)) i++;
-      i += 2;
-      continue;
-    }
+    if (b === 0x27) { i = skipStringLiteral(bytes, i, len); continue; }
+    if (b === 0x2f && i + 1 < len && bytes[i + 1] === 0x2a) { i = skipBlockComment(bytes, i, len); continue; }
     if (b === 0x23) {
       i++;
       let id = 0;
@@ -138,27 +141,12 @@ function collectEntityRefs(bytes: Uint8Array, out: number[]): void {
 /** Read the first `#<digits>` reference inside a record's argument list (e.g. IfcStyledItem.Item). */
 function firstEntityRef(bytes: Uint8Array): number {
   const len = bytes.byteLength;
-  let i = 0;
-  while (i < len && bytes[i] !== 0x28) i++;
-  if (i >= len) return -1;
-  i++;
-  let inString = false;
+  let i = skipToDelimiter(bytes, 0x28); // '('
+  if (i < 0) return -1;
   while (i < len) {
     const b = bytes[i];
-    if (inString) {
-      if (b === 0x27) {
-        if (i + 1 < len && bytes[i + 1] === 0x27) i += 2;
-        else { inString = false; i++; }
-      } else i++;
-      continue;
-    }
-    if (b === 0x27) { inString = true; i++; continue; }
-    if (b === 0x2f && i + 1 < len && bytes[i + 1] === 0x2a) {
-      i += 2;
-      while (i + 1 < len && !(bytes[i] === 0x2a && bytes[i + 1] === 0x2f)) i++;
-      i += 2;
-      continue;
-    }
+    if (b === 0x27) { i = skipStringLiteral(bytes, i, len); continue; }
+    if (b === 0x2f && i + 1 < len && bytes[i + 1] === 0x2a) { i = skipBlockComment(bytes, i, len); continue; }
     if (b === 0x2c || b === 0x29) return -1; // first attribute ended without a ref (e.g. `$`)
     if (b === 0x23) {
       i++;
@@ -178,15 +166,55 @@ function firstEntityRef(bytes: Uint8Array): number {
   return -1;
 }
 
+/** True when a record's STEP keyword is one that Rust `symbolic` looks up in `styled_items`. */
+function isSymbolicStylableKeyword(bytes: Uint8Array): boolean {
+  const len = bytes.byteLength;
+  let i = skipToDelimiter(bytes, 0x3d); // '='
+  if (i < 0) return false;
+  while (i < len) {
+    const b = bytes[i];
+    if (b === 0x2f && i + 1 < len && bytes[i + 1] === 0x2a) { i = skipBlockComment(bytes, i, len); continue; }
+    if (b <= 0x20) { i++; continue; }
+    break;
+  }
+  const start = i;
+  while (i < len) {
+    const b = bytes[i];
+    if ((b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || (b >= 0x30 && b <= 0x39) || b === 0x5f) i++;
+    else break;
+  }
+  const kwLen = i - start;
+  if (kwLen !== 14 && kwLen !== 21 && kwLen !== 24) return false;
+  let kw = '';
+  for (let k = start; k < i; k++) kw += String.fromCharCode(bytes[k] >= 0x61 && bytes[k] <= 0x7a ? bytes[k] - 32 : bytes[k]);
+  return kw === 'IFCTEXTLITERAL' || kw === 'IFCANNOTATIONFILLAREA' || kw === 'IFCTEXTLITERALWITHEXTENT';
+}
+
+interface ByteRangeIndexLike {
+  getByteRange(id: number): { byteOffset: number; byteLength: number } | undefined;
+}
+interface LazyByTypeLike {
+  forEachId(type: string, fn: (id: number) => void): void;
+}
+
+function hasGetByteRange(byId: unknown): byId is ByteRangeIndexLike {
+  return typeof byId === 'object' && byId !== null && typeof (byId as Partial<ByteRangeIndexLike>).getByteRange === 'function';
+}
+function hasForEachId(byType: unknown): byType is LazyByTypeLike {
+  return typeof byType === 'object' && byType !== null && typeof (byType as Partial<LazyByTypeLike>).forEachId === 'function';
+}
+
 function lookupByteRange(
   byId: IfcDataStore['entityIndex']['byId'],
   id: number,
 ): { byteOffset: number; byteLength: number } | undefined {
-  if ('getByteRange' in byId && typeof byId.getByteRange === 'function') {
-    return byId.getByteRange(id);
-  }
+  if (hasGetByteRange(byId)) return byId.getByteRange(id);
   const ref = byId.get(id);
   return ref ? { byteOffset: ref.byteOffset, byteLength: ref.byteLength } : undefined;
+}
+
+function isValidSpan(span: { byteOffset: number; byteLength: number }, sourceLength: number): boolean {
+  return span.byteOffset >= 0 && span.byteLength > 0 && span.byteOffset + span.byteLength <= sourceLength;
 }
 
 /**
@@ -207,17 +235,31 @@ export function extractOverlaySubgraph(
   // @raw-entity-enumeration-ok extracts raw source STEP overlay root classes before overlay worker parsing.
   const byType = store.entityIndex?.byType;
   const deferredById = store.deferredEntityIndex;
-  if (!byId || !byType) return null;
-  const lazyByType = byType instanceof LazyByTypeMap ? byType : null;
+  if (!byId || !byType || byId.size === 0 || byType.size === 0) return null;
+
+  const lazyByType = hasForEachId(byType) ? byType : null;
+  let upperKeysMap: Map<string, string[]> | null = null;
   const resolveSpan = (id: number) =>
     lookupByteRange(byId, id) ?? (deferredById ? lookupByteRange(deferredById, id) : undefined);
-  const forEachOfType = (upperType: string, fn: (id: number) => void) => {
-    if (lazyByType) {
-      lazyByType.forEachId(upperType, fn);
-      return;
+  const forEachOfType = (upperType: string, fn: (id: number) => void): void => {
+    if (lazyByType) { lazyByType.forEachId(upperType, fn); return; }
+    const direct = byType.get(upperType);
+    if (direct) { for (let i = 0; i < direct.length; i++) fn(direct[i]); return; }
+    if (!upperKeysMap) {
+      upperKeysMap = new Map<string, string[]>();
+      for (const key of byType.keys()) {
+        const up = key.toUpperCase();
+        let bucket = upperKeysMap.get(up);
+        if (!bucket) { bucket = []; upperKeysMap.set(up, bucket); }
+        bucket.push(key);
+      }
     }
-    const ids = byType.get(upperType);
-    if (ids) for (let i = 0; i < ids.length; i++) fn(ids[i]);
+    const matchingKeys = upperKeysMap.get(upperType);
+    if (!matchingKeys) return;
+    for (let m = 0; m < matchingKeys.length; m++) {
+      const ids = byType.get(matchingKeys[m]);
+      if (ids) for (let i = 0; i < ids.length; i++) fn(ids[i]);
+    }
   };
 
   const head = source.slice(0, Math.min(source.byteLength, HEADER_SCAN_LIMIT));
@@ -230,20 +272,22 @@ export function extractOverlaySubgraph(
   const queue: number[] = [];
   const records: Uint8Array[] = [];
   let totalBytes = headerBytes.byteLength + 1 + TRAILER.byteLength;
+  let hasStylableAnnotationItem = false;
 
   const enqueue = (id: number) => {
-    if (!visited.has(id)) {
-      visited.add(id);
-      queue.push(id);
-    }
-  };
-  const enqueueType = (upperType: string): void => {
-    forEachOfType(upperType, enqueue);
+    if (!visited.has(id)) { visited.add(id); queue.push(id); }
   };
 
   // `IFCPROJECT` carries the unit assignment `GeometryRouter::with_units` needs.
-  enqueueType('IFCPROJECT');
-  for (const rootType of options.rootTypes) enqueueType(rootType.toUpperCase());
+  forEachOfType('IFCPROJECT', enqueue);
+  let rootIdsQueued = 0;
+  for (const rootType of options.rootTypes) {
+    forEachOfType(rootType.toUpperCase(), (id) => {
+      rootIdsQueued++;
+      enqueue(id);
+    });
+  }
+  if (rootIdsQueued === 0) return null;
 
   const refsScratch: number[] = [];
   const drainQueue = (): boolean => {
@@ -251,17 +295,18 @@ export function extractOverlaySubgraph(
     while (headIdx < queue.length) {
       const id = queue[headIdx++];
       const span = resolveSpan(id);
-      if (!span || span.byteOffset < 0 || span.byteLength <= 0 || span.byteOffset + span.byteLength > source.byteLength) continue;
+      if (!span) continue;
+      if (!isValidSpan(span, source.byteLength)) return false;
+      if (totalBytes + span.byteLength + 1 > maxBytes) return false;
       const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
-      // Copy off any shared/pooled slice so the assembled buffer stays self-contained.
-      const record = new Uint8Array(slice.byteLength);
-      record.set(slice);
-      totalBytes += record.byteLength + 1;
-      if (totalBytes > maxBytes) return false;
-      records.push(record);
+      totalBytes += slice.byteLength + 1;
+      records.push(slice);
+      if (options.includeAnnotationRelations && !hasStylableAnnotationItem && isSymbolicStylableKeyword(slice)) {
+        hasStylableAnnotationItem = true;
+      }
 
       refsScratch.length = 0;
-      collectEntityRefs(record, refsScratch);
+      collectEntityRefs(slice, refsScratch);
       for (let i = 0; i < refsScratch.length; i++) enqueue(refsScratch[i]);
     }
     queue.length = 0;
@@ -274,39 +319,36 @@ export function extractOverlaySubgraph(
     const annotationSet = new Set<number>();
     forEachOfType('IFCANNOTATION', (id) => annotationSet.add(id));
     if (annotationSet.size > 0) {
-      // Include `IfcRelDefinesByType` referencing any IfcAnnotation (type-level symbols #8233).
+      let invalidSpan = false;
       let foundTypeRel = false;
       forEachOfType('IFCRELDEFINESBYTYPE', (relId) => {
-        if (visited.has(relId)) return;
+        if (invalidSpan || visited.has(relId)) return;
         const span = resolveSpan(relId);
-        if (!span || span.byteOffset < 0 || span.byteLength <= 0 || span.byteOffset + span.byteLength > source.byteLength) return;
+        if (!span) return;
+        if (!isValidSpan(span, source.byteLength)) { invalidSpan = true; return; }
         const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
         refsScratch.length = 0;
         collectEntityRefs(slice, refsScratch);
         for (let k = 0; k < refsScratch.length; k++) {
-          if (annotationSet.has(refsScratch[k])) {
-            enqueue(relId);
-            foundTypeRel = true;
-            break;
-          }
+          if (annotationSet.has(refsScratch[k])) { enqueue(relId); foundTypeRel = true; break; }
         }
       });
-      if (foundTypeRel && !drainQueue()) return null;
+      if (invalidSpan || (foundTypeRel && !drainQueue())) return null;
 
-      // Include `IfcStyledItem` styling any representation item inside the annotation closure.
-      let foundStyled = false;
-      forEachOfType('IFCSTYLEDITEM', (styledId) => {
-        if (visited.has(styledId)) return;
-        const span = resolveSpan(styledId);
-        if (!span || span.byteOffset < 0 || span.byteLength <= 0 || span.byteOffset + span.byteLength > source.byteLength) return;
-        const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
-        const target = firstEntityRef(slice);
-        if (target >= 0 && visited.has(target)) {
-          enqueue(styledId);
-          foundStyled = true;
-        }
-      });
-      if (foundStyled && !drainQueue()) return null;
+      // Only scan `IfcStyledItem` when a stylable symbolic primitive (text/fill) entered the closure.
+      if (hasStylableAnnotationItem) {
+        let foundStyled = false;
+        forEachOfType('IFCSTYLEDITEM', (styledId) => {
+          if (invalidSpan || visited.has(styledId)) return;
+          const span = resolveSpan(styledId);
+          if (!span) return;
+          if (!isValidSpan(span, source.byteLength)) { invalidSpan = true; return; }
+          const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
+          const target = firstEntityRef(slice);
+          if (target >= 0 && visited.has(target)) { enqueue(styledId); foundStyled = true; }
+        });
+        if (invalidSpan || (foundStyled && !drainQueue())) return null;
+      }
     }
   }
 

@@ -619,9 +619,9 @@ map, is joined before its closure check.
 A valid authored association outside the inferred pair makes the door
 ineligible, including an association to an `IfcExternalSpatialElement`.
 The opening is fitted as the minimum-area plan rectangle of its body.
-An opening with only a `Reference` shape is fitted from that shape, since
-the host body is expected to have the hole already. When the host has no
-hole there, the door reads `blocked_aperture`.
+An opening with only a `Reference` shape is fitted from that shape. The
+analysis uses the hole already present in the host body. If host geometry
+blocks the aperture, the door reads `blocked_aperture`.
 The opening must have a clear interval at least half its fitted width
 across all three measured heights. Room contact is sampled just beyond
 the host faces. A separate wall or curtain-wall panel touching the path
@@ -648,13 +648,14 @@ closed space and can report multiple rooms for one element. Use the counts as
 surface evidence. Shared walls require closed wall geometry and room probes on
 opposite faces. Rooms are paired at stations at most 0.5 m apart along the
 wall (24 at most, so wider on walls over 12 m), and one wall can report
-several pairs; a pair needs at least two stations. A wall filling less than
-half its fitted box (kinked, V- or L-shaped) pairs no stations. When no
-station pair forms, a three-lane majority across the wall can still give one
-pair. Stair and ramp
-evidence covers straight bodies of any plan proportion with a continuous
+several pairs. A station-based pair needs at least two stations. A wall
+filling less than half its fitted box skips station sampling. A three-lane
+majority probe can also find a pair with a narrow overlap between stations.
+Stair and ramp evidence covers straight bodies of any plan proportion with a continuous
 rising section that starts near the bottom of the body and ends near its top.
-The section can include individual risers. Abrupt jumps or a section that
+The section can include several ordinary risers within one sample bin.
+The analysis checks individual rises when a bin spans a tall change. Abrupt
+jumps or a section that
 only follows the upper flight of a switchback leave the endpoints unresolved,
 as does a run longer than 153.6 m.
 Each candidate axis's section uses one unit of the work budget per triangle.

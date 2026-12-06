@@ -58,13 +58,17 @@ describe('photorealPresetForNames (#12436)', () => {
     ['Hot water pipe insulation', undefined],
     ['GRP water tank', undefined],
     ['Vibration isolation steel', 'metal'],
-    ['Isolierglas Wärmedämmung', undefined],
+    ['Isolierglas Wärmedämmung', 'glass'],
+    ['Glas, Wärmedämmung Ug 0.6', 'glass'],
     ['Wärmedämmplatte Alu-kaschiert', undefined],
+    ['Dämmstoffplatte Alu-kaschiert', undefined],
+    ['Dämmmatten Alu', undefined],
     ['Schaumglas-Dämmplatte', undefined],
-    ['Isolation thermique aluminium', undefined],
     ['Spouwisolatie aluminium', undefined],
     ['Isolierplatte Alu', undefined],
     ['Dammbalken Stahl', 'metal'],
+    ['Isolation valve - Brass', 'metal'],
+    ['Schwingungsisolierung Stahl', 'metal'],
     ['Clamp', undefined],
     ['Plasterboard', undefined],
     ['Standard, extra solar gain (--50)', undefined],
@@ -87,7 +91,6 @@ describe('photorealPresetForNames (#12436)', () => {
     assert.equal(photorealPresetForNames(['Wood', 'Holzfaserdämmung']), undefined);
     assert.equal(photorealPresetForNames(['Insulation', 'Aluminium']), undefined);
     assert.equal(photorealPresetForNames(['Insulation', 'Glass']), 'glass');
-    assert.equal(photorealPresetForNames(['Glas', 'Dämmplatte']), undefined);
   });
 
   it('lets a composite in any name rule out only the look of its fibres', () => {

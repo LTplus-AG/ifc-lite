@@ -17,7 +17,7 @@
  * with `glas`), or else starts with a stem (`Isolierplatte`), which covers
  * German and Dutch compounds. Short keywords never
  * match as suffixes (`clamp` is not a lamp). Opt-out words rule presets
- * out for the whole element: mineral wool rules out all of them, so
+ * out for the whole element: mineral wool or cellular glass rules out all, so
  * `Glaswolle` is not glazing; any other insulation word rules out all but
  * glass, so a foil-faced board is not metal but `Insulation glass` is glazing;
  * a glass- or steel-fibre composite rules out the look of its fibres, so
@@ -55,7 +55,7 @@ const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
 
 /** The presets each opt-out rules out for every name of the element. */
 const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
-  // Mineral wool, cellular glass and German Dämm- words are never glazing, metal or anything else here.
+  // Mineral wool and cellular glass are never glazing, metal or anything else here.
   wool: new Set(ALL_PRESETS),
   // An insulation word also names insulating glazing ("Isolatie glas"), so only glass is kept.
   insulation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
@@ -68,7 +68,7 @@ const isOptOut = (target: Target): target is OptOut => target in RULES_OUT;
 /**
  * `exact` keywords match a whole token. `heads` also match the end of a
  * compound token and are at least four letters long. `stems` match the start
- * of a token that no head matched (`Dämmplatten`, but `Isolierglas` stays
+ * of a token that no head matched (`Isolierplatte`, but `Isolierglas` stays
  * glass). `unless` words anywhere in the name cancel that target only. Across
  * tokens, the first match wins.
  */
@@ -76,18 +76,15 @@ const LEXICON: ReadonlyArray<{
   target: Target; exact: readonly string[]; heads?: readonly string[]; stems?: readonly string[];
   unless?: readonly string[];
 }> = [
-  {
-    target: 'wool',
-    exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'],
-    heads: ['wolle', 'schaumglas', 'dammung', 'dammstoff', 'dammplatte', 'dammplatten', 'dammschicht', 'dammmatte'],
-  },
-  // "Vibration isolation" is a mount, not insulation.
+  { target: 'wool', exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'], heads: ['wolle', 'schaumglas'] },
+  // Not English "isolation" (valves, joints, bearings) and not a Dammbalken (stop log).
   {
     target: 'insulation',
-    exact: ['insulation', 'insulating', 'isolation', 'isolant'],
-    heads: ['isolatie', 'isolierung'],
-    stems: ['isolier', 'isolatie'],
-    unless: ['vibration', 'seismic'],
+    exact: ['insulation', 'insulating', 'isolant'],
+    heads: ['dammung', 'dammstoff', 'dammplatte', 'dammplatten', 'dammschicht', 'dammschichten', 'dammmatte',
+      'dammmatten', 'dammelement', 'isolatie'],
+    stems: ['damm', 'isolier', 'isolatie'],
+    unless: ['dammbalken'],
   },
   { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'] },
   {

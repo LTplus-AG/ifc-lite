@@ -4,8 +4,10 @@
 
 import type { EntityRef } from './types.js';
 import type { ScannedEntityColumns } from './entity-refs-from-index.js';
+import type { CompactEntityIndex } from './compact-entity-index.js';
 import { compactEntityIndexFromColumns } from './compact-entity-index-transport.js';
 import { buildCompactEntityIndexAsync } from './compact-entity-index.js';
+import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { selectEntityColumns } from './select-entity-columns.js';
 import { getInheritanceChain, isKnownType } from './ifc-schema.js';
 import {
@@ -163,12 +165,18 @@ export async function prepareColumnarEntities(
 
   const refs = Array.isArray(input) ? input : undefined;
   const columns = Array.isArray(input) ? undefined : input;
+  const useLazyByType = columns !== undefined
+    && columns.typeIndices instanceof Uint16Array
+    && columns.typeStrings.length <= 0xffff;
+  const primaryTypeOrder: string[] = [];
+  const primaryTypeSeen = new Set<string>();
   const count = refs ? refs.length : columns!.expressIds.length;
   const spatialRefs: EntityRef[] = [];
   const geometryRefs: EntityRef[] = [];
   const relationshipRefs: EntityRef[] = [];
   const propertyRelRefs: EntityRef[] = [];
-  const propertyContainerRefs: EntityRef[] = [];
+  const propertySetIds = new Set<number>();
+  const quantitySetIds = new Set<number>();
   const propertyAtomRefs: EntityRef[] = [];
   const deferredRows: number[] = [];
   let propertyAtomCount = 0;
@@ -234,12 +242,18 @@ export async function prepareColumnarEntities(
       censusScannedByType.set(censusTypeKey, prevScanned + 1);
     }
 
-    const atom = cat === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(getTypeUpper(type));
+    const atom = cat === CAT_PROPERTY_ENTITY && !PROPERTY_CONTAINER_TYPES.has(censusTypeKey);
     if (!deferPropertyAtomIndex || !atom) {
-      const typeKey = getTypeUpper(type);
-      let list = byType.get(typeKey);
-      if (!list) { list = []; byType.set(typeKey, list); }
-      list.push(id);
+      if (useLazyByType) {
+        if (!primaryTypeSeen.has(censusTypeKey)) {
+          primaryTypeSeen.add(censusTypeKey);
+          primaryTypeOrder.push(censusTypeKey);
+        }
+      } else {
+        let list = byType.get(censusTypeKey);
+        if (!list) { list = []; byType.set(censusTypeKey, list); }
+        list.push(id);
+      }
     }
     if (atom) {
       propertyAtomCount++;
@@ -252,6 +266,11 @@ export async function prepareColumnarEntities(
     // Helper records still remain in both complete indexes. They do not need
     // a transient EntityRef merely to copy their numeric fields back out.
     if (cat === CAT_SKIP) continue;
+    if (cat === CAT_PROPERTY_ENTITY) {
+      if (censusTypeKey === 'IFCPROPERTYSET') propertySetIds.add(id);
+      else if (censusTypeKey === 'IFCELEMENTQUANTITY') quantitySetIds.add(id);
+      continue;
+    }
     const ref = refs ? refs[i] : {
       expressId: id, type, byteOffset: columns!.byteOffsets[i],
       byteLength: columns!.byteLengths[i], lineNumber: 0,
@@ -260,7 +279,6 @@ export async function prepareColumnarEntities(
     else if (cat === CAT_GEOMETRY) geometryRefs.push(ref);
     else if (cat === CAT_HIERARCHY_REL) relationshipRefs.push(ref);
     else if (cat === CAT_PROPERTY_REL) propertyRelRefs.push(ref);
-    else if (cat === CAT_PROPERTY_ENTITY) propertyContainerRefs.push(ref);
     else if (cat === CAT_ASSOCIATION_REL) associationRelRefs.push(ref);
     else if (cat === CAT_TYPE_OBJECT) typeObjectRefs.push(ref);
     else if (cat === CAT_GROUP) groupRefs.push(ref);
@@ -280,9 +298,13 @@ export async function prepareColumnarEntities(
     relUnindexedTypes: censusRelUnindexedTypes,
   });
   return {
-    byType, getTypeUpper, indexedCount, propertyAtomCount, dropCensus,
+    byType: useLazyByType ? new LazyByTypeMap(columns!, primaryTypeOrder) : byType,
+    getTypeUpper, indexedCount, propertyAtomCount, dropCensus,
     spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
-    propertyContainerRefs, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs,
+    propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs,
+    buildByType(primaryIndex: CompactEntityIndex): Map<string, number[]> {
+      return useLazyByType ? new LazyByTypeMap(primaryIndex.getColumns(), primaryTypeOrder) : byType;
+    },
     async buildPrimaryIndex() {
       if (refs) return buildCompactEntityIndexAsync(deferPropertyAtomIndex ? refs.filter(ref => isPrimary(ref.type)) : refs);
       if (!deferPropertyAtomIndex || propertyAtomCount === 0) return compactEntityIndexFromColumns({

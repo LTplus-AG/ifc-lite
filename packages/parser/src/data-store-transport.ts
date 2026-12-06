@@ -343,6 +343,7 @@ function sumBytes(payload: DataStoreTransport): number {
 export function toTransport(
   store: IfcDataStore,
   indexOverride?: DataStoreTransport['entityIndex'],
+  omitOnDemandMaps?: boolean,
 ): DataStoreTransportEnvelope {
   const byTypeEntries: Array<[string, number[]]> = [];
   // @raw-entity-enumeration-ok Worker transport copies the parsed source index before live edits exist.
@@ -388,22 +389,22 @@ export function toTransport(
       ? spatialHierarchyToColumns(store.spatialHierarchy)
       : undefined,
 
-    onDemandPropertyMap: store.onDemandPropertyMap
+    onDemandPropertyMap: !omitOnDemandMaps && store.onDemandPropertyMap
       ? [...store.onDemandPropertyMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
-    onDemandQuantityMap: store.onDemandQuantityMap
+    onDemandQuantityMap: !omitOnDemandMaps && store.onDemandQuantityMap
       ? [...store.onDemandQuantityMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
-    onDemandClassificationMap: store.onDemandClassificationMap
+    onDemandClassificationMap: !omitOnDemandMaps && store.onDemandClassificationMap
       ? [...store.onDemandClassificationMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
-    onDemandMaterialMap: store.onDemandMaterialMap
+    onDemandMaterialMap: !omitOnDemandMaps && store.onDemandMaterialMap
       ? [...store.onDemandMaterialMap.entries()]
       : [],
     resolvedMaterials: store.resolvedMaterials
       ? [...store.resolvedMaterials].map(([owner, defs]) => [owner, [...defs]])
       : undefined,
-    onDemandDocumentMap: store.onDemandDocumentMap
+    onDemandDocumentMap: !omitOnDemandMaps && store.onDemandDocumentMap
       ? [...store.onDemandDocumentMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
   };

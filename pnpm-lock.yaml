@@ -1965,6 +1965,9 @@ importers:
       '@ifc-lite/wasm-lifecycle':
         specifier: workspace:^
         version: link:../wasm-lifecycle
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
     devDependencies:
       '@mergifyio/vitest':
         specifier: ^2026.11.8

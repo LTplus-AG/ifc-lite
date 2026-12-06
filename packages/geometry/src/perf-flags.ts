@@ -98,19 +98,32 @@ export function globalInstancingApplies(byteLength: number, flag?: boolean): boo
   return !inSmallFileTier(byteLength) && (flag ?? readGlobalInstancingFlag());
 }
 
+/** Files at or above this size automatically arm out-of-core ingest unless explicitly disabled (`?perf.ooc=0`). */
+export const AUTO_OUT_OF_CORE_MIN_BYTES = 200 * 1024 * 1024;
+
 /**
  * Out-of-core geometry ingest (`geometry-parallel-sparse.ts`): workers hold a
  * bounded sparse arena fed by range reads instead of a full source copy and
- * their own index. Off by default; `1`/true arms it. Read on the host thread
- * when a load starts.
+ * their own index. Off by default below {@link AUTO_OUT_OF_CORE_MIN_BYTES};
+ * `1`/true arms it explicitly, `0`/false disables it even on huge files.
  */
 export function readOutOfCoreFlag(): boolean {
   const v = readPerfFlagRaw(GEOMETRY_PERF_FLAG_BINDINGS.outOfCore);
   return v === 1 || v === '1' || v === true || v === 'true';
 }
 
-/** Per-worker sparse arena budget in bytes (default 192 MiB). */
-export function readOutOfCoreBudgetBytes(): number {
+/** Explicit `?perf.ooc` / `__IFC_LITE_OOC` override, or automatic threshold at >= 200 MiB. */
+export function readOutOfCoreFlagForSize(byteLength: number): boolean {
+  const v = readPerfFlagRaw(GEOMETRY_PERF_FLAG_BINDINGS.outOfCore);
+  if (v === 0 || v === '0' || v === false || v === 'false') return false;
+  if (v === 1 || v === '1' || v === true || v === 'true') return true;
+  return byteLength >= AUTO_OUT_OF_CORE_MIN_BYTES;
+}
+
+/** Per-worker sparse arena budget in bytes (default 96 MiB at >= 512 MiB, else 192 MiB). */
+export function readOutOfCoreBudgetBytes(byteLength?: number): number {
   const v = Number(readPerfFlagRaw(GEOMETRY_PERF_FLAG_BINDINGS.outOfCoreBudgetMb));
-  return (Number.isFinite(v) && v > 0 ? v : 192) * 1024 * 1024;
+  if (Number.isFinite(v) && v > 0) return v * 1024 * 1024;
+  const defaultMb = byteLength !== undefined && byteLength >= 512 * 1024 * 1024 ? 96 : 192;
+  return defaultMb * 1024 * 1024;
 }

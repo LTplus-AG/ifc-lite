@@ -287,6 +287,28 @@ export class BlockStore {
   }
 
   /**
+   * Copy `[start, end)` into `dst` starting at `dstOffset` without allocating
+   * a temporary buffer. Returns the number of bytes written.
+   */
+  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
+    if (end <= start) return 0;
+    const first = Math.floor(start / this.blockSize);
+    const last = Math.floor((end - 1) / this.blockSize);
+    let written = 0;
+    for (let i = first; i <= last; i++) {
+      const block = this.#block(i);
+      const blockStart = i * this.blockSize;
+      const from = Math.max(start, blockStart) - blockStart;
+      const to = Math.min(end, blockStart + this.#blockLength(i)) - blockStart;
+      if (to > from) {
+        dst.set(block.subarray(from, to), dstOffset + written);
+        written += to - from;
+      }
+    }
+    return written;
+  }
+
+  /**
    * UTF-8 decode of `[start, end)`.
    *
    * Goes through the same {@link read}, so a multi-byte sequence straddling a

@@ -47,6 +47,10 @@ export interface WorkerCountInputs {
    * which is machine-specific and can't be hard-coded.
    */
   workerCountOverride?: number;
+  /** Out-of-core ingest: workers hold a bounded sparse arena (~96–192 MiB) instead of `fileSize × 1.5`. */
+  outOfCore?: boolean;
+  /** Per-worker sparse arena budget in MiB when `outOfCore` is true. */
+  oocArenaBudgetMB?: number;
 }
 
 export interface WorkerCountResult {
@@ -146,19 +150,24 @@ export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult
     // >512 MB cap stays 3. Users can override per-host via `?geomWorkers=N`.
     coresCap = fileSizeMB > 512 ? 3 : 4;
   } else if (cores >= 8 && deviceMemoryGB >= 8) {
-    // Fanless laptops (MBA M-series, 8 cores) throttle hard at 4+ workers.
-    coresCap = fileSizeMB > 512 ? 2 : 3;
+    // Fanless laptops (MBA M-series, 8 cores) throttle hard at 4+ whole-file
+    // workers; in out-of-core mode each worker holds a bounded ~96 MiB sparse
+    // arena so 4 workers fit comfortably in 8 GB without bandwidth thrash.
+    coresCap = inputs.outOfCore ? 4 : (fileSizeMB > 512 ? 2 : 3);
   } else {
     coresCap = Math.max(1, Math.min(2, Math.floor(cores / 2)));
   }
 
   // Memory budget. Reserve 25% of reported RAM (or 1 GB, whichever is larger)
-  // for the OS, browser, GPU pool, and other tabs. Subtract main-thread cost
-  // (`fileSize × 2.5`). Whatever remains funds workers at `fileSize × 1.5`.
+  // for the OS, browser, GPU pool, and other tabs.
   const totalRAMmb = deviceMemoryGB * 1024;
   const reservedHeadroomMB = Math.max(1024, totalRAMmb * 0.25);
-  const mainBudgetMB = fileSizeMB * 2.5;
-  const perWorkerMB = Math.max(64, fileSizeMB * 1.5);
+  const mainBudgetMB = inputs.outOfCore
+    ? Math.max(256, fileSizeMB * 0.65)
+    : fileSizeMB * 2.5;
+  const perWorkerMB = inputs.outOfCore
+    ? Math.max(96, (inputs.oocArenaBudgetMB ?? (fileSizeMB >= 512 ? 96 : 192)) * 1.4)
+    : Math.max(64, fileSizeMB * 1.5);
   const remaining = totalRAMmb - reservedHeadroomMB - mainBudgetMB;
   const memoryCap = remaining > 0
     ? Math.max(1, Math.floor(remaining / perWorkerMB))
@@ -229,7 +238,12 @@ export function pickWorkerCount(inputs: WorkerCountInputs): number {
  * `workerCountOverride`, so the A/B knob cannot OOM the tab). Shared by the
  * load and by the warm pool's prewarm (#7036) so both plan the same count.
  */
-export function planLoadWorkerCount(fileSizeMB: number, workerCountOverride?: number): WorkerCountResult & { cores: number } {
+export function planLoadWorkerCount(
+  fileSizeMB: number,
+  workerCountOverride?: number,
+  outOfCore?: boolean,
+  oocArenaBudgetMB?: number,
+): WorkerCountResult & { cores: number } {
   const nav = typeof navigator !== 'undefined' ? navigator as Navigator & { deviceMemory?: number } : undefined;
   const cores = nav?.hardwareConcurrency ?? 2;
   const result = computeWorkerCount({
@@ -238,6 +252,8 @@ export function planLoadWorkerCount(fileSizeMB: number, workerCountOverride?: nu
     deviceMemoryGB: nav?.deviceMemory ?? 8,
     totalJobs: Math.max(1, Math.ceil(fileSizeMB * 100)),
     workerCountOverride,
+    outOfCore,
+    oocArenaBudgetMB,
   });
   return { ...result, cores };
 }

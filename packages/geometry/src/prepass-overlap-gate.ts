@@ -43,7 +43,8 @@ export const PREPASS_OVERLAP_GATE_MIN_BYTES = 512 * 1024 * 1024;
  * including an explicit `?geomWorkers` override) holds the pool until the
  * pre-pass ends.
  */
-export function holdsPoolUntilPrepassEnds(sourceBytes: number, plannedWorkers: number): boolean {
+export function holdsPoolUntilPrepassEnds(sourceBytes: number, plannedWorkers: number, outOfCore = false): boolean {
+  if (outOfCore) return false;
   return sourceBytes >= PREPASS_OVERLAP_GATE_MIN_BYTES && plannedWorkers === 1;
 }
 

@@ -106,8 +106,10 @@ export function hasStructuralData(state: { models: ReadonlyMap<string, Federated
   return sources(state.models, state.ifcDataStore, state.mutationViews).some(({ store, view }) => {
     if (store) {
       // @raw-entity-enumeration-ok structural product presence; no attribute decoding
-      for (const [type, ids] of store.entityIndex?.byType ?? []) {
-        if (isAnalyticalProduct(type) && ids.some((id) => analytical(storedClass(store, view, id)))) return true;
+      for (const type of store.entityIndex?.byType.keys() ?? []) {
+        if (!isAnalyticalProduct(type)) continue;
+        const ids = store.entityIndex?.byType.get(type);
+        if (ids?.some((id) => analytical(storedClass(store, view, id)))) return true;
       }
       for (const id of view?.getTypeMutations().keys() ?? []) if (analytical(storedClass(store, view, id))) return true;
     }

@@ -91,7 +91,14 @@ export function countEffectiveEntityTypes(
   // A tabular store's STEP index is empty; the canonical iterator walks its entity table instead (see below).
   const tabular = !sourceIds && !!tabularDomain(source);
   const walk = !!sourceIds || tabular || !!(overlay && !tombstones);
-  for (const [type, ids] of byType) counts.set(type, walk ? 0 : ids.length);
+  if (walk) {
+    for (const type of byType.keys()) counts.set(type, 0);
+  } else if ('getTypeCounts' in byType && typeof (byType as { getTypeCounts?: unknown }).getTypeCounts === 'function') {
+    const lazyCounts = (byType as { getTypeCounts(): ReadonlyMap<string, number> }).getTypeCounts();
+    for (const [type, count] of lazyCounts) counts.set(type, count);
+  } else {
+    for (const [type, ids] of byType) counts.set(type, ids.length);
+  }
   // The same zero rows for a tabular store's source classes, so a class whose every row is deleted still reads 0.
   if (tabular) {
     for (const type of sourceEntityClasses(source)) counts.set(type, 0);

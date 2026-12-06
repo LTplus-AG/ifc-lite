@@ -5,7 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
-import { photorealVisibility } from './photoreal-viewer-lookups.js';
+import { PhotorealEditWatch, photorealEditRevision, photorealVisibility } from './photoreal-viewer-lookups.js';
 import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
@@ -59,6 +59,7 @@ export class PhotorealSession {
   private signature = ''; // fingerprint of the traced scene (photoreal-signature.ts)
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
   private lastCameraKey = '';
+  private readonly edits = new PhotorealEditWatch(); // a material edit changes presets, not geometry
   /** When the traced view last changed: camera, light, quality, geometry or size. */
   private traceChangedAt = 0;
   private readonly stats = initialPhotorealStats();
@@ -269,6 +270,7 @@ export class PhotorealSession {
       }
       this.scheduleRebuild();
     }
+    if (this.edits.changed()) this.scheduleRebuild();
     return false;
   }
 
@@ -291,6 +293,7 @@ export class PhotorealSession {
     const frame = this.options.renderOptions();
     const key = this.readContentKey(frame);
     const startedAt = performance.now();
+    const edits = photorealEditRevision();
     const worker = this.worker;
     if (!worker) return;
     let retry = false;
@@ -302,7 +305,7 @@ export class PhotorealSession {
         onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
       });
       if (this.disposed || this.checkInvalidated()) return;
-      retry = key !== this.content.key;
+      retry = key !== this.content.key || edits !== photorealEditRevision();
       if (retry) return;
       if (data) {
         if (data.pieces === 0) {

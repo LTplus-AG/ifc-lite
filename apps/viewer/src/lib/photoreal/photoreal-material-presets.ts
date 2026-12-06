@@ -57,9 +57,10 @@ const LEXICON: ReadonlyArray<{
 }> = [
   {
     target: null,
-    // Insulation, and glass fibre composites (GFRC, GRP, FOAMGLAS) that are opaque.
-    exact: ['insulation', 'isolation', 'isolatie', 'wool', 'glaswol', 'steenwol', 'mineralwol',
-      'foamglas', 'foamglass', 'fiberglass', 'fibreglass', 'fibre', 'fiber', 'grp'],
+    // Mineral wool and opaque glass-fibre composites (GFRC, GRP, FOAMGLAS). Not "insulation" on its
+    // own: "Isolatie glas" is insulating glazing.
+    exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass', 'fiberglass', 'fibreglass',
+      'fibre', 'fiber', 'grp'],
     heads: ['wolle', 'dammung', 'dammstoff'],
   },
   {
@@ -119,9 +120,12 @@ function tokenTarget(token: string): Target | undefined {
 
 /** Material names repeat across thousands of elements; classify each string once. */
 const byName = new Map<string, PhotorealPresetId | undefined>();
+/** Bounds the memo across a long session of loaded and unloaded models. */
+const MAX_MEMOISED_NAMES = 4096;
 
 function presetForName(name: string): PhotorealPresetId | undefined {
   if (byName.has(name)) return byName.get(name);
+  if (byName.size >= MAX_MEMOISED_NAMES) byName.clear();
   const words = tokens(name);
   const targets = words.map(tokenTarget);
   const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));

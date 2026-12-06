@@ -9,7 +9,8 @@ import { access, readFile } from 'node:fs/promises';
 import { EMPTY_SOURCE_BYTES, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { createPhotorealPresetLookup } from './photoreal-viewer-lookups';
+import { createPhotorealPresetLookup, PhotorealEditWatch } from './photoreal-viewer-lookups';
+import { useViewerStore } from '@/store';
 import type { PhotorealPresetId } from './photoreal-material-presets';
 import { collectPhotorealScene } from './photoreal-scene';
 import { photorealMaterialParams } from './photoreal-materials';
@@ -172,6 +173,35 @@ it('reads live material edits, every association, and no set it cannot open (#12
   const view = new MutablePropertyView(store.properties ?? null, 'presets');
   view.setAttribute(10, 'Name', 'Renamed proxy');
   assert.equal(preset(10, store, view), 'metal', 'an unrelated edit changes nothing');
+  // A slice keeps its geometry's layer material until an edit could have reassigned it.
+  const slice = (view: MutablePropertyView | null) => createPhotorealPresetLookup(
+    (globalId) => ({ dataStore: store, expressId: globalId, view }))({ expressId: 10, materialId: 54 } as MeshData);
+  assert.equal(slice(view), undefined, 'Plasterboard');
   view.setAttribute(40, 'Name', 'Glass');
   assert.equal(preset(10, store, view), 'glass');
+  assert.equal(slice(view), 'glass', 'the edited element is read whole');
+});
+
+it('gives no preset, once logged, when the material graph cannot be read (#12436)', async (t) => {
+  const store = await parse(AUTHORED);
+  const malformed = () => { throw new Error('malformed material record'); };
+  const broken = { ...store, relationships: { getRelated: malformed, inverse: { getEdges: malformed } } } as unknown as IfcDataStore;
+  const warn = t.mock.method(console, 'warn', () => {});
+  const lookup = createPhotorealPresetLookup((globalId) => ({ dataStore: broken, expressId: globalId, view: null }));
+  assert.equal(lookup({ expressId: 10 } as MeshData), undefined);
+  assert.equal(lookup({ expressId: 20 } as MeshData), undefined);
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+it('notices model edits so Render re-collects presets without a geometry event (#12436)', async () => {
+  const store = await parse(AUTHORED);
+  const view = new MutablePropertyView(store.properties ?? null, 'edits');
+  useViewerStore.setState({ mutationViews: new Map([['edits', view]]) });
+  try {
+    const watch = new PhotorealEditWatch();
+    assert.equal(watch.changed(), false);
+    view.setAttribute(40, 'Name', 'Glass');
+    assert.equal(watch.changed(), true);
+    assert.equal(watch.changed(), false);
+  } finally { useViewerStore.setState({ mutationViews: new Map() }); }
 });

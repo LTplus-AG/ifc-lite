@@ -24,6 +24,7 @@ import {
   collectMaterialLeaves, extractAllMaterialsOnDemand, resolveAllMaterialDefIds,
   type IfcDataStore, type MaterialInfo, type MaterialLeaf,
 } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
 import { viewerEntityStore, viewerEntityType, type ViewerEntityStore } from '@/components/viewer/walk/walkEntityType.js';
 import { photorealPresetForNames, type PhotorealPresetId } from './photoreal-material-presets.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
@@ -64,30 +65,54 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
 
 /** Whether any live edit touches a material, its assignment, or a type link. Unknown kinds count. */
 function editsMaterials(store: IfcDataStore, view: MutablePropertyView): boolean {
+  const retyped = view.getTypeMutations();
   return view.getEffectiveChanges().some(({ entityId }) => {
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
     const type = store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type;
-    return type === undefined || MATERIAL_KINDS.test(type.toUpperCase());
+    return type === undefined || MATERIAL_KINDS.test(type.toUpperCase())
+      || MATERIAL_KINDS.test(retyped.get(entityId)?.newType.toUpperCase() ?? '');
   });
+}
+
+/** Presets of one model at one mutation revision, kept across scene walks. */
+interface PresetCache {
+  view: MutablePropertyView | null;
+  revision: number;
+  /** Any live edit touches materials: read every element through the effective reader. */
+  edited: boolean;
+  /** By element or layer-material id: the two share one id space (#3525). */
+  byId: Map<number, PhotorealPresetId | undefined>;
+  warned: boolean;
+}
+
+const caches = new WeakMap<object, PresetCache>();
+
+function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
+  const revision = view?.getMutationRevision() ?? -1;
+  let cache = caches.get(dataStore);
+  if (!cache || cache.view !== view || cache.revision !== revision) {
+    cache = { view, revision, edited: !!view && editsMaterials(dataStore, view), byId: new Map(), warned: false };
+    caches.set(dataStore, cache);
+  }
+  return cache;
 }
 
 /**
  * Every member material of one piece, or null when a set cannot be opened.
  * Usually this goes through the parser's per-definition memo. Models with
- * material edits, or without source bytes, take the full effective reader,
- * which re-reads each association (about 100 µs per element).
+ * material edits, aliased ids, or no source bytes take the full effective
+ * reader, which re-reads each association (about 100 µs per element).
  */
-function membersFor(md: MeshData, entityStore: PhotorealEntityStore, edited: (element: ViewerEntityStore) => boolean):
+function membersFor(md: MeshData, element: ViewerEntityStore, edited: boolean, entityStore: PhotorealEntityStore):
   MaterialNames[] | null {
-  // `materialId` shares the global id space with `expressId` (#3525).
-  if (md.materialId !== undefined) {
+  const { dataStore, expressId, view } = element;
+  // A slice carries the layer material its geometry was cut from; an edit may have reassigned it.
+  if (md.materialId !== undefined && !edited) {
+    // `materialId` shares the global id space with `expressId` (#3525).
     const material = entityStore(md.materialId);
     return material ? collectMaterialLeaves(material.dataStore, material.expressId, material.view).map(leafNames) : null;
   }
-  const element = entityStore(md.expressId);
-  if (!element) return null;
-  const { dataStore, expressId, view } = element;
-  if (dataStore.source?.length && !edited(element)) {
+  if (dataStore.source?.length && !edited && (view?.resolveBaseEntityId(expressId) ?? expressId) === expressId) {
     return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => collectMaterialLeaves(dataStore, defId).map(leafNames));
   }
   const members: MaterialNames[] = [];
@@ -100,32 +125,52 @@ function membersFor(md: MeshData, entityStore: PhotorealEntityStore, edited: (el
 }
 
 /**
- * A per-collection lookup: memoised by element or layer material, so the
- * many pieces of one element resolve once. Make a new one per scene walk so
- * a material edit is seen by the next rebuild.
+ * The preset of one piece. Results are kept per model until its mutation
+ * revision moves, so unchanged rebuilds after geometry events cost a map
+ * lookup per piece. A preset is decoration: a material record the parser
+ * cannot read gives no preset (logged once per model) rather than failing Render.
  */
 export function createPhotorealPresetLookup(
   entityStore: PhotorealEntityStore = viewerEntityStore,
 ): (md: MeshData) => PhotorealPresetId | undefined {
-  // Element and material ids share one id space, so one numeric key covers both.
-  const memo = new Map<number, PhotorealPresetId | undefined>();
-  const editedViews = new Map<MutablePropertyView, boolean>();
-  const edited = ({ dataStore, view }: ViewerEntityStore): boolean => {
-    if (!view) return false;
-    let value = editedViews.get(view);
-    if (value === undefined) editedViews.set(view, value = editsMaterials(dataStore, view));
-    return value;
-  };
   return (md) => {
+    const element = entityStore(md.expressId);
+    if (!element) return undefined;
+    const cache = cacheFor(element);
     const key = md.materialId ?? md.expressId;
-    if (memo.has(key)) return memo.get(key);
-    const preset = agreedPreset(membersFor(md, entityStore, edited));
-    memo.set(key, preset);
+    if (cache.byId.has(key)) return cache.byId.get(key);
+    let preset: PhotorealPresetId | undefined;
+    try {
+      preset = agreedPreset(membersFor(md, element, cache.edited, entityStore));
+    } catch (error) {
+      if (!cache.warned) console.warn('[photoreal] Could not read materials for Render presets', error);
+      cache.warned = true;
+    }
+    cache.byId.set(key, preset);
     return preset;
   };
 }
 
-/** What one scene walk traces, with a fresh material lookup so edits reach the next rebuild. */
+/** Sum of every model's mutation revision; a change means a material may have been edited. */
+export function photorealEditRevision(): number {
+  let revision = 0;
+  for (const view of useViewerStore.getState().mutationViews.values()) revision += view.getMutationRevision();
+  return revision;
+}
+
+/** Notices model edits between watch ticks, so Render re-collects presets without a geometry event. */
+export class PhotorealEditWatch {
+  private revision = photorealEditRevision();
+
+  changed(): boolean {
+    const revision = photorealEditRevision();
+    if (revision === this.revision) return false;
+    this.revision = revision;
+    return true;
+  }
+}
+
+/** What one scene walk traces. */
 export function photorealVisibility({ hiddenIds, isolatedIds }: RenderOptions): PhotorealVisibility {
   return { hiddenIds, isolatedIds, ownerType: viewerEntityType, materialPreset: createPhotorealPresetLookup() };
 }

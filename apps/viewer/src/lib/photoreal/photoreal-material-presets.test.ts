@@ -35,6 +35,8 @@ describe('photorealPresetForNames (#12436)', () => {
     ['LED panel', 'emissive'],
     ['Emissive', 'emissive'],
     ['Insulated Glazing Unit', 'glass'],
+    ['Insulation glass', 'glass'],
+    ['Isolatie glas', 'glass'],
     ['Double vitrage isolant', 'glass'],
     ['Fire resistant glass', 'glass'],
     ['Corrosion resistant steel', 'metal'],

@@ -273,7 +273,7 @@ describe('runTick', () => {
     const tip = sha('tip-b1');
     const priorMemory = memory((m) => {
       m.baseSha = MAIN_SHA;
-      m.entries['42'] = { admitted: true, admittedAt: T0 - 60_000, priority: 'normal', hold: null, holdReason: null, deferred: null, lastHeadSha: pr42.headRefOid };
+      m.entries['42'] = { readySince: T0 - 60_000, headSha: pr42.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
       m.batches.push({
         id: 'b-0001',
         ref: 'queue/main/b-0001',

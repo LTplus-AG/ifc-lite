@@ -72,11 +72,12 @@ pub(super) fn parse_face_inner_indices(
 /// Fast raw-byte parser for plain `IfcIndexedPolygonalFace((i1, i2, ...))` records.
 /// Returns `None` for `IfcIndexedPolygonalFaceWithVoids`, comments, or unexpected syntax.
 fn try_parse_raw_indexed_polygonal_face(raw: &[u8], pn_index: Option<&[u32]>) -> Option<Vec<u32>> {
-    let eq = raw.iter().position(|&b| b == b'=')?;
-    let skip_ws = |mut s: &[u8]| -> &[u8] {
+    #[inline]
+    fn skip_ws(mut s: &[u8]) -> &[u8] {
         while s.first().is_some_and(u8::is_ascii_whitespace) { s = &s[1..]; }
         s
-    };
+    }
+    let eq = raw.iter().position(|&b| b == b'=')?;
     const KW: &[u8] = b"IFCINDEXEDPOLYGONALFACE";
     let rest = skip_ws(&raw[eq + 1..]);
     if rest.len() <= KW.len() || !rest[..KW.len()].eq_ignore_ascii_case(KW) { return None; }
@@ -91,14 +92,17 @@ fn try_parse_raw_indexed_polygonal_face(raw: &[u8], pn_index: Option<&[u32]>) ->
         if bytes[i] == b')' {
             i += 1;
             while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
-            return (bytes.get(i) == Some(&b')')).then_some(out);
+            if bytes.get(i) != Some(&b')') { return None; }
+            let tail = skip_ws(&bytes[i + 1..]);
+            return (tail.is_empty() || (tail[0] == b';' && skip_ws(&tail[1..]).is_empty()))
+                .then_some(out);
         }
         let (start, mut val) = (i, 0u64);
         while i < bytes.len() && bytes[i].is_ascii_digit() {
             val = val.checked_mul(10)?.checked_add((bytes[i] - b'0') as u64)?;
             i += 1;
         }
-        if i == start || val == 0 || val > u32::MAX as u64 { return None; }
+        if i == start || val == 0 || val >= u32::MAX as u64 { return None; }
         out.push(super::indices::through_pn_index((val as u32) - 1, pn_index).checked_add(1).unwrap_or(0));
         while i < bytes.len() && bytes[i].is_ascii_whitespace() { i += 1; }
         match bytes.get(i) {

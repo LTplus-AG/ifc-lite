@@ -106,10 +106,8 @@ impl BooleanClippingProcessor {
                 failures: Vec::new(),
             };
         }
-        if active_prisms.len() == 1 {
-            if let Some((mesh, failures)) = single_result {
-                return GroupExecution::Clipped { mesh, failures };
-            }
+        if let Some((mesh, failures)) = single_result {
+            return GroupExecution::Clipped { mesh, failures };
         }
 
         // Every active cutter is a clean partial cut: union them into ONE solid

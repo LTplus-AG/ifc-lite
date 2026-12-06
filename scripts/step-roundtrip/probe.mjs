@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MPL-2.0
+
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { compareStep } from './compare.mjs';
+import { byteView, indexStep, StepReadError } from './records.mjs';
+import { chooseProperties, comparePropertyEdit } from './property.mjs';
+
+const [workspace, root, rawEntry] = process.argv.slice(2);
+const entry = JSON.parse(rawEntry);
+const load = (name, entry = 'index') => import(join(workspace, 'packages', name, 'dist', `${entry}.js`));
+const fail = (cause, error) => ({ status: 'fail', cause, detail: error?.message });
+const blocked = (cause) => ({ status: 'blocked', cause });
+
+async function probe() {
+  const bytes = await readFile(join(root, entry.path));
+  if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
+    return { input: blocked('fixture digest mismatch') };
+  }
+
+  const parser = await load('parser');
+  if (/\.ifcx$/i.test(entry.path)) {
+    // The CLI convert route validates STEP before schema conversion.
+    return { ifcxViaIfc4: await reverseAttempt(parser, bytes) };
+  }
+
+  let store;
+  let source;
+  try {
+    source = await parser.validateStepInput(bytes, entry.path);
+    const buffer = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
+    store = await new parser.IfcParser().parseColumnar(buffer);
+    parser.assertParsedEntities(store, source, entry.path);
+  } catch (error) {
+    return { input: fail('STEP loader refused input', error) };
+  }
+
+  const { StepExporter } = await load('export', 'step-exporter');
+  const options = { schema: store.schemaVersion, preserveSource: true };
+  let save;
+  try {
+    const start = performance.now();
+    const output = new StepExporter(store).export(options).content;
+    const exportMs = performance.now() - start;
+    save = { ...compareStep(source, output, { allowRenumbering: false }), exportMs,
+      originalBytesIdentical: Buffer.compare(bytes, output) === 0 };
+  } catch (error) {
+    save = fail('STEP writer threw', error);
+  }
+
+  let property;
+  try {
+    const model = indexStep(byteView(source));
+    const targets = model.duplicateIds.size ? [] : chooseProperties(model);
+    if (model.duplicateIds.size) property = blocked('source repeats entity ids');
+    if (targets.length > 0) {
+      const { MutablePropertyView } = await load('mutations');
+      const { PropertyValueType } = await load('data');
+      const view = new MutablePropertyView(null, 'roundtrip-probe');
+      view.setOnDemandExtractor((id) => parser.extractPropertiesOnDemand(store, id));
+      const target = targets.find(({ hostId, psetName, propName }) => {
+        const effectiveSet = view.getForEntity(hostId).filter((set) => set.name === psetName);
+        return effectiveSet.length === 1
+          && effectiveSet[0].properties.filter((prop) => prop.name === propName).length === 1;
+      });
+      if (target) {
+        const { hostId, psetName, propName } = target;
+        view.setProperty(hostId, psetName, propName, target.edit.value, PropertyValueType[target.edit.valueType]);
+        property = comparePropertyEdit(model, new StepExporter(store, view).export(options).content, target);
+      } else {
+        property = blocked('property view does not resolve one set and member for any private target');
+      }
+    }
+    property ??= { status: 'n/a', cause: 'no private string or boolean IfcPropertySingleValue in a property set' };
+  } catch (error) {
+    property = error instanceof StepReadError
+      ? blocked('property probe cannot frame source')
+      : fail('property edit or writer threw', error);
+  }
+
+  let ifc4ViaIfcx;
+  if (store.schemaVersion === 'IFC4') {
+    try {
+      const { Ifc5Exporter } = await load('export', 'ifc5-exporter');
+      const { content } = new Ifc5Exporter(store).export({ onlyTreeEntities: false, onlyKnownProperties: false });
+      ifc4ViaIfcx = await reverseAttempt(parser, new TextEncoder().encode(content));
+    } catch (error) {
+      ifc4ViaIfcx = fail('IFCX writer threw', error);
+    }
+  }
+  return { schema: store.schemaVersion, save, property, ifc4ViaIfcx };
+}
+
+async function reverseAttempt(parser, bytes) {
+  try {
+    await parser.validateStepInput(bytes, 'IFCX intermediate');
+    return blocked('IFCX input requires a STEP reconstruction route');
+  } catch (error) {
+    return { ...blocked('CLI convert loader only accepts STEP'), detail: error.message };
+  }
+}
+
+const write = console.log;
+console.log = console.warn = (...values) => console.error(...values);
+try {
+  write(JSON.stringify(await probe()));
+} catch (error) {
+  write(JSON.stringify({ input: fail(error.code === 'ENOENT' ? 'fixture or build missing' : 'probe error', error) }));
+}

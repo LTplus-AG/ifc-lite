@@ -461,9 +461,11 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
         }
 
         const state = useViewerStore.getState();
+        const section = sectionExport.options(selectedModelId);
+        const preserveSource = schema === exportDataStore.schemaVersion && includeGeometry && !visibleOnly && !section;
         const result = await exportModelStep({
           modelId: selectedModelId,
-          section: sectionExport.options(selectedModelId),
+          section,
           dataStore: exportDataStore,
           mutationView: mutationView ?? undefined,
           options: {
@@ -474,8 +476,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             hiddenEntityIds: visibleOnly ? getLocalHiddenIds(selectedModelId) : undefined,
             isolatedEntityIds: visibleOnly ? getLocalIsolatedIds(selectedModelId) : undefined,
             georefMutations: applyMutations ? state.georefMutations?.get(selectedModelId) ?? undefined : undefined,
-            description: `Exported from ifc-lite with ${modifiedCount} modifications`,
-            application: 'ifc-lite',
+            preserveSource,
+            description: preserveSource ? undefined : `Exported from ifc-lite with ${modifiedCount} modifications`,
+            application: preserveSource ? undefined : 'ifc-lite',
             onProgress: p => setExportProgress(stepExportProgress(p)),
           },
           scheduleState: {

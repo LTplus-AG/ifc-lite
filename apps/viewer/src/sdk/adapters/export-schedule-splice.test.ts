@@ -125,3 +125,16 @@ test('no schedule + no edit flag is a no-op', () => {
   });
   assert.strictEqual(out.content, SAMPLE_STEP);
 });
+
+
+test('an attributed but untouched schedule preserves the original STEP bytes', () => {
+  const bytes = new TextEncoder().encode(`\uFEFF${SAMPLE_STEP}`);
+  const schedule = genSchedule();
+  schedule.tasks[0].expressId = 42;
+  const out = spliceScheduleIntoExport({ content: bytes }, 'modelA', STUB_STORE, {
+    scheduleData: schedule,
+    scheduleIsEdited: false,
+    scheduleSourceModelId: 'modelA',
+  });
+  assert.deepEqual(out.content, bytes);
+});

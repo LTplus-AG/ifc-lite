@@ -689,6 +689,12 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Save with source bytes preserved
+
+Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. A save with no edits copies the original STEP file, including the header timestamp. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
+
+The viewer uses source preservation for a whole-model STEP export to the loaded schema when geometry is included. Explicit header overrides, filters, normalization and schema conversion use the regular STEP writer.
+
 #### Map units for interoperability
 
 STEP export preserves authored map units by default. For a consumer that needs

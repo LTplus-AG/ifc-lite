@@ -21,7 +21,7 @@ import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { packagePortableIfcAsync } from './portable-ifc.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, spliceScheduleIntoExport } from '@/sdk/adapters/export-schedule-splice';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type {
   BuildArtifactsDeps,
@@ -44,14 +44,17 @@ export async function exportChangedModelToStep(
   const { StepExporter } = await import('@/lib/export/step-export-runtime');
   const serialized = prepareAppearanceSerialization(modelId, dataStore, view);
   const exporter = new StepExporter(dataStore, viewerDrawingAnnotations(modelId, dataStore, serialized.view));
+  const preserveSource = invocation.schema === dataStore.schemaVersion
+    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState));
   const result = await exporter.exportAsync({
     schema: invocation.schema,
     includeGeometry: true,
     applyMutations: true,
     visibleOnly: false,
     georefMutations: invocation.georefMutations,
-    description: invocation.description,
-    application: 'ifc-lite',
+    preserveSource,
+    description: preserveSource ? undefined : invocation.description,
+    application: preserveSource ? undefined : 'ifc-lite',
   });
 
   let content: string | Uint8Array = result.content;

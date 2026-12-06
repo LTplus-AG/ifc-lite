@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { parseFixtureModel, FIXTURE_WALL_A, FIXTURE_WALL_B } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
@@ -117,4 +117,56 @@ test('real SketchUp IFC4 map-unit conversion survives cloud serialization (#6587
   assert.equal(geo?.mapConversion?.northings, 9063960607.644705);
   assert.equal(geo?.mapConversion?.orthogonalHeight, 0);
   assert.deepEqual(result.stats.warnings, []);
+});
+
+test('exportModelStep skips schedule splicing when applyMutations is false', async () => {
+  const dataStore = await parseFixtureModel();
+  const wallGlobalId = dataStore.entities.getGlobalId(FIXTURE_WALL_A);
+  const scheduleData: ScheduleExtraction = {
+    hasSchedule: true,
+    workCalendars: [],
+    workSchedules: [{
+      expressId: 0,
+      globalId: '0Ws0000000000000000001',
+      kind: 'WorkSchedule',
+      name: 'Generated schedule',
+      startTime: '2026-01-01T08:00:00',
+      taskGlobalIds: ['0Task00000000000000001'],
+    }],
+    tasks: [{
+      expressId: 0,
+      globalId: '0Task00000000000000001',
+      name: 'Install wall',
+      isMilestone: false,
+      predefinedType: 'INSTALLATION',
+      childGlobalIds: [],
+      productExpressIds: [FIXTURE_WALL_A],
+      productGlobalIds: [wallGlobalId],
+      controllingScheduleGlobalIds: ['0Ws0000000000000000001'],
+      taskTime: {
+        scheduleStart: '2026-01-01T08:00:00',
+        scheduleFinish: '2026-01-02T17:00:00',
+      },
+    }],
+    sequences: [],
+  };
+  const scheduleState = { scheduleData, scheduleIsEdited: true, scheduleSourceModelId: 'unapplied' };
+  const decode = (content: string | Uint8Array) =>
+    typeof content === 'string' ? content : new TextDecoder().decode(content);
+
+  const applied = await exportModelStep({
+    modelId: 'unapplied',
+    dataStore,
+    options: { schema: 'IFC4', includeGeometry: true, applyMutations: true, preserveSource: true },
+    scheduleState,
+  });
+  assert.match(decode(applied.content), /IFCTASK\(/i);
+
+  const unapplied = await exportModelStep({
+    modelId: 'unapplied',
+    dataStore,
+    options: { schema: 'IFC4', includeGeometry: true, applyMutations: false, preserveSource: true },
+    scheduleState,
+  });
+  assert.doesNotMatch(decode(unapplied.content), /IFCTASK\(/i);
 });

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MPL-2.0
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { compareStep } from './step-roundtrip/compare.mjs';
+import { byteView, indexStep } from './step-roundtrip/records.mjs';
+import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './step-roundtrip/property.mjs';
+
+function step(records) {
+  return Buffer.from(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('audit'),'2;1');
+FILE_NAME('audit.ifc','2026-01-01T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${records}
+ENDSEC;
+END-ISO-10303-21;
+`);
+}
+
+test('a bijection preserves GlobalIds, cyclic references, exact real values and record multiplicity', () => {
+  const a = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',#2);
+#2=IFCLOCALPLACEMENT(#3,(1.2300E1,-0.000));
+#3=IFCLOCALPLACEMENT(#2,(-9.,1.E+999));
+#4=IFCCARTESIANPOINT((0.,0.));`);
+  const b = step(`#94=IFCCARTESIANPOINT((0.0,0.0));
+/* #1=';'; */ #93=IFCLOCALPLACEMENT(#92,(-9.0,10.E+998));
+#91=ifcwall('0AAAAAAAAAAAAAAAAAAAAA',#92);
+#92=IFCLOCALPLACEMENT(#93,(12.3,-0.));`);
+  assert.equal(compareStep(a, b).correspondence, 'renumbered');
+});
+
+test('scalar changes cannot hide behind JS Number rounding, token normalization or decoding', () => {
+  for (const [a, b] of [
+    ['1.000000000000000001', '1.'],
+    ['9007199254740992', '9007199254740993'],
+    ['1.E930', '2.E930'],
+    ['1.E-930', '0.'],
+    ['1.', '1'],
+    ['-0.', '0.'],
+    ['.T.', '.U.'],
+    ['$', '*'],
+    ["'a''b;#10'", "'A''b;#10'"],
+    ["'\\X2\\0041\\X0\\'", "'A'"],
+    ["'0AAAAAAAAAAAAAAAAAAAAA'", "'0AAAAAAAAAAAAAAAAAAAAB'"],
+  ]) {
+    assert.notEqual(compareStep(step(`#1=IFCCUSTOM(${a});`), step(`#1=IFCCUSTOM(${b});`)).status, 'pass');
+  }
+  const bytes = step("#1=IFCLABEL('~');");
+  const a = Buffer.from(bytes);
+  const b = Buffer.from(bytes);
+  a[bytes.indexOf('~')] = 0xff;
+  b[bytes.indexOf('~')] = 0xfe;
+  assert.equal(compareStep(a, b).cause, 'string bytes changed');
+});
+
+test('structural hashes alone cannot equate one cycle with two disconnected cycles', () => {
+  const a = step('#1=A(#2);#2=A(#3);#3=A(#4);#4=A(#1);');
+  const b = step('#5=A(#6);#6=A(#5);#7=A(#8);#8=A(#7);');
+  assert.notEqual(compareStep(a, b).status, 'pass');
+  assert.notEqual(compareStep(a, step('#5=A(#6);#6=A(#7);#7=A(#8);#8=A(#9);')).status, 'pass');
+});
+
+test('opaque extra sections, malformed framing and duplicate IDs cannot disappear silently', () => {
+  const valid = step('#1=A($);');
+  for (const bad of [
+    step('#1=A($);#1=A($);'),
+    step('#1=A($)'),
+    Buffer.from(valid.toString().replace('END-ISO', 'DATA;#2=A(*);ENDSEC;END-ISO')),
+  ]) {
+    assert.notEqual(compareStep(bad, valid).status, 'pass');
+  }
+});
+
+test('only the expected property and header timestamp may change', () => {
+  const before = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$);
+#2=IFCPROPERTYSET('0BAAAAAAAAAAAAAAAAAAAA',$,'Pset_Test',$,(#3));
+#3=IFCPROPERTYSINGLEVALUE('Probe',$,IFCLABEL('before'),$);
+#4=IFCRELDEFINESBYPROPERTIES('0CAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#2);`);
+  const source = indexStep(byteView(before));
+  const target = chooseProperty(source);
+  assert.equal(target.propId, 3);
+  const edited = before.toString().replace("'before'", `'${EDIT_VALUE}'`).replace('2026-01-01', '2027-01-01');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited), target).status, 'pass');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('#1=IFCWALL', '#1 = IFCWALL')), target).status, 'fail');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('IFCLABEL', 'IFCTEXT')), target).status, 'fail');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('#3=IFC', '#0003 = IFC')), target).status, 'fail');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('2027-01-01T00:00:00', 'arbitrary text')), target).status, 'fail');
+  const shared = indexStep(byteView(step(before.toString().split('DATA;\n')[1].split('ENDSEC;')[0] + '#5=OTHER(#3);')));
+  assert.equal(chooseProperty(shared), undefined);
+  const boolSource = indexStep(byteView(Buffer.from(before.toString().replace("IFCLABEL('before')", 'IfcBoolean( .T. )'))));
+  const boolTarget = chooseProperty(boolSource);
+  assert.deepEqual(boolTarget.edit, { valueType: 'Boolean', value: false, token: '.F.' });
+  const boolEdited = boolSource.text.replace('.T.', '.F.');
+  assert.equal(comparePropertyEdit(boolSource, Buffer.from(boolEdited), boolTarget).status, 'pass');
+  // Vertical tab is Part 21 whitespace trivia and must not shift token slots.
+  const vtab = Buffer.from(before.toString().replace("IFCLABEL('before')", "IFCLABEL(\x0b'before')"));
+  assert.equal(compareStep(before, vtab).status, 'pass');
+  assert.equal(chooseProperty(indexStep(byteView(vtab)))?.propId, 3);
+  // Shared candidates past the 32-item sample cap must not hide a later private property.
+  const sharedProps = Array.from({ length: 40 }, (_, i) => `#${100 + i}=IFCPROPERTYSINGLEVALUE('S${i}',$,IFCLABEL('v'),$);`).join('\n');
+  const sharedRefs = Array.from({ length: 40 }, (_, i) => `#${100 + i}`).join(',');
+  const laterPrivate = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$);
+#2=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$);
+${sharedProps}
+#200=IFCPROPERTYSET('0CAAAAAAAAAAAAAAAAAAAA',$,'Pset_SharedA',$,(${sharedRefs}));
+#201=IFCPROPERTYSET('0DAAAAAAAAAAAAAAAAAAAA',$,'Pset_SharedB',$,(${sharedRefs}));
+#202=IFCRELDEFINESBYPROPERTIES('0EAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#200);
+#203=IFCRELDEFINESBYPROPERTIES('0FAAAAAAAAAAAAAAAAAAAA',$,$,$,(#2),#201);
+#300=IFCPROPERTYSINGLEVALUE('PrivateProp',$,IFCLABEL('mine'),$);
+#301=IFCPROPERTYSET('0GAAAAAAAAAAAAAAAAAAAA',$,'Pset_Private',$,(#300));
+#302=IFCRELDEFINESBYPROPERTIES('0HAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#301);`);
+  assert.equal(chooseProperty(indexStep(byteView(laterPrivate)))?.propId, 300);
+  // Raw #N mentions inside strings/comments match patchSourceProperty's conservative privacy scan.
+  const stringMention = indexStep(byteView(Buffer.from(before.toString().replace("'before'", "'see #3'"))));
+  assert.equal(chooseProperty(stringMention), undefined);
+});
+
+test('semantic DATA equivalence reports header metadata and byte changes independently', () => {
+  const input = step("#1=A('Para \\S\\' 5',\"0FF\");");
+  const changed = Buffer.from(input.toString().replace("'audit.ifc'", "'different.ifc'").replace('"0FF"', '"0ff"'));
+  assert.deepEqual(compareStep(input, changed), {
+    status: 'pass', correspondence: 'stable IDs', bytesIdentical: false, headerEqual: false,
+  });
+  const otherString = Buffer.from(changed.toString().replace(" 5'", " 6'"));
+  assert.notEqual(compareStep(input, otherString).status, 'pass');
+});

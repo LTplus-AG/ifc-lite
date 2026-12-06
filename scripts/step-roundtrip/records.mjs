@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MPL-2.0
+
+// Latin-1 is used as a byte view. It prevents a decoder from replacing distinct
+// invalid UTF-8 bytes with identical U+FFFDs, or silently removing a BOM.
+export function byteView(bytes) {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
+}
+
+export class StepReadError extends Error {}
+
+// Scan to a semicolon outside strings, binary literals and comments. A sticky
+// scanner must consume every byte, including in the gaps between records.
+export function indexStep(text) {
+  const trivia = /(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)+/y;
+  const piece = /'|"[^"]*"|\/\*[^]*?\*\/|[^'"/;]+|;/y;
+  const prefix = /#([0-9]+)(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)*=/y;
+  let offset = text.startsWith('\xEF\xBB\xBF') ? 3 : 0;
+
+  function skipTrivia() {
+    trivia.lastIndex = offset;
+    if (trivia.test(text)) offset = trivia.lastIndex;
+  }
+
+  function statement() {
+    skipTrivia();
+    const start = offset;
+    piece.lastIndex = offset;
+    for (let match; (match = piece.exec(text));) {
+      if (match[0] === "'") piece.lastIndex = stringEnd(text, match.index);
+      if (match[0] === ';') {
+        offset = piece.lastIndex;
+        return [start, offset];
+      }
+    }
+    throw new StepReadError(`Unframed STEP statement at byte ${start}`);
+  }
+
+  function readWord(expected) {
+    const [start, end] = statement();
+    if (text.slice(start, end).replace(/(?:[ \t\r\n\f\v]|\/\*[^]*?\*\/)*(?=;)/, '').toUpperCase() !== expected) {
+      throw new StepReadError(`Expected ${expected} at byte ${start}`);
+    }
+  }
+
+  readWord('ISO-10303-21;');
+  readWord('HEADER;');
+  const headers = [];
+  let schema;
+  let timestamp;
+  for (;;) {
+    const [start, end] = statement();
+    const raw = text.slice(start, end);
+    const spans = [];
+    const tokens = tokenize(raw, spans);
+    if (tokens.length === 2 && tokens[0] === 'ENDSEC' && tokens[1] === ';') break;
+    if (tokens[0] === 'FILE_SCHEMA') {
+      if (schema !== undefined) throw new StepReadError('Repeated FILE_SCHEMA');
+      schema = tokens.slice(1).join(' ');
+    }
+    // FILE_NAME timestamp is the second top-level argument. No other header
+    // field is ignored in the independent header comparison.
+    if (tokens[0] === 'FILE_NAME' && tokens[1] === '(' && tokens[2]?.startsWith("'")
+      && tokens[3] === ',' && /^'\d{4}-?\d{2}-?\d{2}T\d{2}:?\d{2}:?\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?'$/.test(tokens[4])) {
+      timestamp = spans[4].map((position) => start + position);
+      tokens[4] = "'<timestamp>'";
+    }
+    headers.push(JSON.stringify(tokens));
+  }
+  if (schema === undefined) throw new StepReadError('Missing FILE_SCHEMA');
+  readWord('DATA;');
+
+  const records = new Map();
+  const duplicateIds = new Set();
+  while (true) {
+    skipTrivia();
+    if (text[offset] !== '#') break;
+    const [start, end] = statement();
+    prefix.lastIndex = start;
+    const match = prefix.exec(text);
+    if (!match) throw new StepReadError(`Unrecognized entity assignment at byte ${start}`);
+    const id = readId(match[1]);
+    if (records.has(id)) duplicateIds.add(id);
+    records.set(id, { start, body: prefix.lastIndex, end });
+  }
+  readWord('ENDSEC;');
+  readWord('END-ISO-10303-21;');
+  skipTrivia();
+  if (offset !== text.length) throw new StepReadError(`Trailing content at byte ${offset}`);
+  return { text, schema, headers, timestamp, records, duplicateIds };
+}
+
+function readId(digits) {
+  const id = Number(digits);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new StepReadError(`Invalid entity ID ${digits}`);
+  return id;
+}
+
+function stringEnd(text, open) {
+  for (let quote = text.indexOf("'", open + 1); quote !== -1; quote = text.indexOf("'", quote + 1)) {
+    if (text.slice(quote - 3, quote) === '\\S\\') continue;
+    if (text[quote + 1] === "'") quote++;
+    else return quote + 1;
+  }
+  throw new StepReadError(`Unterminated string at byte ${open}`);
+}
+
+export function tokenize(text, spans) {
+  const token = /(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)+|'|"[0-3][0-9A-Fa-f]*"|#[0-9]+|\.[A-Za-z_][A-Za-z_0-9]*\.|[+-]?[0-9]+(?:\.[0-9]*(?:[Ee][+-]?[0-9]+)?)?|!?[A-Za-z_][A-Za-z_0-9]*|[(),;*$]/y;
+  const tokens = [];
+  for (let offset = 0; offset < text.length;) {
+    const match = token.exec(text);
+    if (!match) throw new StepReadError(`Unrecognized token at record byte ${offset}`);
+    offset = token.lastIndex;
+    const value = match[0] === "'" ? text.slice(match.index, stringEnd(text, match.index)) : match[0];
+    if (match[0] === "'") offset = token.lastIndex = match.index + value.length;
+    if (/^[ \t\r\n\f\v/]/.test(value)) continue;
+    spans?.push([offset - value.length, offset]);
+    tokens.push(normalizeToken(value));
+  }
+  return tokens;
+}
+
+function normalizeToken(value) {
+  if (value[0] === '"') return value.toUpperCase();
+  if (value[0] === '#') return `#${readId(value.slice(1))}`;
+  if (/^[+\-0-9]/.test(value)) return decimal(value);
+  if (/^[.!A-Za-z_]/.test(value)) return value.toUpperCase();
+  return value;
+}
+
+// Zero numeric tolerance. Compare exact decimal values, without a float
+// conversion, and keep INTEGER and REAL distinct for EXPRESS selects.
+function decimal(value) {
+  const [mantissa, exponent = '0'] = value.toUpperCase().split('E');
+  const [whole, fraction] = mantissa.replace(/^[+-]/, '').split('.');
+  const digits = (whole + (fraction ?? '')).replace(/^0+/, '');
+  const kind = fraction === undefined ? 'I' : 'R';
+  if (digits.length === 0) return kind === 'R' && mantissa.startsWith('-') ? 'R:-0' : `${kind}:0`;
+  const significant = digits.replace(/0+$/, '');
+  const power = BigInt(exponent) + BigInt(digits.length - significant.length - (fraction?.length ?? 0));
+  const sign = mantissa.startsWith('-') ? '-' : '';
+  return `${kind}:${sign}${significant}e${power}`;
+}
+
+export function recordTokens(model, span, tokenSpans) {
+  return tokenize(model.text.slice(span.body, span.end), tokenSpans);
+}
+
+// Only references in source records count. A quote as the operand of a
+// PAGE directive is part of that literal, including in the references scan.
+export function* recordReferences(text) {
+  const ref = /'|"[^"]*"|\/\*[^]*?\*\/|#([0-9]+)/g;
+  for (let match; (match = ref.exec(text));) {
+    if (match[0] === "'") ref.lastIndex = stringEnd(text, match.index);
+    if (match[1]) yield readId(match[1]);
+  }
+}

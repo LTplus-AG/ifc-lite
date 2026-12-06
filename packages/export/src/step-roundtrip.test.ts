@@ -23,7 +23,9 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { PropertyValueType } from '@ifc-lite/data';
 import { StepExporter, exportToStep } from './step-exporter.js';
 
 const MODELS_DIR = resolve(__dirname, '../../../tests/models');
@@ -251,5 +253,113 @@ describe.skipIf(!SCHEMA_FIXTURES_AVAILABLE)('exportToStep default schema fidelit
     // the DEFAULT and did not disable the conversion path.
     const step = exportToStep(original, { schema: 'IFC4' });
     expect(fileSchemaToken(step)).toBe('IFC4');
+  });
+});
+
+
+describe('whole-source STEP saves', () => {
+  it.skipIf(!existsSync(resolve(MODELS_DIR, 'various/test.ifc')))(
+    'copies the IFC2X3 source byte-for-byte, including shared placements and header',
+    async () => {
+      const store = await parseFixture('various/test.ifc');
+      const exporter = new StepExporter(store);
+      const options = { schema: store.schemaVersion, preserveSource: true };
+      const original = readFileSync(resolve(MODELS_DIR, 'various/test.ifc'));
+      const result = exporter.export(options);
+      expect(Buffer.compare(result.content, original)).toBe(0);
+      result.content[0] = 0;
+      expect(Buffer.compare((await exporter.exportAsync(options)).content, original)).toBe(0);
+      expect(Buffer.from(exporter.export({ ...options, description: 'Explicit override' }).content).toString('utf8')).toContain('Explicit override');
+    },
+  );
+
+  function source(owners: string): string {
+    return [
+      '\uFEFFISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Original'),'2;1');",
+      "FILE_NAME('source.ifc','2026-12-01T00:00:00',(),(),'Authoring tool','','');",
+      "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#20=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$,'First',$,$,$,$,$,.NOTDEFINED.);",
+      "#21=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$,'Second',$,$,$,$,$,.NOTDEFINED.);",
+      "#4=IFCRELDEFINESBYPROPERTIES('0CAAAAAAAAAAAAAAAAAAAA',$,$,$,(" + owners + "),#3);",
+      "#3=IFCPROPERTYSET('0DAAAAAAAAAAAAAAAAAAAA',$,'Pset_Test',$,(#1,#2));",
+      "/* original float spelling */ #2=IFCPROPERTYSINGLEVALUE('Other',$,IFCREAL(1.234567890123456789),$);",
+      "#1=IFCPROPERTYSINGLEVALUE('Label','Preserve description', IFCLABEL('Before') ,$);",
+      'ENDSEC;', 'END-ISO-10303-21;', '',
+    ].join('\r\n');
+  }
+
+  async function edit(input: string, atomic = false, timeStamp?: string) {
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)), { deferPropertyAtomIndex: true });
+    const view = new MutablePropertyView(null, 'source-save');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    if (atomic) {
+      view.prepareAtomic((draft) => {
+        draft.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
+        draft.setProperty(20, 'Pset_Test', 'Other', 'X', PropertyValueType.Text);
+      }).commit();
+    } else {
+      view.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
+    }
+    return new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true, timeStamp });
+  }
+
+  it('replaces only FILE_NAME timestamp and NominalValue bytes, retaining id, CRLF, BOM and record order', async () => {
+    const original = source('#20');
+    const result = await edit(original);
+    const output = Buffer.from(result.content).toString('utf8');
+    const stamped = output.match(/FILE_NAME\('source\.ifc','(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})',/)?.[1];
+    expect(stamped).toBeDefined();
+    expect(stamped).not.toBe('2026-12-01T00:00:00');
+    expect(output).toBe(original.replace('2026-12-01T00:00:00', stamped!).replace("'Before'", "'After'"));
+    expect(result.stats.newEntityCount).toBe(0);
+    expect(result.stats.modifiedEntityCount).toBe(1);
+    const pinned = await edit(original, false, '2027-01-02T03:04:05');
+    expect(Buffer.from(pinned.content).toString('utf8')).toBe(
+      original.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace("'Before'", "'After'"),
+    );
+  });
+
+  it('delivers a type-only write alongside a value edit in the first atomic transaction', async () => {
+    const result = await edit(source('#20').replace('IFCREAL(1.234567890123456789)', "IFCLABEL('X')"), true);
+    const output = Buffer.from(result.content).toString('utf8');
+    expect(output).toContain("IFCLABEL('After')");
+    expect(output).toContain("IFCTEXT('X')");
+  });
+
+  it('regenerates an export when the loaded source lacks the final STEP marker', async () => {
+    const input = source('#20').replace('END-ISO-10303-21;', '');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)));
+    const result = new StepExporter(store).export({ schema: 'IFC4', preserveSource: true });
+    expect(Buffer.from(result.content).toString('utf8')).toContain('END-ISO-10303-21;');
+  });
+
+  it('accepts case-insensitive Part 21 terminators when preserving source bytes', async () => {
+    const input = source('#20').replace('ENDSEC;\r\nEND-ISO-10303-21;', 'endsec;\r\nend-iso-10303-21;');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)));
+    const result = new StepExporter(store).export({ schema: 'IFC4', preserveSource: true });
+    expect(Buffer.from(result.content).toString('utf8')).toBe(input);
+  });
+
+  it('preserves mixed casing and spacing around non-string scalar selects when only the value changes', async () => {
+    const original = source('#20').replace("IFCLABEL('Before')", 'IfcBoolean( .T. )');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(original)), { deferPropertyAtomIndex: true });
+    const view = new MutablePropertyView(null, 'source-save-bool');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    view.setProperty(20, 'Pset_Test', 'Label', false, PropertyValueType.Boolean);
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true, timeStamp: '2027-01-02T03:04:05' });
+    expect(Buffer.from(result.content).toString('utf8')).toBe(
+      original.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace('.T.', '.F.'),
+    );
+    expect(result.stats.newEntityCount).toBe(0);
+    expect(result.stats.modifiedEntityCount).toBe(1);
+  });
+
+  it('copies a shared property set so a neighboring occurrence keeps its value', async () => {
+    const result = await edit(source('#20,#21'));
+    const parsed = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(result.content)));
+    const readLabel = (id: number) => extractPropertiesOnDemand(parsed, id)
+      .find((pset) => pset.name === 'Pset_Test')?.properties.find((property) => property.name === 'Label')?.value;
+    expect(readLabel(20)).toBe('After');
+    expect(readLabel(21)).toBe('Before');
   });
 });

@@ -215,6 +215,14 @@ describe('cancelRuns', () => {
     expect(writes(h.gh)).toEqual([]);
   });
 
+  it('also cancels a run GitHub reports with no branch once the ref is gone, when it carries the tip sha', async () => {
+    const h = harness();
+    h.gh.on('GET', `${API}/actions/runs`, runsAt([{ id: 7, head_branch: null, status: 'in_progress' }, { id: 8, head_branch: null, status: 'queued', head_sha: sha('other') }]));
+    h.gh.on('POST', /\/actions\/runs\/\d+\/cancel$/, { status: 202, body: {} });
+    await executeAction(cancel, ctx(h));
+    expect(writes(h.gh).map((r) => r.path)).toEqual([`${API}/actions/runs/7/cancel`]);
+  });
+
   it('is never executed in report-only mode', async () => {
     const h = harness();
     const out = await executeAction({ key: null, action: { kind: 'shadow', would: cancel.action as Extract<Action, { kind: 'cancelRuns' }> } }, ctx(h));

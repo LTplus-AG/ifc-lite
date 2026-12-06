@@ -62,31 +62,31 @@ export async function readRuns(
   required: readonly string[],
   failFast: readonly string[] = [],
 ): Promise<RunState[]> {
-  const rank = (name: string): number => (required.includes(name) ? 0 : jobNameMatches(name, failFast) ? 1 : 2);
-  const out: RunState[] = [];
-  let excerpts = 0;
+  const out: Array<{ run: RunState; raws: readonly RawJob[] }> = [];
   for (const b of memory.batches) {
     if (b.status !== 'testing' || b.refSha === null) continue;
     const res = await client.get<{ workflow_runs: RawRun[] }>(`${api}/actions/runs`, { query: { head_sha: b.refSha, per_page: 50 } });
     for (const run of res.data.workflow_runs) {
       if (run.head_branch !== null && run.head_branch !== b.ref) continue;
       const attempt = run.run_attempt ?? 1;
-      const jobs = await readJobs(client, api, run.id, attempt);
+      const raws = await readJobs(client, api, run.id, attempt);
       out.push({
-        runId: run.id,
-        headSha: run.head_sha,
-        ref: run.head_branch ?? b.ref,
-        attempt,
-        // A run whose job list could not be read in full is not evaluated: still running, no jobs.
-        status: jobs === null ? 'in_progress' : runStatus(run.status),
-        jobs: await withExcerpts(jobs ?? [], rank, () => excerpts < MAX_EXCERPTS, async (id) => {
-          excerpts++;
-          return readJobLog(client, api, id);
-        }),
+        run: {
+          runId: run.id,
+          headSha: run.head_sha,
+          ref: run.head_branch ?? b.ref,
+          attempt,
+          // A run whose job list could not be read in full is not evaluated: still running, no jobs.
+          status: raws === null ? 'in_progress' : runStatus(run.status),
+          jobs: (raws ?? []).map(toJob),
+        },
+        raws: raws ?? [],
       });
     }
   }
-  return out;
+  const rank = (name: string): number => (required.includes(name) ? 0 : jobNameMatches(name, failFast) ? 1 : 2);
+  await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
+  return out.map((o) => o.run);
 }
 
 /** Job pages read per run (100 jobs each); ifc-lite's largest workflow has about 60 jobs. */
@@ -113,33 +113,36 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
 }
 
 /**
- * Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows,
- * lowest `rank` first. A failed job without one records why (`logError`), so
- * the classifier and the audit trail can tell "no log" from "log said nothing".
+ * Spends the tick's `MAX_EXCERPTS` log reads on failed jobs across every run read, lowest
+ * `rank` first, then in run and job order. Ranking across runs (not run by run) keeps
+ * failed advisory jobs in an earlier run on the tip from using the allowance before a
+ * required or fail-fast job in a later run is read. A failed job without an excerpt records
+ * why (`logError`), so the classifier and the audit trail can tell "no log" from "log said nothing".
  */
-async function withExcerpts(
-  raws: readonly RawJob[],
+async function addExcerpts(
+  runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[] }>,
   rank: (name: string) => number,
-  canRead: () => boolean,
   read: (jobId: number) => Promise<JobLogResult>,
-): Promise<JobState[]> {
-  const jobs = raws.map(toJob);
-  const failed = raws
-    .map((raw, i) => ({ raw, i }))
-    .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion));
-  failed.sort((a, b) => rank(a.raw.name) - rank(b.raw.name) || a.i - b.i);
-  for (const { raw, i } of failed) {
-    if (!canRead() || raw.id === undefined) {
-      jobs[i].logError = { stage: 'not-read', status: null };
+): Promise<void> {
+  const failed = runs.flatMap(({ run, raws }, r) =>
+    raws
+      .map((raw, i) => ({ raw, job: run.jobs[i], order: r * 1_000_000 + i }))
+      .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion)),
+  );
+  failed.sort((a, b) => rank(a.raw.name) - rank(b.raw.name) || a.order - b.order);
+  let excerpts = 0;
+  for (const { raw, job } of failed) {
+    if (excerpts >= MAX_EXCERPTS || raw.id === undefined) {
+      job.logError = { stage: 'not-read', status: null };
       continue;
     }
+    excerpts++;
     const log = await read(raw.id);
     if (log.ok) {
-      jobs[i].logExcerpt = log.excerpt;
-      if (log.marker !== null) jobs[i].logMarker = log.marker;
+      job.logExcerpt = log.excerpt;
+      if (log.marker !== null) job.logMarker = log.marker;
     } else {
-      jobs[i].logError = { stage: log.stage, status: log.status, detail: log.detail };
+      job.logError = { stage: log.stage, status: log.status, detail: log.detail };
     }
   }
-  return jobs;
 }

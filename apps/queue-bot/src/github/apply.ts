@@ -340,7 +340,10 @@ async function cancelRuns(ctx: ExecuteContext, api: string, a: Extract<Action, {
   } catch (error) {
     return fail(`cancel of ${a.ref} CI not done: listing its runs failed: ${errorText(error)}`);
   }
-  const live = runs.filter((r) => r.head_branch === a.ref && r.head_sha === a.sha && r.status !== 'completed');
+  // GitHub can report `head_branch: null` for a run once its ref is deleted (discard deletes the
+  // ref first; readRuns handles the same case). The tip sha is a commit only the batch ref
+  // ever carried, so a null branch with that sha is still this batch's run.
+  const live = runs.filter((r) => (r.head_branch === a.ref || r.head_branch === null) && r.head_sha === a.sha && r.status !== 'completed');
   const done: number[] = [];
   const refused: string[] = [];
   for (const r of live) {

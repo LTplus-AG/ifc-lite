@@ -7,36 +7,13 @@
 import type {
   LandXmlAlignment, LandXmlAlignmentPi, LandXmlAlignmentPrimitive, LandXmlAlignmentSegment,
   LandXmlCant, LandXmlCantStation, LandXmlPlanPoint, LandXmlPointLocation, LandXmlRadius,
-  LandXmlStationEquation, LandXmlSuperelevation, LandXmlUnsupportedTransition,
+  LandXmlStationEquation, LandXmlUnsupportedTransition,
 } from './landXmlSemantics.js';
+import {
+  array, decodeSuperelevations, finite, nullableBoolean as optionalBoolean,
+  nullableFinite as optionalFinite, nullableString, record, string,
+} from './landXmlWasmDecode.js';
 
-function record(value: unknown, context: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value as Record<string, unknown>;
-}
-function string(value: unknown, context: string): string {
-  if (typeof value !== 'string') throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
-function finite(value: unknown, context: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
-function array(value: unknown, context: string): unknown[] {
-  if (!Array.isArray(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
-function optionalFinite(value: unknown, context: string): number | null {
-  return value === undefined || value === null ? null : finite(value, context);
-}
-function nullableString(value: unknown, context: string): string | null {
-  return value === undefined || value === null ? null : string(value, context);
-}
-function optionalBoolean(value: unknown, context: string): boolean | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'boolean') throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
 function planPoint(value: unknown, context: string): LandXmlPlanPoint {
   const raw = record(value, context);
   return { northing: finite(raw.northing, `${context} northing`), easting: finite(raw.easting, `${context} easting`), elevation: optionalFinite(raw.elevation, `${context} elevation`) };
@@ -88,10 +65,7 @@ export function decodeLandXmlAlignment(value: unknown, index: number, semantic?:
     stations: cantStations,
     speedStations: array(cant.speed_stations, `alignment ${index} speed stations`).map((value, stationIndex) => { const station = record(value, `alignment ${index} speed station ${stationIndex}`); return { sourceId: string(station.source_id, `alignment ${index} speed station ${stationIndex} source id`), station: finite(station.station, `alignment ${index} speed station ${stationIndex} station`), speed: finite(station.speed, `alignment ${index} speed station ${stationIndex} speed`) }; }),
   };
-  const superelevations: LandXmlSuperelevation[] = array(raw.superelevations, `alignment ${index} superelevations`).map((value, itemIndex) => {
-    const parsed = record(value, `alignment ${index} superelevation ${itemIndex}`);
-    return { sourceId: string(parsed.source_id, `alignment ${index} superelevation ${itemIndex} source id`), staStart: optionalFinite(parsed.sta_start, `alignment ${index} superelevation ${itemIndex} start`), staEnd: optionalFinite(parsed.sta_end, `alignment ${index} superelevation ${itemIndex} end`), events: array(parsed.events, `alignment ${index} superelevation ${itemIndex} events`).map((event, eventIndex) => { const item = record(event, `alignment ${index} superelevation ${itemIndex} event ${eventIndex}`); return { sourceId: string(item.source_id, 'superelevation event source id'), kind: string(item.kind, 'superelevation event kind'), value: nullableString(item.value, 'superelevation event value') }; }) };
-  });
+  const superelevations = decodeSuperelevations(raw.superelevations, `alignment ${index} `);
   const unsupportedTransitions: LandXmlUnsupportedTransition[] = array(raw.unsupported_transitions, `alignment ${index} unsupported transitions`).map((value, itemIndex) => {
     const parsed = record(value, `alignment ${index} unsupported transition ${itemIndex}`);
     const sourceSourceId = string(parsed.source_id, `alignment ${index} unsupported transition ${itemIndex} source id`);

@@ -4,31 +4,8 @@
 
 import type { LandXmlPipeMeasure, LandXmlPipeNetworkDocument, LandXmlPipePosition, LandXmlPipeUnits } from './landXmlDocumentTypes.js';
 import { isLandXmlSchema } from './landXmlSemantics.js';
-import type { LandXmlCapabilityDiagnostic } from './landXmlSemantics.js';
+import { array, decodeCapabilityDiagnostics, finite, nullableString, properties, record, string } from './landXmlWasmDecode.js';
 
-function record(value: unknown, context: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value as Record<string, unknown>;
-}
-function string(value: unknown, context: string): string {
-  if (typeof value !== 'string') throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
-function finite(value: unknown, context: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
-function array(value: unknown, context: string): unknown[] {
-  if (!Array.isArray(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value;
-}
-function properties(value: unknown, context: string): Record<string, string> {
-  const raw = record(value, context);
-  return Object.fromEntries(Object.entries(raw).map(([name, property]) => [name, string(property, `${context} ${name}`)]));
-}
-function nullableString(value: unknown, context: string): string | null {
-  return value === null || value === undefined ? null : string(value, context);
-}
 function nullableMeasure(value: unknown, context: string): LandXmlPipeMeasure | null {
   if (value === null || value === undefined) return null;
   const raw = record(value, context);
@@ -90,15 +67,6 @@ export function pipeNetworks(value: unknown): LandXmlPipeNetworkDocument | null 
   });
   const schema = string(raw.schema, 'pipe network schema');
   if (!isLandXmlSchema(schema)) throw new Error('LandXML WASM returned an invalid pipe network schema');
-  const capabilityDiagnostics = array(raw.capability_diagnostics, 'pipe network capability diagnostics')
-    .map((value, index): LandXmlCapabilityDiagnostic => {
-      const diagnostic = record(value, `pipe network capability diagnostic ${index}`);
-      return {
-        code: string(diagnostic.code, `pipe network capability diagnostic ${index} code`),
-        sourceId: nullableString(diagnostic.source_id, `pipe network capability diagnostic ${index} source id`),
-        sourcePath: string(diagnostic.source_path, `pipe network capability diagnostic ${index} source path`),
-        message: string(diagnostic.message, `pipe network capability diagnostic ${index} message`),
-      };
-    });
+  const capabilityDiagnostics = decodeCapabilityDiagnostics(raw.capability_diagnostics, 'pipe network');
   return { schema, version: string(raw.version, 'pipe network version'), capabilityDiagnostics, rootUnits: raw.root_units === null || raw.root_units === undefined ? null : pipeUnits(raw.root_units, 'pipe root units'), collections: array(raw.collections, 'pipe collections').map((value, index) => { const collection = record(value, `pipe collection ${index}`); return { sourceId: string(collection.source_id, `pipe collection ${index} source id`), sourcePath: string(collection.source_path, `pipe collection ${index} source path`), properties: properties(collection.properties, `pipe collection ${index} properties`) }; }), networks, features: array(raw.features, 'pipe features').map((item, index) => feature(item, `pipe feature ${index}`)), refusals: array(raw.refusals, 'pipe refusals').map((value, index) => { const item = record(value, `pipe refusal ${index}`); return { sourceId: string(item.source_id, `pipe refusal ${index} source id`), sourcePath: string(item.source_path, `pipe refusal ${index} source path`), code: string(item.code, `pipe refusal ${index} code`), message: string(item.message, `pipe refusal ${index} message`) }; }) };
 }

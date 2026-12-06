@@ -6,22 +6,12 @@
 
 import { indexLandXmlPlanRecords, isLandXmlSchema } from './landXmlSemantics.js';
 import type {
-  LandXmlCapabilityDiagnostic, LandXmlCgPoint, LandXmlMonument, LandXmlParcel,
+  LandXmlCgPoint, LandXmlMonument, LandXmlParcel,
   LandXmlParcelProbe, LandXmlPlanDocument, LandXmlPlanFeature, LandXmlPlanGeometry,
   LandXmlPlanPoint, LandXmlPlanPointLocation, LandXmlResolvedGeometry,
   LandXmlResolvedMonument,
 } from './landXmlSemantics.js';
-
-function record(value: unknown, context: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(`LandXML WASM returned an invalid ${context}`);
-  return value as Record<string, unknown>;
-}
-function string(value: unknown, context: string): string { if (typeof value !== 'string') throw new Error(`LandXML WASM returned an invalid ${context}`); return value; }
-function finite(value: unknown, context: string): number { if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`LandXML WASM returned an invalid ${context}`); return value; }
-function array(value: unknown, context: string): unknown[] { if (!Array.isArray(value)) throw new Error(`LandXML WASM returned an invalid ${context}`); return value; }
-function nullableString(value: unknown, context: string): string | null { return value === null || value === undefined ? null : string(value, context); }
-function nullableFinite(value: unknown, context: string): number | null { return value === null || value === undefined ? null : finite(value, context); }
-function properties(value: unknown, context: string): Record<string, string> { const raw = record(value, context); return Object.fromEntries(Object.entries(raw).map(([name, property]) => [name, string(property, `${context} ${name}`)])); }
+import { array, decodeCapabilityDiagnostics, finite, nullableFinite, nullableString, properties, record, string } from './landXmlWasmDecode.js';
 
 function planPoint(value: unknown, context: string): LandXmlPlanPoint {
   const raw = record(value, context);
@@ -139,15 +129,7 @@ function plan(value: unknown): LandXmlPlanDocument {
       return schema;
     })(),
     version: string(raw.version, 'plan version'),
-    capabilityDiagnostics: array(raw.capability_diagnostics, 'plan capability diagnostics').map((value, index): LandXmlCapabilityDiagnostic => {
-      const diagnostic = record(value, `plan capability diagnostic ${index}`);
-      return {
-        code: string(diagnostic.code, `plan capability diagnostic ${index} code`),
-        sourceId: nullableString(diagnostic.source_id, `plan capability diagnostic ${index} source id`),
-        sourcePath: string(diagnostic.source_path, `plan capability diagnostic ${index} source path`),
-        message: string(diagnostic.message, `plan capability diagnostic ${index} message`),
-      };
-    }),
+    capabilityDiagnostics: decodeCapabilityDiagnostics(raw.capability_diagnostics, 'plan'),
     areaUnit: nullableString(raw.area_unit, 'plan area unit'), areaScaleToSquareMeters: nullableFinite(raw.area_scale_to_square_meters, 'plan area scale'),
     cogoPoints, monuments, planFeatures: features, parcels,
     warnings: array(raw.warnings, 'plan warnings').map((warning, index) => string(warning, `plan warning ${index}`)),

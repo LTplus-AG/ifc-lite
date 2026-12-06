@@ -8327,6 +8327,13 @@ WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
 
+## Authored IFC finish in glTF (#12436)
+
+The exporters opt into the native finish join when they read IFC bytes.
+Paired worker-pool probes of AC20-FZK-Haus preserved the ordered mesh payload
+fingerprint and showed no measurable change in default-load time. Resolving
+finish data at export keeps that work out of the ordinary native load.
+
 ## IFC2X3 placement pass holds its DATA section once (#9209 follow-up)
 
 The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a record table of all of it before knowing whether any placement or styled item needed adapting, then copied the held bytes into the writer. For an output the pass does not change, that roughly doubled peak memory.

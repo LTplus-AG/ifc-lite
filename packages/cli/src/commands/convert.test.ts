@@ -307,48 +307,44 @@ END-ISO-10303-21;`);
     it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
       const { dir } = await makeInput();
       const ifc4Src = join(dir, 'in-ifc4.ifc');
-      const ifc4Content = MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));");
+      const ifc4Content = MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));").replace(
+        'ENDSEC;\nEND-ISO-10303-21;',
+        "#50=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);\n#51=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);\n#52=IFCPROPERTYSINGLEVALUE('CustomTag',$,IFCLABEL('TAG1'),$);\n#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#52));\n#54=IFCPROPERTYSET('012345678901234567890B',#45,'Pset_B',$,(#51));\n#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);\n#56=IFCRELDEFINESBYPROPERTIES('012345678901234567890D',#45,$,$,(#1),#54);\nENDSEC;\nEND-ISO-10303-21;",
+      );
       await writeFile(ifc4Src, ifc4Content);
 
       const ifcxOut = join(dir, 'model.ifcx');
-      captureStdout();
-      captureStderr();
+      captureStdout(); captureStderr();
       await convertCommand([ifc4Src, '--schema', 'IFC5', '--out', ifcxOut, '--json']);
       const toIfcxReport = JSON.parse(stdoutBuf);
       expect(toIfcxReport).toMatchObject({ file: ifcxOut, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
+      expect(toIfcxReport.warnings.some((w: string) => w.includes('IsExternal'))).toBe(true);
       const ifcxText = await readFile(ifcxOut, 'utf-8');
+      expect(ifcxText).toContain('bsi::ifc::v5a::Pset_A::CustomTag');
       expect(toIfcxReport.fileSize).toBe(Buffer.byteLength(ifcxText, 'utf-8'));
       expect(ifcxText.trimStart().startsWith('{')).toBe(true);
       const ifcxDoc = JSON.parse(ifcxText) as { header: { ifcxVersion: string }; data: unknown[] };
       expect(ifcxDoc.header.ifcxVersion).toContain('ifcx');
 
       const backIfc4 = join(dir, 'back-ifc4.ifc');
-      captureStdout();
-      captureStderr();
+      captureStdout(); captureStderr();
       await convertCommand([ifcxOut, '--schema', 'IFC4', '--out', backIfc4, '--json']);
-      const backReport = JSON.parse(stdoutBuf);
-      expect(backReport).toMatchObject({ file: backIfc4, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
-      const backText = await readFile(backIfc4, 'utf-8');
-      expect(backText).toBe(ifc4Content.replace(/^(#\d+)=\s+/gm, '$1='));
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: backIfc4, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+      expect(await readFile(backIfc4, 'utf-8')).toBe(ifc4Content.replace(/^(#\d+)=\s+/gm, '$1='));
 
       const downgraded = join(dir, 'downgraded-ifc2x3.ifc');
-      captureStdout();
-      captureStderr();
+      captureStdout(); captureStderr();
       await convertCommand([ifcxOut, '--schema', 'IFC2X3', '--out', downgraded, '--json']);
-      const downReport = JSON.parse(stdoutBuf);
-      expect(downReport).toMatchObject({ file: downgraded, sourceSchema: 'IFC5', targetSchema: 'IFC2X3' });
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: downgraded, sourceSchema: 'IFC5', targetSchema: 'IFC2X3' });
       expect(await readFile(downgraded, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
 
-      // BOM-prefixed IFCX preserves bytes verbatim under --schema IFC5
       const bomIfcx = join(dir, 'bom.ifcx');
       await writeFile(bomIfcx, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(ifcxText, 'utf-8')]));
       const sameIfcx = join(dir, 'same.ifcx');
-      captureStdout();
-      captureStderr();
+      captureStdout(); captureStderr();
       await convertCommand([bomIfcx, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
       expect(Buffer.compare(await readFile(sameIfcx), await readFile(bomIfcx))).toBe(0);
 
-      // Non-string ifcxVersion and invalid UTF-8 bytes fail cleanly via fatal()
       const badVersion = join(dir, 'bad-ver.ifcx');
       await writeFile(badVersion, '{"header":{"ifcxVersion":123},"data":[]}');
       captureStderr();

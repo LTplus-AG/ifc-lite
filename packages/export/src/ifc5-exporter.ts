@@ -26,7 +26,7 @@ import { Ifc5AppearanceWriter } from './ifc5-appearance.js';
 import { IFCX_APPEARANCE_SCHEMAS, type IfcxEncodedImage } from '@ifc-lite/ifcx';
 import { buildMaterialAttribute } from './ifc5-material.js';
 import { collectRequiredImports, generateUuid, stepTypeToClassName, stripNodePathPrefix, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
-import { writePsetProperties, type PropertyCollision, type PsetPropertySinks } from './ifc5-pset-properties.js';
+import { readPsetsForIfc5, writePsetProperties, type PropertyCollision, type PsetPropertySinks } from './ifc5-pset-properties.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope, type Ifc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
@@ -539,9 +539,7 @@ export class Ifc5Exporter {
   private writePropertiesForEntity(
     attributes: Record<string, unknown>, entityId: number, options: Ifc5ExportOptions, sinks: PsetPropertySinks,
   ): number {
-    const psets = this.mutationView && options.applyMutations !== false
-      ? this.mutationView.getForEntity(entityId)
-      : this.dataStore.properties?.getForEntity(entityId) ?? [];
+    const psets = readPsetsForIfc5(this.dataStore, this.mutationView, entityId, options.applyMutations !== false);
     return writePsetProperties(attributes, entityId, psets, options.onlyKnownProperties !== false, sinks);
   }
 

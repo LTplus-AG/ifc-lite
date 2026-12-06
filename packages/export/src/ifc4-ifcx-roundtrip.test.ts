@@ -168,7 +168,6 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(back.stats.entityCount).toBe(27);
     expect(Buffer.from(back.content).includes(Buffer.from([0xc4, 0xdf]))).toBe(true);
 
-    // Rejects >0xFF code points inside a latin1 payload instead of silently corrupting untouched bytes
     const badLatin1 = JSON.parse(ifcx.content) as IfcxFile;
     badLatin1.data.push({ path: 'bad-euro', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCLABEL('€');"] } });
     expect(() => exportApi.exportIfcxToStep(badLatin1)).toThrow(/latin1 STEP payload/);
@@ -182,24 +181,17 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     view.setProperty(17, 'Pset_WallCommon', 'FireRating', 'REI90', PropertyValueType.Label);
 
     const doc = JSON.parse(new Ifc5Exporter(store, null, view).export({ preserveStep: true, includeGeometry: false }).content) as IfcxFile;
-    // Unrelated node nulling ifclite::step::header must NOT wipe the real header node
     doc.data.push({ path: 'unrelated-node', attributes: { [IFCX_STEP_HEADER]: null } });
-    // Layer-3 update on earlier header path beats layer-2 header on a second path
     const headerPath = doc.data.find((n) => n.attributes?.[IFCX_STEP_HEADER])!.path;
     const origHeader = doc.data.find((n) => n.path === headerPath)!.attributes![IFCX_STEP_HEADER] as { schemaVersion: string; statements: string[] };
     doc.data.push(
       { path: 'h2', attributes: { [IFCX_STEP_HEADER]: { schemaVersion: 'IFC4', statements: ["FILE_DESCRIPTION(('older'),'2;1');", "FILE_NAME('old','2020-01-01T00:00:00',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));"] } } },
       { path: headerPath, attributes: { [IFCX_STEP_HEADER]: origHeader } },
     );
-    const back = exportApi.exportIfcxToStep(doc);
-    expect(new TextDecoder().decode(back.content)).toContain("#19=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI90'),$);");
-    expect(new TextDecoder().decode(back.content)).toContain("FILE_NAME('sample.ifc',");
-
-    // Tombstoning both header paths removes provenance
-    doc.data.push(
-      { path: headerPath, attributes: { [IFCLITE_ATTR.DELETED]: true } },
-      { path: 'h2', attributes: { [IFCLITE_ATTR.DELETED]: true } },
-    );
+    const back = new TextDecoder().decode(exportApi.exportIfcxToStep(doc).content);
+    expect(back).toContain("#19=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI90'),$);");
+    expect(back).toContain("FILE_NAME('sample.ifc',");
+    doc.data.push({ path: headerPath, attributes: { [IFCLITE_ATTR.DELETED]: true } }, { path: 'h2', attributes: { [IFCLITE_ATTR.DELETED]: true } });
     expect(() => exportApi.exportIfcxToStep(doc)).toThrow(/ifclite::step::header/);
   });
 
@@ -243,8 +235,6 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const dupChunk = JSON.parse(preserved.content) as IfcxFile;
     dupChunk.data.push({ path: 'c1', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCGROUP('1234567890123456789012',#6,'G',$,$);"] } }, { path: 'c2', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCGROUP('1234567890123456789012',#6,'G',$,$);"] } });
     expect(() => exportApi.exportIfcxToStep(dupChunk)).toThrow(/Duplicate STEP entity id #99/);
-
-    // Malformed IFCX structures, primitive/array attributes, non-string ifcxVersion, invalid schema version
     expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":123},"data":[]}')).toThrow(/ifcxVersion/);
     expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":"ifcx_alpha"},"data":[null]}')).toThrow(/data\[0\]/);
     expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"a","attributes":123}]}')).toThrow(/attributes/);
@@ -253,13 +243,8 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const badSchema = JSON.parse(preserved.content) as IfcxFile;
     badSchema.data.push({ path: 'hs', attributes: { [IFCX_STEP_HEADER]: { schemaVersion: 'IFC4.39', statements: [] } } });
     expect(() => exportApi.exportIfcxToStep(badSchema)).toThrow(/Unsupported preserved STEP schema/);
-
-    // Comment containing '=' and quote before '#' does not hide dangling-ref warning
     const warnDoc = JSON.parse(preserved.content) as IfcxFile;
-    warnDoc.data.push(
-      { path: '3k3rYVmQDDW90hT9mO86pt', attributes: { [IFCLITE_ATTR.DELETED]: true } },
-      { path: 'extra-ref', attributes: { [IFCX_STEP_RECORDS]: ["/* 'a=b' */ #99=IFCGROUP('1234567890123456789012',#6,'G',$,$,#25);"] } },
-    );
+    warnDoc.data.push({ path: '3k3rYVmQDDW90hT9mO86pt', attributes: { [IFCLITE_ATTR.DELETED]: true } }, { path: 'extra-ref', attributes: { [IFCX_STEP_RECORDS]: ["/* 'a=b' */ #99=IFCGROUP('1234567890123456789012',#6,'G',$,$,#25);"] } });
     const warned = exportApi.exportIfcxToStep(warnDoc);
     expect(warned.stats.warnings.some((w) => w.includes('#99') && w.includes('#25'))).toBe(true);
   });

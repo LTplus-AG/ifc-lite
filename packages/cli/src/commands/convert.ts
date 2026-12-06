@@ -114,15 +114,20 @@ export async function convertCommand(args: string[]): Promise<void> {
     try {
       result = new Ifc5Exporter(store).export({
         preserveStep: true,
+        onlyKnownProperties: false,
         includeGeometry: false,
         prettyPrint: stepBytes.byteLength < 4_000_000,
       });
     } catch (err) {
       fatal(`Cannot convert ${filePath} to IFC5: ${err instanceof Error ? err.message : String(err)}`);
     }
+    const warnings = [
+      ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
+      ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
+    ];
     const content = Buffer.from(result.content, 'utf-8');
     await writeFile(outPath, content);
-    emitResult(outPath, resolvedSource, 'IFC5', content.byteLength, [], [], jsonOutput);
+    emitResult(outPath, resolvedSource, 'IFC5', content.byteLength, [], warnings, jsonOutput);
     return;
   }
 

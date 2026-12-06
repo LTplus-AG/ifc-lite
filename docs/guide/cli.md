@@ -1126,7 +1126,7 @@ ifc-lite convert model.ifcx --schema IFC4 --out restored.ifc
 
 Selecting the loaded STEP schema saves the original STEP bytes, including the source header, when the source has a standard STEP terminator within the tail check (otherwise it falls back to the regular writer). Unfiltered `export --format ifc` preserves those bytes under the same conditions when the schema stays the same.
 
-Converting STEP to `--schema IFC5` emits an IFCX (JSON) document with native IFC5 entities alongside inline-schema-declared `ifclite::step::*` provenance (`preserveStep: true`), so converting that `.ifcx` back to STEP (`--schema IFC4`, `IFC2X3`, or `IFC4X3`) restores the STEP model losslessly and reconciles edits to `bsi::ifc::prop::Name`, `bsi::ifc::prop::Description`, and `ifclite::deleted`.
+Converting STEP to `--schema IFC5` emits an IFCX (JSON) document with native IFC5 entities alongside inline-schema-declared `ifclite::step::*` provenance (`preserveStep: true`). Converting that `.ifcx` back to its preserved STEP schema restores the STEP model losslessly (reconciling edits to `bsi::ifc::prop::Name`, `bsi::ifc::prop::Description`, and `ifclite::deleted`), while targeting a different STEP schema (`IFC2X3`, `IFC4`, or `IFC4X3`) reconstructs the preserved STEP first and then applies standard cross-schema conversion with its loss report and warnings.
 
 Handles entity type mapping automatically (e.g., `IfcWallStandardCase` → `IfcWall` when upgrading from IFC2X3 to IFC4). An IFC4X3 target is declared as `FILE_SCHEMA(('IFC4X3_ADD2'))`, the ISO 16739-1:2024 identifier for the layouts ifc-lite writes (see [which schema identifier is written](exporting.md#which-schema-identifier-is-written)).
 

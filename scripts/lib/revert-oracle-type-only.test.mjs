@@ -268,7 +268,7 @@ function runOnce({ testObservesTypes }) {
     run('git', ['config', 'user.email', 'oracle@example.invalid']);
     // The slice of this repository the typecheck observer needs.
     mkdirSync(join(root, 'scripts/lib'), { recursive: true });
-    for (const file of ['scripts/typecheck-tests.mjs', 'scripts/lib/is-main-entry.mjs']) {
+    for (const file of ['scripts/typecheck-tests.mjs', 'scripts/tsc7.mjs', 'scripts/lib/is-main-entry.mjs']) {
       copyFileSync(join(REPO_ROOT, file), join(root, file));
     }
     copyFileSync(join(REPO_ROOT, 'tsconfig.tests.base.json'), join(root, 'tsconfig.tests.base.json'));

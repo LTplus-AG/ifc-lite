@@ -43,7 +43,7 @@
   },
   "scripts": {
     "generate": "tsx scripts/generate.ts",
-    "typecheck": "pnpm exec tsc -p tsconfig.json && node ../../scripts/typecheck-tests.mjs",
+    "typecheck": "node ../../scripts/tsc7.mjs -p tsconfig.json && node ../../scripts/typecheck-tests.mjs",
     "test": "vitest run"
   },
   "devDependencies": {

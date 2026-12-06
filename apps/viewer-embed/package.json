@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit",
+    "typecheck": "node ../../scripts/tsc7.mjs --noEmit",
     "preview": "vite preview",
     "test": "vitest run"
   },

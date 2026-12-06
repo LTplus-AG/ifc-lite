@@ -19,6 +19,7 @@ import { MEASURE_SECTION_TOUR } from './tours/measure-section';
 import { RIBBON_TOUR } from './tours/ribbon';
 import { SCRIPTING_TOUR } from './tours/scripting';
 import { WELCOME_TOUR } from './tours/welcome';
+import { registerTourAnchorLookup } from './tour-store';
 import type { TourDefinition, TourId } from './types';
 
 export const TOUR_REGISTRY: readonly TourDefinition[] = [
@@ -41,3 +42,5 @@ export function getTour(id: TourId): TourDefinition | undefined {
 export function getToursForPanel(panel: WorkspacePanelId): TourDefinition[] {
   return TOUR_REGISTRY.filter((t) => t.panel === panel);
 }
+
+registerTourAnchorLookup((id, stepIndex) => getTour(id)?.steps[stepIndex]?.anchor ?? null);

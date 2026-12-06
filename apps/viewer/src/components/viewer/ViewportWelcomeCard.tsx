@@ -32,7 +32,6 @@ import { Upload, Cloud, PackagePlus, Building2, GitMerge, ShieldCheck } from 'lu
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/components/ui/toast';
-import { loadDemoProjectVia } from '@/lib/tours/demo-kit';
 import { useViewerStore } from '@/store';
 import type { WebGPUStatus } from '@/hooks/useWebGPU';
 import { getCachedFile, type RecentFileEntry } from '@/lib/recent-files';
@@ -93,6 +92,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
     trackUiEvent('onboarding_surface', { surface: 'welcome_card', action: 'load_sample' });
     setDemoLoading(true);
     try {
+      const { loadDemoProjectVia } = await import('@/lib/tours/demo-kit');
       await loadDemoProjectVia(loadFile);
     } catch (err) {
       console.error('[welcome] demo project failed to load', err);

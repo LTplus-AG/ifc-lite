@@ -15,7 +15,7 @@ import { isFeatureEnabled } from '@/lib/features';
 import { isToolAvailable } from '@/lib/features/tools';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { toolOfAnchor } from './anchors';
-import { getTour } from './registry';
+import { TOUR_AVAILABILITY_META } from './panel-tour-meta';
 import type { TourDefinition, TourId } from './types';
 
 export function isTourAvailable(tour: TourDefinition): boolean {
@@ -32,6 +32,9 @@ export function isTourAvailable(tour: TourDefinition): boolean {
 
 /** Whether the registered tour `id` can be offered (see `isTourAvailable`). */
 export function isTourIdAvailable(id: TourId): boolean {
-  const tour = getTour(id);
-  return tour !== undefined && isTourAvailable(tour);
+  const meta = TOUR_AVAILABILITY_META[id];
+  if (!meta || !isFeatureEnabled('help.tours')) return false;
+  if (meta.needsSamples && !isFeatureEnabled('files.samples')) return false;
+  if (!meta.panels.every((panel) => isPanelAvailable(panel))) return false;
+  return meta.tools.every((tool) => isToolAvailable(tool));
 }

@@ -35,6 +35,7 @@ import type { CopcLodController } from './copcLodController.js';
 import { lodCameraInDecodedFrame, overviewCamera } from './copcLodCamera.js';
 import { createCopcLodSink } from './copcLodSink.js';
 import { createStreamController, loadOverview } from './copcLodWiring.js';
+import { registerCopcStreamStopper } from './copcStreamStop.js';
 
 /** Resident point ceiling: 2.5x below the old whole-file cap, at any file size. */
 export const DEFAULT_COPC_POINT_BUDGET = 10_000_000;
@@ -62,6 +63,8 @@ const diagnostics = new Map<number, () => unknown>();
 export function stopCopcLodStream(handleId: number): void {
   running.get(handleId)?.();
 }
+
+registerCopcStreamStopper(stopCopcLodStream);
 
 /** COPC blobs take the LOD path; every other blob streams as before. */
 export function streamPointCloudOrCopc(options: StreamPointCloudOptions, copc: CopcIngestContext): StreamHandle {

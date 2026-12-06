@@ -8,8 +8,9 @@ import type { ModelSpatialReference, SourceCoordinateFrame } from '@ifc-lite/geo
 import { extractWktSpatialMetadata } from '@ifc-lite/pointcloud';
 import type { LandXmlTinDocument } from './landXmlIngest.js';
 import {
-  LANDXML_GEOREF_ASSUMPTION_ORDER, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions,
+  landXmlAssumptionsApplied, type LandXmlGeorefAssumptions,
 } from './landXmlGeorefAssumptions.js';
+export { landXmlAssumptionsApplied };
 import type { LandXmlDeclaredCrs } from './landXmlRenderFrame.js';
 
 export type SpatialSourceFormat = 'landxml' | 'las' | 'laz' | 'e57';
@@ -158,18 +159,6 @@ export function landXmlSourceSpatialReference(
  * to an anchor while either side's vertical datum was unknown. Never merely
  * the enabled ones.
  */
-export function landXmlAssumptionsApplied(
-  source: ModelSpatialReference | undefined,
-  anchor: ModelSpatialReference | null | undefined,
-  status: string | undefined,
-): LandXmlGeorefAssumption[] {
-  const aligned = status === 'same-crs' || status === 'reprojected' || status === 'identity';
-  const applied = new Set<LandXmlGeorefAssumption>();
-  if (source?.horizontal?.provenance?.assumption === 'epsgFromName') applied.add('epsgFromName');
-  if (aligned && source && anchor && (!source.vertical || !anchor.vertical)) applied.add('sharedVerticalDatum');
-  return LANDXML_GEOREF_ASSUMPTION_ORDER.filter((assumption) => applied.has(assumption));
-}
-
 /** Extract WKT/GeoTIFF CRS text from LAS VLR bytes; unknown is deliberate. */
 export function spatialMetadataFromLasVlrs(bytes: Uint8Array, format: 'las' | 'laz'): SourceSpatialMetadata {
   if (bytes.length < 227) return { format, provenance: 'LAS VLR unavailable' };

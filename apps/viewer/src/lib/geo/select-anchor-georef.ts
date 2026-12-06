@@ -6,7 +6,7 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { FederatedModel } from '@/store/types';
 import { getEffectiveGeoreference, type GeorefMutationDataLike } from './effective-georef';
-import { hasUsableMapGeoref, type MapGeoreference } from './pick-to-geo';
+import { hasUsableMapGeoref, type MapGeoreference } from './map-georef-guard';
 
 /** The store field set when a single model loads without going through federation. */
 const LEGACY_MODEL_ID = '__legacy__';

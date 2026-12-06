@@ -14,6 +14,8 @@
  * user chose it.
  */
 
+import type { ModelSpatialReference } from '@ifc-lite/geometry';
+
 /** The assumptions, each one a separate choice. */
 export interface LandXmlGeorefAssumptions {
   /**
@@ -84,4 +86,17 @@ export function landXmlAssumptionRefusalFrom(
 ): LandXmlAssumptionRefusal | null {
   if (!(error instanceof LandXmlFederationRefusedError) || error.offer.length === 0) return null;
   return { fileName, message: error.message, offer: error.offer, retry };
+}
+
+/** Assumptions a placed LandXML model actually relied on. */
+export function landXmlAssumptionsApplied(
+  source: ModelSpatialReference | undefined,
+  anchor: ModelSpatialReference | null | undefined,
+  status: string | undefined,
+): LandXmlGeorefAssumption[] {
+  const aligned = status === 'same-crs' || status === 'reprojected' || status === 'identity';
+  const applied = new Set<LandXmlGeorefAssumption>();
+  if (source?.horizontal?.provenance?.assumption === 'epsgFromName') applied.add('epsgFromName');
+  if (aligned && source && anchor && (!source.vertical || !anchor.vertical)) applied.add('sharedVerticalDatum');
+  return LANDXML_GEOREF_ASSUMPTION_ORDER.filter((assumption) => applied.has(assumption));
 }

@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
-import { isViewerEmpty } from '@/lib/tours/demo-kit';
+import { isViewerEmpty } from '@/lib/tours/viewer-empty';
 import {
   groupExportCommands,
   type CsvExportType,

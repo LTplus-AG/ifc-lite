@@ -16,8 +16,8 @@
 import { getViewerStoreApi } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { ViewerState } from '@/store';
-import { loadIdsContent } from '@/hooks/ids/loadIdsContent';
 import { EVENT_ADD_MODEL, EVENT_LOAD_FILE } from './events';
+export { isViewerEmpty } from './viewer-empty';
 
 const BASE_NAME = 'building-architecture.ifc';
 const REV_B_NAME = 'building-architecture-rev-b.ifc';
@@ -133,10 +133,6 @@ export async function ensureTourModel(): Promise<void> {
  * (`ifcDataStore` without a `models` entry) counts as loaded, so the demo
  * never replaces it.
  */
-export function isViewerEmpty(s: Pick<ViewerState, 'models' | 'ifcDataStore' | 'loading'>): boolean {
-  return s.models.size === 0 && !s.ifcDataStore && !s.loading;
-}
-
 /**
  * Add demo revision B to the CURRENT federation set (the compare tour needs
  * base + rev B loaded side by side). Rides the add-model bus event, so it
@@ -191,6 +187,7 @@ export async function loadDemoIdsWithProject(): Promise<void> {
 export async function loadDemoIds(): Promise<void> {
   const res = await fetch(DEMO_KIT_PATHS.ids);
   if (!res.ok) throw new Error(`demo kit fetch failed: ${res.status} ${DEMO_KIT_PATHS.ids}`);
+  const { loadIdsContent } = await import('@/hooks/ids/loadIdsContent');
   loadIdsContent(getViewerStoreApi(), await res.text());
 }
 

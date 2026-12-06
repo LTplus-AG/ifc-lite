@@ -14,8 +14,7 @@ import type { LandXmlTinDocument } from './landXmlSemantics';
 import { alignGeometryToReference, alignmentReferenceRecord, extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from './federationAlign';
 import { capturePreAlignment } from './federationRealign';
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming';
-import { unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
-import { landXmlAssumptionsApplied } from './sourceSpatialReference';
+import { landXmlAssumptionsApplied, unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
 
 export interface FederatedSpatialFinalizeResult {
   preAlignment?: PreAlignmentSnapshot;

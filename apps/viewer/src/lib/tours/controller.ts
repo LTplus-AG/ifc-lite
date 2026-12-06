@@ -133,13 +133,8 @@ function beginRun(def: TourDefinition, source: TourSource): void {
     status: 'running',
     tourId: def.id,
     source,
-    stepIndex: 0,
-    stepPhase: 'preparing',
-    targetEl: null,
-    hintVisible: false,
-    gateBroken: false,
-    redockedPanel: false,
-    demoLoading: false,
+    stepIndex: 0, stepPhase: 'preparing', targetEl: null, currentAnchor: def.steps[0]?.anchor ?? null,
+    hintVisible: false, gateBroken: false, redockedPanel: false, demoLoading: false,
   });
   installRunWatchers(r);
   void goToStep(r, 0);
@@ -187,12 +182,8 @@ async function goToStep(r: RunRecord, index: number): Promise<void> {
   const token = ++r.token;
   const isCurrent = () => run === r && r.token === token;
   patchTourState({
-    stepIndex: index,
-    stepPhase: 'preparing',
-    targetEl: null,
-    hintVisible: false,
-    gateBroken: false,
-    redockedPanel: false,
+    stepIndex: index, stepPhase: 'preparing', targetEl: null, currentAnchor: step?.anchor ?? null,
+    hintVisible: false, gateBroken: false, redockedPanel: false,
   });
 
   // Arm baselines, run prepare, THEN evaluate the gate at entry: an already

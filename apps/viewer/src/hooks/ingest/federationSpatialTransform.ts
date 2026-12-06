@@ -5,9 +5,7 @@
 import { localViewerToProjected, projectedToLocalViewer, resolveSpatialPlacement,
   type CoordinateInfo, type ModelSpatialReference, type ResolveSpatialPlacementOptions } from '@ifc-lite/geometry';
 import { totalYupOffset } from '../../lib/geo/coordinate-frame.js';
-import { resolveProjectionId } from '../../lib/geo/reproject.js';
 import type { AffineTransform3D } from './federationAlignAabb.js';
-import { projectedUnitToMetres } from '@ifc-lite/geo/proj4';
 
 export interface PlacementInput { spatialReference: ModelSpatialReference; coordinateInfo?: CoordinateInfo }
 
@@ -49,6 +47,10 @@ export async function buildCrossCrsPointMap(
   const referenceVertical = reference.spatialReference.vertical;
   if (sourceVertical && referenceVertical ? sourceVertical.id !== referenceVertical.id
     : unknownVertical !== 'assume-compatible') return null;
+  const [{ resolveProjectionId }, { projectedUnitToMetres }] = await Promise.all([
+    import('../../lib/geo/reproject.js'),
+    import('@ifc-lite/geo/proj4'),
+  ]);
   const sourceProjDef = await resolveProjectionId(sourceCrs);
   const referenceProjDef = await resolveProjectionId(referenceCrs);
   if (!sourceProjDef || !referenceProjDef) return null;

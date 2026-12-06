@@ -68,7 +68,7 @@ export type CapabilityScope =
   | 'viewer'
   | 'export'
   | 'storage'
-  | 'network'
+  | 'network' | 'semantic'
   | 'secret'
   | 'command'
   | 'ui';

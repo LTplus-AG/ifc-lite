@@ -9,6 +9,7 @@
 import type { CreateSurfaceMessage } from '@ifc-lite/a2ui';
 import type { Capability } from '@ifc-lite/extensions';
 import type { FetchTransport } from './network-request.js';
+import type { SemanticRuleRunner } from './semantic-rules.js';
 
 /** Permission configuration — controls which SDK APIs are accessible */
 export interface SandboxPermissions {
@@ -37,6 +38,12 @@ export interface SandboxPermissions {
    * grant list regardless of this flag (see `network-request.ts`).
    */
   network?: boolean;
+  /**
+   * Allow bim.semantic.* (host-side metered SPARQL/SHACL evaluation). Off by
+   * default — requires an explicit `semantic.evaluate` capability grant,
+   * re-checked on every call (see `bridge-semantic.ts`).
+   */
+  semantic?: boolean;
 }
 
 /** Resource limits for sandbox execution */
@@ -69,6 +76,11 @@ export interface SandboxConfig {
    * request is allowed.
    */
   network?: { grants: readonly Capability[]; transport?: FetchTransport };
+  /**
+   * `semantic.evaluate` grants and host-side worker runner for `bim.semantic.evaluate`.
+   * Re-checked on every call regardless of the coarse `semantic` permission flag.
+   */
+  semantic?: { grants: readonly Capability[]; runner?: SemanticRuleRunner };
 }
 
 /** Result of script execution */
@@ -120,6 +132,7 @@ export const DEFAULT_PERMISSIONS: Required<SandboxPermissions> = {
   files: true,
   ui: true,
   network: false,   // Off by default — the caller must derive this from real grants
+  semantic: false,  // Off by default — requires explicit semantic.evaluate grant
 };
 
 export const MAX_DUMP_DEPTH = 64;

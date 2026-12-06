@@ -52,7 +52,7 @@ describe('isKnownCapability', () => {
   it.each([
     'model.read', 'model.mutate:Pset_*', 'model.create', 'model.delete',
     'viewer.read', 'viewer.colorize', 'viewer.isolate', 'viewer.fly', 'viewer.section',
-    'export.create:csv', 'storage.local', 'network.fetch:example.invalid', 'network.ai',
+    'export.create:csv', 'storage.local', 'network.fetch:example.invalid', 'network.ai', 'semantic.evaluate',
     'command.invoke:ext.*', 'ui.dock', 'ui.toolbar', 'ui.contextMenu', 'ui.statusBar',
   ])('recognises the catalogued capability "%s"', (raw) => {
     expect(isKnownCapability(cap(raw))).toBe(true);
@@ -64,6 +64,7 @@ describe('isKnownCapability', () => {
     ['export', 'read'],
     ['storage', 'remote'],
     ['network', 'listen'],
+    ['semantic', 'publish'],
     ['command', 'define'],
     ['ui', 'overlay'],
   ])('rejects the uncatalogued capability "%s.%s"', (scope, action) => {

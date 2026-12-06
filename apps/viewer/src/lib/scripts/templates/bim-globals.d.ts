@@ -1946,6 +1946,124 @@ declare namespace BimSdk {
     }>;
   }
 }
+
+// ── Bounded semantic rule evaluation types ────────────────────────────
+//
+// Extracted by the generator from the sources below — these declarations are
+// the engine's own text, not a copy maintained in the generator:
+//   packages/sandbox/src/semantic-rules.ts
+
+declare namespace BimSemantic {
+  export interface SemanticRuleRequest {
+    /** Initial RDF inputs loaded in order into a disposable private graph. */
+    inputs: SemanticRdfInput[];
+    /** Ordered SPARQL CONSTRUCT rule operations. */
+    operations?: SemanticRuleOperation[];
+    /** Optional SHACL shapes document validated against the final graph. */
+    shapes?: string;
+    /** Format of `shapes` (default: `'turtle'`). */
+    shapesFormat?: SemanticRdfFormat;
+    /** Optional read-only SPARQL SELECT queries executed against the final graph. */
+    queries?: SemanticSelectQuery[];
+    /** Canonicalize `xsd:decimal` and `xsd:integer` lexical forms on load and construct. */
+    canonicalizeNumbers?: boolean;
+    /** Optional per-job resource caps (always clamped to host ceilings). */
+    limits?: SemanticRuleLimits;
+  }
+
+  export interface SemanticRuleResult {
+    inputTriples: number;
+    graphTriples: number;
+    operations: SemanticRuleStepResult[];
+    findings: SemanticShaclFinding[];
+    queries: SemanticQueryResult[];
+    metrics: SemanticRuleMetrics;
+  }
+
+  export interface SemanticRdfInput {
+    /** RDF document text (Turtle or N-Triples). */
+    content: string;
+    /** Serialization format (default: `'turtle'`). */
+    format?: SemanticRdfFormat;
+    /** Optional prefix used to skolemize blank nodes as `urn:skolem:<prefix>:<id>`. */
+    skolemPrefix?: string;
+  }
+
+  export interface SemanticRuleOperation {
+    /** Caller-defined operation identifier echoed in the result. */
+    id: string;
+    /** Read-only SPARQL CONSTRUCT query. */
+    query: string;
+    /** Optional skolemization prefix for constructed blank nodes (`urn:skolem:<prefix>:b<k>`). */
+    skolemPrefix?: string;
+    /** Insert newly constructed triples into the private graph (default: `true`). */
+    accumulate?: boolean;
+    /** Include N-Triples output in the step result (default: `'none'`). */
+    returnTriples?: 'none' | 'added' | 'constructed';
+  }
+
+  export type SemanticRdfFormat = 'turtle' | 'ntriples';
+
+  export interface SemanticSelectQuery {
+    /** Caller-defined query identifier echoed in the result. */
+    id: string;
+    /** Read-only SPARQL SELECT query executed against the final private graph. */
+    query: string;
+  }
+
+  export interface SemanticRuleLimits {
+    /** Maximum total triples in the private graph (default 20 000, ceiling 50 000). */
+    maxGraphTriples?: number;
+    /** Maximum constructed triples per CONSTRUCT operation (default 1 000, ceiling 5 000). */
+    maxOutputTriples?: number;
+    /** Maximum serialized bytes per operation or SELECT result (default 262 144, ceiling 524 288). */
+    maxOutputBytes?: number;
+    /** Maximum rows returned per SELECT query (default 1 000, ceiling 5 000). */
+    maxRows?: number;
+    /** Maximum SHACL validation findings (default 500, ceiling 1 000). */
+    maxFindings?: number;
+    /** WebAssembly instruction and bulk-op fuel budget (default 1 000 000 000, ceiling 2 000 000 000). */
+    fuelLimit?: number;
+  }
+
+  export interface SemanticRuleStepResult {
+    id: string;
+    constructed: number;
+    added: number;
+    durationMs: number;
+    triples?: string;
+  }
+
+  export interface SemanticShaclFinding {
+    focusNode: string;
+    path?: string;
+    value?: string;
+    severity: 'Violation' | 'Warning' | 'Info';
+    message?: string;
+    sourceShape?: string;
+    sourceConstraintComponent?: string;
+  }
+
+  export interface SemanticQueryResult {
+    id: string;
+    columns: string[];
+    rows: Record<string, SemanticTerm>[];
+    durationMs: number;
+  }
+
+  export interface SemanticRuleMetrics {
+    durationMs: number;
+    remainingFuel: number;
+    wasmMemoryBytes: number;
+  }
+
+  export interface SemanticTerm {
+    type: 'uri' | 'literal' | 'bnode';
+    value: string;
+    datatype?: string;
+    'xml:lang'?: string;
+  }
+}
 interface BimStructuralLoad {
   ExpressId: number; Type: string; Name?: string;
   Components: Record<string, number>;
@@ -2416,5 +2534,10 @@ declare const bim: {
   network: {
     /** Fetch an https: URL. `options.method` is GET (default) or POST; `options.headers`/`body` are optional. Throws if the host is not granted or the response exceeds the byte cap. */
     fetch(url: string, options?: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: string; timeoutMs?: number; maxBytes?: number }): Promise<{ status: number; headers: Record<string, string>; body: string; truncated: boolean }>;
+  };
+  /** Host-side bounded SPARQL and SHACL rule evaluation over extension-supplied RDF datasets. Requires the semantic.evaluate capability. */
+  semantic: {
+    /** Load RDF inputs (Turtle or N-Triples) into a disposable metered private graph, run ordered SPARQL CONSTRUCT operations, validate compiled bounded SHACL shapes, and execute read-only SELECT queries. */
+    evaluate(request: BimSemantic.SemanticRuleRequest): Promise<BimSemantic.SemanticRuleResult>;
   };
 };

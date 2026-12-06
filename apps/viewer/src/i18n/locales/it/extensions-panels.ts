@@ -83,6 +83,7 @@ export const extensionsPanelsIt = {
   "extensionsPanels.capabilityReview.capability.exportCreate": "Produrre un file scaricabile nel formato indicato.",
   "extensionsPanels.capabilityReview.capability.storageLocal": "Leggere e scrivere nell'archiviazione locale per estensione.",
   "extensionsPanels.capabilityReview.capability.networkFetch": "Recuperare dati da URL corrispondenti al criterio host elencato.",
+  "extensionsPanels.capabilityReview.capability.semanticEvaluate": "Eseguire valutazioni limitate di regole SPARQL e SHACL lato host su dataset RDF forniti dall'estensione.",
   "extensionsPanels.capabilityReview.capability.commandInvoke": "Invocare comandi di altre estensioni corrispondenti al criterio ID elencato.",
   "extensionsPanels.capabilityReview.capability.uiDock": "Aggiungere pannelli alle aree di ancoraggio.",
   "extensionsPanels.capabilityReview.capability.uiToolbar": "Aggiungere pulsanti alla barra degli strumenti.",

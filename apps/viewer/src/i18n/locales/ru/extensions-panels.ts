@@ -84,6 +84,7 @@ export const extensionsPanelsRu = {
   "extensionsPanels.capabilityReview.capability.exportCreate": "Создавать файл для скачивания в указанном формате.",
   "extensionsPanels.capabilityReview.capability.storageLocal": "Читать и записывать данные в локальном хранилище каждого расширения.",
   "extensionsPanels.capabilityReview.capability.networkFetch": "Получать данные с URL, соответствующих указанному шаблону хоста.",
+  "extensionsPanels.capabilityReview.capability.semanticEvaluate": "Выполнять ограниченную проверку правил SPARQL и SHACL на стороне хоста для наборов данных RDF, предоставленных расширением.",
   "extensionsPanels.capabilityReview.capability.commandInvoke": "Вызывать команды других расширений, соответствующие указанному шаблону ID.",
   "extensionsPanels.capabilityReview.capability.uiDock": "Добавлять панели в области закрепления.",
   "extensionsPanels.capabilityReview.capability.uiToolbar": "Добавлять кнопки на панель инструментов.",

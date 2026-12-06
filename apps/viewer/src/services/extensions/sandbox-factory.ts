@@ -35,13 +35,16 @@ import {
   type RuntimeSandboxFactory,
   type RuntimeSandboxHandle,
 } from '@ifc-lite/extensions';
-import { createSandbox, type Sandbox } from '@ifc-lite/sandbox';
+import { createSandbox, type Sandbox, type SemanticRuleRunner } from '@ifc-lite/sandbox';
 import type { BimContext } from '@ifc-lite/sdk';
 import { prepareSandboxStepExport } from '@/sdk/sdk-step-writer';
+import { defaultSemanticRuleRunner } from '@/lib/extensions/semantic-worker-client';
 import { describeSandboxAbort, SANDBOX_MODULE_RETIRED_MESSAGE } from '../../lib/sandboxAbort.js';
 
 export interface SandboxFactoryOptions {
   sdk: BimContext;
+  /** Optional host runner override for `bim.semantic.evaluate` (defaults to the disposable worker client). */
+  semanticRunner?: SemanticRuleRunner;
 }
 
 export function createBimSandboxFactory(opts: SandboxFactoryOptions): RuntimeSandboxFactory {
@@ -67,6 +70,10 @@ export function createBimSandboxFactory(opts: SandboxFactoryOptions): RuntimeSan
           grants: createOpts.grants ?? [],
           // Even a grant for the viewer's own origin carries no session credentials.
           transport: (url, init) => fetch(url, { ...init, credentials: 'omit' }),
+        },
+        semantic: {
+          grants: createOpts.grants ?? [],
+          runner: opts.semanticRunner ?? defaultSemanticRuleRunner,
         },
       });
       return new BimSandboxHandle(sandbox);

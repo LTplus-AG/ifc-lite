@@ -74,4 +74,9 @@ export const BIM_DERIVED_TYPE_GROUPS = [
     sources: ['packages/sdk/src/types.ts'],
     roots: ['EntityRelationshipsData'],
   },
+  {
+    title: 'Bounded semantic rule evaluation types', namespace: 'BimSemantic',
+    sources: ['packages/sandbox/src/semantic-rules.ts'],
+    roots: ['SemanticRuleRequest', 'SemanticRuleResult'],
+  },
 ];

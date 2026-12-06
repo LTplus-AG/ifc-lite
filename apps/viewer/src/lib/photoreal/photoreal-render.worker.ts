@@ -134,11 +134,13 @@ function run(view: PhotorealWorkerView): void {
     postStatus(loop.status === 'finished' ? 'previewing' : loop.status);
   } else {
     loop.stop();
+    // A new scene, trace settings or size change what a preview costs: a
+    // scale that was too slow before may keep up now.
+    previewScale.reset();
     const resized = view.width !== lastView?.width || view.height !== lastView?.height;
     if (resized) {
       engine.display.setSize(view.width, view.height);
       imageReady = false;
-      previewScale.reset();
     }
     const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);

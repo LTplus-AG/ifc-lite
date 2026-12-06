@@ -43,7 +43,7 @@ it('a slow Render preview steps down and does not climb back to a scale that was
 
   scale.reset();
   present(scale, clock, FRAME, 1);
-  assert.deepEqual(present(scale, clock, FRAME, 4 * 2), [0.5], 'a new viewport size forgets the ceiling');
+  assert.deepEqual(present(scale, clock, FRAME, 4 * 2), [0.5], 'a new scene, settings or size forget the ceiling');
 });
 
 it('a far too slow Render preview drops in proportion but never below its minimum (#12386)', () => {

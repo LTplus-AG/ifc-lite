@@ -24,7 +24,8 @@
  * proportion); when nine in ten keep it, twice in a row, it steps up a
  * notch. The window after a change, and the first of each drag, warm up and
  * are skipped. A scale that proved too slow is remembered as a ceiling, so
- * the preview settles instead of oscillating; a new viewport size forgets it.
+ * the preview settles instead of oscillating; a change to the scene, trace
+ * settings or size forgets it.
  */
 
 export interface PreviewScaleOptions {
@@ -78,7 +79,7 @@ export class PhotorealPreviewScale {
     this.period = ms !== undefined && Number.isFinite(ms) && ms > 0 ? ms : SIXTY_HZ_MS;
   }
 
-  /** The viewport changed size: earlier preview measurements no longer apply. */
+  /** The scene, trace settings or size changed: earlier preview measurements no longer apply. */
   reset(): void {
     this.ceiling = Infinity;
     this.last = undefined;

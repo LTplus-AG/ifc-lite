@@ -34,7 +34,7 @@
  * sandbox, run 46712379857). After `MAX_RERUN_REFUSALS` refusals the failure
  * is handled without a rerun: a flake suspect is `pr`, infra rebuilds the
  * batch (never ejects). `batch_timeout_min` still bounds the whole wait
- * (plan-batches.ts checks it before any result).
+ * (plan-batches.ts checks it before any non-passing result).
  */
 
 import { classifyBatch, type Classification, type FailureClass } from './classify.js';

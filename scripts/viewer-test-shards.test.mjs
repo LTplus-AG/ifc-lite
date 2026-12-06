@@ -266,7 +266,7 @@ test("apps/viewer's test script bounds VIEWER_TEST_CONCURRENCY: only 2 changes a
     return r.stdout.split('\n').filter((a) => a.startsWith('--test-concurrency=')); // @source-text-assertion-ok filters the argv a stub tsx received, not a source file
   };
   // 4 is what raced #3060's fixture; 3 is unmeasured. Both stay at 1.
-  for (const [v, want] of [[undefined, '1'], ['', '1'], ['1', '1'], ['2', '2'], ['3', '1'], ['4', '1'], ['8', '1'], [' 2', '1'], ['2 ', '1'], ['two', '1'], ['0', '1'], ['-1', '1'], ['2;rm', '1']]) {
+  for (const [v, want] of [[undefined, '1'], ['', '1'], ['1', '1'], ['2', '2'], ['3', '1'], ['4', '1'], ['5', '1'], ['8', '1'], [' 2', '1'], ['2 ', '1'], ['two', '1'], ['0', '1'], ['-1', '1'], ['2;rm', '1']]) {
     const env = v === undefined ? {} : { VIEWER_TEST_CONCURRENCY: v };
     assert.deepEqual(concurrencyArgs(env), [`--test-concurrency=${want}`], JSON.stringify(v));
   }
@@ -280,11 +280,15 @@ test('the viewer gate uses the concurrency variable and the same duration-packed
   assert.equal(env.VIEWER_TEST_CONCURRENCY, '${{ vars.VIEWER_TEST_CONCURRENCY }}');
   // eslint-disable-next-line no-template-curly-in-string
   assert.equal(viewerJob['timeout-minutes'], "${{ vars.VIEWER_TEST_CONCURRENCY == '2' && 25 || 35 }}");
-  const { shards } = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
+  const { shards } = manifest;
   assert.deepEqual(viewerJob.strategy.matrix.shard, Array.from({ length: shards }, (_, shard) => shard));
   const retryEnv = viewerJob.steps.find((s) => s.id === 'viewer_retry').env;
   assert.equal(env.TEST_SHARDS, String(shards));
   assert.equal(retryEnv.TEST_SHARDS, env.TEST_SHARDS);
   assert.equal(retryEnv.TEST_SHARD, env.TEST_SHARD);
   assert.equal(retryEnv.VIEWER_TEST_CONCURRENCY, env.VIEWER_TEST_CONCURRENCY);
+  // upload-artifact refuses a name two matrix shards share.
+  const artifact = viewerJob.steps.find((s) => s.name === 'Upload the retry record');
+  // eslint-disable-next-line no-template-curly-in-string
+  assert.equal(artifact.with.name, 'shard-retry-viewer-${{ matrix.shard }}');
 });

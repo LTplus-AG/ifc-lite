@@ -34,10 +34,13 @@ function reporterRun(name, files, format = '') {
   const out = join(root, 'files.json');
   const { NODE_TEST_CONTEXT: _ignored, ...env } = process.env;
   const entries = Object.keys(files).filter((f) => /\.test\.tsx?$/.test(f)).sort(); // @source-text-assertion-ok picks test entrypoints from the fixture's own file names
-  spawnSync(TSX, ['--test', '--test-concurrency=2', ...entries], {
+  // A non-zero status is expected (one fixture crashes on import); a spawn error is not.
+  const r = spawnSync(TSX, ['--test', '--test-concurrency=2', ...entries], {
     cwd: root,
+    timeout: 60_000,
     env: { ...env, TEST_FILE_REPORT_FORMAT: format, NODE_OPTIONS: `--test-reporter=tap --test-reporter-destination=/dev/null --test-reporter=${FILE_REPORTER} --test-reporter-destination=${out}` },
   });
+  assert.ifError(r.error);
   return { root: realpathSync(root), data: JSON.parse(readFileSync(out, 'utf8')) };
 }
 

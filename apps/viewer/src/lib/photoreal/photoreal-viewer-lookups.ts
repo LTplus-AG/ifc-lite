@@ -74,7 +74,7 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
  */
 type MaterialEdits = 'none' | 'names' | 'links';
 
-/** Named name attributes of material records (`IfcMaterialLayerSet` calls it `LayerSetName`). */
+/** Attributes that name a material record (`IfcMaterialLayerSet` calls its name `LayerSetName`). */
 const RECORD_NAMES = new Set(['Name', 'LayerSetName']);
 
 /**

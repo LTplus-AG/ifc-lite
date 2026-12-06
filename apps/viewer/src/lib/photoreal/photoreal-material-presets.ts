@@ -58,7 +58,8 @@ const LEXICON: ReadonlyArray<{
   {
     target: null,
     // Mineral wool and opaque glass-fibre composites (GFRC, GRP, FOAMGLAS). Not "insulation" on its
-    // own: "Isolatie glas" is insulating glazing.
+    // own: "Isolatie glas" is insulating glazing. Every entry is a glazing look-alike, which is why an
+    // opt-out rules out only the transmissive presets in an element's other names.
     exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass', 'fiberglass', 'fibreglass',
       'fibre', 'fiber', 'grp'],
     heads: ['wolle', 'dammung', 'dammstoff'],

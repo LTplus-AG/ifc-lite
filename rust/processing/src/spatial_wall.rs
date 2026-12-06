@@ -57,7 +57,7 @@ pub(super) fn shared_wall(
             if !material(lane, budget)? {
                 continue;
             }
-            if let Some(pair) = connected_rooms(portal.probe_lane(lane, wall, rooms, budget)?) {
+            if let Some(pair) = connected_rooms(portal.probe_wall([lane], mesh, wall, rooms, budget)?) {
                 *votes.entry(pair).or_insert(0) += 1;
             }
         }
@@ -72,7 +72,7 @@ pub(super) fn shared_wall(
         }
     }
     if has_material {
-        if let Some(pair) = connected_rooms(portal.probe_indexed(wall, rooms, budget)?) {
+        if let Some(pair) = connected_rooms(portal.probe_wall([-0.25, 0.0, 0.25], mesh, wall, rooms, budget)?) {
             votes.insert(pair, MIN_STATION_VOTES);
         }
     }

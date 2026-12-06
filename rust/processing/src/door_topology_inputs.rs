@@ -13,11 +13,8 @@ use super::AuthoredBoundary;
 use crate::spatial_topology::ProductKind;
 use crate::ProcessingSink;
 
-/// Walls and curtain walls, which a thin flush partition is modelled as. A
-/// curtain wall counts only through a body of its own, not its panels.
-/// Coverings are left out: a lining on the face has the same geometry as a
-/// partition but belongs to the room side. Plates are left out too: they are
-/// mostly parts of the probing element (sheathing, glazing, treads).
+/// Wall bodies can obstruct a probe. Curtain-wall assemblies can also
+/// contribute their panel triangles, collected from decomposition below.
 fn is_separator(kind: &IfcType) -> bool {
     kind.is_subtype_of(IfcType::IfcWall) || kind.is_subtype_of(IfcType::IfcCurtainWall)
 }
@@ -126,6 +123,32 @@ impl DoorTopologyInputs {
             }
         }
         self.host_mesh_ids.extend(self.hosts.values().filter_map(unique_id));
+    }
+
+    pub(crate) fn collect_curtain_panels(
+        &mut self,
+        aggregate_spans: &[(u32, usize, usize)],
+        decoder: &mut EntityDecoder<'_>,
+    ) {
+        if self.spaces.is_empty() {
+            return;
+        }
+        let children = ifc_lite_geometry::fold_aggregate_rels(aggregate_spans, decoder);
+        let mut pending: Vec<_> = children.keys().copied().filter(|&id| {
+            decoder.decode_by_id(id).is_ok_and(|parent| parent.ifc_type.is_subtype_of(IfcType::IfcCurtainWall))
+        }).collect();
+        let mut visited = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            if decoder.decode_by_id(id).is_ok_and(|child| child.ifc_type.is_subtype_of(IfcType::IfcPlate)) {
+                self.separators.insert(id);
+            }
+            if let Some(parts) = children.get(&id) {
+                pending.extend(parts);
+            }
+        }
     }
 
     /// Scans for space boundaries in a separate pass, run only for topology

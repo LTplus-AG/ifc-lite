@@ -102,6 +102,8 @@ END-ISO-10303-21;"
 const WALL: &str = "IFCWALL('GUID',$,'Wall',$,$,#4,SHAPE,$,.NOTDEFINED.)";
 const LINING: &str = "IFCCOVERING('GUID',$,'Lining',$,$,#4,SHAPE,$,.CLADDING.)";
 
+const CURTAIN_PANEL: &str = "IFCPLATE('GUID',$,'Panel',$,$,#4,SHAPE,$,.CURTAIN_PANEL.)";
+
 struct DoorAndWall {
     status: DoorStatus,
     sides: Option<[Option<u32>; 2]>,
@@ -124,7 +126,11 @@ fn door_and_wall(flush: Option<&str>) -> DoorAndWall {
     let b = step.space([-2.0, 2.0, 0.23, 2.23, 0.0, 3.0]);
     if let Some(record) = flush {
         let shape = step.cuboid([-2.0, 2.0, 0.2, 0.23, 0.0, 3.0]);
-        step.product(record, shape);
+        let element = step.product(record, shape);
+        if record == CURTAIN_PANEL {
+            let parent = step.add("IFCCURTAINWALL('000000000000000curtain',$,'Partition',$,$,#4,$,$,.NOTDEFINED.)".into());
+            step.add(format!("IFCRELAGGREGATES('00000000000000000agg',$,$,$,#{parent},(#{element}))"));
+        }
     }
     let graph = step.analyze();
     let row = graph.doors.doors.iter().find(|row| row.door == door).unwrap();
@@ -139,6 +145,13 @@ fn a_thin_partition_flush_against_a_door_host_stops_the_probe_12540() {
     assert_eq!((open.status, open.sides), (DoorStatus::Connected, Some([Some(a), Some(b)])));
     let parted = door_and_wall(Some(WALL));
     assert_eq!((parted.status, parted.sides), (DoorStatus::Unresolved, Some([Some(a), None])));
+}
+
+#[test]
+fn a_bodyless_curtain_wall_stops_probes_with_its_panels_12540() {
+    let result = door_and_wall(Some(CURTAIN_PANEL));
+    assert_eq!(result.status, DoorStatus::Unresolved);
+    assert!(result.pairs.is_empty());
 }
 
 /// A lining has the same geometry as the partition but belongs to the room

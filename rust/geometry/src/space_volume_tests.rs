@@ -186,15 +186,13 @@ fn a_coplanar_hit_blocks_the_portal_only_when_it_splits_the_clear_width_12540() 
         portal.probe_through_host_indexed(0, &host(0.75), &SpaceIndex::new(Vec::new()), &mut 10_000),
         Ok([PortalSide::NoRoom; 2])
     );
-    // Six vertex visits, three clear lanes of twelve triangle tests and three
-    // tests to the hit on the centre lane. The three lanes left cannot make
-    // a clear run, so they are not tested.
+    // Each of the two passes visits six indexed corners.
     assert_eq!(
-        portal.probe_through_host_indexed(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 44),
+        portal.probe_through_host_indexed(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 11),
         Err(PortalRefusal::WorkLimit)
     );
     assert_eq!(
-        portal.probe_through_host_indexed(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 45),
+        portal.probe_through_host_indexed(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 12),
         Err(PortalRefusal::BlockedAperture)
     );
 }
@@ -245,6 +243,12 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
     // An unused position at the jamb must not extend the face either.
     inboard[0].positions.extend_from_slice(&[-2., 1.35, 0.]);
     let sides = portal.probe_through_host_indexed(0, &inboard, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
+    let inset = [
+        cuboid([-4., -0.1, 0.], [-1.99, 0.1, 3.]),
+        cuboid([1.99, -0.1, 0.], [4., 0.1, 3.]),
+    ];
+    let sides = portal.probe_through_host_indexed(0, &inset, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 }
 
@@ -383,4 +387,23 @@ fn near_surface_membership_is_independent_of_ray_direction_12540() {
         point[axis] = 1.0 + delta;
         assert_eq!(space.classify(point), SpaceMembership::Indeterminate);
     }
+}
+
+#[test]
+fn ribs_between_samples_split_the_clear_width_12540() {
+    use crate::space_portal::{PortalRefusal, SpacePortal};
+    let portal = SpacePortal {
+        center: [0., 0., 1.],
+        across: [1., 0.],
+        width: 1.5,
+        depth: 0.4,
+        height: 2.,
+    };
+    let host = [
+        cuboid([-3., -0.1, 0.], [-0.75, 0.1, 3.]),
+        cuboid([0.75, -0.1, 0.], [3., 0.1, 3.]),
+        cuboid([-0.29125, -0.1, 0.], [-0.27125, 0.1, 3.]),
+        cuboid([0.365, -0.1, 0.], [0.385, 0.1, 3.]),
+    ];
+    assert_eq!(portal.probe_through_host(&host, &[], &mut 100_000), Err(PortalRefusal::BlockedAperture));
 }

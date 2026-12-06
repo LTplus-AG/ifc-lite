@@ -246,7 +246,7 @@ fn rising_surface_spans(
             span = [start, start];
         }
         span[1] = span[1].max(end);
-        if span[1] - span[0] + MAX_RISER >= height - previous {
+        if span[1] >= height - SEAM_TOLERANCE && span[0] <= previous + MAX_RISER {
             return Ok(true);
         }
     }

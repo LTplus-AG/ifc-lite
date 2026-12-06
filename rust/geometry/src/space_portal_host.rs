@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use nalgebra::Vector3;
+use smallvec::SmallVec;
 
 use super::{PortalRefusal, SpacePortal};
 use crate::{
@@ -22,6 +23,7 @@ pub(super) fn aperture_faces(
     let across_limit = portal.depth / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let height_limit = portal.height / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut closest_jamb = f64::INFINITY;
     for mesh in host {
         if mesh.indices.is_empty()
             || !mesh.indices.len().is_multiple_of(3)
@@ -42,15 +44,32 @@ pub(super) fn aperture_faces(
             if along_normal.abs() <= depth_normal.abs().max(normal.z.abs()) {
                 continue;
             }
-            for point in [a, b, c] {
+            let triangle = [a, b, c].map(|point| {
                 let [dx, dy, dz] = std::array::from_fn(|i| point[i] + offset[i]);
-                let along = (x * dx + y * dy).abs();
-                let across = x * dy - y * dx;
-                if along >= jamb - SPATIAL_PROBE_SURFACE_EPS_M
-                    && along <= jamb + SPATIAL_PROBE_JAMB_MARGIN_M
-                    && across.abs() <= across_limit
-                    && dz.abs() <= height_limit
-                {
+                [x * dx + y * dy, x * dy - y * dx, dz]
+            });
+            let section = clip(&clip(&triangle, 2, -height_limit, 1.0), 2, height_limit, -1.0);
+            let from = |sign: f64| {
+                clip(
+                    &clip(&section, 0, sign * jamb - SPATIAL_PROBE_JAMB_MARGIN_M, 1.0),
+                    0,
+                    sign * jamb + SPATIAL_PROBE_JAMB_MARGIN_M,
+                    -1.0,
+                )
+            };
+            for point in from(-1.0).into_iter().chain(from(1.0)) {
+                let [along, across, _] = point;
+                let inset = (along.abs() - jamb).abs();
+                // Prefer the closest reveal to the fitted jamb over a return
+                // displaced along the wall. Both reveals can be slightly inset.
+                if across.abs() > across_limit {
+                    continue;
+                }
+                if inset + SPATIAL_PROBE_SURFACE_EPS_M < closest_jamb {
+                    (low, high) = (f64::INFINITY, f64::NEG_INFINITY);
+                    closest_jamb = inset;
+                }
+                if inset <= closest_jamb + SPATIAL_PROBE_SURFACE_EPS_M {
                     low = low.min(across);
                     high = high.max(across);
                 }
@@ -67,33 +86,100 @@ pub(super) fn aperture_faces(
     }
 }
 
-pub(super) fn require_clearance(
+/// Project all contacts through the aperture onto the width axis at the
+/// three clearance heights. An obstacle between two probe lanes still
+/// splits the clear interval.
+pub(super) fn clear_lanes(
     host: &[Mesh],
-    segments: impl Iterator<Item = [[f64; 3]; 2]>,
+    portal: &SpacePortal,
+    [x, y]: [f64; 2],
+    [near, far]: [f64; 2],
     budget: &mut usize,
-) -> Result<(), PortalRefusal> {
-    for segment in segments {
-        for mesh in host {
-            let local = segment.map(|point| Vector3::from(point) - Vector3::from(mesh.origin));
-            for indices in mesh.indices.chunks_exact(3) {
-                *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
-                let triangle = [
-                    vertex(mesh, indices[0])?,
-                    vertex(mesh, indices[1])?,
-                    vertex(mesh, indices[2])?,
-                ];
-                if segment_hits_triangle(local, triangle) {
-                    return Err(PortalRefusal::BlockedAperture);
+) -> Result<[f64; 3], PortalRefusal> {
+    let half = portal.width / 2.0;
+    let mut obstructions = Vec::new();
+    for mesh in host {
+        let offset = Vector3::from(mesh.origin) - Vector3::from(portal.center);
+        for indices in mesh.indices.chunks_exact(3) {
+            *budget = budget.checked_sub(3).ok_or(PortalRefusal::WorkLimit)?;
+            let triangle = [vertex(mesh, indices[0])?, vertex(mesh, indices[1])?, vertex(mesh, indices[2])?]
+                .map(|point| {
+                    let p = point + offset;
+                    [x * p.x + y * p.y, x * p.y - y * p.x, p.z]
+                });
+            let depths = clip(&clip(&triangle, 1, near, 1.0), 1, far, -1.0);
+            if depths.is_empty() {
+                continue;
+            }
+            for level in [-0.25, 0.0, 0.25] {
+                let z = level * portal.height;
+                let eps = SPATIAL_PROBE_SURFACE_EPS_M;
+                let section = clip(&clip(&depths, 2, z - eps, 1.0), 2, z + eps, -1.0);
+                let (lo, hi) = section.into_iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), point| {
+                    (lo.min(point[0]), hi.max(point[0]))
+                });
+                if lo <= hi && hi >= -half && lo <= half {
+                    obstructions.push([(lo - eps).max(-half), (hi + eps).min(half)]);
                 }
             }
         }
     }
-    Ok(())
+    obstructions.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut longest = [-half, -half];
+    let mut start = -half;
+    for [lo, hi] in obstructions.into_iter().chain([[half, half]]) {
+        if lo - start > longest[1] - longest[0] {
+            longest = [start, lo];
+        }
+        start = start.max(hi);
+    }
+    let width = longest[1] - longest[0];
+    if width < half {
+        return Err(PortalRefusal::BlockedAperture);
+    }
+    Ok([0.25, 0.5, 0.75].map(|fraction| (longest[0] + fraction * width) / portal.width))
+}
+
+fn clip(polygon: &[[f64; 3]], axis: usize, limit: f64, sign: f64) -> SmallVec<[[f64; 3]; 8]> {
+    let mut output = SmallVec::new();
+    let Some(&last) = polygon.last() else { return output };
+    let mut previous = last;
+    for &point in polygon {
+        let a = sign * (previous[axis] - limit);
+        let b = sign * (point[axis] - limit);
+        if (a < 0.0) != (b < 0.0) {
+            let fraction = a / (a - b);
+            output.push(std::array::from_fn(|i| previous[i] + fraction * (point[i] - previous[i])));
+        }
+        if b >= 0.0 {
+            output.push(point);
+        }
+        previous = point;
+    }
+    output
+}
+
+/// First face encountered from inside the host on this station's line.
+pub(super) fn wall_face(
+    path: [[f64; 3]; 2],
+    mesh: &Mesh,
+    budget: &mut usize,
+) -> Result<Option<[f64; 3]>, PortalRefusal> {
+    let local = path.map(|p| Vector3::from(p) - Vector3::from(mesh.origin));
+    let mut first_face: Option<f64> = None;
+    for indices in mesh.indices.chunks_exact(3) {
+        *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        let triangle = [vertex(mesh, indices[0])?, vertex(mesh, indices[1])?, vertex(mesh, indices[2])?];
+        if let Some([hit, _]) = segment_triangle_interval(local, triangle) {
+            first_face = Some(first_face.map_or(hit, |prior| prior.min(hit)));
+        }
+    }
+    Ok(first_face.map(|hit| std::array::from_fn(|axis| path[0][axis] + hit * (path[1][axis] - path[0][axis]))))
 }
 
 /// Whether a segment touches a triangle, both in the common frame.
 pub(crate) fn segment_touches(segment: [[f64; 3]; 2], corners: [[f64; 3]; 3]) -> bool {
-    segment_hits_triangle(segment.map(Vector3::from), corners.map(Vector3::from))
+    segment_triangle_interval(segment.map(Vector3::from), corners.map(Vector3::from)).is_some()
 }
 
 fn vertex(mesh: &Mesh, index: u32) -> Result<Vector3<f64>, PortalRefusal> {
@@ -106,14 +192,12 @@ fn vertex(mesh: &Mesh, index: u32) -> Result<Vector3<f64>, PortalRefusal> {
     }
 }
 
-fn segment_hits_triangle(segment: [Vector3<f64>; 2], tri: [Vector3<f64>; 3]) -> bool {
+fn segment_triangle_interval(segment: [Vector3<f64>; 2], tri: [Vector3<f64>; 3]) -> Option<[f64; 2]> {
     let [a, b, c] = tri;
-    let Some(normal) = (b - a).cross(&(c - a)).try_normalize(0.0) else {
-        return false;
-    };
+    let normal = (b - a).cross(&(c - a)).try_normalize(0.0)?;
     let [start, end] = segment.map(|point| normal.dot(&(point - a)));
     if start.min(end) > SPATIAL_PROBE_SURFACE_EPS_M || start.max(end) < -SPATIAL_PROBE_SURFACE_EPS_M {
-        return false;
+        return None;
     }
     let (mut low, mut high) = (0.0, 1.0);
     if start.abs().max(end.abs()) > SPATIAL_PROBE_SURFACE_EPS_M {
@@ -126,7 +210,7 @@ fn segment_hits_triangle(segment: [Vector3<f64>; 2], tri: [Vector3<f64>; 3]) -> 
         let inward = normal.cross(&(to - from)).normalize();
         let [start, end] = segment.map(|point| inward.dot(&(point - from)) + SPATIAL_PROBE_SURFACE_EPS_M);
         if start.max(end) < 0.0 {
-            return false;
+            return None;
         }
         if start < 0.0 {
             low = f64::max(low, start / (start - end));
@@ -134,5 +218,5 @@ fn segment_hits_triangle(segment: [Vector3<f64>; 2], tri: [Vector3<f64>; 3]) -> 
             high = f64::min(high, start / (start - end));
         }
     }
-    low <= high
+    (low <= high).then_some([low, high])
 }

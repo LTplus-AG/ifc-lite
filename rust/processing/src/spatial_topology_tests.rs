@@ -184,6 +184,19 @@ fn flat_slabs_cannot_hide_a_large_step_at_a_bin_boundary_12540() {
     assert_eq!(stair_endpoints(&body, low, high), [None, None]);
 }
 
+// #12540: an inclined underside stops below the upper walking surface.
+#[test]
+fn a_sloping_underside_does_not_connect_two_flat_treads_12540() {
+    let mut upper = block([2.2, 0., -0.02], [4.2, 1., 0.4]);
+    for index in [1, 2] {
+        upper.positions[index * 3 + 2] = 0.16;
+    }
+    let body = [block([0., 0., -0.2], [2.2, 1., 0.]), upper];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([4.2, 0., 0.4], [6., 1., 2.4]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
 // Discussion #12430. A run longer than the bin cap is refused rather than
 // sampled with bins wide enough to pass a 0.6 m step.
 #[test]
@@ -414,6 +427,26 @@ fn prism(outline: &[[f32; 2]], quads: &[[u32; 4]]) -> Mesh {
         indices.extend([i, j, j + n, i, j + n, i + n]);
     }
     Mesh { positions, indices, ..Mesh::default() }
+}
+
+// #12540: thick ends set the fitted faces far beyond the thin middle.
+#[test]
+fn stations_use_the_wall_face_at_the_probe_12540() {
+    let outline = [
+        [-3., -0.4], [-1.5, -0.4], [-1.5, -0.125], [1.5, -0.125],
+        [1.5, -0.4], [3., -0.4], [3., -0.125], [3., 0.125],
+        [3., 0.4], [1.5, 0.4], [1.5, 0.125], [-1.5, 0.125],
+        [-1.5, 0.4], [-3., 0.4], [-3., 0.125], [-3., -0.125],
+    ];
+    // Split at both shoulders so the wall is watertight at each change of width.
+    let quads = [[0, 1, 2, 15], [15, 2, 11, 14], [14, 11, 12, 13], [2, 3, 10, 11],
+        [4, 5, 6, 3], [3, 6, 7, 10], [10, 7, 8, 9]];
+    let wall = prism(&outline, &quads);
+    assert!(SpaceVolume::new(&wall).is_some(), "the stepped wall is closed");
+    let a = block([-1., -2., 0.], [1., -0.4, 3.]);
+    let b = block([-1., 0.4, 0.], [1., 2., 3.]);
+    let rooms = SpaceIndex::new(vec![(1, SpaceVolume::new(&a).unwrap()), (2, SpaceVolume::new(&b).unwrap())]);
+    assert!(shared_wall(10, &[wall], &rooms, &mut 100_000).unwrap().is_empty());
 }
 
 // #12540. A chevron wall fills a quarter of its fitted box. Its legs cross

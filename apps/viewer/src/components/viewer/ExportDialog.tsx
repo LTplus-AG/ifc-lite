@@ -29,6 +29,7 @@ import { exportableModels } from '@/lib/export/capture-export';
  */
 
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Download } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
@@ -129,10 +130,6 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     prevProgressRef.current = exportProgress;
   }, [exportProgress]);
 
-  // Derived: is this an IFC5/IFCX export?
-  const isIfc5 = schema === 'IFC5';
-  const sectionExport = useSectionExport(visibleOnly && includeGeometry && !changesOnly && !isIfc5);
-
   const exportModelLabels = useMemo(() => modelDisplayLabels(models, 32), [models]);
   const modelList = useMemo(
     () => listExportModels(models, dirtyModels, legacyIfcDataStore),
@@ -142,11 +139,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   // Keep a removed selection from stranding the dialog. The open handler below
   // deliberately re-seeds from the active model each time: authoring commands
   // select their destination, so Export follows the object the user just made.
-  useEffect(() => {
-    if (selectedModelId && !modelList.some(model => model.id === selectedModelId)) {
-      setSelectedModelId(modelList[0]?.id ?? '');
-    }
-  }, [modelList, selectedModelId]);
+  if (selectedModelId && !modelList.some(model => model.id === selectedModelId)) {
+    setSelectedModelId(modelList[0]?.id ?? '');
+  }
 
   // #5605 (via the shell): re-seed the model selection every time the dialog
   // opens, same as the pre-#5848 `onOpen` handler did. The shell clears the
@@ -167,9 +162,6 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   // the mapping?", answered without building the file.
   const landXmlPlan = useMemo(() => landXmlExportPlan(models, selectedModel, exportScope === 'merged'),
     [models, selectedModel, exportScope]);
-  const canExportIfc = landXmlPlan === null || (landXmlPlan.covered && schema === 'IFC4X3');
-  // Mutation deltas are source-independent JSON; only full IFC synthesis is refused.
-  const exportAllowed = (canExportIfc && canWriteIfcFromStores(models, exportScope, isIfc5)) || (changesOnly && !isIfc5);
   const portableRoomStore = selectedModel?.ifcDataStore
     && canExportRoomAsStep(selectedModel.ifcDataStore, selectedRoomView)
     ? roomSymbolicSource(selectedModel.ifcDataStore)?.dataStore
@@ -181,16 +173,20 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     getOrCreateMutationView(useViewerStore, selectedModelId);
   }, [selectedModel?.ifcDataStore, selectedModelId]);
 
-  // Default schema to selected model's schema version
-  useEffect(() => {
-    if (!selectedModel) return;
-    // A covered LandXML model has only one target: the mapping derives IFC4X3.
-    const modelSchema = (landXmlPlan?.covered ? 'IFC4X3'
-      : portableRoomStore?.schemaVersion ?? selectedModel.schemaVersion) as SchemaVersion;
-    if (modelSchema) {
-      setSchema(modelSchema);
-    }
-  }, [selectedModel?.schemaVersion, portableRoomStore?.schemaVersion, landXmlPlan?.covered]);
+  // A covered LandXML model has only one target: the mapping derives IFC4X3.
+  const modelSchema = (landXmlPlan?.covered ? 'IFC4X3'
+    : portableRoomStore?.schemaVersion ?? selectedModel?.schemaVersion) as SchemaVersion | undefined;
+  if (useChanged([selectedModel?.schemaVersion, portableRoomStore?.schemaVersion, landXmlPlan?.covered]) && modelSchema) {
+    setSchema(modelSchema);
+  }
+
+  const isIfc5 = schema === 'IFC5';
+  if (isIfc5 && exportScope !== 'single') setExportScope('single');
+  const sectionExport = useSectionExport(visibleOnly && includeGeometry && !changesOnly && !isIfc5);
+
+  const canExportIfc = landXmlPlan === null || (landXmlPlan.covered && schema === 'IFC4X3');
+  // Mutation deltas are source-independent JSON; only full IFC synthesis is refused.
+  const exportAllowed = (canExportIfc && canWriteIfcFromStores(models, exportScope, isIfc5)) || (changesOnly && !isIfc5);
 
   // Determine schema conversion direction
   const sourceSchema = ((portableRoomStore?.schemaVersion ?? selectedModel?.schemaVersion) as SchemaVersion) || '';
@@ -204,13 +200,6 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     if (src === dst) return null;
     return src < dst ? 'upgrade' as const : 'downgrade' as const;
   }, [sourceSchema, schema, landXmlPlan?.covered]);
-
-  // Reset scope to single when switching to IFC5 (merged not supported)
-  useEffect(() => {
-    if (isIfc5) {
-      setExportScope('single');
-    }
-  }, [isIfc5]);
 
   const modifiedCount = useMemo(() => {
     // A single-model export writes only the selected model, so the pending

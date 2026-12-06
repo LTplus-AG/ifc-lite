@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { render, click, cleanup } from '@/test/render.js';
+import { render, renderCommits, click, cleanup } from '@/test/render.js';
 import { AutodeskProvider } from '@ifc-lite/source-autodesk';
 import type { PluginContext, SourceFile } from '@ifc-lite/plugin-api';
 import { SourceResourceDetails } from './SourceResourceDetails.js';
@@ -55,4 +55,20 @@ it('keeps historical Data Exchange exports unavailable while allowing the curren
   const historical = buttons.find((b) => b.textContent?.startsWith('1'))!;
   assert.equal(historical.disabled, true); click(historical); assert.equal(picked, false);
   click(buttons.find((b) => b.textContent?.includes('(current)'))!); assert.equal(picked, true);
+});
+
+it('#12305 a catalog refresh updates or drops a selected file on its first commit', () => {
+  function SelectionProbe({ files }: { files: readonly SourceFile[] }) {
+    const { selectedFiles, toggleFile } = useSourceSelection(files, []);
+    return <>
+      <button onClick={() => toggleFile(file)}>Select</button>
+      <output>{selectedFiles.get(file.id)?.currentRevisionId ?? 'No selection'}</output>
+    </>;
+  }
+
+  const ui = renderCommits(<SelectionProbe files={[file]} />, el => el.querySelector('output')?.textContent);
+  click(ui.container.querySelector('button')!);
+  assert.equal(ui.container.querySelector('output')?.textContent, 'v2');
+  assert.deepEqual(ui.rerender(<SelectionProbe files={[{ ...file, currentRevisionId: 'v3' }]} />), ['v3']);
+  assert.deepEqual(ui.rerender(<SelectionProbe files={[]} />), ['No selection']);
 });

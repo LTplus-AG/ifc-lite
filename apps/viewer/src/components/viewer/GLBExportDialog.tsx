@@ -17,7 +17,7 @@
  */
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -85,12 +85,10 @@ export function GLBExportDialog({ surface, trigger }: GLBExportDialogProps) {
     return list;
   }, [models, legacyGeometryResult, t]);
 
-  // Default to the first model in the list whenever the menu opens.
-  useEffect(() => {
-    if (modelList.length > 0 && !selectedModelId) {
-      setSelectedModelId(modelList[0].id);
-    }
-  }, [modelList, selectedModelId]);
+  // A removed model cannot remain the export target.
+  if (modelList.length > 0 && !modelList.some(model => model.id === selectedModelId)) {
+    setSelectedModelId(modelList[0].id);
+  }
 
   const selectedModel = useMemo(() => {
     if (selectedModelId === '__legacy__' && legacyGeometryResult) {

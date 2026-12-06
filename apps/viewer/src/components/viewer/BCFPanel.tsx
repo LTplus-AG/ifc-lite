@@ -184,14 +184,15 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
   // A snapshot is offered only while a viewport can capture one: with no model
   // loaded the viewport is not mounted, and a topic is created without one.
   const canCaptureSnapshot = getGlobalRenderer() !== null;
-  // Grab a viewpoint when the create form opens; drop it when it closes.
+  if (!showCreateForm && createViewpoint !== null) setCreateViewpoint(null);
+
+  // Grab a viewpoint when the form opens and cancel pending work on close.
   useEffect(() => {
     if (showCreateForm) {
       void captureCreateViewpoint();
     } else {
       captureFlight.reset();
       createFlight.reset();
-      setCreateViewpoint(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showCreateForm]);

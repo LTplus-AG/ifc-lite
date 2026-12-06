@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { evaluateFilterGroupsFederated, type EvaluatorModel, type FilterGroup } from '@ifc-lite/rules';
 import { BulkQueryEngine, MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore, type ViewerState } from '@/store';
@@ -43,23 +44,20 @@ export async function resolveBulkQueryIds(
 export function useBulkQueryTargets(open: boolean, suspended: boolean, modelId: string, groups: readonly FilterGroup[]) {
   const mutationVersion = useViewerStore((state) => state.mutationVersion);
   const [ids, setIds] = useState<number[]>([]);
-  const [computing, setComputing] = useState(false);
+  const enabled = open && !!modelId;
+  const [computing, setComputing] = useState(enabled && !suspended);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    if (!open || !modelId) {
-      setIds([]);
-      setComputing(false);
-      setError(null);
-      return () => controller.abort();
-    }
-    // A Bulk run increments mutationVersion after every written chunk. Keep
-    // its displayed snapshot until the run ends, then refresh it once.
-    if (suspended) return () => controller.abort();
+  // Keep the displayed snapshot while a bulk run writes, then refresh once.
+  if (useChanged([enabled, suspended, modelId, groups, mutationVersion]) && (!enabled || !suspended)) {
     setIds([]);
-    setComputing(true);
+    setComputing(enabled);
     setError(null);
+  }
+
+  useEffect(() => {
+    if (!enabled || suspended) return;
+    const controller = new AbortController();
     void resolveBulkQueryIds(useViewerStore.getState(), modelId, groups, controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) setIds(next);
@@ -73,7 +71,7 @@ export function useBulkQueryTargets(open: boolean, suspended: boolean, modelId: 
         if (!controller.signal.aborted) setComputing(false);
       });
     return () => controller.abort();
-  }, [open, suspended, modelId, groups, mutationVersion]);
+  }, [enabled, suspended, modelId, groups, mutationVersion]);
 
   return { ids, computing, error };
 }

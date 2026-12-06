@@ -12,6 +12,7 @@
  * Dashboards persist in localStorage; the first open seeds "Model overview".
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { BarChart3, Plus } from 'lucide-react';
 import { chartElementFilterKey } from '@/lib/charts/source-filter';
 import { elementFieldColumnId, type Aggregation, type ChartScope, type ChartSpec, type DashboardLayoutItem, type DashboardSpec } from '@ifc-lite/charts';
@@ -115,12 +116,10 @@ export function ChartsPanel({ renderer, reportSeams }: ChartsPanelProps) {
   const onAggregation = useCallback((spec: ChartSpec, aggregation: Aggregation | null) => {
     setAggregations((prev) => (prev.get(spec.id) === aggregation ? prev : new Map(prev).set(spec.id, aggregation)));
   }, []);
-  useEffect(() => {
-    setAggregations((prev) => {
-      const next = new Map([...prev].filter(([id]) => chartIdSet.has(id) && (modelCount > 0 || recordedChartIds.has(id))));
-      return next.size === prev.size ? prev : next;
-    });
-  }, [chartIdSet, modelCount, recordedChartIds]);
+  if (useChanged([chartIdSet, modelCount, recordedChartIds])) {
+    const remaining = new Map([...aggregations].filter(([id]) => chartIdSet.has(id) && (modelCount > 0 || recordedChartIds.has(id))));
+    if (remaining.size !== aggregations.size) setAggregations(remaining);
+  }
   useEffect(() => {
     if (chartSliceSource && chartSlice && chartSliceBuckets && !chartIdSet.has(chartSliceSource)) {
       link.clearSelectionIfOwned(chartSliceSource, chartSlice, chartSliceBuckets);

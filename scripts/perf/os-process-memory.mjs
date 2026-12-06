@@ -1,0 +1,243 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Cross-platform OS process-tree memory sampler for Chrome (captures WASM
+ * linear memory and SharedArrayBuffers that V8 Runtime.getHeapUsage omits).
+ *
+ * - On Linux (local Playwright Chromium): matches root browser PIDs carrying
+ *   `--user-data-dir=<profileDir>`, walks descendant PIDs via `/proc/<pid>/stat`
+ *   PPID closure so zygote/renderer/gpu-process/utility children are included,
+ *   and sums `/proc/<pid>/smaps_rollup` PSS and RSS.
+ * - On WSL or native Windows driving Chrome over CDP: runs one persistent
+ *   PowerShell helper that tracks the Chrome/chrome-headless-shell tree matching
+ *   `--remote-debugging-port=<port>` and streams `PrivateMemorySize64` /
+ *   `WorkingSet64` totals every `intervalMs`.
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const WSL_PS = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
+
+/** Walk `parentByPid` (pid -> ppid) starting from `roots` and return all PIDs in the process tree. */
+export function collectDescendantPids(roots, parentByPid) {
+  const tree = new Set(roots);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [pid, ppid] of parentByPid) {
+      if (!tree.has(pid) && tree.has(ppid)) {
+        tree.add(pid);
+        grew = true;
+      }
+    }
+  }
+  return [...tree];
+}
+
+function cmdlineHasUserDataDir(cmd, profileDir) {
+  const needle = `--user-data-dir=${profileDir}`;
+  let idx = cmd.indexOf(needle);
+  while (idx !== -1) {
+    const prev = idx === 0 ? '\0' : cmd[idx - 1];
+    const next = idx + needle.length < cmd.length ? cmd[idx + needle.length] : '\0';
+    if ((prev === '\0' || /\s/.test(prev)) && (next === '\0' || /\s/.test(next))) return true;
+    idx = cmd.indexOf(needle, idx + 1);
+  }
+  return false;
+}
+
+export function listLinuxChromeTree(profileDir) {
+  if (!profileDir) return [];
+  let entries;
+  try {
+    entries = readdirSync('/proc');
+  } catch {
+    // swallow-ok: /proc unavailable outside Linux
+    return [];
+  }
+  const roots = [];
+  const parentByPid = new Map();
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    try {
+      const cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8');
+      if (cmdlineHasUserDataDir(cmd, profileDir)) roots.push(pid);
+    } catch {
+      // swallow-ok: transient /proc entry exited between readdir and read
+    }
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+      const closeParen = stat.lastIndexOf(')');
+      if (closeParen !== -1) {
+        const fields = stat.slice(closeParen + 2).split(' ');
+        const ppid = Number(fields[1]);
+        if (Number.isInteger(ppid)) parentByPid.set(pid, ppid);
+      }
+    } catch {
+      // swallow-ok: transient /proc entry exited between readdir and stat read
+    }
+  }
+  return roots.length > 0 ? collectDescendantPids(roots, parentByPid) : [];
+}
+
+function readLinuxPssAndRss(profileDir) {
+  if (!profileDir || process.platform !== 'linux') return null;
+  const pids = listLinuxChromeTree(profileDir);
+  if (!pids.length) return null;
+  const byType = {};
+  let totalPssBytes = 0;
+  let totalRssBytes = 0;
+  let readableCount = 0;
+  for (const pid of pids) {
+    let type = 'browser';
+    try {
+      const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+      type = /--type=([\w-]+)/.exec(cmd)?.[1] ?? 'browser';
+    } catch {
+      // swallow-ok: process exited mid-sample
+      continue;
+    }
+    let rollup;
+    try {
+      rollup = readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8');
+    } catch {
+      // swallow-ok: process exited or kernel denied smaps_rollup
+      continue;
+    }
+    const pssBytes = Number(/^Pss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
+    const rssBytes = Number(/^Rss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
+    byType[type] = (byType[type] ?? 0) + pssBytes;
+    totalPssBytes += pssBytes;
+    totalRssBytes += rssBytes;
+    readableCount++;
+  }
+  if (readableCount === 0) return null;
+  return {
+    kind: 'linux-pss',
+    totalBytes: totalPssBytes,
+    workingSetBytes: totalRssBytes,
+    procCount: readableCount,
+    byType,
+  };
+}
+
+function parseCdpPort(cdpHttpUrl) {
+  if (!cdpHttpUrl) return null;
+  try {
+    const parsed = new URL(cdpHttpUrl);
+    return parsed.port && /^\d+$/.test(parsed.port) ? parsed.port : null;
+  } catch {
+    // swallow-ok: invalid URL disables Windows CDP process lookup cleanly
+    return null;
+  }
+}
+
+/**
+ * Start tracking OS memory of the Chrome instance.
+ * Returns `{ latest(), sampleNow(), stop() }` where `latest()` never blocks ticks.
+ */
+export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, intervalMs = 250 }) {
+  const safeIntervalMs = Number.isFinite(intervalMs) ? Math.max(100, Math.round(intervalMs)) : 500;
+
+  if (profileDir && process.platform === 'linux') {
+    let latest = readLinuxPssAndRss(profileDir);
+    const timer = setInterval(() => { latest = readLinuxPssAndRss(profileDir) ?? latest; }, safeIntervalMs);
+    return {
+      latest: () => latest,
+      // Background timer already tracks /proc on `safeIntervalMs`; avoid double-scanning on every CDP tick.
+      sampleNow: () => latest,
+      stop: () => { clearInterval(timer); },
+    };
+  }
+
+  const cdpPort = parseCdpPort(cdpHttpUrl);
+  const psExe = process.platform === 'win32' ? 'powershell.exe' : (existsSync(WSL_PS) ? WSL_PS : null);
+  if (!cdpPort || !psExe) {
+    return { latest: () => null, sampleNow: () => null, stop: () => {} };
+  }
+  const spawnCwd = process.platform === 'win32' ? undefined : '/mnt/c';
+
+  const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+$portRegex = '--remote-debugging-port=${cdpPort}(?:\\s|"|$)'
+$procFilter = "Name='chrome.exe' OR Name='chrome-headless-shell.exe'"
+$rootPid = 0
+for ($i = 0; $i -lt 20 -and $rootPid -eq 0; $i++) {
+  $p = Get-CimInstance Win32_Process -Filter $procFilter | Where-Object { $_.CommandLine -match $portRegex -and $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
+  if ($p) { $rootPid = [int]$p.ProcessId } else { Start-Sleep -Milliseconds 100 }
+}
+if ($rootPid -eq 0) { exit 0 }
+$pids = @($rootPid)
+$tick = 0
+while ($true) {
+  if (($tick % 4) -eq 0) {
+    $all = Get-CimInstance Win32_Process -Filter $procFilter | Select-Object ProcessId, ParentProcessId
+    $set = New-Object 'System.Collections.Generic.HashSet[int]'
+    [void]$set.Add($rootPid)
+    $grew = $true
+    while ($grew) {
+      $grew = $false
+      foreach ($row in $all) {
+        if ($set.Contains([int]$row.ParentProcessId) -and -not $set.Contains([int]$row.ProcessId)) {
+          [void]$set.Add([int]$row.ProcessId); $grew = $true
+        }
+      }
+    }
+    $pids = @($set)
+  }
+  $priv = [int64]0; $ws = [int64]0; $alive = 0
+  foreach ($id in $pids) {
+    $proc = $null
+    try {
+      $proc = [System.Diagnostics.Process]::GetProcessById($id)
+      $priv += $proc.PrivateMemorySize64
+      $ws += $proc.WorkingSet64
+      $alive++
+    } catch {
+      # Process exited between PID tree refreshes.
+    } finally {
+      if ($proc) { $proc.Dispose() }
+    }
+  }
+  if ($alive -eq 0) { break }
+  Write-Output ("$priv $ws $alive")
+  [Console]::Out.Flush()
+  $tick++
+  Start-Sleep -Milliseconds ${safeIntervalMs}
+}
+`;
+
+  let latest = null;
+  const encodedScript = Buffer.from(psScript, 'utf16le').toString('base64');
+  const child = spawn(psExe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript], {
+    ...(spawnCwd ? { cwd: spawnCwd } : {}),
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  child.on('error', (err) => {
+    console.warn('[os-process-memory] PowerShell monitor failed to spawn:', err.message);
+  });
+  const rl = createInterface({ input: child.stdout });
+  rl.on('line', (line) => {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 3) return;
+    const priv = Number(parts[0]);
+    const ws = Number(parts[1]);
+    const procCount = Number(parts[2]);
+    if (Number.isFinite(priv) && Number.isFinite(ws)) {
+      latest = { kind: 'win-chrome', totalBytes: priv, workingSetBytes: ws, procCount };
+    }
+  });
+
+  return {
+    latest: () => latest,
+    sampleNow: () => latest,
+    stop: () => {
+      try { rl.close(); } catch { /* swallow-ok: readline may already be closed */ }
+      try { child.kill('SIGKILL'); } catch { /* swallow-ok: PowerShell child may already have exited */ }
+    },
+  };
+}

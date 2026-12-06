@@ -19,7 +19,10 @@ type PathView = Pick<BasketView, 'transitionMs' | 'viewpoint'>;
  * snapped projection, fov and ortho size, and value guards. Each view lasts
  * its playback step (`presentationStepMs`). The first view with a camera is on
  * screen from the first frame, where the live player would tween in from
- * wherever the camera was; a view without one keeps the current camera.
+ * wherever the camera was; a view without one keeps the current camera. The
+ * last frame lands at `durationMs`, off the fps grid, and a path has two frames
+ * at least (the opening and the end), so at a rate coarser than the sequence it
+ * plays longer than `durationMs`.
  */
 export function presentationPath(views: readonly PathView[], fps: number): { durationMs: number; frames: CameraViewpoint[] } {
   if (!(fps > 0) || !Number.isFinite(fps)) throw new RangeError(`Animation frame rate must be positive, not ${fps}.`);
@@ -32,8 +35,7 @@ export function presentationPath(views: readonly PathView[], fps: number): { dur
     durationMs += presentationStepMs(view);
   }
   const camera = new Camera();
-  // The animator reads a start time of 0 as "no tween": keep the clock above it.
-  let clock = 1;
+  let clock = 0;
   camera.setAnimationClock(() => clock);
   // Open on the first camera from the first frame. A perspective pass first puts
   // the camera on that pose, so an orthographic opening view without a saved
@@ -42,7 +44,7 @@ export function presentationPath(views: readonly PathView[], fps: number): { dur
   applyViewpointToCamera(camera, { ...first, projectionMode: 'perspective' }, false, 0);
   applyViewpointToCamera(camera, first, false, 0);
   const frames: CameraViewpoint[] = [];
-  const count = Math.max(1, Math.ceil((durationMs * fps) / 1000));
+  const count = Math.max(2, Math.ceil((durationMs * fps) / 1000));
   let next = opening + 1;
   for (let frame = 0; frame < count; frame++) {
     // The last frame shows the end of the sequence: at a low rate the frame
@@ -53,11 +55,11 @@ export function presentationPath(views: readonly PathView[], fps: number): { dur
     for (; next < views.length && starts[next] <= timeMs; next++) {
       const viewpoint = views[next].viewpoint;
       if (!viewpoint) continue;
-      clock = 1 + starts[next];
+      clock = starts[next];
       camera.update(0);
       applyViewpointToCamera(camera, viewpoint, true, viewTransitionMs(views[next]));
     }
-    clock = 1 + timeMs;
+    clock = timeMs;
     camera.update(0);
     frames.push(readViewpoint(camera));
   }

@@ -284,8 +284,8 @@ export class Camera {
   /**
    * Time timed tweens (`animateTo*`) by `now` rather than the wall clock, so a
    * caller can sample a camera path offline by setting the time and calling
-   * `update()` (#12438). The clock must stay above 0: a tween started at time 0
-   * or earlier never runs.
+   * `update()` (#12438). Replacing it during a tween keeps the tween's elapsed
+   * time.
    */
   setAnimationClock(now: () => number): void {
     this.animator.setClock(now);

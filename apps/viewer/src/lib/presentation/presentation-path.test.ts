@@ -37,6 +37,13 @@ describe('presentationPath (#12438)', () => {
     assert.equal(frames.length, Math.ceil((durationMs * 24) / 1000));
   });
 
+  it('shows the opening camera and the end even when the rate is coarser than the sequence', () => {
+    // 1 fps over 2 × 280 ms: one frame by the rate, but frame 0 is the opening camera and the last lands the end.
+    const { durationMs, frames } = presentationPath([{ viewpoint: vp(0), transitionMs: 100 }, { viewpoint: vp(20), transitionMs: 100 }], 1);
+    assert.ok(durationMs < 1000);
+    assert.deepEqual(frames.map((frame) => frame.position.x), [0, 20]);
+  });
+
   it('derives an ortho size the way the camera does when a view saves none', () => {
     const fov = 0.8;
     const { frames } = presentationPath([

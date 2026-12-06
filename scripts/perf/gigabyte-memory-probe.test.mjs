@@ -352,4 +352,37 @@ describe('gigabyte-memory-probe helpers', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('VERIFY_PROPERTIES fails when --guids matches an entity whose propertySets and quantitySets are empty', async () => {
+    assert.ok(existsSync(PAGE_PATH), 'gigabyte-memory-page.mjs must exist');
+    const { VERIFY_PROPERTIES } = await import(pathToFileURL(PAGE_PATH).href);
+    const prevStore = globalThis.__ifc_lite_viewer_store__;
+    try {
+      let propSets = [];
+      const mockDs = {
+        entityCount: 1,
+        entities: {
+          count: 1,
+          expressId: Uint32Array.of(42),
+          getGlobalId: (id) => (id === 42 ? '033Ij_6zrF1A$9VrCZJBVg' : ''),
+          getTypeName: (id) => (id === 42 ? 'IfcWall' : ''),
+          getName: () => 'W1',
+        },
+        getEntity: (id) => (id === 42 ? { id: 42 } : null),
+        getProperties: () => propSets,
+        getQuantities: () => [],
+      };
+      globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ models: new Map([['m1', { ifcDataStore: mockDs }]]) }) };
+      const emptyRes = VERIFY_PROPERTIES({ requestedGuids: ['033Ij_6zrF1A$9VrCZJBVg'], selectedId: 42 });
+      assert.equal(emptyRes.samples.length, 1);
+      assert.equal(emptyRes.ok, false, 'empty properties/quantities must fail VERIFY_PROPERTIES even with --guids');
+
+      propSets = [{ name: 'Pset_WallCommon', properties: [] }];
+      const loadedRes = VERIFY_PROPERTIES({ requestedGuids: ['033Ij_6zrF1A$9VrCZJBVg'], selectedId: 42 });
+      assert.equal(loadedRes.ok, true);
+    } finally {
+      if (prevStore === undefined) delete globalThis.__ifc_lite_viewer_store__;
+      else globalThis.__ifc_lite_viewer_store__ = prevStore;
+    }
+  });
 });

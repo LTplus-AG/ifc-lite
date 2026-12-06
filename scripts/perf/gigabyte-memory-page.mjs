@@ -83,9 +83,11 @@ export const VERIFY_PROPERTIES = ({ requestedGuids, selectedId }) => {
     byTypeKeys: byType?.size ?? 0,
     sourceContentHashSet: Boolean(m?.sourceContentHash),
   };
+  const hasLoadedProperties = samples.some(
+    (s) => (s.propertySets?.length ?? 0) > 0 || (s.quantitySets?.length ?? 0) > 0,
+  ) || (selected?.propertySets?.length ?? 0) > 0 || (selected?.quantitySets?.length ?? 0) > 0;
   return {
-    ok: count > 0 && missingGuids.length === 0 && selected !== null
-      && (samples.length > 0 || selected.propertySets.length > 0),
+    ok: count > 0 && missingGuids.length === 0 && selected !== null && hasLoadedProperties,
     entityCount: count,
     entityTableRows: limit,
     productCount,

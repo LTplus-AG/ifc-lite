@@ -82,11 +82,23 @@ export function usePdfAppearanceSource(source: AppearanceSourceOption | undefine
     }
   }
 
+  const pdf = source?.pdf;
+  const [selectedDocument, setSelectedDocument] = useState<{ sourceId?: string; documentKey?: string }>();
+  if (selectedDocument?.sourceId !== source?.id || selectedDocument?.documentKey !== pdf?.documentKey) {
+    setSelectedDocument({ sourceId: source?.id, documentKey: pdf?.documentKey });
+    const next = pdf && preview?.documentKey !== pdf.documentKey ? { documentKey: pdf.documentKey,
+      request: { pageNumber: pdf.recipe.page.pageNumber, rotation: pdf.recipe.rotation,
+        cropPoints: pdf.recipe.cropPoints, dpi: pdf.recipe.requestedDpi } } : undefined;
+    setJob(next);
+    setPasswordFile(undefined);
+    setBusy(!!next);
+    if (next) setError(undefined);
+  }
+  useEffect(() => () => { abortPending(); pending.current = undefined; }, [source?.id, pdf?.documentKey]);
   useEffect(() => {
     if (!job) return;
     abortPending();
     const controller = new AbortController(); pending.current = controller;
-    setBusy(true); setError(undefined);
     const timer = setTimeout(() => { void raster(job.documentKey, job.request, controller.signal).catch(failure => {
       if (!controller.signal.aborted && mounted.current) {
         setError(failure instanceof Error ? failure.message : String(failure)); callbacks.current.onError(failure);
@@ -94,15 +106,6 @@ export function usePdfAppearanceSource(source: AppearanceSourceOption | undefine
     }).finally(() => { if (pending.current === controller && mounted.current) setBusy(false); }); }, 200);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [job]);
-
-  const pdf = source?.pdf;
-  // Rebuild only the session-owned full-page preview when reopening the dock.
-  useEffect(() => {
-    cancel();
-    if (!pdf || previewRef.current?.documentKey === pdf.documentKey) return;
-    setJob({ documentKey: pdf.documentKey, request: { pageNumber: pdf.recipe.page.pageNumber,
-      rotation: pdf.recipe.rotation, cropPoints: pdf.recipe.cropPoints, dpi: pdf.recipe.requestedDpi } });
-  }, [source?.id, pdf?.documentKey]);
 
   let controls: AppearancePdfControls | undefined;
   if (pdf) {
@@ -113,7 +116,7 @@ export function usePdfAppearanceSource(source: AppearanceSourceOption | undefine
         cropPoints: recipe.cropPoints, dpi: recipe.requestedDpi };
       const effective = job?.documentKey === pdf.documentKey ? job.request : request;
       const change = (patch: Partial<PdfRasterRequest>) => {
-        abortPending(); setBusy(true);
+        abortPending(); setBusy(true); setError(undefined);
         setJob(previous => ({ documentKey: pdf.documentKey,
           request: { ...(previous?.documentKey === pdf.documentKey ? previous.request : request), ...patch } }));
       };

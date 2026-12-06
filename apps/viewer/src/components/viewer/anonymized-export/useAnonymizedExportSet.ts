@@ -179,18 +179,10 @@ export function useAnonymizedExportSet(active: boolean): AnonymizedExportSetResu
   // Prune exclusions that no longer apply: an id dropped from the related set
   // by a toggle, or an id that BECAME locked (e.g. also reached via the
   // spatial chain), cannot stay in the exclusion set.
-  useEffect(() => {
-    setExcludedIds((prev) => {
-      if (prev.size === 0) return prev;
-      let changed = false;
-      const next = new Set<number>();
-      for (const id of prev) {
-        if (related && related.all.has(id) && !lockedIds.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [related, lockedIds]);
+  if (excludedIds.size > 0) {
+    const applicable = new Set([...excludedIds].filter(id => related?.all.has(id) && !lockedIds.has(id)));
+    if (applicable.size !== excludedIds.size) setExcludedIds(applicable);
+  }
 
   const setExcluded = useCallback((id: number, excluded: boolean) => {
     setExcludedIds((prev) => {

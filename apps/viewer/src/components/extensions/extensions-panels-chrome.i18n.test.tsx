@@ -37,7 +37,7 @@ import type {
 } from '@ifc-lite/extensions';
 import type { ExtensionInstallSummary as HostInstallSummary } from '@/services/extensions/host';
 import { createBimContext } from '@ifc-lite/sdk';
-import { cleanup, render, type as typeInput } from '@/test/render.js';
+import { cleanup, click, render, type as typeInput } from '@/test/render.js';
 import { registerLocale, setLocale, type Catalogue } from '@/i18n';
 import { extensionsPanelsEn } from '@/i18n/catalogues/extensions-panels.en';
 import { ExtensionHostService } from '@/services/extensions/host.js';
@@ -573,6 +573,30 @@ describe('Extensions dock panel chrome localization (#4918)', () => {
     );
     assert.match(container.textContent ?? '', /١ of ١ event/);
     assert.doesNotMatch(container.textContent ?? '', /1 of 1 event/);
+  });
+
+  it('updates the available audit filters while one extension is selected (#12305)', () => {
+    const host = new StubExtensionHost();
+    const first = 'com.example.audit-a';
+    const third = 'com.example.audit-c';
+    host.audit.append({ kind: 'install', extensionId: first });
+    host.audit.append({ kind: 'install', extensionId: 'com.example.audit-b' });
+    const container = render(
+      <ExtensionHostContext.Provider value={host}>
+        <AuditLogPanel />
+      </ExtensionHostContext.Provider>,
+    );
+    const filterChip = (id: string) => Array.from(container.querySelectorAll('button'))
+      .find(button => button.textContent === id);
+    const firstChip = filterChip(first);
+    assert.ok(firstChip);
+    click(firstChip);
+    assert.equal(filterChip(third), undefined);
+
+    act(() => { host.audit.append({ kind: 'install', extensionId: third }); });
+
+    assert.ok(filterChip(third));
+    assert.match(container.textContent ?? '', /1 of 1 event/);
   });
 
   it('lets a locale reorder the complete install question', () => {

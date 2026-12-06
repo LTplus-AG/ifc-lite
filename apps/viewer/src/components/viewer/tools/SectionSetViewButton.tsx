@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ScanEye } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import type { CameraViewpoint } from '@/store/types';
@@ -27,10 +28,8 @@ export function SectionSetViewButton({ compact = false }: { compact?: boolean })
   const before = useRef<CameraViewpoint | null>(null);
 
   // The remembered camera belongs to the plane it was taken for.
-  useEffect(() => {
-    before.current = null;
-    setEngaged(false);
-  }, [planeId]);
+  if (useChanged([planeId])) setEngaged(false);
+  useEffect(() => { before.current = null; }, [planeId]);
 
   const press = useCallback(() => {
     const { cameraCallbacks: cb, sectionPlane: plane } = useViewerStore.getState();

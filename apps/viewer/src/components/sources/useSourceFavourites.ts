@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { SourceContainer, SourceFile, SourceProject } from '@ifc-lite/plugin-api';
 import { toast } from '@/components/ui/toast';
 import { readSourceCatalogCacheOwner } from '@/lib/sources/persistence';
@@ -42,7 +43,7 @@ export function useSourceFavourites({
 }: UseSourceFavouritesOptions) {
   const [items, setItems] = useState<SourceFavourite[]>(() => loadFavourites(providerId));
 
-  useEffect(() => { setItems(loadFavourites(providerId)); }, [providerId, externalVersion]);
+  if (useChanged([providerId, externalVersion])) setItems(loadFavourites(providerId));
 
   // The identity every key on this screen is scoped to. Read per render rather
   // than memoised: it is the same stamp a star press writes, and the stored

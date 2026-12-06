@@ -18,6 +18,7 @@ import { useLocationMapReady } from './use-location-map-ready.js';
 import { LocationMapWaiting } from './LocationMapWaiting.js';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Map as MapIcon, MapPinOff, Search, Mountain, MapPin, X, Check } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Spinner } from '@/components/ui/spinner';
@@ -218,12 +219,10 @@ export function LocationMap({
   const footprintRef = useRef<[number, number][] | null>(null);
 
   // Compute building footprint from bounding box
+  if (useChanged([mapConversion, projectedCRS, coordinateInfo, lengthUnitScale])) setFootprint(null);
   useEffect(() => {
-    if (!mapConversion || !projectedCRS || !coordinateInfo) {
-      setFootprint(null);
-      footprintRef.current = null;
-      return;
-    }
+    footprintRef.current = null;
+    if (!mapConversion || !projectedCRS || !coordinateInfo) return;
 
     let cancelled = false;
 
@@ -488,7 +487,8 @@ export function LocationMap({
       // If footprint was already computed before the map was created, add it now
       if (footprintRef.current) {
         map.once('load', () => {
-          addFootprintToMap(map, footprintRef.current!);
+          const current = footprintRef.current;
+          if (current) addFootprintToMap(map, current);
         });
       }
     }).catch(err => {

@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { ScreenCornerMarkers } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
@@ -28,9 +29,10 @@ const HALF = 3;
 export function SnapCornerMarkers(): ReactNode {
   const picking = useViewerStore((s) => s.snapEnabled && isSnapPicking(s) ? (s.repositionPicking ? 'reposition' : s.activeTool) : null);
   const [markers, setMarkers] = useState<ScreenCornerMarkers | null>(null);
+  if (useChanged([picking])) setMarkers(null);
   useEffect(() => {
     const renderer = picking ? getGlobalRenderer() : null;
-    if (!renderer) { setMarkers(null); return; }
+    if (!renderer) return;
     const channel = renderer.cornerMarkers;
     const scene = renderer.getScene();
     let pickRevision: number | undefined;

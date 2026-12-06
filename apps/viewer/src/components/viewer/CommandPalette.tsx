@@ -16,6 +16,7 @@ import { usePersistentToolHosts } from './PersistentToolHosts';
  *  halves (#4918 slice 3) — this file is search/keyboard/rendering only. */
 
 import { useContext, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog';
 import { PaletteLauncherContext } from './command-palette-launcher';
 import { PALETTE_DIALOG_LAYOUT, PALETTE_DIALOG_TOP } from './command-palette-layout';
@@ -102,8 +103,8 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   const [query, setQuery] = useState(initialQuery);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
   const listId = useId();
-  const [recentIds, setRecentIds] = useState<string[]>([]);
-  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>([]);
+  const [recentIds, setRecentIds] = useState<string[]>(() => open ? getRecentIds() : []);
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(() => open ? getRecentFiles() : []);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const navigatedByKeyboard = useRef(false);
@@ -130,15 +131,19 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     return () => { currentExtensionHost.current = null; };
   }, [currentExtensionHost, extensionHost]);
 
+  const resettingQuery = useChanged([open, initialQuery]) && open;
+  if (resettingQuery) {
+    setRecentIds(getRecentIds());
+    setRecentFiles(getRecentFiles());
+    setQuery(initialQuery);
+    setSelectedOptionId(null);
+  }
   useEffect(() => {
-    if (open) {
-      setRecentIds(getRecentIds());
-      setRecentFiles(getRecentFiles());
-      void getCachedFileNames().then((names) => { cachedNamesRef.current = new Set(names); });
-      setQuery(initialQuery);
-      setSelectedOptionId(null);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+    if (!open) return;
+    let live = true;
+    void getCachedFileNames().then((names) => { if (live) cachedNamesRef.current = new Set(names); });
+    const frame = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => { live = false; cancelAnimationFrame(frame); };
   }, [open, initialQuery]);
 
   // Retain export ownership while closed without following invisible command prerequisites.
@@ -224,7 +229,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   // Reconcile in this render: a passive effect can overwrite the open effect's
   // reset using the old list, leaving Open File selected beneath new recents.
   // Persist the resolved identity before any later live insertion can steal it.
-  if (selectedOptionId !== (activeOptionId ?? null)) {
+  if (!resettingQuery && selectedOptionId !== (activeOptionId ?? null)) {
     setSelectedOptionId(activeOptionId ?? null);
   }
 

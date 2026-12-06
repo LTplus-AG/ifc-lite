@@ -5,6 +5,7 @@
 import type { CopyTransform } from '@ifc-lite/create';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { Spinner } from '@/components/ui/spinner';
@@ -50,13 +51,15 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
     });
   }, [onDone]);
   useEffect(() => () => { generation.current++; }, []);
+  if (useChanged([denial]) && denial !== null) {
+    setProgress(null);
+    setReady(false);
+    setBusy(false);
+  }
   useEffect(() => {
     if (denial === null) return;
     generation.current++;
     prepared.current = [];
-    setProgress(null);
-    setReady(false);
-    setBusy(false);
   }, [denial]);
   const chooseRange = (start: string | undefined, end: string | undefined) => {
     setRangeStart(start); setRangeEnd(end);

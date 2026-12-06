@@ -50,16 +50,19 @@ export function ClashGroupApply({ draft, clashes, enabled, origin, onApplied }: 
   const active = library.entries.find(entry => entry.id === library.activeId);
   const activeName = active?.name ?? t('clashGroups.defaultWorkspace');
   const groups = useMemo(() => draft.groups.map(group => ({ name: group.name, members: group.members })), [draft]);
-  const [plan, setPlan] = useState<PlanState>(null);
+  const [existingPlan, setExistingPlan] = useState<PlanState>(null);
+  if (useChanged([groups, clashes, target, library.activeId, library.entries, activeName, reload, t])) setExistingPlan(null);
   useEffect(() => {
-    if (!clashes) { setPlan(null); return; }
-    if (target === 'new') { setPlan(planClashGroupApply(groups, newWorkspaceBase(name), clashes)); return; }
+    if (!clashes || target === 'new') return;
     let current = true;
     void readApplyBase(library.activeId, library.activeId === DEFAULT_GROUP_WORKSPACE ? t('clashGroups.defaultWorkspace') : activeName)
-      .then(base => { if (current) setPlan(base ? planClashGroupApply(groups, base, clashes) : { ok: false, reason: 'workspace-unavailable' }); });
+      .then(base => { if (current) setExistingPlan(base ? planClashGroupApply(groups, base, clashes) : { ok: false, reason: 'workspace-unavailable' }); });
     return () => { current = false; };
     // Re-plan whenever the target workspace's stored content may have moved.
-  }, [groups, clashes, target, name, library.activeId, library.entries, activeName, reload, t]);
+  }, [groups, clashes, target, library.activeId, library.entries, activeName, reload, t]);
+  const newPlan = useMemo(() => clashes && target === 'new' ? planClashGroupApply(groups, newWorkspaceBase(name), clashes) : null,
+    [groups, name, clashes, target]);
+  const plan = target === 'new' ? newPlan : existingPlan;
   if (useChanged([plan])) setConfirmed(false);
   const ready = plan?.ok ? plan.plan : null;
   const apply = async () => {

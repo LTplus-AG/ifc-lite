@@ -5,6 +5,7 @@ import { prepareNativeAppearanceReference, placeNativeAppearanceReference, Refer
 
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
@@ -28,31 +29,34 @@ export function useReferenceAppearance(base: AppearancePanelViewProps, enabled: 
   const roomId = useViewerStore(state => state.collabRoomId);
   const [editRevision, setEditRevision] = useState(0);
   const [editing, setEditing] = useState<RegisteredAppearanceReference | null>(null);
-  const [active, setActive] = useState(true);
-  const [status, setStatus] = useState<AppearancePanelViewProps['status']>('idle');
-  const [message, setMessage] = useState<LocalizedMessage>(() => translatedMessage('appearance.reference.chooseSource'));
+  const [active, setActive] = useState(enabled);
   const placeRun = useAsyncRun();
   const draftId = useRef(`appearance-draft:${crypto.randomUUID()}`).current;
   const draft = useRef<Preview | null>(null);
   const settings = base.settings;
-  useEffect(() => { setActive(enabled); }, [enabled, source, settings]);
+  if (useChanged([enabled, source, settings])) setActive(enabled);
 
+  const renderer = getGlobalRenderer();
+  const registered = useViewerStore(state => editing && !placeRun.busy ? state.appearanceReferences.get(editing.id) : editing);
+  const changed = !!editing && registered !== editing;
+  const canPrepare = enabled && active && !roomId && !base.sourceBusy && !changed && !!source?.calibration && !!renderer;
+  const phase = canPrepare ? 'preparing' : changed ? 'stale' : 'idle';
+  const phaseMessage = roomId ? 'appearance.reference.leaveRoom'
+    : changed ? 'appearance.reference.drawingChanged'
+    : !source?.calibration ? 'appearance.reference.calibrate'
+    : !renderer ? 'appearance.reference.waitForView' : 'appearance.reference.preparing';
+  const followsInputs = enabled && active && (!!roomId || !base.sourceBusy);
+  const [status, setStatus] = useState<AppearancePanelViewProps['status']>(followsInputs ? phase : 'idle');
+  const [message, setMessage] = useState<LocalizedMessage>(() => translatedMessage(
+    followsInputs ? phaseMessage : 'appearance.reference.chooseSource'));
+  if (useChanged([followsInputs, phase, phaseMessage, source, settings, frameKey, renderer, editing]) && followsInputs) {
+    setStatus(phase);
+    setMessage(translatedMessage(phaseMessage));
+  }
   useEffect(() => {
-    const renderer = getGlobalRenderer();
-    if (!enabled || !active) return;
-    if (roomId) {
-      setStatus('idle'); setMessage(translatedMessage('appearance.reference.leaveRoom'));
-      return;
-    }
-    if (base.sourceBusy) return;
-    if (editing && useViewerStore.getState().appearanceReferences.get(editing.id) !== editing) {
-      setStatus('stale'); setMessage(translatedMessage('appearance.reference.drawingChanged')); return;
-    }
-    if (!source?.calibration) { setStatus('idle'); setMessage(translatedMessage('appearance.reference.calibrate')); return; }
-    if (!renderer) { setStatus('idle'); setMessage(translatedMessage('appearance.reference.waitForView')); return; }
+    if (!canPrepare || !source || !renderer) return;
     const controller = new AbortController();
     const owner = { kind: 'draft' as const, id: crypto.randomUUID() };
-    setStatus('preparing'); setMessage(translatedMessage('appearance.reference.preparing'));
     let inFlight = false;
     const timer = setTimeout(() => { inFlight = true; void (async () => {
       try {
@@ -77,7 +81,7 @@ export function useReferenceAppearance(base: AppearancePanelViewProps, enabled: 
       renderer.getReferenceImages().remove(draftId);
       if (!inFlight) appearanceAssets.releaseOwner(owner);
     };
-  }, [enabled, active, source, settings, frameKey, base.sourceBusy, roomId, draftId, editing, placeRun.reset]);
+  }, [canPrepare, source, settings, frameKey, renderer, draftId, editing, placeRun.reset]);
 
   async function place(): Promise<void> {
     const prepared = draft.current, renderer = getGlobalRenderer();
@@ -112,7 +116,7 @@ export function useReferenceAppearance(base: AppearancePanelViewProps, enabled: 
   return { ...base, status: placeRun.busy ? 'applying' : status, statusMessage: message, onEditReference: edit, editingReference: !!editing,
     calibration: base.calibration ? { ...base.calibration, sourceKey: `${base.calibration.sourceKey}:${editRevision}` } : undefined,
     unavailableReason: roomId ? translatedMessage('appearance.reference.leaveRoom') : undefined,
-    canApply: !placeRun.busy && status === 'ready' && !!draft.current, hasPreview: !!draft.current,
+    canApply: !placeRun.busy && status === 'ready' && !!draft.current, hasPreview: status === 'ready' && !!draft.current,
     canDiscard: base.canDiscard || active, showingOriginal: false,
     onDiscard: () => { placeRun.reset(); base.onDiscard(); setEditing(null); setActive(false); setStatus('idle'); setMessage(translatedMessage('appearance.reference.discarded')); },
     onApply: () => { void place(); },

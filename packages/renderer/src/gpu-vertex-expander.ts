@@ -58,7 +58,6 @@ export interface FlatVertexExpandOptions {
 
 const devicePipelines = new WeakMap<GPUDevice, VertPipelineState>();
 const deviceDicts = new WeakMap<GPUDevice, VertDictState>();
-let lastDictDevice: GPUDevice | null = null;
 
 function getVertPipeline(device: GPUDevice): VertPipelineState {
   let state = devicePipelines.get(device);
@@ -84,7 +83,6 @@ function getVertPipeline(device: GPUDevice): VertPipelineState {
 }
 
 function getVertDict(device: GPUDevice): VertDictState {
-  lastDictDevice = device;
   let dict = deviceDicts.get(device);
   if (!dict) {
     dict = { pool: null, poolCapacityVerts: 0, poolUsedVerts: 0, map: new Map() };
@@ -93,12 +91,10 @@ function getVertDict(device: GPUDevice): VertDictState {
   return dict;
 }
 
-/** Release GPU vertex dictionary memory (keeps compiled compute pipelines warm). */
+/** Release GPU vertex dictionary memory for `device` (keeps compiled compute pipelines warm). */
 export function releaseVertexDict(device?: GPUDevice | null): void {
-  const target = device ?? lastDictDevice;
-  if (!target) return;
-  if (target === lastDictDevice) lastDictDevice = null;
-  const dict = deviceDicts.get(target);
+  if (!device) return;
+  const dict = deviceDicts.get(device);
   if (!dict) return;
   dict.pool?.destroy();
   dict.pool = null;

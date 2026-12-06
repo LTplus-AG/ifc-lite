@@ -11,10 +11,11 @@
  *  - Template vertices upload at 16B/vertex (f32x3 pos + 16×2-bit oct normal)
  *    and expand on the GPU to 28B (with entityId = 0).
  *  - Template indices expand via the shared device u16 topology dictionary.
- *  - Occurrence records upload at 44B/occurrence (unit quaternion + translation
- *    + entityId + unorm16x4 RGBA + flags) when every transform round-trips
- *    through f32 matrix reconstruction within 1e-6, or 64B/occurrence (3×4
- *    affine) for scaled/mirrored templates, expanding into the 88-byte layout.
+ *  - Occurrence records upload at 32B/occurrence (axis-aligned signed
+ *    permutation code + translation + entityId + unorm16x4 RGBA + flags) when
+ *    every upper 3×3 column is an exact `{0, ±1}` basis vector, or
+ *    64B/occurrence (3×4 affine) otherwise, preserving every matrix float
+ *    bit-for-bit.
  *  - An `InstancedUploadBatch` batches an entire shard's expansions into a
  *    single `GPUCommandEncoder` / `queue.submit()`.
  */
@@ -29,7 +30,7 @@ interface InstancedCodecPipelines {
   readonly pipelineLayout: GPUPipelineLayout;
   readonly module: GPUShaderModule;
   tplVerts?: GPUComputePipeline;
-  instRigid?: GPUComputePipeline;
+  instPerm?: GPUComputePipeline;
   instAffine?: GPUComputePipeline;
 }
 
@@ -206,49 +207,27 @@ export function createExpandedTemplateIndexBuffer(
   }
 }
 
-/** Convert column-major upper-3×3 rotation matrix to unit quaternion; returns null if non-rigid/mirrored. */
-function tryMat3ToQuat(
+/** Encode an exact `{0, ±1}` basis column as 3 bits `(row | (neg << 2))`, or -1 if non-basis. */
+function colAxisCode(a: number, b: number, c: number): number {
+  if ((a === 1 || a === -1) && b === 0 && c === 0) return a < 0 ? 4 : 0;
+  if (a === 0 && (b === 1 || b === -1) && c === 0) return b < 0 ? 5 : 1;
+  if (a === 0 && b === 0 && (c === 1 || c === -1)) return c < 0 ? 6 : 2;
+  return -1;
+}
+
+/** Encode an upper 3×3 column-major matrix as a 9-bit signed axis-permutation code, or -1 if not bit-exact. */
+function tryMat3ToAxisPerm(
   m00: number, m10: number, m20: number,
   m01: number, m11: number, m21: number,
   m02: number, m12: number, m22: number,
-): [number, number, number, number] | null {
-  const tr = m00 + m11 + m22;
-  let x: number, y: number, z: number, w: number;
-  if (tr > 0) {
-    const s = 2 * Math.sqrt(1 + tr);
-    w = 0.25 * s; x = (m21 - m12) / s; y = (m02 - m20) / s; z = (m10 - m01) / s;
-  } else if (m00 > m11 && m00 > m22) {
-    const d = 1 + m00 - m11 - m22; if (d <= 0) return null;
-    const s = 2 * Math.sqrt(d);
-    w = (m21 - m12) / s; x = 0.25 * s; y = (m01 + m10) / s; z = (m02 + m20) / s;
-  } else if (m11 > m22) {
-    const d = 1 + m11 - m00 - m22; if (d <= 0) return null;
-    const s = 2 * Math.sqrt(d);
-    w = (m02 - m20) / s; x = (m01 + m10) / s; y = 0.25 * s; z = (m12 + m21) / s;
-  } else {
-    const d = 1 + m22 - m00 - m11; if (d <= 0) return null;
-    const s = 2 * Math.sqrt(d);
-    w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s;
-  }
-  const len = Math.hypot(x, y, z, w);
-  if (!(len > 0.5) || !Number.isFinite(len)) return null;
-  const qx = Math.fround(x / len), qy = Math.fround(y / len), qz = Math.fround(z / len), qw = Math.fround(w / len);
-  const xx = Math.fround(qx * qx), yy = Math.fround(qy * qy), zz = Math.fround(qz * qz);
-  const xy = Math.fround(qx * qy), xz = Math.fround(qx * qz), yz = Math.fround(qy * qz);
-  const wx = Math.fround(qw * qx), wy = Math.fround(qw * qy), wz = Math.fround(qw * qz);
-  const tol = 1e-6;
-  if (
-    Math.abs(Math.fround(1 - Math.fround(2 * Math.fround(yy + zz))) - m00) > tol ||
-    Math.abs(Math.fround(2 * Math.fround(xy + wz)) - m10) > tol ||
-    Math.abs(Math.fround(2 * Math.fround(xz - wy)) - m20) > tol ||
-    Math.abs(Math.fround(2 * Math.fround(xy - wz)) - m01) > tol ||
-    Math.abs(Math.fround(1 - Math.fround(2 * Math.fround(xx + zz))) - m11) > tol ||
-    Math.abs(Math.fround(2 * Math.fround(yz + wx)) - m21) > tol ||
-    Math.abs(Math.fround(2 * Math.fround(xz + wy)) - m02) > tol ||
-    Math.abs(Math.fround(2 * Math.fround(yz - wx)) - m12) > tol ||
-    Math.abs(Math.fround(1 - Math.fround(2 * Math.fround(xx + yy))) - m22) > tol
-  ) return null;
-  return [qx, qy, qz, qw];
+): number {
+  const c0 = colAxisCode(m00, m10, m20);
+  if (c0 < 0) return -1;
+  const c1 = colAxisCode(m01, m11, m21);
+  if (c1 < 0) return -1;
+  const c2 = colAxisCode(m02, m12, m22);
+  if (c2 < 0) return -1;
+  return c0 | (c1 << 3) | (c2 << 6);
 }
 
 function packUnorm16Pair(a: number, b: number): number {
@@ -259,8 +238,9 @@ function packUnorm16Pair(a: number, b: number): number {
 
 /**
  * Expand `count` 88-byte instance records from `srcRecords` into `dstBuffer` at
- * `dstInstanceOffset` via 44B rigid or 64B affine compact upload. Returns false
- * if any record cannot be losslessly represented or GPU compute is unavailable.
+ * `dstInstanceOffset` via 32B axis-aligned or 64B affine compact upload
+ * (both reproduce every matrix float bit-for-bit). Returns false if any record
+ * cannot be represented or GPU compute is unavailable.
  */
 export function encodeExpandInstanceRecords(
   device: GPUDevice,
@@ -277,9 +257,9 @@ export function encodeExpandInstanceRecords(
   const sf = new Float32Array(srcRecords, 0, count * 22);
   const su = new Uint32Array(srcRecords, 0, count * 22);
 
-  // Verify affine row-3 `[0,0,0,1]` and `[0,1]` RGBA across all occurrences; also test rigid.
-  let allRigid = true;
-  const quats = new Float32Array(count * 4);
+  // Verify affine row-3 `[0,0,0,1]` and `[0,1]` RGBA across all occurrences; also test exact axis permutation.
+  let allPerm = true;
+  const perms = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
     const o = i * 22;
     if (sf[o + 3] !== 0 || sf[o + 7] !== 0 || sf[o + 11] !== 0 || sf[o + 15] !== 1) return false;
@@ -287,27 +267,24 @@ export function encodeExpandInstanceRecords(
     if (!(r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1 && a >= 0 && a <= 1)) return false;
     const ua = Math.round(a * 65535);
     if ((a > 0 && ua === 0) || (a < 1 && ua === 65535)) return false;
-    if (allRigid) {
-      const q = tryMat3ToQuat(sf[o], sf[o + 1], sf[o + 2], sf[o + 4], sf[o + 5], sf[o + 6], sf[o + 8], sf[o + 9], sf[o + 10]);
-      if (q) {
-        quats[i * 4] = q[0]; quats[i * 4 + 1] = q[1]; quats[i * 4 + 2] = q[2]; quats[i * 4 + 3] = q[3];
-      } else {
-        allRigid = false;
-      }
+    if (allPerm) {
+      const p = tryMat3ToAxisPerm(sf[o], sf[o + 1], sf[o + 2], sf[o + 4], sf[o + 5], sf[o + 6], sf[o + 8], sf[o + 9], sf[o + 10]);
+      if (p >= 0) perms[i] = p;
+      else allPerm = false;
     }
   }
 
-  const compact = new ArrayBuffer(count * (allRigid ? 44 : 64));
+  const compact = new ArrayBuffer(count * (allPerm ? 32 : 64));
   const cf = new Float32Array(compact), cu = new Uint32Array(compact);
-  if (allRigid) {
+  if (allPerm) {
     for (let i = 0; i < count; i++) {
-      const o = i * 22, c = i * 11;
-      cf[c] = quats[i * 4]; cf[c + 1] = quats[i * 4 + 1]; cf[c + 2] = quats[i * 4 + 2]; cf[c + 3] = quats[i * 4 + 3];
-      cf[c + 4] = sf[o + 12]; cf[c + 5] = sf[o + 13]; cf[c + 6] = sf[o + 14];
-      cu[c + 7] = su[o + 16];
-      cu[c + 8] = packUnorm16Pair(sf[o + 17], sf[o + 18]);
-      cu[c + 9] = packUnorm16Pair(sf[o + 19], sf[o + 20]);
-      cu[c + 10] = su[o + 21];
+      const o = i * 22, c = i * 8;
+      cu[c] = perms[i];
+      cf[c + 1] = sf[o + 12]; cf[c + 2] = sf[o + 13]; cf[c + 3] = sf[o + 14];
+      cu[c + 4] = su[o + 16];
+      cu[c + 5] = packUnorm16Pair(sf[o + 17], sf[o + 18]);
+      cu[c + 6] = packUnorm16Pair(sf[o + 19], sf[o + 20]);
+      cu[c + 7] = su[o + 21];
     }
   } else {
     for (let i = 0; i < count; i++) {
@@ -327,13 +304,13 @@ export function encodeExpandInstanceRecords(
   const active = batch ?? new InstancedUploadBatch(device);
   try {
     const pipes = getPipelines(device);
-    const pipe = allRigid
-      ? (pipes.instRigid ??= device.createComputePipeline({ label: 'inst-rigid-expand', layout: pipes.pipelineLayout, compute: { module: pipes.module, entryPoint: 'expand_inst_rigid' } }))
+    const pipe = allPerm
+      ? (pipes.instPerm ??= device.createComputePipeline({ label: 'inst-perm-expand', layout: pipes.pipelineLayout, compute: { module: pipes.module, entryPoint: 'expand_inst_perm' } }))
       : (pipes.instAffine ??= device.createComputePipeline({ label: 'inst-affine-expand', layout: pipes.pipelineLayout, compute: { module: pipes.module, entryPoint: 'expand_inst_affine' } }));
     dispatchSimple(
       device, active.getEncoder(),
       pipe, pipes.layout,
-      compact, allRigid ? 'inst-rec-44b' : 'inst-rec-64b',
+      compact, allPerm ? 'inst-rec-32b' : 'inst-rec-64b',
       dstBuffer, count, dstInstanceOffset, active.transient,
     );
     if (ownBatch) active.finish();

@@ -26,8 +26,19 @@ import {
  */
 export const builtUnquantized = new WeakSet<BatchedMesh>();
 
-/** Release temporary GPU geometry dictionaries after finalize or scene reset. */
-export function releaseGpuGeometryDictionaries(device?: GPUDevice | null): void {
+const sceneCodecDevices = new WeakMap<object, GPUDevice>();
+
+/** Record the GPUDevice last used by `scene` so scene-scoped clears release only its dictionaries. */
+export function noteSceneCodecDevice(scene: object, device: GPUDevice): void {
+  sceneCodecDevices.set(scene, device);
+}
+
+/** Release temporary GPU geometry dictionaries for a `GPUDevice` or a tracked `Scene`. */
+export function releaseGpuGeometryDictionaries(target: GPUDevice | object | null | undefined): void {
+  if (!target) return;
+  const device = 'createBuffer' in target ? (target as GPUDevice) : sceneCodecDevices.get(target);
+  if (!device) return;
+  if (!('createBuffer' in target)) sceneCodecDevices.delete(target);
   const codec = getGpuCodecRuntime();
   codec?.releaseTopologyDict(device);
   codec?.releaseVertexDict(device);

@@ -37,7 +37,6 @@ interface TopoDictState {
 
 const devicePipelines = new WeakMap<GPUDevice, TopoPipelineState>();
 const deviceDicts = new WeakMap<GPUDevice, TopoDictState>();
-let lastDictDevice: GPUDevice | null = null;
 
 function getTopoPipeline(device: GPUDevice): TopoPipelineState {
   let state = devicePipelines.get(device);
@@ -65,7 +64,6 @@ function getTopoPipeline(device: GPUDevice): TopoPipelineState {
 }
 
 function getTopoDict(device: GPUDevice): TopoDictState {
-  lastDictDevice = device;
   let dict = deviceDicts.get(device);
   if (!dict) {
     dict = { pool: null, poolCapacityWords: 0, poolUsedWords: 0, map: new Map() };
@@ -74,12 +72,10 @@ function getTopoDict(device: GPUDevice): TopoDictState {
   return dict;
 }
 
-/** Release GPU topology dictionary memory (keeps compiled compute pipeline warm). */
+/** Release GPU topology dictionary memory for `device` (keeps compiled compute pipeline warm). */
 export function releaseTopologyDict(device?: GPUDevice | null): void {
-  const target = device ?? lastDictDevice;
-  if (!target) return;
-  if (target === lastDictDevice) lastDictDevice = null;
-  const dict = deviceDicts.get(target);
+  if (!device) return;
+  const dict = deviceDicts.get(device);
   if (!dict) return;
   dict.pool?.destroy();
   dict.pool = null;

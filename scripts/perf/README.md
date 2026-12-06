@@ -24,14 +24,16 @@ What drove the gain:
   requantization rebuilds, and frame-to-frame streaming-load variance.
 - **GPU-side finalize index rebasing** (`StreamAssembly`) removed CPU index
   re-uploads for assembled buckets; **device-scoped u16 topology and
-  translation-dedup vertex dictionaries** plus compact 8B/16B raw uploads
-  expanded flat batches on the GPU in one command encoder per batch.
+  bit-exact vertex dictionaries** (combining bias-coded IEEE-754 ULP deltas and
+  8-byte scalar exactness patches) plus compact 8B/16B raw uploads expanded
+  flat batches on the GPU in one command encoder per batch.
 - **Instanced GPU expansion and GPU RTE deltas** expanded 16B template
-  vertices, shared u16 template indices, and 44B rigid / 64B affine instance
-  records in one submit per shard, and replaced per-camera-move CPU RTE delta
-  uploads with a cached per-template compute dispatch writing a single camera
-  uniform per move (reusing `instanceBuffer` column 3 directly when exact, and
-  split hi+lo anchors for georeferenced models).
+  vertices, shared u16 template indices, and 32B bit-exact axis-permutation /
+  64B affine instance records in one submit per shard, and replaced
+  per-camera-move CPU RTE delta uploads with a cached per-template compute
+  dispatch writing a single camera uniform per move (reusing `instanceBuffer`
+  column 3 directly when exact, and split hi+lo anchors for georeferenced
+  models).
 - **Dynamic import split** (`gpu-codec-loader.ts` → `gpu-codec-runtime.ts`)
   preloaded during `Renderer.init()` kept all codec shaders and dictionaries
   out of the viewer's eager startup JS bundle.

@@ -22,9 +22,7 @@
 # default branch's head commit, not on the PR, and is no required context, so
 # it cannot turn anything green.
 #
-# PR-Agent review is not a trigger: it opens no review threads (one
-# conversation comment per lane, scripts/review/pr-agent-publish.mjs). A thread
-# someone unresolves by hand raises no event a workflow can subscribe to, so it
+# A thread someone unresolves by hand raises no event a workflow can subscribe to, so it
 # waits for the next review. Checks out no code.
 name: PR unresolved threads
 

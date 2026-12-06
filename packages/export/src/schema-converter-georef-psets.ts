@@ -216,3 +216,19 @@ export class GeorefPsets {
     return [`${this.omitted.size} IfcProjectedCRS/IfcMapConversion record(s) are written as the ${names} propert${this.sets.length === 1 ? 'y set' : 'y sets'} of IfcProject #${this.host}: IFC2X3 has neither entity (#12564).`];
   }
 }
+
+/** #12564: drops from the loss preview's `typed` entries the CRS and map conversion records the export writes as property sets, and an entry left empty; the schema-only preview stands if the prepass fails. */
+export function omitCarriedGeoref(typed: [string, readonly number[], unknown][], records: SourceRecords, from: string, to: string): void {
+  const georef = new GeorefPsets();
+  try {
+    georef.fromSource(records, from, to);
+  } catch (error) {
+    console.warn('[analyzeConversionLoss] Could not evaluate the georeference property sets', error);
+    return;
+  }
+  if (georef.carried.size === 0) return;
+  const kept = typed
+    .map(([sourceType, ids, info]): [string, readonly number[], unknown] => [sourceType, GEOREF_PSET_SOURCE_TYPES.has(sourceType) ? ids.filter((id) => !georef.carried.has(id)) : ids, info])
+    .filter(([, ids]) => ids.length > 0);
+  typed.splice(0, typed.length, ...kept);
+}

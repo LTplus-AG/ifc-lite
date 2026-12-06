@@ -698,6 +698,7 @@ export function useIfcLoader() {
       let serverAttempted = false;
       const tryServer = async (source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean> => {
         if (!localAdmission.allowsServer()) return false;
+        earlyScout?.clearProvisionalIfActive(setGeometryResult);
         earlyScout?.supersede();
         serverAttempted = true;
         setLoading(true);
@@ -2135,6 +2136,7 @@ export function useIfcLoader() {
       if (file) attachCapturedLoad(file, capture);
       settleLoadUi();
     } finally {
+      if (!activity.published && isCurrent()) earlyScout?.clearProvisionalIfActive(setGeometryResult);
       earlyScout?.cancel();
       settleResumable?.(); primarySession?.settle(false);
       if (target.kind === 'primary' && pendingPrimarySessionRef.current === sessionOwner) pendingPrimarySessionRef.current = null;

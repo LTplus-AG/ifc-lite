@@ -51,65 +51,6 @@ interface AoBindGroups {
   composite: GPUBindGroup;
 }
 
-interface AoLayouts {
-  aoLayout: GPUBindGroupLayout;
-  filterLayout: GPUBindGroupLayout;
-  descriptors: [GPURenderPipelineDescriptor, GPURenderPipelineDescriptor, GPURenderPipelineDescriptor, GPURenderPipelineDescriptor];
-}
-
-function describeAoPipelines(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number): AoLayouts {
-  const depthEntry: GPUBindGroupLayoutEntry = {
-    binding: 0,
-    visibility: GPUShaderStage.FRAGMENT,
-    texture: { sampleType: 'depth', viewDimension: '2d', multisampled: sampleCount > 1 },
-  };
-  const paramsEntry: GPUBindGroupLayoutEntry = {
-    binding: 1,
-    visibility: GPUShaderStage.FRAGMENT,
-    buffer: { type: 'uniform' },
-  };
-  const aoLayout = device.createBindGroupLayout({ label: 'ao-bgl', entries: [depthEntry, paramsEntry] });
-  const filterLayout = device.createBindGroupLayout({
-    label: 'ao-filter-bgl',
-    entries: [
-      depthEntry,
-      paramsEntry,
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-    ],
-  });
-  const module = device.createShaderModule({ label: 'ao-shader', code: aoShaderSource(sampleCount > 1) });
-  const desc = (label: string, layout: GPUBindGroupLayout, entryPoint: string, target: GPUColorTargetState): GPURenderPipelineDescriptor => ({
-    label,
-    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-    vertex: { module, entryPoint: 'vs_fullscreen' },
-    fragment: { module, entryPoint, targets: [target] },
-    primitive: { topology: 'triangle-list', cullMode: 'none' },
-  });
-  return {
-    aoLayout,
-    filterLayout,
-    descriptors: [
-      desc('ao-pipeline', aoLayout, 'fs_ao', { format: AO_TARGET_FORMAT }),
-      desc('ao-blur-h-pipeline', filterLayout, 'fs_blur_h', { format: AO_TARGET_FORMAT }),
-      desc('ao-blur-v-pipeline', filterLayout, 'fs_blur_v', { format: AO_TARGET_FORMAT }),
-      desc('ao-composite-pipeline', filterLayout, 'fs_composite', {
-        format: colorFormat,
-        // Darken overlay: dst' = dst * (1 - srcAlpha); canvas alpha untouched.
-        blend: {
-          color: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' },
-          alpha: { srcFactor: 'zero', dstFactor: 'one' },
-        },
-      }),
-    ],
-  };
-}
-
-interface AoPrebuilt {
-  aoLayout: GPUBindGroupLayout;
-  filterLayout: GPUBindGroupLayout;
-  pipelines: [GPURenderPipeline, GPURenderPipeline, GPURenderPipeline, GPURenderPipeline];
-}
-
 export class AoPass {
   private readonly device: GPUDevice;
   private readonly uniformBuffer: GPUBuffer;
@@ -124,34 +65,54 @@ export class AoPass {
   private bindGroups: AoBindGroups | null = null;
   private destroyed = false;
 
-  static async createAsync(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number): Promise<AoPass> {
-    const { aoLayout, filterLayout, descriptors } = describeAoPipelines(device, colorFormat, sampleCount);
-    const pipelines = await Promise.all(descriptors.map((d) => device.createRenderPipelineAsync(d))) as [
-      GPURenderPipeline, GPURenderPipeline, GPURenderPipeline, GPURenderPipeline,
-    ];
-    return new AoPass(device, colorFormat, sampleCount, { aoLayout, filterLayout, pipelines });
-  }
-
-  constructor(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number, prebuilt?: AoPrebuilt) {
+  constructor(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number) {
     this.device = device;
     this.uniformBuffer = device.createBuffer({
       label: 'ao-uniforms',
       size: AO_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    if (prebuilt) {
-      this.aoLayout = prebuilt.aoLayout;
-      this.filterLayout = prebuilt.filterLayout;
-      [this.aoPipeline, this.blurHPipeline, this.blurVPipeline, this.compositePipeline] = prebuilt.pipelines;
-      return;
-    }
-    const { aoLayout, filterLayout, descriptors } = describeAoPipelines(device, colorFormat, sampleCount);
-    this.aoLayout = aoLayout;
-    this.filterLayout = filterLayout;
-    this.aoPipeline = device.createRenderPipeline(descriptors[0]);
-    this.blurHPipeline = device.createRenderPipeline(descriptors[1]);
-    this.blurVPipeline = device.createRenderPipeline(descriptors[2]);
-    this.compositePipeline = device.createRenderPipeline(descriptors[3]);
+
+    const depthEntry: GPUBindGroupLayoutEntry = {
+      binding: 0,
+      visibility: GPUShaderStage.FRAGMENT,
+      texture: { sampleType: 'depth', viewDimension: '2d', multisampled: sampleCount > 1 },
+    };
+    const paramsEntry: GPUBindGroupLayoutEntry = {
+      binding: 1,
+      visibility: GPUShaderStage.FRAGMENT,
+      buffer: { type: 'uniform' },
+    };
+    this.aoLayout = device.createBindGroupLayout({ label: 'ao-bgl', entries: [depthEntry, paramsEntry] });
+    this.filterLayout = device.createBindGroupLayout({
+      label: 'ao-filter-bgl',
+      entries: [
+        depthEntry,
+        paramsEntry,
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+      ],
+    });
+
+    const module = device.createShaderModule({ label: 'ao-shader', code: aoShaderSource(sampleCount > 1) });
+    const make = (label: string, layout: GPUBindGroupLayout, entryPoint: string, target: GPUColorTargetState) =>
+      device.createRenderPipeline({
+        label,
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+        vertex: { module, entryPoint: 'vs_fullscreen' },
+        fragment: { module, entryPoint, targets: [target] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+      });
+    this.aoPipeline = make('ao-pipeline', this.aoLayout, 'fs_ao', { format: AO_TARGET_FORMAT });
+    this.blurHPipeline = make('ao-blur-h-pipeline', this.filterLayout, 'fs_blur_h', { format: AO_TARGET_FORMAT });
+    this.blurVPipeline = make('ao-blur-v-pipeline', this.filterLayout, 'fs_blur_v', { format: AO_TARGET_FORMAT });
+    this.compositePipeline = make('ao-composite-pipeline', this.filterLayout, 'fs_composite', {
+      format: colorFormat,
+      // Darken overlay: dst' = dst * (1 - srcAlpha); canvas alpha untouched.
+      blend: {
+        color: { srcFactor: 'zero', dstFactor: 'one-minus-src-alpha' },
+        alpha: { srcFactor: 'zero', dstFactor: 'one' },
+      },
+    });
   }
 
   encode(frame: AoPassFrame): void {

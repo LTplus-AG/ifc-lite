@@ -72,6 +72,15 @@ function acquireModule(url: string | URL): Promise<WebAssembly.Module> {
   const cached = sharedWasmModulePromises.get(key);
   if (cached) return cached;
   const promise: Promise<WebAssembly.Module> = (async () => {
+    const boot = (globalThis as { __ifcLiteWasmBoot?: { url?: string; promise?: Promise<WebAssembly.Module | null> } }).__ifcLiteWasmBoot;
+    if (boot && typeof boot.url === 'string' && boot.promise) {
+      let resolvedKey = key;
+      try { resolvedKey = new URL(key, globalThis.location?.href).href; } catch { /* swallow-ok: relative/non-URL key */ }
+      if (boot.url === resolvedKey) {
+        const bootMod = await boot.promise;
+        if (bootMod) return bootMod;
+      }
+    }
     const response = await fetch(url);
     if (typeof WebAssembly.compileStreaming !== 'function') {
       // Preserve the optional helper's HTTP refusal even when its streaming API

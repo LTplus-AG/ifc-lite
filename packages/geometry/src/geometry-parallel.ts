@@ -43,7 +43,6 @@ import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from 
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
-import { splitFastFirstWave } from './first-wave-split.js';
 import { takeWarmGeometryWorker } from './warm-geometry-workers.js';
 import { stitchShards, type ShardColumns } from './shard-stitch.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds } from './prepass-overlap-gate.js'; // #10264
@@ -228,8 +227,6 @@ export async function* processParallel(
   let streamEndPendingQueueDrain = false;
   let stylesReceived = false;
   let entityIndexReceived = false;
-  let firstWaveDispatched = false;
-  const voidHostIds = new Set<number>();
 
   // ── SPIKE: sharded entity-index scan across the idle geometry workers ──
   // When on, split the file into N byte ranges, have each idle worker scan its
@@ -654,15 +651,6 @@ export async function* processParallel(
 
   function dispatchJobsChunkInternal(jobs: Uint32Array, affinity: Uint32Array | null): void {
     if (workers.length === 0 || jobs.length === 0) return;
-    if (!firstWaveDispatched) {
-      firstWaveDispatched = true;
-      const split = splitFastFirstWave(jobs, affinity, voidHostIds);
-      if (split) {
-        postChunk(0, split.waveJobs, split.waveJobs.length / 3);
-        jobs = split.restJobs;
-        affinity = split.restAffinity;
-      }
-    }
     const totalSubJobs = Math.floor(jobs.length / 3);
     if (totalSubJobs === 0) return;
     try {
@@ -1137,7 +1125,6 @@ export async function* processParallel(
         // #5582: absent from an older wasm ⇒ empty ⇒ no finishes.
         const styleFinishes = (evt.styleFinishes as Float32Array | undefined) ?? new Float32Array(0);
         const voidKeys = evt.voidKeys as Uint32Array;
-        for (let i = 0; i < voidKeys.length; i++) voidHostIds.add(voidKeys[i]);
         const voidCounts = evt.voidCounts as Uint32Array;
         const voidValues = evt.voidValues as Uint32Array;
         const materialElementIds = (evt.materialElementIds as Uint32Array | undefined) ?? new Uint32Array(0);

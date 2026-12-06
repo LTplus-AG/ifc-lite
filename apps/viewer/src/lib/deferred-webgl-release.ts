@@ -40,8 +40,8 @@ export function runOrDeferWebglRelease(release: () => void): void {
   unsubscribe = useViewerStore.subscribe((state) => {
     if (!state.loading) {
       if (timer !== undefined) clearTimeout(timer);
-      // Let the settled frame paint before flushing the GPU process.
-      timer = setTimeout(finish, 50);
+      // Let the settled frame paint before flushing the GPU process; re-check loading in case another model started.
+      timer = setTimeout(() => { if (!useViewerStore.getState().loading) finish(); }, 50);
     }
   });
   timer = setTimeout(finish, FALLBACK_RELEASE_MS);

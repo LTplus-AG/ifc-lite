@@ -129,7 +129,6 @@ function ViewportContainerLive() {
   // Subscribe to mutationVersion so Cesium reacts to georef edits
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const overlaysMountedRef = useRef(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
   const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(getRecentFiles); // seeded: a fresh visit lists past opens
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
@@ -713,12 +712,6 @@ function ViewportContainerLive() {
     );
   }
 
-  // Once the first non-welcome render completes its load, mount scene overlays
-  // and keep them mounted across subsequent warm reloads (no teardown churn).
-  if (!loading) {
-    overlaysMountedRef.current = true;
-  }
-
   return (
     <div
       className="relative h-full w-full bg-zinc-50 overflow-hidden"
@@ -780,33 +773,28 @@ function ViewportContainerLive() {
         releaseGeometryAfterStream={false}
         onGeometryReleased={releaseGeometryMemory}
       />
-      {/* Defer non-viewport overlay hosts until the initial cold load settles. */}
-      {overlaysMountedRef.current && (
-        <>
-          {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
-              two roots until `ToolOverlays` (#5502) consolidated here). */}
-          <SceneOverlayRoot>
-            <AnnotationLayer />
-            <CollabPresenceLayer />
-            {bcfOverlayVisible && <BCFOverlay />}
-            <BasepointOverlay />
-            <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
-            <ZoneOverlay />
-            <MeasurementSceneLayer />
-            <ToolOverlays />
-          </SceneOverlayRoot>
-          <MergeLayersBanner onReload={handleGeometrySettingsReload} />
-          <GeometryModeBanner onReload={handleGeometrySettingsReload} />
-          {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
-          <VisibilityChips />
-          <EmptyVisibilityNotice visible={visibleResultEmpty} />
-          <ZoneAssignmentSyncMount />
-          <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
-        </>
-      )}
+      {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
+          two roots until `ToolOverlays` (#5502) consolidated here). */}
+      <SceneOverlayRoot>
+        <AnnotationLayer />
+        <CollabPresenceLayer />
+        {bcfOverlayVisible && <BCFOverlay />}
+        <BasepointOverlay />
+        <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
+        <ZoneOverlay />
+        <MeasurementSceneLayer />
+        <ToolOverlays />
+      </SceneOverlayRoot>
       <ViewportOverlays />
+      <MergeLayersBanner onReload={handleGeometrySettingsReload} />
+      <GeometryModeBanner onReload={handleGeometrySettingsReload} />
+      {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
       <LandXmlUnitsRefusalPrompt />
       <LandXmlAssumptionRefusalPromptSlot />
+      <VisibilityChips />
+      <EmptyVisibilityNotice visible={visibleResultEmpty} />
+      <ZoneAssignmentSyncMount />
+      <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
       <Toaster variant="absolute" />
     </div>
   );

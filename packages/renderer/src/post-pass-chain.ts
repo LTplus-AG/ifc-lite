@@ -65,8 +65,6 @@ export interface PostPassFrame {
   geometricVisibility?: GPUBindGroup;
   /** The scene's entity colour table, for the masks' painted depth nudge. */
   entityColorTable?: GPUBuffer | null;
-  /** True while streaming/loading when AO/edge pipelines should compile asynchronously off-frame. */
-  deferPostPasses?: boolean;
 }
 
 type PassName = 'ambient occlusion' | 'edges' | 'eye-dome lighting' | 'selection outline';
@@ -81,61 +79,29 @@ export const OUTLINE_IDLE_RELEASE_FRAMES = 120;
 
 export class PostPassChain {
   private ao: AoPass | null = null;
-  private aoPending = false;
   private edges: EdgePass | null = null;
-  private edgesPending = false;
   private edl: EdlPass | null = null;
   private selectionMask: SelectionMaskPass | null = null;
   private readonly failed = new Set<PassName>();
   private framesWithoutOutline = 0;
-  private destroyed = false;
 
   constructor(
     private readonly device: WebGPUDevice,
     private readonly sampleCount: number,
     private readonly meshBindGroupLayout: GPUBindGroupLayout,
-    private readonly onPassReady?: () => void,
   ) {}
-
-  private canBuildAsync(defer?: boolean): boolean {
-    if (!defer || !this.onPassReady) return false;
-    return typeof this.device.getDevice().createRenderPipelineAsync === 'function';
-  }
 
   encode(frame: PostPassFrame): void {
     const ve = frame.enhancement;
     const live = livePostEffects(ve, frame.effectsLive);
-    const asyncBuild = this.canBuildAsync(frame.deferPostPasses);
 
     if (this.ao && (!ve.enabled || ve.contactShading.quality === 'off')) {
       this.ao.destroy();
       this.ao = null;
     }
     if (live.ambientOcclusion !== null) {
-      if (!this.ao && !this.failed.has('ambient occlusion')) {
-        if (asyncBuild) {
-          if (!this.aoPending) {
-            this.aoPending = true;
-            void AoPass.createAsync(this.device.getDevice(), this.device.getFormat(), this.sampleCount).then(
-              (pass) => {
-                this.aoPending = false;
-                if (this.destroyed || this.ao) { pass.destroy(); return; }
-                this.ao = pass;
-                this.onPassReady?.();
-              },
-              (e) => {
-                this.aoPending = false;
-                if (this.destroyed) return;
-                this.failed.add('ambient occlusion');
-                console.warn('[Renderer] ambient occlusion pass unavailable; rendering without it:', e);
-              },
-            );
-          }
-        } else {
-          this.ao = this.build('ambient occlusion', () =>
-            new AoPass(this.device.getDevice(), this.device.getFormat(), this.sampleCount));
-        }
-      }
+      this.ao ??= this.build('ambient occlusion', () =>
+        new AoPass(this.device.getDevice(), this.device.getFormat(), this.sampleCount));
       this.ao?.encode({
         encoder: frame.encoder,
         targetView: frame.targetView,
@@ -152,29 +118,9 @@ export class PostPassChain {
     }
 
     const needsOutline = frame.selectionOutline !== null && !SelectionMaskPass.isEmpty(frame.selectionOutline);
-    if ((live.edges || needsOutline) && !this.edges && !this.failed.has('edges')) {
-      if (asyncBuild && !needsOutline) {
-        if (!this.edgesPending) {
-          this.edgesPending = true;
-          void EdgePass.createAsync(this.device.getDevice(), this.device.getFormat(), this.sampleCount).then(
-            (pass) => {
-              this.edgesPending = false;
-              if (this.destroyed || this.edges) { pass.destroy(); return; }
-              this.edges = pass;
-              this.onPassReady?.();
-            },
-            (e) => {
-              this.edgesPending = false;
-              if (this.destroyed) return;
-              this.failed.add('edges');
-              console.warn('[Renderer] edges pass unavailable; rendering without it:', e);
-            },
-          );
-        }
-      } else {
-        this.edges = this.build('edges', () =>
-          new EdgePass(this.device.getDevice(), this.device.getFormat(), this.sampleCount));
-      }
+    if (live.edges || needsOutline) {
+      this.edges ??= this.build('edges', () =>
+        new EdgePass(this.device.getDevice(), this.device.getFormat(), this.sampleCount));
     }
     if (live.edges) {
       this.edges?.encode({
@@ -251,7 +197,6 @@ export class PostPassChain {
 
   /** Release every pass. Idempotent. */
   destroy(): void {
-    this.destroyed = true;
     this.ao?.destroy();
     this.ao = null;
     this.edges?.destroy();

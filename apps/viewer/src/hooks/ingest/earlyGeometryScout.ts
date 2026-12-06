@@ -30,6 +30,9 @@ import type { LoadTrace } from '@ifc-lite/load-trace';
 import { useViewerStore } from '@/store';
 import { resolveLoadTessellationTier } from '@/store/constants';
 import { calculateMeshBounds, createCoordinateInfo } from '@/utils/localParsingUtils';
+import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebuild';
+import { runGpuUpload } from '@/components/viewer/gpu-upload-guard';
+import { invalidateLandXmlGpuOwnershipAfterSceneClear } from './landXmlGpuOwnership.js';
 import { getGlobalRenderer } from '../useBCF.js';
 
 export interface EarlyScoutAttach {
@@ -67,6 +70,8 @@ export interface EarlyGeometryScout {
 let gpuUploadEpoch = 0;
 let lastGpuUploadTime = 0;
 let primaryLoadEpoch = 0;
+let provisionalMeshesRef: readonly MeshData[] | null = null;
+let authoritativeReplacementPending = false;
 let directUploadedScout: { meshes: readonly MeshData[]; bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null } | null = null;
 
 /** Called by geometry-streaming upload sites once new meshes land on the GPU. */
@@ -79,6 +84,8 @@ export function notifyGeometryUploadedToGpu(): void {
 export function notifyPrimaryLoadReset(): void {
   primaryLoadEpoch += 1;
   directUploadedScout = null;
+  provisionalMeshesRef = null;
+  authoritativeReplacementPending = false;
 }
 
 /** Read current primary-load reset epoch (`useGeometryStreaming` treats a change as a new file). */
@@ -86,13 +93,28 @@ export function getPrimaryLoadEpoch(): number {
   return primaryLoadEpoch;
 }
 
+function sameMeshList(a: readonly MeshData[], b: readonly MeshData[] | null): boolean {
+  if (!b || a.length !== b.length) return false;
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** True while `geometry` is the unreplaced provisional scout batch (never arm cold snapshot capture on it). */
+export function isProvisionalScoutGeometry(geometry: readonly MeshData[]): boolean {
+  return sameMeshList(geometry, provisionalMeshesRef);
+}
+
+/** Consume one-shot flag indicating authoritative geometry (stream Batch #1 or cache hit) is replacing scout. */
+export function takeAuthoritativeScoutReplacement(): boolean {
+  if (!authoritativeReplacementPending) return false;
+  authoritativeReplacementPending = false;
+  return true;
+}
+
 /** Consume direct GPU upload metadata if `geometry` is the exact provisional scout batch already uploaded. */
 export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null } | null {
   const cur = directUploadedScout;
-  if (!cur || geometry.length !== cur.meshes.length) return null;
-  for (let i = 0; i < cur.meshes.length; i++) {
-    if (geometry[i] !== cur.meshes[i]) return null;
-  }
+  if (!cur || !sameMeshList(geometry, cur.meshes)) return null;
   directUploadedScout = null;
   return { bounds: cur.bounds };
 }
@@ -108,8 +130,13 @@ function tryDirectUploadScout(
   const pipeline = renderer.getPipeline();
   if (!device || !pipeline) return false;
   const scene = renderer.getScene();
-  scene.clear();
-  trace.span('scene.flushPending', () => scene.appendToBatches(meshes, device, pipeline, false));
+  const uploaded = runGpuUpload('scout:direct', () => {
+    clearSceneSupersedingReplays(scene);
+    invalidateLandXmlGpuOwnershipAfterSceneClear();
+    trace.span('scene.flushPending', () => scene.appendToBatches(meshes, device, pipeline, false));
+    return true;
+  }) ?? false;
+  if (!uploaded) return false;
   const sb = coordinateInfo?.shiftedBounds;
   let fittedBounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null = null;
   if (sb) {
@@ -194,6 +221,7 @@ export function beginEarlyGeometryScout(
     provisionalActive = true;
 
     const startUploadEpoch = gpuUploadEpoch;
+    provisionalMeshesRef = result.meshes;
     const appendMs = ctx.trace.milestone('geometry.firstAppend');
     ctx.onFirstAppend(appendMs);
     console.log(`[useIfc] First appendGeometryBatch (prefix-scout, ${result.meshes.length} meshes in ${result.elapsedMs.toFixed(0)}ms) for ${ctx.fileName}: ${appendMs.toFixed(0)}ms`);
@@ -224,9 +252,13 @@ export function beginEarlyGeometryScout(
       tryPublish();
     },
     supersede() {
+      const wasProvisional = provisionalActive;
       superseded = true;
       pendingResult = null;
+      provisionalActive = false;
       directUploadedScout = null;
+      provisionalMeshesRef = null;
+      if (wasProvisional) authoritativeReplacementPending = true;
       handle.cancel();
     },
     isProvisionalActive: () => provisionalActive,
@@ -235,6 +267,8 @@ export function beginEarlyGeometryScout(
       pendingResult = null;
       provisionalActive = false;
       directUploadedScout = null;
+      provisionalMeshesRef = null;
+      authoritativeReplacementPending = true;
       handle.cancel();
       let totalVertices = 0;
       let totalTriangles = 0;
@@ -250,15 +284,24 @@ export function beginEarlyGeometryScout(
       });
     },
     clearProvisionalIfActive(setGeometryResult) {
-      if (!provisionalActive) return;
+      if (!provisionalActive && !directUploadedScout && !provisionalMeshesRef) return;
       provisionalActive = false;
       directUploadedScout = null;
+      provisionalMeshesRef = null;
+      authoritativeReplacementPending = false;
       setGeometryResult(null);
+      const renderer = getGlobalRenderer();
+      if (renderer?.isReady()) {
+        clearSceneSupersedingReplays(renderer.getScene());
+        invalidateLandXmlGpuOwnershipAfterSceneClear();
+        renderer.requestRender();
+      }
     },
     cancel() {
       superseded = true;
       pendingResult = null;
       directUploadedScout = null;
+      provisionalMeshesRef = null;
       handle.cancel();
     },
   };

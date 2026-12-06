@@ -203,7 +203,7 @@ export function startPrefixGeometryScout(file: Blob, options: PrefixScoutOptions
       return;
     }
     const prefixBytes = options.prefixBytes ?? 512 * 1024;
-    const maxJobs = options.maxJobs ?? 8;
+    const maxJobs = options.maxJobs ?? 6;
     const timeoutMs = options.timeoutMs ?? 4_000;
 
     const dispatch = async () => {

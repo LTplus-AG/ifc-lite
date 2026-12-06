@@ -35,12 +35,6 @@ export function SidebarDock() {
   const mode = useViewerStore((s) => s.sidebarMode);
   // The start screen folds a Properties-only pane; the stored mode is untouched.
   const foldedForStart = useEmptyStartFoldsSidebarPane();
-  // Defer mounting the Properties-only pane until first geometry arrives (or load settles) so
-  // initial setLoading(true) keeps the main thread clear for WebGPU init and Frame #1.
-  const deferInitialExpand = useViewerStore(
-    (s) => s.loading && !s.geometryResult && !s.ifcDataStore
-      && !s.startFoldLifted.right && s.sidebarActivePanel === 'properties' && s.sidebarSecondaryPanel === null,
-  );
   const widthPct = useViewerStore((s) => s.sidebarWidthPct);
   const setSidebarWidthPct = useViewerStore((s) => s.setSidebarWidthPct);
 
@@ -106,7 +100,7 @@ export function SidebarDock() {
 
   return (
     <div ref={rootRef} className="flex h-full shrink-0">
-      {sidebarPaneDrawn(mode, foldedForStart || deferInitialExpand) && (
+      {sidebarPaneDrawn(mode, foldedForStart) && (
         <>
           {/* Resize handle */}
           <div

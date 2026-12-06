@@ -89,6 +89,16 @@ export function scheduleWasmPrewarm(): void {
     // The fallback covers browsers without requestIdleCallback (Safari < 17).
     if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 3000 });
     else window.setTimeout(run, 1500);
+
+    // If the HTML boot script already started compiling the WASM module, warm
+    // ONE lean JIT-warmed standby scout worker as soon as compilation lands.
+    const boot = (globalThis as { __ifcLiteWasmBoot?: { promise?: Promise<WebAssembly.Module | null> } }).__ifcLiteWasmBoot;
+    if (boot?.promise && typeof Worker !== 'undefined') {
+      void boot.promise.then((mod) => {
+        if (!mod || isLoading()) return;
+        return import('./fast-path/startFastPath').then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool(1));
+      }).catch(() => { /* swallow-ok: optional standby prewarm */ });
+    }
   };
 
   const run = () => {

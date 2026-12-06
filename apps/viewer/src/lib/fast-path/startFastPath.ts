@@ -67,7 +67,7 @@ export function pageCanOpenModels(): boolean {
 const isLoading = () => processedModelRequested() || !isSceneSettled(useViewerStore.getState());
 
 /** Pre-spawn standby geometry workers as soon as the shared WASM compiles at boot. */
-export function prewarmStandbyGeometryPool(): Promise<number> {
+export function prewarmStandbyGeometryPool(count = 1): Promise<number> {
   if (typeof Worker === 'undefined' || typeof document === 'undefined' || document.visibilityState !== 'visible') {
     return Promise.resolve(0);
   }
@@ -75,7 +75,7 @@ export function prewarmStandbyGeometryPool(): Promise<number> {
     return Promise.resolve(0);
   }
   if (fastPathSwitch() === 'parser') return Promise.resolve(0);
-  return prewarmGeometryWorkers(4);
+  return prewarmGeometryWorkers(count);
 }
 
 /** Start the fast-path runtime once (idempotent). Returns whether it runs. */

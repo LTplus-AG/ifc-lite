@@ -16,6 +16,7 @@ type RouteFiles = (files: File[], handles?: Handles) => void;
 // later one, or added models landing in the wrong sequence. One chain shared
 // by every entry point (Open, Add Model, drop) keeps routing in pick order.
 let queue: Promise<void> = Promise.resolve();
+let pendingCount = 0;
 
 /** Keep each original handle beside the same `File`; a packed GLB is synthetic and gets none. */
 function alignHandles(files: readonly File[], handles: Handles | undefined, resolved: readonly File[]): Handles | undefined {
@@ -28,6 +29,18 @@ function alignHandles(files: readonly File[], handles: Handles | undefined, reso
 /** Resolve compound inputs, then hand one ordinary file per model to `route`, in pick order. */
 export function prepareModelFiles(files: readonly File[], handles: Handles | undefined, route: RouteFiles, setRecentFiles?: (files: RecentFileEntry[]) => void): Promise<void> {
   markLoadIntent(); // every picked or dropped model, before bundle preparation awaits
+  // Fast path: a single plain `.ifc` on an idle queue needs neither raster nor glTF
+  // sidecar packing — dispatch synchronously at t=0 and defer IDB blob caching.
+  if (pendingCount === 0 && files.length === 1 && /\.ifc$/i.test(files[0].name)) {
+    const file = files[0];
+    const list = [file];
+    route(list, handles ? [handles[0]] : undefined);
+    recordRecentFiles([{ name: file.name, size: file.size }]);
+    setRecentFiles?.(getRecentFiles());
+    setTimeout(() => { void cacheFileBlobs(list); }, 0);
+    return Promise.resolve();
+  }
+  pendingCount += 1;
   const turn = queue.then(async () => {
     // #5942: a georeferenced raster travels with its world file / .prj as one
     // bundle, routed AFTER the models of the same pick so a terrain dropped
@@ -53,7 +66,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
     void cacheFileBlobs(models);
     setRecentFiles?.(getRecentFiles());
     route(resolved, alignHandles(files, handles, resolved));
-  });
+  }).finally(() => { pendingCount -= 1; });
   // A rejected bundle is reported to its own caller and must not stall later picks.
   queue = turn.catch(() => undefined);
   return turn;

@@ -2886,14 +2886,13 @@ export class Renderer {
             const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
             this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'));
             if (this.postPasses || frameDrawCalls > 0 || hasSelectionOutline || postEdl) {
-                this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout(), () => this.requestRender());
+                this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
                 this.postPasses.encode({
                     encoder, targetView: canvasView, width: this.canvas.width, height: this.canvas.height,
                     depthView: this.pipeline.getDepthOnlyTextureView(), maskDepthView: this.pipeline.getDepthTextureView(),
                     objectIdView, projection: this.camera.getProjMatrix(), enhancement: visualEnhancement, effectsLive,
                     pixelRatio: this.pixelRatio, edl: postEdl, selectionOutline,
                     geometricVisibility: this.pipeline.visibility.getBinding(), entityColorTable: this.scene.getEntityColorTable().getBuffer(),
-                    deferPostPasses: options.deferPostPasses === true && colorCapture === null,
                 });
             }
 

@@ -38,27 +38,53 @@ export interface OutlinePassFrame {
   params: OutlineFrameParams;
 }
 
-interface EdgePrebuilt {
-  layout: GPUBindGroupLayout;
-  pipeline: GPURenderPipeline;
-}
+export class EdgePass {
+  private readonly device: GPUDevice;
+  private readonly uniformBuffer: GPUBuffer;
+  private readonly uniformScratch = new Float32Array(EDGE_UNIFORM_BYTES / 4);
+  private readonly layout: GPUBindGroupLayout;
+  private readonly pipeline: GPURenderPipeline;
+  private cachedDepthView: GPUTextureView | null = null;
+  private cachedObjectIdView: GPUTextureView | null = null;
+  private cachedBindGroup: GPUBindGroup | null = null;
+  private readonly outlineUniformBuffer: GPUBuffer;
+  private readonly outlineUniformScratch = new Float32Array(OUTLINE_UNIFORM_BYTES / 4);
+  private readonly outlineLayout: GPUBindGroupLayout;
+  private readonly outlinePipeline: GPURenderPipeline;
+  private cachedMask: SelectionMaskViews | null = null;
+  private cachedOutlineBindGroup: GPUBindGroup | null = null;
+  private destroyed = false;
 
-function describeEdgePipeline(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number): { layout: GPUBindGroupLayout; descriptor: GPURenderPipelineDescriptor } {
-  const multisampled = sampleCount > 1;
-  const layout = device.createBindGroupLayout({
-    label: 'edge-bgl',
-    entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth', viewDimension: '2d', multisampled } },
-      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float', viewDimension: '2d', multisampled } },
-      { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-    ],
-  });
-  const module = device.createShaderModule({ label: 'edge-shader', code: edgeShaderSource(multisampled) });
-  return {
-    layout,
-    descriptor: {
+  constructor(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number) {
+    this.device = device;
+    const multisampled = sampleCount > 1;
+    this.uniformBuffer = device.createBuffer({
+      label: 'edge-uniforms',
+      size: EDGE_UNIFORM_BYTES,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+
+    this.layout = device.createBindGroupLayout({
+      label: 'edge-bgl',
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'depth', viewDimension: '2d', multisampled },
+        },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'unfilterable-float', viewDimension: '2d', multisampled },
+        },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+
+    const module = device.createShaderModule({ label: 'edge-shader', code: edgeShaderSource(multisampled) });
+    this.pipeline = device.createRenderPipeline({
       label: 'edge-pipeline',
-      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
       vertex: { module, entryPoint: 'vs_fullscreen' },
       fragment: {
         module,
@@ -72,88 +98,45 @@ function describeEdgePipeline(device: GPUDevice, colorFormat: GPUTextureFormat, 
         }],
       },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
-    },
-  };
-}
+    });
 
-export class EdgePass {
-  private readonly device: GPUDevice;
-  private readonly colorFormat: GPUTextureFormat;
-  private readonly uniformBuffer: GPUBuffer;
-  private readonly uniformScratch = new Float32Array(EDGE_UNIFORM_BYTES / 4);
-  private readonly layout: GPUBindGroupLayout;
-  private readonly pipeline: GPURenderPipeline;
-  private cachedDepthView: GPUTextureView | null = null;
-  private cachedObjectIdView: GPUTextureView | null = null;
-  private cachedBindGroup: GPUBindGroup | null = null;
-  private outlineUniformBuffer: GPUBuffer | null = null;
-  private readonly outlineUniformScratch = new Float32Array(OUTLINE_UNIFORM_BYTES / 4);
-  private outlineLayout: GPUBindGroupLayout | null = null;
-  private outlinePipeline: GPURenderPipeline | null = null;
-  private cachedMask: SelectionMaskViews | null = null;
-  private cachedOutlineBindGroup: GPUBindGroup | null = null;
-  private destroyed = false;
-
-  static async createAsync(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number): Promise<EdgePass> {
-    const { layout, descriptor } = describeEdgePipeline(device, colorFormat, sampleCount);
-    const pipeline = await device.createRenderPipelineAsync(descriptor);
-    return new EdgePass(device, colorFormat, sampleCount, { layout, pipeline });
-  }
-
-  constructor(device: GPUDevice, colorFormat: GPUTextureFormat, sampleCount: number, prebuilt?: EdgePrebuilt) {
-    this.device = device;
-    this.colorFormat = colorFormat;
-    this.uniformBuffer = device.createBuffer({
-      label: 'edge-uniforms',
-      size: EDGE_UNIFORM_BYTES,
+    // Selection/hover outline composite (#5390): a separate pipeline, since
+    // it needs a normal alpha-over blend (it draws an actual colour) rather
+    // than the darken-only blend above, and reads the mask textures rather
+    // than depth/id — but shares this module's fullscreen-triangle vertex
+    // stage (DRY).
+    this.outlineUniformBuffer = device.createBuffer({
+      label: 'outline-uniforms',
+      size: OUTLINE_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    if (prebuilt) {
-      this.layout = prebuilt.layout;
-      this.pipeline = prebuilt.pipeline;
-    } else {
-      const { layout, descriptor } = describeEdgePipeline(device, colorFormat, sampleCount);
-      this.layout = layout;
-      this.pipeline = device.createRenderPipeline(descriptor);
-    }
-  }
-
-  private ensureOutlineResources(): { uniformBuffer: GPUBuffer; layout: GPUBindGroupLayout; pipeline: GPURenderPipeline } {
-    if (!this.outlinePipeline || !this.outlineLayout || !this.outlineUniformBuffer) {
-      this.outlineUniformBuffer = this.device.createBuffer({
-        label: 'outline-uniforms',
-        size: OUTLINE_UNIFORM_BYTES,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      });
-      this.outlineLayout = this.device.createBindGroupLayout({
-        label: 'outline-bgl',
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-          { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
-        ],
-      });
-      const outlineModule = this.device.createShaderModule({ label: 'outline-shader', code: outlineFragmentSource() });
-      this.outlinePipeline = this.device.createRenderPipeline({
-        label: 'outline-pipeline',
-        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.outlineLayout] }),
-        vertex: { module: outlineModule, entryPoint: 'vs_fullscreen' },
-        fragment: {
-          module: outlineModule,
-          entryPoint: 'fs_outline',
-          targets: [{
-            format: this.colorFormat,
-            // Premultiplied-over: the shader already returns rgb*alpha.
-            blend: {
-              color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
-            },
-          }],
-        },
-        primitive: { topology: 'triangle-list', cullMode: 'none' },
-      });
-    }
-    return { uniformBuffer: this.outlineUniformBuffer, layout: this.outlineLayout, pipeline: this.outlinePipeline };
+    this.outlineLayout = device.createBindGroupLayout({
+      label: 'outline-bgl',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+    const outlineModule = device.createShaderModule({ label: 'outline-shader', code: outlineFragmentSource() });
+    this.outlinePipeline = device.createRenderPipeline({
+      label: 'outline-pipeline',
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.outlineLayout] }),
+      vertex: { module: outlineModule, entryPoint: 'vs_fullscreen' },
+      fragment: {
+        module: outlineModule,
+        entryPoint: 'fs_outline',
+        targets: [{
+          format: colorFormat,
+          // Premultiplied-over: the shader already returns rgb*alpha.
+          blend: {
+            color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+          },
+        }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
   }
 
   encode(frame: EdgePassFrame): void {
@@ -193,18 +176,17 @@ export class EdgePass {
   /** Outline the selection/hover mask (#5390) onto `frame.targetView`. */
   encodeOutline(frame: OutlinePassFrame): void {
     if (this.destroyed) return;
-    const outline = this.ensureOutlineResources();
     packOutlineUniforms(this.outlineUniformScratch, frame.params);
-    this.device.queue.writeBuffer(outline.uniformBuffer, 0, this.outlineUniformScratch);
+    this.device.queue.writeBuffer(this.outlineUniformBuffer, 0, this.outlineUniformScratch);
 
     if (this.cachedMask !== frame.mask || this.cachedOutlineBindGroup === null) {
       this.cachedOutlineBindGroup = this.device.createBindGroup({
         label: 'outline-bg',
-        layout: outline.layout,
+        layout: this.outlineLayout,
         entries: [
           { binding: 0, resource: frame.mask.visibleView },
           { binding: 1, resource: frame.mask.allView },
-          { binding: 2, resource: { buffer: outline.uniformBuffer } },
+          { binding: 2, resource: { buffer: this.outlineUniformBuffer } },
         ],
       });
       this.cachedMask = frame.mask;
@@ -215,7 +197,7 @@ export class EdgePass {
       label: 'selection-hover-outline',
       colorAttachments: [{ view: frame.targetView, loadOp: 'load', storeOp: 'store' }],
     });
-    pass.setPipeline(outline.pipeline);
+    pass.setPipeline(this.outlinePipeline);
     pass.setBindGroup(0, this.cachedOutlineBindGroup);
     pass.draw(3, 1, 0, 0);
     pass.end();
@@ -229,10 +211,7 @@ export class EdgePass {
     this.cachedBindGroup = null;
     this.cachedDepthView = null;
     this.cachedObjectIdView = null;
-    this.outlineUniformBuffer?.destroy();
-    this.outlineUniformBuffer = null;
-    this.outlineLayout = null;
-    this.outlinePipeline = null;
+    this.outlineUniformBuffer.destroy();
     this.cachedOutlineBindGroup = null;
     this.cachedMask = null;
   }

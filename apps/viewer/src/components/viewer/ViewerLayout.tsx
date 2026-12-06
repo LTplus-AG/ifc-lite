@@ -191,11 +191,6 @@ export function ViewerLayout() {
   // start screen folds Hierarchy on top of the stored state, never into it.
   const emptyFold = useEmptyStartFold();
   const emptyStart = useIsEmptyStart();
-  // Defer expanding the start-folded panel until first geometry arrives (or load settles) so
-  // initial setLoading(true) does not force a sync panel layout thrash during WebGPU init.
-  const deferInitialExpand = useViewerStore(
-    (s) => s.loading && !s.geometryResult && !s.ifcDataStore && !s.startFoldLifted.left,
-  );
   // A lift lasts one empty session: the next time the viewer is empty, fold again.
   useEffect(() => { if (!emptyStart) useViewerStore.getState().setStartFoldLifted({ left: false, right: false }); }, [emptyStart]);
   const foldRestorePct = useRef<number | null>(null);
@@ -207,7 +202,6 @@ export function ViewerLayout() {
       if (!leftPanelCollapsed) foldRestorePct.current = panel.getSize().asPercentage;
       panel.collapse();
     } else if (!collapse && panel.isCollapsed()) {
-      if (deferInitialExpand) return;
       const restore = foldRestorePct.current;
       foldRestorePct.current = null;
       panel.expand();
@@ -218,7 +212,7 @@ export function ViewerLayout() {
         panel.resize(`${restore !== null && restore >= LEFT_PANEL_MIN_SIZE ? restore : LEFT_PANEL_DEFAULT_SIZE}%`);
       }
     }
-  }, [leftPanelCollapsed, emptyFold, deferInitialExpand]);
+  }, [leftPanelCollapsed, emptyFold]);
   const modeling = useModelHierarchyWidth(leftPanelRef, emptyFold, LEFT_PANEL_DEFAULT_SIZE);
 
   const containerRef = useRef<HTMLDivElement>(null);

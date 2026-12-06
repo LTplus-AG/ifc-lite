@@ -17,6 +17,9 @@ A chart is a **dataset** plus a **spec**. The dataset has one row per thing bein
 
 Because a bucket keeps its element ids, the bidirectional link needs no support from the chart library: a click is `bucket → ids`, a 3D pick is `ids → buckets`. The headless half is the [`@ifc-lite/charts`](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/charts) package, which the CLI and the PDF export share. Its public `Bucket.isOther?: true` flag identifies the synthetic top-N tail; consumers must use that flag instead of treating a literal category key such as `__other__` as synthetic.
 
+Applications can import the option builder and SVG renderer from `@ifc-lite/charts/render`
+when rendering is requested, while using the data utilities during startup.
+
 ## Sources and scope
 
 | Source | One row per | Columns | A bucket selects |

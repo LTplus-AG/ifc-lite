@@ -15,7 +15,7 @@
  * registers at `globalThis.__ifc_lite_viewer_store__` (store/index.ts).
  */
 
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
@@ -120,9 +120,6 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     await expect(page.getByRole('heading', { name: 'AC20-FZK-Haus.ifc', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('canvas').first()).toBeVisible();
     expect(pageErrors).toEqual([]);
-    if (process.env.VIEWER_COLD_SCREENSHOTS === '1') {
-      await page.screenshot({ path: testInfo.outputPath('cold-model.png') });
-    }
   });
 
   // One page/load shared by the steps below: the load is the expensive

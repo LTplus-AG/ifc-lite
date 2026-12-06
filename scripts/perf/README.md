@@ -8,6 +8,35 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Engine WASM size reduction & lazy extras split (`delusion/04-halve-wasm`)
+
+Splitting the single-thread engine WASM into a cold-start `pkg/` core bundle
+(`--features core`) and an on-demand `pkg-extras/` secondary bundle
+(`--features extras`: exporters, LandXML, clash, scan, PDF vector, appearance,
+and 2D/zone tools), stitched behind a lazy `initExtras()` bridge in
+`pkg/ifc-lite.{js,d.ts}` (with synchronous Node auto-initialization), combines
+with Rust code-size reductions (removing `schema_registry` and `rayon` from
+single-threaded wasm32 core, compacting `IfcType` tables, collapsing repeated
+fixed-width exact-kernel operations into generic `fixed_ops`, replacing
+`serde`/`serde-wasm-bindgen` in core bindings with direct `js_sys::Object`
+serialization, and `build-std` `optimize_for_size` + cold external leaf crate
+`-Oz`) to cut the cold-load engine WASM by well over half while keeping
+`ifc-lite-{core,geometry,processing,wasm}` at `-O3` with full Fat LTO and
+preserving `#1196/#2527` panic-location telemetry (`panic = "abort"`,
+`console_error_panic_hook`).
+
+Dead ends refuted on this branch (do not re-spike without a new mechanism):
+- Setting `opt-level = "z"` on `ifc-lite-{geometry,processing,wasm}` (even with
+  per-function `#[optimize(speed)]` overrides on hot kernels) breaks cross-crate
+  Fat LTO inlining, increases function count sharply, and regresses CSG/geometry
+  throughput on heavy models.
+- Enabling `-C panic=immediate-abort` or `-Z location-detail=none` bypasses
+  `std::panic::set_hook`, silently breaking `globalThis.__ifclite_wasm_panic`
+  source-location attribution (#1196/#2527).
+- Passing `--profile <custom>` with `strip = "none"` to `wasm-pack` leaves the
+  `name` custom section unstripped; keeping `strip = true` on `[profile.wasm-core]`
+  and `[profile.wasm-extras]` strips function names without enabling `wasm-opt`.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

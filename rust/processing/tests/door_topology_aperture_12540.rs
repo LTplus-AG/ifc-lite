@@ -7,6 +7,7 @@
 //! room B (#B), with one door in one opening.
 
 use ifc_lite_processing::door_topology::{analyze_door_topology, DoorStatus};
+use ifc_lite_processing::spatial_topology::analyze_spatial_topology;
 
 /// A box as `[x_min, x_max, y_min, y_max, z_min, z_max]`.
 type Cuboid = [f64; 6];
@@ -32,6 +33,15 @@ impl Step {
             y1 - y0
         ));
         self.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{place},#3,{:.4})", z1 - z0))
+    }
+
+    fn ring(&mut self, corners: [[f64; 2]; 4]) -> usize {
+        let mut points: Vec<_> = corners.into_iter().map(|[x, y]| {
+            self.add(format!("IFCCARTESIANPOINT(({x:.4},{y:.4}))"))
+        }).collect();
+        points.push(points[0]);
+        let refs = points.iter().map(|id| format!("#{id}")).collect::<Vec<_>>();
+        self.add(format!("IFCPOLYLINE(({}))", refs.join(",")))
     }
 
     fn shape(&mut self, kind: &str, items: &[usize]) -> usize {
@@ -182,4 +192,59 @@ fn a_throat_a_third_of_the_opening_stays_blocked_12540() {
 fn a_blind_recess_cut_from_outside_stays_blocked_12540() {
     let (status, spaces, _) = analyze(|step| step.boxes(&[[-0.5, 0.5, -0.45, 0.15, 0.0, 2.0]]));
     assert_eq!((status, spaces), (DoorStatus::BlockedAperture, None));
+}
+
+
+// The thin, distant outer ring skips cap triangulation. The mesher still emits
+// the exterior inner ring at the door, where it must stop the room probe.
+#[test]
+fn an_exterior_inner_ring_cannot_be_culled_as_a_distant_wall_12691() {
+    let (status, _, _) = analyze(|step| {
+        let outer = step.ring([[25., 0.], [125., 0.], [125., 0.005], [25., 0.005]]);
+        let inner = step.ring([[-0.75, 0.20], [-0.75, 0.23], [0.75, 0.23], [0.75, 0.20]]);
+        let profile = step.add(format!("IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#{outer},(#{inner}))"));
+        let solid = step.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#7,#3,3.)"));
+        let shape = step.shape("SweptSolid", &[solid]);
+        step.product("IFCWALL('GUID',$,'Wall',$,$,#4,SHAPE,$,.PARTITIONING.)", shape);
+        step.boxes(&[[-0.5, 0.5, -0.05, 0.25, 0.0, 2.0]])
+    });
+    assert_eq!(status, DoorStatus::Unresolved);
+}
+
+// A refused metre scale prevents meshing. The IDs and authored association
+// still provide evidence about the door and rooms.
+#[test]
+fn a_refused_length_unit_keeps_topology_evidence_12691() {
+    let mut step = Step(Vec::new());
+    let shape = step.boxes(&[[-0.5, 0.5, -0.05, 0.25, 0.0, 2.0]]);
+    let (model, [door, a, b]) = step.door_between_rooms(shape);
+    let model = model.replace(
+        "ENDSEC;
+END-ISO-10303-21;",
+        &format!(
+            "#9901=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+             #9902=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+             #9903=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E400),#9901);
+             #9904=IFCCONVERSIONBASEDUNIT(#9902,.LENGTHUNIT.,'LINK',#9903);
+             #9905=IFCUNITASSIGNMENT((#9904));
+             #9906=IFCPROJECT('000000000000000000proj',$,'Project',$,$,$,$,(#8),#9905);
+             #9907=IFCRELSPACEBOUNDARY('000000000000000000bndr',$,$,$,#{a},#{door},$,.PHYSICAL.,.INTERNAL.);
+             ENDSEC;
+END-ISO-10303-21;"
+        ),
+    );
+    let bytes = model.as_bytes();
+    for graph in [
+        analyze_door_topology(bytes, 1_000_000),
+        analyze_spatial_topology(bytes, 1_000_000).doors,
+    ] {
+        assert_eq!(graph.spaces, [a as u32, b as u32]);
+        assert_eq!(graph.unavailable_spaces, graph.spaces);
+        assert_eq!(graph.doors.len(), 1);
+        let row = &graph.doors[0];
+        assert_eq!(row.door, door as u32);
+        assert_eq!(row.status, DoorStatus::UnusableOpening);
+        assert_eq!(row.authored_boundaries.len(), 1);
+        assert_eq!(row.authored_boundaries[0].space, a as u32);
+    }
 }

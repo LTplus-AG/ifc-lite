@@ -130,10 +130,10 @@ export function useSelectedSweptDisks(enabled: boolean, modelKeys?: SourceModelK
       `product #${ref.expressId}: created in the overlay; no authored swept-disk source is available`,
     ] }));
     // frame and shown change when placement or visibility changes without a new models map.
-    return { grouped, createdInOverlay, diagnostics, priorityMissing, models: snapshot.models, legacyStore, frame, shown };
+    return { token: {}, grouped, createdInOverlay, diagnostics, priorityMissing, models: snapshot.models, legacyStore, frame, shown };
   }, [enabled, frame, shown, legacyStore, selectedIds, primaryId, selectedRefs, primaryRef, highlightedSegment,
     hidden, isolated, classFilter, lensHidden]);
-  const [settled, setSettled] = useState<{ request: typeof request; result: SelectedSweptDisksState }>();
+  const [settled, setSettled] = useState<{ token: object; result: SelectedSweptDisksState }>();
   const committed = useRef<typeof request>(null);
   useLayoutEffect(() => {
     committed.current = request;
@@ -143,12 +143,12 @@ export function useSelectedSweptDisks(enabled: boolean, modelKeys?: SourceModelK
 
   useEffect(() => {
     if (!request) return;
-    const { grouped, createdInOverlay, diagnostics, priorityMissing, models, legacyStore } = request;
+    const { token, grouped, createdInOverlay, diagnostics, priorityMissing, models, legacyStore } = request;
     if (priorityMissing) useViewerStore.getState().setSelectedDirectrixSegment(null);
     if (grouped.size === 0) return;
     let active = true;
     const publish = (result: SelectedSweptDisksState) => {
-      if (active && current()) setSettled({ request, result });
+      if (active && current()) setSettled({ token, result });
     };
     void loadSelectedSourceGroups(grouped, async (modelId, ids) => {
       const model = models.get(modelId) ?? (modelId === 'legacy' && legacyStore
@@ -170,7 +170,7 @@ export function useSelectedSweptDisks(enabled: boolean, modelKeys?: SourceModelK
 
   const result = !request ? EMPTY : request.grouped.size === 0
     ? { items: request.createdInOverlay, loading: false, error: request.diagnostics.join('; ') || null, current }
-    : settled?.request === request ? settled.result : { items: [], loading: true, error: null, current };
+    : settled?.token === request.token ? settled.result : { items: [], loading: true, error: null, current };
   const mutationVersion = useViewerStore((state) => state.mutationVersion);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the version is what a set gained or lost changes.
   return useMemo(() => withoutMeasuredOverlayItems(useViewerStore.getState(), result), [result, mutationVersion]);

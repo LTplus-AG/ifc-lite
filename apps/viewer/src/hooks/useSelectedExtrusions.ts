@@ -64,17 +64,17 @@ export function useSelectedExtrusions(enabled: boolean): SelectedExtrusionsState
       occurrences: [], lengthUnitScale: 1,
       diagnostics: [`product #${ref.expressId}: created in the overlay; no authored extrusion source is available`],
     } }));
-    return { grouped, overlayItems, diagnostics, models, legacyStore };
+    return { token: {}, grouped, overlayItems, diagnostics, models, legacyStore };
   }, [enabled, models, legacyStore, selectedIds, primaryId, selectedRefs, primaryRef,
     hidden, isolated, classFilter, lensHidden]);
-  const [settled, setSettled] = useState<{ request: typeof request; result: SelectedExtrusionsState }>();
+  const [settled, setSettled] = useState<{ token: object; result: SelectedExtrusionsState }>();
 
   useEffect(() => {
     if (!request || request.grouped.size === 0) return;
     let active = true;
-    const { grouped, overlayItems, diagnostics, models, legacyStore } = request;
+    const { token, grouped, overlayItems, diagnostics, models, legacyStore } = request;
     const publish = (result: SelectedExtrusionsState) => {
-      if (active) setSettled({ request, result });
+      if (active) setSettled({ token, result });
     };
     void loadSelectedSourceGroups(grouped, async (modelId, ids) => {
       const model = models.get(modelId) ?? (modelId === 'legacy' && legacyStore
@@ -97,7 +97,7 @@ export function useSelectedExtrusions(enabled: boolean): SelectedExtrusionsState
 
   const result = !request ? EMPTY : request.grouped.size === 0
     ? { items: request.overlayItems, loading: false, error: request.diagnostics.join('; ') || null }
-    : settled?.request === request ? settled.result : LOADING;
+    : settled?.token === request.token ? settled.result : LOADING;
   const mutationVersion = useViewerStore((state) => state.mutationVersion);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the version is what a set gained or lost changes.
   return useMemo(() => withoutMeasuredOverlayItems(useViewerStore.getState(), result), [result, mutationVersion]);

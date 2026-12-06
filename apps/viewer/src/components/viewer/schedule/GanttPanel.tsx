@@ -103,22 +103,28 @@ export function GanttPanel() {
     && (extracted.status === 'failed' || extracted.extraction.hasSchedule);
 
   useEffect(() => {
+    const state = useViewerStore.getState();
     if (!extracted) {
-      if (useViewerStore.getState().scheduleData) setScheduleData(null);
+      if (state.scheduleData) setScheduleData(null);
       return;
     }
-    // A streaming refresh must preserve an edited or generated schedule for the same source.
+    const modelId = [...state.models].find(([, model]) => model.ifcDataStore === activeStore)?.[0]
+      ?? resolveScheduleSourceModelId(state.models, activeModelId, '__legacy__');
+    const hasPendingSchedule = !!state.scheduleData
+      && (state.scheduleIsEdited || state.scheduleData.tasks.some(task => !task.expressId || task.expressId <= 0));
+    const keepPending = hasPendingSchedule && state.scheduleSourceModelId === modelId;
+    // A commit that landed after this extraction was computed still owns the schedule.
     if (extracted.status === 'failed') {
       console.warn('[GanttPanel] Failed to extract schedule', extracted.error);
-      if (!extracted.keepPending) setScheduleData(null);
-    } else if (!extracted.keepPending) {
-      if (shouldApplyExtractedSchedule(extracted.extraction, extracted.hasPendingSchedule)) {
+      if (!keepPending) setScheduleData(null);
+    } else if (!keepPending) {
+      if (shouldApplyExtractedSchedule(extracted.extraction, hasPendingSchedule)) {
         setScheduleData(extracted.extraction);
-      } else if (!extracted.hasPendingSchedule) {
+      } else if (!hasPendingSchedule) {
         setScheduleData(null);
       }
     }
-  }, [extracted, setScheduleData]);
+  }, [extracted, setScheduleData, activeStore, activeModelId]);
 
   // Drive the 3D viewport's hidden-entity set from the playback clock.
   // Registers the 'animation' overlay layer; the single compositor mounted

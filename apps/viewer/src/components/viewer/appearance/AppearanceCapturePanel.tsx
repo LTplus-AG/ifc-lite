@@ -118,8 +118,9 @@ export function AppearanceCapturePanel() {
     void decoding.then(() => { if (live) setImagesSettled(count => count + 1); });
     return () => { live = false; };
   }, [candidateKey]);
-  // Abort an in-flight create when the surface changes, and when the panel unmounts.
-  useLayoutEffect(() => () => { operation.current?.abort(); operation.current = null; }, [candidateKey]);
+  // Abort an in-flight create when the surface changes. Leave ownership in place so
+  // that create's finally can clear busy; clearing it here left the panel disabled.
+  useLayoutEffect(() => () => { operation.current?.abort(); }, [candidateKey]);
   const regionMesh = candidate?.mesh;
   const seenRegion = useRef<{ mesh: typeof regionMesh; triangles: number[] } | null>(null);
   if (!seenRegion.current || seenRegion.current.mesh !== regionMesh || seenRegion.current.triangles !== triangles) {

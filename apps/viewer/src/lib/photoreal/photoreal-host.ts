@@ -174,7 +174,8 @@ export function photorealExportLimits(): PhotorealExportLimits | null {
 
 /**
  * Render a fixed-size still of the current view (#12437), starting Render
- * mode first if it is off. The viewport keeps its own Render image.
+ * mode first if it is off. The viewport keeps its own Render image unless the
+ * still commits changes it lacks, which restarts the viewport's trace.
  */
 export async function exportPhotorealStill(
   size: PhotorealExportSize,

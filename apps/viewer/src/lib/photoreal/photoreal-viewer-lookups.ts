@@ -81,9 +81,10 @@ function editKind(type: string | undefined, newType: string | undefined): Materi
   return kind === 'IFCMATERIAL' && retypedKind === undefined ? 'names' : 'links';
 }
 
-const NAMELESS_CHANGES = new Set<EffectiveChange['kind']>(
+/** Changes that move no material name or link. */
+const INERT_CHANGES = new Set<EffectiveChange['kind']>(
   ['property', 'quantity', 'pset-added', 'pset-deleted', 'qset-added', 'qset-deleted']);
-const keepsName = ({ kind, name }: EffectiveChange) => NAMELESS_CHANGES.has(kind) || (kind === 'attribute' && name === 'Description');
+const inert = ({ kind, name }: EffectiveChange) => INERT_CHANGES.has(kind) || (kind === 'attribute' && name === 'Description');
 
 interface MaterialEditState {
   edits: MaterialEdits;
@@ -97,7 +98,7 @@ function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): M
   const retyped = view.getTypeMutations();
   let links = false;
   for (const change of view.getEffectiveChanges()) {
-    if (keepsName(change)) continue;
+    if (inert(change)) continue;
     const { entityId } = change;
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
     const kind = editKind(store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,

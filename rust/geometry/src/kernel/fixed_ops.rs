@@ -48,7 +48,6 @@ fn sub3<const K: usize>(a: &V3<K>, b: &V3<K>) -> Option<V3<K>> {
     Some([sub(a[0], b[0])?, sub(a[1], b[1])?, sub(a[2], b[2])?])
 }
 
-#[inline(never)]
 fn cross<const K: usize>(u: &V3<K>, v: &V3<K>) -> Option<V3<K>> {
     Some([
         sub(mul(u[1], v[2])?, mul(u[2], v[1])?)?,
@@ -57,7 +56,6 @@ fn cross<const K: usize>(u: &V3<K>, v: &V3<K>) -> Option<V3<K>> {
     ])
 }
 
-#[inline(never)]
 fn det3<const K: usize>(u: &V3<K>, v: &V3<K>, w: &V3<K>) -> Option<FixedInt<K>> {
     let m0 = sub(mul(v[1], w[2])?, mul(v[2], w[1])?)?;
     let m1 = sub(mul(v[2], w[0])?, mul(v[0], w[2])?)?;
@@ -86,7 +84,6 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
     }
 }
 
-#[inline(never)]
 fn lpi_lambda<const K: usize>(l: &Lpi, scale: f64) -> Option<(V3<K>, FixedInt<K>)> {
     let p = vec(l.p, scale)?;
     let q = vec(l.q, scale)?;
@@ -105,7 +102,6 @@ fn lpi_lambda<const K: usize>(l: &Lpi, scale: f64) -> Option<(V3<K>, FixedInt<K>
     Some(([lx, ly, lz], d))
 }
 
-#[inline(never)]
 fn tpi_lambda<const K: usize>(t: &Tpi, scale: f64) -> Option<(V3<K>, FixedInt<K>)> {
     let plane = |pl: &[[f64; 3]; 3]| -> Option<(V3<K>, FixedInt<K>)> {
         let a = vec(pl[0], scale)?;
@@ -131,7 +127,6 @@ fn tpi_lambda<const K: usize>(t: &Tpi, scale: f64) -> Option<(V3<K>, FixedInt<K>
     Some(([cramer(0)?, cramer(1)?, cramer(2)?], d))
 }
 
-#[inline(never)]
 pub(super) fn lambda_of<const K: usize>(
     p: &ImplicitPoint,
     scale: f64,

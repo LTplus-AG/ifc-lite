@@ -138,12 +138,6 @@ opt-level = "z"
 opt-level = "z"
 [profile.wasm-core.package.fdeflate]
 opt-level = "z"
-[profile.wasm-core.package.num-bigint]
-opt-level = "z"
-[profile.wasm-core.package.num-rational]
-opt-level = "z"
-[profile.wasm-core.package.bnum]
-opt-level = "z"
 [profile.wasm-core.package.sha2]
 opt-level = "z"
 [profile.wasm-core.package.regex]

@@ -71,7 +71,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const L = PHOTOREAL_LIMITS;
   const { samples, bounces } = PHOTOREAL_QUALITY_PRESETS[settings.quality];
   const hostHasHeader = useContext(PanelHostHeaderContext);
-  useRenderAutoStart(available);
+  const settleAutoStart = useRenderAutoStart(available);
 
   return (
     <div className="flex h-full flex-col">
@@ -85,7 +85,10 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
           variant={requested ? 'outline' : 'default'}
           size="sm"
           disabled={!requested && !available}
-          onClick={() => { if (photorealRequested()) stopPhotorealLazily(); else void requestPhotorealStart(); }}
+          onClick={() => {
+            settleAutoStart();
+            if (photorealRequested()) stopPhotorealLazily(); else void requestPhotorealStart();
+          }}
           className="h-7 gap-1.5 px-2.5 font-semibold"
         >
           {requested ? <Square className="h-3 w-3 fill-current" aria-hidden /> : <Play className="h-3 w-3 fill-current" aria-hidden />}

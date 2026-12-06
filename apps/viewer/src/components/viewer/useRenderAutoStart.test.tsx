@@ -5,6 +5,7 @@
 import '@/test/setup-dom.js';
 import { after, afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { act, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { cleanup, render } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -13,7 +14,13 @@ import { useRenderAutoStart } from './useRenderAutoStart.js';
 
 const originalState = useViewerStore.getState();
 after(() => { useViewerStore.setState(originalState, true); });
-afterEach(() => { cleanup(); __resetPhotorealStartForTests(); });
+afterEach(async () => {
+  cleanup();
+  // An unmounted panel stops rendering one tick later; let that land here,
+  // not inside the next test.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  __resetPhotorealStartForTests();
+});
 
 function Probe({ available }: { available: boolean }) {
   useRenderAutoStart(available);
@@ -45,6 +52,36 @@ describe('Render panel automatic start (#12386)', () => {
     notePhotorealPanelOpening();
     render(<Probe available />);
     // The hold cleared the mark, so this is the panel's own start request.
+    assert.equal(photorealRequested(), true);
+  });
+
+  it('ends the automatic start once the panel button is used, even if that choice never rendered', async () => {
+    useViewerStore.setState(fixtureModels(fixtureModel('m1')));
+    const panel: { makeAvailable?: () => void; settle?: () => void } = {};
+    function Switchable() {
+      const [available, setAvailable] = useState(false);
+      panel.makeAvailable = () => setAvailable(true);
+      panel.settle = useRenderAutoStart(available);
+      return null;
+    }
+    render(<Switchable />);
+    // A manual Render then Stop while that start was loading: nothing rendered.
+    panel.settle?.();
+    act(() => { panel.makeAvailable?.(); });
+    assert.equal(photorealRequested(), false, 'the automatic start does not come back');
+  });
+
+  it('still starts on its own in the same situation without a button press', async () => {
+    useViewerStore.setState(fixtureModels(fixtureModel('m1')));
+    const panel: { makeAvailable?: () => void } = {};
+    function Switchable() {
+      const [available, setAvailable] = useState(false);
+      panel.makeAvailable = () => setAvailable(true);
+      useRenderAutoStart(available);
+      return null;
+    }
+    render(<Switchable />);
+    act(() => { panel.makeAvailable?.(); });
     assert.equal(photorealRequested(), true);
   });
 });

@@ -15,8 +15,12 @@ import { holdPhotoreal, photorealActive, photorealRequested, requestPhotorealSta
  * or failed for another reason is not repeated, so Stop stays stopped while
  * the panel is open. Leaving the panel, however it closes or moves, stops
  * rendering.
+ *
+ * Returns `settle`: the panel's own Render/Stop button calls it, so a manual
+ * choice always ends the automatic start, even when that choice never
+ * reached rendering (a Stop while a manual start was still loading).
  */
-export function useRenderAutoStart(available: boolean): void {
+export function useRenderAutoStart(available: boolean): () => void {
   const models = useViewerStore((state) => state.models);
   // Instanced-only models carry their geometry here too, with no meshes.
   const geometry = useViewerStore((state) => state.geometryResult);
@@ -55,4 +59,5 @@ export function useRenderAutoStart(available: boolean): void {
       else start.done = true;
     });
   }, [start, active, available, models, geometry, hidden, isolated, retry]);
+  return () => { start.done = true; };
 }

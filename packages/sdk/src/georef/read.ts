@@ -162,7 +162,7 @@ export function fromGeoreferenceInfo(
     state.ProjectedCRS = compact({
       type,
       expressId: livePropertySets ? undefined : crs.id,
-      Name: fromSet && !crs.name.trim() ? undefined : crs.name,
+      Name: crs.name,
       Description: crs.description,
       GeodeticDatum: crs.geodeticDatum,
       VerticalDatum: crs.verticalDatum,

@@ -78,7 +78,7 @@ struct Params {
   totalVerts: u32,
   descCount: u32,
   strideX: u32,
-  _pad: u32,
+  patchWordOff: u32,
 }
 struct Desc {
   srcVertOff: u32,
@@ -88,7 +88,7 @@ struct Desc {
   offX: f32,
   offY: f32,
   offZ: f32,
-  mode: u32,
+  modeAndDelta: u32, // low 2 bits = mode (0 dict, 1 raw, 2 i5x3 ULP, 3 i10x3 ULP); high 30 bits = deltaWordOff
 }
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> descs: array<Desc>;
@@ -128,6 +128,19 @@ fn oct16ToOct8(packed: u32) -> u32 {
   return (bx << 8u) | by;
 }
 
+fn floatToOrd(f: f32) -> u32 {
+  let u = bitcast<u32>(f);
+  return select(u | 0x80000000u, ~u, (u & 0x80000000u) != 0u);
+}
+
+fn ordToFloatBits(o: u32) -> u32 {
+  return select(~o, o & 0x7fffffffu, (o & 0x80000000u) != 0u);
+}
+
+fn applyUlp(f: f32, delta: i32) -> u32 {
+  return ordToFloatBits(floatToOrd(f) + bitcast<u32>(delta));
+}
+
 @compute @workgroup_size(64)
 fn expand_quantized(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.y * params.strideX + gid.x;
@@ -135,7 +148,7 @@ fn expand_quantized(@builtin(global_invocation_id) gid: vec3<u32>) {
   let d = findDesc(i);
   let local = i - d.dstOff;
   let outBase = i * 3u;
-  if (d.mode == 1u) {
+  if ((d.modeAndDelta & 3u) == 1u) {
     let r = (d.srcVertOff + local) * 2u;
     dst[outBase] = rawVerts[r];
     dst[outBase + 1u] = rawVerts[r + 1u];
@@ -162,7 +175,8 @@ fn expand_f32(@builtin(global_invocation_id) gid: vec3<u32>) {
   let d = findDesc(i);
   let local = i - d.dstOff;
   let outBase = i * 7u;
-  if (d.mode == 1u) {
+  let mode = d.modeAndDelta & 3u;
+  if (mode == 1u) {
     let r = (d.srcVertOff + local) * 4u;
     let n = unpackOct16ToVec3(rawVerts[r + 3u]);
     dst[outBase] = rawVerts[r];
@@ -179,13 +193,34 @@ fn expand_f32(@builtin(global_invocation_id) gid: vec3<u32>) {
   let py = bitcast<f32>(dictVerts[s + 1u]) + d.offY;
   let pz = bitcast<f32>(dictVerts[s + 2u]) + d.offZ;
   let n = unpackOct16ToVec3(dictVerts[s + 3u]);
-  dst[outBase] = bitcast<u32>(px);
-  dst[outBase + 1u] = bitcast<u32>(py);
-  dst[outBase + 2u] = bitcast<u32>(pz);
+  if (mode == 2u) {
+    let dw = rawVerts[(d.modeAndDelta >> 2u) + (local >> 1u)];
+    let p = select(dw & 0xffffu, dw >> 16u, (local & 1u) != 0u);
+    dst[outBase] = applyUlp(px, i32(p & 31u) - 15);
+    dst[outBase + 1u] = applyUlp(py, i32((p >> 5u) & 31u) - 15);
+    dst[outBase + 2u] = applyUlp(pz, i32((p >> 10u) & 31u) - 15);
+  } else if (mode == 3u) {
+    let p = rawVerts[(d.modeAndDelta >> 2u) + local];
+    dst[outBase] = applyUlp(px, i32(p & 1023u) - 511);
+    dst[outBase + 1u] = applyUlp(py, i32((p >> 10u) & 1023u) - 511);
+    dst[outBase + 2u] = applyUlp(pz, i32((p >> 20u) & 1023u) - 511);
+  } else {
+    dst[outBase] = bitcast<u32>(px);
+    dst[outBase + 1u] = bitcast<u32>(py);
+    dst[outBase + 2u] = bitcast<u32>(pz);
+  }
   dst[outBase + 3u] = bitcast<u32>(n.x);
   dst[outBase + 4u] = bitcast<u32>(n.y);
   dst[outBase + 5u] = bitcast<u32>(n.z);
   dst[outBase + 6u] = d.entityLane;
+}
+
+@compute @workgroup_size(64)
+fn patch_words(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.totalVerts) { return; }
+  let base = params.patchWordOff + i * 2u;
+  dst[rawVerts[base]] = rawVerts[base + 1u];
 }
 `;
 

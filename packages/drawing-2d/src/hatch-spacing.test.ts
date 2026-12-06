@@ -4,9 +4,9 @@
 
 /**
  * Hatch spacing is a PAPER dimension: `HatchPattern.spacing` is in millimetres
- * on the printed sheet, so the line hatch (HatchGenerator, rendered as <line>
- * elements) and the SVG pattern fill (<pattern> defs) must both come out at the
- * same paper spacing at every drawing scale.
+ * on the printed sheet, so the line hatch (HatchGenerator, behind
+ * `generateHatching`) and the SVG pattern fill (<pattern> defs) must both come
+ * out at the same paper spacing at every drawing scale.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -64,13 +64,6 @@ function minPerpendicularGap(lines: number[][]): number {
   return gap;
 }
 
-function svgHatchLines(svg: string): number[][] {
-  const out: number[][] = [];
-  const re = /<line x1="([-\d.e]+)" y1="([-\d.e]+)" x2="([-\d.e]+)" y2="([-\d.e]+)"\s+stroke="#[0-9A-Fa-f]+" stroke-width="[\d.]+" stroke-linecap="butt"/g;
-  for (const m of svg.matchAll(re)) out.push([+m[1], +m[2], +m[3], +m[4]]);
-  return out;
-}
-
 describe('hatch spacing is paper millimetres', () => {
   const documented = getHatchPattern('IfcWall').spacing;
 
@@ -84,13 +77,12 @@ describe('hatch spacing is paper millimetres', () => {
       expect(lines.length).toBeGreaterThan(10);
     });
 
-    it(`exported SVG hatch lines and pattern fill agree at ${documented} mm at 1:${scale}`, () => {
+    it(`exported SVG hatches the cut with a ${documented} mm pattern tile at 1:${scale}`, () => {
+      // The SVG hatches through the pattern fill alone (#12641), so its tile carries the spacing.
       const svg = exportToSVG(drawingAt(scale));
-      const hatch = svgHatchLines(svg);
-      expect(hatch.length).toBeGreaterThan(10);
-      expect(minPerpendicularGap(hatch)).toBeCloseTo(documented, 2);
       const m = svg.match(/<pattern id="hatch-diagonal"[^>]*width="([\d.]+)"/);
       expect(Number(m?.[1])).toBeCloseTo(documented, 6);
+      expect(svg).toContain('fill="url(#hatch-diagonal)"');
     });
   }
 });

@@ -134,6 +134,9 @@ export function splitProblems(text) {
   const out = [];
   const missing = SPLIT_JOBS.filter((id) => jobBlock(text, id) === null);
   if (missing.length > 0) return [`${WORKFLOW}: the native-adapter split is partial; missing job(s) ${missing.join(', ')} (scripts/lib/native-adapter-split.mjs)`];
+  for (const retired of ['na-split-judge', 'na-split-compare']) {
+    if (jobBlock(text, retired) !== null) out.push(`${WORKFLOW}: retired shadow job ${retired} must be removed now that ${SPLIT_JUDGE} is the verdict`);
+  }
   const lanes = LANES.map((l) => l.lane);
   if (lanes.length !== 18 || new Set(lanes).size !== 18) out.push(`${WORKFLOW}: LANES must name exactly 18 judged lanes, got ${lanes.join(' ')}`);
   for (const id of SPLIT_JOBS) {

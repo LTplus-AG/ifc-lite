@@ -654,3 +654,11 @@ test('the judge step must carry NEEDS_JSON, if: always(), and no continue-on-err
   );
   assert.ok(audit(splitStep).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
 });
+
+test('reintroducing a retired shadow job into geometry-platform.yml is reported', (context) => {
+  for (const retired of ['na-split-judge', 'na-split-compare']) {
+    const root = copyTree(context);
+    mutate(root, (t) => t.replace('\n  native-corpus:\n', `\n  ${retired}:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n\n  native-corpus:\n`));
+    assert.ok(audit(root).some((f) => f.includes(`retired shadow job ${retired}`)));
+  }
+});

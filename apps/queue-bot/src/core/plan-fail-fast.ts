@@ -128,16 +128,15 @@ function handleRunEarlyFailure(ctx: PlanContext, b: BatchMemory, early: EarlyFai
     // spend log excerpts on unread jobs, and still classify distinct failures in the same run.
     if (prior.failedJobs === undefined) return 'keep';
     markEarlyChecked(b, early, prior.failedJobs);
-    const covered = new Set(prior.failedJobs);
-    const fresh = readJobs.filter((j) => !covered.has(j.name) && !isEarlyChecked(b, early, j.name));
+    const fresh = readJobs.filter((j) => !isEarlyChecked(b, early, j.name));
     if (fresh.length === 0) return 'keep';
-    return judgeJobs(ctx, b, early, fresh, key, note, prior.failedJobs);
+    return judgeJobs(ctx, b, early, fresh, key, note);
   }
   if (prior || readJobs.length === 0) return 'keep';
 
   const unchecked = readJobs.filter((j) => !isEarlyChecked(b, early, j.name));
   if (unchecked.length === 0) return 'keep';
-  return judgeJobs(ctx, b, early, unchecked, key, note, []);
+  return judgeJobs(ctx, b, early, unchecked, key, note);
 }
 
 function runKeyFor(early: EarlyFailure): string {
@@ -163,7 +162,6 @@ function judgeJobs(
   jobs: readonly JobState[],
   key: string,
   note: string,
-  covered: readonly string[],
 ): FailureOutcome {
   const cls = classifyBatch(jobs, ctx.policy);
   if (cls.class !== 'pr' && cls.class !== 'unknown') {
@@ -174,7 +172,7 @@ function judgeJobs(
 
   const hp = ctx.policy.hooks.classifyUnknown;
   const culprit = b.entries.find((e) => !e.merged);
-  const failedJobs = [...new Set([...covered, ...jobs.map((j) => j.name)])].sort();
+  const failedJobs = [...new Set(jobs.map((j) => j.name))].sort();
   // Kill switch on: nobody can answer, the default applies now.
   if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
     if (verdictClass(hp.default) !== 'pr') {

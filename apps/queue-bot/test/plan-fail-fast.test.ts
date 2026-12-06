@@ -112,7 +112,7 @@ describe('fail fast: an early unknown failure', () => {
     expect(r.memory.decisions).toEqual([expect.objectContaining({ id: 'd-0002', answer: null })]);
     expect(r.memory.batches[0].failures?.['early:100#1']).toMatchObject({
       decisionId: 'd-0002',
-      failedJobs: ['Docs site build (mkdocs --strict)', 'Node guards'],
+      failedJobs: ['Node guards'],
     });
   });
 
@@ -387,6 +387,27 @@ describe('fail fast: never early', () => {
     expect(kinds(final.actions)).toContain('requestDecision');
     expect(kinds(final.actions)).not.toContain('rerunFailed');
     expect(final.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
+
+  it('does not mark an earlier flake job covered by a later infra decision so completion asks fresh instead of tripping breaker', () => {
+    const infraPolicy = failFastPolicy((p) => {
+      p.failure.infraBreakerConsecutive = 1;
+    });
+    const { second } = answered('flake');
+    const tick3 = step(world({ policy: infraPolicy, now: T0 + 120_000, prs: [p1], runs: [running([unknownJob, realJob])], memory: second.memory }));
+    expect(tick3.memory.batches[0].failures?.['early:100#1']).toMatchObject({ decisionId: 'd-0002', failedJobs: ['Node guards'] });
+
+    const m = structuredClone(tick3.memory);
+    m.decisions[0].answer = 'infra';
+    const tick4 = step(world({ policy: infraPolicy, now: T0 + 180_000, prs: [p1], runs: [running([unknownJob, realJob])], memory: m }));
+    expect(tick4.memory.batches).toHaveLength(1);
+
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob, realJob], { runId: 100 });
+    const tick5 = step(world({ policy: infraPolicy, now: T0 + 240_000, prs: [p1], runs: [done], memory: tick4.memory }));
+    expect(kinds(tick5.actions)).not.toContain('pause');
+    expect(tick5.memory.pause.safety).toBeNull();
+    expect(kinds(tick5.actions)).toContain('requestDecision');
+    expect(tick5.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0003' });
   });
 });
 

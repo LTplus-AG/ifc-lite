@@ -10,9 +10,10 @@
 //! using the validated byte-offset handoff protocol from `parallel_scan::native`.
 
 use super::super::entity_index::{IndexBuilder, ProcessingIndex};
-use super::{is_texture_map_keyword, Scan};
+use super::super::ProcessingRequest;
+use super::{finish_scan, is_texture_map_keyword, Scan, ScanOutput};
 use crate::scan::ScanClass;
-use ifc_lite_core::EntityScanner;
+use ifc_lite_core::{EntityDecoder, EntityScanner};
 use rayon::prelude::*;
 
 const PARALLEL_MIN_BYTES: usize = 8 * 1024 * 1024;
@@ -108,14 +109,16 @@ fn scan_shard<'a>(
     }
 }
 
-/// Parallel shard scan + exact file-order stitch into `scan`. Returns the built
-/// `ProcessingIndex` when an inline index was requested.
+/// Parallel shard scan + exact file-order stitch into a fresh `Scan`. Returns
+/// the finalized `(ScanOutput, Option<ProcessingIndex>)`.
 #[inline(never)]
 pub(super) fn scan_entities_parallel<'a>(
     content: &'a [u8],
-    scan: &mut Scan<'a, '_>,
+    req: &'a ProcessingRequest,
+    decoder: &mut EntityDecoder<'_>,
     inline_index: Option<IndexBuilder>,
-) -> Option<ProcessingIndex> {
+) -> (ScanOutput, Option<ProcessingIndex>) {
+    let mut scan = Scan::new(content, req, decoder, None, Some(false));
     let len = content.len();
     let n_chunks = rayon::current_num_threads()
         .min((len / MIN_CHUNK_BYTES).max(1))
@@ -196,7 +199,7 @@ pub(super) fn scan_entities_parallel<'a>(
 
     ifc_lite_core::report_scan_diagnostics(refused, malformed);
 
-    if let Some(builder) = hash_builder {
+    let index = if let Some(builder) = hash_builder {
         Some(builder.finish())
     } else if use_compact {
         if compact_rows.len() > compact_max_rows {
@@ -212,5 +215,6 @@ pub(super) fn scan_entities_parallel<'a>(
         }
     } else {
         None
-    }
+    };
+    finish_scan(scan, index)
 }

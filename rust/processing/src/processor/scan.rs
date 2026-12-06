@@ -46,7 +46,8 @@ impl EntityJob {
 mod parallel;
 
 /// Cheap length-guarded check for `IfcIndexedTriangleTextureMap` so untextured
-/// files skip `build_texture_index`'s full-file scan (#961).
+/// large files skip `build_texture_index`'s full-file scan (#961).
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
 pub(super) fn is_texture_map_keyword(type_name: &str) -> bool {
     type_name.len() == 28 && ifc_lite_core::keyword_eq(type_name, "IFCINDEXEDTRIANGLETEXTUREMAP")
@@ -68,8 +69,9 @@ pub(super) struct ScanOutput {
     pub(super) building_entity_pos: Option<(usize, usize)>,
     /// F2 (#8341): type records dropped from the type plan, distinct, ascending.
     pub(super) omitted_type_records: Vec<u32>,
-    /// Whether any `IfcIndexedTriangleTextureMap` entity was seen during the scan.
-    pub(super) has_texture_maps: bool,
+    /// Whether the parallel large-file scan observed any `IfcIndexedTriangleTextureMap`.
+    /// `None` on the serial `< 8 MiB` scan (delegates to `build_texture_index`).
+    pub(super) has_texture_maps: Option<bool>,
 }
 
 /// The scan loop's state: what it reads, what it fills, and the inline index.
@@ -90,76 +92,34 @@ pub(super) fn scan_entities(
     decoder: &mut EntityDecoder,
     inline_index: Option<IndexBuilder>,
 ) -> (ScanOutput, Option<ProcessingIndex>) {
-    let out = ScanOutput {
-        entity_jobs: Vec::with_capacity((content.len() / 512).clamp(16, 2000)),
-        // Styled items / indexed colour maps / material chain / voids / fills /
-        // aggregates are span-stashed during the scan and resolved afterwards by
-        // the SHARED resolver (`crate::prepass::resolve_prepass`) — the exact code
-        // the browser prepasses run, so the #858/#913-class resolution drift
-        // cannot recur.
-        prepass_spans: crate::prepass::PrepassSpans::default(),
-        project_id: None,
-        presentation_layer_by_assigned_id: FxHashMap::default(),
-        rel_defines_spans: Vec::new(),
-        georeferencing_candidates: Vec::new(),
-        // #1623 Phase 2 don't-bake plan (built only when `enable_instancing`):
-        // `IfcRepresentationMap` id ⇒ (occurrence count, min IfcMappedItem express id).
-        // The min-id occurrence is the deterministic template that materializes; the
-        // rest instance against it. Filtered to count >= 2 after the scan.
-        mapped_item_plan: FxHashMap::default(),
-        quick: req.features.quick_metadata_bootstrap.then(QuickCollector::new),
-        total_entities: 0,
-        site_entity_pos: None,
-        building_entity_pos: None,
-        omitted_type_records: Vec::new(),
-        has_texture_maps: false,
-    };
     #[cfg(not(target_arch = "wasm32"))]
-    let (use_parallel, scan_inline, parallel_inline) = {
-        let use_parallel = parallel::eligible(
-            content,
-            req.features.quick_metadata_bootstrap,
-            req.features.presentation_layers,
-        );
-        if use_parallel {
-            (true, None, inline_index)
-        } else {
-            (false, inline_index, None)
-        }
-    };
-    #[cfg(target_arch = "wasm32")]
-    let scan_inline = inline_index;
-
-    let mut scan = Scan {
+    if parallel::eligible(
         content,
-        req,
-        decoder,
-        inline_index: scan_inline,
-        out,
-        discovery: crate::discovery::Discovery::new(req.instancing),
-    };
+        req.features.quick_metadata_bootstrap,
+        req.features.presentation_layers,
+    ) {
+        return parallel::scan_entities_parallel(content, req, decoder, inline_index);
+    }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    let index = if use_parallel {
-        parallel::scan_entities_parallel(content, &mut scan, parallel_inline)
-    } else {
-        let mut scanner = EntityScanner::new(content);
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            scan.visit(id, type_name, start, end);
-        }
-        // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
-        ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
-        scan.inline_index.take().map(IndexBuilder::finish)
-    };
-    #[cfg(target_arch = "wasm32")]
-    let index = {
-        let mut scanner = EntityScanner::new(content);
-        while let Some((id, type_name, start, end)) = scanner.next_entity() {
-            scan.visit(id, type_name, start, end);
-        }
-        ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
-        scan.inline_index.take().map(IndexBuilder::finish)
-    };
+    let mut scan = Scan::new(content, req, decoder, inline_index, None);
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+        scan.visit(id, type_name, start, end);
+    }
+    // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
+    ifc_lite_core::report_scan_diagnostics(
+        scanner.skipped_oversized_ids(),
+        scanner.malformed_record_start().is_some(),
+    );
+    let index = scan.inline_index.take().map(IndexBuilder::finish);
+    finish_scan(scan, index)
+}
+
+#[inline(always)]
+pub(super) fn finish_scan(
+    mut scan: Scan<'_, '_>,
+    index: Option<ProcessingIndex>,
+) -> (ScanOutput, Option<ProcessingIndex>) {
     if let Some(index) = &index {
         index.install(scan.decoder);
     }
@@ -194,7 +154,40 @@ pub(super) fn scan_entities(
     (scan.out, index)
 }
 
-impl Scan<'_, '_> {
+impl<'a, 'd> Scan<'a, 'd> {
+    #[inline(always)]
+    pub(super) fn new(
+        content: &'a [u8],
+        req: &'a ProcessingRequest,
+        decoder: &'a mut EntityDecoder<'d>,
+        inline_index: Option<IndexBuilder>,
+        has_texture_maps: Option<bool>,
+    ) -> Self {
+        let out = ScanOutput {
+            entity_jobs: Vec::with_capacity((content.len() / 512).clamp(16, 2000)),
+            prepass_spans: crate::prepass::PrepassSpans::default(),
+            project_id: None,
+            presentation_layer_by_assigned_id: FxHashMap::default(),
+            rel_defines_spans: Vec::new(),
+            georeferencing_candidates: Vec::new(),
+            mapped_item_plan: FxHashMap::default(),
+            quick: req.features.quick_metadata_bootstrap.then(QuickCollector::new),
+            total_entities: 0,
+            site_entity_pos: None,
+            building_entity_pos: None,
+            omitted_type_records: Vec::new(),
+            has_texture_maps,
+        };
+        Self {
+            content,
+            req,
+            decoder,
+            inline_index,
+            out,
+            discovery: crate::discovery::Discovery::new(req.instancing),
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn want_properties(&self) -> bool {
         self.req.features.properties
@@ -231,8 +224,6 @@ impl Scan<'_, '_> {
                 }
             }
             self.out.entity_jobs.push(EntityJob::new(id, ifc_type, start, end));
-        } else if class == ScanClass::Other && is_texture_map_keyword(type_name) {
-            self.out.has_texture_maps = true;
         }
     }
 
@@ -259,7 +250,7 @@ impl Scan<'_, '_> {
             }
             self.out.entity_jobs.push(EntityJob::new(id, ifc_type, start, end));
         } else if class == ScanClass::Other && is_texture_map_keyword(type_name) {
-            self.out.has_texture_maps = true;
+            self.out.has_texture_maps = Some(true);
         }
     }
 

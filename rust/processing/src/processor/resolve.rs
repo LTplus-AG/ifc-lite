@@ -61,7 +61,7 @@ pub(super) struct Facts {
     pub(super) _rel_defines_spans: Vec<(usize, usize)>,
     pub(super) router: GeometryRouter,
     pub(super) material_layers: Option<std::sync::Arc<ifc_lite_geometry::MaterialLayerIndex>>,
-    pub(super) has_texture_maps: bool,
+    pub(super) has_texture_maps: Option<bool>,
 }
 
 /// The inputs of the geometry pass.
@@ -100,7 +100,7 @@ struct Scanned<'c> {
     defer_style_updates: bool,
     prepass: ResolvedPrepass,
     omitted_type_records: Vec<u32>,
-    has_texture_maps: bool,
+    has_texture_maps: Option<bool>,
 }
 
 /// Collects door topology evidence and keeps only the bodies it needs.

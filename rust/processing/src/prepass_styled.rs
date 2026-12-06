@@ -94,6 +94,7 @@ pub fn resolve_styled_items_parallel<'c>(
 
 /// Native helper: resolve `PrepassSpans` with parallel styled-item resolution
 /// when non-deferred and large, otherwise delegate straight to `resolve_prepass`.
+#[inline(always)]
 pub(crate) fn resolve_prepass_native<'c>(
     spans: &mut crate::prepass::PrepassSpans,
     decoder: &mut EntityDecoder<'c>,

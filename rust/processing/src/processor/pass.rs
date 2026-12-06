@@ -129,10 +129,9 @@ impl<'c> PassContext<'c> {
         let coord_space = facts.frame.coordinate_space();
         let unit_scale = facts.router.unit_scale();
         let rtc_offset = facts.router.rtc_offset();
-        // #961: decode surface textures only when the entity scan actually saw
-        // an `IfcIndexedTriangleTextureMap`, skipping the full-file keyword scan
-        // on untextured models.
-        let texture_index = if facts.has_texture_maps {
+        // #961: skip `build_texture_index`'s full-file scan when the parallel
+        // large-file scan already proved no `IfcIndexedTriangleTextureMap` exists.
+        let texture_index = if facts.has_texture_maps.unwrap_or(true) {
             ifc_lite_geometry::build_texture_index(content, decoder)
         } else {
             FxHashMap::default()

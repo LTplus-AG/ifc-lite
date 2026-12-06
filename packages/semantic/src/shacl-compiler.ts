@@ -129,7 +129,8 @@ const UTF8_ENCODER = new TextEncoder();
         }
         const severity = store.getObjects(propObj, SH + 'severity', null).length > 0 ? readSeverity(store, propObj) : defaultSeverity;
         const message = readMessage(store, propObj) ?? defaultMessage;
-        compilePropertyShape(store, propObj, distinctFocus, propPath.value, shapeId, severity, message, nextVar, pushCheck);
+        const propShapeId = propObj.termType === 'NamedNode' ? propObj.value : `_:${propObj.value}`;
+        compilePropertyShape(store, propObj, distinctFocus, propPath.value, propShapeId, severity, message, nextVar, pushCheck);
       }
     }
 

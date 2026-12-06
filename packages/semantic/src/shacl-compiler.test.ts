@@ -176,6 +176,19 @@ describe('compileShaclShapes — fail-closed rejections', () => {
     expect(targetedProp.checks).toHaveLength(1);
     expect(targetedProp.checks[0].path).toBe('https://example.invalid/code#name');
 
+    // Named property shapes under a NodeShape report their own sourceShape ID, not the parent's.
+    const namedProps = compileShaclShapes(`${PREFIXES}
+      ex:Parent a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:property ex:ReqA, ex:ReqB .
+      ex:ReqA sh:path ex:a ; sh:minCount 1 .
+      ex:ReqB sh:path ex:b ; sh:minCount 1 .
+    `);
+    expect(namedProps.checks.map((c) => c.sourceShape).sort()).toEqual([
+      'https://example.invalid/code#ReqA',
+      'https://example.invalid/code#ReqB',
+    ]);
+
     expect(() => compileShaclShapes(`${PREFIXES}
       ex:BadNodeShape a sh:NodeShape ;
         sh:targetNode ex:w1 ;

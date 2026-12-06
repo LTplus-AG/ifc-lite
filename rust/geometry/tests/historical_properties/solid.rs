@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MPL-2.0
+
+use ifc_lite_geometry::kernel::{mesh_bridge, mesh_volume::mesh_volume};
+use ifc_lite_geometry::{
+    extrude_profile, triangulate_polygon, Matrix4, Point2, Profile2D, Vector3,
+};
+use proptest::prelude::*;
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Vec<Point2<f64>> {
+    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+        .map(|(x, y)| Point2::new(x, y))
+        .to_vec()
+}
+
+fn vector(data: &[f32], vertex: u32) -> Vector3<f64> {
+    let start = 3 * vertex as usize;
+    Vector3::new(
+        f64::from(data[start]),
+        f64::from(data[start + 1]),
+        f64::from(data[start + 2]),
+    )
+}
+
+proptest! {
+    #![proptest_config(super::config())]
+
+    // The diagonal of a concave quad must stay inside the boundary for every
+    // ring start and either winding. Otherwise it covers more than the two
+    // analytic triangles on either side of the interior diagonal.
+    #[test]
+    fn concave_quad_partition_preserves_area(
+        width in 4u32..100,
+        height in 4u32..100,
+        fx in 0.05f64..0.45,
+        fy in 0.05f64..0.45,
+        shift in 0usize..4,
+        reverse in any::<bool>(),
+    ) {
+        let (w, h) = (f64::from(width), f64::from(height));
+        let (x, y) = (w * fx, h * fy);
+        let mut ring = [Point2::origin(), Point2::new(w, 0.), Point2::new(x, y), Point2::new(0., h)];
+        ring.rotate_left(shift);
+        if reverse {
+            ring.reverse();
+        }
+        let triangles = triangulate_polygon(&ring).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(triangles.len(), 6);
+        prop_assert!(triangles.iter().all(|&index| index < ring.len()));
+        let area: f64 = triangles.chunks_exact(3).map(|t| {
+            let a = ring[t[1]] - ring[t[0]];
+            let b = ring[t[2]] - ring[t[0]];
+            (a.x * b.y - a.y * b.x).abs() / 2.0
+        }).sum();
+        prop_assert!((area - (w * y + h * x) / 2.0).abs() < 1e-9);
+    }
+
+    // Authored normals must agree with each face's index order, for
+    // inner walls as well as outward walls and both caps.
+    #[test]
+    fn perforated_extrusion_preserves_volume_and_face_orientation(
+        dimensions in proptest::array::uniform3(1u16..16),
+        shift in 0usize..4,
+    ) {
+        let [w, h, depth] = dimensions.map(f64::from);
+        let mut outer = rect(0., 0., 4. * w, 4. * h);
+        let mut hole = rect(w, h, w, 2. * h);
+        hole.reverse();
+        outer.rotate_left(shift);
+        hole.rotate_right(shift);
+        let profile = Profile2D { outer, holes: vec![hole] };
+        let mesh = extrude_profile(&profile, depth, None).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let expected = 14. * w * h * depth;
+        prop_assert!((mesh_volume(&mesh) - expected).abs() < 1e-6);
+        for triangle in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [triangle[0], triangle[1], triangle[2]].map(|i| vector(&mesh.positions, i));
+            let face = (b - a).cross(&(c - a));
+            for &index in triangle {
+                let normal = vector(&mesh.normals, index);
+                prop_assert!((normal.norm_squared() - 1.).abs() < 1e-6);
+                prop_assert!(face.dot(&normal) > 0.);
+            }
+        }
+    }
+
+    // A flush recess removes its own intersection with the host;
+    // rotating the host's ring start must not change that volume.
+    #[test]
+    fn boundary_aligned_recess_preserves_the_host_core(
+        size in proptest::array::uniform3(2u16..12),
+        (cutter_width, cutter_depth) in (1u16..4, 1u16..3),
+        shift in 0usize..4,
+    ) {
+        let [w, h, d] = size.map(f64::from);
+        let (cw, cd) = (f64::from(cutter_width), f64::from(cutter_depth));
+        let mut ring = rect(0., 0., 4. * w, 4. * h);
+        ring.rotate_left(shift);
+        let host = extrude_profile(&Profile2D::new(ring), 4. * d, None).unwrap();
+        let frame = Matrix4::new_translation(&Vector3::new(0., 0., 4. * d - cd));
+        let cutter = extrude_profile(&Profile2D::new(rect(w, 0., cw, h)), 2. * cd, Some(frame)).unwrap();
+        let result = mesh_bridge::subtract(&host, &cutter);
+        let expected = 64. * w * h * d - cw * h * cd;
+        prop_assert!((mesh_volume(&result) - expected).abs() < 1e-6);
+    }
+
+    // #8186: a joint between abutting cutters is internal to their union.
+    // A batch must remove the same volume in either input order.
+    #[test]
+    fn abutting_cutters_remove_their_union(
+        (a_width, b_width, height, depth) in (1u16..8, 1u16..8, 1u16..8, 1u16..8),
+        (x, y) in (-8i16..8, -8i16..8),
+    ) {
+        let [a, b, h, d] = [a_width, b_width, height, depth].map(f64::from);
+        let (x, y) = (f64::from(x), f64::from(y));
+        let host = extrude_profile(&Profile2D::new(rect(x, y, a + b + 2., h + 2.)), d, None).unwrap();
+        let first = extrude_profile(&Profile2D::new(rect(x + 1., y + 1., a, h)), d + 1., None).unwrap();
+        let second = extrude_profile(&Profile2D::new(rect(x + 1. + a, y + 1., b, h)), d + 1., None).unwrap();
+        let expected = ((a + b + 2.) * (h + 2.) - (a + b) * h) * d;
+        for order in [[&first, &second], [&second, &first]] {
+            let mesh_bridge::BatchSubtract::Cut(mesh) = mesh_bridge::subtract_many(&host, &order) else {
+                return Err(TestCaseError::fail("abutting prisms did not produce a conforming cut"));
+            };
+            prop_assert!((mesh_volume(&mesh) - expected).abs() < 1e-6);
+        }
+    }
+
+    // A merged mesh must retain each piece's triangles in its authored
+    // coordinate frame. Vary vertex counts by merging several prisms, in order.
+    #[test]
+    fn merged_mesh_indices_stay_with_their_source_piece(
+        widths in proptest::collection::vec(1u16..10, 2..8),
+        mirror_order in any::<bool>(),
+    ) {
+        let mut widths = widths;
+        if mirror_order {
+            widths.reverse();
+        }
+        let mut merged = ifc_lite_geometry::Mesh::new();
+        let mut expected = 0.;
+        let mut x = 0.;
+        for width in widths {
+            let width = f64::from(width);
+            let piece = extrude_profile(&Profile2D::new(rect(x, 0., width, 2.)), 3., None).unwrap();
+            let start = merged.indices.len();
+            merged.merge(&piece);
+            prop_assert_eq!(merged.indices.len(), start + piece.indices.len());
+            for &index in &merged.indices[start..] {
+                let point = vector(&merged.positions, index);
+                prop_assert!((x..=x + width).contains(&point.x));
+            }
+            x += width + 1.;
+            expected += width * 6.;
+        }
+        prop_assert!((mesh_volume(&merged) - expected).abs() < 1e-6);
+    }
+
+}

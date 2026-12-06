@@ -10,15 +10,11 @@
  * cannot drift: same polylines/edges, same hatch-boundary polygons, same
  * per-style layer/colour derivation.
  *
- * Unlike SVG, DXF has no "paper" concept — coordinates are written verbatim
- * in the drawing's own unit (metres) with no scale/padding transform, apart
- * from the `dxfSheetFlips` orientation (plans north-up, `x` sections from +X).
- * A `Drawing2D` generated without a render-frame shift (the package-level
- * contract; see `svg-exporter.ts`'s underlay caveat) round-trips up to those
- * flips. Callers that need real-world or
- * map-projected output (the viewer's georeferenced plan-section export)
- * supply `coordinateTransform`, applied to every point — drawing and
- * underlay alike — right before it reaches the writer.
+ * Unlike SVG, DXF has no "paper" concept — coordinates are written verbatim in
+ * the drawing's own unit (metres) with no scale/padding transform, apart from
+ * `dxfSheetFlips` (plans north-up, `x` sections from +X). Callers that need
+ * real-world or map-projected output supply `coordinateTransform`, applied to
+ * every point (drawing and underlay alike) right before it reaches the writer.
  *
  * Output targets DXF R12 (AC1009) — see `dxf/writer.ts`'s module docs for
  * why (handles/subclass markers are mandatory from R13 on; R12 needs

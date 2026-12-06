@@ -5,15 +5,21 @@
 import { makeEntityKey, type Drawing2D } from '../types.js';
 
 /**
- * The drawing as a renderer draws it: an entity with a plan symbol is drawn as
- * that symbol, so its cut and projection linework and polygons are left out.
- * A drawing may keep those bodies for hit-testing, tags, snapping and section
- * caps (the viewer does); every renderer goes through here. Returns `drawing`
- * itself when nothing is symbolized.
+ * The drawing as a renderer draws it: an entity with a replacement plan symbol
+ * (`door` or `window`) is drawn as that symbol, so its cut and projection
+ * linework and polygons are left out. Augmenting symbols (`stair-arrow`) keep
+ * their host body drawn. A drawing may keep symbolized bodies for hit-testing,
+ * tags, snapping and section caps (the viewer does); every renderer goes
+ * through here. Returns `drawing` itself when nothing is replaced.
  */
 export function withoutSymbolizedBodies(drawing: Drawing2D): Drawing2D {
   if (!drawing.planSymbols?.length) return drawing;
-  const symbolized = new Set(drawing.planSymbols.map((symbol) => makeEntityKey(symbol.modelIndex, symbol.entityId)));
+  const symbolized = new Set(
+    drawing.planSymbols
+      .filter((symbol) => symbol.kind !== 'stair-arrow')
+      .map((symbol) => makeEntityKey(symbol.modelIndex, symbol.entityId)),
+  );
+  if (symbolized.size === 0) return drawing;
   const drawn = <T extends { entityId: number; modelIndex: number }>(items: T[]): T[] =>
     items.filter((item) => !symbolized.has(makeEntityKey(item.modelIndex, item.entityId)));
   return {

@@ -5,11 +5,12 @@
 /**
  * Lightweight eager slot for the speculative t=0 prefix geometry scout.
  *
- * Kept tiny with zero runtime imports so `useIfcLoader`, `useGeometryStreaming`,
- * and `useAnimationLoop` pay near-zero eager bundle bytes. The full scout
- * driver (`./earlyGeometryScout.ts` + `@ifc-lite/geometry/scout`) registers
- * synchronously as soon as boot prewarm loads (`startFastPath`), with an async
- * dynamic-import fallback if a user picks before boot prewarm completes.
+ * Mirrors `pickStart.ts` and `fastPath.ts`: zero runtime imports and zero
+ * dynamic imports so `useIfcLoader`, `useGeometryStreaming`, and
+ * `useAnimationLoop` add negligible bytes to eager startup chunks. The full
+ * scout driver (`./earlyGeometryScout.ts` + `@ifc-lite/geometry/scout`)
+ * registers synchronously via `registerEarlyScoutStarter` as soon as the lazy
+ * fast-path module loads at boot.
  */
 
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
@@ -144,8 +145,8 @@ export function registerEarlyScoutStarter(starter: EarlyScoutStarter): () => voi
 
 /**
  * Start a read-only speculative prefix scout at t=0 for a primary local `.ifc` file.
- * Runs synchronously when boot prewarm has already loaded the scout module, or lazily
- * imports it on demand if the user picked before boot prewarm completed.
+ * Runs synchronously once boot prewarm has registered the scout starter; returns `null`
+ * (falling back cleanly to the normal pipeline) if not yet registered.
  */
 export function beginEarlyGeometryScout(
   file: File | undefined,
@@ -153,56 +154,7 @@ export function beginEarlyGeometryScout(
   kernelKind: 'exact' | 'retained',
   isRetry: boolean,
 ): EarlyGeometryScout | null {
-  if (!file || targetKind !== 'primary' || kernelKind !== 'exact' || isRetry) return null;
+  if (!registeredStarter || !file || targetKind !== 'primary' || kernelKind !== 'exact' || isRetry) return null;
   if (!/\.ifc$/i.test(file.name) || file.size === 0 || typeof Worker === 'undefined') return null;
-
-  if (registeredStarter) return registeredStarter(file, targetKind, kernelKind, isRetry);
-
-  let inner: EarlyGeometryScout | null = null;
-  let pendingAttach: EarlyScoutAttach | null = null;
-  let stopped = false;
-
-  void import('./earlyGeometryScout.js').then(({ installEarlyGeometryScout, startEarlyGeometryScout }) => {
-    installEarlyGeometryScout();
-    if (stopped) return;
-    const started = startEarlyGeometryScout(file, targetKind, kernelKind, isRetry);
-    if (!started) return;
-    if (stopped) {
-      started.cancel();
-      return;
-    }
-    inner = started;
-    if (pendingAttach) {
-      const ctx = pendingAttach;
-      pendingAttach = null;
-      started.attach(ctx);
-    }
-  }).catch(() => { /* swallow-ok: optional speculative scout */ });
-
-  return {
-    attach(ctx) {
-      if (stopped) return;
-      if (inner) inner.attach(ctx);
-      else pendingAttach = ctx;
-    },
-    supersede() {
-      stopped = true;
-      pendingAttach = null;
-      inner?.supersede();
-    },
-    isProvisionalActive: () => inner?.isProvisionalActive() ?? false,
-    replaceWithAuthoritativeBatch(meshes, coordinateInfo, setGeometryResult) {
-      stopped = true;
-      pendingAttach = null;
-      inner?.replaceWithAuthoritativeBatch(meshes, coordinateInfo, setGeometryResult);
-    },
-    clearProvisionalIfActive(setGeometryResult) {
-      inner?.clearProvisionalIfActive(setGeometryResult);
-    },
-    cancel() {
-      stopped = true;
-      pendingAttach = null;
-      inner?.cancel();
-    },
-  };
+  return registeredStarter(file, targetKind, kernelKind, isRetry);
 }

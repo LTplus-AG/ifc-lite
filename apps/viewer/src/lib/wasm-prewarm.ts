@@ -51,6 +51,10 @@ export function shouldSkipPrewarm(conn: NetworkInformationLike | undefined): boo
 }
 
 let scheduled = false;
+let fastPathModPromise: Promise<typeof import('./fast-path/startFastPath')> | null = null;
+function loadFastPathModule() {
+  return (fastPathModPromise ??= import('./fast-path/startFastPath'));
+}
 
 /**
  * Schedule the engine prewarm for the next idle period. Safe to call more than
@@ -96,7 +100,7 @@ export function scheduleWasmPrewarm(): void {
     if (boot?.promise && typeof Worker !== 'undefined') {
       void boot.promise.then((mod) => {
         if (!mod || isLoading()) return;
-        return import('./fast-path/startFastPath').then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool(1));
+        return loadFastPathModule().then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool(1));
       }).catch(() => { /* swallow-ok: optional standby prewarm */ });
     }
   };
@@ -124,7 +128,7 @@ export function scheduleWasmPrewarm(): void {
         // `viewer_boot` (#6961): when the engine binary finished compiling at boot.
         if (!waitedForLoad) onFieldTelemetry((field) => field.noteEngineCompiled(startedAt, endedAt, compiled));
         if (compiled && !isLoading() && typeof Worker !== 'undefined') {
-          void import('./fast-path/startFastPath')
+          void loadFastPathModule()
             .then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool())
             .catch(() => { /* swallow-ok: optional standby prewarm */ });
         }
@@ -149,7 +153,7 @@ export function scheduleFastPath(): void {
   if (fastPathScheduled || typeof window === 'undefined' || !supportsWasmSimd()) return;
   fastPathScheduled = true;
   const run = () => {
-    void import('./fast-path/startFastPath')
+    void loadFastPathModule()
       .then(({ startFastPath }) => { startFastPath(); })
       .catch((err) => console.warn('[fast-path] runtime not loaded:', err));
   };

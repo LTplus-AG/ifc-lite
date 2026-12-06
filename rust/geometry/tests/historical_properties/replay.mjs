@@ -2,9 +2,9 @@
 /**
  * Select and score actual reverse patches against a clean control and a disposable checkout.
  *
- * 1. node tests/historical-fixes/inventory.mjs 2026-12-06 > /tmp/inventory.json
- * 2. node tests/historical-fixes/replay.mjs prepare /tmp/inventory.json /tmp/sample
- * 3. node tests/historical-fixes/replay.mjs score /tmp/sample /tmp/results.json
+ * 1. node rust/geometry/tests/historical_properties/inventory.mjs 2026-12-06 > /tmp/inventory.json
+ * 2. node rust/geometry/tests/historical_properties/replay.mjs prepare /tmp/inventory.json /tmp/sample
+ * 3. node rust/geometry/tests/historical_properties/replay.mjs score /tmp/sample /tmp/results.json
  *
  * Prepare uses GitHub authentication. Score uses the local Rust toolchain and
  * should run within the normal build reservation. Keep the sample directory
@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
+const root = fileURLToPath(new URL('../../../..', import.meta.url));
 const sourcePath = /^rust\/(?:core|geometry)\/src\/[a-zA-Z0-9_/-]+\.rs$/;
 const propertyTarget = 'historical_properties';
 const baselineTarget = { core: 'fuzz_regressions', geometry: 'csg_property_test' };

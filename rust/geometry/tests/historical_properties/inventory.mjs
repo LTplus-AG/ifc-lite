@@ -4,7 +4,7 @@
 
 /**
  * Build a title-based candidate inventory independently of local Git depth.
- * Usage: node tests/historical-fixes/inventory.mjs [last-merged-day] > inventory.json
+ * Usage: node rust/geometry/tests/historical_properties/inventory.mjs [last-merged-day] > inventory.json
  * A title suggests an area and class. A reverse patch and a failing property
  * are required to establish coverage.
  */
@@ -95,7 +95,7 @@ async function main() {
   const through = process.argv[2] ?? new Date().toISOString().slice(0, 10);
   if (process.argv.length > 3 || !/^\d{4}-\d{2}-\d{2}$/.test(through)
     || !Number.isFinite(timestamp(through)) || day(timestamp(through)) !== through || through < firstDay) {
-    throw new Error('usage: node tests/historical-fixes/inventory.mjs [last-merged-day]');
+    throw new Error('usage: node rust/geometry/tests/historical_properties/inventory.mjs [last-merged-day]');
   }
   const fixes = new Map();
   let matches = 0;

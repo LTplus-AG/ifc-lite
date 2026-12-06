@@ -45,7 +45,6 @@ import { projectToCssScreen } from '../../utils/projectScreen.js';
 import { getSpatialChunkingConfig } from '../../utils/spatialChunkConfig.js';
 import { getGpuResidencyBudgetBytes, getHostResidencyBudgetBytes } from '../../utils/gpuBudgetConfig.js';
 import { getLodScreenPx } from '../../utils/lodConfig.js';
-import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
 import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
@@ -643,17 +642,9 @@ export function Viewport({
         renderer.getScene().setLodBuildsEnabled(true);
         console.log(`[Viewport] LOD1 on (below ${lodPx}px projected)`);
       }
-      // 12-byte quantized batch vertices (issue #1682 phase 6) — ON by
-      // default since the flip sweep (kill switch __IFC_LITE_QUANTIZED = 0).
-      // The probe verifies the quantized pipeline variants exist before the
-      // scene starts producing 12B buffers.
-      if (isQuantizedEnabled()) {
-        // Async: WebGPU validates the quantized pipelines before the scene
-        // may produce 12B buffers; batches built in the meantime stay f32.
-        void renderer.enableQuantizedBatches().then((on) => {
-          console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
-        });
-      }
+      // 12-byte quantized batch vertices (issue #1682 phase 6) are probed lazily
+      // in useAnimationLoop right after the first geometry frame presents so
+      // async pipeline compilation never stalls first paint.
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);

@@ -11,6 +11,7 @@ import { sectionRenderClip } from '@/lib/section/section-render-clip';
 import { sectionCapHighlight } from '@/lib/section/cap-highlight';
 import { hoverOutlineTarget } from './useHoverOutline';
 import { isGeometryHeld } from '@/lib/pick-gating';
+import { isSceneSettled } from '@/lib/scene-settled';
 import { viewportSelection } from './heldSelection.js';
 
 /** One option builder for ordinary frames and owned captures (#6709). */
@@ -38,6 +39,7 @@ export function viewportRenderOptions(
     environment: p.environmentRef.current,
     sunShadows: p.sunShadowsRef.current ?? undefined,
     isInteracting: continuous, maxPixelRatio: continuous ? 1 : undefined,
+    deferPostPasses: !isSceneSettled(state),
     interactionFrameIntervalMs: throttleMs || undefined, contributionCull, lod,
     buildingRotation: p.coordinateInfoRef.current?.buildingRotation,
     ...sectionRenderClip(state.sceneState.section.visible, p.sectionPlaneRef.current, p.sectionRangeRef.current, state.activeTool, state.inactiveSectionPlanes, p.sectionBoundsRef?.current),

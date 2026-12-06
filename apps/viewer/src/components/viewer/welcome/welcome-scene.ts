@@ -21,7 +21,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
-import { releaseRenderer } from '@/components/mcp/release-renderer';
+import { runOrDeferWebglRelease } from '@/lib/deferred-webgl-release';
 import { LAYER_BANDS, MAX_LAYER_GAP, explodeAt, sliceLogoIntoBands, type BandBox } from './welcome-scene-layout';
 
 /** A hovered box: which layer band and which of the four columns. */
@@ -356,7 +356,11 @@ export function createWelcomeScene(container: HTMLElement, dark: boolean, events
       for (const g of geometries) g.dispose();
       for (const m of [...faceMaterials, ...plateMaterials, ...plateEdgeMaterials, ...lineMaterials, hoverMaterial, shadowMaterial]) m.dispose();
       ground.geometry.dispose();
-      releaseRenderer(renderer, container);
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
+      runOrDeferWebglRelease(() => {
+        try { renderer.forceContextLoss(); } catch (err) { console.warn('[welcome-scene] forceContextLoss failed:', err); }
+      });
     },
   };
 }

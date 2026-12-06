@@ -39,6 +39,7 @@ import { posthog } from '@/lib/analytics';
 import { addFootprintToMap, removeFootprintFromMap } from './location-map-footprint';
 import { geocodeSearch, type GeocodeResult } from './location-map-geocode';
 import { loadMaplibre, disposeMap, purgeMapContainer, updateOriginMarker } from './location-map-lifecycle';
+import { runOrDeferWebglRelease } from '@/lib/deferred-webgl-release';
 import { mapInkClass, mapInkStyle, pickedPinElement } from './location-map-ink';
 import { LocationMapSearchBar } from './location-map-search';
 import { LocationMapLinks } from './location-map-links';
@@ -527,14 +528,10 @@ export function LocationMap({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
-      pickedMarkerRef.current?.remove();
-      pickedMarkerRef.current = null;
-      markerRef.current?.remove();
-      markerRef.current = null;
-      // Guarded: teardown throws if the context was already lost, and an
-      // uncaught throw in cleanup unmounts the properties panel around us.
-      if (mapRef.current) disposeMap(mapRef.current);
-      mapRef.current = null;
+      pickedMarkerRef.current?.remove(); pickedMarkerRef.current = null;
+      markerRef.current?.remove(); markerRef.current = null;
+      const map = mapRef.current; mapRef.current = null;
+      if (map) { try { map.stop(); } catch { /* swallow-ok: dead map */ } runOrDeferWebglRelease(() => disposeMap(map)); }
     };
   }, []);
 

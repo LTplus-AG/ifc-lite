@@ -113,6 +113,11 @@ export function scheduleWasmPrewarm(): void {
         const endedAt = performance.now();
         // `viewer_boot` (#6961): when the engine binary finished compiling at boot.
         if (!waitedForLoad) onFieldTelemetry((field) => field.noteEngineCompiled(startedAt, endedAt, compiled));
+        if (compiled && !isLoading() && typeof Worker !== 'undefined') {
+          void import('./fast-path/startFastPath')
+            .then(({ prewarmStandbyGeometryPool }) => prewarmStandbyGeometryPool())
+            .catch(() => { /* swallow-ok: optional standby prewarm */ });
+        }
       })
       .catch((err) => {
         console.warn('[wasm-prewarm] engine prewarm skipped:', err);

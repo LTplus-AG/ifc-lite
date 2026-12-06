@@ -51,6 +51,20 @@ function densityCanDecide(bytes: number): boolean {
   return localIfcWorkingSet(bytes, 0) <= budget && localIfcWorkingSet(bytes, 1) > budget;
 }
 
+/** True when `head` begins with a plain UTF-8/ASCII `ISO-10303-21;` STEP header (never an HTML/JSON/XML/UTF-16 error). */
+function isPlainUtf8StepHead(head: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(head);
+  let i = 0;
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) i = 3;
+  while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+  if (i + 13 > bytes.length) return false;
+  const tag = String.fromCharCode(
+    bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], bytes[i + 4], bytes[i + 5], bytes[i + 6],
+    bytes[i + 7], bytes[i + 8], bytes[i + 9], bytes[i + 10], bytes[i + 11], bytes[i + 12],
+  ).toUpperCase();
+  return tag === 'ISO-10303-21;';
+}
+
 /** Inspect only the header before a primary scene reset or a cold-tier change. */
 export async function preflightLocalIfcSource(file: File, options: {
   admit: (bytes: number, head: ArrayBuffer) => Promise<boolean>; isCurrent: () => boolean;
@@ -59,8 +73,15 @@ export async function preflightLocalIfcSource(file: File, options: {
   try {
     const head = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
     if (!options.isCurrent()) { options.finish(); return null; }
-    const { nonModelContentReason, textStartsLikeStep } = await import('./nonModelContent');
     const format = detectFormat(head);
+    if (format === 'ifc' && isPlainUtf8StepHead(head)) {
+      if (!await options.admit(file.size, head)) {
+        options.finish(); return null;
+      }
+      return head;
+    }
+    const { nonModelContentReason, textStartsLikeStep } = await import('./nonModelContent');
+    if (!options.isCurrent()) { options.finish(); return null; }
     const unknownIfc = format === 'unknown' && (/\.(ifc|ifczip|ifcxml)$/i.test(file.name) || textStartsLikeStep(new TextDecoder().decode(head)));
     if (!options.isCurrent()) { options.finish(); return null; }
     // An error response saved or served as a model is refused here, before the primary reset (#9523).

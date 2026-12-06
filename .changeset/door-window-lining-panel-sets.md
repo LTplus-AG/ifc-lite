@@ -1,9 +1,9 @@
 ---
 "@ifc-lite/parser": minor
 "@ifc-lite/data": patch
-"@ifc-lite/mutations": minor
+"@ifc-lite/mutations": major
 "@ifc-lite/ids": patch
-"@ifc-lite/sdk": minor
+"@ifc-lite/sdk": major
 "@ifc-lite/viewer": patch
 ---
 
@@ -24,7 +24,10 @@ A named predefined record whose every attribute is unset reads as no set, like
 an empty `IfcPropertySet`, yet it is refused the same way: the new
 `extractPredefinedPropertySetNames` in `@ifc-lite/parser` names it for
 `MutablePropertyView.setPredefinedSetNames`, which the SDK and the viewer wire
-up. `@ifc-lite/mutations` and `@ifc-lite/sdk` are minor bumps because
-`setProperty`, `deleteProperty`, `deletePropertySet` and `createPropertySet`
-(and the SDK's `mutate.setProperty` / `deleteProperty`) now throw where they
-used to record an edit that exported as a second, same-named set.
+up.
+
+Breaking (`@ifc-lite/mutations`, `@ifc-lite/sdk`): `setProperty`,
+`deleteProperty`, `deletePropertySet` and `createPropertySet` (and the SDK's
+`mutate.setProperty` / `deleteProperty`) now throw on predefined lining and
+panel sets where they used to record an edit that exported as a second,
+same-named `IfcPropertySet`.

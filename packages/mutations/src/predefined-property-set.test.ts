@@ -65,10 +65,12 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(view.getPropertyValue(60, 'Door Lining', 'Reference')).toBe('R-2');
     view.deleteProperty(60, 'Door Lining', 'Reference');
     expect(view.getPropertyValue(60, 'Door Lining', 'Reference')).toBeNull();
-    // The predefined instance's own property, and a brand-new one (which lands on the first instance), are still refused.
+    // The predefined instance's own property is still refused; a brand-new property lands on the ordinary set.
     expect(() => view.setProperty(60, 'Door Lining', 'LiningDepth', 0.2, PropertyValueType.Real)).toThrow(/predefined property set/);
     expect(() => view.deleteProperty(60, 'Door Lining', 'LiningDepth')).toThrow(/predefined property set/);
-    expect(() => view.setProperty(60, 'Door Lining', 'Brand New', 1, PropertyValueType.Real)).toThrow(/predefined property set/);
+    view.setProperty(60, 'Door Lining', 'Brand New', 1, PropertyValueType.Real);
+    expect(view.getForEntity(60).find(s => !s.predefined)?.properties.some(p => p.name === 'Brand New')).toBe(true);
+    expect(view.getForEntity(60).find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
     // Whole-set operations still refuse: they act on every set of that name.
     expect(() => view.deletePropertySet(60, 'Door Lining')).toThrow(/predefined property set/);
     expect(view.getForEntity(60).find(s => s.predefined)?.properties[0].value).toBe(0.1);
@@ -157,7 +159,7 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(view.getPropertyValue(60, 'Twin', 'LiningDepth')).toBe(100);
   });
 
-  it('a new property recorded before a predefined set is renamed to share the name stays on the ordinary set (#12375)', () => {
+  it('a new property recorded before a predefined set is renamed to share the name stays on the ordinary set and remains editable (#12375)', () => {
     let renamed = false;
     const view = new MutablePropertyView(null, 'm');
     view.setOnDemandExtractor(() => [
@@ -169,5 +171,22 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     const sets = view.getForEntity(60);
     expect(sets.find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
     expect(sets.find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Other', 'Added']);
+    // Updating and deleting the overlay-only property on the ordinary set still succeed after the rename.
+    view.setProperty(60, 'Twin', 'Added', 'y', PropertyValueType.String);
+    expect(view.getForEntity(60).find(s => !s.predefined)?.properties.find(p => p.name === 'Added')?.value).toBe('y');
+    view.deleteProperty(60, 'Twin', 'Added');
+    expect(view.getForEntity(60).find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Other']);
+  });
+
+  it('adding a new property succeeds on the ordinary set even when a same-named predefined set comes first (#12375)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: 'Door Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Door Lining', globalId: 'g2', properties: [{ name: 'Reference', type: PropertyValueType.String, value: 'D-01' }] },
+    ]);
+    view.setProperty(60, 'Door Lining', 'NewMember', 'v', PropertyValueType.String);
+    const sets = view.getForEntity(60);
+    expect(sets.find(s => s.predefined)?.properties.map(p => p.name)).toEqual(['LiningDepth']);
+    expect(sets.find(s => !s.predefined)?.properties.map(p => p.name)).toEqual(['Reference', 'NewMember']);
   });
 });

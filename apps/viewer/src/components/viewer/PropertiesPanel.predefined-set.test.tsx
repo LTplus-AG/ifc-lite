@@ -161,4 +161,47 @@ END-ISO-10303-21;
       assert.equal(container.querySelectorAll('svg.lucide-lock').length, 1, 'predefined lining set carries lock');
     }
   });
+
+  it('deleting the only ordinary set on an IFC2X3 IfcDoorStyle or IfcWindowStyle does not resurrect it via fallback', async () => {
+    const ifc2x3 = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('${guid('PROJ')}',$,'Proj',$,$,$,$,(#20),#30);
+#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);
+#21= IFCAXIS2PLACEMENT3D(#22,$,$);
+#22= IFCCARTESIANPOINT((0.,0.,0.));
+#30= IFCUNITASSIGNMENT((#31));
+#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#92= IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('D-01'),$);
+#93= IFCPROPERTYSET('${guid('PSD')}',$,'Pset_DoorCommon',$,(#92));
+#90= IFCDOORSTYLE('${guid('DSTY')}',$,'DS',$,$,(#93),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.T.,.F.);
+#97= IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('W-01'),$);
+#98= IFCPROPERTYSET('${guid('PSW')}',$,'Pset_WindowCommon',$,(#97));
+#95= IFCWINDOWSTYLE('${guid('WSTY')}',$,'WS',$,$,(#98),$,$,.WOOD.,.SINGLE_PANEL.,.T.,.F.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    for (const [id, psetName, rowKey] of [
+      [90, 'Pset_DoorCommon', '90:Pset_DoorCommon:Reference'],
+      [95, 'Pset_WindowCommon', '95:Pset_WindowCommon:Reference'],
+    ] as const) {
+      cleanup();
+      seedModel(MODEL_ID, ID_OFFSET, await parseStep(ifc2x3), id);
+      const container = render(<PropertiesPanel />);
+      await advance(0);
+      await settle();
+      assert.equal(panelRows(container).includes(rowKey), true, `premise: ${rowKey} initially renders`);
+      const view = useViewerStore.getState().mutationViews.get(MODEL_ID);
+      assert.ok(view, 'premise: mutation view exists after mount');
+      view.deletePropertySet(id, psetName);
+      useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 });
+      await advance(0);
+      await settle();
+      assert.equal(panelRows(container).includes(rowKey), false, `deleted ${rowKey} must stay absent`);
+    }
+  });
 });

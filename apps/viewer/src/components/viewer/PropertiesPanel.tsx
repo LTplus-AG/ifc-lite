@@ -478,25 +478,23 @@ export function PropertiesPanel() {
         }
       }
 
-      // If mutation view returned properties, use them
-      if (mergedProps.length > 0) {
-        return mergedProps.map(pset => ({
-          name: pset.name,
-          properties: pset.properties.map(p => ({
-            name: p.name,
-            value: p.value,
-            isMutated: mutatedKeys.has(`${pset.name}:${p.name}`),
-            // Carry the value type so the editor can render the right control
-            // even when the value is null/unset (e.g. a fresh bSDD Boolean).
-            type: p.type,
-            // Carry the raw IFC measure type so the card can look up its
-            // declared display unit (issue #1573).
-            dataType: p.dataType,
-          })),
-          isNewPset: newPsetNames.has(pset.name),
-          ...(pset.predefined ? { predefined: true as const } : {}),
-        }));
-      }
+      // The mutation view's answer holds even when empty (a deleted last pset stays deleted).
+      return mergedProps.map(pset => ({
+        name: pset.name,
+        properties: pset.properties.map(p => ({
+          name: p.name,
+          value: p.value,
+          isMutated: mutatedKeys.has(`${pset.name}:${p.name}`),
+          // Carry the value type so the editor can render the right control
+          // even when the value is null/unset (e.g. a fresh bSDD Boolean).
+          type: p.type,
+          // Carry the raw IFC measure type so the card can look up its
+          // declared display unit (issue #1573).
+          dataType: p.dataType,
+        })),
+        isNewPset: newPsetNames.has(pset.name),
+        ...(pset.predefined ? { predefined: true as const } : {}),
+      }));
     }
 
     // Fallback to entity node properties (no mutations or mutation view not available)

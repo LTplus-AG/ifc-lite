@@ -17,6 +17,7 @@
  * Chrome (open/busy/result state, footer, result alert) is `ExportDialogShell`.
  */
 
+import '@/i18n/catalogues/landxml-terrain-export.register';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Download } from 'lucide-react';
 import type { ExportSurface } from '@/lib/analytics-export-events';

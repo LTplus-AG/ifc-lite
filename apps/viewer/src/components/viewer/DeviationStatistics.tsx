@@ -16,6 +16,7 @@
  * new run, unmount) stops instead of finishing for nothing.
  */
 
+import '@/i18n/catalogues/deviation-scan.register';
 import { useEffect, useState } from 'react';
 import { deviationHistogramAsync, type DeviationDistances } from '@ifc-lite/renderer';
 import type { PointCloudDeviationStatistics } from '@/lib/point-cloud/deviation-run-statistics';

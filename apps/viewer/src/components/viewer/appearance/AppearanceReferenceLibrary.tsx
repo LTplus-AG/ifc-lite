@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/i18n/catalogues/appearance.register';
 import type { SectionPlaneConfig } from '@ifc-lite/drawing-2d';
 import { referenceDrawingCorners } from '@/lib/appearance/references/drawing';
 import { trackExportCompleted } from '@/lib/analytics';

@@ -11,6 +11,7 @@
  * types, preselected and shown before anything is sent.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Button } from '@/components/ui/button';

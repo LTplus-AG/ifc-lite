@@ -25,6 +25,7 @@
  * responsible for calling `host.installFromBytes(bytes, grants)`.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCode2, ShieldAlert, ShieldCheck, X, KeyRound, Unlock } from 'lucide-react';
 import { BundlePreview } from './BundlePreview';

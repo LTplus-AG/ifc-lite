@@ -22,7 +22,7 @@ import { act } from 'react';
 import { advance, cleanup, click, render } from '@/test/render.js';
 import { registerLocale, setLocale, type Catalogue } from '@/i18n';
 import type { PluralTranslation, TranslationValue } from '@/i18n';
-import { en } from '@/i18n/en';
+import { englishCatalogue } from '@/i18n/en';
 import { scheduleEn } from '@/i18n/catalogues/schedule.en';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -727,7 +727,7 @@ describe('GanttToolbar localization (#4918)', () => {
 
 describe('ScheduleSummaryLine localization (#4918)', () => {
   it('registers every schedule message in the production English catalogue', () => {
-    for (const key of KEYS) assert.deepEqual(en[key], CATALOGUE[key], `${key} must be registered by en.ts`);
+    for (const key of KEYS) assert.deepEqual(englishCatalogue[key], CATALOGUE[key], `${key} must be registered by en.ts`);
   });
 
   it('preserves translator ordering while styling the three interpolated values', () => {

@@ -6,6 +6,7 @@
  * BCFTopicList - Topic list with filtering and sorting for the BCF panel.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import React, { useCallback, useState, useMemo, useId } from 'react';
 import {
   Plus,

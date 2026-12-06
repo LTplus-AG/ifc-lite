@@ -19,6 +19,7 @@
  * clear-on-replace rule stand; one they did touch wins over it.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';

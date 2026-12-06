@@ -23,6 +23,7 @@
  * user navigates away.
  */
 
+import '@/i18n/catalogues/mcp.register';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,

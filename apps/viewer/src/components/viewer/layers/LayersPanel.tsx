@@ -15,6 +15,7 @@
  * composition's `layerStackPathToId` bridge and nothing here persists ids.
  */
 
+import '@/i18n/catalogues/layers.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { useCallback, useRef, useState } from 'react';
 import { Bot, FolderOpen, GitMerge, Layers, Sparkles, User, Users2 } from 'lucide-react';

@@ -27,6 +27,7 @@
  * every keystroke; only the store write is deferred.
  */
 
+import '@/i18n/catalogues/compare.register';
 import { useEffect, useRef, useState } from 'react';
 import { parseAuthoredKeySpec } from '@ifc-lite/parser';
 import { useTranslation } from '@/i18n/useTranslation';

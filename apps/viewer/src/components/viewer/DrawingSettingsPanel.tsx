@@ -11,6 +11,7 @@
  * - Color, line weight, hatch controls
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import React, { useCallback, useState, useMemo } from 'react';
 import { Palette, Plus, Trash2, ChevronDown, ChevronRight, GripVertical, Eye, EyeOff, Check, Copy, PenTool, Flame, Building2, Wrench, Printer, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';

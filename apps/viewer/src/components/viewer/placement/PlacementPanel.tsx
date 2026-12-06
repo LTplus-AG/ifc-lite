@@ -11,6 +11,7 @@
  * state. The gizmos (`PlacementGizmo`, `CesiumPlacementGizmo`) stay scene
  * overlays; this panel only carries the form.
  */
+import '@/i18n/catalogues/placement-lazy.register';
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Move3d, X } from 'lucide-react';

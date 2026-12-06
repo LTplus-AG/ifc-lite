@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/lens.register';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Copy, GripVertical, X } from 'lucide-react';
 import type { LensRule } from '@ifc-lite/lens';

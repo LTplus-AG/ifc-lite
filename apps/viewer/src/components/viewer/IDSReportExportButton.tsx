@@ -8,6 +8,7 @@
  * the controlled `IDSExportDialog`, since it needs a settings step.
  */
 
+import '@/i18n/catalogues/validation.register';
 import { useState } from 'react';
 import { FileBox, FileCode, FileJson } from 'lucide-react';
 import { useTranslation } from '@/i18n';

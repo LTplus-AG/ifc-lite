@@ -12,6 +12,7 @@
  * already shares with every other panel (`modelPlacement`, `models`,
  * `snapEnabled`).
  */
+import '@/i18n/catalogues/placement-lazy.register';
 import { PositionedDownload } from '../PositionedDownload';
 import { useMemo, useState } from 'react';
 import { useTransientMutationDenialReason } from '@/hooks/useMutationDenialReason';

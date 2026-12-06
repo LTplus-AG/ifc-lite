@@ -17,6 +17,7 @@
  * classification systems, materials). No hardcoded IFC class lists.
  */
 
+import '@/i18n/catalogues/lens.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X, EyeOff, Palette, Check, Plus, Trash2, Pencil, Copy, Download, Upload, Sparkles, ArrowUpDown } from 'lucide-react';

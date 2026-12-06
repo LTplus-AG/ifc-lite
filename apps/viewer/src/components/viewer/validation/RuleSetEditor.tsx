@@ -13,6 +13,7 @@
  * `ValidationPanel`) owns persistence.
  */
 
+import '@/i18n/catalogues/validation.register';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

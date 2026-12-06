@@ -8,6 +8,7 @@
  * duplicated / removed. The aggregation is the card's, computed over the dashboard's
  * dataset and the cross-chart slice (a chart never filters itself).
  */
+import '@/i18n/catalogues/charts.register';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Copy, Crosshair, Pencil, X } from 'lucide-react';
 import type { Aggregation, ChartDataset, ChartSource, ChartSpec, PaletteAssignment } from '@ifc-lite/charts';

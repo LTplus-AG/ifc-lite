@@ -8,6 +8,8 @@
  * table for spreadsheets / BI tools (#3944). The topic is not a file export,
  * so it keeps its own button beside the split button.
  */
+import '@/i18n/catalogues/bcf.register';
+import '@/i18n/catalogues/clash.register';
 import { useState } from 'react';
 import { FileBox, FilePlus, Sheet } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/i18n/catalogues/appearance.register';
 import type { PdfFidelityReport, PdfOmissionSummary, PdfPageRect } from '@/lib/appearance/pdf/vector-types';
 import { useTranslation, type TranslationKey, type TranslationParameters } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

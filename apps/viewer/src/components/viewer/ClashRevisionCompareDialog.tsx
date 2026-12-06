@@ -24,6 +24,7 @@
  * folded into `resolved` — see `compareClashRevisions`'s module doc.
  */
 
+import '@/i18n/catalogues/clash.register';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GitCompare, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';

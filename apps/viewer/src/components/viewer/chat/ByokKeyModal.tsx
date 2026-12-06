@@ -22,6 +22,7 @@
  * desktop-only and not deployed on Vercel).
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, ExternalLink, Key } from 'lucide-react';
 import {

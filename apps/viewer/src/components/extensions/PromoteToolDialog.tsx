@@ -14,6 +14,7 @@
  * `09-implementation-plan.md` P1.T11 / T12.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Sparkles, X } from 'lucide-react';

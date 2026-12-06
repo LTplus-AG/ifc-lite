@@ -26,6 +26,7 @@
  * neither replaces nor is replaced by an IDS or information run.
  */
 
+import '@/i18n/catalogues/validation.register';
 import { useRef } from 'react';
 import { useAssistantAction } from '../assistant/AssistantAction';
 import { SavedValidationReports } from './SavedValidationReports';

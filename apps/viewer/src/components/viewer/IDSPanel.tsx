@@ -15,6 +15,7 @@
  * - Multi-language support (EN/DE/FR)
  */
 
+import '@/i18n/catalogues/validation.register';
 import React, { useCallback, useState, useMemo, useRef, useEffect } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { FileText, Trash2, Upload } from 'lucide-react';

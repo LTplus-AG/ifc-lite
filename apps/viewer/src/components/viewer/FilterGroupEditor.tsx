@@ -33,6 +33,7 @@
  * layout that used to sit directly in the builder.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { useCallback } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';

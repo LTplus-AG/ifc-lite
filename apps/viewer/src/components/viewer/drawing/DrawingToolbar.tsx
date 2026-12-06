@@ -12,6 +12,7 @@
  * the +/- zoom steps (wheel and pinch still zoom).
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { DrawingProjectionSettings } from './DrawingProjectionSettings';
 import { Box, BoxSelect, Cloud, Eye, FileText, Hexagon, Layers, Maximize2, MoreHorizontal, MousePointer2, Palette, Pin, PinOff, Printer, Ruler, RulerDimensionLine, ScanLine, Shapes, Tag, Trash2, Type, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Annotation2DTool } from '@/store/slices/drawing2DSlice';

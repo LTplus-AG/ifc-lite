@@ -10,6 +10,7 @@
  * Nothing new is collected here: these are the user's saved recipes.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useMemo, useState } from 'react';
 import { GitBranch, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';

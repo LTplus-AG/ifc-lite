@@ -8,6 +8,7 @@
  * click away for script authors.
  */
 
+import '@/i18n/catalogues/script-panel.register';
 import { memo, useState } from 'react';
 import type { CreateSurfaceMessage } from '@ifc-lite/a2ui';
 import { useTranslation } from '@/i18n';

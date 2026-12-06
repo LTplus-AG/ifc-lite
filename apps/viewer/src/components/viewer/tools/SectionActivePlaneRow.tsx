@@ -12,6 +12,7 @@
  * plane it means.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { useCallback, useMemo } from 'react';
 import { ChevronDown, Eye, EyeOff, FlipHorizontal2, Focus, Layers, Minus, PaintBucket, PencilRuler, Plus, Slice } from 'lucide-react';
 import { useViewerStore } from '@/store';

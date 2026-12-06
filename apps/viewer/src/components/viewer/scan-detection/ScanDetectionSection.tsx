@@ -9,6 +9,7 @@
  * `lib/scan-to-bim/run-detection.ts`; this only renders and dispatches.
  */
 
+import '@/i18n/catalogues/deviation-scan.register';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';

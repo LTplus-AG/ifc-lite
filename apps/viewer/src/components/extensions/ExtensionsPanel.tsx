@@ -18,6 +18,7 @@
  * separate components landing later.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { isAiChatAvailable } from '@/components/viewer/surface-command-features';
 import { useBundleReview } from './useBundleReview';
 import { useEffect, useRef, useState } from 'react';

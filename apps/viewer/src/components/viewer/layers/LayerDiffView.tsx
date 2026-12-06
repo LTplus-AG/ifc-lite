@@ -9,6 +9,7 @@
  * expressId bridge when the path resolves to a meshed entity.
  */
 
+import '@/i18n/catalogues/layers.register';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { StackDiff } from '@ifc-lite/merge';
 import { useViewerStore } from '@/store';

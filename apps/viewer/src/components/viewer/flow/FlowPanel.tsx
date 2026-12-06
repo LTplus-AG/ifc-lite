@@ -9,6 +9,7 @@
  * executes — Export writes it unchanged.
  */
 
+import '@/i18n/catalogues/automation-editor.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';

@@ -20,6 +20,7 @@
  * panel is opened, then the result is cached.
  */
 
+import '@/i18n/catalogues/mcp.register';
 import {
   forwardRef,
   useEffect,

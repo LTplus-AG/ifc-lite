@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/semantic-lazy.register';
 import { useMemo, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { type SparqlResults, type BindingMapping, type EntityAddress, type Resolution } from '@ifc-lite/semantic';

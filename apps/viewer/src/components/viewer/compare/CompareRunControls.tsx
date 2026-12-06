@@ -13,6 +13,7 @@
  * threaded in, so this file has no behaviour to test beyond wiring.
  */
 
+import '@/i18n/catalogues/compare.register';
 import { Button } from '@/components/ui/button';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { useTranslation, type TranslationKey } from '@/i18n';

@@ -9,6 +9,7 @@
  * component, so the preview, the panel and the PDF share one geometry.
  */
 
+import '@/i18n/catalogues/validation.register';
 import { BlockHeading } from './BlockHeading';
 import { blockTitle } from '@/lib/document/block-title';
 import { reportStamp } from '@/lib/document/report-provenance';

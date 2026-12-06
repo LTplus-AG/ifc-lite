@@ -16,6 +16,7 @@
  * unchanged; only the rule-list loop differs from `FilterGroupEditor`.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { useCallback } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';

@@ -20,6 +20,7 @@
  * (`bim.structural`), which is read-only too.
  */
 
+import '@/i18n/catalogues/structural-properties.register';
 import { useMemo, type ReactNode } from 'react';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Boxes, Anchor, ArrowDownToLine, TriangleAlert, ChevronDown } from 'lucide-react';

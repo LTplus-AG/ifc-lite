@@ -11,6 +11,7 @@
  * highlight. The 4D animator runs completely uninterrupted either way.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { extractScheduleOnDemand } from '@ifc-lite/parser';

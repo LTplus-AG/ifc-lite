@@ -9,6 +9,7 @@
  * `useCompareOverlay`) and listed here. Row click selects + frames the element.
  */
 
+import '@/i18n/catalogues/compare.register';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { GitCompareArrows, ChevronLeft } from 'lucide-react';

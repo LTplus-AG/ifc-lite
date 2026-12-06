@@ -18,6 +18,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §3.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useEffect, useState } from 'react';
 import { ArrowRight, Lightbulb, MessageSquarePlus, Sparkles, Wrench } from 'lucide-react';
 import {

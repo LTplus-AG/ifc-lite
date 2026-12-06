@@ -8,6 +8,7 @@
  * container), then the set and the field. A filter box narrows set and field
  * names, because an authoring-tool export easily carries hundreds of psets.
  */
+import '@/i18n/catalogues/charts.register';
 import { useState } from 'react';
 import { elementFieldColumnId, type ElementFieldBinding } from '@ifc-lite/charts';
 import { useTranslation } from '@/i18n/useTranslation';

@@ -16,6 +16,7 @@
  * against the local `BimContext`. No IFC ever leaves the browser.
  */
 
+import '@/i18n/catalogues/mcp.register';
 import {
   type CSSProperties,
   type ReactNode,

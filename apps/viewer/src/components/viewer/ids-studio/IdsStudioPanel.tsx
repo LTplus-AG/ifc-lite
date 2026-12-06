@@ -9,6 +9,7 @@
  * document directly. Lint runs once per document change and is shared.
  */
 
+import '@/i18n/catalogues/validation.register';
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, ChevronUp, Code2, FileDown, Package, PanelTop, Redo2, Undo2, X } from 'lucide-react';
 import { canRedo, canUndo } from '@ifc-lite/ids-authoring';

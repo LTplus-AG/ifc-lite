@@ -11,6 +11,7 @@
  * the evaluator matches nothing for it.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { useMemo } from 'react';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';

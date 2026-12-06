@@ -12,6 +12,7 @@
  *     leak diagnostics toggle.
  */
 
+import '@/i18n/catalogues/room-layout.register';
 import { useState } from 'react';
 import type { RoomCandidate } from '@/lib/rooms/storey-rooms';
 import { RoomCreationControls } from './RoomCreationControls';

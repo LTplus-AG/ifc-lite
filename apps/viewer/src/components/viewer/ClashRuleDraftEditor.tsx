@@ -13,6 +13,7 @@
  * the selector stays only as the rule's shorthand description of itself.
  */
 
+import '@/i18n/catalogues/clash.register';
 import { Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {

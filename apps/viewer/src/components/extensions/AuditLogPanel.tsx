@@ -20,6 +20,7 @@
  * Spec: docs/architecture/ai-customization/02-security.md §12.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useState } from 'react';
 import { Download, Trash2, FileText, Filter, X } from 'lucide-react';

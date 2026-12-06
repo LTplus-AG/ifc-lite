@@ -16,6 +16,7 @@
  * rendered output and pass unmodified (the lift invariant).
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { CapturedScopeControl } from './result/CapturedScopeControl';
 import { useCallback, useState } from 'react';
 import { Plus, Trash2, X, Bookmark, Save } from 'lucide-react';

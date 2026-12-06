@@ -15,6 +15,7 @@
  * bytes and the visibility on the main thread, where the store lives.
  */
 
+import '@/i18n/catalogues/rhino-export.register';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useState, useCallback, useMemo, useRef } from 'react';

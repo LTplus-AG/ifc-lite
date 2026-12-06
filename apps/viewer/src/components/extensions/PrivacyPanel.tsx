@@ -19,6 +19,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §7.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Download, Eraser, ScrollText, Save, Shield } from 'lucide-react';

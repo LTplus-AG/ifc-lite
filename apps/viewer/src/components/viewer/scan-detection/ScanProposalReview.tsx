@@ -9,6 +9,7 @@
  * and the later Create step read the same answer.
  */
 
+import '@/i18n/catalogues/deviation-scan.register';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { formatLocaleNumber, useTranslation, type TranslationKey } from '@/i18n';

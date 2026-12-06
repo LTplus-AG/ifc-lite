@@ -7,6 +7,7 @@
  * work-schedule selector, and animation toggle.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { useCallback, useMemo } from 'react';
 import {
   Play,

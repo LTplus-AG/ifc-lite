@@ -19,6 +19,7 @@
  * Spec: docs/architecture/ai-customization/03-ui-surface.md §3.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useMemo } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

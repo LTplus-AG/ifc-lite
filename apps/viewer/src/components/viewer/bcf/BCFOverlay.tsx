@@ -27,6 +27,7 @@
  *   - BCF panel (click marker → open topic, bidirectional sync)
  */
 
+import '@/i18n/catalogues/bcf.register';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useViewerStore } from '@/store';

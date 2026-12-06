@@ -14,6 +14,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §5.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { isAiChatAvailable } from '@/components/viewer/surface-command-features';
 import { useCallback, useState } from 'react';
 import { CheckCircle2, RefreshCcw, ShieldAlert, Wrench, X } from 'lucide-react';

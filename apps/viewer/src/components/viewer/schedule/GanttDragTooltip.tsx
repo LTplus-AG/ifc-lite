@@ -10,6 +10,7 @@
  * anchors below the toolbar region.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { useTranslation } from '@/i18n';
 import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
 

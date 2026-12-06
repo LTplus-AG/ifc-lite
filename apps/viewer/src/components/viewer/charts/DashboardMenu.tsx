@@ -7,6 +7,7 @@
  * `.ifclite-dashboard.json` file, import one. Kept out of the panel header
  * so the panel stays a layout, not a menu.
  */
+import '@/i18n/catalogues/charts.register';
 import { useRef } from 'react';
 import { Copy, Download, MoreHorizontal, Pencil, Trash2, Upload } from 'lucide-react';
 import type { DashboardSpec } from '@ifc-lite/charts';

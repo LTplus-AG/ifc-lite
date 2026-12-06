@@ -14,6 +14,7 @@
  * which is the same path the 4D Gantt and playback loop already read from.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { useEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
 import { CalendarPlus, Layers, Building2, Ruler, AlertTriangle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

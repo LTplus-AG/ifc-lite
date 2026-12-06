@@ -35,6 +35,7 @@
  * yet (`dxfUnderlayToWorldLines3D`'s doc in `dxfUnderlayMath.ts`).
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import React, { useCallback, useRef, useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

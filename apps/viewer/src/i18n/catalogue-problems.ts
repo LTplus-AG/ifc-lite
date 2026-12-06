@@ -11,7 +11,9 @@
  * to English instead of rendering `{modelName}` literally.
  */
 import { en, type TranslationKey } from './en';
+import { deferredEnglishCatalogues } from './deferred-english-catalogues';
 import { englishMessage, type Catalogue } from './registry';
+export { deferredEnglishCatalogues };
 import { lazyMessageParameters } from './lazy-catalogue-shape';
 import type { TranslationValue } from './types';
 
@@ -32,7 +34,7 @@ function placeholders(value: TranslationValue): Set<string> {
 }
 
 function isTranslationKey(key: string): key is TranslationKey {
-  return Object.hasOwn(en, key) || lazyMessageParameters(key) !== null;
+  return Object.hasOwn(en, key) || Object.hasOwn(deferredEnglishCatalogues, key) || lazyMessageParameters(key) !== null;
 }
 
 function shapeProblem(value: unknown): string | null {
@@ -70,7 +72,10 @@ export function checkCatalogue(raw: Readonly<Record<string, unknown>>): CheckedC
       continue;
     }
     const message = value;
-    const english = englishMessage(key);
+    const english = englishMessage(key)
+      ?? (Object.hasOwn(deferredEnglishCatalogues, key)
+        ? deferredEnglishCatalogues[key as keyof typeof deferredEnglishCatalogues]
+        : undefined);
     const expected = english === undefined ? new Set(lazyMessageParameters(key) ?? []) : placeholders(english);
     const actual = placeholders(message);
     const before = problems.length;

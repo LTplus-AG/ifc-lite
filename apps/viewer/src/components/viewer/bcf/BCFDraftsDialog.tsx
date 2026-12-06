@@ -9,6 +9,7 @@
  * decision — from any batch, an imported backup or a Flow run — is listed.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import { useEffect, useRef, useState } from 'react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';

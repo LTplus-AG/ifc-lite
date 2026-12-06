@@ -79,7 +79,7 @@ ${visibility} enum IfcType {
       if (entity.isAbstract) {
         code += `    /// Abstract entity\n`;
       }
-      code += `    ${entity.name} = ${tag},\n`;
+      code += `    ${entity.name},\n`;
     }
     code += '\n';
   }
@@ -91,7 +91,7 @@ ${visibility} enum IfcType {
 
   // Add Unknown variant for unrecognized types
   code += `    /// Unknown/unrecognized IFC type with its normalized keyword.
-    Unknown(UnknownIfcType) = ${knownCount},
+    Unknown(UnknownIfcType),
 }
 
 ${generateTypeTraits()}

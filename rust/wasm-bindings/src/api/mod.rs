@@ -82,11 +82,10 @@ pub(crate) struct IndexedColourCache {
 }
 
 /// Main IFC-Lite API
-#[cfg(feature = "core")]
 #[wasm_bindgen]
 pub struct IfcAPI {
-    initialized: bool,
-    content: content_caches::ContentState,
+    #[cfg(feature = "core")] initialized: bool,
+    #[cfg(feature = "core")] content: content_caches::ContentState,
 
     /// When `true`, `processGeometryBatch` suppresses geometry emission for
     /// every `IfcBuildingElementPart` whose `IfcRelAggregates` parent (a) has
@@ -97,7 +96,7 @@ pub struct IfcAPI {
     ///
     /// Stored as an atomic so it can be toggled from JS between parse calls
     /// without locking — all parse paths read it once at the top.
-    merge_layers: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "core")] merge_layers: std::sync::atomic::AtomicBool,
 
     /// When `true`, `processGeometryBatch` computes a per-entity geometry
     /// fingerprint (see `ifc_lite_geometry::geom_hash`) and returns it on the
@@ -107,35 +106,35 @@ pub struct IfcAPI {
     ///
     /// Atomic so it can be toggled from JS between parse calls without locking;
     /// the batch path reads it once at the top.
-    compute_geometry_hashes: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "core")] compute_geometry_hashes: std::sync::atomic::AtomicBool,
 
     /// Quantization grid (metres) used when `compute_geometry_hashes` is on.
     /// Stored as `f64::to_bits` in a `u64` atomic so the `(enabled, tolerance)`
     /// pair stays lock-free. Only read when `compute_geometry_hashes` is true.
-    geometry_hash_tolerance_bits: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "core")] geometry_hash_tolerance_bits: std::sync::atomic::AtomicU64,
 
     /// Tessellation detail level applied by `processGeometryBatch` (issue #976,
     /// step 4). Stored as the `TessellationQuality` discriminant (0 = Lowest …
     /// 4 = Highest) in an atomic so JS can toggle it between parse calls
     /// without locking — same contract as `merge_layers`. Default is Medium,
     /// which reproduces the historical hardcoded densities byte-for-byte.
-    tessellation_quality: std::sync::atomic::AtomicU8,
+    #[cfg(feature = "core")] tessellation_quality: std::sync::atomic::AtomicU8,
 
     /// Tier-independent small-cut skip switch (#1286). When set, `processGeometryBatch`
     /// drops `IfcBooleanResult` differences whose cutter is tiny relative to its host
     /// (steel copes/notches) WITHOUT lowering the tessellation tier, so curves keep
     /// full density. Default off ⇒ every cut runs (byte-identical to before). Applied
     /// to the per-batch `GeometryRouter` via `GeometryRouter::set_skip_small_cuts`.
-    skip_small_cuts: std::sync::atomic::AtomicBool,
-    skip_voids: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "core")] skip_small_cuts: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "core")] skip_voids: std::sync::atomic::AtomicBool,
     /// Content-key planning in the streaming pre-pass (`setGlobalKeyPlanning`).
-    global_key_planning: std::sync::atomic::AtomicBool,
+    #[cfg(feature = "core")] global_key_planning: std::sync::atomic::AtomicBool,
 
     /// Distinct refused record identities for the current load; repeated reads
     /// and batches are unioned before publishing the diagnostics counter.
-    pipeline_refusals: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+    #[cfg(feature = "core")] pipeline_refusals: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
     /// F2 (#8341): distinct omitted type records for the current load.
-    pipeline_omitted_type_records: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
+    #[cfg(feature = "core")] pipeline_omitted_type_records: std::sync::Mutex<rustc_hash::FxHashSet<u32>>,
 
     /// Per-load structured pipeline diagnostics (`PipelineDiagnostics`
     /// contract, see `api::pipeline_diagnostics`): every
@@ -146,8 +145,7 @@ pub struct IfcAPI {
     /// `buildPrePassStreaming`, `setEntityIndex`, `setSourceBytes`) - deliberately NOT by
     /// `clearPrePassCache`, which runs at end-of-load before a host reads the
     /// diagnostics.
-    pipeline_diagnostics: std::sync::Mutex<ifc_lite_processing::PipelineDiagnosticsReport>,
-
+    #[cfg(feature = "core")] pipeline_diagnostics: std::sync::Mutex<ifc_lite_processing::PipelineDiagnosticsReport>,
 }
 
 #[cfg(feature = "core")]
@@ -328,7 +326,6 @@ impl IfcAPI {
 }
 
 #[cfg(not(feature = "core"))] mod extras_api;
-#[cfg(not(feature = "core"))] pub use extras_api::IfcAPI;
 
 #[cfg(feature = "core")]
 impl IfcAPI {

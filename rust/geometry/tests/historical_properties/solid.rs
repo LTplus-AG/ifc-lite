@@ -133,7 +133,7 @@ proptest! {
         prop_assert!((area - (w * y + h * x) / 2.0).abs() < 1e-9);
     }
 
-    // #11889: authored normals must agree with each face's index order, for
+    // Authored normals must agree with each face's index order, for
     // inner walls as well as outward walls and both caps.
     #[test]
     fn perforated_extrusion_preserves_volume_and_face_orientation(
@@ -161,7 +161,7 @@ proptest! {
         }
     }
 
-    // #11423: a flush recess removes its own intersection with the host;
+    // A flush recess removes its own intersection with the host;
     // rotating the host's ring start must not change that volume.
     #[test]
     fn boundary_aligned_recess_preserves_the_host_core(

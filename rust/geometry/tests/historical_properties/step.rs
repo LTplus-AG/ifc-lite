@@ -105,11 +105,15 @@ proptest! {
         prop_assert!(matches!(discrete.get(1), Some(AttributeValue::Null)));
         prop_assert!(matches!(unit.get(0), Some(AttributeValue::Derived)));
         prop_assert!(matches!(unit.get(2), Some(AttributeValue::Null)));
-        prop_assert_eq!(discrete.get(2).and_then(AttributeValue::as_typed),
-            Some(("IFCINTEGER", &AttributeValue::Integer(integer))));
+        prop_assert!(matches!(
+            discrete.get(2).and_then(AttributeValue::as_typed),
+            Some(("IFCINTEGER", AttributeValue::Integer(value))) if *value == integer
+        ));
         let expected = f64::from(real) + if real < 0 { -0.25 } else { 0.25 };
-        prop_assert_eq!(continuous.get(2).and_then(AttributeValue::as_typed),
-            Some(("IFCLENGTHMEASURE", &AttributeValue::Float(expected))));
+        prop_assert!(matches!(
+            continuous.get(2).and_then(AttributeValue::as_typed),
+            Some(("IFCLENGTHMEASURE", AttributeValue::Float(value))) if *value == expected
+        ));
     }
 
     // #12080: a supported schema must win over an unrecognized identifier and

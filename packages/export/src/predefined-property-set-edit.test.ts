@@ -33,12 +33,12 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function setup(): Promise<{ store: IfcDataStore; view: MutablePropertyView; exportText: () => string }> {
-  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer);
+async function setup(source = IFC): Promise<{ store: IfcDataStore; view: MutablePropertyView; exportText: () => string }> {
+  const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer);
   const view = new MutablePropertyView(null, 'test-model');
   // The viewer's and the SDK's wiring: a current-view read, which lists a type's own sets.
   view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
-  const exportText = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const exportText = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, timeStamp: '2026-12-06T08:00:00' }).content);
   return { store, view, exportText };
 }
 

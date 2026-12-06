@@ -429,7 +429,8 @@ export function PropertiesPanel() {
     const modelId = selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId;
     return effectiveSelectedClass(activeDataStore as IfcDataStore | null, mutationViews.get(modelId), selectedEntity.expressId);
   }, [selectedEntity, activeDataStore, mutationViews, mutationVersion]);
-  const isTypeEntity = selectedClass?.endsWith('Type') ?? false;
+  // IFC2X3 door and window styles are type objects too, and own predefined lining and panel sets.
+  const isTypeEntity = (selectedClass?.endsWith('Type') || selectedClass === 'IfcDoorStyle' || selectedClass === 'IfcWindowStyle');
   const selectedMaterialId = selectedEntity && isMaterialDefinitionType(selectedClass)
     ? selectedEntity.expressId : null;
 

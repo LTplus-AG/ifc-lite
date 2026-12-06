@@ -103,6 +103,40 @@ proptest! {
         prop_assert_eq!(relative.transform_point(&p), apply_chain(&links[base_index + 1..], planar, point));
     }
 
+    // #8238: reversing a grid curve and flipping SameSense preserve the
+    // effective axis and hence the offset intersection along its left normal.
+    #[test]
+    fn grid_intersection_follows_effective_axis_sense(
+        (x, y) in (-50i32..50, -50i32..50),
+        p_offset in 1i32..20,
+        q_offset in 1i32..20,
+        z in -50i32..50,
+        p_reversed in any::<bool>(),
+        q_reversed in any::<bool>(),
+    ) {
+        let p_tip = x + if p_reversed { -10 } else { 10 };
+        let q_tip = y + if q_reversed { -10 } else { 10 };
+        let p_sense = if p_reversed { ".F." } else { ".T." };
+        let q_sense = if q_reversed { ".F." } else { ".T." };
+        let file = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X3_ADD2'));\nENDSEC;\nDATA;\n\
+             #1=IFCCARTESIANPOINT(({x}.,{y}.));\n\
+             #2=IFCCARTESIANPOINT(({p_tip}.,{y}.));\n\
+             #3=IFCPOLYLINE((#1,#2));\n\
+             #4=IFCGRIDAXIS('P',#3,{p_sense});\n\
+             #5=IFCCARTESIANPOINT(({x}.,{q_tip}.));\n\
+             #6=IFCPOLYLINE((#1,#5));\n\
+             #7=IFCGRIDAXIS('Q',#6,{q_sense});\n\
+             #8=IFCVIRTUALGRIDINTERSECTION((#4,#7),({p_offset}.,{q_offset}.,{z}.));\n\
+             #9=IFCGRIDPLACEMENT($,#8,$);\nENDSEC;\nEND-ISO-10303-21;"
+        );
+        let mut decoder = EntityDecoder::new(&file);
+        let placement = decoder.decode_by_id(9).unwrap();
+        let transform = resolve_chain(&placement, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let expected = Point3::new(f64::from(x - q_offset), f64::from(y + p_offset), f64::from(z));
+        prop_assert!((transform.transform_point(&Point3::origin()) - expected).norm() < 1e-9);
+    }
+
     // The diagonal of a concave quad must stay inside the boundary for every
     // ring start and either winding. Otherwise it covers more than the two
     // analytic triangles on either side of the interior diagonal.

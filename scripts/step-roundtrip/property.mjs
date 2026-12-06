@@ -53,22 +53,39 @@ function ref(token) {
 // Files without any such property are not applicable rather than failures.
 // Multiple incoming references to the set or atom require copy-on-write, so
 // this lane does not count such a target as a feasible one-record edit.
-export function chooseProperty(model) {
+export function chooseProperties(model) {
+  const refCounts = new Map();
+  for (const [id, span] of model.records) {
+    if (/^\s*IFCPROPERTY(?:SET|SINGLEVALUE)\b/i.test(model.text.slice(span.body, span.body + 48))) {
+      refCounts.set(id, 0);
+    }
+  }
+  if (refCounts.size === 0) return [];
+  for (const span of model.records.values()) {
+    const line = model.text.slice(span.body, span.end);
+    for (const id of recordReferences(line)) {
+      if (refCounts.has(id)) refCounts.set(id, refCounts.get(id) + 1);
+    }
+  }
+
   const candidates = new Map();
+  const perSet = new Map();
   for (const [id, span] of model.records) {
     if (!/^\s*IFCRELDEFINESBYPROPERTIES\b/i.test(model.text.slice(span.body, span.body + 80))) continue;
     const [, , , , related, definition] = slots(recordTokens(model, span));
     const hostId = related?.length === 3 ? ref(related[1]) : undefined;
     const setId = ref(definition?.[0]);
     const set = model.records.get(setId);
-    if (!hostId || !set || definition.length !== 1) continue;
+    if (!hostId || !set || definition.length !== 1 || refCounts.get(setId) !== 1) continue;
     const setTokens = recordTokens(model, set);
     if (setTokens[0] !== 'IFCPROPERTYSET') continue;
     const [, , setName, , properties] = slots(setTokens);
     const psetName = simpleString(setName);
     if (!psetName || !properties) continue;
+    const setKey = `${hostId}:${psetName}`;
     for (const propId of properties.map(ref).filter((value) => value !== undefined)) {
-      if (candidates.has(propId)) continue;
+      if (candidates.has(propId) || refCounts.get(propId) !== 1) continue;
+      if ((perSet.get(setKey) ?? 0) >= 2) break;
       const prop = model.records.get(propId);
       if (!prop) continue;
       const tokens = recordTokens(model, prop);
@@ -78,22 +95,17 @@ export function chooseProperty(model) {
       const edit = editFor(value);
       if (!propName || !edit) continue;
       candidates.set(propId, { id, hostId, setId, propId, propName, psetName, tokens, edit, valueToken: value[0] });
+      perSet.set(setKey, (perSet.get(setKey) ?? 0) + 1);
     }
-    // Sample a bounded pool and choose its first privately-owned member.
+    // Sample a bounded pool of verified-private candidates across distinct sets.
     if (candidates.size >= 32) break;
   }
-  if (candidates.size === 0) return undefined;
-  const watched = new Map([...candidates.values()].flatMap(({ setId, propId }) => [[setId, 0], [propId, 0]]));
-  for (const span of model.records.values()) {
-    const line = model.text.slice(span.body, span.end);
-    for (const id of recordReferences(line)) {
-      if (watched.has(id)) watched.set(id, watched.get(id) + 1);
-    }
-  }
   const order = Object.keys(EDITS);
-  return [...candidates.values()]
-    .filter(({ setId, propId }) => watched.get(setId) === 1 && watched.get(propId) === 1)
-    .sort((a, b) => order.indexOf(a.valueToken) - order.indexOf(b.valueToken))[0];
+  return [...candidates.values()].sort((a, b) => order.indexOf(a.valueToken) - order.indexOf(b.valueToken));
+}
+
+export function chooseProperty(model) {
+  return chooseProperties(model)[0];
 }
 
 function simpleString(slot) {

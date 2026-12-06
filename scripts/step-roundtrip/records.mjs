@@ -113,7 +113,7 @@ export function tokenize(text, spans) {
     offset = token.lastIndex;
     const value = match[0] === "'" ? text.slice(match.index, stringEnd(text, match.index)) : match[0];
     if (match[0] === "'") offset = token.lastIndex = match.index + value.length;
-    if (/^[ \t\r\n\f/]/.test(value)) continue;
+    if (/^[ \t\r\n\f\v/]/.test(value)) continue;
     spans?.push([offset - value.length, offset]);
     tokens.push(normalizeToken(value));
   }

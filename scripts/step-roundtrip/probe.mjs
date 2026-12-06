@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareStep } from './compare.mjs';
 import { byteView, indexStep, StepReadError } from './records.mjs';
-import { chooseProperty, comparePropertyEdit } from './property.mjs';
+import { chooseProperties, comparePropertyEdit } from './property.mjs';
 
 const [workspace, root, rawEntry] = process.argv.slice(2);
 const entry = JSON.parse(rawEntry);
@@ -52,22 +52,24 @@ async function probe() {
   let property;
   try {
     const model = indexStep(byteView(source));
-    const target = !model.duplicateIds.size && chooseProperty(model);
+    const targets = model.duplicateIds.size ? [] : chooseProperties(model);
     if (model.duplicateIds.size) property = blocked('source repeats entity ids');
-    if (target) {
+    if (targets.length > 0) {
       const { MutablePropertyView } = await load('mutations');
       const { PropertyValueType } = await load('data');
       const view = new MutablePropertyView(null, 'roundtrip-probe');
       view.setOnDemandExtractor((id) => parser.extractPropertiesOnDemand(store, id));
-      const { hostId, psetName, propName } = target;
-      const effectiveSet = view.getForEntity(hostId).filter((set) => set.name === psetName);
-      const match = effectiveSet.length === 1
-        && effectiveSet[0].properties.filter((prop) => prop.name === propName).length === 1;
-      if (match) {
+      const target = targets.find(({ hostId, psetName, propName }) => {
+        const effectiveSet = view.getForEntity(hostId).filter((set) => set.name === psetName);
+        return effectiveSet.length === 1
+          && effectiveSet[0].properties.filter((prop) => prop.name === propName).length === 1;
+      });
+      if (target) {
+        const { hostId, psetName, propName } = target;
         view.setProperty(hostId, psetName, propName, target.edit.value, PropertyValueType[target.edit.valueType]);
         property = comparePropertyEdit(model, new StepExporter(store, view).export(options).content, target);
       } else {
-        property = blocked('property view does not resolve one set and member for the target');
+        property = blocked('property view does not resolve one set and member for any private target');
       }
     }
     property ??= { status: 'n/a', cause: 'no private string or boolean IfcPropertySingleValue in a property set' };

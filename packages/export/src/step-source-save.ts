@@ -11,7 +11,7 @@ import type { StepExportOptions, StepExportResult } from './step-export-types.js
 let stepEnd: RegExp | undefined;
 
 function hasStepEnd(tail: string): boolean {
-  stepEnd ??= new RegExp(`ENDSEC${STEP_TRIVIA};${STEP_TRIVIA}END-ISO-10303-21${STEP_TRIVIA};${STEP_TRIVIA}$`);
+  stepEnd ??= new RegExp(`ENDSEC${STEP_TRIVIA};${STEP_TRIVIA}END-ISO-10303-21${STEP_TRIVIA};${STEP_TRIVIA}$`, 'i');
   return stepEnd.test(tail);
 }
 
@@ -31,8 +31,9 @@ export function trySourceSave(
     || options.application !== undefined || options.filename !== undefined || options.timeStamp !== undefined) {
     return undefined;
   }
-  const applied = options.applyMutations === false ? null : view;
-  if (options.applyMutations !== false && hasGeorefEdits(options.georefMutations)) return undefined;
+  const applyMutations = options.applyMutations !== false;
+  const applied = applyMutations ? view : null;
+  if (applyMutations && hasGeorefEdits(options.georefMutations)) return undefined;
   if (applied) {
     for (const _revision of applied.getQuantityBaseRevisions?.() ?? []) return undefined;
   }

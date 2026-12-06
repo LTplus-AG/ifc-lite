@@ -325,6 +325,13 @@ describe('whole-source STEP saves', () => {
     expect(Buffer.from(result.content).toString('utf8')).toContain('END-ISO-10303-21;');
   });
 
+  it('accepts case-insensitive Part 21 terminators when preserving source bytes', async () => {
+    const input = source('#20').replace('ENDSEC;\r\nEND-ISO-10303-21;', 'endsec;\r\nend-iso-10303-21;');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)));
+    const result = new StepExporter(store).export({ schema: 'IFC4', preserveSource: true });
+    expect(Buffer.from(result.content).toString('utf8')).toBe(input);
+  });
+
   it('preserves mixed casing and spacing around non-string scalar selects when only the value changes', async () => {
     const original = source('#20').replace("IFCLABEL('Before')", 'IfcBoolean( .T. )');
     const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(original)), { deferPropertyAtomIndex: true });

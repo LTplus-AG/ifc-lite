@@ -38,7 +38,7 @@ export async function exportModelStep(input: {
   const toSourceId = (id: number) => portable ? portable.toSourceIds(new Set([id]))?.values().next().value : id;
   const result = await new StepExporter(dataStore, options.applyMutations === false ? serialized.view : viewerDrawingAnnotations(modelId, dataStore, serialized.view, toSourceId)).exportAsync({
     ...options,
-    preserveSource: options.preserveSource && !spliceSchedule,
+    preserveSource: options.preserveSource && !spliceSchedule && !input.section,
     hiddenEntityIds: portable ? portable.toSourceIds(options.hiddenEntityIds) ?? undefined : options.hiddenEntityIds,
     isolatedEntityIds: portable ? portable.toSourceIds(options.isolatedEntityIds) : options.isolatedEntityIds,
   });

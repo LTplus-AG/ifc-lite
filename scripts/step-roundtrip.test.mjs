@@ -95,6 +95,24 @@ test('only the expected property and header timestamp may change', () => {
   assert.deepEqual(boolTarget.edit, { valueType: 'Boolean', value: false, token: '.F.' });
   const boolEdited = boolSource.text.replace('.T.', '.F.');
   assert.equal(comparePropertyEdit(boolSource, Buffer.from(boolEdited), boolTarget).status, 'pass');
+  // Vertical tab is Part 21 whitespace trivia and must not shift token slots.
+  const vtab = Buffer.from(before.toString().replace("IFCLABEL('before')", "IFCLABEL(\x0b'before')"));
+  assert.equal(compareStep(before, vtab).status, 'pass');
+  assert.equal(chooseProperty(indexStep(byteView(vtab)))?.propId, 3);
+  // Shared candidates past the 32-item sample cap must not hide a later private property.
+  const sharedProps = Array.from({ length: 40 }, (_, i) => `#${100 + i}=IFCPROPERTYSINGLEVALUE('S${i}',$,IFCLABEL('v'),$);`).join('\n');
+  const sharedRefs = Array.from({ length: 40 }, (_, i) => `#${100 + i}`).join(',');
+  const laterPrivate = step(`#1=IFCWALL('0AAAAAAAAAAAAAAAAAAAAA',$);
+#2=IFCWALL('0BAAAAAAAAAAAAAAAAAAAA',$);
+${sharedProps}
+#200=IFCPROPERTYSET('0CAAAAAAAAAAAAAAAAAAAA',$,'Pset_SharedA',$,(${sharedRefs}));
+#201=IFCPROPERTYSET('0DAAAAAAAAAAAAAAAAAAAA',$,'Pset_SharedB',$,(${sharedRefs}));
+#202=IFCRELDEFINESBYPROPERTIES('0EAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#200);
+#203=IFCRELDEFINESBYPROPERTIES('0FAAAAAAAAAAAAAAAAAAAA',$,$,$,(#2),#201);
+#300=IFCPROPERTYSINGLEVALUE('PrivateProp',$,IFCLABEL('mine'),$);
+#301=IFCPROPERTYSET('0GAAAAAAAAAAAAAAAAAAAA',$,'Pset_Private',$,(#300));
+#302=IFCRELDEFINESBYPROPERTIES('0HAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#301);`);
+  assert.equal(chooseProperty(indexStep(byteView(laterPrivate)))?.propId, 300);
 });
 
 test('semantic DATA equivalence reports header metadata and byte changes independently', () => {

@@ -201,7 +201,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
 
   if (format === 'ifc' && !retainedEngine && !filterRequested) {
     const requestedSchema = getFlag(args, '--schema');
-    if (requestedSchema === undefined || requestedSchema === store.schemaVersion) {
+    if (requestedSchema === undefined || requestedSchema.toUpperCase() === store.schemaVersion) {
       if (!outPath) fatal('--out is required for IFC export');
       const result = new StepExporter(store).export({ schema: store.schemaVersion, preserveSource: true });
       await writeFile(outPath, result.content);

@@ -4,7 +4,7 @@
 
 import { Engine, RenderLoop } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
-import { photorealMeshes } from './photoreal-meshes.js';
+import { PhotorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
 import { PhotorealCamera } from './photoreal-projection.js';
 import { PhotorealEnvironment } from './photoreal-environment.js';
@@ -23,6 +23,7 @@ let finishedRevision = 0;
 let lastView: PhotorealWorkerView | null = null;
 let settingsKey = '';
 let failed = false;
+const meshes = new PhotorealMeshes();
 let hdri: PhotorealHdri | null = null;
 const camera = new PhotorealCamera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
 const environment = new PhotorealEnvironment();
@@ -122,11 +123,10 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
         if (engine) {
           const { anchor, bounds } = data.scene;
           scene = { anchor, bounds };
-          engine.scene = {
-            meshes: [...photorealMeshes(data.scene), ...environment.meshesFor(data.scene)],
-            lights: [environment.light],
-            background: [0, 0, 0, 0],
-          };
+          // One scene object, meshes replaced in place: MuTracer then builds
+          // only the added meshes' BLASes. A new object is a full scene switch.
+          engine.scene ??= { meshes: [], lights: [environment.light], background: [0, 0, 0, 0] };
+          engine.scene.meshes = [...meshes.update(data.scene), ...environment.meshesFor(data.scene)];
         }
         break;
       case 'hdri':

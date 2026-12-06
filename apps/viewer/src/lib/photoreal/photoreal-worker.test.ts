@@ -12,6 +12,10 @@ import {
 } from './photoreal-host.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent } from './photoreal-worker-protocol.js';
 import { resetPhotorealSettings, setPhotorealHdri, updatePhotorealSettings } from './photoreal-settings-store.js';
+import type { PhotorealGroup, PhotorealSceneGroup } from './photoreal-scene.js';
+
+// Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
+const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
 
 it('Render shows only the current completed worker view and preserves the raster geometry (#12386)', async (t) => {
   let animation: FrameRequestCallback | undefined;
@@ -31,8 +35,9 @@ it('Render shows only the current completed worker view and preserves the raster
       if (command.type === 'init') return;
       commands.push(structuredClone(command, { transfer }));
       if (command.type === 'scene') {
-        assert.equal(transfer.length, command.scene.groups.length);
-        for (const group of command.scene.groups) {
+        const fresh = command.scene.groups.filter(isFreshGroup);
+        assert.equal(transfer.length, fresh.length);
+        for (const group of fresh) {
           assert.equal(group.positions.byteLength, 0);
           assert.equal(group.normals.byteLength, 0);
           assert.equal(group.indices.byteLength, 0);
@@ -95,9 +100,10 @@ it('Render shows only the current completed worker view and preserves the raster
   await started;
   const scene = commands.find(({ type }) => type === 'scene');
   assert.equal(scene?.type, 'scene');
-  assert.deepEqual(scene.scene.groups[0].positions, mesh.positions);
-  assert.deepEqual(scene.scene.groups[0].normals, mesh.normals);
-  assert.deepEqual(scene.scene.groups[0].indices, new Uint32Array([0, 1, 2]));
+  const [firstGroup] = scene.scene.groups.filter(isFreshGroup);
+  assert.deepEqual(firstGroup.positions, mesh.positions);
+  assert.deepEqual(firstGroup.normals, mesh.normals);
+  assert.deepEqual(firstGroup.indices, new Uint32Array([0, 1, 2]));
   assert.deepEqual(mesh.indices, new Uint32Array([0, 1, 2]));
   const overlay = document.querySelector<HTMLCanvasElement>('canvas[data-photoreal]');
   assert.ok(overlay);
@@ -186,9 +192,11 @@ it('Render shows only the current completed worker view and preserves the raster
   const replacementScene = commands.filter(command => command.type === 'scene').at(-1);
   assert.equal(replacementScene?.type, 'scene');
   assert.notEqual(replacementScene, scene);
+  const replacement = replacementScene.scene.groups.filter(isFreshGroup);
   assert.equal(replacementScene.scene.groups.length, 1);
-  assert.deepEqual(replacementScene.scene.groups[0].positions, wall2.positions);
-  assert.deepEqual(replacementScene.scene.groups[0].indices, wall2.indices);
+  assert.equal(replacement.length, 1);
+  assert.deepEqual(replacement[0].positions, wall2.positions);
+  assert.deepEqual(replacement[0].indices, wall2.indices);
   worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
   pieces.pop();

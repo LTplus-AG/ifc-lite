@@ -46,6 +46,18 @@ describe('Render scene signature (#12386)', () => {
     }
   });
 
+  it('sees an in-place edit of the same piece across walks (#12593)', () => {
+    const piece = wall(1, 3);
+    const before = sig([piece]);
+    piece.positions[4] += 1;
+    assert.notEqual(sig([piece]), before, 'cached word views alias the edited buffer');
+    const grey = wall(2, 3);
+    const red: MeshData = { ...wall(3, 3, 30), color: [0.9, 0.1, 0.1, 1] };
+    assert.equal(collectPhotorealScene(source([grey, red])).groups.length, 2);
+    grey.color[0] = 0.9; grey.color[1] = 0.1; grey.color[2] = 0.1;
+    assert.equal(collectPhotorealScene(source([grey, red])).groups.length, 1, 'the material key follows an in-place colour edit');
+  });
+
   it('differs when only the material changes', () => {
     const rough = wall(1, 3);
     rough.material = { metallic: 0, roughness: 0.9 } as MeshData['material'];

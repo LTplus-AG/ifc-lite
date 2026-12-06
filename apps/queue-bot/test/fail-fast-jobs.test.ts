@@ -70,7 +70,7 @@ function expandMatrix(id: string, raw: unknown): Array<Record<string, unknown>> 
     if (!Array.isArray(v)) throw new Error(`${id}: matrix axis "${k}" is not a literal array (${String(v)})`);
     axes.push([k, v]);
   }
-  let rows: Array<Record<string, unknown>> = [{}];
+  let rows: Array<Record<string, unknown>> = axes.length > 0 ? [{}] : [];
   for (const [k, vals] of axes) {
     rows = rows.flatMap((row) => vals.map((v) => ({ ...row, [k]: v })));
   }
@@ -82,9 +82,10 @@ function expandMatrix(id: string, raw: unknown): Array<Record<string, unknown>> 
   if (raw.include !== undefined) {
     if (!Array.isArray(raw.include) || !raw.include.every(isRecord)) throw new Error(`${id}: matrix.include must be an array of objects`);
     const axisKeys = new Set(axes.map(([k]) => k));
+    const baseRows = [...rows];
     for (const inc of raw.include) {
       const matchFilter = Object.fromEntries(Object.entries(inc).filter(([k]) => axisKeys.has(k)));
-      const matches = Object.keys(matchFilter).length > 0 ? rows.filter((row) => rowMatches(row, matchFilter)) : [];
+      const matches = baseRows.filter((row) => rowMatches(row, matchFilter));
       if (matches.length > 0) {
         for (const row of matches) Object.assign(row, inc);
       } else {
@@ -233,5 +234,28 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
     for (const name of ['Node tests (shard 3/4)', 'Viewer tests (shard 19)', 'Viewer E2E smoke (8/8)', 'CSG accept gates (both)', 'Perf ratchet ceilings']) {
       expect(jobNameMatches(name, policy), name).toBe(true);
     }
+  });
+});
+
+describe('expandMatrix / sampleNames', () => {
+  it('adds property-only include keys to original rows without matching earlier appended includes or emitting an empty row', () => {
+    expect(expandMatrix('advisory', { shard: [1, 2], include: [{ os: 'ubuntu-latest' }] })).toEqual([
+      { shard: 1, os: 'ubuntu-latest' },
+      { shard: 2, os: 'ubuntu-latest' },
+    ]);
+    expect(
+      sampleNames('advisory', {
+        name: 'Advisory ($' + '{{ matrix.shard }}, $' + '{{ matrix.os }})',
+        strategy: { matrix: { shard: [1], include: [{ os: 'ubuntu-latest' }] } },
+      }),
+    ).toEqual(['Advisory (1, ubuntu-latest)']);
+    expect(expandMatrix('advisory', { shard: [1], include: [{ shard: 2 }, { os: 'ubuntu-latest' }] })).toEqual([
+      { shard: 1, os: 'ubuntu-latest' },
+      { shard: 2 },
+    ]);
+    expect(expandMatrix('includeOnly', { include: [{ os: 'ubuntu' }, { os: 'macos' }] })).toEqual([
+      { os: 'ubuntu' },
+      { os: 'macos' },
+    ]);
   });
 });

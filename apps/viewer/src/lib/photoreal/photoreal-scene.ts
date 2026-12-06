@@ -18,6 +18,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { yieldForPaint } from '@ifc-lite/data';
 import { PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
+import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
 export const PHOTOREAL_MAX_TRIANGLES_PER_GROUP = 1_000_000;
@@ -50,6 +51,11 @@ export interface PhotorealVisibility {
   hiddenIds?: ReadonlySet<number>;
   isolatedIds?: ReadonlySet<number> | null;
   ownerType?: (id: number) => string | undefined;
+  /**
+   * The name-based preset for one piece (#12436). Never asked about a
+   * colour-merged batch: it has many owners and no single material.
+   */
+  materialPreset?: (md: MeshData) => PhotorealPresetId | undefined;
 }
 
 interface PendingGroup {
@@ -140,7 +146,7 @@ function* collectSteps(
   source: PhotorealSceneSource,
   visibility: PhotorealVisibility,
 ): Generator<string | void, PhotorealSceneData> {
-  const pieces: MeshData[] = [];
+  const pieces: Array<{ md: MeshData; preset?: PhotorealPresetId }> = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -152,8 +158,9 @@ function* collectSteps(
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
     const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
     if (!md) continue;
-    pieces.push(md);
-    yield* fingerprint.add(md);
+    const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
+    pieces.push({ md, preset });
+    yield* fingerprint.add(md, preset);
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
@@ -166,12 +173,13 @@ function* collectSteps(
   yield signature;
 
   const pending = new Map<string, PendingGroup[]>();
-  for (const md of pieces) {
+  for (const { md, preset } of pieces) {
     yield;
     const material: PhotorealMaterialInput = {
       color: md.color,
       metallic: md.material?.metallic,
       roughness: md.material?.roughness,
+      preset,
     };
     const key = photorealMaterialKey(material);
     let chunks = pending.get(key);

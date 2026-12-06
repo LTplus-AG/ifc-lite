@@ -12,6 +12,9 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import { PHOTOREAL_PRESETS, type PhotorealPresetId } from './photoreal-material-presets.js';
+
+const PRESET_CODES = Object.keys(PHOTOREAL_PRESETS);
 
 const WORDS_PER_STEP = 65_536;
 
@@ -42,10 +45,12 @@ export class PhotorealSignature {
     }
   }
 
-  *add(md: MeshData): Generator<void> {
+  *add(md: MeshData, preset?: PhotorealPresetId): Generator<void> {
     this.pieces++;
     this.vertices += md.positions.length;
     this.indices += md.indices.length;
+    // A renamed material changes the trace without touching the mesh (#12436).
+    this.mix(preset ? PRESET_CODES.indexOf(preset) : -1);
     this.mix(md.expressId);
     this.mix(md.modelIndex ?? 0);
     this.mix(md.positions.length);

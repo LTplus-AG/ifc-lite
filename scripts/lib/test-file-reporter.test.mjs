@@ -24,7 +24,7 @@ const FILE_REPORTER = join(HERE, 'test-file-reporter.mjs');
 const TMP = mkdtempSync(join(tmpdir(), 'test-file-reporter-'));
 test.after(() => rmSync(TMP, { recursive: true, force: true }));
 
-/** Run node:test over scratch files with the file reporter; return what it wrote. */
+/** Run node:test over scratch files with the file reporter; return what it wrote, parsed. */
 function reporterRun(name, files, format = '') {
   const root = join(TMP, name);
   for (const [path, body] of Object.entries(files)) {
@@ -36,14 +36,13 @@ function reporterRun(name, files, format = '') {
   const entries = Object.keys(files).filter((f) => /\.test\.tsx?$/.test(f)).sort(); // @source-text-assertion-ok picks test entrypoints from the fixture's own file names
   spawnSync(TSX, ['--test', '--test-concurrency=2', ...entries], {
     cwd: root,
-    encoding: 'utf8',
     env: { ...env, TEST_FILE_REPORT_FORMAT: format, NODE_OPTIONS: `--test-reporter=tap --test-reporter-destination=/dev/null --test-reporter=${FILE_REPORTER} --test-reporter-destination=${out}` },
   });
-  return { root: realpathSync(root), text: readFileSync(out, 'utf8') };
+  return { root: realpathSync(root), data: JSON.parse(readFileSync(out, 'utf8')) };
 }
 
 test('the file list counts every file whose run completed: passing, crashing on import, only skipped, or with its tests declared in a helper', () => {
-  const { root, text } = reporterRun('reported', {
+  const { root, data } = reporterRun('reported', {
     'src/a.test.ts': "import test from 'node:test';\ntest('a', () => {});\ntest.describe('g', () => { test('n', () => {}); });\n",
     'src/b.test.ts': "import './missing-module.js';\n",
     'src/d/c.test.tsx': "import test from 'node:test';\ntest.skip('s', () => {});\n",
@@ -51,16 +50,15 @@ test('the file list counts every file whose run completed: passing, crashing on 
     'src/e.test.ts': "import { contract } from './helpers/contract.ts';\ncontract();\n",
     'src/helpers/contract.ts': "import test from 'node:test';\nexport function contract() { test('h', () => {}); }\n",
   });
-  const files = JSON.parse(text).map((f) => relative(root, f).split('\\').join('/')).sort();
+  const files = data.map((f) => relative(root, f).split('\\').join('/')).sort();
   assert.deepEqual(files, ['src/a.test.ts', 'src/b.test.ts', 'src/d/c.test.tsx', 'src/e.test.ts']);
 });
 
 test('the duration format records whole-file elapsed seconds under concurrent execution', () => {
-  const { text } = reporterRun('timings', {
+  const { data: timings } = reporterRun('timings', {
     'src/wait.test.ts': "import test from 'node:test'; test('wait', () => new Promise((r) => setTimeout(r, 100)));",
     'src/fast.test.ts': "import test from 'node:test'; test('fast', () => {});",
   }, 'durations');
-  const timings = JSON.parse(text);
   assert.deepEqual(Object.keys(timings), ['src/fast.test.ts', 'src/wait.test.ts']);
   assert.ok(timings['src/fast.test.ts'] > 0);
   assert.ok(timings['src/wait.test.ts'] >= 0.1, 'the file duration includes the test body');

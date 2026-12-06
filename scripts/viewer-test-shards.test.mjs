@@ -248,27 +248,23 @@ test('attribution: titles map to files in order, a lingering process is charged 
 
 // ------------------------------------ VIEWER_TEST_CONCURRENCY in the gate
 
-/** The `--test-concurrency` flags apps/viewer's real `test` script passes, with `tsx` replaced by a stub that prints its argv. */
-function concurrencyArgs(extraEnv) {
-  const tmp = mkdtempSync(join(tmpdir(), 'viewer-concurrency-'));
-  try {
-    writeFileSync(join(tmp, 'tsx'), '#!/bin/sh\nprintf "%s\\n" "$@"\n');
-    chmodSync(join(tmp, 'tsx'), 0o755);
-    const script = JSON.parse(readFileSync(join(VIEWER, 'package.json'), 'utf8')).scripts.test;
-    const { VIEWER_TEST_CONCURRENCY: _drop, ...env } = process.env;
+test("apps/viewer's test script bounds VIEWER_TEST_CONCURRENCY: only 2 changes anything", (t) => {
+  // apps/viewer's real `test` script, with `tsx` replaced by a stub that prints its argv.
+  const stubDir = mkdtempSync(join(tmpdir(), 'viewer-concurrency-'));
+  t.after(() => rmSync(stubDir, { recursive: true, force: true }));
+  writeFileSync(join(stubDir, 'tsx'), '#!/bin/sh\nprintf "%s\\n" "$@"\n');
+  chmodSync(join(stubDir, 'tsx'), 0o755);
+  const script = JSON.parse(readFileSync(join(VIEWER, 'package.json'), 'utf8')).scripts.test;
+  const { VIEWER_TEST_CONCURRENCY: _drop, ...baseEnv } = process.env;
+  const concurrencyArgs = (extraEnv) => {
     const r = spawnSync('sh', ['-c', script], {
       cwd: VIEWER,
       encoding: 'utf8',
-      env: { ...env, PATH: `${tmp}:${env.PATH}`, TEST_SHARDS: '', TEST_SHARD: '', TEST_PATTERN: '', ...extraEnv },
+      env: { ...baseEnv, PATH: `${stubDir}:${baseEnv.PATH}`, TEST_SHARDS: '', TEST_SHARD: '', TEST_PATTERN: '', ...extraEnv },
     });
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.split('\n').filter((a) => a.startsWith('--test-concurrency=')); // @source-text-assertion-ok filters the argv a stub tsx received, not a source file
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
-}
-
-test("apps/viewer's test script bounds VIEWER_TEST_CONCURRENCY: only 2 changes anything", () => {
+  };
   // 4 is what raced #3060's fixture; 3 is unmeasured. Both stay at 1.
   for (const [v, want] of [[undefined, '1'], ['', '1'], ['1', '1'], ['2', '2'], ['3', '1'], ['4', '1'], ['8', '1'], [' 2', '1'], ['2 ', '1'], ['two', '1'], ['0', '1'], ['-1', '1'], ['2;rm', '1']]) {
     const env = v === undefined ? {} : { VIEWER_TEST_CONCURRENCY: v };

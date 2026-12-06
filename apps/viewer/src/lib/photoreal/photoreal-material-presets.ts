@@ -48,15 +48,18 @@ type Target = PhotorealPresetId | null;
 
 /**
  * `exact` keywords match a whole token. `heads` also match the end of a
- * compound token and are at least four letters long. Across tokens, the
- * first match wins; an opt-out anywhere wins over all of them.
+ * compound token and are at least four letters long. `unless` words anywhere
+ * in the name cancel that target only. Across tokens, the first match wins;
+ * an opt-out anywhere wins over all of them.
  */
-const LEXICON: ReadonlyArray<{ target: Target; exact: readonly string[]; heads?: readonly string[] }> = [
+const LEXICON: ReadonlyArray<{
+  target: Target; exact: readonly string[]; heads?: readonly string[]; unless?: readonly string[];
+}> = [
   {
     target: null,
-    exact: ['insulation', 'insulated', 'isolation', 'isolatie', 'isolant', 'wool', 'glaswol', 'steenwol', 'mineralwol',
-      // "Water resistant plasterboard" names a board, not a body of water.
-      'resistant', 'repellent', 'resistent'],
+    // Insulation, and glass fibre composites (GFRC, GRP, FOAMGLAS) that are opaque.
+    exact: ['insulation', 'isolation', 'isolatie', 'wool', 'glaswol', 'steenwol', 'mineralwol',
+      'foamglas', 'foamglass', 'fiberglass', 'fibreglass', 'fibre', 'fiber', 'grp'],
     heads: ['wolle', 'dammung', 'dammstoff'],
   },
   {
@@ -64,7 +67,8 @@ const LEXICON: ReadonlyArray<{ target: Target; exact: readonly string[]; heads?:
     exact: ['glazing', 'beglazing', 'verre', 'vitrage', 'vetro', 'vidrio'],
     heads: ['glas', 'glass', 'verglasung'],
   },
-  { target: 'water', exact: ['water', 'wasser', 'eau', 'acqua', 'agua'] },
+  // "Water resistant plasterboard" names a board, not a body of water.
+  { target: 'water', exact: ['water', 'wasser', 'eau', 'acqua', 'agua'], unless: ['resistant', 'repellent', 'resistent', 'proof'] },
   {
     target: 'timber',
     exact: ['timber', 'lumber', 'plywood', 'osb', 'glulam', 'clt', 'bois', 'legno', 'madera', 'oak', 'eiche', 'pine',
@@ -96,6 +100,7 @@ const EXACT = new Map<string, Target>(
   LEXICON.flatMap(({ target, exact, heads = [] }) => [...exact, ...heads].map((word) => [word, target] as const)),
 );
 const HEADS = LEXICON.flatMap(({ target, heads = [] }) => heads.map((head) => [head, target] as const));
+const UNLESS = LEXICON.flatMap(({ target, unless = [] }) => unless.map((word) => [word, target] as const));
 
 function tokens(name: string): string[] {
   return name
@@ -117,8 +122,12 @@ const byName = new Map<string, PhotorealPresetId | undefined>();
 
 function presetForName(name: string): PhotorealPresetId | undefined {
   if (byName.has(name)) return byName.get(name);
-  const targets = tokens(name).map(tokenTarget);
-  const preset = targets.includes(null) ? undefined : targets.find((target) => target !== undefined) ?? undefined;
+  const words = tokens(name);
+  const targets = words.map(tokenTarget);
+  const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));
+  const preset = targets.includes(null)
+    ? undefined
+    : targets.find((target): target is PhotorealPresetId => !!target && !cancelled.has(target));
   byName.set(name, preset);
   return preset;
 }

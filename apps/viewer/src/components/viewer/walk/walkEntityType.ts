@@ -3,15 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 
-/** The data store holding a renderer (global) id, and the id local to that store. */
-export function viewerEntityStore(globalId: number): { dataStore: IfcDataStore; expressId: number } | null {
+export interface ViewerEntityStore {
+  dataStore: IfcDataStore;
+  /** The id local to `dataStore`. Overlay-allocated ids resolve too (`resolveEntityRef`). */
+  expressId: number;
+  /** The model's live edits, for readers that must see them. */
+  view: MutablePropertyView | null;
+}
+
+/** The data store holding a renderer (global) id. */
+export function viewerEntityStore(globalId: number): ViewerEntityStore | null {
   const state = useViewerStore.getState();
   const ref = resolveEntityRef(globalId);
   const dataStore = ref.modelId === 'legacy' ? state.ifcDataStore : state.models.get(ref.modelId)?.ifcDataStore;
-  return dataStore ? { dataStore, expressId: ref.expressId } : null;
+  return dataStore ? { dataStore, expressId: ref.expressId, view: state.mutationViews.get(ref.modelId) ?? null } : null;
 }
 
 /**

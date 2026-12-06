@@ -8,42 +8,82 @@
  * the collector stays pure and testable without a store.
  *
  * A piece sliced from an `IfcMaterialLayer` names its `IfcMaterial` directly
- * (`MeshData.materialId`). Any other piece takes the material its element is
- * associated with, directly or through its type. A set applies a preset only
- * when every member material agrees: the thickest layer of a stud wall is its
- * metal studs, but its faces are plasterboard, and a window's constituent set
- * pairs glass with a frame no piece can be told apart from here.
+ * (`MeshData.materialId`). Any other piece takes every material its element
+ * is associated with, directly or through its type, read through the model's
+ * live edits. A preset applies only when every member material agrees: the
+ * thickest layer of a stud wall is its metal studs, but its faces are
+ * plasterboard, and a window's constituent set pairs glass with a frame no
+ * piece can be told apart from here. A set the store cannot open (a
+ * server-loaded model without source bytes) gets no preset.
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions } from '@ifc-lite/renderer';
-import { collectMaterialLeaves, resolveMaterialDefId, type MaterialLeaf } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import {
+  collectMaterialLeaves, extractAllMaterialsOnDemand, resolveAllMaterialDefIds, type MaterialInfo, type MaterialLeaf,
+} from '@ifc-lite/parser';
 import { viewerEntityStore, viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { photorealPresetForNames, type PhotorealPresetId } from './photoreal-material-presets.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
 
 export type PhotorealEntityStore = typeof viewerEntityStore;
 
-function agreedPreset(leaves: readonly MaterialLeaf[]): PhotorealPresetId | undefined {
+/** `[category, name]` of one member material. */
+type MaterialNames = readonly [string | undefined, string | undefined];
+
+/** Every member material of one association. Layers without a material (air gaps) are skipped. */
+function membersOf(info: MaterialInfo): MaterialNames[] | null {
+  if (info.unresolved) return null;
+  const parts = info.layers ?? info.profiles ?? info.constituents;
+  if (parts) {
+    return parts
+      .filter((part) => part.materialName !== undefined || part.materialCategory !== undefined)
+      .map((part) => [part.materialCategory, part.materialName]);
+  }
+  if (info.materials) return info.materials.map((material) => [material.category, material.name]);
+  return [[info.category, info.name]];
+}
+
+function agreedPreset(members: Iterable<MaterialNames> | null): PhotorealPresetId | undefined {
+  if (!members) return undefined;
   let agreed: PhotorealPresetId | undefined;
-  for (const leaf of leaves) {
-    const preset = photorealPresetForNames([leaf.category, leaf.name]);
+  for (const names of members) {
+    const preset = photorealPresetForNames(names);
     if (!preset || (agreed && preset !== agreed)) return undefined;
     agreed = preset;
   }
   return agreed;
 }
 
-function leavesFor(md: MeshData, entityStore: PhotorealEntityStore): readonly MaterialLeaf[] {
+const leafNames = (leaf: MaterialLeaf): MaterialNames => [leaf.category, leaf.name];
+
+/**
+ * Every member material of one piece, or null when a set cannot be opened.
+ * The common case (an unedited model with source bytes) goes through the
+ * parser's per-definition memo; edited or source-less models take the full
+ * effective reader, which re-reads each association (about 100 µs per element).
+ */
+function membersFor(md: MeshData, entityStore: PhotorealEntityStore, edited: (view: MutablePropertyView) => boolean):
+  MaterialNames[] | null {
   // `materialId` shares the global id space with `expressId` (#3525).
   if (md.materialId !== undefined) {
     const material = entityStore(md.materialId);
-    return material ? collectMaterialLeaves(material.dataStore, material.expressId) : [];
+    return material ? collectMaterialLeaves(material.dataStore, material.expressId, material.view).map(leafNames) : null;
   }
   const element = entityStore(md.expressId);
-  if (!element) return [];
-  const defId = resolveMaterialDefId(element.dataStore, element.expressId);
-  return defId === undefined ? [] : collectMaterialLeaves(element.dataStore, defId);
+  if (!element) return null;
+  const { dataStore, expressId, view } = element;
+  if (dataStore.source?.length && !(view && edited(view))) {
+    return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => collectMaterialLeaves(dataStore, defId).map(leafNames));
+  }
+  const members: MaterialNames[] = [];
+  for (const info of extractAllMaterialsOnDemand(dataStore, expressId, view)) {
+    const parts = membersOf(info);
+    if (!parts) return null;
+    members.push(...parts);
+  }
+  return members;
 }
 
 /**
@@ -56,10 +96,16 @@ export function createPhotorealPresetLookup(
 ): (md: MeshData) => PhotorealPresetId | undefined {
   // Element and material ids share one id space, so one numeric key covers both.
   const memo = new Map<number, PhotorealPresetId | undefined>();
+  const editedViews = new Map<MutablePropertyView, boolean>();
+  const edited = (view: MutablePropertyView): boolean => {
+    let value = editedViews.get(view);
+    if (value === undefined) editedViews.set(view, value = view.getEffectiveChanges().length > 0);
+    return value;
+  };
   return (md) => {
     const key = md.materialId ?? md.expressId;
     if (memo.has(key)) return memo.get(key);
-    const preset = agreedPreset(leavesFor(md, entityStore));
+    const preset = agreedPreset(membersFor(md, entityStore, edited));
     memo.set(key, preset);
     return preset;
   };

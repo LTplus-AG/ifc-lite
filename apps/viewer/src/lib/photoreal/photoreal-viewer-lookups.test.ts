@@ -6,8 +6,9 @@ import '@/test/setup-dom.js';
 import { it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { createPhotorealPresetLookup } from './photoreal-viewer-lookups';
 import type { PhotorealPresetId } from './photoreal-material-presets';
 import { collectPhotorealScene } from './photoreal-scene';
@@ -27,7 +28,7 @@ async function fixture(t: TestContext, name: string): Promise<IfcDataStore | nul
 
 /** Preset per element of one IFC class, counted. */
 function presetsOf(store: IfcDataStore, type: string): Map<PhotorealPresetId | 'none', number> {
-  const lookup = createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id }));
+  const lookup = createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id, view: null }));
   const counts = new Map<PhotorealPresetId | 'none', number>();
   for (const id of store.entityIndex.byType.get(type) ?? []) {
     const preset = lookup({ expressId: id } as MeshData) ?? 'none';
@@ -50,7 +51,7 @@ it('real Revit model: curtain-wall glass and mullions get presets, stud walls do
 it('real Archicad model: a layer slice names its own material, constituent-set windows stay unpreset (#12436)', async (t) => {
   const store = await fixture(t, 'ISSUE_159_kleine_Wohnung_R22.ifc');
   if (!store) return;
-  const lookup = createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id }));
+  const lookup = createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id, view: null }));
   const materialNamed = (name: string) => {
     const id = [...store.entityIndex.byType.get('IFCMATERIAL') ?? []].find((m) => store.entities.getName(m) === name);
     assert.ok(id, name);
@@ -81,7 +82,7 @@ DATA;
 #5=IFCAXIS2PLACEMENT3D(#4,$,$);
 #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #7=IFCLOCALPLACEMENT($,#5);
-#10=IFCBUILDINGELEMENTPROXY('1ProxyPresetSteel000000',$,'Steel',$,$,#7,#11,$,$);
+#10=IFCBUILDINGELEMENTPROXY('1ProxyPresetSteel00000',$,'Steel',$,$,#7,#11,$,$);
 #11=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
 #12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#13));
 #13=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);
@@ -90,12 +91,12 @@ DATA;
 #16=IFCSURFACESTYLE('Steel finish',.BOTH.,(#17));
 #17=IFCSURFACESTYLERENDERING(#18,0.,$,$,$,$,$,IFCSPECULARROUGHNESS(0.2),.NOTDEFINED.);
 #18=IFCCOLOURRGB($,0.5,0.5,0.5);
-#20=IFCBUILDINGELEMENTPROXY('1ProxyPresetGlass000000',$,'Glass',$,$,#7,#21,$,$);
+#20=IFCBUILDINGELEMENTPROXY('1ProxyPresetGlass00000',$,'Glass',$,$,#7,#21,$,$);
 #21=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));
 #22=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#23));
 #23=IFCTRIANGULATEDFACESET(#24,$,.F.,((1,2,3)),$);
 #24=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.)));
-#30=IFCBUILDINGELEMENTPROXY('1ProxyPresetTinted00000',$,'Tinted',$,$,#7,#31,$,$);
+#30=IFCBUILDINGELEMENTPROXY('1ProxyPresetTinted0000',$,'Tinted',$,$,#7,#31,$,$);
 #31=IFCPRODUCTDEFINITIONSHAPE($,$,(#32));
 #32=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#33));
 #33=IFCTRIANGULATEDFACESET(#34,$,.F.,((1,2,3)),$);
@@ -106,8 +107,18 @@ DATA;
 #38=IFCCOLOURRGB($,0.2,0.4,0.6);
 #40=IFCMATERIAL('Metal - Steel',$,$);
 #41=IFCMATERIAL('Glass',$,$);
-#42=IFCRELASSOCIATESMATERIAL('2RelPresetSteel00000000',$,$,$,(#10,#30),#40);
-#43=IFCRELASSOCIATESMATERIAL('2RelPresetGlass00000000',$,$,$,(#20),#41);
+#42=IFCRELASSOCIATESMATERIAL('2RelPresetSteel0000000',$,$,$,(#10,#30),#40);
+#43=IFCRELASSOCIATESMATERIAL('2RelPresetGlass0000000',$,$,$,(#20),#41);
+#50=IFCWALL('3WallPresetStud0000000',$,'Stud',$,$,#7,$,$,$);
+#51=IFCMATERIALLAYERSET((#52,#53),'Steel stud partition',$);
+#52=IFCMATERIALLAYER(#54,0.0125,$,$,$,$,$);
+#53=IFCMATERIALLAYER(#40,0.1,$,$,$,$,$);
+#54=IFCMATERIAL('Plasterboard',$,$);
+#55=IFCRELASSOCIATESMATERIAL('2RelPresetStud00000000',$,$,$,(#50),#51);
+#60=IFCBUILDINGELEMENTPROXY('1ProxyPresetPanel00000',$,'Panel',$,$,#7,$,$,$);
+#61=IFCMATERIAL('Aluminium frame',$,$);
+#62=IFCRELASSOCIATESMATERIAL('2RelPresetPanelA000000',$,$,$,(#60),#41);
+#63=IFCRELASSOCIATESMATERIAL('2RelPresetPanelB000000',$,$,$,(#60),#61);
 ENDSEC;
 END-ISO-10303-21;`);
 
@@ -128,7 +139,7 @@ it('authored style values win over presets through the real WASM path (#12436)',
     meshes = (await processor.process(AUTHORED.slice())).meshes;
   } finally { processor.dispose(); }
   const scene = collectPhotorealScene({ iterateMeshData: () => meshes }, {
-    materialPreset: createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id })),
+    materialPreset: createPhotorealPresetLookup((id) => ({ dataStore: store, expressId: id, view: null })),
   });
   const byPreset = (preset: PhotorealPresetId, alpha: (a: number) => boolean) => {
     const group = scene.groups.find((g) => g.material.preset === preset && alpha(g.material.color[3]));
@@ -146,4 +157,19 @@ it('authored style values win over presets through the real WASM path (#12436)',
   const tinted = byPreset('metal', (a) => a < 0.95);
   assert.equal(tinted.transmissionWeight, 1);
   assert.equal(tinted.baseMetalness, 0);
+});
+
+it('reads live material edits, every association, and no set it cannot open (#12436)', async () => {
+  const store = await parse(AUTHORED);
+  const preset = (id: number, dataStore = store, view: MutablePropertyView | null = null) =>
+    createPhotorealPresetLookup((globalId) => ({ dataStore, expressId: globalId, view }))({ expressId: id } as MeshData);
+  assert.equal(preset(10), 'metal');
+  // Plasterboard over steel studs, and glass with an aluminium frame, disagree.
+  assert.equal(preset(50), undefined);
+  assert.equal(preset(60), undefined);
+  // Without source bytes the layer set is opaque: its own name must not stand in for its layers.
+  assert.equal(preset(50, { ...store, source: EMPTY_SOURCE_BYTES }), undefined);
+  const view = new MutablePropertyView(store.properties ?? null, 'presets');
+  view.setAttribute(40, 'Name', 'Glass');
+  assert.equal(preset(10, store, view), 'glass');
 });

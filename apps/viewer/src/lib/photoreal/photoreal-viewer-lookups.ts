@@ -127,19 +127,23 @@ const sliceMaterial = (md: MeshData, edits: MaterialEdits) => (edits === 'links'
 /**
  * Leaves of one material definition, through the view only while its model
  * has material edits. A store without source bytes has no records for the view
- * to read; its memo names the definition itself, so a rename there is missed.
+ * to read; its memo names the definition itself, so an edited or deleted
+ * definition there gives no leaves rather than its old name.
  */
 function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyView | null, edits: MaterialEdits) {
-  const live = edits !== 'none' && !!dataStore.source?.length;
-  return collectMaterialLeaves(dataStore, defId, live ? view : null).map(leafNames);
+  const memo = () => collectMaterialLeaves(dataStore, defId).map(leafNames);
+  if (edits === 'none' || !view) return memo();
+  if (dataStore.source?.length) return collectMaterialLeaves(dataStore, defId, view).map(leafNames);
+  return view.hasChanges(defId) || view.isDeleted(defId) ? [] : memo();
 }
 
 /**
  * Every member material of one piece: its slice's layer material, or every
  * material its element is associated with. Null when a set cannot be opened.
- * Usually this goes through the parser's per-definition memo. Models whose
- * edits move layers or associations, aliased ids, and stores without source
- * bytes take the full effective reader (about 100 µs per element).
+ * Usually this goes through the parser's per-definition memo (see `leavesOf`).
+ * Unsliced pieces of models whose edits move layers or associations, aliased
+ * ids, and stores without source bytes take the full effective reader (about
+ * 100 µs per element).
  */
 function membersFor(layerId: number | undefined, element: ViewerEntityStore, edits: MaterialEdits,
   entityStore: PhotorealEntityStore): MaterialNames[] | null {

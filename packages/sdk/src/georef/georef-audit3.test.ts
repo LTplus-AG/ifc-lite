@@ -257,6 +257,21 @@ describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => 
     expect(live.ProjectedCRS?.Name).toBe(reopened.ProjectedCRS?.Name);
     expect(live.source).toBe(reopened.source);
   });
+
+  it('ignores an IfcPropertyListValue aggregate in ePSet_MapConversion like the file parser', async () => {
+    const pair = sets(100, 2600000).replace(
+      "#100=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCREAL(2600000.),$);",
+      "#100=IFCPROPERTYLISTVALUE('Eastings',$,(IFCREAL(10.),IFCREAL(20.)),$);",
+    );
+    expect(pair).toContain('IFCPROPERTYLISTVALUE');
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${attach(100, 6)}`);
+    editDescription(m);
+    const live = m.bim.georef.get();
+    const reopened = await reparsed(m.bim);
+    expect(live.MapConversion?.Eastings).toBe(0);
+    expect(reopened.MapConversion?.Eastings).toBe(0);
+    expect(comparable(live)).toEqual(comparable(reopened));
+  });
 });
 
 describe('trust: an atom of a convention set renamed through the generic API', () => {

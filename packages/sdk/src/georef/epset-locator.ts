@@ -106,7 +106,12 @@ function recordNominals(effective: EffectiveEntities, id: number): EPSetLocation
   for (const p of Array.isArray(props) ? props : []) {
     const atom = typeof p === 'number' ? effective.attributesOf(p) : undefined;
     if (!atom || !('attributes' in atom) || typeof atom.attributes[0] !== 'string') continue;
-    const value = Array.isArray(atom.attributes[2]) ? atom.attributes[2][1] : atom.attributes[2];
+    const raw = atom.attributes[2];
+    // Unwrap only a `[TYPENAME, scalar]` tuple like the parser's `unwrapNominalValue`,
+    // never a property-list aggregate (`IfcPropertyListValue`) whose items are tuples.
+    const value = Array.isArray(raw)
+      ? (raw.length >= 2 && typeof raw[0] === 'string' && !Array.isArray(raw[1]) ? raw[1] : undefined)
+      : raw;
     values.push([atom.attributes[0], value]);
   }
   return values;

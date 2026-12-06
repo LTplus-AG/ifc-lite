@@ -77,10 +77,10 @@ macro_rules! fixed_impl {
             ])
         }
         fn det3(u: &V3, v: &V3, w: &V3) -> Option<I> {
-            let m0 = sub(mul(v[1], w[2])?, mul(v[2], w[1])?)?;
-            let m1 = sub(mul(v[2], w[0])?, mul(v[0], w[2])?)?;
-            let m2 = sub(mul(v[0], w[1])?, mul(v[1], w[0])?)?;
-            add(add(mul(u[0], m0)?, mul(u[1], m1)?)?, mul(u[2], m2)?)
+            dot(u, &cross(v, w)?)
+        }
+        fn dot(u: &V3, v: &V3) -> Option<I> {
+            add(add(mul(u[0], v[0])?, mul(u[1], v[1])?)?, mul(u[2], v[2])?)
         }
         #[inline]
         fn sign_of(x: &I) -> Sign {
@@ -111,8 +111,11 @@ macro_rules! fixed_impl {
             let sr = sub3(&s, &rr)?;
             let tr = sub3(&t, &rr)?;
             let pr = sub3(&p, &rr)?;
-            let d = det3(&qp, &sr, &tr)?;
-            let n = det3(&pr, &sr, &tr)?;
+            // Both determinants use the same three exact minors. Reuse them
+            // while preserving the checked products and their summation order.
+            let normal = cross(&sr, &tr)?;
+            let d = dot(&qp, &normal)?;
+            let n = dot(&pr, &normal)?;
             let lx = sub(mul(d, p[0])?, mul(n, qp[0])?)?;
             let ly = sub(mul(d, p[1])?, mul(n, qp[1])?)?;
             let lz = sub(mul(d, p[2])?, mul(n, qp[2])?)?;
@@ -124,7 +127,7 @@ macro_rules! fixed_impl {
                 let ba = sub3(&vec(pl[1])?, &a)?;
                 let ca = sub3(&vec(pl[2])?, &a)?;
                 let n = cross(&ba, &ca)?;
-                let off = add(add(mul(n[0], a[0])?, mul(n[1], a[1])?)?, mul(n[2], a[2])?)?;
+                let off = dot(&n, &a)?;
                 Some((n, off))
             };
             let (n1, c1) = plane(&t.planes[0])?;
@@ -225,8 +228,13 @@ macro_rules! fixed_impl {
             let num = sub(mul(dot_a, db)?, mul(dot_b, da)?)?;
             Some(assemble_sign(sign_of(&num), &[sign_of(&da), sign_of(&db)]))
         }
-        pub fn indirect_orient3d(p: &ImplicitPoint, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Option<Sign> {
-            let (lambda, d) = lambda_of(p)?;
+        pub(super) fn indirect_orient3d_with_lam(
+            lambda: &V3,
+            d: I,
+            p2: [f64; 3],
+            p3: [f64; 3],
+            p4: [f64; 3],
+        ) -> Option<Sign> {
             let p4r = vec(p4)?;
             let row1 = [
                 sub(lambda[0], mul(d, p4r[0])?)?,
@@ -236,6 +244,10 @@ macro_rules! fixed_impl {
             let row2 = sub3(&vec(p2)?, &p4r)?;
             let row3 = sub3(&vec(p3)?, &p4r)?;
             Some(assemble_sign(sign_of(&det3(&row1, &row2, &row3)?), &[sign_of(&d)]))
+        }
+        pub fn indirect_orient3d(p: &ImplicitPoint, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Option<Sign> {
+            let (lambda, d) = lambda_of(p)?;
+            indirect_orient3d_with_lam(&lambda, d, p2, p3, p4)
         }
     };
 }
@@ -469,59 +481,21 @@ pub fn cmp_lex_from_lam(a: &Lam, b: &Lam) -> Option<Sign> {
     Some(Sign::Zero)
 }
 
+/// 3-D orientation of one interned point against an explicit plane from its cached lambda.
+pub fn indirect_orient3d_from_lam(
+    (lam, d): &Lam,
+    p2: [f64; 3],
+    p3: [f64; 3],
+    p4: [f64; 3],
+) -> Option<Sign> {
+    w512::indirect_orient3d_with_lam(lam, *d, p2, p3, p4)
+}
+
 // Materialisation (implicit point → f64), correctly rounded.
 #[path = "fixed_materialize.rs"]
 mod materialize;
 pub use materialize::{point_to_f64, point_to_f64_from_lam};
 
 #[cfg(test)]
-mod tests {
-    use super::super::{interner::Interner, ImplicitPoint, Lpi, Tpi};
-    use super::cached_lambda;
-
-    /// Degenerate LPI: line exactly parallel to its plane ⇒ d = 0. Must return
-    /// `None` (fall through to the BigRational cascade), never panic — bnum's
-    /// `%` aborts on a zero divisor under the shipped panic='abort' profile.
-    #[test]
-    fn degenerate_parallel_lpi_lambda_is_none_not_panic() {
-        // Line through (0,0,1)-(1,0,1) is exactly parallel to plane z=0 → d = 0.
-        // All coords on the 1/65536 grid → reaches the on-grid reduction.
-        let p = ImplicitPoint::Lpi(Lpi {
-            p: [0.0, 0.0, 1.0],
-            q: [1.0, 0.0, 1.0],
-            r: [0.0, 0.0, 0.0],
-            s: [1.0, 0.0, 0.0],
-            t: [0.0, 1.0, 0.0],
-        });
-        assert!(cached_lambda(&p).is_none());
-    }
-
-    /// Degenerate TPI: two parallel planes ⇒ det(n1,n2,n3) = 0 ⇒ d = 0.
-    #[test]
-    fn degenerate_parallel_tpi_lambda_is_none_not_panic() {
-        let p = ImplicitPoint::Tpi(Tpi {
-            planes: [
-                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], // z=0
-                [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]], // z=1
-                [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], // x=0
-            ],
-        });
-        assert!(cached_lambda(&p).is_none());
-    }
-
-    /// Interning a degenerate point must not panic: the cached-lambda fast path
-    /// gets `None` and the binary search falls back to the exact `cmp_lex`
-    /// cascade (zero denominator ⇒ `Sign::Zero` per the assemble_sign contract).
-    #[test]
-    fn interner_survives_degenerate_point() {
-        let mut it = Interner::new();
-        it.intern(ImplicitPoint::Explicit([0.0, 0.0, 0.0]));
-        let _ = it.intern(ImplicitPoint::Lpi(Lpi {
-            p: [0.0, 0.0, 1.0],
-            q: [1.0, 0.0, 1.0],
-            r: [0.0, 0.0, 0.0],
-            s: [1.0, 0.0, 0.0],
-            t: [0.0, 1.0, 0.0],
-        }));
-    }
-}
+#[path = "fixed_tests.rs"]
+mod tests;

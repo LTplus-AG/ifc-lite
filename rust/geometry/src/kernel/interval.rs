@@ -64,6 +64,10 @@ impl RnInterval {
     }
     #[inline]
     pub fn mul(self, o: Self) -> Self {
+        if self.lo == self.hi && o.lo == o.hi {
+            let p = self.lo * o.lo;
+            return Self { lo: next_down(p), hi: next_up(p) };
+        }
         let c = [self.lo * o.lo, self.lo * o.hi, self.hi * o.lo, self.hi * o.hi];
         let mut mn = c[0];
         let mut mx = c[0];
@@ -102,11 +106,12 @@ fn ivec(p: [f64; 3]) -> Iv3 {
 fn isub(a: &Iv3, b: &Iv3) -> Iv3 {
     [a[0].sub(b[0]), a[1].sub(b[1]), a[2].sub(b[2])]
 }
+#[inline]
+fn idot(u: &Iv3, v: &Iv3) -> RnInterval {
+    u[0].mul(v[0]).add(u[1].mul(v[1])).add(u[2].mul(v[2]))
+}
 fn idet3(u: &Iv3, v: &Iv3, w: &Iv3) -> RnInterval {
-    u[0]
-        .mul(v[1].mul(w[2]).sub(v[2].mul(w[1])))
-        .add(u[1].mul(v[2].mul(w[0]).sub(v[0].mul(w[2]))))
-        .add(u[2].mul(v[0].mul(w[1]).sub(v[1].mul(w[0]))))
+    idot(u, &icross(v, w))
 }
 
 #[inline]
@@ -128,8 +133,9 @@ fn lpi_lambda(l: &Lpi) -> (Iv3, RnInterval) {
     let sr = isub(&s, &rr);
     let tr = isub(&t, &rr);
     let pr = isub(&p, &rr);
-    let d = idet3(&qp, &sr, &tr);
-    let n = idet3(&pr, &sr, &tr);
+    let normal = icross(&sr, &tr);
+    let d = idot(&qp, &normal);
+    let n = idot(&pr, &normal);
     // λ = d·P − n·(Q−P)  (see rational::lpi_lambda — the minus is load-bearing).
     let lx = d.mul(p[0]).sub(n.mul(qp[0]));
     let ly = d.mul(p[1]).sub(n.mul(qp[1]));
@@ -206,7 +212,7 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
 
 /// Interval-tier indirect orient2d for one implicit point `(λ/d)`. `None` ⇒ the
 /// `Λ′₂` or `d` interval straddles zero ⇒ escalate to the exact tier.
-fn indirect_orient2d(
+pub(super) fn indirect_orient2d(
     lambda: &Iv3,
     d: RnInterval,
     b: [f64; 3],
@@ -262,12 +268,24 @@ pub(super) fn orient2d_from_lam_iv(a: &IvLam, b: &IvLam, c: &IvLam, axis: DropAx
     let (l1, d1) = (&a.0, a.1);
     let (l2, d2) = (&b.0, b.1);
     let (l3, d3) = (&c.0, c.1);
-    let u_i = d1.mul(l2[i]).sub(d2.mul(l1[i]));
-    let u_j = d1.mul(l2[j]).sub(d2.mul(l1[j]));
-    let v_i = d1.mul(l3[i]).sub(d3.mul(l1[i]));
-    let v_j = d1.mul(l3[j]).sub(d3.mul(l1[j]));
+    let u1 = d1.lo == 1.0 && d1.hi == 1.0;
+    let u2 = d2.lo == 1.0 && d2.hi == 1.0;
+    let u3 = d3.lo == 1.0 && d3.hi == 1.0;
+    if u1 && u2 && u3 {
+        let u_i = l2[i].sub(l1[i]);
+        let u_j = l2[j].sub(l1[j]);
+        let v_i = l3[i].sub(l1[i]);
+        let v_j = l3[j].sub(l1[j]);
+        return u_i.mul(v_j).sub(u_j.mul(v_i)).sign();
+    }
+    let sd2 = if u2 { Sign::Positive } else { d2.sign()? };
+    let sd3 = if u3 { Sign::Positive } else { d3.sign()? };
+    let u_i = if u1 { l2[i] } else { d1.mul(l2[i]) }.sub(if u2 { l1[i] } else { d2.mul(l1[i]) });
+    let u_j = if u1 { l2[j] } else { d1.mul(l2[j]) }.sub(if u2 { l1[j] } else { d2.mul(l1[j]) });
+    let v_i = if u1 { l3[i] } else { d1.mul(l3[i]) }.sub(if u3 { l1[i] } else { d3.mul(l1[i]) });
+    let v_j = if u1 { l3[j] } else { d1.mul(l3[j]) }.sub(if u3 { l1[j] } else { d3.mul(l1[j]) });
     let det = u_i.mul(v_j).sub(u_j.mul(v_i));
-    Some(super::assemble_sign(det.sign()?, &[d2.sign()?, d3.sign()?]))
+    Some(super::assemble_sign(det.sign()?, &[sd2, sd3]))
 }
 
 /// Interval tier of `cmp_along` — the f64 mirror of `fixed::cmp_along`: the sign
@@ -289,9 +307,23 @@ pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Option<Si
 pub(super) fn cmp_lex_from_lam_iv(a: &IvLam, b: &IvLam) -> Option<Sign> {
     let (la, da) = (&a.0, a.1);
     let (lb, db) = (&b.0, b.1);
+    let a_unit = da.lo == 1.0 && da.hi == 1.0;
+    let b_unit = db.lo == 1.0 && db.hi == 1.0;
+    if a_unit && b_unit {
+        for k in 0..3 {
+            if la[k].hi < lb[k].lo { return Some(Sign::Negative); }
+            if la[k].lo > lb[k].hi { return Some(Sign::Positive); }
+            if la[k].lo == la[k].hi && lb[k].lo == lb[k].hi && la[k].lo == lb[k].lo { continue; }
+            return None;
+        }
+        return Some(Sign::Zero);
+    }
+    let sda = da.sign()?;
+    let sdb = db.sign()?;
     for k in 0..3 {
-        let s = la[k].mul(db).sub(lb[k].mul(da));
-        let sg = super::assemble_sign(s.sign()?, &[da.sign()?, db.sign()?]);
+        let lhs = if b_unit { la[k] } else { la[k].mul(db) };
+        let rhs = if a_unit { lb[k] } else { lb[k].mul(da) };
+        let sg = super::assemble_sign(lhs.sub(rhs).sign()?, &[sda, sdb]);
         if sg != Sign::Zero {
             return Some(sg);
         }
@@ -317,18 +349,7 @@ pub fn orient2d_2i(a: &ImplicitPoint, b: &ImplicitPoint, c: [f64; 3], axis: Drop
 
 /// Interval tier of `rational::orient2d_3i` — `None` on a zero-straddle.
 pub fn orient2d_3i(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, axis: DropAxis) -> Option<Sign> {
-    let (i, j) = axis_idx(axis);
-    let (lam1, d1) = ilambda_cached(a);
-    let (lam2, d2) = ilambda_cached(b);
-    let (lam3, d3) = ilambda_cached(c);
-    let u_i = d1.mul(lam2[i]).sub(d2.mul(lam1[i]));
-    let u_j = d1.mul(lam2[j]).sub(d2.mul(lam1[j]));
-    let v_i = d1.mul(lam3[i]).sub(d3.mul(lam1[i]));
-    let v_j = d1.mul(lam3[j]).sub(d3.mul(lam1[j]));
-    let det = u_i.mul(v_j).sub(u_j.mul(v_i));
-    let sd2 = d2.sign()?;
-    let sd3 = d3.sign()?;
-    Some(super::assemble_sign(det.sign()?, &[sd2, sd3]))
+    orient2d_from_lam_iv(&ilambda_cached(a), &ilambda_cached(b), &ilambda_cached(c), axis)
 }
 
 /// Interval tier of one `cmp_lex` axis comparison — `None` on a zero-straddle.

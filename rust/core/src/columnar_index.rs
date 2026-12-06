@@ -140,18 +140,17 @@ impl ColumnarEntityIndex {
         Self::from_owned_columns(ids.to_vec(), starts.to_vec(), lengths.to_vec())
     }
 
+    /// Build from already-validated strictly ascending parallel columns.
+    fn from_sorted_parts(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Self {
+        Self { ids, starts, lengths, styled_item_index: std::sync::OnceLock::new(), grid_axis_index: Arc::default() }
+    }
+
     /// Consume binding-owned columns without another full allocation (#3989).
     /// Validation and last-in-input-order duplicate precedence match `from_columns`.
     pub fn from_owned_columns(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Result<Self, ColumnLengthMismatch> {
         check_lengths(ids.len(), starts.len(), lengths.len())?;
         if is_strictly_ascending(&ids) {
-            return Ok(Self {
-                ids,
-                starts,
-                lengths,
-                styled_item_index: std::sync::OnceLock::new(),
-                grid_axis_index: Arc::default(),
-            });
+            return Ok(Self::from_sorted_parts(ids, starts, lengths));
         }
         Ok(Self::from_unsorted(ids, starts, lengths))
     }
@@ -189,13 +188,7 @@ impl ColumnarEntityIndex {
             starts.push(start);
             lengths.push(len);
         }
-        Ok(Self {
-            ids,
-            starts,
-            lengths,
-            styled_item_index: std::sync::OnceLock::new(),
-            grid_axis_index: Arc::default(),
-        })
+        Ok(Self::from_sorted_parts(ids, starts, lengths))
     }
 
     /// Build from an already-scanned [`EntityIndex`](crate::EntityIndex)
@@ -248,6 +241,9 @@ impl ColumnarEntityIndex {
             scanner.skipped_oversized_ids(),
             scanner.malformed_record_start().is_some(),
         );
+        if is_strictly_ascending(&ids) {
+            return Ok(Self::from_sorted_parts(ids, starts, lengths));
+        }
         Ok(Self::from_unsorted(ids, starts, lengths))
     }
 
@@ -296,20 +292,33 @@ impl ColumnarEntityIndex {
         }
     }
 
-    /// Binary-search the byte span of `id`. Returns `(start, end)` where
-    /// `end = start + length`, exactly matching [`EntityIndex`](crate::EntityIndex)'s
-    /// tuple, or `None` if the id is absent.
+    /// Look up the byte span of `id` in O(1) when ids are contiguous, or a
+    /// range-tightened binary search otherwise. Returns `(start, end)` matching
+    /// [`EntityIndex`](crate::EntityIndex), or `None` if absent.
     #[inline]
     pub fn lookup(&self, id: u32) -> Option<(usize, usize)> {
-        match self.ids.binary_search(&id) {
-            Ok(i) => {
-                let start = self.starts[i] as usize;
-                // A wasm32 overflow must not panic a build with overflow checks;
-                // the decoder refuses the span past the content either way (#4697).
-                Some((start, start.saturating_add(self.lengths[i] as usize)))
-            }
-            Err(_) => None,
+        let n = self.ids.len();
+        if n == 0 {
+            return None;
         }
+        let first = self.ids[0];
+        let last = self.ids[n - 1];
+        if id < first || id > last {
+            return None;
+        }
+        let offset = (id - first) as usize;
+        let idx = if (last - first) as usize == n - 1 || (offset < n && self.ids[offset] == id) {
+            offset
+        } else {
+            // Strictly ascending ids imply:
+            //   ids[i] >= first + i  =>  i <= id - first = offset
+            //   last - ids[i] >= (n - 1) - i  =>  i >= (n - 1) - (last - id)
+            let hi = offset.min(n);
+            let lo = (n - 1).saturating_sub((last - id) as usize);
+            lo + self.ids[lo..hi].binary_search(&id).ok()?
+        };
+        let start = self.starts[idx] as usize;
+        Some((start, start.saturating_add(self.lengths[idx] as usize)))
     }
 
     /// Sorted, unique id column (for re-emitting the entity-index event).

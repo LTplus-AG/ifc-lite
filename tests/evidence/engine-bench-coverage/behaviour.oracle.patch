@@ -1,0 +1,16 @@
+diff --git a/scripts/perf/engine-bench-metrics.mjs b/scripts/perf/engine-bench-metrics.mjs
+--- a/scripts/perf/engine-bench-metrics.mjs
++++ b/scripts/perf/engine-bench-metrics.mjs
+@@ -245,9 +245,9 @@
+   if (typeof effectiveRefVol === 'number' && effectiveRefVol > 1e-4 && volumeRatio === null) {
+     failures.push('missing candidate volume');
+   }
+-  if (false && volumeRatio !== null && volumeRatio < minVolumeRatio) {
+-    failures.push(`vol ${candVol.toFixed(2)}/${effectiveRefVol.toFixed(2)}m3 (${(volumeRatio * 100).toFixed(1)}%)`);
+-  }
++  if (volumeRatio !== null && volumeRatio < minVolumeRatio) {
++    failures.push(`vol ${candVol.toFixed(2)}/${effectiveRefVol.toFixed(2)}m3 (${(volumeRatio * 100).toFixed(1)}%)`);
++  }
+ 
+   return {
+     counts: failures.length === 0,

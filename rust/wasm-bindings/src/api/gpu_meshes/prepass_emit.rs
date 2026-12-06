@@ -91,6 +91,7 @@ pub(super) fn emit_scanned(
     }
 
     let want_types = !skip_type_geometry
+        && !discovery.type_candidate_spans.is_empty()
         && ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
     let mut type_plan =
         super::prepass_columns::emit_columns(api, on_event, content, &discovery, &mut decoder)?;
@@ -123,7 +124,7 @@ pub(super) fn emit_scanned(
             super::affinity_chunks::emit_affinity_chunks(
                 rest,
                 chunk_size,
-                |&(id, _s, _e, _)| match akey_decoder.decode_by_id(id) {
+                |&(id, s, e, _)| match akey_decoder.decode_at_with_id(id, s, e) {
                     Ok(ent) => akey_router
                         .geometry_routing_key(&ent, &mut akey_decoder)
                         .map(fold_u128_to_u32)

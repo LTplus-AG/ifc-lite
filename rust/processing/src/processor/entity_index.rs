@@ -128,29 +128,43 @@ impl IndexBuilder {
                 // page as the contiguous sort input fills.
                 let mut rows = Vec::with_capacity(len);
                 for page in pages { rows.extend(page); }
-                // Scanner spans increase in file order. Sorting ties by start
-                // retains the last authored occurrence without a permutation
-                // array or a stable-sort scratch allocation.
-                rows.sort_unstable_by_key(|row| (row.0, row.1));
-                rows.dedup_by(|later, earlier| {
-                    if later.0 != earlier.0 { return false; }
-                    *earlier = *later;
-                    true
-                });
-                let mut ids = Vec::with_capacity(rows.len());
-                let mut starts = Vec::with_capacity(rows.len());
-                let mut lengths = Vec::with_capacity(rows.len());
-                for (id, start, length) in rows {
-                    ids.push(id); starts.push(start); lengths.push(length);
-                }
-                match DenseEntityIndex::try_from_columns(&ids, &starts, &lengths) {
-                    Some(index) => ProcessingIndex::Dense(Arc::new(index)),
-                    None => ProcessingIndex::Columnar(Arc::new(
-                        ColumnarEntityIndex::from_columns(&ids, &starts, &lengths)
-                            .expect("the three columns are pushed together above"))),
-                }
+                Self::finish_rows(rows)
             }
         }
+    }
+
+    pub(super) fn finish_rows(mut rows: Vec<Row>) -> ProcessingIndex {
+        // Common case: STEP entity ids are already strictly ascending in file order.
+        if !rows.windows(2).all(|w| w[0].0 < w[1].0) {
+            // Scanner spans increase in file order. Sorting ties by start retains
+            // the last authored occurrence without a permutation array.
+            #[cfg(not(target_arch = "wasm32"))]
+            if rows.len() >= 16_384 && rayon::current_num_threads() > 1 {
+                use rayon::prelude::*;
+                rows.par_sort_unstable_by_key(|row| (row.0, row.1));
+            } else {
+                rows.sort_unstable_by_key(|row| (row.0, row.1));
+            }
+            #[cfg(target_arch = "wasm32")]
+            rows.sort_unstable_by_key(|row| (row.0, row.1));
+            rows.dedup_by(|later, earlier| {
+                if later.0 != earlier.0 { return false; }
+                *earlier = *later;
+                true
+            });
+        }
+        if let Some(index) = DenseEntityIndex::try_from_sorted_rows(&rows) {
+            return ProcessingIndex::Dense(Arc::new(index));
+        }
+        let mut ids = Vec::with_capacity(rows.len());
+        let mut starts = Vec::with_capacity(rows.len());
+        let mut lengths = Vec::with_capacity(rows.len());
+        for (id, start, length) in rows {
+            ids.push(id); starts.push(start); lengths.push(length);
+        }
+        ProcessingIndex::Columnar(Arc::new(
+            ColumnarEntityIndex::from_columns(&ids, &starts, &lengths)
+                .expect("the three columns are pushed together above")))
     }
 }
 

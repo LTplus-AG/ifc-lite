@@ -87,7 +87,7 @@ pub fn take_cdt_recovery_fallbacks() -> (u64, u64) {
 use crate::Point2;
 use enc_grid::EncGrid;
 use predicates::{dist2, rings_to_pslg, segments_properly_cross, strictly_between};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Target minimum angle for refinement, expressed as `cos(angle)` so the
@@ -253,6 +253,8 @@ struct Cdt {
     /// Ordinary geometry callers preserve their historical best-effort break;
     /// hostile terrain parsing reports the bound explicitly.
     fail_on_legalization_guard: bool,
+    /// Reusable per-insertion cavity scratch (avoids BTreeSet/BTreeMap allocs per point).
+    scratch: insertion::InsertScratch,
 }
 
 impl Cdt {
@@ -349,6 +351,7 @@ impl Cdt {
             cos_min_angle: COS_MIN_ANGLE,
             failed: false,
             fail_on_legalization_guard,
+            scratch: insertion::InsertScratch::default(),
         };
         cdt.tris.push(Tri {
             v: [super_base, super_base + 1, super_base + 2],
@@ -375,7 +378,7 @@ impl Cdt {
     /// Wire adjacency for an internal cavity edge once both owners are known.
     fn link_internal(
         &mut self,
-        owner: &mut BTreeMap<(usize, usize), (usize, usize)>,
+        owner: &mut rustc_hash::FxHashMap<(usize, usize), (usize, usize)>,
         key: (usize, usize),
         ti: usize,
         e: usize,
@@ -420,7 +423,7 @@ impl Cdt {
             return Ok(());
         }
         self.tris[t].alive = false;
-        let mut owner: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+        let mut owner: rustc_hash::FxHashMap<(usize, usize), (usize, usize)> = Default::default();
         let mut children: Vec<usize> = Vec::new();
         for e in 0..3 {
             progress()?;
@@ -1094,7 +1097,7 @@ impl Cdt {
     }
 
     /// Restore the Delaunay property everywhere EXCEPT across constraint edges
-    /// (constrained Delaunay). Pushes every non-constraint edge once.
+    /// (constrained Delaunay). Pushes each undirected interior non-constraint edge once.
     fn restore_constrained_delaunay_with_progress(
         &mut self,
         progress: &mut dyn FnMut() -> Result<(), crate::terrain_cdt::TerrainCdtError>,
@@ -1102,10 +1105,20 @@ impl Cdt {
         let mut stack: Vec<(usize, usize)> = Vec::new();
         for ti in 0..self.tris.len() {
             progress()?;
-            if self.tris[ti].alive {
-                for e in 0..3 {
-                    stack.push((ti, e));
+            if !self.tris[ti].alive {
+                continue;
+            }
+            let v = self.tris[ti].v;
+            let n = self.tris[ti].n;
+            for e in 0..3 {
+                let nb = n[e];
+                if nb == NONE || ti >= nb || !self.tris[nb].alive {
+                    continue;
                 }
+                if self.cset.contains(&ekey(v[e], v[(e + 1) % 3])) {
+                    continue;
+                }
+                stack.push((ti, e));
             }
         }
         self.legalize_with_progress(&mut stack, progress)

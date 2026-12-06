@@ -64,6 +64,7 @@ impl EntityDecoder<'_> {
         self.cache.clear();
         self.point_cache.clear();
         self.placement_transform_cache.clear();
+        self.linear_basis_cache = None;
         self.clear_derived_state();
     }
 
@@ -176,6 +177,50 @@ impl EntityDecoder<'_> {
     /// [`Self::take_placement_transform_cache`].
     pub fn cache_placement_transform(&mut self, id: u32, transform: [f64; 16]) {
         self.placement_transform_cache.insert(id, transform);
+    }
+
+    /// Read a memoized linear-placement basis curve payload by curve entity id.
+    pub fn get_linear_basis_cached(
+        &self,
+        id: u32,
+    ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.linear_basis_cache
+            .as_ref()
+            .and_then(|map| map.get(&id).cloned())
+    }
+
+    /// Memoize a deterministic linear-placement basis curve payload by curve id.
+    pub fn cache_linear_basis(
+        &mut self,
+        id: u32,
+        entry: Arc<dyn std::any::Any + Send + Sync>,
+    ) {
+        self.linear_basis_cache
+            .get_or_insert_with(|| Box::new(FxHashMap::default()))
+            .insert(id, entry);
+    }
+
+    /// Move the linear-placement basis curve memo out of this decoder.
+    pub fn take_linear_basis_cache(
+        &mut self,
+    ) -> Option<Box<FxHashMap<u32, Arc<dyn std::any::Any + Send + Sync>>>> {
+        self.linear_basis_cache.as_ref()?;
+        self.execution_owner.cache_changed();
+        self.execution_owner.changed();
+        self.linear_basis_cache.take()
+    }
+
+    /// Install a previously-accumulated linear-placement basis curve memo.
+    pub fn set_linear_basis_cache(
+        &mut self,
+        cache: Option<Box<FxHashMap<u32, Arc<dyn std::any::Any + Send + Sync>>>>,
+    ) {
+        if cache.is_none() && self.linear_basis_cache.is_none() {
+            return;
+        }
+        self.revoke_cache_authority();
+        self.execution_owner.changed();
+        self.linear_basis_cache = cache;
     }
 
     /// Get cache size

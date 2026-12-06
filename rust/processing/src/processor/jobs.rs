@@ -32,6 +32,7 @@ pub(super) type WorkerDecoderCaches<'c> = Vec<std::sync::Mutex<DecoderCaches<'c>
 #[derive(Default)]
 pub(super) struct DecoderCaches<'c> {
     placements: FxHashMap<u32, [f64; 16]>,
+    linear_bases: Option<Box<FxHashMap<u32, std::sync::Arc<dyn std::any::Any + Send + Sync>>>>,
     contexts: RepresentationContextCache<'c>,
 }
 
@@ -91,6 +92,7 @@ impl<'c, 's> WorkerCacheGuard<'c, 's> {
     ) -> Self {
         decoder.set_point_cache(std::mem::take(slot));
         decoder.set_placement_transform_cache(std::mem::take(&mut decoder_slot.placements));
+        decoder.set_linear_basis_cache(decoder_slot.linear_bases.take());
         decoder.borrow_representation_context_cache(&mut decoder_slot.contexts);
         Self { decoder, slot, decoder_slot }
     }
@@ -101,6 +103,7 @@ impl Drop for WorkerCacheGuard<'_, '_> {
         // Cheap: moves the map header (now warmer), not its entries.
         *self.slot = self.decoder.take_point_cache();
         self.decoder_slot.placements = self.decoder.take_placement_transform_cache();
+        self.decoder_slot.linear_bases = self.decoder.take_linear_basis_cache();
         self.decoder.return_representation_context_cache(&mut self.decoder_slot.contexts);
     }
 }
@@ -128,6 +131,16 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
 /// takes plain meshes, so the pairs are split here, once, and the pass emits
 /// the two lists chunk for chunk.
 pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
+    if jobs.len() <= 1
+        || rayon::current_num_threads() <= 1
+        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024)
+    {
+        return jobs
+            .iter()
+            .flat_map(|job| run_job(job, ctx))
+            .map(|produced| (produced.mesh, produced.style))
+            .unzip();
+    }
     use rayon::prelude::*;
     super::scheduling::element_tasks(jobs)
         .map(|job| run_job(job, ctx))

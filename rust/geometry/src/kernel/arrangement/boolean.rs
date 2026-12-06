@@ -9,8 +9,8 @@ use super::classify::{
     boolean_vids, boolean_vids_components, cross3, rotate_min_first, sub_f64, to_f64_pt,
     BComponents,
 };
-use super::ray_parity::{operand_extent, point_inside};
-use super::{arrange, arrange_many, Arrangement, BoolOp, MultiArrangement, Tri};
+use super::ray_parity::{operand_extent, point_inside, ray_dir};
+use super::{arrange, arrange_many, Arrangement, BoolOp, Tri};
 use num_traits::ToPrimitive;
 
 /// `∪ meshes` as a watertight triangle list — the N-ary union.
@@ -54,6 +54,7 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     // `point_inside` rescan `meshes[m]` on every OTHER mesh's sub-triangle probe
     // against it below (an O(N) rescan repeated per-probe, not just per-mesh).
     let aabbs: Vec<_> = meshes.iter().map(|m| tris_aabb(m)).collect();
+    let mut f64_cache: Vec<Option<[f64; 3]>> = vec![None; arr.interner.len()];
     // Owner map: oriented (winding-preserving) Vid key → lowest mesh index that
     // KEEPS that face. A later mesh's identical co-oriented copy is dropped.
     let mut owner: HashMap<[Vid; 3], usize> = HashMap::new();
@@ -63,14 +64,24 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
     for (k, sub) in arr.subtris.iter().enumerate() {
         let mut kk = Vec::with_capacity(sub.len());
         for &tri in sub {
-            let c = centroid_multi(&arr, tri);
-            let n = tri_normal_multi(&arr, tri);
+            let p0 = point_via_interner_cached(&arr.interner, tri[0], &mut f64_cache);
+            let p1 = point_via_interner_cached(&arr.interner, tri[1], &mut f64_cache);
+            let p2 = point_via_interner_cached(&arr.interner, tri[2], &mut f64_cache);
+            let c = [
+                (p0[0] + p1[0] + p2[0]) / 3.0,
+                (p0[1] + p1[1] + p2[1]) / 3.0,
+                (p0[2] + p1[2] + p2[2]) / 3.0,
+            ];
+            let n = cross3(sub_f64(p1, p0), sub_f64(p2, p0));
             // outer side just past the face along +n
             let outer = offset_point(c, n, exts[k]);
             // on the union boundary iff the outer side is outside ALL other meshes
             let on_boundary = (0..meshes.len())
                 .filter(|&m| m != k)
-                .all(|m| !point_inside(outer, meshes[m], exts[m], aabbs[m]));
+                .all(|m| {
+                    !ray_may_hit_aabb(outer, exts[m], aabbs[m])
+                        || !point_inside(outer, meshes[m], exts[m], aabbs[m])
+                });
             let mut keep_this = on_boundary;
             if keep_this {
                 let key = rotate_min_first(tri);
@@ -91,14 +102,36 @@ pub fn union_all(meshes: &[&[Tri]]) -> (Vec<Tri>, bool) {
         for (t, &tri) in sub.iter().enumerate() {
             if keep[k][t] {
                 out.push([
-                    point_via_interner(&arr.interner, tri[0]),
-                    point_via_interner(&arr.interner, tri[1]),
-                    point_via_interner(&arr.interner, tri[2]),
+                    point_via_interner_cached(&arr.interner, tri[0], &mut f64_cache),
+                    point_via_interner_cached(&arr.interner, tri[1], &mut f64_cache),
+                    point_via_interner_cached(&arr.interner, tri[2], &mut f64_cache),
                 ]);
             }
         }
     }
     (out, conforming)
+}
+
+fn ray_may_hit_aabb(p: [f64; 3], far_l: f64, (lo, hi): ([f64; 3], [f64; 3])) -> bool {
+    let dir = ray_dir();
+    let q = [p[0] + dir[0] * far_l, p[1] + dir[1] * far_l, p[2] + dir[2] * far_l];
+    let pad = 1e-6 + far_l * 1e-9;
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for i in 0..3 {
+        let li = lo[i] - pad;
+        let hi_i = hi[i] + pad;
+        let d = q[i] - p[i];
+        if d == 0.0 {
+            if p[i] < li || p[i] > hi_i { return false; }
+            continue;
+        }
+        let (a, b) = ((li - p[i]) / d, (hi_i - p[i]) / d);
+        let (a, b) = if a <= b { (a, b) } else { (b, a) };
+        t0 = t0.max(a);
+        t1 = t1.min(b);
+        if t0 > t1 { return false; }
+    }
+    true
 }
 
 /// Step `step·n̂` off `c` along the unit-normalised `dir`. Deterministic FMA-free
@@ -116,37 +149,27 @@ fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64) -> [f64; 3] {
     ]
 }
 
-/// Centroid of a multi-arrangement sub-triangle (interner lookup).
-fn centroid_multi(arr: &MultiArrangement, tri: [Vid; 3]) -> [f64; 3] {
-    let c = [
-        point_via_interner(&arr.interner, tri[0]),
-        point_via_interner(&arr.interner, tri[1]),
-        point_via_interner(&arr.interner, tri[2]),
-    ];
-    [
-        (c[0][0] + c[1][0] + c[2][0]) / 3.0,
-        (c[0][1] + c[1][1] + c[2][1]) / 3.0,
-        (c[0][2] + c[1][2] + c[2][2]) / 3.0,
-    ]
-}
-
-fn tri_normal_multi(arr: &MultiArrangement, tri: [Vid; 3]) -> [f64; 3] {
-    let (a, b, c) = (
-        point_via_interner(&arr.interner, tri[0]),
-        point_via_interner(&arr.interner, tri[1]),
-        point_via_interner(&arr.interner, tri[2]),
-    );
-    cross3(sub_f64(b, a), sub_f64(c, a))
-}
-
 #[inline]
-fn point_via_interner(it: &Interner, v: Vid) -> [f64; 3] {
+fn point_via_interner_cached(it: &Interner, v: Vid, cache: &mut [Option<[f64; 3]>]) -> [f64; 3] {
     let pt = it.get(v);
-    if let Some(f) = super::super::fixed::point_to_f64(pt) {
-        return f;
+    if let super::super::ImplicitPoint::Explicit(p) = *pt {
+        return p;
     }
-    let p = point_of(pt);
-    [p[0].to_f64().unwrap(), p[1].to_f64().unwrap(), p[2].to_f64().unwrap()]
+    let idx = v as usize;
+    if let Some(p) = cache[idx] {
+        return p;
+    }
+    let p = it
+        .lam(v)
+        .as_ref()
+        .and_then(super::super::fixed::point_to_f64_from_lam)
+        .or_else(|| super::super::fixed::point_to_f64(pt))
+        .unwrap_or_else(|| {
+            let q = point_of(pt);
+            [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
+        });
+    cache[idx] = Some(p);
+    p
 }
 
 /// Compute the boolean `op` of operand meshes `a` and `b`, materialised to f64

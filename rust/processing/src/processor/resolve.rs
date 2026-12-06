@@ -61,6 +61,7 @@ pub(super) struct Facts {
     pub(super) _rel_defines_spans: Vec<(usize, usize)>,
     pub(super) router: GeometryRouter,
     pub(super) material_layers: Option<std::sync::Arc<ifc_lite_geometry::MaterialLayerIndex>>,
+    pub(super) has_texture_maps: bool,
 }
 
 /// The inputs of the geometry pass.
@@ -99,6 +100,7 @@ struct Scanned<'c> {
     defer_style_updates: bool,
     prepass: ResolvedPrepass,
     omitted_type_records: Vec<u32>,
+    has_texture_maps: bool,
 }
 
 /// Collects door topology evidence and keeps only the bodies it needs.
@@ -208,17 +210,9 @@ pub(super) fn resolve<'c>(
 
     let total_entities = scanned.total_entities;
     let Scanned {
-        decoder,
-        entity_index,
-        jobs,
-        spans,
-        layers,
-        georef_candidates,
-        rel_defines_spans,
-        mapped_item_plan,
-        defer_style_updates,
-        mut prepass,
-        ..
+        decoder, entity_index, jobs, spans, layers, georef_candidates,
+        rel_defines_spans, mapped_item_plan, defer_style_updates,
+        mut prepass, has_texture_maps, ..
     } = scanned;
     Resolved {
         geometry_style_index: std::mem::take(&mut prepass.geometry_style_index),
@@ -247,6 +241,7 @@ pub(super) fn resolve<'c>(
             _rel_defines_spans: rel_defines_spans,
             router,
             material_layers,
+            has_texture_maps,
         },
         decoder,
         entity_index,
@@ -288,6 +283,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         site_entity_pos,
         building_entity_pos,
         omitted_type_records,
+        has_texture_maps,
     } = scanned;
 
     let defer_style_updates = req.batching.fast_first
@@ -319,6 +315,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         defer_style_updates,
         prepass,
         omitted_type_records,
+        has_texture_maps,
     }
 }
 

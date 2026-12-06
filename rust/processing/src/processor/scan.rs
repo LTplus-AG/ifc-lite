@@ -41,6 +41,17 @@ impl EntityJob {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "scan_parallel.rs"]
+mod parallel;
+
+/// Cheap length-guarded check for `IfcIndexedTriangleTextureMap` so untextured
+/// files skip `build_texture_index`'s full-file scan (#961).
+#[inline(always)]
+pub(super) fn is_texture_map_keyword(type_name: &str) -> bool {
+    type_name.len() == 28 && ifc_lite_core::keyword_eq(type_name, "IFCINDEXEDTRIANGLETEXTUREMAP")
+}
+
 /// What the scan hands to the phases after it.
 pub(super) struct ScanOutput {
     pub(super) entity_jobs: Vec<EntityJob>,
@@ -57,10 +68,12 @@ pub(super) struct ScanOutput {
     pub(super) building_entity_pos: Option<(usize, usize)>,
     /// F2 (#8341): type records dropped from the type plan, distinct, ascending.
     pub(super) omitted_type_records: Vec<u32>,
+    /// Whether any `IfcIndexedTriangleTextureMap` entity was seen during the scan.
+    pub(super) has_texture_maps: bool,
 }
 
 /// The scan loop's state: what it reads, what it fills, and the inline index.
-struct Scan<'a, 'd> {
+pub(super) struct Scan<'a, 'd> {
     content: &'a [u8],
     req: &'a ProcessingRequest,
     decoder: &'a mut EntityDecoder<'d>,
@@ -78,7 +91,7 @@ pub(super) fn scan_entities(
     inline_index: Option<IndexBuilder>,
 ) -> (ScanOutput, Option<ProcessingIndex>) {
     let out = ScanOutput {
-        entity_jobs: Vec::with_capacity(2000),
+        entity_jobs: Vec::with_capacity((content.len() / 512).clamp(16, 2000)),
         // Styled items / indexed colour maps / material chain / voids / fills /
         // aggregates are span-stashed during the scan and resolved afterwards by
         // the SHARED resolver (`crate::prepass::resolve_prepass`) — the exact code
@@ -99,24 +112,54 @@ pub(super) fn scan_entities(
         site_entity_pos: None,
         building_entity_pos: None,
         omitted_type_records: Vec::new(),
+        has_texture_maps: false,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let (use_parallel, scan_inline, parallel_inline) = {
+        let use_parallel = parallel::eligible(
+            content,
+            req.features.quick_metadata_bootstrap,
+            req.features.presentation_layers,
+        );
+        if use_parallel {
+            (true, None, inline_index)
+        } else {
+            (false, inline_index, None)
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    let scan_inline = inline_index;
+
     let mut scan = Scan {
         content,
         req,
         decoder,
-        inline_index,
+        inline_index: scan_inline,
         out,
         discovery: crate::discovery::Discovery::new(req.instancing),
     };
 
-    let mut scanner = EntityScanner::new(content);
-    while let Some((id, type_name, start, end)) = scanner.next_entity() {
-        scan.visit(id, type_name, start, end);
-    }
-    // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
-    ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
-
-    let index = scan.inline_index.take().map(IndexBuilder::finish);
+    #[cfg(not(target_arch = "wasm32"))]
+    let index = if use_parallel {
+        parallel::scan_entities_parallel(content, &mut scan, parallel_inline)
+    } else {
+        let mut scanner = EntityScanner::new(content);
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            scan.visit(id, type_name, start, end);
+        }
+        // The whole-file scan: refused ids (#3395) + a malformed stop (#3695).
+        ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
+        scan.inline_index.take().map(IndexBuilder::finish)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let index = {
+        let mut scanner = EntityScanner::new(content);
+        while let Some((id, type_name, start, end)) = scanner.next_entity() {
+            scan.visit(id, type_name, start, end);
+        }
+        ifc_lite_core::report_scan_diagnostics(scanner.skipped_oversized_ids(), scanner.malformed_record_start().is_some());
+        scan.inline_index.take().map(IndexBuilder::finish)
+    };
     if let Some(index) = &index {
         index.install(scan.decoder);
     }
@@ -152,16 +195,36 @@ pub(super) fn scan_entities(
 }
 
 impl Scan<'_, '_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn want_properties(&self) -> bool {
+        self.req.features.properties
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn note_entity_count(&mut self, count: usize) {
+        self.out.total_entities += count;
+    }
+
     /// One record: index it, feed the quick collector, then either stash its
     /// span for a later phase or schedule it.
     #[inline(always)]
     fn visit(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;
-        if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
-            self.out.georeferencing_candidates.push((id, ifc_type));
-        }
         if let Some(index) = &mut self.inline_index {
             index.insert(id, (start, end));
+        }
+        self.visit_without_index(id, type_name, start, end);
+    }
+
+    /// Classification and span-stashing half of `visit`, shared by serial and
+    /// parallel shard scans.
+    #[inline(always)]
+    pub(super) fn visit_without_index(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
+        if is_texture_map_keyword(type_name) {
+            self.out.has_texture_maps = true;
+        }
+        if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
+            self.out.georeferencing_candidates.push((id, ifc_type));
         }
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);

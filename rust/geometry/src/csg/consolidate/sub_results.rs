@@ -13,15 +13,102 @@
 //! Keeping each result makes nine passes six on such a host (`ISSUE_129`
 //! #61300 cut in its root frame) and changes no output.
 
-use super::{ConsolidationUse, Mesh};
+use super::{
+    buckets::{self, BucketKey, Buckets},
+    conform::PlanBucket,
+    plane_merge, ConsolidationUse, Mesh,
+};
 use crate::csg::ClippingProcessor;
+use rustc_hash::FxHashSet;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Input-only plane bucketing shared across every recursive switch pass on the
+/// same mesh so `buckets::build` and rounding-split merging run once, not 6×.
+pub(super) struct SharedGeometry {
+    pub(super) buckets: Buckets,
+    pub(super) merged_bucket_keys: HashSet<BucketKey>,
+}
+
+struct SharedState {
+    geometry: Arc<SharedGeometry>,
+    /// Per-bucket baseline `PlanBucket` snapshot captured after `emit_plans(..., false)`
+    /// (with `region.cached` CDT populated) and before `conform_plans` mutates it.
+    baseline_plans: Vec<Option<PlanBucket>>,
+    scale_bits: u64,
+    usage: ConsolidationUse,
+}
 
 /// Results keyed by `(preserve_supported, preserve_folds, preserve_connected)`.
-/// At most eight per input, so a scan beats a map.
+/// At most eight per input, so a scan beats a map. Also shares bucketed geometry
+/// and baseline CDT plans across recursive passes on the same input mesh.
 #[derive(Default)]
-pub(super) struct SubResults(Vec<((bool, bool, bool), Mesh)>);
+pub(super) struct SubResults {
+    results: Vec<((bool, bool, bool), Mesh)>,
+    shared: Option<SharedState>,
+}
 
 impl SubResults {
+    /// Return (or build once) the bucketed geometry for `mesh` under `(scale, usage)`.
+    pub(super) fn shared_geometry(
+        &mut self,
+        mesh: &Mesh,
+        length_unit_scale: f64,
+        usage: ConsolidationUse,
+    ) -> Arc<SharedGeometry> {
+        let scale_bits = length_unit_scale.to_bits();
+        let valid = self
+            .shared
+            .as_ref()
+            .is_some_and(|s| s.scale_bits == scale_bits && s.usage == usage);
+        if !valid {
+            let mut buckets = buckets::build(mesh);
+            let merged_bucket_keys = plane_merge::merge_rounding_split_buckets(&mut buckets);
+            let n = buckets.len();
+            self.shared = Some(SharedState {
+                geometry: Arc::new(SharedGeometry { buckets, merged_bucket_keys }),
+                baseline_plans: vec![None; n],
+                scale_bits,
+                usage,
+            });
+        }
+        Arc::clone(&self.shared.as_ref().expect("shared state initialized").geometry)
+    }
+
+    /// Cached baseline plans slice for the active `(scale, usage)`.
+    pub(super) fn baseline_plans(&self) -> &[Option<PlanBucket>] {
+        self.shared.as_ref().map_or(&[], |s| s.baseline_plans.as_slice())
+    }
+
+    /// Snapshot non-supported baseline plans (post-CDT, with conformed copies
+    /// reset to their untouched baseline rings) lazily right before recursing.
+    pub(super) fn record_baseline_plans(
+        &mut self,
+        plans: &[PlanBucket],
+        supported_bids: &FxHashSet<u32>,
+    ) {
+        let Some(shared) = self.shared.as_mut() else { return; };
+        for plan in plans {
+            if supported_bids.contains(&plan.bid) {
+                continue;
+            }
+            if let Some(slot) = shared.baseline_plans.get_mut(plan.bid as usize) {
+                if slot.is_none() {
+                    let mut clean = plan.clone();
+                    clean.raw_conformed = None;
+                    for r in &mut clean.regions {
+                        if r.changed {
+                            r.outer_conformed = r.outer.clone();
+                            r.holes_conformed = r.holes.clone();
+                            r.changed = false;
+                        }
+                    }
+                    *slot = Some(clean);
+                }
+            }
+        }
+    }
+
     /// `mesh` consolidated under the given switches: computed on the first
     /// request, cloned on a later one.
     pub(super) fn run(
@@ -34,7 +121,7 @@ impl SubResults {
         preserve_connected: bool,
     ) -> Mesh {
         let key = (preserve_supported, preserve_folds, preserve_connected);
-        if let Some((_, known)) = self.0.iter().find(|(seen, _)| *seen == key) {
+        if let Some((_, known)) = self.results.iter().find(|(seen, _)| *seen == key) {
             return known.clone();
         }
         let result = ClippingProcessor::consolidate_with_outcome(
@@ -42,7 +129,7 @@ impl SubResults {
             None, self,
         )
         .mesh;
-        self.0.push((key, result.clone()));
+        self.results.push((key, result.clone()));
         result
     }
 }
@@ -67,7 +154,7 @@ mod tests {
                 assert_eq!(kept.positions, direct.positions, "round {round} switches {bits:03b}");
                 assert_eq!(kept.indices, direct.indices, "round {round} switches {bits:03b}");
             }
-            assert_eq!(subs.0.len(), 8, "round {round}");
+            assert_eq!(subs.results.len(), 8, "round {round}");
         }
     }
 }

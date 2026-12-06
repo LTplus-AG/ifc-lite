@@ -232,9 +232,14 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
         });
         if indexed { corner[idx as usize] = vid; } else { corner.push(vid); }
     }
-    let tv = |t: usize| std::array::from_fn::<_, 3, _>(|k| {
-        corner[if indexed { mesh.indices[3 * t + k] as usize } else { 3 * t + k }]
-    });
+    let tv = |t: usize| {
+        let b = 3 * t;
+        if indexed {
+            [corner[mesh.indices[b] as usize], corner[mesh.indices[b + 1] as usize], corner[mesh.indices[b + 2] as usize]]
+        } else {
+            [corner[b], corner[b + 1], corner[b + 2]]
+        }
+    };
 
     // A triangle's welded corners, wound as `flipped` says.
     let corners = |t: usize, flipped: bool| {
@@ -244,17 +249,13 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     };
 
     // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
-    // A closed manifold has ~1.5 edges per triangle; reserve to skip rehashing.
-    edge_tris.reset(ntri);
+    edge_tris.reset(ntri, vpos.len());
     for t in 0..ntri {
         let v = tv(t);
-        for (slot, &(a, b)) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])].iter().enumerate() {
-            if a == b {
-                continue; // welded-degenerate edge
-            }
-            let key = if a < b { (a, b) } else { (b, a) };
-            edge_tris.push(key, t * 3 + slot);
-        }
+        let base = t * 3;
+        if v[0] != v[1] { edge_tris.push(v[0], v[1], base); }
+        if v[1] != v[2] { edge_tris.push(v[1], v[2], base + 1); }
+        if v[2] != v[0] { edge_tris.push(v[2], v[0], base + 2); }
     }
 
     // `clear()` + `resize(ntri, false)` reproduces the original `vec![false; ntri]`.
@@ -311,13 +312,12 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
                 let original_slot = if flip[t] { 2 - slot } else { slot };
                 let (closed_edge, neighbors) = edge_tris.neighbors(key, t * 3 + original_slot);
                 if !closed_edge { closed = false; }
-                for nb in neighbors {
+                for (nb, same_dir) in neighbors {
                     if nb == usize::MAX || nb == t { continue; }
-                    // A consistent neighbour must traverse this edge as (b, a). Its
-                    // UNFLIPPED winding has (a, b) iff it must flip to do so.
-                    let nv = tv(nb);
-                    let need_flip =
-                        [(nv[0], nv[1]), (nv[1], nv[2]), (nv[2], nv[0])].contains(&(a, b));
+                    let need_flip = same_dir.map_or_else(|| {
+                        let nv = tv(nb);
+                        [(nv[0], nv[1]), (nv[1], nv[2]), (nv[2], nv[0])].contains(&(a, b))
+                    }, |same| flip[t] ^ same);
                     if !visited[nb] {
                         visited[nb] = true;
                         flip[nb] = need_flip;

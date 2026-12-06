@@ -19,7 +19,7 @@ const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotent
 const modelStats: Tool = {
   name: 'model_stats',
   title: 'Model statistics',
-  description: 'Model health and quantities: element counts, floor area, wall and window area (m2) and volumes (m3), whatever units the file uses (a quantity whose own unit cannot be read is left out and counted in validation.unresolvedQuantityUnits), materials, unnamed elements and duplicate GlobalIds.',
+  description: 'Counts, areas (m2), volumes (m3), materials, unnamed elements and duplicate GlobalIds. Omits quantities with unreadable own units.',
   scope: 'read',
   annotations: readAnnotations,
   inputSchema: {

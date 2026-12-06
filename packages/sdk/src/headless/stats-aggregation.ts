@@ -40,6 +40,8 @@ export interface PropertyBim<R = unknown> {
   properties: (ref: R) => PropertySet[];
 }
 
+export type UnresolvedQuantityRecorder<R = unknown> = (ref: R, qsetIndex: number, quantityIndex: number) => void;
+
 /**
  * Sum a named quantity across every quantity set on every element ref,
  * adding up all matches ("Gross" and "Net" names given as alternatives —
@@ -51,67 +53,78 @@ export interface PropertyBim<R = unknown> {
  * an empty list — the caller decides what an empty aggregate means (e.g. a
  * GFA fallback).
  */
-export function sumQuantity<R>(bim: QuantityBim<R>, refs: R[], quantityNames: string[]): number {
+export function sumQuantity<R>(
+  bim: QuantityBim<R>, refs: R[], quantityNames: string[], onUnresolved?: UnresolvedQuantityRecorder<R>,
+): number {
   let total = 0;
   for (const ref of refs) {
     const qsets = bim.quantities(ref);
-    for (const qset of qsets) {
-      for (const q of qset.quantities) {
-        if (quantityNames.includes(q.name)) {
-          total += Number(q.value) || 0;
-        }
+    for (let qi = 0; qi < qsets.length; qi++) {
+      const quantities = qsets[qi]!.quantities;
+      for (let mi = 0; mi < quantities.length; mi++) {
+        const q = quantities[mi]!;
+        if (!quantityNames.includes(q.name)) continue;
+        if (q.explicitUnitUnresolved) { onUnresolved?.(ref, qi, mi); continue; }
+        total += Number(q.value) || 0;
       }
     }
   }
   return total;
 }
 
-/** The quantities `computeModelStats` sums; only a left-out one of these is reported. */
-const SUMMED_QUANTITY_NAMES = new Set([
-  'GrossSideArea', 'NetSideArea', 'GrossVolume', 'NetVolume', 'GrossArea', 'NetArea', 'Area', 'GrossFloorArea',
-]);
-
 /**
  * The same `bim`, with every quantity in SI (area m², volume m³, length m). A value
- * is written in the quantity's own `Unit` when it declares one, else in the
- * project's area/volume unit (or its length unit squared/cubed when none is
+ * is written in the quantity's own `Unit` when it declares one, else in its
+ * owning project's area/volume unit (or its length unit squared/cubed when none is
  * declared), so a sum over raw values would mix units and mislabel them. The
  * scale is the parser's `quantitySiScale`, the one the diff fingerprints use.
  * Each quantity is scaled by its own kind (a count has no factor). A quantity
- * whose own `Unit` could not be resolved has no known scale: it is left out of
- * what `quantities()` returns, so no total sums it as if it were SI, and it is
- * reported to `onUnresolved` (once per read; callers de-duplicate).
+ * whose own `Unit` could not be resolved has no known scale: its value is set to
+ * `NaN` and flagged `explicitUnitUnresolved: true`, so aggregation sites omit it
+ * from totals and count each distinct omitted member they actually read.
  */
-export function withSiQuantities<B extends QuantityBim<any>>(
-  bim: B, units: ProjectUnits, onUnresolved?: (ref: unknown, quantityName: string) => void,
+export function withSiQuantities<B extends { quantities: (ref: never) => QuantitySet[] }>(
+  bim: B, units: ProjectUnits | ((ref: unknown) => ProjectUnits),
 ): B {
+  const resolveUnits = typeof units === 'function' ? units : () => units;
   return new Proxy(bim, {
     get(target, prop, receiver) {
       if (prop !== 'quantities') {
         const member = Reflect.get(target, prop, receiver);
         return typeof member === 'function' ? member.bind(target) : member;
       }
-      return (ref: unknown): QuantitySet[] =>
-        target.quantities(ref).map((qset) => ({
+      return (ref: unknown): QuantitySet[] => {
+        const projectUnits = resolveUnits(ref);
+        return target.quantities(ref as never).map((qset) => ({
           ...qset,
-          quantities: qset.quantities.flatMap((q) => {
-            const scale = quantitySiScale({ name: q.name, type: q.type ?? -1, value: Number(q.value), explicitUnitSiScale: q.explicitUnitSiScale, explicitUnitUnresolved: q.explicitUnitUnresolved }, units);
-            if (!Number.isFinite(scale)) {
-              onUnresolved?.(ref, q.name);
-              return [];
-            }
-            return [{ ...q, value: Number(q.value) * scale }];
+          quantities: qset.quantities.map((q) => {
+            const scale = quantitySiScale(
+              { name: q.name, type: q.type ?? -1, value: Number(q.value), explicitUnitSiScale: q.explicitUnitSiScale, explicitUnitUnresolved: q.explicitUnitUnresolved },
+              projectUnits,
+            );
+            return Number.isFinite(scale)
+              ? { ...q, value: Number(q.value) * scale }
+              : { ...q, value: Number.NaN, explicitUnitUnresolved: true as const };
           }),
         }));
+      };
     },
   });
 }
 
-/** The count of distinct (element, quantity name) pairs a stats run left out for want of a readable own `Unit`. */
-export function createUnresolvedUnitCounter(): { record: (ref: unknown, quantityName: string) => void; count: () => number } {
+function refKey(ref: unknown): string {
+  if (typeof ref === 'object' && ref !== null && 'expressId' in ref) {
+    const r = ref as { modelId?: unknown; expressId: unknown };
+    return `${String(r.modelId ?? '')}\u0000${String(r.expressId)}`;
+  }
+  return JSON.stringify(ref);
+}
+
+/** The count of distinct omitted quantity members (entity + quantity set + member index) left out for want of a readable own `Unit`. */
+export function createUnresolvedUnitCounter(): { record: UnresolvedQuantityRecorder; count: () => number } {
   const seen = new Set<string>();
   return {
-    record: (ref, quantityName) => { if (SUMMED_QUANTITY_NAMES.has(quantityName)) seen.add(`${JSON.stringify(ref)}\u0000${quantityName}`); },
+    record: (ref, qi, mi) => { seen.add(`${refKey(ref)}\u0000${qi}\u0000${mi}`); },
     count: () => seen.size,
   };
 }
@@ -151,6 +164,7 @@ export interface WallAggregate {
 export function aggregateWalls<R>(
   bim: QuantityBim<R> & PropertyBim<R>,
   walls: Array<{ ref: R }>,
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
 ): WallAggregate {
   let totalWallArea = 0;
   let exteriorWallArea = 0;
@@ -159,13 +173,23 @@ export function aggregateWalls<R>(
     let wallArea = 0;
     let wallVolume = 0;
     const qsets = bim.quantities(w.ref);
-    for (const qset of qsets) {
-      for (const q of qset.quantities) {
+    for (let qsetIndex = 0; qsetIndex < qsets.length; qsetIndex++) {
+      const qset = qsets[qsetIndex]!;
+      for (let quantityIndex = 0; quantityIndex < qset.quantities.length; quantityIndex++) {
+        const q = qset.quantities[quantityIndex]!;
         if (q.name === 'GrossSideArea' || q.name === 'NetSideArea') {
-          wallArea = Number(q.value) || 0;
+          if (q.explicitUnitUnresolved) {
+            onUnresolved?.(w.ref, qsetIndex, quantityIndex);
+          } else {
+            wallArea = Number(q.value) || 0;
+          }
         }
         if (q.name === 'GrossVolume' || q.name === 'NetVolume') {
-          wallVolume = Number(q.value) || 0;
+          if (q.explicitUnitUnresolved) {
+            onUnresolved?.(w.ref, qsetIndex, quantityIndex);
+          } else {
+            wallVolume = Number(q.value) || 0;
+          }
         }
       }
     }
@@ -202,8 +226,9 @@ export function computeGrossFloorArea<R>(
   bim: QuantityBim<R>,
   storeys: Array<{ ref: R }>,
   fallbackTotalFloorArea: number,
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
 ): number {
-  const grossFloorArea = sumQuantity(bim, storeys.map(s => s.ref), ['GrossFloorArea']);
+  const grossFloorArea = sumQuantity(bim, storeys.map(s => s.ref), ['GrossFloorArea'], onUnresolved);
   return grossFloorArea === 0 ? fallbackTotalFloorArea : grossFloorArea;
 }
 
@@ -243,6 +268,7 @@ export function computeMaterialSummary<R>(
   bim: MaterialsBim<R>,
   elements: Array<{ ref: R }>,
   round: (n: number) => number,
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
 ): MaterialSummaryEntry[] {
   const materialVolumes = new Map<string, number>();
   const materialCounts = new Map<string, number>();
@@ -265,9 +291,15 @@ export function computeMaterialSummary<R>(
     // vendor-specific set alongside the standard Qto_ set) restates the same
     // physical volume rather than adding to it.
     const qsets = bim.quantities(e.ref);
-    qsetLoop: for (const qset of qsets) {
-      for (const q of qset.quantities) {
+    qsetLoop: for (let qsetIndex = 0; qsetIndex < qsets.length; qsetIndex++) {
+      const qset = qsets[qsetIndex]!;
+      for (let quantityIndex = 0; quantityIndex < qset.quantities.length; quantityIndex++) {
+        const q = qset.quantities[quantityIndex]!;
         if (q.name === 'GrossVolume' || q.name === 'NetVolume') {
+          if (q.explicitUnitUnresolved) {
+            onUnresolved?.(e.ref, qsetIndex, quantityIndex);
+            continue;
+          }
           materialVolumes.set(matName, (materialVolumes.get(matName) ?? 0) + (Number(q.value) || 0));
           break qsetLoop;
         }

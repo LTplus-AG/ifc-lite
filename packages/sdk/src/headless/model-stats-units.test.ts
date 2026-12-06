@@ -110,4 +110,133 @@ describe('computeModelStats converts area and volume to SI (#12374)', () => {
     expect(quantities.totalFloorArea).toBe(2000000);
     expect(quantities.totalVolume).toBe(3000000010);
   });
+
+  it('scales entities in a two-project file by each entity owning IfcProject units', async () => {
+    const twoProjectIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('two-projects.ifc','2026-12-06T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPERSON($,$,'',$,$,$,$,$);
+#2=IFCORGANIZATION($,'',$,$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'1','t','t');
+#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,0);
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#16=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#21=IFCUNITASSIGNMENT((#7,#12,#16));
+#22=IFCPROJECT('0000000000000000000001',#5,'P_SI',$,$,$,$,$,#21);
+#23=IFCSITE('0000000000000000000002',#5,'Site1',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#24=IFCBUILDING('0000000000000000000003',#5,'Bldg1',$,$,$,$,$,.ELEMENT.,$,$,$);
+#25=IFCBUILDINGSTOREY('0000000000000000000004',#5,'L1',$,$,$,$,$,.ELEMENT.,0.);
+#26=IFCRELAGGREGATES('0000000000000000000005',#5,$,$,#22,(#23));
+#27=IFCRELAGGREGATES('0000000000000000000006',#5,$,$,#23,(#24));
+#28=IFCRELAGGREGATES('0000000000000000000007',#5,$,$,#24,(#25));
+#29=IFCRELDEFINESBYPROPERTIES('0000000000000000000008',#5,$,$,(#25),#32);
+#32=IFCELEMENTQUANTITY('0000000000000000000009',#5,'Qto_BuildingStoreyBaseQuantities',$,$,(#33));
+#33=IFCQUANTITYAREA('GrossFloorArea',$,$,50.,$);
+#30=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);
+#40=IFCWALL('0000000000000000000010',#5,'W_SI',$,$,$,$,$,.NOTDEFINED.);
+#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000011',#5,$,$,(#40),#25);
+#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000012',#5,$,$,(#40),#43);
+#43=IFCELEMENTQUANTITY('0000000000000000000013',#5,'Qto_WallBaseQuantities',$,$,(#44,#45));
+#44=IFCQUANTITYAREA('GrossSideArea',$,$,100.,$);
+#45=IFCQUANTITYVOLUME('GrossVolume',$,$,10.,$);
+#106=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#108=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#7);
+#109=IFCCONVERSIONBASEDUNIT(#106,.LENGTHUNIT.,'foot',#108);
+#110=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#111=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#12);
+#113=IFCCONVERSIONBASEDUNIT(#110,.AREAUNIT.,'square foot',#111);
+#114=IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0);
+#115=IFCMEASUREWITHUNIT(IFCVOLUMEMEASURE(0.0283168466),#16);
+#117=IFCCONVERSIONBASEDUNIT(#114,.VOLUMEUNIT.,'cubic foot',#115);
+#121=IFCUNITASSIGNMENT((#109,#113,#117));
+#122=IFCPROJECT('0000000000000000000101',#5,'P_IMP',$,$,$,$,$,#121);
+#123=IFCSITE('0000000000000000000102',#5,'Site2',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#124=IFCBUILDING('0000000000000000000103',#5,'Bldg2',$,$,$,$,$,.ELEMENT.,$,$,$);
+#125=IFCBUILDINGSTOREY('0000000000000000000104',#5,'L2',$,$,$,$,$,.ELEMENT.,0.);
+#126=IFCRELAGGREGATES('0000000000000000000105',#5,$,$,#122,(#123));
+#127=IFCRELAGGREGATES('0000000000000000000106',#5,$,$,#123,(#124));
+#128=IFCRELAGGREGATES('0000000000000000000107',#5,$,$,#124,(#125));
+#129=IFCRELDEFINESBYPROPERTIES('0000000000000000000108',#5,$,$,(#125),#132);
+#132=IFCELEMENTQUANTITY('0000000000000000000109',#5,'Qto_BuildingStoreyBaseQuantities',$,$,(#133));
+#133=IFCQUANTITYAREA('GrossFloorArea',$,$,100.,$);
+#140=IFCWALL('0000000000000000000110',#5,'W_IMP',$,$,$,$,$,.NOTDEFINED.);
+#142=IFCRELDEFINESBYPROPERTIES('0000000000000000000112',#5,$,$,(#140),#143);
+#143=IFCELEMENTQUANTITY('0000000000000000000113',#5,'Qto_WallBaseQuantities',$,$,(#144,#145));
+#144=IFCQUANTITYAREA('GrossSideArea',$,$,100.,$);
+#145=IFCQUANTITYVOLUME('GrossVolume',$,$,10.,$);
+#150=IFCSLAB('0000000000000000000120',#5,'S_IMP',$,$,$,$,$,.FLOOR.);
+#151=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000121',#5,$,$,(#140,#150),#125);
+#152=IFCRELDEFINESBYPROPERTIES('0000000000000000000122',#5,$,$,(#150),#153);
+#153=IFCELEMENTQUANTITY('0000000000000000000123',#5,'Qto_SlabBaseQuantities',$,$,(#154));
+#154=IFCQUANTITYAREA('GrossArea',$,#30,2000000.,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const session = await openModel(new TextEncoder().encode(twoProjectIfc), { disableWorkerScan: true });
+    const { quantities, validation } = computeModelStats(session.bim, session.store);
+    // Wall 1 (100 m2) + Wall 2 (100 ft2 = 9.29 m2); applying Project 1 SI globally would give 200.
+    expect(quantities.totalWallArea).toBe(109.29);
+    // Wall 1 (10 m3) + Wall 2 (10 ft3 = 0.28 m3); applying Project 1 SI globally would give 20.
+    expect(quantities.totalVolume).toBe(10.28);
+    // Storey 1 (50 m2) + Storey 2 (100 ft2 = 9.29 m2); applying Project 1 SI globally would give 150.
+    expect(quantities.grossFloorArea).toBe(59.29);
+    // Slab 2 own Unit (#30 mm2) still overrides its owning Imperial project.
+    expect(quantities.totalFloorArea).toBe(2);
+    expect(validation.unresolvedQuantityUnits).toBe(0);
+  });
+
+  it('counts same-named omitted members in different quantity sets separately', async () => {
+    const extraQset = `
+#55=IFCRELDEFINESBYPROPERTIES('0000000000000000000025',#5,$,$,(#50),#56);
+#56=IFCELEMENTQUANTITY('0000000000000000000026',#5,'Custom_SlabQuantities',$,$,(#57));
+#57=IFCQUANTITYAREA('GrossArea',$,#999,1000000.,$);`;
+    const { quantities, validation } = await stats(
+      IMPERIAL_UNITS,
+      true,
+      (ifc) => ifc.replace("'GrossArea',$,#30", "'GrossArea',$,#999").replace('ENDSEC;', `${extraQset}\nENDSEC;`),
+    );
+    expect(quantities.totalFloorArea).toBe(0);
+    expect(validation.unresolvedQuantityUnits).toBe(2);
+  });
+
+  it('does not count unreadable quantities that no total reads, and deduplicates a member read by two totals', async () => {
+    const unreadMembers = `
+#46=IFCQUANTITYAREA('GrossArea',$,#999,500.,$);
+#64=IFCQUANTITYAREA('GrossArea',$,#999,500.,$);
+#70=IFCDOOR('0000000000000000000040',#5,'D1',$,$,$,$,$,$,$);
+#71=IFCRELDEFINESBYPROPERTIES('0000000000000000000041',#5,$,$,(#70),#72);
+#72=IFCELEMENTQUANTITY('0000000000000000000042',#5,'Qto_DoorBaseQuantities',$,$,(#73));
+#73=IFCQUANTITYVOLUME('GrossVolume',$,#999,2.,$);`;
+    const unread = await stats(
+      IMPERIAL_UNITS,
+      true,
+      (ifc) => ifc
+        .replace('(#43,#44)', '(#43,#44,#46)')
+        .replace('(#63)', '(#63,#64)')
+        .replace('ENDSEC;', `${unreadMembers}\nENDSEC;`),
+    );
+    expect(unread.validation.unresolvedQuantityUnits).toBe(0);
+    expect(unread.quantities.totalWallArea).toBe(9.29);
+    expect(unread.quantities.totalWindowArea).toBe(0.37);
+
+    // Wall GrossVolume is read by both aggregateWalls and computeMaterialSummary: one omitted member counts as 1.
+    const wallMaterial = `
+#80=IFCMATERIAL('Concrete',$,$);
+#81=IFCRELASSOCIATESMATERIAL('0000000000000000000050',#5,$,$,(#40),#80);`;
+    const dedup = await stats(
+      IMPERIAL_UNITS,
+      true,
+      (ifc) => ifc
+        .replace("'GrossVolume',$,$,10.", "'GrossVolume',$,#999,10.")
+        .replace('ENDSEC;', `${wallMaterial}\nENDSEC;`),
+    );
+    expect(dedup.validation.unresolvedQuantityUnits).toBe(1);
+    expect(dedup.materials).toEqual([{ name: 'Concrete', count: 1, volume: 0 }]);
+  });
 });

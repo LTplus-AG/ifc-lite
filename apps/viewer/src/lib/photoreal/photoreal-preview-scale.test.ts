@@ -82,6 +82,13 @@ it('slow previews right after shader compilation do not cap the first drag (#123
   assert.deepEqual(present(scale, clock, FRAME, 4 * 2), [0.5625], 'no ceiling was recorded at 0.5');
 });
 
+it('steady previews between one and two refreshes step down too (#12386)', () => {
+  const clock = { now: 0 };
+  const scale = new PhotorealPreviewScale({ initial: 0.5, min: 0.35, max: 1, window: 4 });
+  present(scale, clock, 22, 1 + 4);
+  assert.deepEqual(present(scale, clock, 22, 4), [0.4375], '45 previews a second on a 60 Hz display is too slow');
+});
+
 it('a pause in navigation is not a slow Render preview (#12386)', () => {
   const clock = { now: 0 };
   const scale = new PhotorealPreviewScale({ initial: 0.5, min: 0.35, max: 1, window: 4 });

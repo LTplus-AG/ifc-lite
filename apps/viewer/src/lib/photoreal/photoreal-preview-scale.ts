@@ -20,9 +20,11 @@
  * frame: by design, previews aim for at most 60 a second, even on a faster
  * display, and spend the rest of the budget on resolution. Every
  * `window` previews it compares the gaps with that period: when a quarter
- * of them miss the frame rate it steps down a notch (far slower drops in
- * proportion); when nine in ten keep it, twice in a row, it steps up a
- * notch. The window after a change, and the first of each drag, warm up and
+ * of them miss a refresh (above 1.5 periods), or the median preview is
+ * slower than the period (above 1.15 periods: a timer-paced or
+ * variable-refresh display does not snap gaps to whole refreshes), it steps
+ * down a notch (far slower drops in proportion); when nine in ten keep it,
+ * twice in a row, it steps up a notch. The window after a change, and the first of each drag, warm up and
  * are skipped. A scale that proved too slow is remembered as a ceiling, so
  * the preview settles instead of oscillating; a change to the scene, trace
  * settings or size forgets it.
@@ -115,7 +117,7 @@ export class PhotorealPreviewScale {
     const high = sorted[Math.floor(sorted.length * 0.9)]!;
     const frame = Math.max(this.period, SIXTY_HZ_MS);
     let next = this.scaleValue;
-    if (upper > frame * SLOW) {
+    if (upper > frame * SLOW || median > frame * SMOOTH) {
       this.smoothWindows = 0;
       this.ceiling = Math.min(this.ceiling, this.scaleValue);
       // Cost grows with pixel count (scale squared): far too slow drops in

@@ -263,21 +263,41 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(mock.writes.every((w) => w.bytes !== rawIndexBytes), 'must not re-upload full u32 index array');
   });
 
-  it('compresses instanced templates and rigid vs mirrored occurrence records in one shard submit', () => {
+  it('compresses instanced templates and axis-aligned vs affine occurrence records in one shard submit', () => {
     const mock = createComputeMockDevice();
     const scene = new Scene();
     const shard = makeInstancedShard(5, 20, false);
     const rawBytes = 5 * (24 * 28 + 36 * 4 + 20 * 88); // 12,880 B raw
     scene.addInstancedShard(mock.device, shard, 0);
-    assert.ok(mock.totalBytes() < rawBytes * 0.65,
-      `expected instanced shard writes (${mock.totalBytes()} B) to be <65% of raw (${rawBytes} B)`);
+    assert.ok(mock.totalBytes() < rawBytes * 0.55,
+      `expected instanced shard writes (${mock.totalBytes()} B) to be <55% of raw (${rawBytes} B)`);
     assert.equal(mock.getSubmits(), 1, 'entire shard expands in one queue.submit');
-    assert.ok(mock.writes.some((w) => w.label === 'inst-rec-44b'), 'rigid occurrences use 44B quaternion upload');
+    assert.ok(mock.writes.some((w) => w.label === 'inst-rec-32b'), 'axis-aligned occurrences use bit-exact 32B permutation upload');
     assert.ok(mock.writes.some((w) => w.label === 'inst-tpl-16b'), 'template vertices use 16B compact upload');
 
+    // Arbitrary rotation + subtle scale (1 + 5e-7) must fall back to bit-exact 64B affine, never 32B.
     mock.resetCounters();
-    scene.addInstancedShard(mock.device, makeInstancedShard(1, 4, true), 0);
-    assert.ok(mock.writes.some((w) => w.label === 'inst-rec-64b'), 'mirrored occurrences fall back to 64B affine upload');
+    const scaled = makeInstancedShard(1, 2, false);
+    (scaled.instances[0]!.transform as Float32Array)[0] = Math.fround(1 + 5e-7);
+    scene.addInstancedShard(mock.device, scaled, 0);
+    assert.ok(mock.writes.some((w) => w.label === 'inst-rec-64b'), 'sub-1e-6 scale falls back to bit-exact 64B affine');
+    assert.ok(!mock.writes.some((w) => w.label === 'inst-rec-32b'), 'does not quantize scaled matrix to axis-aligned code');
+  });
+
+  it('scopes dictionary release on Scene.clear() strictly to that scene device', () => {
+    const devA = createComputeMockDevice();
+    const devB = createComputeMockDevice();
+    const sceneA = new Scene();
+    const sceneB = new Scene();
+    sceneA.addInstancedShard(devA.device, makeInstancedShard(1, 4, false), 0);
+    sceneB.addInstancedShard(devB.device, makeInstancedShard(1, 4, false), 0);
+    const topoA = devA.buffers.find((b) => b.label === 'topo-dict-u16');
+    const topoB = devB.buffers.find((b) => b.label === 'topo-dict-u16');
+    assert.ok(topoA && topoB, 'both devices allocate topology dictionaries');
+
+    sceneA.clear();
+    assert.equal(topoA.destroyed, true, 'clearing sceneA releases device A dictionary');
+    assert.equal(topoB.destroyed, false, 'clearing sceneA must not destroy device B dictionary');
   });
 
   it('computes instanced RTE deltas on the GPU with one 32-byte camera write per move', () => {

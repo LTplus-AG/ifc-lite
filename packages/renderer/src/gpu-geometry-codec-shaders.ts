@@ -267,24 +267,29 @@ fn writeRgba16(o: u32, rg: u32, ba: u32) {
   dst[o + 3u] = bitcast<u32>(f32(ba >> 16u) / 65535.0);
 }
 
+fn writeAxisCol(o: u32, code: u32) {
+  let row = code & 3u;
+  let val = select(0x3f800000u, 0xbf800000u, (code & 4u) != 0u);
+  dst[o] = select(0u, val, row == 0u);
+  dst[o + 1u] = select(0u, val, row == 1u);
+  dst[o + 2u] = select(0u, val, row == 2u);
+  dst[o + 3u] = 0u;
+}
+
 @compute @workgroup_size(64)
-fn expand_inst_rigid(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn expand_inst_perm(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.y * params.strideX + gid.x;
   if (i >= params.count) { return; }
-  let s = i * 11u;
+  let s = i * 8u;
   let o = (params.dstOffset + i) * 22u;
-  let x = bitcast<f32>(src[s]); let y = bitcast<f32>(src[s + 1u]);
-  let z = bitcast<f32>(src[s + 2u]); let w = bitcast<f32>(src[s + 3u]);
-  let xx = x * x; let yy = y * y; let zz = z * z;
-  let xy = x * y; let xz = x * z; let yz = y * z;
-  let wx = w * x; let wy = w * y; let wz = w * z;
-  dst[o] = bitcast<u32>(1.0 - 2.0 * (yy + zz)); dst[o + 1u] = bitcast<u32>(2.0 * (xy + wz)); dst[o + 2u] = bitcast<u32>(2.0 * (xz - wy)); dst[o + 3u] = 0u;
-  dst[o + 4u] = bitcast<u32>(2.0 * (xy - wz)); dst[o + 5u] = bitcast<u32>(1.0 - 2.0 * (xx + zz)); dst[o + 6u] = bitcast<u32>(2.0 * (yz + wx)); dst[o + 7u] = 0u;
-  dst[o + 8u] = bitcast<u32>(2.0 * (xz + wy)); dst[o + 9u] = bitcast<u32>(2.0 * (yz - wx)); dst[o + 10u] = bitcast<u32>(1.0 - 2.0 * (xx + yy)); dst[o + 11u] = 0u;
-  dst[o + 12u] = src[s + 4u]; dst[o + 13u] = src[s + 5u]; dst[o + 14u] = src[s + 6u]; dst[o + 15u] = 0x3f800000u;
-  dst[o + 16u] = src[s + 7u];
-  writeRgba16(o + 17u, src[s + 8u], src[s + 9u]);
-  dst[o + 21u] = src[s + 10u];
+  let perm = src[s];
+  writeAxisCol(o, perm & 7u);
+  writeAxisCol(o + 4u, (perm >> 3u) & 7u);
+  writeAxisCol(o + 8u, (perm >> 6u) & 7u);
+  dst[o + 12u] = src[s + 1u]; dst[o + 13u] = src[s + 2u]; dst[o + 14u] = src[s + 3u]; dst[o + 15u] = 0x3f800000u;
+  dst[o + 16u] = src[s + 4u];
+  writeRgba16(o + 17u, src[s + 5u], src[s + 6u]);
+  dst[o + 21u] = src[s + 7u];
 }
 
 @compute @workgroup_size(64)

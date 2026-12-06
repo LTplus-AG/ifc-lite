@@ -200,6 +200,15 @@ export const PERF_FLAGS = [
     bindings: { global: '__IFC_LITE_SCENE_SNAPSHOT', urlParam: 'perf.sceneSnapshot' },
   },
   {
+    id: 'opfsCache',
+    kind: 'kill-switch',
+    owner: '@louistrue',
+    removalCondition: 'Delete the flag and legacy IndexedDB reopen fallback once OPFS zero-copy snapshots have served warm opens for two releases with no storage or rendering report.',
+    introducedAt: '2026-12-06',
+    default: true,
+    bindings: { urlParam: 'perf.opfsCache' },
+  },
+  {
     id: 'geomTier',
     kind: 'kill-switch',
     owner: '@louistrue',

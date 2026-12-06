@@ -58,7 +58,7 @@ import { publishLoadTrace } from '../lib/perf/activeLoadTrace.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../utils/acquireFileBuffer.js';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
 import { armColdSceneCapture, coldCaptureEligible } from './coldSceneCapture.js';
-import { getOpfsFastReopen } from './opfsReopenBridge.js';
+import { getOpfsFastReopen, isOpfsCacheEnabled } from './opfsReopenBridge.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { FiledProcessedModelRequest } from '../lib/processed-model.js';
@@ -705,7 +705,7 @@ export function useIfcLoader() {
         initializeModel();
       };
       // Pre-preflight OPFS instant re-open: hits skip dense-geometry sampling, full-file read, and WASM parse.
-      if (target.kind === 'primary' && !options?.ifcxOverlays && file.size >= 4096 && file.size <= CACHE_MESH_ONLY_MAX_SIZE
+      if (isOpfsCacheEnabled() && target.kind === 'primary' && !options?.ifcxOverlays && file.size >= 4096 && file.size <= CACHE_MESH_ONLY_MAX_SIZE
         && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function') {
         const fastReopen = getOpfsFastReopen() ?? (await import('./opfsReopen.js')).tryOpfsFastReopen;
         const opfsOutcome = await fastReopen({
@@ -1235,7 +1235,7 @@ export function useIfcLoader() {
       setProgress({ phase: 'Starting geometry streaming', percent: 10 });
       // Arm finished-scene capture for primary cold loads (OPFS snapshot or legacy IDB snapshot).
       let opfsCapturedScene: import('./sceneSnapshotWrite.js').CapturedScene | null = null;
-      const opfsWriteEligible = target.kind === 'primary' && !textureBitmaps && !headIsZip(headBuf) && !options?.ifcxOverlays
+      const opfsWriteEligible = isOpfsCacheEnabled() && target.kind === 'primary' && !textureBitmaps && !headIsZip(headBuf) && !options?.ifcxOverlays
         && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function'
         && buffer.byteLength >= 4096 && buffer.byteLength <= CACHE_MESH_ONLY_MAX_SIZE;
       const coldSceneCapture = (coldCaptureEligible({ primary: target.kind === 'primary', shouldCache: cachePlan.shouldCache, textured: !!textureBitmaps }) || opfsWriteEligible)

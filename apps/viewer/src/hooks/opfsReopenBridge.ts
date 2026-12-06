@@ -15,6 +15,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import type { LoadTarget } from './useIfcLoader.js';
 import type { ServedCacheHit } from './ingest/cacheRevalidation.js';
+import { readPerfFlag } from '../lib/perf/flags.js';
 
 export interface OpfsFastReopenLoadOptions {
   tierOverride?: TessellationQuality;
@@ -66,4 +67,10 @@ export function registerOpfsFastReopen(fn: OpfsFastReopenHandler): void {
 
 export function getOpfsFastReopen(): OpfsFastReopenHandler | null {
   return handler;
+}
+
+/** True unless `?perf.opfsCache=0` explicitly disables the OPFS instant-reopen tier. */
+export function isOpfsCacheEnabled(): boolean {
+  const raw = readPerfFlag('opfsCache');
+  return raw === undefined || raw === null || raw === 1 || raw === true;
 }

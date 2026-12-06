@@ -53,6 +53,9 @@ patchedDependencies:
   '@luma.gl/splats@9.4.2':
     hash: 62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2
     path: patches/@luma.gl__splats@9.4.2.patch
+  '@meimu/mutracer@0.4.0':
+    hash: 8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f
+    path: patches/@meimu__mutracer@0.4.0.patch
   '@radix-ui/react-popover@1.1.23':
     hash: fe213643c8f6f0681916d1b1e8e6853f5c4f70f0b6b2b9a8f27de5eb8a3a2506
     path: patches/@radix-ui__react-popover@1.1.23.patch
@@ -462,6 +465,9 @@ importers:
       '@ifc-lite/wasm':
         specifier: workspace:^
         version: link:../../packages/wasm
+      '@meimu/mutracer':
+        specifier: 0.4.0
+        version: 0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)
       '@playcanvas/splat-transform':
         specifier: 3.12.0
         version: 3.12.0(playcanvas@2.24.3)
@@ -2303,7 +2309,7 @@ importers:
         version: 2.4.0
       cross-spawn:
         specifier: ^7.0.6
-        version: 7.1.0
+        version: 7.1.1
       ws:
         specifier: ^8.23.0
         version: 8.23.1
@@ -4134,6 +4140,17 @@ packages:
 
   '@math.gl/types@4.1.0':
     resolution: {integrity: sha512-clYZdHcmRvMzVK5fjeDkQlHUzXQSNdZ7s4xOqC3nJPgz4C/TZkUecTo9YS4PruZqtDda/ag4erndP0MIn40dGA==}
+
+  '@meimu/mutracer@0.4.0':
+    resolution: {integrity: sha512-V8x7vfjfpHljQ3BuD1AL4uCAnIaSADZDH2YJ7tKGKO7/bwWRggobkvsVRapcTiZXWVhkQgY8U1+RuuLE/H8BgQ==}
+    peerDependencies:
+      '@types/three': '>=0.150.0'
+      three: '>=0.150.0'
+    peerDependenciesMeta:
+      '@types/three':
+        optional: true
+      three:
+        optional: true
 
   '@mergifyio/ci-core@2026.11.26':
     resolution: {integrity: sha512-2Zt/y5yF/T0Q6QhFkkuzi44nGUrXQbWAtoh11qyJggzs48hRTbaLjD7CF4/WqLPU5RreI5oU+HV3Nx2RhsBYPQ==}
@@ -6464,8 +6481,8 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
-  cross-spawn@7.1.0:
-    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   cross-spawn@7.1.2:
@@ -7570,6 +7587,9 @@ packages:
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
+
+  oidn-webgpu@0.6.1:
+    resolution: {integrity: sha512-lb9ro4PUbJrzWc0CB0WUGfz4tR8StM+FIo6+/1xS+tHgRshucegU3YHlsmOLDbRmNXVMlahYz6ZUyuguQs4m0Q==}
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
@@ -9942,6 +9962,14 @@ snapshots:
 
   '@math.gl/types@4.1.0': {}
 
+  '@meimu/mutracer@0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)':
+    dependencies:
+      '@webgpu/types': 0.1.74
+      oidn-webgpu: 0.6.1
+    optionalDependencies:
+      '@types/three': 0.187.0
+      three: 0.187.0
+
   '@mergifyio/ci-core@2026.11.26':
     dependencies:
       '@mergifyio/ci-native': 2026.11.26
@@ -11892,7 +11920,7 @@ snapshots:
 
   crelt@1.0.7: {}
 
-  cross-spawn@7.1.0:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -13201,6 +13229,10 @@ snapshots:
   obug@2.2.1: {}
 
   obug@3.0.0: {}
+
+  oidn-webgpu@0.6.1:
+    dependencies:
+      '@petamoriken/float16': 3.9.3
 
   once@1.4.0:
     dependencies:

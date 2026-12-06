@@ -209,3 +209,6 @@ fn scoped_profile_restores_configuration_and_active_budgets_on_unwind() {
 
 #[path = "budget/isolation_tests.rs"]
 mod isolation_tests;
+
+#[path = "budget/union_trip_tests.rs"]
+mod union_trip_tests;

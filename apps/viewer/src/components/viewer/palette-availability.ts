@@ -16,6 +16,7 @@ import { canOpenModelPlan } from './model/open-model-plan';
 import type { AddKind } from './tools/sectionAddActions';
 import { selectedEntityActionTarget } from './selected-entity-actions';
 import { paletteModelBlock } from './palette-model-availability';
+import { photorealRequested } from '@/lib/photoreal/photoreal-state';
 import { hasWorkspaceHistory } from '@/lib/model-placement/history';
 import { isCollabEnabled } from '@/lib/collab/config';
 import type { TranslationKey } from '@/i18n';
@@ -228,11 +229,12 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
 }
 
 /** Canonical toggles with known state; do not infer state from command wording. */
-export function paletteToggleState(id: string, s: ViewerState): TranslationKey | undefined {
+export function paletteToggleState(id: string, s: ViewerState, renderActive?: boolean): TranslationKey | undefined {
   if (id === 'vis:structuralGlyphs') return structuralGlyphsVisible(s.typeVisibility,s.structuralViewMode)
     ? 'commandPalette.state.on' : 'commandPalette.state.off';
   if (id === 'view:projection') return s.projectionMode === 'orthographic'
     ? 'shellChrome.mobileToolbar.orthographic' : 'shellChrome.mobileToolbar.perspective';
+  if (id === 'view:render') return (renderActive ?? photorealRequested()) ? 'commandPalette.state.on' : 'commandPalette.state.off';
   if (id === 'pref:theme') return s.theme === 'dark'
     ? 'settings.general.themeDark' : 'settings.general.themeLight';
   const states: Record<string, boolean> = {

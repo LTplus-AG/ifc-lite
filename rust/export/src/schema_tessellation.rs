@@ -13,7 +13,9 @@
 //!   unset `Closed` is written as the surface model: a solid is a claim the
 //!   source did not make, and a closed surface model is no weaker file. So is
 //!   a closed set that loses a face or hole naming three or more distinct
-//!   points (a dropped face takes its holes): its shell is open;
+//!   points (a dropped face takes its holes): its shell is open. So is a closed
+//!   set whose faces fall into patches that share no point: an `IfcClosedShell`
+//!   is one connected shell, so each patch is a face set of the surface model;
 //! - one `IfcCartesianPoint` per point actually used, shared by every face (and
 //!   every face set over the same list) that indexes it; `CoordIndex` is
 //!   1-based and, when `PnIndex` is set, indexes it first;
@@ -66,6 +68,7 @@ pub(crate) struct Tessellation {
     unset: usize,
     opened: usize,
     demoted: usize,
+    split: usize,
     degenerate: usize,
     holes: usize,
 }
@@ -206,6 +209,7 @@ impl Tessellation {
             self.unset += usize::from(set.unset);
             self.opened += usize::from(set.opened);
             self.demoted += usize::from(set.demoted);
+            self.split += usize::from(set.split);
             self.normals += usize::from(set.normals);
         }
         Some(())
@@ -245,6 +249,9 @@ impl Tessellation {
         if self.opened > 0 {
             out.push(format!("{} closed face set(s) lost a face or hole that may have had area and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.opened));
         }
+        if self.split > 0 {
+            out.push(format!("{} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).", self.split));
+        }
         if self.demoted > 0 {
             out.push(format!("{} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).", self.demoted));
         }
@@ -270,7 +277,7 @@ impl Tessellation {
 }
 
 /// The faces of an open set grouped into patches that share a point, as the face numbers of each, in order of first face: an `IfcConnectedFaceSet`'s faces are arcwise connected, so each patch becomes its own set.
-fn patches(faces: &[crate::schema_tessellation_plan::Face]) -> Vec<Vec<usize>> {
+pub(crate) fn patches(faces: &[crate::schema_tessellation_plan::Face]) -> Vec<Vec<usize>> {
     let mut parent: HashMap<usize, usize> = HashMap::new();
     fn find(parent: &mut HashMap<usize, usize>, p: usize) -> usize {
         let mut r = p;

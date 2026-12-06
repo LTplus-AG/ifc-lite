@@ -6,15 +6,44 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
+import { GitHubApiError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
-import type { RawContexts } from '../../src/github/read-world-query.js';
+import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
 import { POLICY } from '../helpers.js';
 import { API, REPO, harness, sha, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const CURSOR = { since: NOW - 3_600_000, seen: [] };
+
+/** Page one has no `Review posted`; the follow-up page has to supply it. */
+function armNextPage(pr: RawPr, cursor: string): void {
+  const contexts = pr.head.nodes[0]?.commit.statusCheckRollup?.contexts;
+  if (!contexts) throw new Error('fixture');
+  contexts.pageInfo = { hasNextPage: true, endCursor: cursor };
+  contexts.nodes = [{ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+}
+
+function finalContextPage(): RawContexts {
+  return {
+    pageInfo: { hasNextPage: false, endCursor: null },
+    nodes: [{ __typename: 'CheckRun', name: 'Review posted', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+  };
+}
+
+function contextQueries(gh: { calls(method: string, path: string): RecordedRequest[] }): RecordedRequest[] {
+  return gh.calls('POST', '/graphql').filter((c) => (c.body as { query: string }).query.includes('QueueContexts'));
+}
+
+function contextCursors(gh: { calls(method: string, path: string): RecordedRequest[] }): string[] {
+  return contextQueries(gh).flatMap((c) => {
+    const variables = (c.body as { variables?: Record<string, unknown> }).variables ?? {};
+    return Object.entries(variables)
+      .filter(([key]) => key === 'after' || /^after\d+$/.test(key))
+      .map(([, value]) => String(value));
+  });
+}
 
 function comment(id: number, body: string, login = 'maintainer', at = '2026-12-01T11:30:00Z', typename = 'User') {
   return { databaseId: id, body, createdAt: at, author: { login, __typename: typename } };
@@ -100,11 +129,26 @@ describe('readWorld', () => {
     expect(r.world.prs).toEqual([]);
   });
 
-  it('fails safe on switches: unreadable QUEUE_ENABLED is report-only, unreadable kill switch is unknown', async () => {
-    const { gh, client } = harness();
-    scriptRepo(gh, { queueEnabled: { status: 404, body: { message: 'Not Found' } }, killSwitch: { status: 403, body: { message: 'Forbidden' } } });
-    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
-    expect(r.world.switches).toEqual({ queueEnabled: false, grokKill: 'unknown' });
+  it('treats 404 on QUEUE_ENABLED as report-only and unreadable kill switch (403 or 500) as unknown', async () => {
+    for (const killSwitch of [
+      { status: 403, body: { message: 'Forbidden' } },
+      { status: 500, body: { message: 'Internal Server Error' } },
+    ]) {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueEnabled: { status: 404, body: { message: 'Not Found' } }, killSwitch });
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      expect(r.world.switches).toEqual({ queueEnabled: false, grokKill: 'unknown' });
+    }
+  });
+
+  it('rejects when reading QUEUE_ENABLED fails with a non-404 error instead of flapping to report-only', async () => {
+    for (const status of [500, 403]) {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueEnabled: { status, body: { message: 'transient error' } } });
+      await expect(
+        readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR }),
+      ).rejects.toMatchObject({ name: GitHubApiError.name, status });
+    }
   });
 
   it('treats an open grok-bot:halt item as the kill switch on, and an unreadable listing as unknown', async () => {
@@ -321,6 +365,102 @@ describe('readWorld', () => {
       expect(readiness(s, POLICY)).toMatchObject({ ready: false, rule: 'required-check', pending: true });
     });
   }
+
+  it('batches context follow-up pages across ready PRs and does not ask for held or draft cursors', async () => {
+    // 12 ready heads need one more page each. Five `queue:hold` and two drafts also report hasNextPage.
+    // Per-PR paging would be 19 QueueContexts calls; ten heads share a query, so this is 10 + 2.
+    const { gh, client } = harness();
+    const ready = Array.from({ length: 12 }, (_, i) => {
+      const pr = rawPr(i + 1);
+      armNextPage(pr, `ready-${i + 1}`);
+      return pr;
+    });
+    const held = Array.from({ length: 5 }, (_, i) => {
+      const n = 13 + i;
+      const pr = rawPr(n, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] } });
+      armNextPage(pr, `hold-${n}`);
+      return pr;
+    });
+    const drafts = Array.from({ length: 2 }, (_, i) => {
+      const n = 18 + i;
+      const pr = rawPr(n, { isDraft: true });
+      armNextPage(pr, `draft-${n}`);
+      return pr;
+    });
+    const contextPages: Record<string, RawContexts> = {};
+    for (let i = 1; i <= 12; i++) contextPages[`ready-${i}`] = finalContextPage();
+    scriptRepo(gh, { prs: [...ready, ...held, ...drafts], contextPages });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    const finished = r.world.prs.filter((p) => p.number <= 12);
+    expect(finished).toHaveLength(12);
+    expect(finished.every((p) => p.checksIncomplete === false && p.reviewPostedAtHead)).toBe(true);
+    const queries = contextQueries(gh);
+    expect(queries.length).toBeLessThanOrEqual(2);
+    expect(queries.every((c) => (c.body as { query: string }).query.includes('QueueContextsBatch'))).toBe(true);
+    expect(r.requests).toBeLessThanOrEqual(15);
+    expect(contextCursors(gh)).toEqual(Array.from({ length: 12 }, (_, i) => `ready-${i + 1}`));
+  });
+
+  it('still fetches context pages for a held PR that is in an active batch', async () => {
+    const { gh, client } = harness();
+    const held = rawPr(4, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] } });
+    const parked = rawPr(8, { labels: { nodes: [{ name: 'queue' }, { name: 'queue:hold' }] } });
+    armNextPage(held, 'batch-held');
+    armNextPage(parked, 'parked');
+    scriptRepo(gh, { prs: [held, parked], contextPages: { 'batch-held': finalContextPage() } });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'building',
+      entries: [{ pr: 4, headSha: held.headRefOid, tree: null, merged: false }],
+      refSha: null, createdAt: NOW, testingSince: null, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const inBatch = r.world.prs.find((p) => p.number === 4);
+    const outside = r.world.prs.find((p) => p.number === 8);
+    expect(inBatch).toMatchObject({ checksIncomplete: false, reviewPostedAtHead: true });
+    expect(outside?.checksIncomplete).toBe(true);
+    expect(contextCursors(gh)).toEqual(['batch-held']);
+  });
+
+  it('keeps one head fail-closed when its row in a context batch is missing', async () => {
+    const { gh, client } = harness();
+    const first = rawPr(1);
+    const second = rawPr(2);
+    armNextPage(first, 'keep');
+    armNextPage(second, 'drop');
+    scriptRepo(gh, { prs: [first, second], contextPages: { keep: finalContextPage() } });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    expect(r.world.prs.map((p) => [p.number, p.checksIncomplete, p.reviewPostedAtHead])).toEqual([
+      [1, false, true],
+      [2, true, false],
+    ]);
+    const queries = contextQueries(gh);
+    expect(queries).toHaveLength(1);
+    expect((queries[0].body as { query: string }).query).toContain('query QueueContextsBatch');
+    expect(contextCursors(gh)).toEqual(['keep', 'drop']);
+  });
+
+  it('pages two follow-up rounds for two PRs in two batched queries', async () => {
+    const { gh, client } = harness();
+    const a = rawPr(1);
+    const b = rawPr(2);
+    armNextPage(a, 'a1');
+    armNextPage(b, 'b1');
+    const next = (endCursor: string): RawContexts => ({
+      pageInfo: { hasNextPage: true, endCursor },
+      nodes: [{ __typename: 'CheckRun', name: 'Lane', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    });
+    scriptRepo(gh, {
+      prs: [a, b],
+      contextPages: { a1: next('a2'), b1: next('b2'), a2: finalContextPage(), b2: finalContextPage() },
+    });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    expect(r.world.prs.every((p) => p.checksIncomplete === false && p.reviewPostedAtHead)).toBe(true);
+    const queries = contextQueries(gh);
+    expect(queries).toHaveLength(2);
+    expect(queries.every((c) => (c.body as { query: string }).query.includes('QueueContextsBatch'))).toBe(true);
+    expect(contextCursors(gh)).toEqual(['a1', 'b1', 'a2', 'b2']);
+  });
 
   describe('runs with more than 100 jobs', () => {
     const tip = sha('tip1');

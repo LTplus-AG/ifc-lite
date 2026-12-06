@@ -407,6 +407,105 @@ fn the_patches_of_an_open_set_that_share_no_point_are_connected_face_sets_of_the
 }
 
 #[test]
+fn faces_that_meet_at_a_point_only_stay_in_one_connected_face_set() {
+    // The standard asks that the faces and their loops be connected, not that they share an edge.
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(1.,1.,1.))";
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3),(1,4,5)),$);\n{}", shape("#11"));
+    let (out, _) = convert("IFC4", &data).unwrap();
+    let sets = of_type(&out, "IFCCONNECTEDFACESET");
+    assert_eq!(sets.len(), 1);
+    // The one set holds both triangles, each as its own face with its own loop: dropping (1,4,5) fails here.
+    let faces = refs(&sets[0]);
+    let distinct: std::collections::BTreeSet<u32> = faces.iter().copied().collect();
+    assert_eq!(distinct.len(), 2, "{sets:?}");
+    let mut triangles: Vec<Vec<String>> = faces
+        .iter()
+        .map(|&face| {
+            let bound = refs(&record(&out, face))[0];
+            let loop_id = refs(&record(&out, bound))[0];
+            let mut corners: Vec<String> = refs(&record(&out, loop_id))
+                .iter()
+                .map(|&p| {
+                    record(&out, p)
+                        .split_once("((")
+                        .unwrap()
+                        .1
+                        .trim_end_matches(");")
+                        .trim_end_matches(')')
+                        .to_string()
+                })
+                .collect();
+            corners.sort();
+            corners
+        })
+        .collect();
+    triangles.sort();
+    assert_eq!(
+        triangles,
+        [
+            vec!["0.,0.,0.", "0.,0.,1.", "1.,1.,1."],
+            vec!["0.,0.,0.", "0.,1.,0.", "1.,0.,0."]
+        ]
+    );
+}
+
+#[test]
+fn a_closed_set_of_two_separate_solids_is_a_surface_model_with_a_connected_face_set_each() {
+    // The second cube sits at x = 5 and uses points 9 to 16: the two share no point.
+    let second_points = CUBE_POINTS.replace("(1.,", "(6.,").replace("(0.,", "(5.,");
+    let points = format!(
+        "{},{}",
+        &CUBE_POINTS[..CUBE_POINTS.len() - 1],
+        &second_points[1..]
+    );
+    let mut second = String::new();
+    let mut digits = String::new();
+    for c in CUBE_TRIANGLES[1..CUBE_TRIANGLES.len() - 1]
+        .chars()
+        .chain(['!'])
+    {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else {
+            if !digits.is_empty() {
+                second.push_str(&(digits.parse::<u32>().unwrap() + 8).to_string());
+                digits.clear();
+            }
+            if c != '!' {
+                second.push(c);
+            }
+        }
+    }
+    let one = &CUBE_TRIANGLES[1..CUBE_TRIANGLES.len() - 1];
+    let data = |closed: &str, faces: &str| {
+        format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,{closed},({faces}),$);\n{}", shape("#11"))
+    };
+    let (out, warnings) = convert("IFC4", &data(".T.", &format!("{one},{second}"))).unwrap();
+    let set = record(&out, 11);
+    assert!(set.starts_with("#11=IFCFACEBASEDSURFACEMODEL(("), "{set}");
+    assert_eq!(refs(&set).len(), 2);
+    assert!(of_type(&out, "IFCCLOSEDSHELL").is_empty());
+    let sizes: Vec<usize> = of_type(&out, "IFCCONNECTEDFACESET")
+        .iter()
+        .map(|l| refs(l).len())
+        .collect();
+    assert_eq!(sizes, [12, 12]);
+    assert_eq!(
+        record(&out, 12),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11));"
+    );
+    assert!(
+        warnings
+            .join("\n")
+            .contains("1 closed face set(s) hold faces that share no point"),
+        "{warnings:?}"
+    );
+    // One solid over the same list stays a brep.
+    let (single, _) = convert("IFC4", &data(".T.", one)).unwrap();
+    assert!(record(&single, 11).starts_with("#11=IFCFACETEDBREP("));
+}
+
+#[test]
 fn a_record_spelled_in_mixed_case_is_converted_too() {
     let data = cube(".T.", "$").replace("IFCTRIANGULATEDFACESET", "IfcTriangulatedFaceSet");
     let (out, _) = convert("IFC4", &data).unwrap();

@@ -31,6 +31,7 @@ import { SpaceBoundaryElements } from './schema-converter-space-boundary.js';
 import { TessellationConversion } from './schema-converter-tessellation.js';
 import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from '@ifc-lite/parser';
 import { escapeStepString } from './step-serialization.js';
+import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { breaksUserDefinedRule, userDefinedRule } from './schema-converter-userdefined.js';
 import { isUnset } from './schema-converter-userdefined-label.js';
@@ -86,6 +87,8 @@ export class EnumReconciliation {
   readonly forms: ValueForms;
   /** The IfcMaterial a downgraded IfcMaterialProperties names (#10763). */
   readonly materials: MaterialReferents;
+  /** Indexed poly curves written as polylines for IFC2X3 (#12611). */
+  readonly curves = new IndexedCurveConversion();
   /** The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element. */
   readonly boundaries = new SpaceBoundaryElements();
   /** Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565). */
@@ -172,7 +175,7 @@ export class EnumReconciliation {
       const total = [...this.unlabelled.values()].reduce((a, b) => a + b, 0);
       out.push(`${total} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${[...this.unlabelled.keys()].join(', ')} (#10780).`);
     }
-    return [...out, ...this.documents.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.typedProperties.warnings()];
+    return [...out, ...this.documents.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.curves.warnings(), ...this.typedProperties.warnings()]; // curves where the Rust twin puts them
   }
 
   private record(loss: Loss, where: string): void {

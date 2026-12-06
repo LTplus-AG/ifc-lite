@@ -42,8 +42,9 @@ pub(super) fn finish(text: &str, eligible: Option<&HashSet<u32>>) -> std::io::Re
     let max = records.keys().copied().max().unwrap_or_default();
     let mut ids = IdAllocator::after(max);
     let incomplete_aspects = incomplete_aspects(text, &records);
-    let mut plan = StructuralVarying::scan_ifc2x3(text.as_bytes(), |id, _| !incomplete_aspects.contains(&id));
-    let mut carriers = StructuralCarriers::scan_ifc2x3(text.as_bytes(), |_, _| true);
+    // `text` is a DATA section: every scan reads it from its first byte.
+    let mut plan = StructuralVarying::scan_ifc2x3(text.as_bytes(), 0, |id, _| !incomplete_aspects.contains(&id));
+    let mut carriers = StructuralCarriers::scan_ifc2x3(text.as_bytes(), 0, |_, _| true);
     for &action in &actions {
         if let Some(id) = carriers.needs_id(action, true).then(|| ids.allocate()).flatten() {
             carriers.assign(action, id);
@@ -87,7 +88,7 @@ pub(super) fn finish(text: &str, eligible: Option<&HashSet<u32>>) -> std::io::Re
     for added in plan.added().into_iter().chain(carriers.added()) {
         result.body.push_str(&added);
         result.body.push('\n');
-        let (id, _, _, _) = EntityScanner::new(&added).next_entity().expect("generated STEP record");
+        let (id, _, _, _) = crate::step_text::data_scanner(&added).next_entity().expect("generated STEP record");
         result.added.push(id);
     }
     Ok(Some(result))
@@ -96,7 +97,7 @@ pub(super) fn finish(text: &str, eligible: Option<&HashSet<u32>>) -> std::io::Re
 fn index(text: &str) -> (HashMap<u32, Record<'_>>, Vec<u32>) {
     let mut records = HashMap::new();
     let mut actions = Vec::new();
-    let mut scan = EntityScanner::new(text);
+    let mut scan = crate::step_text::data_scanner(text);
     while let Some((id, ty, start, end)) = scan.next_entity() {
         if StructuralVarying::target(ty).is_some() {
             actions.push(id);

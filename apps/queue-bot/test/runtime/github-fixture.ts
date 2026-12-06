@@ -80,6 +80,16 @@ export function scriptRepo(gh: FakeGitHub, s: RepoScript = {}): void {
   gh.on('GET', `${API}/contents/.github/queue-bot.yml`, s.policy ?? { status: 200, body: POLICY_TEXT });
   gh.on('POST', '/graphql', (req) => {
     const { query, variables } = req.body as { query: string; variables?: Record<string, unknown> };
+    // `QueueContextsBatch` contains the substring `QueueContexts`; match it first.
+    if (query.includes('QueueContextsBatch')) {
+      const repository: Record<string, unknown> = {};
+      const vars = variables ?? {};
+      for (let i = 0; `after${i}` in vars; i++) {
+        const page = s.contextPages?.[String(vars[`after${i}`])];
+        repository[`c${i}`] = page ? { statusCheckRollup: { contexts: page } } : null;
+      }
+      return { status: 200, body: { data: { repository } } };
+    }
     if (query.includes('QueueContexts')) {
       const page = s.contextPages?.[String(variables?.after)];
       return { status: 200, body: { data: { repository: { object: page ? { statusCheckRollup: { contexts: page } } : null } } } };

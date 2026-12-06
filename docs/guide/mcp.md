@@ -1138,3 +1138,10 @@ returned door sequence. A door with a disputed association is excluded
 from routes, and a missing route refers to the known graph. Both `found`
 and `no_known_route` report `work_limit_reached` when door analysis runs
 out of work budget. A shorter route may exist when the flag is true.
+Pages list at most `limit` authored boundaries per door and report the full
+`authored_boundary_count`. Pass `door` alone with an IfcDoor EXPRESS ID to
+read that door with every authored boundary.
+
+Set `spatial: true` to include sampled room occupancy, shared walls, and stair
+and ramp endpoints. With both route endpoints, this mode returns `connectors`
+instead of `doors` so the path can include vertical connections.

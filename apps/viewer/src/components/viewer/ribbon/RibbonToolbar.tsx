@@ -13,7 +13,7 @@
  * `useRibbonContextualTab`), which the user can turn off in View.
  */
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import { ChevronDown, ChevronUp, HelpCircle, Search } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
@@ -35,7 +35,6 @@ import { ExtensionToolbarSlot } from '@/components/extensions/ExtensionToolbarSl
 import { useFileCommands } from '../toolbar/useFileCommands';
 import { FileTab } from './tabs/FileTab';
 import { HomeTab } from './tabs/HomeTab';
-import { ViewTab } from './tabs/ViewTab';
 import { ElementsTab } from './tabs/ElementsTab';
 import { AnalyzeTab } from './tabs/AnalyzeTab';
 import { AuthorTab } from './tabs/AuthorTab';
@@ -44,6 +43,10 @@ import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
 import { Settings } from '@/icons';
 import { emitOpenCommandPalette } from '@/lib/tours/events';
+import { lazyChunk } from '@/lib/lazy-chunk';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+
+const ViewTab = lazyChunk(() => import('./tabs/ViewTab').then(({ ViewTab }) => ({ default: ViewTab })));
 
 interface RibbonToolbarProps {
   onShowShortcuts?: () => void;
@@ -233,7 +236,13 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           <div className="flex h-12 w-max min-w-full items-stretch px-1">
             {activeTab === 'file' && <FileTab fileCommands={fileCommands} />}
             {activeTab === 'home' && <HomeTab />}
-            {activeTab === 'view' && <ViewTab />}
+            {activeTab === 'view' && (
+              <ChunkErrorBoundary label="View tab" layout="inline">
+                <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                  <ViewTab />
+                </Suspense>
+              </ChunkErrorBoundary>
+            )}
             {activeTab === 'elements' && <ElementsTab />}
             {activeTab === 'analyze' && <AnalyzeTab />}
             {activeTab === 'author' && <AuthorTab />}

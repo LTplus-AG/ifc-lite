@@ -103,7 +103,7 @@ const modelMerge: Tool = {
     for (const m of models) {
       const from = schemaOf(m);
       if (from === schema) continue;
-      const loss = analyzeConversionLoss(m.store, from, schema, { sourcePrePasses: false }); // MergedExporter runs none (#12692)
+      const loss = analyzeConversionLoss(m.store, from, schema, { sourcePrePasses: false }); // MergedExporter runs none (#12611)
       if (loss.hasBlocking) {
         throw unsupported(`Cannot merge '${m.id}' into ${schema}: some of its entity types have no ${schema} representation and can be neither dropped nor replaced.`, { modelId: m.id, lossReport: loss.entries.map(lossEntryRow) });
       }
@@ -143,7 +143,7 @@ const modelConvert: Tool = {
   name: 'model_convert',
   title: 'Convert schema version',
   description:
-    'Convert, upgrade or downgrade a model to another IFC schema version (IFC2X3, IFC4, IFC4X3) and write it, pending edits included. Returns the loss report: which entity types are kept, mapped, replaced or dropped. Refuses when a type has no representation in the target and cannot be dropped.',
+    'Write the model and pending edits in the target IFC schema. Reports conversions and losses. Refuses types the target cannot represent or drop.',
   scope: 'export',
   annotations: FILE_WRITE_ANNOTATIONS,
   inputSchema: {
@@ -173,6 +173,7 @@ const modelConvert: Tool = {
         },
       },
     },
+    converted: { type: 'array', description: 'Lossless type changes in lossReport row format.', items: { type: 'object' } },
   }),
   async handler(input, ctx) {
     const m = resolveStepModel(ctx, input.model_id as string | undefined, 'model_convert');
@@ -196,15 +197,17 @@ const modelConvert: Tool = {
       const content = new StepExporter(store).export({ schema: target }).content;
       await writeTransformOutput(ctx, [m], filePath, content);
       const bytes = content.length;
+      const described = loss.describe();
       return okResult(
         `Converted ${source} to ${target}: wrote ${fmtInt(bytes)} bytes to ${filePath}.` +
-          (loss.entries.length > 0 ? `\n${loss.describe().join('\n')}` : ''),
+          (described.length > 0 ? `\n${described.join('\n')}` : ''),
         {
           filePath,
           bytes,
           sourceSchema: source,
           targetSchema: target,
           lossReport: loss.entries.map(lossEntryRow),
+          converted: loss.converted.map(lossEntryRow),
         },
       );
     } finally {

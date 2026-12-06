@@ -21,7 +21,7 @@ import { evaluateBatches } from './plan-batches.js';
 import { applyBudgets, applyCommands } from './plan-commands.js';
 import { PlanContext } from './plan-context.js';
 import { pendingFailureDecisions } from './plan-failure.js';
-import { compareQueued, isQueueLabelled, isSingleton } from './order.js';
+import { compareQueued, isQueueLabelled, isReleaseTrain, isSingleton } from './order.js';
 import { readiness, waitingTitle } from './readiness.js';
 import type { HookPolicy } from './policy.js';
 import {
@@ -234,6 +234,19 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
 /**
  * Starts batches for the head of the queue, up to `parallel`, honouring
  * singletons. Any pause, manual or safety, stops new batches.
+ *
+ * A release-train PR (`changeset-release/*`) only ever starts at the bottom of
+ * the stack, on `main` itself. It consumes every pending changeset, so stacked
+ * on a batch that adds one, its tested tree carries a changeset it did not
+ * consume: test.yml's late-changeset gate (scripts/check-release-late-changesets.mjs)
+ * refuses that ref, rightly, because landing it would publish nothing. Mergify
+ * avoids the shape by interrupting the running checks (`allow_checks_interruption`
+ * in .mergify.yml), which throws away both lanes' work. Here the train, first in
+ * line by priority, waits for the running batches to land instead, and the
+ * `break` keeps anything behind it from taking the freed slot first. Ordinary
+ * PRs may still stack ON the train: the gate compares a queue entry with the
+ * entries ahead of it (`<head>^1`), which hold the version bump, so a changeset
+ * an ordinary PR adds there is not late.
  */
 function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[]): void {
   const { mem, policy, world } = ctx;
@@ -245,6 +258,7 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
     if (stack.some((b) => b.singleton)) break;
     const single = isSingleton(pr, policy);
     if (single && stack.length > 0) break;
+    if (isReleaseTrain(pr) && stack.length > 0) break;
     const top = stack[stack.length - 1];
     const base = top ? top.refSha : mem.baseSha;
     if (ctx.enabled && base === null) break; // predecessor still building

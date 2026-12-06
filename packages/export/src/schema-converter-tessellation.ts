@@ -18,7 +18,9 @@
  *   `Closed` is written as the surface model: a solid is a claim the source did
  *   not make, a closed surface model is not a weaker file. So is a closed set
  *   that loses a face or hole naming three or more distinct points (a dropped
- *   face takes its holes): its shell is open;
+ *   face takes its holes): its shell is open. So is a closed set whose faces
+ *   fall into patches that share no point: an IfcClosedShell is one connected
+ *   shell, so each patch is a face set of the surface model;
  * - one `IfcCartesianPoint` per point actually used, shared by every face (and
  *   every face set over the same list) that indexes it; `CoordIndex` is 1-based
  *   and, when `PnIndex` is set, indexes it first;
@@ -68,6 +70,8 @@ interface FaceSet {
   opened: boolean;
   /** `Closed` was `.T.` but a mixed representation needs a surface model. */
   demoted: boolean;
+  /** `Closed` was `.T.` but the faces fall into patches that share no point: an IfcClosedShell is one connected shell, so each patch is a face set of a surface model. */
+  split: boolean;
   /** Faces or inner loops the plan leaves out: the written set is not the source's. */
   lossy: boolean;
 }
@@ -94,6 +98,7 @@ export class TessellationConversion {
   private unset = 0;
   private opened = 0;
   private demoted = 0;
+  private split = 0;
   private degenerate = 0;
   private holes = 0;
   /** The exporter's express-id allocator, for the records written. */
@@ -105,6 +110,15 @@ export class TessellationConversion {
 
   /** Whether `id` is a record this conversion writes, omits, retypes or refuses. */
   touches(id: number): boolean { return this.sets.has(id) || this.refused.has(id) || this.omitted.has(id) || this.retyped.has(id); }
+  /** `line` through the conversion when armed: `done` when the result is final (a written or omitted record), else the retyped line to convert on. */
+  record(line: string): { line: string | null; done: boolean } | undefined {
+    if (!this.armed) return undefined;
+    const id = Number(/^#(\d+)/.exec(line.slice(skipStepTrivia(line, 0)))?.[1]); // a comment may come before the id
+    if (!this.touches(id)) return undefined;
+    const out = this.apply(id, line);
+    if (out === undefined) return undefined;
+    return { line: out, done: out === null || !this.isRetype(id) };
+  }
 
   /** The records the conversion leaves out, by express id. */
   omittedIds(): ReadonlySet<number> { return this.omitted; }
@@ -131,7 +145,8 @@ export class TessellationConversion {
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
         const opened = closed === '.T.' && why.opened;
-        this.sets.set(id, { kind: closed === '.T.' && !opened ? 'brep' : 'surface', unset: closed === '$', opened, demoted: false, lossy: why.left > 0 || why.innerLeft > 0 });
+        const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
+        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, demoted: false, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }
@@ -143,6 +158,7 @@ export class TessellationConversion {
       if (set.unset) this.unset++;
       if (set.opened) this.opened++;
       if (set.demoted) this.demoted++;
+      if (set.split) this.split++;
     }
   }
 
@@ -286,6 +302,7 @@ export class TessellationConversion {
     }
     if (this.unset > 0) out.push(`${this.unset} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
     if (this.opened > 0) out.push(`${this.opened} closed face set(s) lost a face or hole that may have had area and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
+    if (this.split > 0) out.push(`${this.split} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).`);
     if (this.demoted > 0) out.push(`${this.demoted} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).`);
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
@@ -319,15 +336,6 @@ function patches(faces: readonly Face[]): number[][] {
   return [...groups.values()];
 }
 
-/** `line` through the conversion: `done` when the result is final (a written or omitted record), else the retyped line to convert on. */
-export function tessellationRecord(tessellation: TessellationConversion, line: string): { line: string | null; done: boolean } | undefined {
-  const id = Number(/^#(\d+)/.exec(line.slice(skipStepTrivia(line, 0)))?.[1]); // a comment may come before the id
-  if (!tessellation.touches(id)) return undefined;
-  const out = tessellation.apply(id, line);
-  if (out === undefined) return undefined;
-  return { line: out, done: out === null || !tessellation.isRetype(id) };
-}
-
 /** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */
 export const tessellationApplies = (from: string, to: string): boolean => to === 'IFC2X3' && (from === 'IFC4' || from === 'IFC4X3');
 
@@ -335,7 +343,11 @@ export const tessellationApplies = (from: string, to: string): boolean => to ===
 export const plannedFromRecords = (type: string, from: string, to: string): boolean =>
   tessellationClassification(type, from, to, undefined) !== undefined;
 
-/** The per-type classification of a tessellation type going to IFC2X3 (#12565), or undefined for any other type. The loss preview reads records instead; without them it blocks these types (`plannedFromRecords`). */
+/**
+ * The per-type classification of a tessellation type going to IFC2X3 (#12565), or undefined for any other type. The loss preview reads records instead; without them it blocks these types (`plannedFromRecords`).
+ *
+ * `classifyEntityTypeConversion` sees a type name, not records, so for these types the answer is what a record that is consumed converts to: an `IfcCartesianPointList3D` or `IfcIndexedPolygonalFace` is `renamed` because the face set that names it writes its values, yet the export refuses one no converted set names. Which records are refused is a fact of the file, so read it from `analyzeConversionLoss`, which classifies them record by record and reports the refused ones as `blocked`.
+ */
 export function tessellationClassification(type: string, from: string, to: string, attributes: readonly string[] | undefined): { targetType: string; kind: 'lossy' | 'renamed'; droppedAttributes: readonly string[] } | undefined {
   if (!tessellationApplies(from, to)) return undefined;
   // Closed, and so the target, is a value of the record: without the record both are possible.

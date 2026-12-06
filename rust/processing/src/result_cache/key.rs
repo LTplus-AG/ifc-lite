@@ -84,6 +84,7 @@ pub(super) fn request_digest(req: &ProcessingRequest) -> Result<[u8; 32], Bypass
         retain_meshes,
         instancing,
         door_topology,
+        spatial_topology: _,
         entity_ids,
         entity_index,
         cancel,

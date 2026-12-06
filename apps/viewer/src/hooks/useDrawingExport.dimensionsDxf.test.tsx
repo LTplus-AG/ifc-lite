@@ -12,6 +12,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { GraphicOverrideEngine, parseDxf, DEFAULT_SECTION_CONFIG, type Drawing2D, type DxfEntity } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
+import type { CloudAnnotation2D, PolygonArea2DResult, TextAnnotation2D } from '@/store/slices/drawing2DSlice';
+import { formatArea } from '@/components/viewer/tools/computePolygonArea';
 import { type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import useDrawingExport from './useDrawingExport.js';
 
@@ -25,7 +27,10 @@ const drawing: Drawing2D = {
   },
 };
 
-function Harness({ outline, show, onReady }: { outline: ScanOutlineLayer | null; show: boolean; onReady: (fn: () => void) => void }): null {
+type Markups = { polygonArea2DResults: PolygonArea2DResult[]; textAnnotations2D: TextAnnotation2D[]; cloudAnnotations2D: CloudAnnotation2D[] };
+const noMarkups: Markups = { polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [] };
+
+function Harness({ outline, show, markups, onReady }: { outline: ScanOutlineLayer | null; show: boolean; markups: Markups; onReady: (fn: () => void) => void }): null {
   const { handleExportDXF } = useDrawingExport({
     drawing,
     displayOptions: { showHiddenLines: true, scale: 100, showScanSection: show, scanSectionOpacity: 1, scanSectionIncludeInExport: true },
@@ -34,7 +39,7 @@ function Harness({ outline, show, onReady }: { outline: ScanOutlineLayer | null;
     entityColorMap: new Map(),
     overridesEnabled: false,
     overrideEngine: new GraphicOverrideEngine([]),
-    measure2DResults: [{ id: 'dimension', start: { x: 0, y: 1.5 }, end: { x: 5, y: 1.5 }, distance: 5 }], polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [],
+    measure2DResults: [{ id: 'dimension', start: { x: 0, y: 1.5 }, end: { x: 5, y: 1.5 }, distance: 5 }], ...markups,
     sheetEnabled: false, activeSheet: null, dxfUnderlays: [], ifcDataStore: null,
     coordinateInfo: { wasmRtcOffset: { x: 1000, y: 2000, z: 0 }, originShift: { x: 0, y: 0, z: 0 } } as never,
     scanSection: { points: [], outline },
@@ -44,7 +49,7 @@ function Harness({ outline, show, onReady }: { outline: ScanOutlineLayer | null;
 }
 
 /** Run the real export and parse the DXF bytes it hands to the download. */
-async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimensions2D: Dimension2D[] = []): Promise<DxfEntity[]> {
+async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimensions2D: Dimension2D[] = [], markups = noMarkups): Promise<DxfEntity[]> {
   useViewerStore.setState({ models: new Map(), dimensions2D, drawing2DPlane: { axis: 'down', position: 0, flipped: false } });
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -60,7 +65,7 @@ async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimens
   try {
     await act(async () => {
       root = createRoot(container);
-      root.render(<Harness outline={outline} show={show} onReady={(fn) => { run = fn; }} />);
+      root.render(<Harness outline={outline} show={show} markups={markups} onReady={(fn) => { run = fn; }} />);
     });
     let blob: Blob | null = null;
     await act(async () => {
@@ -99,4 +104,47 @@ it('exports Distance and explicit linear dimensions once each through the same w
   assert.ok(labels.some(e => e.kind === 'text' && e.text === '2000'));
   assert.ok(labels.some(e => e.kind === 'text' && /^5(?:\.0+)? m$/.test(e.text)));
   assert.equal(entities.filter(e => e.kind === 'line').length, 8, 'five explicit segments and three Distance segments');
+});
+
+it('the downloaded DXF carries text boxes, area labels and revision clouds like the SVG (#12678)', async () => {
+  // Drawing (x, y) lands at (1000 + x, 2000 - y): the plan reads north-up, shifted back to model coordinates.
+  const entities = await exportDxf(null, false, [], {
+    polygonArea2DResults: [{ id: 'area', points: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }], area: 4, perimeter: 8 }],
+    textAnnotations2D: [{ id: 'note', position: { x: 1, y: 2 }, text: 'Küche\nTür 12', fontSize: 14,
+      color: '#000000', backgroundColor: '#ffffff', borderColor: '#ff0000' }],
+    cloudAnnotations2D: [{ id: 'cloud', points: [{ x: 0, y: 0 }, { x: 4, y: 2 }], color: '#E53935', label: 'Rev A' }],
+  });
+  const on = (layer: string) => entities.filter(e => e.layer === layer);
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+
+  const area = on('MARKUP-AREA');
+  const outline = area.find(e => e.kind === 'polyline');
+  assert.ok(outline?.kind === 'polyline' && outline.closed, 'the area outline');
+  assert.deepEqual(outline.vertices.map(v => [v.x, v.y]), [[1000, 2000], [1002, 2000], [1002, 1998], [1000, 1998]]);
+  const areaLabel = area.find(e => e.kind === 'text');
+  assert.ok(areaLabel?.kind === 'text', 'the area label');
+  assert.equal(areaLabel.text, formatArea(4));
+  assert.ok(close(areaLabel.x, 1001) && close(areaLabel.y, 1999) && close(areaLabel.height, 0.3), '3 mm at 1:100, on the centroid');
+
+  // The box hangs right and down from its anchor on paper, its lines read top to bottom inside it.
+  const note = on('MARKUP-TEXT');
+  const lines = note.filter(e => e.kind === 'text');
+  assert.deepEqual(lines.map(e => e.kind === 'text' && e.text), ['Küche', 'Tür 12'], 'umlauts survive the R12 encoding');
+  const [first, second] = lines.map(e => { assert.ok(e.kind === 'text'); return e; });
+  assert.ok(close(first.height, 0.25) && close(first.rotationDeg, 0) && first.y > second.y);
+  const box = note.find(e => e.kind === 'polyline');
+  assert.ok(box?.kind === 'polyline' && box.closed, 'the text box');
+  const xs = box.vertices.map(v => v.x), ys = box.vertices.map(v => v.y);
+  assert.ok(close(Math.min(...xs), 1001) && close(Math.max(...ys), 1998), 'anchored at the top-left corner');
+  assert.ok(Math.min(...ys) < second.y && Math.max(...xs) > first.x && first.x > 1001, 'both lines inside the box');
+  assert.equal(box.colorNumber, 1, 'the border keeps its colour');
+
+  const cloud = on('MARKUP-CLOUD');
+  const scallops = cloud.find(e => e.kind === 'polyline');
+  assert.ok(scallops?.kind === 'polyline' && scallops.closed && scallops.vertices.length > 16, 'the scalloped border');
+  assert.ok(scallops.vertices.every(v => v.x <= 1000 + 1e-9 || v.x >= 1004 - 1e-9 || v.y <= 1998 + 1e-9 || v.y >= 2000 - 1e-9),
+    'every scallop bulges outward from the rectangle');
+  const cloudLabel = cloud.find(e => e.kind === 'text');
+  assert.ok(cloudLabel?.kind === 'text' && cloudLabel.text === 'Rev A');
+  assert.ok(close(cloudLabel.x, 1002) && close(cloudLabel.y, 1999) && close(cloudLabel.height, 0.3));
 });

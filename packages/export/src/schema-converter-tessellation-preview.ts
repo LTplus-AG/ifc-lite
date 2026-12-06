@@ -49,7 +49,12 @@ function entriesOf(groups: readonly TessellationGroup[]): ConversionLossEntry[] 
 }
 
 /** The entries the preview reports, and every record they speak for (a record with no loss is handled, and not reported). */
-export function previewTessellation(source: SourceRecords, from: IfcSchemaVersion, to: IfcSchemaVersion): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
+export function previewTessellation(
+  source: SourceRecords,
+  from: IfcSchemaVersion,
+  to: IfcSchemaVersion,
+  alreadyHandled?: ReadonlySet<number>,
+): { entries: ConversionLossEntry[]; handled: ReadonlySet<number> } | undefined {
   if (!tessellationApplies(from, to)) return undefined;
   const conversion = new TessellationConversion();
   conversion.fromSource(source, from, to);
@@ -76,12 +81,13 @@ export function previewTessellation(source: SourceRecords, from: IfcSchemaVersio
       // Faces or inner loops the export leaves out are named by the slot that holds them.
       const lost = set.lossy ? [type === TRIANGULATED ? 'CoordIndex' : 'Faces'] : [];
       // A closed set written as a surface model loses the claim that it bounds a solid; an unset Closed claimed none.
-      const closed = set.demoted || set.opened ? ['Closed'] : [];
+      const closed = set.demoted || set.opened || set.split ? ['Closed'] : [];
       const dropped = [...(type === TRIANGULATED && populated(id, 1) ? ['Normals'] : []), ...closed, ...lost];
       note(type, id, set.kind === 'brep' ? 'IFCFACETEDBREP' : 'IFCFACEBASEDSURFACEMODEL', dropped.length > 0 ? 'lossy' : 'renamed', dropped);
     }
   }
   for (const id of source.ids(POINTS)) {
+    if (alreadyHandled?.has(id)) continue;
     if (!omitted.has(id)) note(POINTS, id, POINTS, 'blocked', attributes(POINTS));
     else note(POINTS, id, POINTS, populated(id, 1) ? 'lossy' : 'renamed', populated(id, 1) ? ['TagList'] : []);
   }

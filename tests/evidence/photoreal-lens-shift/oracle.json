@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Keep a centered vertical projection for a shifted lens, breaking two-point perspective framing.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-projection.ts",
+  "mutation": "tests/evidence/photoreal-lens-shift/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-camera.test.ts"
+}

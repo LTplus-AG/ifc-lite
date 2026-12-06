@@ -162,8 +162,8 @@ export const MAGIC = 0x4C434649; // "IFCL" in little-endian
 /** v21: relationship indexing covers every schema-resolvable exact IfcRel*
  * class (#4205). The bytes are unchanged, but cache keys must miss v20 graphs
  * that were produced before those buckets existed. */
-export const FORMAT_VERSION = 28; // v28: parser relationship coverage in the entity-index trailer, #9947;
-// Legacy versions: // v27: optional CoordinateInfo IfcSite world origin, #9480; v26: bytes unchanged, but keys must miss v25 graphs, which may hold a misread relationship edge (`((#10),#14),#40` as "#14 relates #10") that nothing downstream refuses any more, #9192; v25: per-mesh shadingColor/localBounds/localToWorld trailer (sections/mesh-metadata.ts), #7350; v24: optional CoordinateInfo recovery count and length-unit scale, #7239; v23: type/mapped/instanced finishes, #5984
+export const FORMAT_VERSION = 29; // v29: compact GPU-record rows in a geometry chunk flagged `CompactRows` (sections/geometry-compact.ts): a compact mesh's record holds no f32 arrays, and a v28 reader, which ignores the flag, would read those meshes as empty;
+// Legacy versions: // v28: parser relationship coverage in the entity-index trailer, #9947; v27: optional CoordinateInfo IfcSite world origin, #9480; v26: bytes unchanged, but keys must miss v25 graphs, which may hold a misread relationship edge (`((#10),#14),#40` as "#14 relates #10") that nothing downstream refuses any more, #9192; v25: per-mesh shadingColor/localBounds/localToWorld trailer (sections/mesh-metadata.ts), #7350; v24: optional CoordinateInfo recovery count and length-unit scale, #7239; v23: type/mapped/instanced finishes, #5984
 
 /** Geometry chunking parameters (v13+). Grouping is a WRITE-side layout
  *  policy: readers only trust the directory, so these can change without a
@@ -180,6 +180,8 @@ export enum GeometryChunkFlags {
   None = 0,
   /** Chunk record bytes are deflate-raw compressed. */
   DeflateRaw = 1 << 0,
+  /** v29: the record's mesh records are followed by the compact rows of its compact meshes (sections/geometry-compact.ts). */
+  CompactRows = 1 << 1,
 }
 
 /** One entry of the v13 geometry chunk directory. */

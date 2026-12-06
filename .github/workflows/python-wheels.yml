@@ -30,6 +30,7 @@ on:
       - "scripts/ci-prepare-wheel-matrix.mjs"
       - ".github/workflows/python-wheels.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "rust/python/**"
       # The Rhino defaults test in rust/python/tests reads this viewer sample.
@@ -59,6 +60,10 @@ jobs:
   # OTHER four legs and the two together are the full matrix.
   build:
     name: wheel ${{ matrix.os }} / ${{ matrix.target }}
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     # `runner` pins the image while `os` stays the job and artifact label
     # (`ci-prepare-wheel-matrix.mjs` reads `wheels-ubuntu-latest-*`): the
     # ubuntu-latest move to 26.04 has no Python 3.9 for setup-python, and

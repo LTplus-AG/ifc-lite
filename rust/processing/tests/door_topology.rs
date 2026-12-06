@@ -381,3 +381,14 @@ fn missing_route_reports_when_host_checks_exhaust_the_triangle_budget_12430() {
         serde_json::json!({ "status": "no_known_route", "work_limit_reached": true })
     );
 }
+
+#[test]
+fn spatial_route_reports_a_door_that_reached_the_work_limit_12430() {
+    let graph = ifc_lite_processing::spatial_topology::analyze_spatial_topology(TWO_ROOMS.as_bytes(), 0);
+    assert_eq!(graph.doors.doors[0].status, DoorStatus::WorkLimit);
+    assert!(graph.work_limit_reached);
+    assert_eq!(
+        serde_json::to_value(graph.route(36, 46)).unwrap(),
+        serde_json::json!({ "status": "no_known_route", "work_limit_reached": true })
+    );
+}

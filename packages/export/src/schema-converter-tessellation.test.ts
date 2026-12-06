@@ -242,6 +242,41 @@ ${shape(12, '#11')}`;
     expect(ofType((await convert(data('(1,2,3),(2,4,3)'))).step, 'IFCCONNECTEDFACESET')).toHaveLength(1);
   });
 
+  it('keeps faces that meet at a point only in one connected face set: the standard asks that the faces and their loops be connected, not that they share an edge', async () => {
+    const points = '((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(1.,1.,1.))';
+    const { step } = await convert(`${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3),(1,4,5)),$);\n${shape(12, '#11')}`);
+    const set = ofType(step, 'IFCCONNECTEDFACESET')[0]!;
+    expect(ofType(step, 'IFCCONNECTEDFACESET')).toHaveLength(1);
+    // The one set holds both triangles, each as its own face with its own loop: dropping (1,4,5) fails here.
+    const named = (line: string) => [...line.split('=')[1].matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+    const faces = named(set);
+    expect(new Set(faces).size).toBe(2);
+    const triangle = (face: number) => {
+      const loop = named(record(step, named(record(step, face)!)[0])!)[0];
+      return named(record(step, loop)!).map((point) => /\(\(([^)]*)\)\)/.exec(record(step, point)!)![1]).sort();
+    };
+    expect(faces.map(triangle).sort()).toEqual([['0.,0.,0.', '0.,0.,1.', '1.,1.,1.'], ['0.,0.,0.', '0.,1.,0.', '1.,0.,0.']]);
+  });
+
+  it('writes a closed set of two separate solids as a surface model with one connected face set per solid', async () => {
+    // The second cube sits at x = 5 and uses points 9 to 16: the two share no point.
+    const apart = CUBE_POINTS.slice(1, -1).split('),(').map((p) => p.replace(/[()]/g, '').split(',').map((n) => parseFloat(n)));
+    const points = `(${[...apart, ...apart.map(([x, y, z]) => [x + 5, y, z])].map(([x, y, z]) => `(${x}.,${y}.,${z}.)`).join(',')})`;
+    const triangles = (n: number) => CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(Number(i) + n));
+    const data = (closed: string, faces: string) => `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${points});\n#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${faces}),$);\n${shape(12, '#11')}`;
+    const both = `${triangles(0)},${triangles(8)}`;
+    const { step, warnings } = await convert(data('.T.', both));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(#\d+,#\d+\)\);$/);
+    expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+    expect(ofType(step, 'IFCCONNECTEDFACESET').map((l) => l.split('((')[1].split(',').length)).toEqual([12, 12]);
+    expect(record(step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11));");
+    expect(warnings.join('\n')).toContain('1 closed face set(s) hold faces that share no point');
+    const [entry] = analyzeConversionLoss(await parse(model('IFC4', data('.T.', both))), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+    expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed'] });
+    // One solid over the same list stays a brep.
+    expect(record((await convert(data('.T.', triangles(0)))).step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+  });
+
   it('refuses an index outside the list even in a face whose loop is too short to keep', async () => {
     const data = `${CONTEXT}
 #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
@@ -445,6 +480,18 @@ ${shape(12, '#11')}`;
   it('reads an escaped Tessellation label as Tessellation, and retypes it', async () => {
     const escaped = cube('.T.').replace("'Tessellation'", "'\\X2\\0054\\X0\\essellation'");
     expect(record((await convert(escaped)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
+  });
+
+  it('does not block a 3D point list that indexed-curve conversion omits', async () => {
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#11=IFCINDEXEDPOLYCURVE(#10,(IFCLINEINDEX((1,2,3))),$);
+#12=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#11));`;
+    const store = await parse(model('IFC4', data));
+    const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3');
+    expect(report.hasBlocking).toBe(false);
+    expect(report.entries.filter((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toEqual([]);
+    expect(exportToStep(store, { schema: 'IFC2X3' })).toContain('#11=IFCPOLYLINE(');
   });
 });
 

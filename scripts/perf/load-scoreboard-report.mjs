@@ -227,7 +227,7 @@ export function summarize(plan, rawSamples, { floors = null } = {}) {
       }
       lanes[lane] = { sides, verdicts, floors: laneFloors, output, outputSource: identity !== null && output !== timed ? 'identity pass' : 'timed samples', armProtocol, primary: verdicts[primaryKey(lane, reopenVerdictMark)] ?? null, bothMarks: lane.startsWith('browser') ? bothMarksCell(rows) : null };
     }
-    fixtures.push({ name: fx.name, set: fx.set ?? 'tuning', bytes: fx.bytes, expectedTier: Number.isFinite(fx.bytes) ? expectedCacheTier(fx.bytes) : null, lanes });
+    fixtures.push({ name: fx.name, set: fx.set ?? 'tuning', bytes: fx.bytes, expectedTier: fx.expectedTier ?? (Number.isFinite(fx.bytes) ? expectedCacheTier(fx.bytes) : null), lanes });
   }
   const floorsOut = {};
   for (const f of fixtures) for (const [lane, l] of Object.entries(f.lanes)) (floorsOut[f.name] ??= {})[lane] = l.floors;

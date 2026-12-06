@@ -1,5 +1,5 @@
 ---
-"@ifc-lite/drawing-2d": patch
+"@ifc-lite/drawing-2d": minor
 ---
 
-DXF export colours the drawing's linework by lineweight class (one ACI per ISO 128 weight), so a CTB plot style table prints cut, projection, hidden and hatch lines at their own weights. Opened without a CTB, the linework shows in those pen colours instead of black and grey. The file stays R12, which has no lineweight group (#12698).
+Add the `plotPenColors` option to DXF export. It assigns a distinct AutoCAD Color Index to each drawing pen so a CTB plot style table can reproduce its weight. The viewer uses plot pens for DXF downloads. Library calls continue to use the drawing's appearance colours by default. Both modes emit DXF R12 (#12698).

@@ -10,6 +10,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import { cssToAci } from './dxf/aci-colors.js';
 import { LINE_STYLES } from './styles.js';
 import {
   DEFAULT_SECTION_CONFIG,
@@ -92,13 +93,13 @@ describe('DXF entity colour is BYLAYER unless it differs from its layer (#12667)
   it('writes lines whose colour is their layer colour BYLAYER, and keeps the layer colour in the table', () => {
     const drawing = emptyDrawing();
     drawing.lines = [
-      makeLine({ category: 'cut', ifcType: 'IfcSlab', line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } }),
+      makeLine({ category: 'cut', line: { start: { x: 0, y: 0 }, end: { x: 1, y: 0 } } }),
       makeLine({ category: 'hidden', visibility: 'hidden', line: { start: { x: 0, y: 1 }, end: { x: 1, y: 1 } } }),
     ];
     const doc = parseDxf(exportToDXF(drawing));
     expect(doc.entities.map(e => e.colorNumber)).toEqual([256, 256]);
-    expect(doc.layers.get('IFC-CUT')?.colorNumber).toBe(4);
-    expect(doc.layers.get('IFC-HIDDEN')?.colorNumber).toBe(1);
+    expect(doc.layers.get('IFC-CUT')?.colorNumber).toBe(7);
+    expect(doc.layers.get('IFC-HIDDEN')?.colorNumber).toBe(252);
   });
 
   it('writes group 62 only for a hatch boundary whose stroke differs from the fill layer', () => {
@@ -109,9 +110,9 @@ describe('DXF entity colour is BYLAYER unless it differs from its layer (#12667)
       makePolygon({ ifcType: 'IfcSlab', polygon: { outer: ring.map(p => ({ x: p.x + 5, y: p.y })), holes: [] } }),
     ];
     const doc = parseDxf(exportToDXF(drawing));
-    // The 0.18 mm wall hatch gets its own pen, while the 0.13 mm slab hatch uses the layer pen.
-    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(8);
-    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([1, 256]);
+    // IfcWall strokes #000000 (ACI 7), unlike the #666666 fill layer; IfcSlab strokes #666666.
+    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(cssToAci('#666666'));
+    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([7, 256]);
   });
 });
 
@@ -536,7 +537,7 @@ describe('DXF pen colours (#12698)', () => {
     let dxf: string;
     try {
       LINE_STYLES.boundary.weight = 1;
-      dxf = exportToDXF(drawing);
+      dxf = exportToDXF(drawing, { plotPenColors: true });
     } finally {
       LINE_STYLES.boundary.weight = originalWeight;
     }
@@ -555,6 +556,16 @@ describe('DXF pen colours (#12698)', () => {
     // The pen table in docs/guide/drawing-2d.md, which a CTB is built from.
     expect(Object.fromEntries(penOf)).toEqual({ 0.7: 6, 0.5: 4, 0.35: 3, 0.25: 7, 0.18: 1, 0.13: 8, 1: 5 });
   });
+  it('uses the hatch pen for each cut boundary', () => {
+    const drawing = {
+      ...emptyDrawing(),
+      cutPolygons: [makePolygon({ ifcType: 'IfcWall' }), makePolygon({ ifcType: 'IfcSlab' })],
+    };
+    const doc = parseDxf(exportToDXF(drawing, { plotPenColors: true }));
+    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(8);
+    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([1, 256]);
+  });
+
 });
 
 describe('DXFExporter coincident geometry (#12666)', () => {

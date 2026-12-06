@@ -28,10 +28,18 @@ const PEN_CSS = DXF_PENS.map((pen) => aciToCss(pen.aci));
  * The pen of the weight class nearest `weightMm`, as the CSS colour the writer
  * takes. An exact tie (within float noise) goes to the thinner class.
  */
-export function dxfPenColor(weightMm: number): string {
+function dxfPenColor(weightMm: number): string {
   let best = 0;
   for (let i = 1; i < DXF_PENS.length; i++) {
     if (Math.abs(DXF_PENS[i].weightMm - weightMm) < Math.abs(DXF_PENS[best].weightMm - weightMm) - 1e-9) best = i;
   }
   return PEN_CSS[best];
+}
+
+export type DrawingDxfColor = (appearance: string, weightMm: number) => string;
+
+export function drawingDxfColor(plotPenColors: boolean): DrawingDxfColor {
+  return plotPenColors
+    ? (_appearance, weightMm) => dxfPenColor(weightMm)
+    : (appearance) => appearance;
 }

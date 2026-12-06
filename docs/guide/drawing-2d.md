@@ -246,6 +246,7 @@ import { exportToDXF } from '@ifc-lite/drawing-2d';
 
 const dxf = exportToDXF(drawing, {
   showHiddenLines: true,
+  plotPenColors: true, // use CTB pen colours for plotting
   showHatching: true, // cut polygons become closed POLYLINE boundaries
   // Optional: applied to every emitted point, e.g. drawing -> world/CRS.
   coordinateTransform: (p) => ({ x: p.x + 2600000, y: 2007 - p.y }),
@@ -262,10 +263,11 @@ Lines land on per-category layers (`IFC-CUT`, `IFC-PROJECTION`,
 R12 symbol rules (31 chars, `A-Z a-z 0-9 $ - _`); names that collide after
 sanitizing get a numeric suffix instead of merging.
 
-R12 has no lineweights (group 370 starts with R2000), so the drawing's
-linework uses one AutoCAD Color Index per ISO 128 pen. Load a colour-dependent
-plot style table (CTB) that maps each colour to its weight and plots it in
-black.
+R12 has no lineweights (group 370 starts with R2000). The viewer's DXF
+export uses one AutoCAD Color Index per ISO 128 pen. With `exportToDXF`, the
+default is the drawing's appearance colours. Set `plotPenColors: true` to use
+the viewer's pen colours. Load a colour-dependent plot style table (CTB)
+that maps each colour to its weight and plots it in black.
 
 | ACI | Colour | Weight |
 |---|---|---|

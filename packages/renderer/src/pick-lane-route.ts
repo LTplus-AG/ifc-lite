@@ -233,10 +233,16 @@ function pieceMatchesSurface(
   for (let t = 0; t + 2 < idx.length; t += 3) {
     const i0 = idx[t]!, i1 = idx[t + 1]!, i2 = idx[t + 2]!;
     if (eids && eids[i0] !== id) continue;
+    if (i0 === i1 || i1 === i2 || i0 === i2) continue;
     const o0 = i0 * 3, o1 = i1 * 3, o2 = i2 * 3;
     const ax = pos[o0]! + ox, ay = pos[o0 + 1]! + oy, az = pos[o0 + 2]! + oz;
     const bx = pos[o1]! + ox, by = pos[o1 + 1]! + oy, bz = pos[o1 + 2]! + oz;
     const cx = pos[o2]! + ox, cy = pos[o2 + 1]! + oy, cz = pos[o2 + 2]! + oz;
+    const abx = bx - ax, aby = by - ay, abz = bz - az;
+    const acx = cx - ax, acy = cy - ay, acz = cz - az;
+    const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+    const nSq = nx * nx + ny * ny + nz * nz;
+    if (!(nSq > 1e-24) || !Number.isFinite(nSq)) continue;
     const triBox = {
       min: [Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.min(az, bz, cz)],
       max: [Math.max(ax, bx, cx), Math.max(ay, by, cy), Math.max(az, bz, cz)],
@@ -290,7 +296,7 @@ export function refineLaneHit(
     const tol = 1e-3 + 1e-4 * Math.abs(cpuHit.distance) + 1e-6 * coordScale;
     return Math.hypot(cx - hitPoint.x, cy - hitPoint.y, cz - hitPoint.z) <= tol;
   };
-  if (cpu && (gpuModels.length === 0 || !hit.worldXYZ || cpuMatchesSurface(hit.worldXYZ, cpu))) {
+  if (cpu && (gpuModels.length === 0 || (hit.worldXYZ !== undefined && cpuMatchesSurface(hit.worldXYZ, cpu)))) {
     return {
       expressId: id,
       ...(cpu.modelIndex !== undefined ? { modelIndex: cpu.modelIndex } : {}),

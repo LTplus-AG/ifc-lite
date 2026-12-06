@@ -284,12 +284,21 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(checkMeshEquivalence(mOk, BOX_CPU_REF, 10, { volumeRelTol: Number.POSITIVE_INFINITY }).passed, false);
     const flippedOneTri = new Uint32Array(ok.idx); const t = flippedOneTri[1]!; flippedOneTri[1] = flippedOneTri[2]!; flippedOneTri[2] = t;
     assert.ok(measurePackedGpuMesh(ok.vf, flippedOneTri, 0, flippedOneTri.length).nonManifoldEdges > 0);
-    // Non-empty GPU coplanar triangle pair against an empty CPU reference (triangleCount === 0) must route to cpu-fallback.
-    const coplanarV = new Float32Array([0, 0, 0, 0, 0, 1, 0, 1e-5, 0, 0, 0, 0, 1, 0, 0, 1e-5, 0, 0, 0, 1, 0]);
-    const coplanarM = measurePackedGpuMesh(coplanarV, new Uint32Array([0, 1, 2, 0, 2, 1]), 0, 6);
+    // Non-empty GPU coplanar triangle pair whose normals/winding/watertightness/bbox/volume all pass must still fail ONLY on empty CPU reference (triangleCount === 0).
+    const coplanarV = new Float32Array([
+      0, 0, 0, 0, 0, 1, 0,  1e-5, 0, 0, 0, 0, 1, 0,  0, 1e-5, 0, 0, 0, 1, 0,
+      0, 0, 0, 0, 0, -1, 0, 1e-5, 0, 0, 0, 0, -1, 0, 0, 1e-5, 0, 0, 0, -1, 0,
+    ]);
+    const coplanarM = measurePackedGpuMesh(coplanarV, new Uint32Array([0, 1, 2, 3, 5, 4]), 0, 6);
     assert.equal(coplanarM.nonDegenerateTris, 2);
+    assert.equal(coplanarM.openEdges, 0); assert.equal(coplanarM.nonManifoldEdges, 0);
+    assert.equal(coplanarM.signedVolume, 0); assert.equal(coplanarM.outwardNormalRatio, 1);
     const emptyRef: CpuReferenceMetrics = { bboxMin: [0, 0, 0], bboxMax: [0, 0, 0], signedVolume: 0, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 0, triangleCount: 0 };
-    assert.equal(classifyGpuEquivalence(coplanarM, emptyRef, 100).route, 'cpu-fallback');
+    const emptyRes = classifyGpuEquivalence(coplanarM, emptyRef, 100);
+    assert.equal(emptyRes.route, 'cpu-fallback');
+    assert.equal(emptyRes.report.watertightOk, true); assert.equal(emptyRes.report.normalOrientationOk, true);
+    assert.equal(emptyRes.report.reasons.length, 1);
+    assert.match(emptyRes.report.reasons[0]!, /empty\/non-empty triangle mismatch/);
     // Dropping one triangle from an open zero-volume planar square leaves 3 open edges (< 4) and same bbox: must still fail watertightOk.
     const halfSquareV = new Float32Array([0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0]);
     const halfSquareM = measurePackedGpuMesh(halfSquareV, new Uint32Array([0, 1, 2]), 0, 3);
@@ -479,11 +488,26 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(frontGpuRefined.modelIndex, 11); assert.equal('geometryItemId' in frontGpuRefined, false);
     const frontCpuRefined = refineLaneHit(scene, { expressId: 4322, worldXYZ: { x: 0.8, y: 0.2, z: 4 } }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(frontCpuRefined.modelIndex, 0); assert.equal(frontCpuRefined.geometryItemId, 911);
-    // Point (0.8, 0.8, 0) lies inside the AABB and plane of CPU triangle (0,0,0)-(1,0,0)-(0,1,0) but OUTSIDE the triangle itself: GPU hit at (0.8, 0.8, 0) must keep GPU model 12.
+    // Missing depth (worldXYZ absent) with CPU model 0 hit along ray + GPU model 11 span along ray must NOT report wrong CPU model/item.
+    const missingDepthConflict = refineLaneHit(scene, { expressId: 4322 }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(missingDepthConflict.modelIndex, undefined); assert.equal('geometryItemId' in missingDepthConflict, false);
+    // Point (0.8, 0.8, 0) lies inside the AABB and plane of CPU triangle (0,0,0)-(1,0,0)-(0,1,0) but OUTSIDE the triangle itself: GPU hit keeps GPU model 12, while a point inside both preserves ambiguity.
     scene.addMeshData({ expressId: 4323, modelIndex: 0, geometryItemId: 912, positions: new Float32Array([-100, 0, 0, -99, 0, 0, -100, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
-    scene.addGpuTessellatedBatch(makeBatch(0, [4323], 12), collectSpanEntityBounds([{ entityId: 4323, boundsMin: [0.5, 0.5, -0.5], boundsMax: [1, 1, 0.5] }]));
+    scene.addGpuTessellatedBatch(makeBatch(0, [4323], 12), collectSpanEntityBounds([{ entityId: 4323, boundsMin: [0, 0, -0.5], boundsMax: [1, 1, 0.5] }]));
     const coplanarOutsideTri = refineLaneHit(scene, { expressId: 4323, worldXYZ: { x: 0.8, y: 0.8, z: 0 } }, { origin: { x: 0.8, y: 0.8, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(coplanarOutsideTri.modelIndex, 12); assert.equal('geometryItemId' in coplanarOutsideTri, false);
+    const sharedSurfaceMiss = refineLaneHit(scene, { expressId: 4323, worldXYZ: { x: 0.2, y: 0.2, z: 0 } }, { origin: { x: 0.8, y: 0.8, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(sharedSurfaceMiss.modelIndex, undefined); assert.equal('geometryItemId' in sharedSurfaceMiss, false);
+    // Degenerate collinear CPU triangle must never match a sampled GPU surface.
+    scene.addMeshData({ expressId: 4324, modelIndex: 0, geometryItemId: 913, positions: new Float32Array([-100, 0, 0, -99, 0, 0, -98, 0, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
+    scene.addGpuTessellatedBatch(makeBatch(0, [4324], 13), collectSpanEntityBounds([{ entityId: 4324, boundsMin: [0.4, -0.1, -0.5], boundsMax: [0.6, 0.1, 0.5] }]));
+    const degenCpuTri = refineLaneHit(scene, { expressId: 4324, worldXYZ: { x: 0.5, y: 0, z: 0 } }, { origin: { x: 0.5, y: 0, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(degenCpuTri.modelIndex, 13); assert.equal('geometryItemId' in degenCpuTri, false);
+    // Missing depth where CPU and GPU agree on the same model still preserves that modelIndex (and omits geometryItemId).
+    scene.addMeshData({ expressId: 4325, modelIndex: 0, geometryItemId: 914, positions: new Float32Array([-100, 0, 0, -99, 0, 0, -99, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
+    scene.addGpuTessellatedBatch(makeBatch(0, [4325], 0), collectSpanEntityBounds([{ entityId: 4325, boundsMin: [-100, 0, -0.5], boundsMax: [-99, 1, 0.5] }]));
+    const missingDepthSameModel = refineLaneHit(scene, { expressId: 4325 }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(missingDepthSameModel.modelIndex, 0); assert.equal('geometryItemId' in missingDepthSameModel, false);
     const bModel7Late = makeBatch(0, [7002], 7);
     scene.addGpuTessellatedBatch(bModel7Late, collectSpanEntityBounds([{ entityId: 7002, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     assert.deepEqual(bModel7Late.origin, [100, 0, 0]);
@@ -517,7 +541,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const rec = await r.recoverDevice();
     assert.equal(rec.ok, true); if (rec.ok) assert.ok(rec.omissions.includes('gpu-tessellated-batches'));
     assert.equal(scene.hasGpuTessellatedBatches(), false); assert.equal(scene.getEntityBoundingBox(9999), null);
-    assert.equal(vDestroyed, 17); assert.equal(iDestroyed, 17);
+    assert.equal(vDestroyed, 19); assert.equal(iDestroyed, 19);
     // Released-scene recovery also reports `'gpu-tessellated-batches'` omission and clears GPU bounds, preserving modelIndex on released GPU raycast.
     const r2 = makeLostRenderer(), s2 = r2['scene'];
     s2.addGpuTessellatedBatch(makeBatch(0, [7777], 5), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
@@ -579,10 +603,10 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       const handle = tess.dispatchParametricExtrusions(packed, { measureGpuTime: true });
       assert.equal(await handle.ready, null); assert.equal(await handle.gpuTimePromise, null); assert.equal(liveQueries, 0);
       const fakePipe = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
-      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [], indexCount: 0 }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
-      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [handle.result.spans[0]!, { ...handle.result.spans[0]!, entityId: 0x02000001 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
-      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexCount: 60, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 36 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 24, indexCount: 36 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
-      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexBuffer: { usage: usage.STORAGE | usage.INDEX | usage.COPY_SRC } as unknown as GPUBuffer, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
+      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [], indexCount: 0 }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /empty or non-triangle/ });
+      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 0x02000001, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /2\^24 lane page/ });
+      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexCount: 60, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 36 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 24, indexCount: 36 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /disjoint index ranges/ });
+      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexBuffer: { usage: usage.STORAGE | usage.INDEX | usage.COPY_SRC } as unknown as GPUBuffer, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), { name: 'RangeError', message: /COPY_DST/ });
       // Adopting via dispatchHandle destroys & nulls handle.fallbackBuffer; same-device readback copies vertex+index but NOT destroyed fallback.
       const destroyedFallback = handle.fallbackBuffer!;
       const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe, origin: [10, 20, 30], dispatchHandle: handle });

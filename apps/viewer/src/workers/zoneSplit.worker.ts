@@ -135,7 +135,7 @@ if (isWorkerScope) {
     try {
       // The wasm module has to be compiled in THIS realm: a worker shares no
       // instance with the main thread's.
-      await init();
+      await Promise.all([init(), (IfcWasm as { initExtras?: () => Promise<void> }).initExtras?.()]);
       const split = (IfcWasm as unknown as { splitMeshByZones?: SplitMeshByZonesFn }).splitMeshByZones;
       if (!split) throw new Error('this wasm build has no splitMeshByZones');
 

@@ -9,7 +9,7 @@
  * every caller awaits the same compile, and a worker realm gets its own.
  */
 
-import init from '@ifc-lite/wasm';
+import init, * as wasmNs from '@ifc-lite/wasm';
 
 let ready: Promise<void> | null = null;
 let loaded = false;
@@ -17,7 +17,8 @@ let loaded = false;
 /** Initialise the wasm module once (idempotent; safe from every call site). */
 export function ensureWasm(): Promise<void> {
   if (!ready) {
-    ready = init().then(() => {
+    const initExtras = (wasmNs as { initExtras?: () => Promise<void> }).initExtras;
+    ready = Promise.all([init(), initExtras?.()]).then(() => {
       loaded = true;
     });
   }

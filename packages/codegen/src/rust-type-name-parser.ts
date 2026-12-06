@@ -116,10 +116,19 @@ function tryNameTable(names: string[], bucketCount: number): NameTable | undefin
  * comes back `None`. The tables are data, so the lookup is also smaller than
  * the `&str` match in the WASM bundle.
  */
-export function generateTypeNameParser(schema: ExpressSchema): string {
+export function generateTypeNameParser(
+  schema: ExpressSchema,
+  tagByUpper: ReadonlyMap<string, number> = new Map(
+    schema.entities.map((entity, index) => [entity.name.toUpperCase(), index]),
+  ),
+): string {
   const names = schema.entities.map((entity) => entity.name.toUpperCase());
-  const variants = new Map(schema.entities.map((entity) => [entity.name.toUpperCase(), entity.name]));
   const { displacements, slots } = buildNameTable(names);
+  const slotTags = slots.map((name) => {
+    const tag = tagByUpper.get(name);
+    if (tag === undefined) throw new Error(`missing enum tag for ${name}`);
+    return tag;
+  });
   const lengths = names.map((name) => name.length);
   return `    /// Parse IFC type from string (case-insensitive)
     #[allow(clippy::should_implement_trait)]
@@ -138,9 +147,10 @@ export function generateTypeNameParser(schema: ExpressSchema): string {
     }
 
     /// Perfect hash, then an exact compare: a \`&str\` match would test
-    /// every name in turn (#7914). Every slot holds one schema name.
+    /// every name in turn (#7914). Every slot holds one schema name's enum tag.
     fn from_canonical_name(s: &str) -> Option<Self> {
         const DISPLACEMENTS: [u16; ${displacements.length}] = [${displacements.join(', ')}];
+        const SLOT_TAGS: [u16; ${slotTags.length}] = [${slotTags.join(', ')}];
         if !(${Math.min(...lengths)}..=${Math.max(...lengths)}).contains(&s.len()) {
             return None;
         }
@@ -149,11 +159,9 @@ export function generateTypeNameParser(schema: ExpressSchema): string {
         let bucket = (u64::from(high) * ${displacements.length}) >> 32;
         let displacement = u32::from(DISPLACEMENTS[bucket as usize]);
         let mixed = (hash as u32).wrapping_add(displacement.wrapping_mul(high | 1));
-        let ifc_type = match (u64::from(mixed) * ${slots.length}) >> 32 {
-${slots.map((name, slot) => `            ${slot} => Self::${variants.get(name)},`).join('\n')}
-            _ => return None,
-        };
-        (ifc_type.as_str() == s).then_some(ifc_type)
+        let slot = ((u64::from(mixed) * ${slots.length}) >> 32) as usize;
+        let tag = SLOT_TAGS[slot];
+        (Self::known_upper_by_tag(tag) == s).then(|| Self::from_known_tag(tag))
     }
 
     /// Slots in \`from_canonical_name\`, one per schema name. The registry

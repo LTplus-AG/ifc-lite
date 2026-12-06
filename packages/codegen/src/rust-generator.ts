@@ -13,10 +13,11 @@
  */
 
 import type { ExpressSchema, EntityDefinition } from './generator-schema.js';
-import { crc32, formatCRC32TableLiteral } from './crc32.js';
+import { formatCRC32TableLiteral } from './crc32.js';
 import { getInheritanceChain } from './generator-schema.js';
 import { generateSchemaQueries, mergeTypeUniverse } from './rust-schema-queries.js';
-import { generateCanonicalNameHash, generateTypeNameParser } from './rust-type-name-parser.js';
+import { generateCanonicalNameHash } from './rust-type-name-parser.js';
+import { generateCompactIfcTypeImpl } from './rust-ifc-type-tables.js';
 import { generateTypeTraits } from './rust-type-traits.js';
 import { generateUnknownIfcType } from './rust-unknown-ifc-type.js';
 import { generateTypeIdConstants } from './rust-type-id-generator.js';
@@ -57,16 +58,24 @@ ${generateUnknownIfcType(visibility)}
 /// IFC Entity Types
 ///
 /// All ${typeUniverse.entities.length} entity types from the supported schema universe.
-#[derive(${cratePrivate ? 'Debug, Clone, ' : ''}PartialEq, Eq, Hash)]
+#[repr(C, u16)]
+#[derive(PartialEq, Eq, Hash)]
 ${visibility} enum IfcType {
 `;
 
   // Group entities by category
   const categories = categorizeEntities(typeUniverse);
+  const orderedEntities: EntityDefinition[] = [];
+  const tagByName = new Map<string, number>();
+  const tagByUpper = new Map<string, number>();
 
   for (const [category, entities] of Object.entries(categories)) {
     code += `    // ${category}\n`;
     for (const entity of entities) {
+      const tag = orderedEntities.length;
+      orderedEntities.push(entity);
+      tagByName.set(entity.name, tag);
+      tagByUpper.set(entity.name.toUpperCase(), tag);
       if (entity.isAbstract) {
         code += `    /// Abstract entity\n`;
       }
@@ -75,111 +84,21 @@ ${visibility} enum IfcType {
     code += '\n';
   }
 
+  const knownCount = orderedEntities.length;
+  if (knownCount >= 0xffff) {
+    throw new Error(`too many IFC entity types (${knownCount}) for u16 tags`);
+  }
+
   // Add Unknown variant for unrecognized types
   code += `    /// Unknown/unrecognized IFC type with its normalized keyword.
     Unknown(UnknownIfcType),
 }
 
-${cratePrivate ? '' : generateTypeTraits(Object.values(categories).flat().map(entity => entity.name)) + '\n'}impl IfcType {
-${generateTypeNameParser(typeUniverse)}
-    /// Parse a known schema type from a CRC32 type ID.
-    ///
-    /// Unknown keywords cannot be reconstructed from a hash.
-    pub fn from_id(id: u32) -> Option<Self> {
-        match id {
+${generateTypeTraits()}
 `;
 
-  // Generate match arms for CRC32 IDs
-  for (const entity of typeUniverse.entities) {
-    const id = crc32(entity.name);
-    code += `            ${id} => Some(Self::${entity.name}),\n`;
-  }
-
-  code += `            _ => None,
-        }
-    }
-
-    /// Get CRC32 type ID
-    pub fn id(&self) -> u32 {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    const id = crc32(entity.name);
-    code += `            Self::${entity.name} => ${id},\n`;
-  }
-
-  code += `            Self::Unknown(unknown) => unknown.id(),
-        }
-    }
-
-    /// Get string representation (uppercase)
-    pub fn as_str(&self) -> &str {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    code += `            Self::${entity.name} => "${entity.name.toUpperCase()}",\n`;
-  }
-
-  code += `            Self::Unknown(unknown) => unknown.as_str(),
-        }
-    }
-
-    /// Static schema keyword for a known type, or None for an owned unknown.
-    pub fn known_as_str(&self) -> Option<&'static str> {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    code += `            Self::${entity.name} => Some("${entity.name.toUpperCase()}"),\n`;
-  }
-
-  code += `            Self::Unknown(_) => None,
-        }
-    }
-
-    /// Get display name (PascalCase)
-    pub fn name(&self) -> &str {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    code += `            Self::${entity.name} => "${entity.name}",\n`;
-  }
-
-  code += `            Self::Unknown(unknown) => unknown.as_str(),
-        }
-    }
-
-    /// Get parent type (if any)
-    pub fn parent(&self) -> Option<Self> {
-        match self {
-`;
-
-  for (const entity of typeUniverse.entities) {
-    if (entity.supertype) {
-      code += `            Self::${entity.name} => Some(Self::${entity.supertype}),\n`;
-    }
-  }
-
-  code += `            _ => None,
-        }
-    }
-
-    /// Check if this type is a subtype of another
-    pub fn is_subtype_of(&self, parent: Self) -> bool {
-        let mut current = Some(self.clone());
-        while let Some(t) = current {
-            if t == parent {
-                return true;
-            }
-            current = t.parent();
-        }
-        false
-    }
-
-    /// Check if this is an abstract type
+  code += generateCompactIfcTypeImpl(typeUniverse, orderedEntities, tagByName, tagByUpper);
+  code += `    /// Check if this is an abstract type
     #[allow(clippy::match_like_matches_macro)]
     pub fn is_abstract(&self) -> bool {
         match self {

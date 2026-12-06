@@ -18,3 +18,6 @@ pkg-rhino/
 
 # Generated GeoParquet runtime; same as pkg-diff.
 pkg-geoparquet/
+
+# Generated lazy extras runtime; its declaration is force-added for wasm-free checking.
+pkg-extras/

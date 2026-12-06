@@ -33,6 +33,7 @@ export async function exportSectionedStep(content: Uint8Array, options: SectionE
   let plan: Plan;
   try {
     await processor.init();
+    await processor.ensureExtras();
     plan = readPlan(processor.planSectionExport(content, JSON.stringify(options.planes), options.mode !== 'whole'));
   } finally {
     processor.dispose();

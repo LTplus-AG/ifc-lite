@@ -62,6 +62,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const KEY_VERSION = 'v1';
 export const OUTPUT_DIRS = [
   'packages/wasm/pkg',
+  'packages/wasm/pkg-extras',
   'packages/wasm/pkg-diff',
   'packages/wasm/pkg-rhino',
   'packages/wasm/pkg-geoparquet',
@@ -75,6 +76,9 @@ export const REQUIRED_OUTPUTS = [
   'packages/wasm/pkg/ifc-lite_bg.wasm',
   'packages/wasm/pkg/ifc-lite.js',
   'packages/wasm/pkg/ifc-lite.d.ts',
+  'packages/wasm/pkg-extras/ifc-lite-extras_bg.wasm',
+  'packages/wasm/pkg-extras/ifc-lite-extras.js',
+  'packages/wasm/pkg-extras/ifc-lite-extras.d.ts',
   'packages/wasm/pkg-diff/ifc-lite-diff_bg.wasm',
   'packages/wasm/pkg-diff/ifc-lite-diff.js',
   'packages/wasm/pkg-diff/ifc-lite-diff.d.ts',

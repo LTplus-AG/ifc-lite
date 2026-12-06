@@ -284,6 +284,7 @@ export class DemeshSession {
     this.gpPromise ??= (async () => {
       if (this.options.geometryProcessor) {
         this.gp = this.options.geometryProcessor;
+        await this.gp.ensureExtras?.();
         return this.gp;
       }
       const gp = new GeometryProcessor();
@@ -291,6 +292,7 @@ export class DemeshSession {
       this.gp = gp;
       this.ownsGp = true;
       await gp.init();
+      await gp.ensureExtras();
       return gp;
     })();
     return this.gpPromise;

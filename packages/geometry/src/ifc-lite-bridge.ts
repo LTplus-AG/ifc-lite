@@ -26,6 +26,7 @@ import {
   wasmRuntimeUnrecoverableError,
 } from './wasm-runtime-trap.js';
 import { initWasmWithRetry } from './wasm-init-retry.js';
+import { ensureWasmExtras } from './wasm-extras.js';
 import init, {
   IfcAPI,
   SymbolicRepresentationCollection,
@@ -218,6 +219,11 @@ export class IfcLiteBridge {
   reset(): void {
     this.lifetime.reset();
     this.ifcApi = null;
+  }
+
+  /** Lazily load `@ifc-lite/wasm/extras` before calling exporter/analysis methods. */
+  ensureExtras(): Promise<void> {
+    return ensureWasmExtras();
   }
 
   /**

@@ -21,6 +21,9 @@ opening-perf-trace = []
 # legacy BSP port were removed in the kernel consolidation
 # (docs/architecture/geometry-pipeline.md).
 default = []
+# Enable rayon parallelism inside wasm32 builds (used only by the threaded
+# wasm bundle; single-threaded wasm skips rayon so rayon_core is stripped).
+wasm-threads = []
 debug_geometry = []
 # Measurement-only: record the (host, cutters) of every kernel subtract into a
 # global buffer so a bench can replay the real CSG corpus under varying thread

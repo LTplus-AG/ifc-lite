@@ -9,6 +9,7 @@
     "Cargo.lock",
     "rust-toolchain.toml",
     "scripts/build-wasm.sh",
+    "scripts/lib/stitch-wasm-extras.mjs",
     "scripts/build-imported-geometry.mjs",
     "scripts/lib/imported-artifacts.mjs",
     "tsconfig.json",
@@ -63,7 +64,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-core/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-core/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",

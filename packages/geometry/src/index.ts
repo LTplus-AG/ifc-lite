@@ -283,20 +283,23 @@ export class GeometryProcessor {
     if (this.isNative) {
       // Concurrent and repeated calls share one platform bridge.
       this.platformBridge = await this.nativeLifetime.init();
-    } else {
-      // WASM path
-      if (this.bridge) {
-        try {
-          await this.bridge.init();
-        } catch (err) {
-          // A rotated/missing engine binary after a redeploy (#1363) can't be
-          // recovered by retrying the same hashed URL — signal the host to
-          // reload onto the current deployment. No-op for any other failure.
-          notifyIfWasmAssetUnavailable(err);
-          throw err;
-        }
+    } else if (this.bridge) {
+      try {
+        await this.bridge.init();
+      } catch (err) {
+        // A rotated/missing engine binary after a redeploy (#1363) can't be
+        // recovered by retrying the same hashed URL — signal the host to
+        // reload onto the current deployment. No-op for any other failure.
+        notifyIfWasmAssetUnavailable(err);
+        throw err;
       }
     }
+  }
+
+  /** Load `@ifc-lite/wasm/extras` before calling exporter/analysis methods. */
+  async ensureExtras(): Promise<void> {
+    if (!this.bridge) return;
+    try { await this.bridge.ensureExtras(); } catch (err) { notifyIfWasmAssetUnavailable(err); throw err; }
   }
 
   /**
@@ -1490,10 +1493,7 @@ export class GeometryProcessor {
    * @param name Model identifier / display name
    */
   exportDfjson(buffer: Uint8Array, name: string): string | null {
-    if (!this.bridge || !this.bridge.isInitialized()) {
-      return null;
-    }
-    return this.bridge.exportDfjson(buffer, name);
+    return this.bridge?.isInitialized() ? this.bridge.exportDfjson(buffer, name) : null;
   }
 
   /**

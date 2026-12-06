@@ -38,8 +38,8 @@ rejected, so the native test is compiled out in those builds.
 | wasm32-wasip1 | `CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test -p ifc-lite-geometry --target wasm32-wasip1 --test wasm32_op_parity` |
 | wasm32-unknown-unknown | `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity` |
 
-The native leg runs in CI's workspace test run on x86_64 Linux (every PR
-lane except `fast`) and in the
+The native leg runs in CI's workspace test run on x86_64 Linux (PRs that
+touch Rust, except the `fast` lane) and in the
 weekly arm64 job of `.github/workflows/determinism.yml`. The
 wasm32-unknown-unknown leg is the shipping browser target; it reuses the case
 module by path and runs weekly in `.github/workflows/determinism.yml` beside

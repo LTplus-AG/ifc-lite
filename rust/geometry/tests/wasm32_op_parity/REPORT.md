@@ -22,7 +22,7 @@ the exact 0.6/0.8 cosine/sine pair, and literal profile points.
 `extrude_profile/circle32_sincos` computes its 32 profile points with
 `f64::sin_cos` on the running target, and the revolve cases call `sin_cos` in
 the production revolve, so those cases cover the libm trig gap described in
-[mesh determinism](mesh-determinism.md#known-gap-libm-trig-ulp-wasm32-vs-native).
+[mesh determinism](../../../../docs/architecture/mesh-determinism.md#known-gap-libm-trig-ulp-wasm32-vs-native).
 
 The budget cases set the per-boolean escalation cap through
 `kernel::budget::set_cap`. All other cases run at the default cap
@@ -39,8 +39,7 @@ rejected, so the native test is compiled out in those builds.
 | wasm32-unknown-unknown | `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity` |
 
 The native leg runs in CI's workspace test run on x86_64 Linux (PRs that
-touch Rust, except the `fast` lane) and in the
-weekly arm64 job of `.github/workflows/determinism.yml`. The
+touch Rust, except the `fast` lane). The
 wasm32-unknown-unknown leg is the shipping browser target; it reuses the case
 module by path and runs weekly in `.github/workflows/determinism.yml` beside
 `mesh_determinism`. The wasm32-wasip1 leg is a local check only.

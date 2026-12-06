@@ -9,7 +9,7 @@
 //!
 //! Run: `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity`
 //! (wired into .github/workflows/determinism.yml).
-//! Report: docs/architecture/wasm32-op-parity.md
+//! Report: rust/geometry/tests/wasm32_op_parity/REPORT.md
 #![cfg(target_arch = "wasm32")]
 
 #[path = "../../geometry/tests/wasm32_op_parity/cases.rs"]

@@ -5,7 +5,7 @@
 //! Cases and pin for the geometry op parity check, shared by the native leg
 //! (`rust/geometry/tests/wasm32_op_parity.rs`) and the wasm32-unknown-unknown
 //! leg (`rust/wasm-bindings/tests/wasm32_op_parity.rs`), so the legs cannot
-//! drift. Report: `docs/architecture/wasm32-op-parity.md`.
+//! drift. Report: `rust/geometry/tests/wasm32_op_parity/REPORT.md`.
 //!
 //! Each case serialises to one line: outcome, vertex/triangle counts, FNV-1a
 //! hashes of the exact f32 position/normal bits and the u32 indices, and the
@@ -298,7 +298,7 @@ pub fn assert_matches_pin() {
         actual == EXPECTED.replace("\r\n", "\n"),
         "geometry op output moved on {}; check no IFC_LITE_* geometry env \
          override is set, re-pin only an intended change and re-run the wasm32 \
-         legs (docs/architecture/wasm32-op-parity.md). \
+         legs (rust/geometry/tests/wasm32_op_parity/REPORT.md). \
          Actual lines:\n{actual}",
         std::env::consts::ARCH,
     );

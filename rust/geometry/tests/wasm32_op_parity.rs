@@ -9,7 +9,7 @@
 //! `ClippingProcessor::union_mesh`), and the production `IfcRevolvedAreaSolid`
 //! revolve. Native and wasm32-wasip1 run this file; wasm32-unknown-unknown
 //! runs the same cases from `rust/wasm-bindings`. Report and commands:
-//! `docs/architecture/wasm32-op-parity.md`.
+//! `rust/geometry/tests/wasm32_op_parity/REPORT.md`.
 //!
 //! The pin is absolute exact-bit output on purpose: cross-target bit
 //! identity is the contract under test, and no single run sees both

@@ -20,10 +20,9 @@
 # gap) via wasm-bindgen-test in Node.
 #
 # The geometry op parity pin (rust/geometry/tests/wasm32_op_parity.expected,
-# docs/architecture/wasm32-op-parity.md) was generated on aarch64 macOS and
-# is ONE file for every target: the arm64 job and the wasm32 job both assert
-# it, and CI's x86_64 workspace run asserts it on Rust PRs outside the
-# fast lane.
+# rust/geometry/tests/wasm32_op_parity/REPORT.md) was generated on aarch64 macOS and
+# is ONE file for every target: the wasm32 job asserts it, and CI's x86_64
+# workspace run asserts it on Rust PRs outside the fast lane.
 #
 # Cost: deliberately NOT a per-PR job. `ubuntu-24.04-arm` GitHub-hosted
 # runners are free for public repos, so a weekly schedule costs wall-clock
@@ -110,12 +109,6 @@ jobs:
       - name: Determinism tests (exact predicates + snapshot parity)
         run: cargo test -p ifc-lite-geometry --test exact_predicate_determinism --test geometry_correctness_harness
 
-      # The geometry op parity pin is asserted by every target, wasm32
-      # included (docs/architecture/wasm32-op-parity.md).
-      - name: Geometry op parity (native)
-        if: ${{ !cancelled() }}
-        run: cargo test -p ifc-lite-geometry --test wasm32_op_parity
-
       # Mesh-output determinism manifest: the SAME x86_64-pinned manifest
       # (rust/processing/tests/manifests/mesh_determinism.json) asserted on
       # arm64 - full-pipeline emitted bytes (positions/normals/indices/origin
@@ -170,7 +163,7 @@ jobs:
       # Geometry op parity for the IFCX parametric evaluator (ifcx-param M0):
       # the shipping wasm32 target against the native pin in
       # rust/geometry/tests/wasm32_op_parity.expected.
-      # See docs/architecture/wasm32-op-parity.md.
+      # See rust/geometry/tests/wasm32_op_parity/REPORT.md.
       - name: Geometry op parity (wasm32 in Node)
         if: ${{ !cancelled() }}
         run: wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity

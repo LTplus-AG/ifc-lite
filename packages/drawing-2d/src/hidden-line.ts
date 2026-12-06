@@ -369,7 +369,11 @@ export class HiddenLineClassifier {
 
     const idx = iy * width + ix;
     // An element's own nearest surface does not hide its nearest-extent lines.
-    const bufferDepth = owner !== undefined && raster.owner[idx] === owner ? raster.other[idx] : buffer[idx];
+    if (owner !== undefined && raster.owner[idx] === owner) return lineDepth <= raster.other[idx] + depthBias;
+    // The surface's depth is read at the sample, not only at the pixel's centre: a line lying on a surface seen at a
+    // glancing angle is not behind it, though the centre of its pixel is nearer. Only ever to show more: the
+    // surface carried toward the viewer would hide what the centre does not.
+    const bufferDepth = Math.max(buffer[idx], buffer[idx] + raster.gradX[idx] * (px - (ix + 0.5)) + raster.gradY[idx] * (py - (iy + 0.5)));
 
     // Line is visible if it's at or in front of the depth buffer
     return lineDepth <= bufferDepth + depthBias;

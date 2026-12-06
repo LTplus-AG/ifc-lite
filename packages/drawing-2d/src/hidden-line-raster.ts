@@ -39,6 +39,9 @@ export function ownerKey(modelIndex: number | undefined, expressId: number): num
   return (modelIndex ?? 0) * 4294967296 + expressId;
 }
 
+/** Twice the area (pixels squared) under which a projected triangle is edge-on and rasterizes nothing. */
+const MIN_PIXEL_AREA = 1e-6;
+
 export interface DepthRaster {
   /** Per-pixel minimum view depth; Infinity where nothing rasterized. */
   buffer: Float32Array;
@@ -50,6 +53,13 @@ export interface DepthRaster {
    * its own element (#12711) without a buffer per element.
    */
   other: Float32Array;
+  /**
+   * Per pixel, how the depth of the surface in `buffer` changes from one pixel to the next along x (`gradX`) and y
+   * (`gradY`): 0 for a face seen square on, large for one seen at a glancing angle. `buffer` holds the depth at the
+   * pixel's centre; with these, the depth of the same surface anywhere in the pixel.
+   */
+  gradX: Float32Array;
+  gradY: Float32Array;
   width: number;
   height: number;
   bounds: Bounds2D;
@@ -123,7 +133,7 @@ export function createDepthRaster(b: Bounds2D, resolution: number): DepthRaster 
   buffer.fill(Infinity);
   const owner = new Float64Array(width * height).fill(-1);
   const other = new Float32Array(width * height).fill(Infinity);
-  return { buffer, owner, other, width, height, bounds: b };
+  return { buffer, owner, other, gradX: new Float32Array(width * height), gradY: new Float32Array(width * height), width, height, bounds: b };
 }
 
 /** Rasterize one batch of occluders into `raster`. */
@@ -187,7 +197,7 @@ function rasterizeTriangle(
   depthBias: number,
   key: number,
 ): void {
-  const { buffer, owner, other, width, height, bounds } = raster;
+  const { buffer, owner, other, gradX, gradY, width, height, bounds } = raster;
 
   const toPixelX = (x: number) => ((x - bounds.min.x) / (bounds.max.x - bounds.min.x)) * (width - 1);
   const toPixelY = (y: number) =>
@@ -196,6 +206,16 @@ function rasterizeTriangle(
   const px0 = { x: toPixelX(p0.x), y: toPixelY(p0.y), depth: p0.depth };
   const px1 = { x: toPixelX(p1.x), y: toPixelY(p1.y), depth: p1.depth };
   const px2 = { x: toPixelX(p2.x), y: toPixelY(p2.y), depth: p2.depth };
+
+  // A face seen edge-on has no area in the drawing and covers no pixel. The barycentric test of a zero-area triangle
+  // is rounding noise at pixel coordinates in the hundreds, and wrote the depth of one of its corners into pixels along
+  // it: the sill and head of a window opening hid the wall's own edge along them.
+  const cross = (px1.x - px0.x) * (px2.y - px0.y) - (px2.x - px0.x) * (px1.y - px0.y);
+  if (!(Math.abs(cross) > MIN_PIXEL_AREA)) return;
+  // The face's depth gradient over the pixel grid: depth = gx * x + gy * y + c.
+  const e1 = px1.depth - px0.depth, e2 = px2.depth - px0.depth;
+  const gx = (e1 * (px2.y - px0.y) - e2 * (px1.y - px0.y)) / cross;
+  const gy = (e2 * (px1.x - px0.x) - e1 * (px2.x - px0.x)) / cross;
 
   const minX = Math.max(0, Math.floor(Math.min(px0.x, px1.x, px2.x)));
   const maxX = Math.min(width - 1, Math.ceil(Math.max(px0.x, px1.x, px2.x)));
@@ -222,6 +242,8 @@ function rasterizeTriangle(
           if (owner[idx] !== key) other[idx] = buffer[idx];
           buffer[idx] = depth;
           owner[idx] = key;
+          gradX[idx] = gx;
+          gradY[idx] = gy;
         } else if (owner[idx] !== key && depth < other[idx]) {
           other[idx] = depth;
         }

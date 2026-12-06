@@ -28,6 +28,7 @@ import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outl
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
+import { obliqueCreaseLines } from './oblique-creases.js';
 
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
@@ -92,13 +93,16 @@ export class ProjectionCollector {
         ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [{ mesh: source }];
       for (const { mesh, side } of parts) {
         const outlined = this.outlineLines(mesh, side);
+        let drawn: DrawingLine[];
         if (outlined) {
-          this.lines.push(...outlined);
+          drawn = outlined;
         } else {
           const edges = this.edgeExtractor.extractEdges(mesh);
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
-          this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
+          drawn = this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands);
         }
+        // A wall's corners seen at an angle are inside its outline: add the ones that face the viewer.
+        this.lines.push(...drawn, ...obliqueCreaseLines(this.edgeExtractor, mesh, config.plane, bands, viewDir, drawn));
       }
     }
   }

@@ -4,11 +4,13 @@
 
 /**
  * Regression for #12879: the bolt holes of a steel plate drew as jagged
- * polygons. The kernel's holes are round; the ~1 mm vertex lattice is not. An
- * Ø18 mm hole in 40 segments has 1.4 mm edges, and a snapped vertex moves up
- * to 0.85 mm. Snapping barely turns a face and the hole is a sliver of the
- * plate's area, so neither the #9068 nor the #11444 area share caught it. The
- * gate now also counts the edges the lattice distorts.
+ * polygons, and 1 mm clearances between openings distort on the ~1 mm vertex
+ * lattice. The kernel's holes and clearances are exact; the lattice is not. An
+ * Ø18 mm hole in 36–40 segments has 1.4–1.6 mm edges, and a snapped vertex
+ * moves up to 0.85 mm. Snapping barely turns a face and the hole is a sliver of
+ * the plate's area, so neither the #9068 nor the #11444 area share caught it.
+ * The gate now also counts triangles whose edges distort past 25% (>23%) or
+ * 35% (>15%) of their length.
  */
 
 import { describe, it } from 'node:test';
@@ -27,7 +29,9 @@ type V = [number, number, number];
 /** A rotation as its three image axes. */
 type Frame = [V, V, V];
 const FLAT: Frame = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-/** Turned 45° about Y, as the plate in the report. */
+/** Vertical XZ plate rotated 45° in-plane (normal along Y), matching the #12879 report screenshot. */
+const VERTICAL_XZ_45: Frame = [[Math.SQRT1_2, 0, Math.SQRT1_2], [-Math.SQRT1_2, 0, Math.SQRT1_2], [0, 1, 0]];
+/** Turned 45° about Y out-of-plane. */
 const TILTED: Frame = [[Math.SQRT1_2, 0, -Math.SQRT1_2], [0, 1, 0], [Math.SQRT1_2, 0, Math.SQRT1_2]];
 
 /**
@@ -141,12 +145,74 @@ function offsets(seed: number): V[] {
   return [[0, 0, 0], ...Array.from({ length: 31 }, (): V => [2 * next(), 2 * next(), 2 * next()])];
 }
 
+/**
+ * A plate (400 x 200 x 10 mm) with two 60 x 60 mm rectangular openings separated by a 1 mm pier,
+ * turned by `frame` and moved by `off`. On a rotated vertical plate, the 1 mm pier edges stretch
+ * to 1.38–1.95 mm on the ~1 mm lattice (+38% to +95% width distortion).
+ */
+function oneMmClearancePlate(expressId: number, frame: Frame, off: V): MeshData {
+  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+  const place = (x: number, y: number, z: number, n: V): number => {
+    for (let k = 0; k < 3; k++) {
+      positions.push(off[k] + x * frame[0][k] + y * frame[1][k] + z * frame[2][k]);
+      normals.push(n[0] * frame[0][k] + n[1] * frame[1][k] + n[2] * frame[2][k]);
+    }
+    return positions.length / 3 - 1;
+  };
+  const addQuad = (p0: V, p1: V, p2: V, p3: V, n: V): void => {
+    const q = [place(...p0, n), place(...p1, n), place(...p2, n), place(...p3, n)];
+    indices.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+  };
+  const t = 0.01, g = 0.0005; // 1 mm pier: x in [-0.5 mm, +0.5 mm], y in [-30 mm, +30 mm]
+  for (const [z, up] of [[t, 1], [0, -1]] as const) {
+    const n: V = [0, 0, up];
+    const quad = (x0: number, y0: number, x1: number, y1: number) =>
+      up > 0 ? addQuad([x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z], n)
+        : addQuad([x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z], n);
+    // Watertight strip layout matching the kernel: top and bottom bands split at the 1 mm pier (-g, +g).
+    quad(-0.2, 0.03, -g, 0.1);
+    quad(-g, 0.03, g, 0.1);
+    quad(g, 0.03, 0.2, 0.1);
+    quad(-0.2, -0.1, -g, -0.03);
+    quad(-g, -0.1, g, -0.03);
+    quad(g, -0.1, 0.2, -0.03);
+    quad(-0.2, -0.03, -0.0605, 0.03);
+    quad(0.0605, -0.03, 0.2, 0.03);
+    quad(-g, -0.03, g, 0.03);
+  }
+  // Outer walls and opening reveal walls (including both sides of the 1 mm pier).
+  for (const [x0, y0, x1, y1, n] of [
+    [-0.2, -0.1, 0.2, -0.1, [0, -1, 0]], [0.2, -0.1, 0.2, 0.1, [1, 0, 0]],
+    [0.2, 0.1, -0.2, 0.1, [0, 1, 0]], [-0.2, 0.1, -0.2, -0.1, [-1, 0, 0]],
+    [-g, -0.03, -g, 0.03, [-1, 0, 0]], [g, 0.03, g, -0.03, [1, 0, 0]],
+    [-0.0605, 0.03, -0.0605, -0.03, [1, 0, 0]], [0.0605, -0.03, 0.0605, 0.03, [-1, 0, 0]],
+  ] as [number, number, number, number, V][]) {
+    addQuad([x0, y0, 0], [x1, y1, 0], [x1, y1, t], [x0, y0, t], n);
+  }
+  return {
+    expressId,
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    indices: new Uint32Array(indices),
+    color: [0.5, 0.5, 0.5, 1],
+    origin: [0, 0, 0],
+  };
+}
+
 describe('lattice edge distortion guard (#12879)', () => {
-  it('keeps a plate with an Ø18 mm bolt hole off the lattice, flat or tilted, wherever it sits on it', () => {
-    for (const [name, frame] of [['flat', FLAT], ['tilted', TILTED]] as const) {
-      for (const off of offsets(12879)) {
-        assert.strictEqual(degrades(holedPlate(1, 0.06, 0.01, 0.009, 40, frame, off)), true, `${name} plate at ${off}`);
+  it('keeps a plate with an Ø18 mm bolt hole off the lattice, flat, vertical-45° or tilted, at 36 or 40 segments', () => {
+    for (const [name, frame] of [['flat', FLAT], ['vertical-XZ-45', VERTICAL_XZ_45], ['tilted', TILTED]] as const) {
+      for (const segs of [36, 40]) {
+        for (const off of offsets(12879)) {
+          assert.strictEqual(degrades(holedPlate(1, 0.06, 0.01, 0.009, segs, frame, off)), true, `${name} ${segs}seg plate at ${off}`);
+        }
       }
+    }
+  });
+
+  it('keeps a rotated plate with a 1 mm clearance between two rectangular openings off the lattice', () => {
+    for (const off of offsets(12881)) {
+      assert.strictEqual(degrades(oneMmClearancePlate(1, VERTICAL_XZ_45, off)), true, `1 mm clearance plate at ${off}`);
     }
   });
 

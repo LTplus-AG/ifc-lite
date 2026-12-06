@@ -738,6 +738,108 @@ fn a_plate_with_bolt_holes_stays_on_the_f32_path_12879() {
     }
 }
 
+/// #12879: vertical XZ plate (normal along Y, rotated 45° in-plane — the screenshot's orientation)
+/// with 2×Ø22 mm M20 bolt holes, and with two rectangular openings separated by a 1 mm pier, must
+/// stay on the f32 path at all 16 origins; a control plate with 2×Ø40 mm holes stays compact.
+#[test]
+fn vertical_plate_holes_and_1mm_clearance_match_renderer_rule_12879() {
+    let build = |openings: &str| {
+        format!(
+            concat!(
+                "ISO-10303-21;\n",
+                "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('v.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;\n",
+                "DATA;\n",
+                "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#20),#7);\n",
+                "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+                "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+                "#7=IFCUNITASSIGNMENT((#2,#3));\n",
+                "#10=IFCCARTESIANPOINT((0.,0.,0.));\n",
+                "#11=IFCDIRECTION((0.,0.,1.));\n",
+                "#13=IFCAXIS2PLACEMENT3D(#10,$,$);\n",
+                "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);\n",
+                "#21=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);\n",
+                "#30=IFCSITE('1YvctVUKr0kugbFTf53O9L',$,'S',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);\n",
+                "#31=IFCLOCALPLACEMENT($,#13);\n",
+                "#32=IFCRELAGGREGATES('2YvctVUKr0kugbFTf53O9L',$,$,$,#1,(#30));\n",
+                "#40=IFCCARTESIANPOINT((1234.,567.,890.));\n",
+                "#41=IFCDIRECTION((0.,1.,0.));\n",
+                "#42=IFCDIRECTION((0.7071067811865476,0.,0.7071067811865476));\n",
+                "#43=IFCAXIS2PLACEMENT3D(#40,#41,#42);\n",
+                "#44=IFCLOCALPLACEMENT(#31,#43);\n",
+                "#50=IFCRECTANGLEPROFILEDEF(.AREA.,$,#51,400.,200.);\n",
+                "#51=IFCAXIS2PLACEMENT2D(#52,$);\n",
+                "#52=IFCCARTESIANPOINT((0.,0.));\n",
+                "#53=IFCEXTRUDEDAREASOLID(#50,#13,#11,10.);\n",
+                "#54=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#53));\n",
+                "#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#54));\n",
+                "#56=IFCPLATE('3YvctVUKr0kugbFTf53O9L',$,'Plate',$,$,#44,#55,$,.NOTDEFINED.);\n",
+                "#57=IFCRELCONTAINEDINSPATIALSTRUCTURE('4YvctVUKr0kugbFTf53O9L',$,$,$,(#56),#30);\n",
+                "#64=IFCAXIS2PLACEMENT3D(#65,$,$);\n",
+                "#65=IFCCARTESIANPOINT((0.,0.,-5.));\n",
+                "#69=IFCLOCALPLACEMENT(#44,#13);\n",
+                "{}\n",
+                "ENDSEC;\n",
+                "END-ISO-10303-21;\n"
+            ),
+            openings
+        )
+    };
+    let circles = |r: f64| {
+        format!(
+            concat!(
+                "#60=IFCCIRCLEPROFILEDEF(.AREA.,$,#61,{r});#61=IFCAXIS2PLACEMENT2D(#62,$);#62=IFCCARTESIANPOINT((-50.,0.));\n",
+                "#63=IFCEXTRUDEDAREASOLID(#60,#64,#11,20.);#66=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#63));#67=IFCPRODUCTDEFINITIONSHAPE($,$,(#66));\n",
+                "#68=IFCOPENINGELEMENT('5YvctVUKr0kugbFTf53O9L',$,'H1',$,$,#69,#67,$,.OPENING.);#70=IFCRELVOIDSELEMENT('6YvctVUKr0kugbFTf53O9L',$,$,$,#56,#68);\n",
+                "#80=IFCCIRCLEPROFILEDEF(.AREA.,$,#81,{r});#81=IFCAXIS2PLACEMENT2D(#82,$);#82=IFCCARTESIANPOINT((50.,0.));\n",
+                "#83=IFCEXTRUDEDAREASOLID(#80,#64,#11,20.);#86=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#83));#87=IFCPRODUCTDEFINITIONSHAPE($,$,(#86));\n",
+                "#88=IFCOPENINGELEMENT('7YvctVUKr0kugbFTf53O9L',$,'H2',$,$,#69,#87,$,.OPENING.);#90=IFCRELVOIDSELEMENT('8YvctVUKr0kugbFTf53O9L',$,$,$,#56,#88);"
+            ),
+            r = r
+        )
+    };
+    let rect_gap = concat!(
+        "#60=IFCRECTANGLEPROFILEDEF(.AREA.,$,#61,60.,60.);#61=IFCAXIS2PLACEMENT2D(#62,$);#62=IFCCARTESIANPOINT((-30.5,0.));\n",
+        "#63=IFCEXTRUDEDAREASOLID(#60,#64,#11,20.);#66=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#63));#67=IFCPRODUCTDEFINITIONSHAPE($,$,(#66));\n",
+        "#68=IFCOPENINGELEMENT('5YvctVUKr0kugbFTf53O9L',$,'O1',$,$,#69,#67,$,.OPENING.);#70=IFCRELVOIDSELEMENT('6YvctVUKr0kugbFTf53O9L',$,$,$,#56,#68);\n",
+        "#80=IFCRECTANGLEPROFILEDEF(.AREA.,$,#81,60.,60.);#81=IFCAXIS2PLACEMENT2D(#82,$);#82=IFCCARTESIANPOINT((30.5,0.));\n",
+        "#83=IFCEXTRUDEDAREASOLID(#80,#64,#11,20.);#86=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#83));#87=IFCPRODUCTDEFINITIONSHAPE($,$,(#86));\n",
+        "#88=IFCOPENINGELEMENT('7YvctVUKr0kugbFTf53O9L',$,'O2',$,$,#69,#87,$,.OPENING.);#90=IFCRELVOIDSELEMENT('8YvctVUKr0kugbFTf53O9L',$,$,$,#56,#88);"
+    );
+    let mesh_for = |ifc: &str| {
+        let mut decoder = ifc_lite_core::EntityDecoder::with_index(ifc, ifc_lite_core::build_entity_index(ifc));
+        let router = ifc_lite_geometry::GeometryRouter::with_units(ifc, &mut decoder);
+        let plate = decoder.decode_by_id(56).expect("decode plate");
+        let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(56, vec![68, 88])].into_iter().collect();
+        router.process_element_with_voids(&plate, &mut decoder, &voids).expect("mesh plate")
+    };
+    let mut seed = 12881u64;
+    let mut next = || {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+        (seed as f64 / 2_147_483_648.0 - 0.5) * 20.0
+    };
+    let origins: Vec<[f64; 3]> = std::iter::once([0.0; 3]).chain((0..15).map(|_| [next(), next(), next()])).collect();
+    for (name, ifc, expect_refused) in [
+        ("vertical 2xØ22 mm holes", build(&circles(11.0)), true),
+        ("vertical 1 mm rect clearance", build(rect_gap), true),
+        ("vertical 2xØ40 mm control", build(&circles(20.0)), false),
+    ] {
+        let mesh = mesh_for(&ifc);
+        for &origin in &origins {
+            let mut placed = mesh.clone();
+            placed.origin = origin;
+            let mut c = MeshCollection::new();
+            c.add(MeshDataJs::new(56, "IfcPlate".to_string(), placed, [0.5, 0.5, 0.5, 1.0]));
+            let b = c.encode_records(32.0);
+            if expect_refused {
+                assert_eq!(b.mesh_count(), 0, "{name} at {origin:?}: encoded");
+                assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "{name} at {origin:?}: refusals {:?}", b.refusals);
+            } else {
+                assert_eq!(b.mesh_count(), 1, "{name} at {origin:?}: refused {:?}", b.refusals);
+            }
+        }
+    }
+}
+
 #[test]
 fn each_row_carries_its_first_source_vertex_exactly() {
     // A box at origin x = 31 whose first corner is at x = 0.9998 (f32): 0.2 mm below the 32 m chunk plane. Its level

@@ -179,7 +179,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| &reuse.members));
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

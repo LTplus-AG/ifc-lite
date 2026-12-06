@@ -12,6 +12,7 @@
 //! record's GlobalId in both writers instead (#12616).
 
 use std::collections::HashSet;
+use std::fmt::Write;
 
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
@@ -29,6 +30,28 @@ use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
 type Line = (u32, String);
+
+fn append_reference(refs: &mut String, id: u32) {
+    if !refs.is_empty() {
+        refs.push(',');
+    }
+    write!(refs, "#{id}").expect("writing to a String cannot fail");
+}
+
+#[inline(never)]
+fn defines_by_properties(rel: u32, guid: &str, owner: &str, host: u32, set: u32) -> Line {
+    (rel, format!("#{rel}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set});"))
+}
+
+#[inline(never)]
+fn set_record(id: u32, guid: &str, owner: &str, name: &str, refs: &str, quantity: bool) -> Line {
+    let (class, separator) = if quantity {
+        ("IFCELEMENTQUANTITY", "$,$,")
+    } else {
+        ("IFCPROPERTYSET", "$,")
+    };
+    (id, format!("#{id}={class}('{guid}',{owner},{},{separator}({refs}));", quoted(name)))
+}
 
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
@@ -59,27 +82,33 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
 /// this export withholds and no earlier copy kept, so a set that wholly
 /// replaces one from the file keeps its identity and none is written twice;
 /// the element edited first keeps it (#12616).
+#[inline(never)] // The set and relationship share the same candidate scan.
 fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
     if pass.fresh_set_global_ids {
         return None;
     }
     // A malformed GlobalId gives way to the next candidate.
-    let (id, guid) = ids
-        .iter()
-        .copied()
-        .filter(|id| pass.skip.contains(id) && !claimed.contains(id))
-        .find_map(|id| {
-            let guid = source_global_id(pass, id)
-                .filter(|g| ifc_lite_core::guid::is_global_id_shaped(g))?;
-            Some((id, guid))
-        })?;
-    claimed.insert(id);
-    Some(guid)
+    for &id in ids {
+        if !pass.skip.contains(&id) || claimed.contains(&id) {
+            continue;
+        }
+        if let Some(guid) = source_global_id(pass, id) {
+            if ifc_lite_core::guid::is_global_id_shaped(&guid) {
+                claimed.insert(id);
+                return Some(guid);
+            }
+        }
+    }
+    None
 }
 
 /// The first attribute of source record `id`, as text.
 fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
-    pass.src.entity(id).and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
+    let (_, attrs) = pass.src.entity(id)?;
+    match attrs.into_iter().next()? {
+        JsVal::Str(guid) => Some(guid),
+        _ => None,
+    }
 }
 
 /// `findUnitId`.
@@ -107,14 +136,14 @@ fn pset_lines(
         if pset.properties.is_empty() {
             continue;
         }
-        let mut refs = Vec::new();
-        let members = reuse.members.get(&pset.name);
+        let mut refs = String::new();
+        let source = reuse.get(&pset.name);
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
-            let reused = members.and_then(|m| m.get(&prop.name)).copied();
+            let reused = source.and_then(|entry| entry.members.atoms.get(&prop.name)).copied();
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
-                refs.push(format!("#{atom}"));
+                append_reference(&mut refs, atom);
                 continue;
             }
             let id = pass.allocate()?;
@@ -122,9 +151,8 @@ fn pset_lines(
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
-            let source_unit = reuse.units
-                .get(&pset.name)
-                .and_then(|m| m.get(&prop.name))
+            let source_unit = source
+                .and_then(|entry| entry.members.units.get(&prop.name))
                 .copied()
                 .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
             let unit = match source_unit {
@@ -138,16 +166,12 @@ fn pset_lines(
                 _ => ("IFCPROPERTYSINGLEVALUE", value),
             };
             lines.push((id, format!("#{id}={entity}({},$,{value},{unit});", quoted(&prop.name))));
-            refs.push(format!("#{id}"));
+            append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
-        let source = reuse.sources.get(&pset.name).and_then(Option::as_ref);
-        let guid = kept_global_id(pass, claimed, source.map(|(set, _)| std::slice::from_ref(set)).unwrap_or_default())
+        let guid = kept_global_id(pass, claimed, source.map(|source| std::slice::from_ref(&source.set)).unwrap_or_default())
             .unwrap_or_else(|| global_id(pass, host, set_id));
-        lines.push((
-            set_id,
-            format!("#{set_id}=IFCPROPERTYSET('{guid}',{owner},{},$,({}));", quoted(&pset.name), refs.join(",")),
-        ));
+        lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
                 Some(entry) => entry.1 = set_id,
@@ -155,9 +179,9 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = kept_global_id(pass, claimed, source.map(|(_, rels)| rels.as_slice()).unwrap_or_default())
+            let guid = kept_global_id(pass, claimed, source.map(|source| source.rels.as_slice()).unwrap_or_default())
                 .unwrap_or_else(|| global_id(pass, host, rel_id));
-            lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
+            lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
         }
     }
     Ok((lines, owned_ids))
@@ -173,7 +197,7 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
         if qset.quantities.is_empty() {
             continue;
         }
-        let mut refs = Vec::new();
+        let mut refs = String::new();
         for q in &qset.quantities {
             let id = pass.allocate()?;
             let entity = quantity_entity(q.ty);
@@ -188,17 +212,14 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
                 ""
             };
             lines.push((id, format!("#{id}={entity}({},$,$,{}{formula});", quoted(&q.name), to_step_real(q.value)?)));
-            refs.push(format!("#{id}"));
+            append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
         let guid = global_id(pass, host, set_id);
-        lines.push((
-            set_id,
-            format!("#{set_id}=IFCELEMENTQUANTITY('{guid}',{owner},{},$,$,({}));", quoted(&qset.name), refs.join(",")),
-        ));
+        lines.push(set_record(set_id, &guid, &owner, &qset.name, &refs, true));
         let rel_id = pass.allocate()?;
         let guid = global_id(pass, host, rel_id);
-        lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
+        lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok(lines)
 }

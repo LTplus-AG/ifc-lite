@@ -24,11 +24,9 @@
  * `SET [0:?]` in IFC4/IFC4X3, and IFC2X3 declares no such inverse.
  */
 
-import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EffectiveEntityIndex } from './effective-index.js';
 import type { ExportPass } from './step-export-types.js';
-import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
   type PropertySetContext,
   getPropertyIdsInSet,
@@ -200,62 +198,14 @@ export function editedSourceMemberUnits(
 }
 
 /**
- * Non-simple quantity members (e.g. `IfcPhysicalComplexQuantity`) in a source
- * `IfcElementQuantity`: the scalar quantity projection skips them, so a
- * regenerated copy must carry their original member ids forward unless a
- * member of the same name is already in `seenNames` (`UniqueQuantityNames`).
- */
-export function opaqueQuantityMembers(
-  ctx: PropertySetContext,
-  effective: EffectiveEntityIndex,
-  setId: number,
-  seenNames: Set<string>,
-): number[] {
-  const members: number[] = [];
-  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
-    const type = effective.typeOf(memberId);
-    if (!type || getInheritanceChainAcrossSchemas(type).includes('IfcPhysicalSimpleQuantity')) continue;
-    // @raw-entity-enumeration-ok point lookup for a source complex quantity's decoded Name
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    const name = ref && ctx.isReadableSourceRef(ref) ? ctx.entityExtractor?.extractEntity(ref)?.attributes[0] : undefined;
-    if (typeof name === 'string') {
-      if (seenNames.has(name)) continue;
-      seenNames.add(name);
-    }
-    members.push(memberId);
-  }
-  return members;
-}
-
-/**
  * Keep every member atom a regenerated copy references. Runs after all skip
  * decisions: an atom deduplicated across sets can be withheld by a different
  * edit, and the copy would then name a line nobody wrote.
  */
-export function retainReusedSourceMembers(pass: ExportPass, ctx?: PropertySetContext): void {
+export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
       for (const memberId of members.values()) pass.skipPropertySetIds.delete(memberId);
-    }
-  }
-  const queue: number[] = [];
-  const visited = new Set<number>();
-  for (const { preservedMembers } of pass.newQuantitySets) {
-    for (const members of preservedMembers?.values() ?? []) {
-      for (const memberId of members) {
-        if (!visited.has(memberId)) { visited.add(memberId); queue.push(memberId); }
-      }
-    }
-  }
-  while (queue.length > 0) {
-    const id = queue.pop()!;
-    pass.skipPropertySetIds.delete(id);
-    if (!ctx) continue;
-    // @raw-entity-enumeration-ok follow source refs of a preserved complex quantity so nested/sibling members never dangle
-    const ref = ctx.dataStore.entityIndex.byId.get(id);
-    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-    for (const target of collectRefsInByteRange(ctx.dataStore.source, ref.byteOffset, ref.byteLength)) {
-      if (!visited.has(target)) { visited.add(target); queue.push(target); }
     }
   }
 }

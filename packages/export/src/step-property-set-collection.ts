@@ -24,8 +24,10 @@ import {
   getElementQuantityName,
 } from './step-property-set-readers.js';
 import {
-  SharedSetDetachments, retainReusedSourceMembers, unmodifiedSourceMembers,
-  editedSourceMemberUnits, opaqueQuantityMembers,
+  SharedSetDetachments,
+  retainReusedSourceMembers,
+  unmodifiedSourceMembers,
+  editedSourceMemberUnits,
 } from './step-pset-copy-on-write.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
@@ -165,12 +167,12 @@ export function collectPropertyAndQuantitySetMutations(
     const rels = relDefinesByEntity.get(entityId);
     if (rels) {
       for (const { relId, psetId: relatedPsetId } of rels) {
-        // Check if this pset is one we're modifying
+        // Check if this pset is one we're modifying (empty set names are skipped upstream at step-collection.ts:135).
         const psetName = getPropertySetName(ctx, relatedPsetId);
-        if (psetName !== null) {
+        if (psetName !== null && psetName.length > 0) {
           relDefinedPsetNames.add(psetName);
         }
-        if (psetName !== null && psetNames.has(psetName)) {
+        if (psetName !== null && psetName.length > 0 && psetNames.has(psetName)) {
           // Copy on write: this element leaves the relation, which with its
           // set is withheld only if nobody else is left on it (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
@@ -191,7 +193,7 @@ export function collectPropertyAndQuantitySetMutations(
 
       for (const psetId of typeOwnedPsetIds) {
         const psetName = getPropertySetName(ctx, psetId);
-        if (psetName === null || !psetNames.has(psetName)) continue;
+        if (psetName === null || psetName.length === 0 || !psetNames.has(psetName)) continue;
         typeOwnedAffected.add(psetName);
         reuseSourceMembers(psetName, psetId);
         // Withheld only if no other type object or relation still names it:
@@ -309,9 +311,7 @@ export function collectPropertyAndQuantitySetMutations(
     // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
     const sourceText = new Map<string, SourceSetText>();
     const sourceQsetByName = new Map<string, number>();
-    const preservedMembers = new Map<string, number[]>();
-    const seenOpaqueNames = new Set(relevantQsets.filter((q) => q.name === '').flatMap((q) => q.quantities.map((m) => m.name)));
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, sourceText, preservedMembers });
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, sourceText });
 
     // The names this export is actually WRITING a replacement for. The
     // affected-name set is not the same thing: it comes from the session's
@@ -332,21 +332,19 @@ export function collectPropertyAndQuantitySetMutations(
     const rels = relDefinesByEntity.get(entityId);
     if (rels && !typeOwned) {
       for (const { relId, psetId: relatedPsetId } of rels) {
+        // Empty set names are skipped upstream at step-collection.ts:135.
         const qsetName = getElementQuantityName(ctx, relatedPsetId);
-        const deleted = qsetName !== null
+        const deleted = qsetName !== null && qsetName.length > 0
           && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
-        if (qsetName !== null && regeneratedQsetNames.has(qsetName)) {
+        if (qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName)) {
           const seen = sourceQsetByName.get(qsetName);
           if (seen === undefined) {
             sourceQsetByName.set(qsetName, relatedPsetId);
             const text = sourceSetText(ctx, relatedPsetId, true);
             if (text) sourceText.set(qsetName, text);
           } else if (seen !== relatedPsetId && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
-          // Empty-named sets preserve complex siblings; non-empty names stay aligned with step_log_parity_vectors.json.
-          const opaque = qsetName === '' ? opaqueQuantityMembers(ctx, pass.effective, relatedPsetId, seenOpaqueNames) : [];
-          if (opaque.length > 0) preservedMembers.set(qsetName, [...new Set([...(preservedMembers.get(qsetName) ?? []), ...opaque])]);
         }
-        if (qsetName !== null && (regeneratedQsetNames.has(qsetName) || deleted)) {
+        if (qsetName !== null && qsetName.length > 0 && (regeneratedQsetNames.has(qsetName) || deleted)) {
           // Same copy on write as the property branch above (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
           // The withheld half, exactly as the rel-defined property branch
@@ -388,7 +386,7 @@ export function collectPropertyAndQuantitySetMutations(
   // Both loops have named every shared relation they reached; only now is it
   // known which of them still relate somebody else.
   detachments.settle(pass, ctx, { relatedByRel, relDefinesByEntity });
-  retainReusedSourceMembers(pass, ctx);
+  retainReusedSourceMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.
   for (const { sourceSets } of pass.newQuantitySets) {
     for (const source of sourceSets ?? []) {

@@ -558,7 +558,7 @@ export class Renderer {
     }
     isGpuTessellationEnabled(): boolean { return this.gpuTessellation.isEnabled(); }
     setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellation.setEnabled(enabled); }
-    getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { return this.gpuTessellation.get(() => !this.deviceLost && this.device.isInitialized(), () => this.initGeneration, () => this.device.getDevice()); }
+    getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { return this.gpuTessellation.get(() => this.isReady(), () => this.initGeneration, () => this.device.getDevice()); }
 
     /**
      * Initialize renderer.
@@ -1654,7 +1654,8 @@ export class Renderer {
         // Only the edge pass reads the object-id attachment after the pass.
         const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges;
 
-        // Check if visibility filtering is active
+        const gpuHidden = this.scene.mergeDeletedGpuEntityIds(options.hiddenIds);
+        if (gpuHidden !== options.hiddenIds) options = { ...options, hiddenIds: gpuHidden };
         const hasHiddenFilter = options.hiddenIds && options.hiddenIds.size > 0;
         const hasIsolatedFilter = options.isolatedIds !== null && options.isolatedIds !== undefined;
         const hasVisibilityFiltering = hasHiddenFilter || hasIsolatedFilter;
@@ -2289,7 +2290,7 @@ export class Renderer {
                 // Draw stream: once engaged, plain opaque whole batches move to it; the rest stay in this loop.
                 const loopBatches = this.drawStream.begin(device, this.pipeline, allBatchedMeshes, this.scene.getPickGeometryRevision(),
                     `${this._partialBatchEpoch}|${xray.active}|${options.emphasizeOverrides === true}|${hasVisibilityFiltering}`, this.scene.getSpatialChunking()?.cellSize ?? 0, {
-                        visibility: (b) => (hasVisibilityFiltering ? this._batchVisibility.classify(b, this._visibilityVersion, options.hiddenIds, options.isolatedIds) : 'all'),
+                        visibility: (b) => (this.scene.isGpuTessellatedBatch(b) ? 'none' : hasVisibilityFiltering ? this._batchVisibility.classify(b, this._visibilityVersion, options.hiddenIds, options.isolatedIds) : 'all'),
                         alpha: (b) => alphaForBatch(b, b.color[3]), colorOverrides, colorOverrideGen, emphasize: options.emphasizeOverrides === true, xrayActive: xray.active,
                         forEachPiece: (visit) => this.scene.forEachFlatMeshData(visit), requestRender: () => this.requestRender(),
                     }, flatMode);

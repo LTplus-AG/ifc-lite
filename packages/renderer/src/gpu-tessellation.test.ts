@@ -7,11 +7,12 @@ import { describe, it } from 'node:test';
 import { Camera } from './camera.js';
 import { extrusionFastWgsl } from './gpu-tessellation/extrusion-fast.wgsl.js';
 import {
-  DEFAULT_GPU_TESSELLATION_OPTIONS, GPU_VERTEX_WORDS, GpuTessellator, IDENTITY_3X4,
-  ParametricProfileKind, checkMeshEquivalence, classifyGpuEquivalence, collectSpanEntityBounds,
-  createGpuTessellatedBatchedMesh, dispatchGpuMeshPlacement, ifcZUpToViewerYUp, isFastAnalyticKind,
-  measurePackedGpuMesh, packMeshPlacements, packParametricExtrusions, parametricExtrusionBudget,
-  readbackBatchAsMeshData, type Affine3x4, type CpuReferenceMetrics, type GpuDispatchHandle,
+  GPU_VERTEX_WORDS, GpuTessellator, IDENTITY_3X4, ParametricProfileKind,
+  checkMeshEquivalence, classifyGpuEquivalence, collectSpanEntityBounds,
+  createGpuTessellatedBatchedMesh, dispatchGpuMeshPlacement, ifcZUpToViewerYUp,
+  isFastAnalyticKind, measurePackedGpuMesh, packMeshPlacements, packParametricExtrusions,
+  parametricExtrusionBudget, readbackBatchAsMeshData,
+  type Affine3x4, type CpuReferenceMetrics, type GpuDispatchHandle,
 } from './gpu-tessellation/index.js';
 import { MESH_PLACEMENT_STRIDE_WORDS, meshPlacementWgsl } from './gpu-tessellation/mesh-placement.wgsl.js';
 import { writeAffine } from './gpu-tessellation/pack-extrusions.js';
@@ -24,7 +25,7 @@ import type { BatchedMesh } from './types.js';
 
 function makeBoxPackedMesh(
   hx: number, hy: number, depth: number, entityId = 42,
-  opts?: { dropLastTri?: boolean; flipNormals?: boolean; flipWinding?: boolean; addNonManifoldTri?: boolean; shiftX?: number },
+  opts?: { dropLastTri?: boolean; dropTopCap?: boolean; flipNormals?: boolean; flipWinding?: boolean; addNonManifoldTri?: boolean; shiftX?: number },
 ): { vf: Float32Array; idx: Uint32Array } {
   const dx = opts?.shiftX ?? 0;
   const c: [number, number][] = [[-hx + dx, -hy], [hx + dx, -hy], [hx + dx, hy], [-hx + dx, hy]];
@@ -36,7 +37,8 @@ function makeBoxPackedMesh(
   };
   for (const [x, y] of c) pushV(x, y, 0, 0, 0, -1);
   for (const [x, y] of c) pushV(x, y, depth, 0, 0, 1);
-  const idx: number[] = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7], sideN: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  const idx: number[] = opts?.dropTopCap ? [0, 2, 1, 0, 3, 2] : [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7];
+  const sideN: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
   for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4, vb = verts.length / GPU_VERTEX_WORDS, [nx, ny] = sideN[i]!;
     pushV(c[i]![0], c[i]![1], 0, nx, ny, 0); pushV(c[j]![0], c[j]![1], 0, nx, ny, 0);
@@ -145,19 +147,25 @@ const BOX_CPU_REF: CpuReferenceMetrics = {
 };
 
 describe('gpu-tessellation slice: flags, packers, placement, equivalence, and scene integration', () => {
-  it('keeps gpuTessellation default-off on options and Renderer with lazy zero-overhead toggle', async () => {
-    assert.deepEqual(DEFAULT_GPU_TESSELLATION_OPTIONS, { enabled: false, exportStrategy: 'cpu-on-demand', verifyEquivalence: false });
+  it('keeps gpuTessellation default-off on Renderer and gates getGpuTessellator on isReady()', async () => {
     const canvas = { width: 256, height: 256, getBoundingClientRect: () => ({ width: 256, height: 256 }) } as unknown as HTMLCanvasElement;
     const r = new Renderer(canvas);
     assert.equal(r.isGpuTessellationEnabled(), false); assert.equal(await r.getGpuTessellator(), null);
     r.setGpuTessellationEnabled(true);
     assert.equal(r.isGpuTessellationEnabled(), true); assert.equal(await r.getGpuTessellator(), null);
+    // Even if underlying device looks initialized, retiring/unready state (ready === false) must return null.
+    const dev = r['device'] as unknown as { isInitialized: () => boolean; getDevice: () => GPUDevice };
+    dev.isInitialized = () => true; dev.getDevice = () => ({}) as GPUDevice;
+    r['pipeline'] = {} as never; r['ready'] = false;
+    assert.equal(await r.getGpuTessellator(), null);
+    r['ready'] = true;
+    assert.ok(await r.getGpuTessellator());
     r.setGpuTessellationEnabled(false);
     assert.equal(r.isGpuTessellationEnabled(), false);
     assert.equal(new Renderer(canvas, { gpuTessellation: true }).isGpuTessellationEnabled(), true);
   });
 
-  it('budgets fast analytic profiles, guards f32 overflow/underflow, and matches analytic equivalence across all 5 kinds + mirror', () => {
+  it('budgets fast analytic profiles, guards f32 collapse/singular/overflow, pads non-exact bounds, and matches analytic equivalence across all 5 kinds + mirror', () => {
     const mirror: Affine3x4 = [-1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0];
     const samples: { kind: ParametricProfileKind; params: number[]; depth: number; transform: Affine3x4; expectedVol: number; bboxMin: [number, number, number]; bboxMax: [number, number, number] }[] = [
       { kind: ParametricProfileKind.Rectangle, params: [2, 3], depth: 4, transform: IDENTITY_3X4, expectedVol: 24, bboxMin: [-1, -1.5, 0], bboxMax: [1, 1.5, 4] },
@@ -172,12 +180,17 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 300, kind: ParametricProfileKind.IShape, params: [0.3, 0.5, 0.02, 0.03], depth: 4, transform: IDENTITY_3X4 },
       { entityId: 301, kind: ParametricProfileKind.Rectangle, params: [1e39, 2], depth: 2, transform: IDENTITY_3X4 },
       { entityId: 302, kind: ParametricProfileKind.Rectangle, params: [1, 2], depth: 2, transform: [1e39, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
-      { entityId: 303, kind: ParametricProfileKind.CircleHollow, params: [1.0, 1.0 - 1e-10, 36], depth: 2, transform: IDENTITY_3X4 },
-      { entityId: 304, kind: ParametricProfileKind.Rectangle, params: [1e-40, 2], depth: 2, transform: IDENTITY_3X4 },
+      { entityId: 303, kind: ParametricProfileKind.CircleHollow, params: [1.0, 1e-8, 36], depth: 2, transform: IDENTITY_3X4 },
+      { entityId: 304, kind: ParametricProfileKind.Rectangle, params: [1, 2], depth: 2, transform: [1, 1, 0, 0, 1, 1 + 2 ** -25, 0, 0, 0, 0, 1, 0] },
+      { entityId: 305, kind: ParametricProfileKind.Rectangle, params: [1e-40, 2], depth: 2, transform: IDENTITY_3X4 },
     ]);
-    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9]);
+    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10]);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, 0.4])?.segs, 36);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, -5]), null);
+    assert.equal(parametricExtrusionBudget(ParametricProfileKind.CircleHollow, [1.0, 1e-8, 36]), null);
+    // Conservative outward-rounded bounds enclose f32 shader vertices at large translations while staying exact for integer endpoints.
+    const farRect = packParametricExtrusions([{ entityId: 400, kind: ParametricProfileKind.Rectangle, params: [2.008, 2], depth: 1, transform: [1, 0, 0, 100000, 0, 1, 0, 0, 0, 0, 1, 0] }]);
+    assert.ok(farRect.spans[0]!.boundsMax[0] >= 100001.0078125);
     const evaluated = evalPackedFastExtrusionsOnCpu(packed);
     for (const sp of packed.spans) {
       const sample = samples[sp.inputIndex]!;
@@ -192,10 +205,14 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     }
   });
 
-  it('preserves double-single translation, signed-cofactor placement normals, and f32 overflow guards', () => {
+  it('preserves double-single translation, signed-cofactor placement normals, and u32/f32 guards', () => {
     const tx = 176.42638890715298, buf = new Float32Array(16);
     writeAffine(buf, 0, [-0.001, 0, 0, tx, 0, -0.001, 0, 223.461127475294, 0, 0, 0.001, 2.3543262042738404]);
-    assert.equal(Math.fround((-0.005 + buf[12]!) + buf[3]!), Math.fround(tx - 0.005));
+    const disp = -0.004997;
+    const withResidual = Math.fround(Math.fround(Math.fround(disp) + buf[12]!) + buf[3]!);
+    const withoutResidual = Math.fround(Math.fround(disp) + buf[3]!);
+    assert.equal(withResidual, Math.fround(tx + disp));
+    assert.notEqual(withResidual, withoutResidual);
     const pl = packMeshPlacements([
       { entityId: 100, srcVertexOffset: 0, srcVertexCount: 24, srcIndexOffset: 0, srcIndexCount: 36, transform: [2, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30] },
       { entityId: 101, srcVertexOffset: 0, srcVertexCount: 24, srcIndexOffset: 0, srcIndexCount: 36, transform: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
@@ -210,7 +227,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       const len = Math.hypot(x, y, z);
       return len > 0 ? [(x / len) + 0, (y / len) + 0, (z / len) + 0] : [0, 0, 0];
     };
-    assert.equal(u[7], 0); assert.ok(Math.abs(mulNorm(0, [Math.SQRT1_2, Math.SQRT1_2, 0])[0] * 2 + mulNorm(0, [Math.SQRT1_2, Math.SQRT1_2, 0])[1] * -1) < 1e-6);
+    const n0 = mulNorm(0, [Math.SQRT1_2, Math.SQRT1_2, 0]);
+    assert.equal(u[7], 0);
+    assert.ok(Math.abs(n0[0] - 1 / Math.sqrt(5)) < 1e-6 && Math.abs(n0[1] - 2 / Math.sqrt(5)) < 1e-6 && Math.abs(n0[2]) < 1e-6);
     assert.equal(u[MESH_PLACEMENT_STRIDE_WORDS + 7], 1); assert.deepEqual(mulNorm(1, [1, 0, 0]), [-1, 0, 0]);
     assert.equal(u[2 * MESH_PLACEMENT_STRIDE_WORDS + 7], 0); assert.deepEqual(mulNorm(2, [0, 0, 1]), [0, 1, 0]); assert.deepEqual(mulNorm(3, [1, 1, 1]), [0, 0, 0]);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: -1, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
@@ -220,13 +239,20 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0, srcVertexCount: 0, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
   });
 
-  it('enforces strict mesh equivalence oracle and classifies every failure mode to cpu-fallback', () => {
+  it('enforces strict mesh equivalence oracle including micro-scale topology and rejects every failure mode to cpu-fallback', () => {
     const ok = makeBoxPackedMesh(1, 2, 3), mOk = measurePackedGpuMesh(ok.vf, ok.idx, 0, ok.idx.length, { offset: 0, count: 24 });
     assert.equal(classifyGpuEquivalence(mOk, BOX_CPU_REF, 10).route, 'gpu');
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(makeBoxPackedMesh(1, 2, 3, 42, { shiftX: 1e-3 }).vf, ok.idx, 0, ok.idx.length), BOX_CPU_REF, 10).route, 'cpu-fallback');
     assert.equal(checkMeshEquivalence({ ...mOk, signedVolume: 24.1 }, BOX_CPU_REF, 10).passed, false);
     const leaky = makeBoxPackedMesh(1, 2, 3, 42, { dropLastTri: true });
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(leaky.vf, leaky.idx, 0, leaky.idx.length), BOX_CPU_REF, 10).report.watertightOk, false);
+    // Micro-scale open cube (+/-2e-6) must NOT collapse to 0 open edges under welding.
+    const tinyOpen = makeBoxPackedMesh(2e-6, 2e-6, 4e-6, 42, { dropTopCap: true });
+    const tinyClosed = makeBoxPackedMesh(2e-6, 2e-6, 4e-6, 42);
+    const mTinyClosed = measurePackedGpuMesh(tinyClosed.vf, tinyClosed.idx, 0, tinyClosed.idx.length);
+    const tinyRef: CpuReferenceMetrics = { bboxMin: [-2e-6, -2e-6, 0], bboxMax: [2e-6, 2e-6, 4e-6], signedVolume: 6.4e-17, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 24, triangleCount: 12 };
+    assert.equal(classifyGpuEquivalence(mTinyClosed, tinyRef, 1).route, 'gpu');
+    assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(tinyOpen.vf, tinyOpen.idx, 0, tinyOpen.idx.length), tinyRef, 1).route, 'cpu-fallback');
     const nm = makeBoxPackedMesh(1, 2, 3, 42, { addNonManifoldTri: true });
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(nm.vf, nm.idx, 0, nm.idx.length), { ...BOX_CPU_REF, openEdges: 10 }, 10).report.watertightOk, false);
     const flippedN = makeBoxPackedMesh(1, 2, 3, 42, { flipNormals: true });
@@ -248,7 +274,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.ok(measurePackedGpuMesh(ok.vf, flippedOneTri, 0, flippedOneTri.length).nonManifoldEdges > 0);
   });
 
-  it('handles origin passthrough, required modelSize, async GPU error fallback, and corrupt spans in readbackBatchAsMeshData', async () => {
+  it('handles origin passthrough, required modelSize, async/readback failures, and corrupt spans in readbackBatchAsMeshData', async () => {
     const box = makeBoxPackedMesh(1, 2, 3, 77), paddedVerts = new Float32Array(28 * GPU_VERTEX_WORDS);
     paddedVerts.set(box.vf, 4 * GPU_VERTEX_WORDS);
     const idxClean = new Uint32Array(box.idx.length + 3);
@@ -273,6 +299,12 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.deepEqual(out.meshes[0]!.origin, [10, 20, 30]); assert.equal(Math.max(...out.meshes[0]!.indices), 23);
     const outOom = await run(idxClean, undefined, paddedVerts, Promise.resolve({ message: 'out of memory' } as GPUError));
     assert.equal(outOom.meshes.length, 0); assert.deepEqual(outOom.fallbackInputIndices, [99, 0, 1]);
+    // Device loss during mapAsync after ready === null still falls back cleanly instead of throwing.
+    const outReadbackErr = await readbackBatchAsMeshData(
+      { readback: async () => { throw new Error('device lost during mapAsync'); } },
+      makeHandle(idxClean), [0.8, 0.8, 0.8, 1],
+    );
+    assert.equal(outReadbackErr.meshes.length, 0); assert.deepEqual(outReadbackErr.fallbackInputIndices, [99, 0, 1]);
     const outCorrupt = await run(new Uint32Array([...idxClean, 0, 4, 5]));
     assert.equal(outCorrupt.meshes.length, 0); assert.deepEqual(outCorrupt.fallbackInputIndices, [99, 0, 1]);
     const outOobDegen = await run(new Uint32Array([...idxClean, 999, 999, 999]));
@@ -281,7 +313,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal((await run(idxClean, undefined, nanBuf)).meshes.length, 0);
   });
 
-  it('registers Scene GPU batches with owned IDs, cached list, durable entity bounds, lanes pick, and device-recovery omissions', async () => {
+  it('registers Scene GPU batches with owned IDs, model translation, entity deletion, HLOD exclusion, lanes/CPU pick, and device-recovery omissions', async () => {
     const canvas = { width: 200, height: 200, getBoundingClientRect: () => ({ width: 200, height: 200 }) } as unknown as HTMLCanvasElement;
     const makeLostRenderer = () => {
       const r = new Renderer(canvas);
@@ -299,24 +331,26 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(scene.hasGpuTessellatedBatches(), false);
     scene.addMeshData({ expressId: 4242, positions: new Float32Array([-5, 0, 0, -4, 0, 0, -4, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
     let vDestroyed = 0, iDestroyed = 0;
-    const makeBatch = (id: number, eid: number): BatchedMesh => ({
-      id, colorKey: 'gpu-tess', indexCount: 36, color: [0.7, 0.7, 0.7, 1], expressIds: [eid],
+    const makeBatch = (id: number, eids: number[], modelIndex?: number): BatchedMesh => ({
+      id, colorKey: 'gpu-tess', indexCount: 36, color: [0.7, 0.7, 0.7, 1], expressIds: [...eids],
+      modelIndices: eids.map(() => modelIndex),
       vertexBuffer: { destroy: () => { vDestroyed++; } } as unknown as GPUBuffer,
       indexBuffer: { destroy: () => { iDestroyed++; } } as unknown as GPUBuffer,
       bounds: { min: [-1, -2, 0], max: [1, 2, 3] },
     } as BatchedMesh);
-    const b1 = makeBatch(0, 4242), b2 = makeBatch(0, 9999);
-    const bMultiNoBounds: BatchedMesh = { ...makeBatch(0, 8801), expressIds: [8801, 8802], bounds: { min: [10, 0, 0], max: [20, 1, 1] } };
+    const b1 = makeBatch(0, [4242]), b2 = makeBatch(0, [9999]);
+    const bMultiNoBounds: BatchedMesh = { ...makeBatch(0, [8801, 8802]), bounds: { min: [10, 0, 0], max: [20, 1, 1] } };
     scene.addGpuTessellatedBatch(b1, collectSpanEntityBounds([{ entityId: 4242, boundsMin: [-1, -2, 0], boundsMax: [1, 2, 3] }]));
     scene.addGpuTessellatedBatch(b2, collectSpanEntityBounds([{ entityId: 9999, boundsMin: [2, 0, 0], boundsMax: [3, 1, 1] }]));
     scene.addGpuTessellatedBatch(bMultiNoBounds);
+    assert.equal(scene.isGpuTessellatedBatch(b1), true);
     assert.equal(scene.getEntityBoundingBox(8801), null); assert.equal(scene.getEntityBoundingBox(8802), null);
     assert.notEqual(b1.id, b2.id); assert.strictEqual(scene.getBatchedMeshes(), scene.getBatchedMeshes());
     // Adding CPU mesh data invalidates CPU `boundingBoxes` but must preserve dedicated GPU entity bounds.
     scene.addMeshData({ expressId: 4242, positions: new Float32Array([-6, 0, 0, -5, 0, 0, -5, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
     assert.deepEqual(scene.getEntityBoundingBox(4242), { min: { x: -6, y: -2, z: 0 }, max: { x: 1, y: 2, z: 3 } });
     assert.ok(scene.getAllMeshDataExpressIds().includes(9999));
-    // PickingManager routes to lanes when GPU-tessellated batches exist, and non-released CPU fallback raycast still hits GPU-only batches when canPickLanes() is false.
+    // PickingManager routes to lanes and CPU fallback raycast hits GPU-only batches when canPickLanes() is false.
     const camera = new Camera(); camera.setPosition(0, 0, 10); camera.setTarget(0, 0, 0);
     let sawLanes = false;
     const pm = new PickingManager(camera, scene, { canPickLanes: () => true, pick: async (...a: unknown[]) => { sawLanes = Boolean(a[11]); return { expressId: 4242 }; } } as unknown as Picker, canvas, () => { throw new Error('unexpected CPU hydration'); });
@@ -325,15 +359,36 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const camGpu = new Camera(); camGpu.setPosition(2.5, 0.5, 5); camGpu.setTarget(2.5, 0.5, 0);
     const pmGpuOnly = new PickingManager(camGpu, scene, { canPickLanes: () => false, pick: async () => null } as unknown as Picker, canvas, () => { throw new Error('unexpected CPU hydration'); });
     assert.equal((await pmGpuOnly.pick(100, 100))?.expressId, 9999);
-    // Normal (non-released) device recovery succeeds, reports `'gpu-tessellated-batches'` omission, and clears stale GPU bounds.
+    // Model translation moves registered GPU batches + bounds AND applies to batches added afterwards.
+    const bModel7 = makeBatch(0, [7001], 7);
+    scene.addGpuTessellatedBatch(bModel7, collectSpanEntityBounds([{ entityId: 7001, boundsMin: [0, 0, 0], boundsMax: [2, 2, 2] }]));
+    assert.equal(scene.setModelTranslation(7, [100, 0, 0]), true);
+    assert.deepEqual(bModel7.origin, [100, 0, 0]); assert.deepEqual(bModel7.bounds, { min: [99, -2, 0], max: [101, 2, 3] });
+    assert.deepEqual(scene.getEntityBoundingBox(7001), { min: { x: 100, y: 0, z: 0 }, max: { x: 102, y: 2, z: 2 } });
+    assert.equal(scene.raycast({ x: 101, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 7001);
+    const bModel7Late = makeBatch(0, [7002], 7);
+    scene.addGpuTessellatedBatch(bModel7Late, collectSpanEntityBounds([{ entityId: 7002, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
+    assert.deepEqual(bModel7Late.origin, [100, 0, 0]);
+    assert.deepEqual(scene.getEntityBoundingBox(7002), { min: { x: 100, y: 0, z: 0 }, max: { x: 101, y: 1, z: 1 } });
+    // Entity deletion removes single-entity GPU batches completely and tombstones deleted entities in shared GPU batches.
+    assert.equal(scene.removeMeshesForEntities([7002]), 1);
+    assert.equal(scene.getEntityBoundingBox(7002), null); assert.ok(!scene.getAllMeshDataExpressIds().includes(7002));
+    const bShared = makeBatch(0, [6001, 6002]);
+    scene.addGpuTessellatedBatch(bShared, collectSpanEntityBounds([{ entityId: 6001, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }, { entityId: 6002, boundsMin: [5, 0, 0], boundsMax: [6, 1, 1] }]));
+    assert.equal(scene.removeMeshesForEntities([6001]), 1);
+    assert.equal(scene.getEntityBoundingBox(6001), null); assert.ok(scene.getEntityBoundingBox(6002));
+    assert.ok(!scene.getAllMeshDataExpressIds().includes(6001) && scene.getAllMeshDataExpressIds().includes(6002));
+    assert.ok(scene.mergeDeletedGpuEntityIds()?.has(6001));
+    assert.deepEqual(bShared.bounds, { min: [5, 0, 0], max: [6, 1, 1] });
+    // Normal device recovery reports `'gpu-tessellated-batches'` omission and clears GPU batches/bounds.
     scene['restoreGpuResourcesAfterRecovery'] = () => {};
     const rec = await r.recoverDevice();
     assert.equal(rec.ok, true); if (rec.ok) assert.ok(rec.omissions.includes('gpu-tessellated-batches'));
     assert.equal(scene.hasGpuTessellatedBatches(), false); assert.equal(scene.getEntityBoundingBox(9999), null);
-    assert.equal(vDestroyed, 3); assert.equal(iDestroyed, 3);
-    // Released-scene recovery with rebuild hook also reports `'gpu-tessellated-batches'` omission and clears GPU bounds.
+    assert.equal(vDestroyed, 6); assert.equal(iDestroyed, 6);
+    // Released-scene recovery also reports `'gpu-tessellated-batches'` omission and clears GPU bounds.
     const r2 = makeLostRenderer(), s2 = r2['scene'];
-    s2.addGpuTessellatedBatch(makeBatch(0, 7777), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
+    s2.addGpuTessellatedBatch(makeBatch(0, [7777]), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     s2.releaseGeometryData();
     assert.equal(s2.raycast({ x: 0.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 7777);
     assert.ok(s2.selectRect(0, 0, 200, 200, 200, 200, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])).has(7777));
@@ -343,59 +398,83 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(s2.hasGpuTessellatedBatches(), false); assert.equal(s2.getEntityBoundingBox(7777), null);
   });
 
-  it('validates WebGPU error scopes, adoption fallback nulling, placement range checks, and resource cleanup with mock GPUDevice', async () => {
+  it('validates WebGPU error scopes (oom/internal/validation), same-device post-adoption readback, placement index checks, and cleanup', async () => {
     const usage = { STORAGE: 0x80, VERTEX: 0x20, INDEX: 0x10, UNIFORM: 0x40, COPY_DST: 0x08, COPY_SRC: 0x04, MAP_READ: 0x01, QUERY_RESOLVE: 0x200 };
     const prevUsage = (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage, prevMap = (globalThis as { GPUMapMode?: unknown }).GPUMapMode;
     (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = usage; (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
     try {
       let liveBuffers = 0, liveQueries = 0;
-      const makeBuf = (size: number, failMap = false): GPUBuffer => {
-        liveBuffers++; let destroyed = false;
-        return { size, destroy: () => { if (!destroyed) { destroyed = true; liveBuffers--; } }, mapAsync: async () => { if (failMap) throw new Error('device lost'); }, getMappedRange: () => new ArrayBuffer(size), unmap: () => {} } as unknown as GPUBuffer;
-      };
-      const makeDevice = (opts?: { failOnBuffer?: number; maxBind?: number; failTimestampMap?: boolean; scopeError?: Record<string, GPUError | null> }): GPUDevice => {
-        let created = 0; const scopes: string[] = [];
-        return {
+      const makeDevice = (opts?: { failOnBuffer?: number; maxBind?: number; failTimestampMap?: boolean; scopeError?: Record<string, GPUError | null> }) => {
+        let created = 0; const scopes: string[] = []; const copiedSources: GPUBuffer[] = [];
+        const owned = new WeakMap<GPUBuffer, { destroyed: boolean }>();
+        const dev = {
           features: new Set(['timestamp-query']), limits: { maxStorageBufferBindingSize: opts?.maxBind ?? 128 * 1024 * 1024 },
           pushErrorScope: (f: string) => { scopes.push(f); },
           popErrorScope: async () => opts?.scopeError?.[scopes.pop() ?? ''] ?? null,
-          createBuffer: ({ size, usage: u }: { size: number; usage: number }) => { created++; if (opts?.failOnBuffer === created) throw new Error('simulated OOM'); return makeBuf(size, Boolean(opts?.failTimestampMap && (u & usage.MAP_READ))); },
+          createBuffer: ({ size, usage: u }: { size: number; usage: number }) => {
+            created++; if (opts?.failOnBuffer === created) throw new Error('simulated OOM');
+            liveBuffers++; const st = { destroyed: false };
+            const isTsRead = size === 16 && Boolean(u & usage.MAP_READ);
+            const buf = {
+              size,
+              destroy: () => { if (!st.destroyed) { st.destroyed = true; liveBuffers--; } },
+              mapAsync: async () => { if (st.destroyed) throw new Error('mapped destroyed buffer'); if (opts?.failTimestampMap && isTsRead) throw new Error('device lost'); },
+              getMappedRange: () => new ArrayBuffer(size), unmap: () => {},
+            } as unknown as GPUBuffer;
+            owned.set(buf, st); return buf;
+          },
           createQuerySet: () => { liveQueries++; let d = false; return { destroy: () => { if (!d) { d = true; liveQueries--; } } }; },
           createShaderModule: () => ({}), createComputePipeline: () => ({ getBindGroupLayout: () => ({}) }), createBindGroup: () => ({}),
-          createCommandEncoder: () => ({ beginComputePass: () => ({ setPipeline: () => {}, setBindGroup: () => {}, dispatchWorkgroups: () => {}, end: () => {} }), resolveQuerySet: () => {}, copyBufferToBuffer: () => {}, finish: () => ({}) }),
+          createCommandEncoder: () => ({
+            beginComputePass: () => ({ setPipeline: () => {}, setBindGroup: () => {}, dispatchWorkgroups: () => {}, end: () => {} }),
+            resolveQuerySet: () => {},
+            copyBufferToBuffer: (src: GPUBuffer, _so: number, dst: GPUBuffer) => {
+              const ss = owned.get(src), ds = owned.get(dst);
+              if (!ss || ss.destroyed || !ds || ds.destroyed) throw new Error('invalid copyBufferToBuffer on foreign or destroyed buffer');
+              copiedSources.push(src);
+            },
+            finish: () => ({}),
+          }),
           queue: { writeBuffer: () => {}, submit: () => {} },
         } as unknown as GPUDevice;
+        return { dev, copiedSources };
       };
-      const dev = makeDevice({ failTimestampMap: true }), tess = new GpuTessellator(dev);
+      const { dev, copiedSources } = makeDevice({ failTimestampMap: true }), tess = new GpuTessellator(dev);
       const packed = packParametricExtrusions([{ entityId: 42, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 4, transform: IDENTITY_3X4 }]);
       const handle = tess.dispatchParametricExtrusions(packed, { measureGpuTime: true });
       assert.equal(await handle.ready, null); assert.equal(await handle.gpuTimePromise, null); assert.equal(liveQueries, 0);
       const fakePipe = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [], indexCount: 0 }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [handle.result.spans[0]!, { ...handle.result.spans[0]!, entityId: 0x02000001 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
-      // Adopting via handle destroys & nulls handle.fallbackBuffer so subsequent readback stays valid.
-      const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe, origin: [10, 20, 30], fallbackBuffer: handle });
+      // Adopting via dispatchHandle destroys & nulls handle.fallbackBuffer; same-device readback copies vertex+index but NOT destroyed fallback.
+      const destroyedFallback = handle.fallbackBuffer!;
+      const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe, origin: [10, 20, 30], dispatchHandle: handle });
       assert.equal(handle.fallbackBuffer, null);
       assert.deepEqual(batch.bounds, { min: [9, 19, 30], max: [11, 21, 34] });
-      const rbAfterAdopt = await new GpuTessellator(makeDevice()).readback(handle.result, handle.fallbackBuffer);
+      copiedSources.length = 0;
+      const rbAfterAdopt = await tess.readback(handle.result, handle.fallbackBuffer);
       assert.deepEqual(Array.from(rbAfterAdopt.fallbackFlags), [0]);
+      assert.ok(copiedSources.includes(handle.result.vertexBuffer) && copiedSources.includes(handle.result.indexBuffer) && !copiedSources.includes(destroyedFallback));
       batch.vertexBuffer.destroy(); batch.indexBuffer.destroy(); batch.uniformSlot?.release();
-      // Async WebGPU OOM error scope automatically destroys output buffers and reports error on `ready`.
-      const liveBeforeOom = liveBuffers;
-      const oomHandle = new GpuTessellator(makeDevice({ scopeError: { 'out-of-memory': { message: 'oom' } as GPUError } })).dispatchParametricExtrusions(packed);
-      assert.equal((await oomHandle.ready)?.message, 'oom'); assert.equal(liveBuffers, liveBeforeOom);
+      // Async WebGPU OOM and internal error scopes automatically destroy output buffers and report error on `ready`.
+      for (const [scope, msg] of [['out-of-memory', 'oom'], ['internal', 'driver internal error']] as const) {
+        const before = liveBuffers;
+        const errHandle = new GpuTessellator(makeDevice({ scopeError: { [scope]: { message: msg } as GPUError } }).dev).dispatchParametricExtrusions(packed);
+        assert.equal((await errHandle.ready)?.message, msg); assert.equal(liveBuffers, before);
+      }
       // Synchronous OOM throws and leaks zero buffers.
       const liveBeforeSync = liveBuffers;
-      assert.throws(() => new GpuTessellator(makeDevice({ failOnBuffer: 4 })).dispatchParametricExtrusions(packed), /simulated OOM/);
+      assert.throws(() => new GpuTessellator(makeDevice({ failOnBuffer: 4 }).dev).dispatchParametricExtrusions(packed), /simulated OOM/);
       assert.equal(liveBuffers, liveBeforeSync);
-      // Placement source range validation + async error scope cleanup.
-      const pl = packMeshPlacements([{ entityId: 7, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]);
-      assert.throws(() => dispatchGpuMeshPlacement(dev, new Float32Array(6), new Float32Array(9), new Uint32Array([0, 1, 2]), pl), RangeError);
-      assert.throws(() => dispatchGpuMeshPlacement(dev, new Float32Array(9), new Float32Array(9), new Uint32Array([0, 1]), pl), RangeError);
-      assert.throws(() => dispatchGpuMeshPlacement(makeDevice({ maxBind: 16 }), new Float32Array(9), new Float32Array(9), new Uint32Array([0, 1, 2]), pl), RangeError);
-      const plValErr = dispatchGpuMeshPlacement(makeDevice({ scopeError: { validation: { message: 'bad shader' } as GPUError } }), new Float32Array(9), new Float32Array(9), new Uint32Array([0, 1, 2]), pl);
+      // Placement source range + local index bounds + async error scope cleanup.
+      const pl = packMeshPlacements([{ entityId: 7, srcVertexOffset: 0, srcVertexCount: 4, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]);
+      assert.throws(() => dispatchGpuMeshPlacement(dev, new Float32Array(9), new Float32Array(12), new Uint32Array([0, 1, 3]), pl), RangeError);
+      assert.throws(() => dispatchGpuMeshPlacement(dev, new Float32Array(12), new Float32Array(12), new Uint32Array([0, 1]), pl), RangeError);
+      assert.throws(() => dispatchGpuMeshPlacement(dev, new Float32Array(12), new Float32Array(12), new Uint32Array([0, 1, 4]), pl), RangeError);
+      assert.throws(() => dispatchGpuMeshPlacement(makeDevice({ maxBind: 16 }).dev, new Float32Array(12), new Float32Array(12), new Uint32Array([0, 1, 3]), pl), RangeError);
+      const plValErr = dispatchGpuMeshPlacement(makeDevice({ scopeError: { validation: { message: 'bad shader' } as GPUError } }).dev, new Float32Array(12), new Float32Array(12), new Uint32Array([0, 1, 3]), pl);
       assert.equal((await plValErr.ready)?.message, 'bad shader');
-      const plOut = dispatchGpuMeshPlacement(dev, new Float32Array(9), new Float32Array(9), new Uint32Array([0, 1, 2]), pl);
+      const plOut = dispatchGpuMeshPlacement(dev, new Float32Array(12), new Float32Array(12), new Uint32Array([0, 1, 3]), pl);
       assert.equal(await plOut.ready, null); assert.equal(await plOut.gpuTimePromise, null); plOut.destroy();
     } finally {
       (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
@@ -403,7 +482,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     }
   });
 
-  it('exports valid WGSL compute shaders with 24-bit entity mask, clamped placement indices, and hoisted cofactor', () => {
+  it('exports WGSL compute shader entry points and expected layout constants', () => {
     assert.ok(meshPlacementWgsl.includes('fn placeVertices') && meshPlacementWgsl.includes('fn placeTriangles'));
     assert.ok(meshPlacementWgsl.includes('maxLocalV') && meshPlacementWgsl.includes('0x00FFFFFFu') && extrusionFastWgsl.includes('@compute'));
   });

@@ -70,7 +70,7 @@ export function assertStorageBindingLimit(device: GPUDevice, bytes: number, labe
 }
 
 /**
- * Wrap GPU resource creation + submit in `out-of-memory` and `validation` error scopes.
+ * Wrap GPU resource creation + submit in `out-of-memory`, `internal`, and `validation` error scopes.
  * On async WebGPU error, `onAsyncError` runs automatically before `ready` resolves with the error.
  */
 export function withGpuErrorScopes<T>(
@@ -81,6 +81,7 @@ export function withGpuErrorScopes<T>(
   const hasScopes = typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
   if (hasScopes) {
     device.pushErrorScope('out-of-memory');
+    device.pushErrorScope('internal');
     device.pushErrorScope('validation');
   }
   let value: T;
@@ -91,15 +92,17 @@ export function withGpuErrorScopes<T>(
       const drop = (err: unknown) => { /* swallow-ok: synchronous dispatch error takes precedence */ void err; return null; };
       void device.popErrorScope().catch(drop);
       void device.popErrorScope().catch(drop);
+      void device.popErrorScope().catch(drop);
     }
     throw error;
   }
   if (!hasScopes) return { value, ready: Promise.resolve(null) };
   const toGpuErr = (err: unknown): GPUError => ({ message: err instanceof Error ? err.message : String(err) });
   const valP = device.popErrorScope().catch(toGpuErr);
+  const intP = device.popErrorScope().catch(toGpuErr);
   const oomP = device.popErrorScope().catch(toGpuErr);
-  const ready = Promise.all([oomP, valP]).then(([oom, val]) => {
-    const err = oom ?? val ?? null;
+  const ready = Promise.all([oomP, intP, valP]).then(([oom, internal, val]) => {
+    const err = oom ?? internal ?? val ?? null;
     if (err) onAsyncError?.(value);
     return err;
   });
@@ -111,7 +114,7 @@ export interface GpuDispatchHandle {
   result: GpuTessellationResult;
   fallbackBuffer: GPUBuffer | null;
   gpuTimePromise: Promise<number | null>;
-  /** Resolves to the first WebGPU `out-of-memory` or `validation` error from this dispatch, or `null` if valid. */
+  /** Resolves to the first WebGPU `out-of-memory`, `internal`, or `validation` error from this dispatch, or `null` if valid. */
   ready: Promise<GPUError | null>;
 }
 

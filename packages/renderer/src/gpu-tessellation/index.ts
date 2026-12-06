@@ -19,7 +19,7 @@ export {
   checkMeshEquivalence, classifyGpuEquivalence, type MeshMetrics, type GpuEquivalenceRoute,
 } from './equivalence.js';
 export {
-  DEFAULT_GPU_TESSELLATION_OPTIONS, ifcZUpToViewerYUp, collectSpanEntityBounds,
-  createGpuTessellatedBatchedMesh, readbackBatchAsMeshData, packMeshPlacements, dispatchGpuMeshPlacement,
-  type GpuExportStrategy, type GpuTessellationOptions, type MeshPlacementInstance, type PackedMeshPlacementBatch,
+  ifcZUpToViewerYUp, collectSpanEntityBounds, createGpuTessellatedBatchedMesh,
+  readbackBatchAsMeshData, packMeshPlacements, dispatchGpuMeshPlacement,
+  type MeshPlacementInstance, type PackedMeshPlacementBatch,
 } from './scene-adapter.js';

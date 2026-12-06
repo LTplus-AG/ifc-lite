@@ -427,14 +427,12 @@ export class Scene {
     return this.compact && { paged: this.compact.meshCount, decodes: { ...this.compact.decodes }, pages: { ...this.compact.stats } };
   }
 
-  /** Every batch the frame draws: buckets/streaming fragments, compact pages, and opt-in GPU-tessellated batches. */
-  getBatchedMeshes(): BatchedMesh[] {
-    return this.gpuBatches.appendTo(this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes);
-  }
-  addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void {
-    if (this.gpuBatches.add(batch, () => this.nextBatchId++, entityBounds)) this.bumpPickGeometryRevision();
-  }
+  getBatchedMeshes(): BatchedMesh[] { return this.gpuBatches.appendTo(this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes); }
+  addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { if (this.gpuBatches.add(batch, () => this.nextBatchId++, entityBounds, this.modelTranslations)) this.bumpPickGeometryRevision(); }
   hasGpuTessellatedBatches(): boolean { return this.gpuBatches.hasBatches(); }
+  isGpuTessellatedBatch(batch: BatchedMesh): boolean { return this.gpuBatches.contains(batch); }
+  mergeDeletedGpuEntityIds(hiddenIds?: Set<number>): Set<number> | undefined { return this.gpuBatches.mergeDeletedEntityIds(hiddenIds); }
+  private removeGpuEntity(expressId: number): boolean { if (!this.gpuBatches.removeEntity(expressId, this.modelTranslations)) return false; this.bumpPickGeometryRevision(); return true; }
 
   /** The shared local-frame origin all batches relativize against (null until
    *  the first batch is built, unless `meshData` lies within the model frame's
@@ -1274,7 +1272,7 @@ export class Scene {
       // Instanced-only entity (lives in the shard, not meshDataMap): without this
       // the GPU occurrence keeps rendering AND picking after delete/split. Tombstone
       // it on the GPU + drop its instanced state. (#1238 review)
-      return this.removeInstancedEntity(expressId);
+      const removedInst = this.removeInstancedEntity(expressId); return this.removeGpuEntity(expressId) || removedInst;
     }
 
     // Track which buckets need re-batching so we don't repeatedly
@@ -1341,7 +1339,7 @@ export class Scene {
     this.evictHighlightMeshes(expressId);
     // An entity can have BOTH flat meshes and instanced occurrences; clean up the
     // instanced side here too so a mixed entity doesn't keep ghost instances.
-    if (this.removeInstancedEntity(expressId)) removedDedicated = true;
+    if (this.removeInstancedEntity(expressId)) removedDedicated = true; if (this.removeGpuEntity(expressId)) removedDedicated = true;
     // True when at least one dedicated mesh was removed — covers
     // the case where a mesh was queued but not yet bucketed.
     return removedDedicated;
@@ -1655,8 +1653,9 @@ export class Scene {
    *  (#4890) — the placement helpers in scene-model-translation.ts read scene
    *  state through this narrow interface instead of the full `Scene`. */
   private translationScope() {
-    const batches = this.finalizeInProgress ? [...new Set([...this.batchedMeshes,
+    const baseBatches = this.finalizeInProgress ? [...new Set([...this.batchedMeshes,
       ...[...this.buckets.values()].flatMap((bucket) => bucket.batchedMesh ? [bucket.batchedMesh] : [])])] : this.batchedMeshes;
+    const batches = this.gpuBatches.appendTo(baseBatches);
     return { translations: this.modelTranslations, pieces: this.meshDataMap,
       bounds: this.boundingBoxes, batches, meshes: this.meshes, textured: this.texturedMeshes,
       templates: this.instancedTemplates, cpu: this.instancedTemplateCpu, occurrences: this.instancedEntityMap,
@@ -1682,7 +1681,7 @@ export class Scene {
     }
     const previous = this.modelTranslations.get(modelIndex);
     const changed = translateSceneModel(this.translationScope(), modelIndex, translation);
-    if (changed) this.moveBucketFrames(modelIndex, previous, translation);
+    if (changed) { this.moveBucketFrames(modelIndex, previous, translation); this.gpuBatches.translateModelBounds(modelIndex, previous, translation); }
     this.dropOrphanedSuppressedBounds(); if (changed) this.bumpPickGeometryRevision();
     return changed;
   }

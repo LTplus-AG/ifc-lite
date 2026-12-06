@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Mandatory mesh-equivalence oracle and CPU-fallback classifier comparing
+ * Opt-in mesh-equivalence oracle and CPU-fallback classifier comparing
  * GPU meshes against CPU kernel references (finite/in-span geometry, bbox 1e-6
  * rel, volume 0.1%, watertightness, signed-volume sign, and normal orientation).
  */
@@ -79,11 +79,13 @@ export function measurePackedGpuMesh(
   }
 
   const rx = (mnX + mxX) * 0.5, ry = (mnY + mxY) * 0.5, rz = (mnZ + mxZ) * 0.5;
-  let sixVol = 0, alignedArea = 0, totalArea = 0;
+  const diag = Math.hypot(mxX - mnX, mxY - mnY, mxZ - mnZ);
+  const weldTol = Math.min(WELD_TOL, Math.max(diag * 1e-4, 1e-9));
+  let sixVol = 0, alignedArea = 0, totalArea = 0, collapsedWeldedTris = 0;
   const vertKeyMap = new Map<string, number>();
   const vertIdOf = (vIdx: number): number => {
     const o = vIdx * GPU_VERTEX_WORDS;
-    const k = `${Math.round((vertexFloats[o]! - rx) / WELD_TOL)},${Math.round((vertexFloats[o + 1]! - ry) / WELD_TOL)},${Math.round((vertexFloats[o + 2]! - rz) / WELD_TOL)}`;
+    const k = `${Math.round((vertexFloats[o]! - rx) / weldTol)},${Math.round((vertexFloats[o + 1]! - ry) / weldTol)},${Math.round((vertexFloats[o + 2]! - rz) / weldTol)}`;
     let id = vertKeyMap.get(k);
     if (id === undefined) { id = vertKeyMap.size; vertKeyMap.set(k, id); }
     return id;
@@ -111,7 +113,7 @@ export function measurePackedGpuMesh(
       if (nl > 1e-9 && (avgNx * fx + avgNy * fy + avgNz * fz) / (nl * area2) > 0) alignedArea += area2;
     }
     const w0 = vertIdOf(i0), w1 = vertIdOf(i1), w2 = vertIdOf(i2);
-    if (w0 === w1 || w1 === w2 || w0 === w2) continue;
+    if (w0 === w1 || w1 === w2 || w0 === w2) { collapsedWeldedTris++; continue; }
     for (const [ea, eb] of [[w0, w1], [w1, w2], [w2, w0]] as const) {
       const fwd = ea < eb;
       const ek = fwd ? `${ea}:${eb}` : `${eb}:${ea}`;
@@ -121,7 +123,7 @@ export function measurePackedGpuMesh(
     }
   }
 
-  let openEdges = 0, nonManifoldEdges = 0;
+  let openEdges = 0, nonManifoldEdges = collapsedWeldedTris;
   for (const [fwd, rev] of edgeUses.values()) {
     if (fwd === 1 && rev === 1) continue;
     if (fwd + rev === 1) openEdges++;

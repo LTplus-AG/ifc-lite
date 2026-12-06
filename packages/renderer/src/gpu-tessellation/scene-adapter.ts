@@ -3,12 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Renderer/Scene integration bridge, export strategy (`'cpu-on-demand'` default
- * vs `'gpu-readback'`), readback converter, and dominant-load GPU mesh-placement pass.
+ * Renderer/Scene integration bridge, on-demand readback converter, and dominant-load
+ * GPU mesh-placement pass.
  *
  * Compute outputs bind directly as `BatchedMesh` buffers (`STORAGE | VERTEX | COPY_SRC`,
  * 28 B/vertex) so rendering, picking, selection, shadows, and sections run with zero
- * CPU readback; export defaults to `'cpu-on-demand'` with optional `'gpu-readback'`.
+ * CPU readback; callers can materialize CPU `MeshData[]` on demand via `readbackBatchAsMeshData`
+ * (optionally verifying spans against CPU references when `cpuReferences` + `modelSize` are supplied).
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -24,21 +25,6 @@ import {
 import { MESH_PLACEMENT_STRIDE_WORDS, meshPlacementWgsl } from './mesh-placement.wgsl.js';
 import { writeAffine } from './pack-extrusions.js';
 import { GPU_VERTEX_BYTES, GPU_VERTEX_WORDS, type Affine3x4, type CpuReferenceMetrics, type GpuTessellationResult } from './types.js';
-
-export type GpuExportStrategy = 'cpu-on-demand' | 'gpu-readback';
-
-export interface GpuTessellationOptions {
-  /** Opt-in flag; default `false` keeps the CPU kernel as the sole default path. */
-  enabled?: boolean;
-  /** How CPU-side meshes are supplied to exporters when GPU tessellation is enabled. */
-  exportStrategy?: GpuExportStrategy;
-  /** When true, run GPU readback + mandatory equivalence oracle and fall back to CPU on mismatch. */
-  verifyEquivalence?: boolean;
-}
-
-export const DEFAULT_GPU_TESSELLATION_OPTIONS: Required<GpuTessellationOptions> = {
-  enabled: false, exportStrategy: 'cpu-on-demand', verifyEquivalence: false,
-};
 
 const isF32Finite = (x: number) => Number.isFinite(x) && Number.isFinite(Math.fround(x));
 
@@ -72,15 +58,15 @@ export function collectSpanEntityBounds(
  * Wrap a non-empty `GpuTessellationResult` directly as a renderer `BatchedMesh` with ZERO CPU copies.
  * Rejects empty batches or cross-2^24-page federated entity IDs. Await `handle.ready` (must be `null`)
  * before adopting into `Scene` so an async GPU error cannot destroy buffers already scheduled to draw.
- * `Scene.addGpuTessellatedBatch` assigns the authoritative `batch.id`. Pass `handle` (or `fallbackBuffer`)
- * so the unused fallback flag buffer is destroyed and nulled out safely before any later `readbackBatchAsMeshData`.
+ * `Scene.addGpuTessellatedBatch` assigns the authoritative `batch.id`. Pass `dispatchHandle` so its
+ * unused fallback flag buffer is destroyed and nulled out atomically before any later `readbackBatchAsMeshData`.
  */
 export function createGpuTessellatedBatchedMesh(
   result: GpuTessellationResult,
   options: {
     id?: number; colorKey: string; color: [number, number, number, number];
     device: GPUDevice; pipeline: RenderPipeline; modelIndex?: number; origin?: [number, number, number];
-    fallbackBuffer?: GPUBuffer | { fallbackBuffer: GPUBuffer | null } | null;
+    dispatchHandle?: { fallbackBuffer: GPUBuffer | null } | null;
   },
 ): BatchedMesh {
   if (result.spans.length === 0 || result.indexCount === 0) throw new RangeError('Cannot create a GPU BatchedMesh from an empty GpuTessellationResult');
@@ -103,14 +89,13 @@ export function createGpuTessellatedBatchedMesh(
       entries: [{ binding: 0, resource: { buffer: uniformSlot.buffer, offset: uniformSlot.offset, size: uniformSlot.size } }],
     });
   } catch (error) { uniformSlot.release(); throw error; }
-  const fb = options.fallbackBuffer;
-  if (fb && 'destroy' in fb) fb.destroy();
-  else if (fb?.fallbackBuffer) { fb.fallbackBuffer.destroy(); fb.fallbackBuffer = null; }
+  const dh = options.dispatchHandle;
+  if (dh?.fallbackBuffer) { dh.fallbackBuffer.destroy(); dh.fallbackBuffer = null; }
   const bounds = Number.isFinite(mnX) ? { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] } : undefined;
   return { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
 }
 
-/** Materialize GPU-tessellated spans back into CPU `MeshData[]` on demand (source-free export or equivalence fallback). */
+/** Materialize GPU-tessellated spans back into CPU `MeshData[]` on demand (source-free export or opt-in equivalence verification). */
 export async function readbackBatchAsMeshData(
   tessellator: Pick<GpuTessellator, 'readback'>, handle: GpuDispatchHandle, color: [number, number, number, number],
   options?: { modelIndex?: number; origin?: [number, number, number]; cpuReferences?: readonly (CpuReferenceMetrics | undefined)[]; modelSize?: number },
@@ -118,15 +103,23 @@ export async function readbackBatchAsMeshData(
   if (options?.cpuReferences && !(typeof options.modelSize === 'number' && Number.isFinite(options.modelSize) && options.modelSize > 0)) {
     throw new RangeError('readbackBatchAsMeshData requires a positive finite modelSize when cpuReferences is provided');
   }
+  const allFallback = () => [...handle.result.fallbackIndices, ...handle.result.spans.map((sp) => sp.inputIndex)];
   const gpuError = handle.ready ? await handle.ready : null;
   if (gpuError) {
     return {
       meshes: [],
-      fallbackInputIndices: [...handle.result.fallbackIndices, ...handle.result.spans.map((sp) => sp.inputIndex)],
+      fallbackInputIndices: allFallback(),
       gpuTimeMs: handle.gpuTimePromise ? await handle.gpuTimePromise : handle.result.gpuTimeMs,
     };
   }
-  const rb = await tessellator.readback(handle.result, handle.fallbackBuffer, handle.gpuTimePromise);
+  let rb: Awaited<ReturnType<Pick<GpuTessellator, 'readback'>['readback']>>;
+  try {
+    rb = await tessellator.readback(handle.result, handle.fallbackBuffer, handle.gpuTimePromise);
+  } catch (error) {
+    // swallow-ok: device loss or mapAsync failure during readback routes all unread spans to CPU fallback
+    void error;
+    return { meshes: [], fallbackInputIndices: allFallback(), gpuTimeMs: null };
+  }
   const vf = new Float32Array(rb.vertexBytes), totalVerts = Math.floor(vf.length / GPU_VERTEX_WORDS);
   const meshes: MeshData[] = [], fallbackInputIndices = [...handle.result.fallbackIndices];
   for (let s = 0; s < handle.result.spans.length; s++) {
@@ -236,12 +229,23 @@ export function dispatchGpuMeshPlacement(
     throw new RangeError('PackedMeshPlacementBatch descriptor buffer is truncated');
   }
   const descU = new Uint32Array(packed.descriptors);
+  const validatedRanges = new Set<string>();
   for (let i = 0; i < packed.count; i++) {
     const o = i * MESH_PLACEMENT_STRIDE_WORDS;
     const svOff = descU[o + 1]!, siOff = descU[o + 2]!, svCnt = descU[o + 3]!, triCnt = descU[o + 5]!;
+    const idxEnd = siOff + triCnt * 3;
     if (svOff + svCnt > maxPosVerts || svOff + svCnt > maxNormVerts
-      || siOff + triCnt * 3 > srcIndices.length || (triCnt > 0 && svCnt === 0)) {
+      || idxEnd > srcIndices.length || (triCnt > 0 && svCnt === 0)) {
       throw new RangeError(`MeshPlacementInstance ${i} source range exceeds input typed arrays`);
+    }
+    const rangeKey = `${siOff}:${triCnt}:${svCnt}`;
+    if (triCnt > 0 && !validatedRanges.has(rangeKey)) {
+      for (let j = siOff; j < idxEnd; j++) {
+        if (srcIndices[j]! >= svCnt) {
+          throw new RangeError(`MeshPlacementInstance ${i} local index ${srcIndices[j]} out of range [0, ${svCnt})`);
+        }
+      }
+      validatedRanges.add(rangeKey);
     }
   }
   const totalTris = Math.floor(packed.totalIndices / 3);

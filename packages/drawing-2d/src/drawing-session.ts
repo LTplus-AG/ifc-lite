@@ -33,6 +33,7 @@ import { HiddenLineClassifier } from './hidden-line.js';
 import { mergeDrawingLines } from './line-merger.js';
 import type { GPUSectionCutter } from './gpu-section-cutter.js';
 import { clipMeshToProjectionWindow } from './projection-clip.js';
+import { dropInsideCutFaces } from './cut-face-occlusion.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
 
@@ -234,6 +235,10 @@ export class DrawingSession {
       allLines = [...cutLines, ...classifiedLines, ...passthrough];
       this.report('hidden', 1);
     }
+
+    // A cut face hides what lies behind it, though the depth raster has no face on the plane: the parts of a projected, hidden or
+    // overhead line strictly inside a cut face are left out instead of drawn over the cut fill, with or without hidden-line removal.
+    allLines = dropInsideCutFaces(allLines, cutPolygons);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Line merging

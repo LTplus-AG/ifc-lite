@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { readPhotorealStatus, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
+import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 import { registerAgentCommandHost } from '@/lib/agent-bridge/command-host';
 import { useAgentBridgeState } from '@/lib/agent-bridge/state';
 import { useInlineSearchHost } from './inline-search-focus';
@@ -142,7 +142,8 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
   }, [open, initialQuery]);
 
   // Retain export ownership while closed without following invisible command prerequisites.
-  const renderStatus = useSyncExternalStore(subscribePhotoreal, readPhotorealStatus, readPhotorealStatus);
+  // A start on its way reads as on: pressing it then stops.
+  const renderStatus = useSyncExternalStore(subscribePhotoreal, photorealRequested, photorealRequested);
   const copyClipboard = useSyncExternalStore(subscribeCopyClipboard, readCopyClipboard, readCopyClipboard);
   const historyDenial = useTransientMutationDenialReason();
   const prerequisites = useViewerStore(useShallow(s =>
@@ -175,7 +176,7 @@ export function CommandPalette({ open, onOpenChange, surfaceContext, initialQuer
     extensionHostIsCurrent: () => currentExtensionHost.current === extensionHost,
     canEditInSession,
     cesiumAvailable,
-    renderActive: renderStatus === 'on',
+    renderActive: renderStatus,
     activateRightPanel,
     activateBottomPanel,
     runExport,

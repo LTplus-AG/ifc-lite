@@ -22,7 +22,7 @@ parts are unit-tested by `flag-qualify.test.mjs`, which CI runs with the other
 ## Flag sets
 
 `--flags` takes a registry flag id, a preset or a spec. A flag id
-(`gpuInstancing`, `compactGeom`, ...) sets the URL param and the global of its
+(`gpuInstancing`, `hugeGeometry`, ...) sets the URL param and the global of its
 inline `bindings` in `apps/viewer/src/lib/perf/flags.ts` to `1`, so a new flag
 needs no edit here. The preset `drawStream-full` adds the draw stream's arenas and HLOD (URL params only, so the unit stage skips it). A spec
 is `name=value,...`: a `__IFC_LITE_*` name sets that page global (JSON value,

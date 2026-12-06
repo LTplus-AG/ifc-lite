@@ -4,8 +4,9 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlane } from '@ifc-lite/renderer';
-import { PhotorealContentWatch, photorealBlocker, photorealContentKey } from './photoreal-watch';
+import { hasPhotorealEntity, PhotorealContentWatch, photorealBlocker, photorealContentKey } from './photoreal-watch';
 
 const plane = (enabled: boolean): SectionPlane => ({ axis: 'down', position: 50, enabled } as SectionPlane);
 
@@ -67,5 +68,55 @@ describe('photorealBlocker world context', () => {
     assert.equal(photorealBlocker({}, true), 'world');
     assert.equal(photorealBlocker({ sectionPlane: plane(true) }, true), 'world');
     assert.equal(photorealBlocker({}, false), null);
+  });
+});
+
+describe('PhotorealContentWatch effective visibility (#12609)', () => {
+  it('keeps the image when the edit hides an element the isolation already hides', () => {
+    const watch = new PhotorealContentWatch();
+    const isolatedIds = new Set([1]);
+    watch.update({ hiddenIds: new Set(), isolatedIds }, 7, () => true);
+    assert.equal(watch.update({ hiddenIds: new Set([2]), isolatedIds }, 7, () => true), true);
+  });
+
+  it('drops the image when the edit hides an isolated element', () => {
+    const watch = new PhotorealContentWatch();
+    const isolatedIds = new Set([1]);
+    watch.update({ hiddenIds: new Set(), isolatedIds }, 7, () => true);
+    assert.equal(watch.update({ hiddenIds: new Set([1]), isolatedIds }, 7, () => true), false);
+  });
+
+  it('keeps the image when isolation drops an element that is hidden anyway', () => {
+    const watch = new PhotorealContentWatch();
+    const hiddenIds = new Set([2]);
+    watch.update({ hiddenIds, isolatedIds: new Set([1, 2]) }, 7, () => true);
+    assert.equal(watch.update({ hiddenIds, isolatedIds: new Set([1]) }, 7, () => true), true);
+  });
+});
+
+describe('hasPhotorealEntity (#12609)', () => {
+  const piece = (fields: Partial<MeshData>): MeshData => ({
+    expressId: 5, positions: new Float32Array(9), normals: new Float32Array(9), indices: new Uint32Array(3), color: [1, 1, 1, 1], ...fields,
+  });
+  const scene = (pieces: MeshData[]) => ({
+    hasMeshData: () => pieces.length > 0,
+    isInstancedEntity: () => false,
+    getMeshDataPieceList: () => pieces,
+    getMeshDataPieces: () => assert.fail('extracts merged geometry for a metadata check'),
+  });
+  const space = () => 'IFCSPACE';
+
+  it('reads stored piece types without extracting merged batches', () => {
+    assert.equal(hasPhotorealEntity(scene([piece({ ifcType: 'IfcWall' })]), 5, space), true);
+    assert.equal(hasPhotorealEntity(scene([piece({ ifcType: 'IfcSpace' })]), 5, space), false);
+  });
+
+  it('ignores the representative type of a merged batch', () => {
+    const merged = piece({ ifcType: 'IfcWall', entityIds: new Uint32Array([5, 5, 5]) });
+    assert.equal(hasPhotorealEntity(scene([merged]), 5, space), false);
+  });
+
+  it('counts any owner whose own type Render traces', () => {
+    assert.equal(hasPhotorealEntity(scene([piece({ ifcType: 'IfcSpace' })]), 5, () => 'IFCWALL'), true);
   });
 });

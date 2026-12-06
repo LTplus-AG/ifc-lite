@@ -26,7 +26,7 @@ export interface PhotorealStats {
   presentedSceneRevision: number;
   collectMs: number;
   firstSampleMs: number | null;
-  /** Last settle → denoised image on screen, ms. */
+  /** Last change of the traced view (a camera stop, light, quality, the first trace) → finished image, ms. */
   settleToSmoothMs: number | null;
   /** True while the tracer is paused for navigation. */
   paused: boolean;

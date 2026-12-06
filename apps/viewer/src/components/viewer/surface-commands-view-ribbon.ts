@@ -9,10 +9,28 @@ import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
 import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
+import {
+  clearPhotorealPanelOpening, notePhotorealPanelOpening, photorealPanelOpening, photorealPanelShown, photorealRequested, requestPhotorealStart, stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteAndRibbon = ['palette', 'ribbon'] as const;
+
+/**
+ * Mark Render as opening until its panel mounts (its hold clears the mark)
+ * or, before that, the right pane moves on or the sidebar collapses, so a
+ * stale mark never turns the next press into Stop.
+ */
+function markOpeningUntilShownOrGone(): void {
+  notePhotorealPanelOpening();
+  const unsubscribe = useViewerStore.subscribe((state) => {
+    const renderInDrawnPane = state.sidebarMode === 'expanded'
+      && (state.sidebarActivePanel === 'render' || state.sidebarSecondaryPanel === 'render');
+    if (photorealPanelOpening() && renderInDrawnPane) return;
+    clearPhotorealPanelOpening();
+    unsubscribe();
+  });
+}
 
 const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 
@@ -44,8 +62,42 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Render,
     surfaces: paletteAndRibbon,
     enabled: alwaysEnabled,
+    // One press renders: it opens the Render panel, which starts tracing as
+    // it appears (a panel already shown but stopped starts again). While
+    // rendering, or while a start is on its way, it stops and gives the right
+    // pane back: to Properties, or by closing the lower split half when
+    // Render sits there. Only a shown panel starts, so switching away
+    // before it appears leaves nothing tracing.
     run: ({ surface }) => {
-      useViewerStore.getState().toggleWorkspacePanel('render', surface);
+      const store = useViewerStore.getState();
+      // Hand back whichever right-pane slot Render holds: the lower split
+      // half closes, the main slot returns to Properties.
+      const handBack = () => {
+        if (store.sidebarSecondaryPanel === 'render') store.setSidebarSecondaryPanel(null);
+        else if (store.sidebarActivePanel === 'render') store.showWorkspacePanel('properties');
+      };
+      if (photorealRequested()) {
+        stopPhotorealLazily();
+        handBack();
+        return;
+      }
+      if (photorealPanelShown()) {
+        void requestPhotorealStart();
+        return;
+      }
+      // Render holds a slot in the drawn pane without its panel mounted (the
+      // no-model prompt, or a panel still loading from the rail): the press
+      // closes it. In a collapsed sidebar the slot is not on screen, so the
+      // press opens Render instead of handing back an invisible slot.
+      const paneDrawn = store.sidebarMode === 'expanded';
+      if (paneDrawn && (store.sidebarActivePanel === 'render' || store.sidebarSecondaryPanel === 'render')) {
+        handBack();
+        return;
+      }
+      store.showWorkspacePanel('render', surface);
+      // Without a model the pane shows the no-model prompt, not the panel,
+      // so nothing will start: no opening mark to cancel.
+      if (store.models.size > 0) markOpeningUntilShownOrGone();
     },
   },
   {

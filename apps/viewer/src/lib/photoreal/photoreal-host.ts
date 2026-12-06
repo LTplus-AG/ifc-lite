@@ -24,7 +24,7 @@ import type { PhotorealBlocker } from './photoreal-watch.js';
 import {
   getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings,
 } from './photoreal-settings-store.js';
-import { photorealActive, publishPhotorealStatus } from './photoreal-state.js';
+import { cancelPhotorealStartRequest, photorealActive, publishPhotorealStatus } from './photoreal-state.js';
 
 export { photorealActive, photorealAvailable, subscribePhotoreal } from './photoreal-state.js';
 
@@ -125,6 +125,7 @@ export function startPhotoreal(): Promise<void> {
 }
 
 export function stopPhotoreal(): void {
+  cancelPhotorealStartRequest();
   generation++;
   starting = null;
   unsubscribeSettings?.();

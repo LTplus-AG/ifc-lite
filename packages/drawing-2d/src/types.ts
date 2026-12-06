@@ -162,6 +162,15 @@ export interface DrawingLine {
    * along the 2D line per sample; omitted means constant depth.
    */
   depthEnd?: number;
+  /**
+   * `depth` is the NEAREST extent of the element's own source (a profile
+   * extrusion or a projected outline), not this edge's own depth. Another part
+   * of the same element in front of it (a window's sash or glazing, #12711) is
+   * then not an occluder, so hidden-line removal tests the edge against other
+   * elements only. Lines carrying true per-edge depth omit it and are hidden
+   * by their own element's surfaces as well.
+   */
+  nearestExtent?: true;
 }
 
 /** A polygon from section cut (used for hatching) */

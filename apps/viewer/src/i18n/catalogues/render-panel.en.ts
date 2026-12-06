@@ -9,13 +9,14 @@
  * The panel's name on the rail is eager (`ribbon.view.render`).
  */
 export const renderPanelEn = {
-  'renderPanel.toggle': 'Render mode',
+  'renderPanel.start': 'Render',
+  'renderPanel.stop': 'Stop',
   'renderPanel.close': 'Close the Render panel',
 
-  'renderPanel.status.off': 'Render mode is off. Turn it on to trace the current view.',
+  'renderPanel.status.off': 'Rendering is stopped. Press Render to trace the current view.',
   'renderPanel.status.unavailable': 'Render mode needs the 3D view. Open a model to use it.',
   'renderPanel.status.preparing': 'Preparing the scene…',
-  'renderPanel.status.paused': 'Paused while you move the view.',
+  'renderPanel.status.previewing': 'Live preview: refines when you stop moving.',
   'renderPanel.status.rendering': 'Tracing: {samples} of {total} samples',
   'renderPanel.status.denoising': 'Smoothing the image…',
   'renderPanel.status.ready': 'Finished.',

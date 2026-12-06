@@ -9,6 +9,8 @@ import type { PhotorealHdri } from './photoreal-settings-store.js';
 
 export interface PhotorealWorkerView {
   revision: number;
+  /** Changes with everything but the camera: scene, trace settings, sun, HDRI and size. */
+  epoch: string;
   camera: ViewerCameraSnapshot;
   sun: [number, number, number];
   settings: PhotorealSettings;

@@ -5,12 +5,13 @@
 import type { Catalogue } from '../../registry';
 
 export const renderPanelFr = {
-  "renderPanel.toggle": "Mode rendu",
+  "renderPanel.start": "Rendu",
+  "renderPanel.stop": "Arrêter",
   "renderPanel.close": "Fermer le panneau Rendu",
-  "renderPanel.status.off": "Le mode rendu est désactivé. Activez-le pour calculer la vue actuelle.",
+  "renderPanel.status.off": "Le rendu est arrêté. Appuyez sur Rendu pour calculer la vue actuelle.",
   "renderPanel.status.unavailable": "Le mode rendu a besoin de la vue 3D. Ouvrez un modèle pour l’utiliser.",
   "renderPanel.status.preparing": "Préparation de la scène…",
-  "renderPanel.status.paused": "En pause pendant que vous déplacez la vue.",
+  "renderPanel.status.previewing": "Aperçu en direct : s’affine dès que vous arrêtez de bouger.",
   "renderPanel.status.rendering": "Calcul : {samples} échantillons sur {total}",
   "renderPanel.status.denoising": "Lissage de l’image…",
   "renderPanel.status.ready": "Terminé.",

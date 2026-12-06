@@ -4,7 +4,9 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { orthoPullback } from './photoreal-camera';
+import type { Renderer } from '@ifc-lite/renderer';
+import { applyViewerCamera, orthoPullback, readViewerCamera } from './photoreal-camera';
+import { DEFAULT_PHOTOREAL_SETTINGS } from './photoreal-settings';
 import { PhotorealCamera } from './photoreal-projection';
 
 const box = { min: [-10, -10, -10] as [number, number, number], max: [10, 10, 10] as [number, number, number] };
@@ -57,5 +59,45 @@ describe('two-point Render perspective (#12386)', () => {
     const orthographic = camera.clone().getProjectionMatrix();
     camera.shiftX = camera.shiftY = 0;
     assert.deepEqual(orthographic, camera.getProjectionMatrix());
+  });
+});
+
+describe('readViewerCamera key (#12609)', () => {
+  const renderer = (projection: 'perspective' | 'orthographic', fovDeg: number, orthoSize: number, shiftX = 0) => Object.assign(Object.create(null) as Renderer, {
+    getCamera: () => ({
+      getPosition: () => ({ x: 0, y: 0, z: 10 }),
+      getTarget: () => ({ x: 0, y: 0, z: 0 }),
+      getUp: () => ({ x: 0, y: 1, z: 0 }),
+      getFOV: () => (fovDeg * Math.PI) / 180,
+      getProjectionMode: () => projection,
+      getOrthoSize: () => orthoSize,
+      getAspect: () => 1.5,
+      getActiveLensShift: () => ({ x: shiftX, y: 0 }),
+    }),
+  });
+  const key = (...args: Parameters<typeof renderer>) => readViewerCamera(renderer(...args)).key;
+
+  it('ignores the field the active projection does not use, so a finished image stays valid', () => {
+    assert.equal(key('perspective', 45, 2), key('perspective', 45, 9));
+    assert.equal(key('orthographic', 45, 2), key('orthographic', 60, 2));
+    assert.equal(key('orthographic', 45, 2, 0.2), key('orthographic', 45, 2), 'lens shift is perspective-only');
+  });
+
+  it('still changes with the field the active projection uses', () => {
+    assert.notEqual(key('perspective', 45, 2), key('perspective', 60, 2));
+    assert.notEqual(key('perspective', 45, 2, 0.2), key('perspective', 45, 2));
+    assert.notEqual(key('orthographic', 45, 2), key('orthographic', 45, 9));
+    assert.notEqual(key('perspective', 45, 45), key('orthographic', 45, 45));
+  });
+
+  it('leaves perspective-only camera fields alone in ortho, so editing them commits nothing', () => {
+    const camera = new PhotorealCamera({ projection: 'perspective', fov: 45 });
+    const settings = { ...DEFAULT_PHOTOREAL_SETTINGS, depthOfField: true, focus: 'manual' as const };
+    const apply = (focusDistance: number, shiftX: number) => {
+      applyViewerCamera(readViewerCamera(renderer('orthographic', 60, 2, shiftX)), [0, 0, 0], box, camera, { ...settings, focusDistance });
+      return { fov: camera.fov, fStop: camera.fStop, focusDistance: camera.focusDistance, shiftX: camera.shiftX };
+    };
+    assert.deepEqual(apply(3, 0.1), apply(8, 0.4));
+    assert.equal(camera.fStop, 0);
   });
 });

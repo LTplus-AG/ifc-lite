@@ -10,6 +10,8 @@
 //! Run: `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity`
 //! (wired into .github/workflows/determinism.yml).
 //! Report: rust/geometry/tests/wasm32_op_parity/REPORT.md
+//! No CSG accept-gate cfg here (unlike the native file): ifc-lite-wasm
+//! forwards neither `csg_manifold_gate` nor `csg_topology_gate`.
 #![cfg(target_arch = "wasm32")]
 
 #[path = "../../geometry/tests/wasm32_op_parity/cases.rs"]

@@ -13,6 +13,7 @@
 
 use ifc_lite_core::hash::Fnv1a64;
 use ifc_lite_core::{build_entity_index, EntityDecoder};
+use ifc_lite_testkit::step::step_file;
 use ifc_lite_geometry::kernel::{budget, mesh_bridge};
 use ifc_lite_geometry::{
     extrude_profile, BoolFailureReason, ClippingProcessor, GeometryRouter, GroupCut, Matrix4, Mesh, Plane, Point2,
@@ -263,13 +264,19 @@ fn revolve_cases(out: &mut String) {
         ("circle_full", "IFCCIRCLEPROFILEDEF(.AREA.,'c',#3,0.1)", "6.283185307179586"),
     ];
     for (name, profile, angle) in solids {
-        let ifc = format!(
-            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('r.ifc','',(''),(''),'','','');\n\
-             FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
-             #1={profile};\n#2=IFCCARTESIANPOINT((0.,0.));\n#3=IFCAXIS2PLACEMENT2D(#2,$);\n\
-             #4=IFCCARTESIANPOINT((0.,1.,0.));\n#5=IFCDIRECTION((1.,0.,0.));\n#6=IFCAXIS1PLACEMENT(#4,#5);\n\
-             #7=IFCCARTESIANPOINT((0.,0.,0.));\n#8=IFCAXIS2PLACEMENT3D(#7,$,$);\n\
-             #10=IFCREVOLVEDAREASOLID(#1,#8,#6,{angle});\nENDSEC;\nEND-ISO-10303-21;\n"
+        let ifc = step_file(
+            "IFC4",
+            &[
+                format!("#1={profile};"),
+                "#2=IFCCARTESIANPOINT((0.,0.));".into(),
+                "#3=IFCAXIS2PLACEMENT2D(#2,$);".into(),
+                "#4=IFCCARTESIANPOINT((0.,1.,0.));".into(),
+                "#5=IFCDIRECTION((1.,0.,0.));".into(),
+                "#6=IFCAXIS1PLACEMENT(#4,#5);".into(),
+                "#7=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+                "#8=IFCAXIS2PLACEMENT3D(#7,$,$);".into(),
+                format!("#10=IFCREVOLVEDAREASOLID(#1,#8,#6,{angle});"),
+            ],
         );
         let mut decoder = EntityDecoder::with_index(&ifc, build_entity_index(&ifc));
         let entity = decoder.decode_by_id(10).expect("decode IfcRevolvedAreaSolid");

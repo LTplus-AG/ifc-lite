@@ -5,12 +5,13 @@
 import type { Catalogue } from '../../registry';
 
 export const renderPanelRu = {
-  "renderPanel.toggle": "Режим рендера",
+  "renderPanel.start": "Рендер",
+  "renderPanel.stop": "Стоп",
   "renderPanel.close": "Закрыть панель «Рендер»",
-  "renderPanel.status.off": "Режим рендера выключен. Включите его, чтобы рассчитать текущий вид.",
+  "renderPanel.status.off": "Рендер остановлен. Нажмите «Рендер», чтобы рассчитать текущий вид.",
   "renderPanel.status.unavailable": "Для режима рендера нужен 3D-вид. Откройте модель, чтобы им воспользоваться.",
   "renderPanel.status.preparing": "Подготовка сцены…",
-  "renderPanel.status.paused": "Пауза, пока вы перемещаете вид.",
+  "renderPanel.status.previewing": "Живой предпросмотр: уточняется, когда вы останавливаетесь.",
   "renderPanel.status.rendering": "Расчёт: {samples} из {total} сэмплов",
   "renderPanel.status.denoising": "Сглаживание изображения…",
   "renderPanel.status.ready": "Готово.",

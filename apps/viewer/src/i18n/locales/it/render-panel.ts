@@ -5,12 +5,13 @@
 import type { Catalogue } from '../../registry';
 
 export const renderPanelIt = {
-  "renderPanel.toggle": "Modalità render",
+  "renderPanel.start": "Render",
+  "renderPanel.stop": "Ferma",
   "renderPanel.close": "Chiudi il pannello Render",
-  "renderPanel.status.off": "La modalità render è disattivata. Attivala per calcolare la vista corrente.",
+  "renderPanel.status.off": "Il render è fermo. Premi Render per calcolare la vista corrente.",
   "renderPanel.status.unavailable": "La modalità render richiede la vista 3D. Apri un modello per usarla.",
   "renderPanel.status.preparing": "Preparazione della scena…",
-  "renderPanel.status.paused": "In pausa mentre muovi la vista.",
+  "renderPanel.status.previewing": "Anteprima dal vivo: si affina quando smetti di muoverti.",
   "renderPanel.status.rendering": "Calcolo: {samples} campioni su {total}",
   "renderPanel.status.denoising": "Pulizia dell’immagine…",
   "renderPanel.status.ready": "Completato.",

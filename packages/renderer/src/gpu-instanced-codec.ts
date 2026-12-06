@@ -95,24 +95,31 @@ export class InstancedUploadBatch {
       submitted = false;
       releaseTopologyDict(this.device);
     } finally {
-      this.disposeStaging(submitted);
+      this.disposeStaging(submitted, false);
     }
   }
 
-  private disposeStaging(submitted: boolean): void {
-    for (const b of this.transient) b.destroy();
-    for (const b of this.retired) b.destroy();
-    this.transient.length = 0;
-    this.retired.length = 0;
-    if (submitted) {
-      for (const fn of this.onCommitted) fn();
-    } else {
-      for (let i = this.onSubmitFailed.length - 1; i >= 0; i--) this.onSubmitFailed[i]!();
-    }
-    this.onCommitted.length = 0;
-    this.onSubmitFailed.length = 0;
+  private disposeStaging(submitted: boolean, rethrow = true): void {
+    const transient = this.transient.splice(0);
+    const retired = this.retired.splice(0);
+    const committed = this.onCommitted.splice(0);
+    const failed = this.onSubmitFailed.splice(0);
     this.encoder = null;
     this.encoded = false;
+    for (const b of transient) b.destroy();
+    for (const b of retired) b.destroy();
+    let firstErr: unknown;
+    let hasErr = false;
+    if (submitted) {
+      for (const fn of committed) {
+        try { fn(); } catch (err) { if (!hasErr) { firstErr = err; hasErr = true; } }
+      }
+    } else {
+      for (let i = failed.length - 1; i >= 0; i--) {
+        try { failed[i]!(); } catch (err) { if (!hasErr) { firstErr = err; hasErr = true; } }
+      }
+    }
+    if (hasErr && rethrow) throw firstErr;
   }
 }
 

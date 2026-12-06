@@ -719,6 +719,25 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(mock.getSubmits(), 1, 'flushes encoder so template 1 already in scene does not draw zeroed buffers');
   });
 
+  it('does not double-submit or double-register templates when a post-submit commit callback throws', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    const pool = scene['instancePool'] as unknown as { ensure: (d: GPUDevice) => unknown };
+    const origEnsure = pool.ensure.bind(pool);
+    let ensureCalls = 0;
+    pool.ensure = (d: GPUDevice) => {
+      if (++ensureCalls === 2) throw new Error('boom-commit-2');
+      return origEnsure(d);
+    };
+    assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(2, 3, false), 0), /boom-commit-2/);
+    assert.equal(mock.getSubmits(), 1, 'does not re-submit encoder inside abort() after finish() already submitted');
+    assert.equal(scene['instancedTemplates'].length, 2, 'registers each submitted template once without duplicating template 1');
+    assert.equal(scene['instancedTemplates'].filter((t) => t !== undefined).length, 2, 'no duplicate template slots');
+    // Verify template 1 entity has exactly 1 occurrence (not duplicated by a second commit pass).
+    const firstEid = 1000;
+    assert.equal(scene['instancedEntityMap'].get(firstEid)?.length, 1, 'template 1 entity registered exactly once');
+  });
+
   it('extends georeferenced keyed RTE anchor buffers in O(appended) without full re-upload', () => {
     const mock = createComputeMockDevice();
     const capacity = 16;

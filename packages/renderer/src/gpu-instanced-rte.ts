@@ -257,7 +257,7 @@ export function extendGpuRteStreamCache(
   appended: number,
 ): boolean {
   const nextCount = first + appended;
-  if (appended <= 0 || cache.device !== device || !cache.ownsAnchorBuffer || cache.strideWords !== 6 || nextCount > cache.capacity) {
+  if (appended <= 0 || first !== cache.count || cache.device !== device || !cache.ownsAnchorBuffer || cache.strideWords !== 6 || nextCount > cache.capacity) {
     return false;
   }
   const tail = new Float32Array(appended * 6);

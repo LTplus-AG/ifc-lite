@@ -56,6 +56,13 @@ describe('mergeCommand conversion pre-check (#12710)', () => {
     await expect(stat(out)).rejects.toThrow();
   });
 
+  it('refuses a trailing valueless --schema flag without writing output', async () => {
+    const { a, b, out } = await setup('');
+    await expect(mergeCommand([a, b, '--out', out, '--schema'])).rejects.toThrow(EXIT);
+    expect(stderr).toContain('--schema requires a value: one of IFC2X3, IFC4, IFC4X3, IFC5');
+    await expect(stat(out)).rejects.toThrow();
+  });
+
   it('still merges into IFC2X3 what converts, and into IFC4 the face set itself', async () => {
     const plain = await setup('');
     await mergeCommand([plain.a, plain.b, '--schema', 'IFC2X3', '--out', plain.out]);

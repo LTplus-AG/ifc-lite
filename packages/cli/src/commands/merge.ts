@@ -35,6 +35,9 @@ export async function mergeCommand(args: string[]): Promise<void> {
   if (!outPath) fatal('--out is required: ifc-lite merge <file1.ifc> <file2.ifc> --out merged.ifc');
 
   // Read as convert reads it, so a lowercase value is neither passed on nor let past the pre-check (#12710).
+  if (hasFlag(args, '--schema') && getFlag(args, '--schema') === undefined) {
+    fatal(`--schema requires a value: one of ${MERGE_SCHEMAS.join(', ')}`);
+  }
   const schema = getFlag(args, '--schema')?.toUpperCase();
   if (schema !== undefined && !isMergeSchema(schema)) fatal(`--schema must be one of: ${MERGE_SCHEMAS.join(', ')}`);
   const jsonOutput = hasFlag(args, '--json');

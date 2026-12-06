@@ -205,6 +205,15 @@ describe('beginEarlyGeometryScout', () => {
         // At stream complete, clearProvisionalIfActive must NOT wipe the completed model flat geometry.
         scout3.clearProvisionalIfActive(() => {}, true);
         assert.equal(flatClears, clearsBefore, 'completed authoritative model flat geometry is preserved');
+
+        // 4. Direct GPU upload cleared directly via clearProvisionalIfActive (before supersede) must also drop GPU ownership.
+        const scout4 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+        assert.ok(scout4);
+        scout4.attach({ modelId: 'm4', fileName: 'instanced-only.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout before clearProvisionalIfActive');
+        scout4.clearProvisionalIfActive(() => {}, true);
+        assert.equal(hasGpuScoutOwner(), false, 'clearProvisionalIfActive clears both slot refs and GPU scout ownership');
       } finally {
         setGlobalRendererRef(null);
       }

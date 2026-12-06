@@ -860,7 +860,7 @@ export class Renderer {
         // Latched: only the current device's `device.lost` signal is a replacement loss; anything else is a duplicate report.
         if (this.deviceLost) { if (options.fromDevicePromise) { this.deviceLossSequence++; this.recovery.replacementLostInfo = info; } return; }
         this.deviceLossSequence++;
-        this.deviceLost = true; cancelRendererColorFrame(this);
+        this.deviceLost = true; cancelRendererColorFrame(this); cancelDeferredQuantizedProbe(this.recoveryHost());
         releaseRendererGpuTiming(this);
         this.recovery.lostReferenceImages = this.referenceImages.hasImages();
         this.referenceImages.destroy();

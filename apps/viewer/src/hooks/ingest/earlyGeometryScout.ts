@@ -195,7 +195,9 @@ export function startEarlyGeometryScout(
       });
     },
     clearProvisionalIfActive(setGeometryResult, preserveInstanced = false) {
-      const owned = clearScoutSlotsForOwner(owner) || clearGpuScoutOwnership(owner);
+      const clearedSlots = clearScoutSlotsForOwner(owner);
+      const clearedGpu = clearGpuScoutOwnership(owner);
+      const owned = clearedSlots || clearedGpu;
       if (!provisionalActive && !uploadedToGpu && !mirroredToStore && !owned) return;
       const hadStore = mirroredToStore;
       superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false;

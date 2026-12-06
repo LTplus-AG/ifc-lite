@@ -80,8 +80,10 @@ export function enableRendererQuantizedBatches(host: RendererRecoveryHost): Prom
   const deferred = deferredProbes.get(host);
   if (deferred) { deferredProbes.delete(host); deferred.release(); }
   let settled = false;
+  let active = true;
   const finishDeferred = (ok: boolean) => { if (!settled) { settled = true; deferred?.resolve(ok); } };
-  const promise = (async (): Promise<boolean> => {
+  const entry: ActiveQuantizedProbe = { pipeline, generation, lossSequence, promise: Promise.resolve(false) };
+  entry.promise = (async (): Promise<boolean> => {
     try {
       const ok = await pipeline.ensureQuantizedPipelines();
       if (host.pipeline !== pipeline || host.initGeneration !== generation
@@ -97,11 +99,12 @@ export function enableRendererQuantizedBatches(host: RendererRecoveryHost): Prom
       finishDeferred(ok);
       return ok;
     } finally {
-      if (activeProbes.get(host)?.promise === promise) activeProbes.delete(host);
+      active = false;
+      if (activeProbes.get(host) === entry) activeProbes.delete(host);
       finishDeferred(false);
       settle();
     }
   })();
-  activeProbes.set(host, { pipeline, generation, lossSequence, promise });
-  return promise;
+  if (active) activeProbes.set(host, entry);
+  return entry.promise;
 }

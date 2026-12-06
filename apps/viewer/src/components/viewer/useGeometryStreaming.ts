@@ -36,6 +36,7 @@ import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } 
 import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { computeBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
+import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 
 let linearFitHintShown = false;
 
@@ -164,18 +165,16 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       const pipeline = renderer.getPipeline();
       const scene = renderer.getScene();
       if (!device || !pipeline || !scene.hasQueuedMeshes()) return;
-      const waitingOnQuantized = scene.hasCompactQueued?.() === true && scene.quantizedBatchesPending;
-      if (waitingOnQuantized) void renderer.enableQuantizedBatches();
-      // Hidden tab: nobody can be navigating. If the tab turned visible before this
-      // timer fired, keep the short slice as if the user were (#6436).
       const flushed = runGpuUpload('flushPending:pump', () => flushPlacementGeometry(scene, device, pipeline, !globalThis.document?.hidden)) ?? false;
       if (flushed) {
         notifyGeometryUploadedToGpu();
         renderer.clearCaches();
         renderer.requestRender();
+      } else if (scene.hasQueuedMeshes() && isQuantizedEnabled()) {
+        void renderer.enableQuantizedBatches();
       }
       if (scene.hasQueuedMeshes()) {
-        ensureQueuePump(waitingOnQuantized ? 16 : 0);
+        ensureQueuePump(flushed ? 0 : 16);
       }
     }, delayMs);
   };

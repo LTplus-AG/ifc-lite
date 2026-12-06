@@ -8,57 +8,33 @@
  * {@link exportNativeIfcxToStep}.
  */
 
-import {
-  escapeStepString,
-  formatStepReal,
-  getEntitiesIfc4Express,
-  type IfcEntityInfo,
-} from '@ifc-lite/data';
+import { escapeStepString, formatStepReal, getEntitiesIfc4Express, type IfcEntityInfo } from '@ifc-lite/data';
 import { isValidIfcGuid, isValidUuid, uuidToIfcGuid } from '@ifc-lite/encoding';
 import { ATTR, blake3Digest, isTypedPropertyValue, type ComposedNode } from '@ifc-lite/ifcx';
 
-export interface Ifc4ClassInfo {
-  stepType: string;
-  attrCount: number;
-  isSpatial: boolean;
-}
-
-export interface ExactTriangleMesh {
-  points: number[][];
-  faceVertexIndices: number[];
-}
-
+export interface Ifc4ClassInfo { stepType: string; attrCount: number; isSpatial: boolean; }
+export interface ExactTriangleMesh { points: number[][]; faceVertexIndices: number[]; }
 export interface IfcxGeoref {
-  crsName: string;
-  Eastings: number;
-  Northings: number;
-  OrthogonalHeight: number;
-  XAxisAbscissa: number;
-  XAxisOrdinate: number;
-  Scale: number;
+  crsName: string; Eastings: number; Northings: number; OrthogonalHeight: number;
+  XAxisAbscissa: number; XAxisOrdinate: number; Scale: number;
 }
+type Mat4 = [
+  [number, number, number, number], [number, number, number, number],
+  [number, number, number, number], [number, number, number, number],
+];
 
 let ifc4ClassCache: Map<string, Ifc4ClassInfo> | undefined;
 
 export const STANDARD_CASE_BASE: Record<string, string> = {
-  IfcWallStandardCase: 'IfcWall',
-  IfcBeamStandardCase: 'IfcBeam',
-  IfcColumnStandardCase: 'IfcColumn',
-  IfcSlabStandardCase: 'IfcSlab',
-  IfcDoorStandardCase: 'IfcDoor',
-  IfcWindowStandardCase: 'IfcWindow',
-  IfcMemberStandardCase: 'IfcMember',
-  IfcPlateStandardCase: 'IfcPlate',
+  IfcWallStandardCase: 'IfcWall', IfcBeamStandardCase: 'IfcBeam', IfcColumnStandardCase: 'IfcColumn',
+  IfcSlabStandardCase: 'IfcSlab', IfcDoorStandardCase: 'IfcDoor', IfcWindowStandardCase: 'IfcWindow',
+  IfcMemberStandardCase: 'IfcMember', IfcPlateStandardCase: 'IfcPlate',
 };
 
-const SPATIAL_CLASSES: Record<string, number> = {
-  IfcSite: 14,
-  IfcBuilding: 12,
-  IfcBuildingStorey: 10,
-  IfcSpace: 11,
-};
+const SPATIAL_CLASSES: Record<string, number> = { IfcSite: 14, IfcBuilding: 12, IfcBuildingStorey: 10, IfcSpace: 11 };
+const MAX_IFC_TIMESTAMP = 2147483647;
 
-/** Concrete IFC4 IfcSpatialStructureElement and IfcElement subclasses safe for tessellated geometry. */
+/** Concrete IFC4 IfcSpatialStructureElement and non-feature IfcElement subclasses safe for tessellated geometry. */
 export function getIfc4ClassTable(): Map<string, Ifc4ClassInfo> {
   if (ifc4ClassCache) return ifc4ClassCache;
   const entities = getEntitiesIfc4Express();
@@ -84,31 +60,21 @@ export function getIfc4ClassTable(): Map<string, Ifc4ClassInfo> {
     if (e.attributes.length < 7) continue;
     table.set(e.name, { stepType: e.name.toUpperCase(), attrCount: e.attributes.length, isSpatial: false });
   }
-  ifc4ClassCache = table;
-  return table;
+  return (ifc4ClassCache = table);
 }
 
 export function deterministicGuid(seed: string, used: Set<string>): string {
-  if (isValidIfcGuid(seed) && !used.has(seed)) {
-    used.add(seed);
-    return seed;
-  }
+  if (isValidIfcGuid(seed) && !used.has(seed)) { used.add(seed); return seed; }
   if (isValidUuid(seed)) {
     const converted = uuidToIfcGuid(seed);
-    if (!used.has(converted)) {
-      used.add(converted);
-      return converted;
-    }
+    if (!used.has(converted)) { used.add(converted); return converted; }
   }
   for (let n = 0; ; n++) {
     const digest = blake3Digest(n === 0 ? seed : `${seed}#${n}`);
     const hex = (digest.startsWith('blake3:') ? digest.slice(7) : digest).slice(0, 32);
     const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
     const guid = uuidToIfcGuid(uuid);
-    if (!used.has(guid)) {
-      used.add(guid);
-      return guid;
-    }
+    if (!used.has(guid)) { used.add(guid); return guid; }
   }
 }
 
@@ -121,18 +87,22 @@ export function truncateLabel(value: string, maxChars = 255): string {
   return value.slice(0, end);
 }
 
-/** Serialize an unbounded `IfcText` attribute or `$`. */
-export function stepText(value: string | undefined): string {
-  return value !== undefined ? `'${escapeStepString(value)}'` : '$';
-}
+export const stepText = (value: string | undefined): string =>
+  value !== undefined ? `'${escapeStepString(value)}'` : '$';
 
-/** Serialize an `IfcLabel` / `IfcIdentifier` (`STRING(255)`) attribute or `$`. */
-export function stepLabel(value: string | undefined, maxChars = 255): string {
-  return value !== undefined ? `'${escapeStepString(truncateLabel(value, maxChars))}'` : '$';
-}
+export const stepLabel = (value: string | undefined, maxChars = 255): string =>
+  value !== undefined ? `'${escapeStepString(truncateLabel(value, maxChars))}'` : '$';
 
-export function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+export const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/** Normalize an ISO timestamp into a valid STEP `FILE_NAME` ISO-8601 stamp and bounded 32-bit `IfcTimeStamp`. */
+export function normalizeStepTimestamp(raw: string): { stamp: string; unixSec: number } {
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return { stamp: '1970-01-01T00:00:00', unixSec: 0 };
+  const unixSec = Math.min(MAX_IFC_TIMESTAMP, Math.max(0, Math.floor(parsed / 1000)));
+  const iso = new Date(parsed).toISOString();
+  const stamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(iso) ? iso.slice(0, 19) : '1970-01-01T00:00:00';
+  return { stamp, unixSec };
 }
 
 /** Whether a USD mesh can be stored losslessly as a native IFC4 IfcTriangulatedFaceSet. */
@@ -140,7 +110,7 @@ export function asExactTriangleMesh(value: unknown): ExactTriangleMesh | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const obj = value as Record<string, unknown>;
   const keys = Object.keys(obj);
-  if (keys.length !== 2 || !('points' in obj) || !('faceVertexIndices' in obj)) return null;
+  if (keys.length !== 2 || !Object.hasOwn(obj, 'points') || !Object.hasOwn(obj, 'faceVertexIndices')) return null;
   const { points, faceVertexIndices } = obj;
   if (!Array.isArray(points) || !Array.isArray(faceVertexIndices)) return null;
   if (points.length === 0 || faceVertexIndices.length === 0 || faceVertexIndices.length % 3 !== 0) return null;
@@ -159,13 +129,14 @@ export function asExactTriangleMesh(value: unknown): ExactTriangleMesh | null {
 }
 
 export function splitUtf16Safe(text: string, maxChars: number): string[] {
+  if (!Number.isInteger(maxChars) || maxChars < 1) throw new Error('maxChars must be a positive integer.');
   const chunks: string[] = [];
   let i = 0;
   while (i < text.length) {
     let end = Math.min(i + maxChars, text.length);
     if (end < text.length) {
       const code = text.charCodeAt(end - 1);
-      if (code >= 0xd800 && code <= 0xdbff) end--;
+      if (code >= 0xd800 && code <= 0xdbff && end - 1 > i) end--;
     }
     chunks.push(text.slice(i, end));
     i = end;
@@ -179,7 +150,7 @@ export function serializePropertyNominal(value: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'boolean') return `IFCBOOLEAN(${raw ? '.T.' : '.F.'})`;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    if (declaredType === 'IFCINTEGER' || (declaredType === undefined && Number.isInteger(raw) && Math.abs(raw) <= 2147483647)) {
+    if ((declaredType === 'IFCINTEGER' || declaredType === undefined) && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP) {
       return `IFCINTEGER(${raw})`;
     }
     return `IFCREAL(${formatStepReal(raw)})`;
@@ -211,35 +182,74 @@ export function readIfcxGeoreference(composed: Map<string, ComposedNode>): IfcxG
   return undefined;
 }
 
-/** Emit an `IfcLocalPlacement` from a composed node's `usd::xformop` 4x4 row-major matrix. */
+function readLocalMatrix(node: ComposedNode | undefined): Mat4 | undefined {
+  const m = (node?.attributes.get(ATTR.TRANSFORM) as { transform?: unknown } | undefined)?.transform;
+  if (!Array.isArray(m) || m.length !== 4) return undefined;
+  for (let r = 0; r < 4; r++) {
+    const row = m[r];
+    if (!Array.isArray(row) || row.length !== 4) return undefined;
+    for (let c = 0; c < 4; c++) if (typeof row[c] !== 'number' || !Number.isFinite(row[c])) return undefined;
+  }
+  return m as Mat4;
+}
+
+function mulMat4(a: Mat4, b: Mat4): Mat4 {
+  const out: number[][] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 4; c++) {
+      out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + a[r][3] * b[3][c];
+    }
+  }
+  return out as Mat4;
+}
+
+/** Compose ancestor `usd::xformop` 4x4 row-major matrices (`local * parent`) into a world transform. */
+export function resolveWorldMatrix(
+  path: string | undefined,
+  composed: Map<string, ComposedNode>,
+  parentPathOf: Map<string, string>,
+): Mat4 | undefined {
+  if (path === undefined) return undefined;
+  let acc: Mat4 | undefined;
+  const seen = new Set<string>();
+  let cur: string | undefined = path;
+  while (cur !== undefined && !seen.has(cur)) {
+    seen.add(cur);
+    const local = readLocalMatrix(composed.get(cur));
+    if (local) acc = acc ? mulMat4(acc, local) : local;
+    cur = parentPathOf.get(cur);
+  }
+  return acc;
+}
+
+/** Emit an `IfcLocalPlacement` from a composed 4x4 row-major world matrix (overflow-safe & reusing `originAxis`). */
 export function emitLocalPlacement(
-  node: ComposedNode | undefined,
+  mat: Mat4 | undefined,
   originPt: number,
   originAxis: number,
   emit: (body: string) => number,
 ): number {
-  const xform = node?.attributes.get(ATTR.TRANSFORM) as { transform?: unknown } | undefined;
-  const m = xform?.transform;
   let axisId = originAxis;
-  if (Array.isArray(m) && m.length === 4 && m.every((row) => Array.isArray(row) && row.length === 4)) {
-    const mat = m as number[][];
+  if (mat) {
     const tx = mat[3][0], ty = mat[3][1], tz = mat[3][2];
     const xx = mat[0][0], xy = mat[0][1], xz = mat[0][2];
     const zx = mat[2][0], zy = mat[2][1], zz = mat[2][2];
-    if ([tx, ty, tz, xx, xy, xz, zx, zy, zz].every((v) => typeof v === 'number' && Number.isFinite(v))) {
-      const locId = (tx === 0 && ty === 0 && tz === 0)
-        ? originPt
-        : emit(`IFCCARTESIANPOINT((${formatStepReal(tx)},${formatStepReal(ty)},${formatStepReal(tz)}));`);
+    if ([tx, ty, tz, xx, xy, xz, zx, zy, zz].every(Number.isFinite)) {
+      const atOrigin = tx === 0 && ty === 0 && tz === 0;
       const zLen = Math.hypot(zx, zy, zz);
       const xLen = Math.hypot(xx, xy, xz);
-      const cx = (zy * xz - zz * xy) / (zLen * xLen || 1);
-      const cy = (zz * xx - zx * xz) / (zLen * xLen || 1);
-      const cz = (zx * xy - zy * xx) / (zLen * xLen || 1);
-      if (zLen > 1e-9 && xLen > 1e-9 && Math.hypot(cx, cy, cz) > 1e-6) {
-        const zDir = emit(`IFCDIRECTION((${formatStepReal(zx / zLen)},${formatStepReal(zy / zLen)},${formatStepReal(zz / zLen)}));`);
-        const xDir = emit(`IFCDIRECTION((${formatStepReal(xx / xLen)},${formatStepReal(xy / xLen)},${formatStepReal(xz / xLen)}));`);
+      const nzx = zLen > 1e-9 ? zx / zLen : 0, nzy = zLen > 1e-9 ? zy / zLen : 0, nzz = zLen > 1e-9 ? zz / zLen : 0;
+      const nxx = xLen > 1e-9 ? xx / xLen : 0, nxy = xLen > 1e-9 ? xy / xLen : 0, nxz = xLen > 1e-9 ? xz / xLen : 0;
+      const crossMag = Math.hypot(nzy * nxz - nzz * nxy, nzz * nxx - nzx * nxz, nzx * nxy - nzy * nxx);
+      const isIdentityAxes = Math.abs(nzx) < 1e-12 && Math.abs(nzy) < 1e-12 && Math.abs(nzz - 1) < 1e-12
+        && Math.abs(nxx - 1) < 1e-12 && Math.abs(nxy) < 1e-12 && Math.abs(nxz) < 1e-12;
+      if (zLen > 1e-9 && xLen > 1e-9 && crossMag > 1e-6 && !isIdentityAxes) {
+        const locId = atOrigin ? originPt : emit(`IFCCARTESIANPOINT((${formatStepReal(tx)},${formatStepReal(ty)},${formatStepReal(tz)}));`);
+        const zDir = emit(`IFCDIRECTION((${formatStepReal(nzx)},${formatStepReal(nzy)},${formatStepReal(nzz)}));`);
+        const xDir = emit(`IFCDIRECTION((${formatStepReal(nxx)},${formatStepReal(nxy)},${formatStepReal(nxz)}));`);
         axisId = emit(`IFCAXIS2PLACEMENT3D(#${locId},#${zDir},#${xDir});`);
-      } else if (locId !== originPt) {
+      } else if (!atOrigin) {
+        const locId = emit(`IFCCARTESIANPOINT((${formatStepReal(tx)},${formatStepReal(ty)},${formatStepReal(tz)}));`);
         axisId = emit(`IFCAXIS2PLACEMENT3D(#${locId},$,$);`);
       }
     }
@@ -277,28 +287,19 @@ export function emitStyledTriangleFaceSet(
 /** Frame STEP header + DATA lines into a single UTF-8 `Uint8Array` in 2048-line chunks. */
 export function encodeStepDocument(lines: string[], stamp: string, author: string): Uint8Array {
   const headerLines = [
-    'ISO-10303-21;',
-    'HEADER;',
+    'ISO-10303-21;', 'HEADER;',
     "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
     `FILE_NAME('model.ifc',${stepLabel(stamp)},(${stepLabel(author)}),('ifc-lite'),'ifc-lite','ifc-lite','');`,
-    "FILE_SCHEMA(('IFC4'));",
-    'ENDSEC;',
-    'DATA;',
+    "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
   ];
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [encoder.encode(`${headerLines.join('\n')}\n`)];
-  for (let i = 0; i < lines.length; i += 2048) {
-    parts.push(encoder.encode(`${lines.slice(i, i + 2048).join('\n')}\n`));
-  }
+  for (let i = 0; i < lines.length; i += 2048) parts.push(encoder.encode(`${lines.slice(i, i + 2048).join('\n')}\n`));
   parts.push(encoder.encode('ENDSEC;\nEND-ISO-10303-21;\n'));
-
   let totalBytes = 0;
   for (const part of parts) totalBytes += part.byteLength;
   const content = new Uint8Array(totalBytes);
   let offset = 0;
-  for (const part of parts) {
-    content.set(part, offset);
-    offset += part.byteLength;
-  }
+  for (const part of parts) { content.set(part, offset); offset += part.byteLength; }
   return content;
 }

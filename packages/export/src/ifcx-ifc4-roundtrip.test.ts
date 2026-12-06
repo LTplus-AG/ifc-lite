@@ -3,205 +3,166 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { IfcParser } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { ATTR, composeIfcx, type IfcxFile } from '@ifc-lite/ifcx';
+import { ATTR, IFCLITE_ATTR, composeIfcx, type IfcxFile } from '@ifc-lite/ifcx';
 import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
 
-function makeNativeIfcx(): IfcxFile {
+const TRI = { points: [[0, 0, 0], [4.125, 0, 0], [4.125, 0, 3], [0, 0, 3]], faceVertexIndices: [0, 1, 2, 0, 2, 3] };
+
+async function parseStep(bytes: Uint8Array) {
+  return new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { disableWorkerScan: true });
+}
+
+function makeNativeIfcx(): IfcxFile & { customMeta: string } {
   const longName = `W${'a'.repeat(270)}`;
   const longProp = `Prop${'x'.repeat(260)}`;
   return {
-    header: {
-      id: 'native-ifcx-test',
-      ifcxVersion: 'ifcx_alpha',
-      dataVersion: '1.0.0',
-      author: 'test-author',
-      timestamp: '2026-06-01T12:00:00Z',
-    },
+    header: { id: 'native-ifcx-test', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'test-author', timestamp: '+099999-01-01T00:00:00Z' },
     imports: [{ uri: 'https://ifcx.dev/@standards.buildingsmart.org/ifc/core/ifc@v5a.ifcx' }],
-    schemas: {
-      'acme::custom::note': { value: { dataType: 'String' } },
-    },
+    schemas: { 'acme::custom::note': { value: { dataType: 'String' } } },
+    customMeta: 'kept-top-level',
     data: [
       {
-        path: 'proj-root',
-        children: { building: 'bldg-1', proto: 'style-proto' },
+        path: 'proj-root', children: { site: '__ifclite_orphan_meshes__', proto: 'style-proto', del: 'deleted-mesh' },
         attributes: {
-          [ATTR.CLASS]: { code: 'IfcProject', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcProject' },
-          'bsi::ifc::prop::Name': 'Native Project',
-          'bsi::ifc::prop::Description': 'Root project description',
-          'ifclite::georeference::v1': {
-            IfcProjectedCRS: { Name: 'EPSG:2056' },
-            IfcMapConversion: { Eastings: 2600000.5, Northings: 1200000.25, OrthogonalHeight: 420.1, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 },
-          },
+          [ATTR.CLASS]: { code: 'IfcProject', uri: 'u' }, 'bsi::ifc::prop::Name': 'Native Project', 'bsi::ifc::prop::Description': 'Root',
+          'ifclite::georeference::v1': { IfcProjectedCRS: { Name: 'EPSG:2056' }, IfcMapConversion: { Eastings: 2600000.5, Northings: 1200000.25, OrthogonalHeight: 420.1, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 } },
         },
       },
+      { path: 'style-proto', attributes: { [ATTR.DIFFUSE_COLOR]: [0.8, 0.2, 0.1], [ATTR.OPACITY]: 0.75 } },
+      { path: 'deleted-mesh', attributes: { [IFCLITE_ATTR.DELETED]: true, [ATTR.MESH]: { points: [[8, 8, 8], [9, 8, 8], [8, 9, 8]], faceVertexIndices: [0, 1, 2] } } },
+      // Real IfcSite whose path equals the old orphan-mesh sentinel + spatial/virtual material guard
+      { path: '__ifclite_orphan_meshes__', children: { space: 'space-1', virt: 'virt-1', wall: 'wall-1', open: 'open-1', quad: 'quad-node' }, attributes: { [ATTR.CLASS]: { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'MySite' } },
+      { path: 'space-1', attributes: { [ATTR.CLASS]: { code: 'IfcSpace', uri: 'u' }, 'bsi::ifc::prop::Name': 'Room', [ATTR.MATERIAL]: { code: 'Air', uri: 'u' } } },
+      { path: 'virt-1', attributes: { [ATTR.CLASS]: { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::prop::Name': 'Virt', [ATTR.MATERIAL]: { code: 'Ghost', uri: 'u' } } },
       {
-        path: 'style-proto',
+        path: 'wall-1', inherits: { style: 'style-proto' }, extraField: 'kept-node-field',
         attributes: {
-          [ATTR.DIFFUSE_COLOR]: [0.8, 0.2, 0.1],
-          [ATTR.OPACITY]: 0.75,
+          [ATTR.CLASS]: { code: 'IfcWallStandardCase', uri: 'u' }, 'bsi::ifc::prop::Name': longName, 'bsi::ifc::prop::Description': 'Exterior',
+          'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true,
+          [`bsi::ifc::v5a::Pset_WallCommon::${longProp}A`]: 42, [`bsi::ifc::v5a::Pset_WallCommon::${longProp}B`]: 99,
+          'bsi::ifc::prop::BadIntFloat': { type: 'IfcInteger', value: 3.14 }, 'bsi::ifc::prop::BadIntHuge': { type: 'IfcInteger', value: 1e25 },
+          [ATTR.MATERIAL]: { code: 'Concrete', uri: 'u' },
+          [ATTR.TRANSFORM]: { transform: [[1e160, 0, 0, 0], [0, 1e160, 0, 0], [0, 0, 1e160, 0], [10.5, -2.25, 0, 1]] },
+          [ATTR.MESH]: { points: [[9, 9, 9], [10, 9, 9], [9, 10, 9]], faceVertexIndices: [0, 1, 2] }, 'acme::custom::note': 'layer-1',
         },
-      },
-      {
-        path: 'bldg-1',
-        children: { wall: 'wall-1', opening: 'open-1', rawMesh: 'mesh-only', quad: 'quad-node' },
-        attributes: {
-          [ATTR.CLASS]: { code: 'IfcBuilding', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBuilding' },
-          'bsi::ifc::prop::Name': 'Main Building',
-        },
-      },
-      {
-        path: 'wall-1',
-        inherits: { style: 'style-proto' },
-        attributes: {
-          [ATTR.CLASS]: { code: 'IfcWallStandardCase', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcWall' },
-          'bsi::ifc::prop::Name': longName,
-          'bsi::ifc::prop::Description': 'Exterior wall',
-          'bsi::ifc::v5a::prop::Pset_WallCommon::IsExternal': true,
-          [`bsi::ifc::v5a::prop::Pset_WallCommon::${longProp}A`]: 42,
-          [`bsi::ifc::v5a::prop::Pset_WallCommon::${longProp}B`]: 99,
-          [ATTR.MATERIAL]: { code: 'Concrete', uri: 'https://example.org/mat/concrete' },
-          [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [10.5, -2.25, 0, 1]] },
-          // Superseded historical mesh layer (overridden by next layer for wall-1)
-          [ATTR.MESH]: { points: [[9, 9, 9], [10, 9, 9], [9, 10, 9]], faceVertexIndices: [0, 1, 2] },
-          'acme::custom::note': 'layer-1',
-        },
-      },
-      {
-        path: 'wall-1',
-        attributes: {
-          [ATTR.MESH]: { points: [[0, 0, 0], [4.125, 0, 0], [4.125, 0, 3], [0, 0, 3]], faceVertexIndices: [0, 1, 2, 0, 2, 3] },
-          'acme::custom::note': null,
-        },
-      },
-      {
-        path: 'open-1',
-        attributes: {
-          [ATTR.CLASS]: { code: 'IfcOpeningElement', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcOpeningElement' },
-          [ATTR.MESH]: { $stepMeshRef: 999 }, // Literal sentinel-like object must round-trip untouched
-        },
-      },
-      {
-        path: 'mesh-only',
-        attributes: {
-          [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] },
-        },
-      },
-      {
-        path: 'quad-node',
-        attributes: {
-          [ATTR.CLASS]: { code: 'IfcBridgePart', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcBridgePart' },
-          [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2, 3], faceVertexCounts: [4] },
-        },
-      },
+      } as IfcxFile['data'][number],
+      { path: 'wall-1', attributes: { [ATTR.MESH]: TRI, 'acme::custom::note': null } },
+      { path: 'open-1', attributes: { [ATTR.CLASS]: { code: 'IfcOpeningElement', uri: 'u' }, [ATTR.MESH]: { $stepMeshRef: 999 } } },
+      { path: 'quad-node', attributes: { [ATTR.CLASS]: { code: 'IfcBridgePart', uri: 'u' }, [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2, 3], faceVertexCounts: [4] } } },
     ],
   };
 }
 
 describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
-  it('emits native IFC4 STEP entities and restores exact IFCX layers without duplicating mesh floats', async () => {
+  it('emits valid IFC4 entities/meshes/psets/materials and restores exact IFCX without duplicating mesh floats', async () => {
     const doc = makeNativeIfcx();
-    const step = exportIfcxToStep(doc, { timeStamp: '2026-06-01T12:00:00' });
-    expect(step.sourceSchema).toBe('IFC5');
-    expect(step.targetSchema).toBe('IFC4');
-    const stepText = new TextDecoder().decode(step.content);
+    const step = exportIfcxToStep(doc, { timeStamp: '2026-06-01T12:00:00Z' });
+    expect(step).toMatchObject({ sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+    const text = new TextDecoder().decode(step.content);
 
-    expect(stepText).toContain("FILE_SCHEMA(('IFC4'));");
-    expect(stepText).toContain('IFCPROJECT(');
-    expect(stepText).toContain('IFCBUILDING(');
-    expect(stepText).toContain('IFCWALL(');
-    expect(stepText).toContain('IFCMAPCONVERSION(');
-    expect(stepText).toContain('IFCPROJECTEDCRS(');
-    expect(stepText).toContain('IFCMATERIAL(');
-    expect(stepText).toContain('IFCSTYLEDITEM(');
-    expect(stepText).toContain('IFCTRIANGULATEDFACESET(');
-    expect(stepText).toContain("'IfcLite_IfcxDocument'");
-    // IfcOpeningElement and IFC4X3-only IfcBridgePart fall back to named IfcBuildingElementProxy
-    expect(stepText).not.toContain('IFCOPENINGELEMENT(');
-    expect(stepText).toContain("'IfcOpeningElement'");
-    expect(stepText).toContain("'IfcBridgePart'");
-    // Active mesh coordinates (4.125) are stored ONLY in IFCCARTESIANPOINTLIST3D, not duplicated inside IfcLite_IfcxDocument
-    const psetIdx = stepText.indexOf('IfcxChunk_0');
+    expect(text).toContain("FILE_SCHEMA(('IFC4'));");
+    expect(text).toContain("FILE_NAME('model.ifc','2026-06-01T12:00:00'");
+    expect(text).toContain('IFCPROJECT(');
+    expect(text).toContain('IFCWALL(');
+    expect(text).toContain('IFCMAPCONVERSION(');
+    expect(text).toContain('IFCSTYLEDITEM(');
+    expect(text).toContain("'Pset_WallCommon'");
+    // Express guards: no spatial/virtual materials, no float/huge IFCINTEGER, no deleted mesh proxy, no orphan IfcOpeningElement
+    expect(text).toContain("IFCMATERIAL('Concrete',$,$);");
+    expect(text).not.toContain("IFCMATERIAL('Air'");
+    expect(text).not.toContain("IFCMATERIAL('Ghost'");
+    expect(text).not.toContain('IFCINTEGER(3.14)');
+    expect(text).not.toContain('IFCINTEGER(1e+25)');
+    expect(text).toContain('IFCREAL(3.14)');
+    expect(text).not.toContain("'IfcXMeshGeometry'");
+    expect(text).not.toContain('IFCOPENINGELEMENT(');
+    // Mesh floats live only in IFCCARTESIANPOINTLIST3D, never duplicated inside IfcLite_IfcxDocument
+    const psetIdx = text.indexOf('IfcxChunk_0');
     expect(psetIdx).toBeGreaterThan(0);
-    expect(stepText.slice(0, psetIdx)).toContain('4.125');
-    expect(stepText.slice(psetIdx)).not.toContain('4.125');
+    expect(text.slice(0, psetIdx)).toContain('4.125');
+    expect(text.slice(psetIdx)).not.toContain('4.125');
 
-    // Parse back through IfcParser and export to IFC5 with preserveStep: true
-    const store = await new IfcParser().parseColumnar(
-      step.content.buffer.slice(step.content.byteOffset, step.content.byteOffset + step.content.byteLength) as ArrayBuffer,
-      { disableWorkerScan: true },
-    );
+    const store = await parseStep(step.content);
     const restored = new Ifc5Exporter(store).export({ preserveStep: true });
-    const after = JSON.parse(restored.content) as IfcxFile;
+    const after = JSON.parse(restored.content) as IfcxFile & { customMeta?: string };
+    expect(after).toEqual(doc);
+    expect(restored.stats.meshCount).toBe(1);
+    expect(composeIfcx(after).get('open-1')?.attributes.get(ATTR.MESH)).toEqual({ $stepMeshRef: 999 });
 
-    expect(after.header).toEqual(doc.header);
-    expect(after.imports).toEqual(doc.imports);
-    expect(after.schemas).toEqual(doc.schemas);
-    expect(after.data).toEqual(doc.data);
-    expect(restored.stats.meshCount).toBe(2); // active wall-1 + mesh-only hydrated from STEP
-
-    // Composed graph matches identically including null tombstones and literal $stepMeshRef object
-    const compBefore = composeIfcx(doc);
-    const compAfter = composeIfcx(after);
-    expect(compAfter.size).toBe(compBefore.size);
-    expect(compAfter.get('wall-1')?.attributes.has('acme::custom::note')).toBe(false);
-    expect(compAfter.get('open-1')?.attributes.get(ATTR.MESH)).toEqual({ $stepMeshRef: 999 });
+    // Re-hydrated PnIndex remapping and malformed STEP geometry rejection
+    const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));');
+    const pnRestored = JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(pnText))).export({ preserveStep: true }).content) as IfcxFile;
+    expect(pnRestored.data.find((n) => n.path === 'wall-1' && n.attributes?.['acme::custom::note'] === null)?.attributes?.[ATTR.MESH]).toEqual(TRI);
+    const badIdxText = text.replace('((1,2,3),(1,3,4)),$);', '((-1,2,3),(1,3,4)),$);');
+    expect(() => new Ifc5Exporter(store).export({ preserveStep: true })).not.toThrow();
+    await expect(parseStep(new TextEncoder().encode(badIdxText)).then((s) => new Ifc5Exporter(s).export({ preserveStep: true }))).rejects.toThrow(/IFCTRIANGULATEDFACESET/);
   });
 
-  it('handles fragments without IfcProject, cyclic spatial children, and STEP MutablePropertyView edits', async () => {
-    const fragment: IfcxFile = {
-      header: { id: 'frag', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: '' },
-      imports: [],
-      schemas: {},
+  it('attaches post-order child meshes to IfcWall/IfcWindow on hello-wall.ifcx', () => {
+    const hwPath = resolve(__dirname, '../../../apps/viewer/public/samples/hello-wall.ifcx');
+    const text = new TextDecoder().decode(exportIfcxToStep(new Uint8Array(readFileSync(hwPath))).content);
+    expect(text).toMatch(/IFCWALL\([^;]*,#\d+,#\d+,\$/);
+    expect(text).toMatch(/IFCWINDOW\([^;]*,#\d+,#\d+,\$/);
+  });
+
+  it('reconciles STEP edits across collisions, uppercase UUIDs, empty paths, undo, properties, and deletions', async () => {
+    const upperUuid = 'A1B2C3D4-E5F6-4789-ABCD-EF0123456789';
+    const lowerUuid = 'a1b2c3d4-e5f6-4789-abcd-ef0123456789';
+    const longWallName = `L${'b'.repeat(270)}`;
+    const frag: IfcxFile = {
+      header: { id: 'frag', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: 'not-a-date' },
+      imports: [], schemas: {},
       data: [
-        {
-          path: 'site-a',
-          children: { b: 'site-b' },
-          attributes: { [ATTR.CLASS]: { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'Site A' },
-        },
-        {
-          path: 'site-b',
-          children: { a: 'site-a', wall: 'custom-wall-path' },
-          attributes: { [ATTR.CLASS]: { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'Bldg B' },
-        },
-        {
-          path: 'custom-wall-path',
-          attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'Before' },
-        },
+        { path: 'site-a', children: { b: 'site-b' }, attributes: { [ATTR.CLASS]: { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'A' } },
+        { path: 'site-b', children: { a: 'site-a' }, attributes: { [ATTR.CLASS]: { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'B' } },
+        { path: lowerUuid, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallUUID', 'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true } },
+        { path: '2XiiFKvVP7YR_hvG4ZPMbf', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallGUID' } },
+        { path: upperUuid, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallUpper' } },
+        { path: '', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallEmpty' } },
+        { path: 'long-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': longWallName } },
+        { path: 'del-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'ToDelete' } },
       ],
     };
 
-    const step = exportIfcxToStep(fragment);
-    const store = await new IfcParser().parseColumnar(
-      step.content.buffer.slice(step.content.byteOffset, step.content.byteOffset + step.content.byteLength) as ArrayBuffer,
-      { disableWorkerScan: true },
-    );
-
-    // Mutate the wall's Name in STEP and verify reconciliation back onto non-UUID IFCX path
-    let wallId = -1;
-    for (let i = 0; i < store.entities.count; i++) {
-      if (store.entities.getName(store.entities.expressId[i]) === 'Before') {
-        wallId = store.entities.expressId[i];
-        break;
+    const store = await parseStep(exportIfcxToStep(frag).content);
+    const idByName = (prefix: string): number => {
+      for (let i = 0; i < store.entities.count; i++) {
+        const id = store.entities.expressId[i];
+        if (store.entities.getName(id).startsWith(prefix)) return id;
       }
-    }
-    expect(wallId).toBeGreaterThan(0);
+      throw new Error(`Missing ${prefix}`);
+    };
+    const view = new MutablePropertyView(store.properties, 'test');
+    view.setAttributeExtractor((id, attr) => (attr === 'Name' ? store.entities.getName(id) : null));
+    view.setAttribute(idByName('WallUUID'), 'Name', 'EditedUUID');
+    view.setProperty(idByName('WallUUID'), 'Pset_WallCommon', 'IsExternal', false, PropertyValueType.Boolean);
+    view.setAttribute(idByName('WallUpper'), 'Name', 'EditedUpper');
+    view.setAttribute(idByName('WallEmpty'), 'Name', 'EditedEmpty');
+    // Edit + reset-to-base on >255-char Name while editing Description must NOT truncate restored Name
+    const longId = idByName('Lbbb');
+    view.setAttribute(longId, 'Name', 'Temp');
+    view.setAttribute(longId, 'Name', store.entities.getName(longId));
+    view.setAttribute(longId, 'Description', 'DescOnly');
+    view.deleteEntity(idByName('ToDelete'));
 
-    const view = new MutablePropertyView(store.properties, 'test-model');
-    view.setAttribute(wallId, 'Name', 'Renamed In STEP');
-    view.setAttribute(wallId, 'Description', 'Added In STEP');
-
-    const restored = new Ifc5Exporter(store, null, view).export({ preserveStep: true });
-    const after = JSON.parse(restored.content) as IfcxFile;
-    const composed = composeIfcx(after);
-    expect(composed.get('custom-wall-path')?.attributes.get('bsi::ifc::prop::Name')).toBe('Renamed In STEP');
-    expect(composed.get('custom-wall-path')?.attributes.get('bsi::ifc::prop::Description')).toBe('Added In STEP');
+    const after = JSON.parse(new Ifc5Exporter(store, null, view).export({ preserveStep: true }).content) as IfcxFile;
+    const comp = composeIfcx(after);
+    expect(comp.get(lowerUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUUID');
+    expect(comp.get(lowerUuid)?.attributes.get('bsi::ifc::v5a::Pset_WallCommon::IsExternal')).toBe(false);
+    expect(comp.get('2XiiFKvVP7YR_hvG4ZPMbf')?.attributes.get('bsi::ifc::prop::Name')).toBe('WallGUID');
+    expect(comp.get(upperUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUpper');
+    expect(comp.get('')?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedEmpty');
+    expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Name')).toBe(longWallName);
+    expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Description')).toBe('DescOnly');
+    expect(comp.has('del-wall')).toBe(false);
   });
 
   it('refuses direct non-IFC4 target schema for native IFCX', () => {
-    const doc = makeNativeIfcx();
-    expect(() => exportIfcxToStep(doc, { schema: 'IFC2X3' })).toThrow(/Native IFCX converts to IFC4 directly/);
+    expect(() => exportIfcxToStep(makeNativeIfcx(), { schema: 'IFC2X3' })).toThrow(/Native IFCX converts to IFC4 directly/);
   });
 });

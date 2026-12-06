@@ -138,8 +138,14 @@ test('compareIfcx enforces layer order, null tombstones, schemas and ignores hea
   // Reversing two layers on the same path changes override/tombstone semantics
   const swappedLayers = { ...base, data: [base.data[2], base.data[1], base.data[0]] };
   assert.equal(cmp.compareIfcx(base, swappedLayers).status, 'fail');
-  // Dropping a schema or changing author fails
+  // Dropping a schema, extra top-level/node field, or changing author fails
   assert.equal(cmp.compareIfcx(base, { ...base, schemas: {} }).status, 'fail');
+  assert.equal(cmp.compareIfcx({ ...base, extraTop: 1 }, base).status, 'fail');
   assert.equal(cmp.compareIfcx(base, { ...base, header: { ...base.header, author: 'other' } }).status, 'fail');
   assert.equal(cmp.compareIfcx('not json', base).status, 'fail');
+  // Comma-containing child keys sort lexicographically by key (not tuple toString)
+  const fakeCompose = (doc) => new Map(doc.data.map((n) => [n.path, { attributes: new Map(), children: new Map(Object.entries(n.children ?? {}).map(([k, v]) => [k, { path: v }])) }]));
+  const c1 = { ...base, data: [{ path: 'r', children: { a: 'b,c', 'a,b': 'c' } }] };
+  const c2 = { ...base, data: [{ path: 'r', children: { 'a,b': 'c', a: 'b,c' } }] };
+  assert.equal(cmp.compareIfcx(c1, c2, { composeIfcx: fakeCompose }).status, 'pass');
 });

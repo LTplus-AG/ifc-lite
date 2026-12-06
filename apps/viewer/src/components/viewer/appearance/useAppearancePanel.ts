@@ -161,16 +161,16 @@ export function useAppearancePanel(intent: AppearanceIntent = 'apply', suspendPr
       setStatus('idle');
       setCounts({ affected: 0, excluded: 0, reasons: [] });
       setStatusMessage(undefined);
-    } else if (previewEnabled && !suspendPreview) {
+    } else if (previewEnabled && !suspendPreview && sourceId) {
       setConvertedObjects([]);
       setCounts({ affected: 0, excluded: 0, reasons: [] });
       setStatus('preparing');
-      setStatusMessage(translatedMessage(sourceId
-        ? 'appearance.controller.preparingPreview' : 'appearance.controller.preparingScope'));
-    } else if (suspendPreview) {
+      setStatusMessage(translatedMessage('appearance.controller.preparingPreview'));
+    } else if (suspendPreview || !sourceId) {
       setConvertedObjects([]);
       setCounts({ affected: 0, excluded: 0, reasons: [] });
       setStatus('idle');
+      if (!sourceId) setStatusMessage(undefined);
     }
   }
 

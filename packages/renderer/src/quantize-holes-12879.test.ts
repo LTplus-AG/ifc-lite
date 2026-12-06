@@ -156,8 +156,10 @@ describe('lattice edge distortion guard (#12879)', () => {
       assert.strictEqual(degrades(box(1, [0.06, 0.06, 0.01], TILTED, off)), false, `plain plate at ${off}`);
       assert.strictEqual(degrades(box(2, [5, 0.2, 3], FLAT, off)), false, `wall at ${off}`);
     }
-    // A hole of 40 mm in the same 40 segments has 3.1 mm edges: the lattice moves them by under a quarter.
-    assert.strictEqual(degrades(holedPlate(3, 0.2, 0.01, 0.04, 40, FLAT, [0.00031, 0.00047, 0.00013])), false, 'Ø80 mm hole');
+    // An Ø40 mm hole in the same 40 segments has 3.1 mm edges: the lattice moves few of them by over a quarter.
+    for (const off of offsets(12880)) {
+      assert.strictEqual(degrades(holedPlate(3, 0.2, 0.01, 0.02, 40, FLAT, off)), false, `Ø40 mm hole at ${off}`);
+    }
   });
 
   it('routes the holed plate to an f32 bucket of its own, so a box of its colour still quantizes', () => {

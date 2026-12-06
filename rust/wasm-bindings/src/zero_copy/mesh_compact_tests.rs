@@ -720,7 +720,14 @@ fn a_plate_with_bolt_holes_stays_on_the_f32_path_12879() {
     let plate = decoder.decode_by_id(56).expect("decode the plate");
     let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(56, vec![68, 88])].into_iter().collect();
     let mesh = router.process_element_with_voids(&plate, &mut decoder, &voids).expect("mesh the plate");
-    for origin in [[0.0, 0.0, 0.0], [12.3456789, -4.987654321, 7.0001234], [0.1234567, 0.3, -0.0517], [-3.21, 0.77, 41.0]] {
+    // 16 fixed, unrelated origins of up to 10 m: the share of distorted edges depends on where the vertices fall.
+    let mut seed = 12879u64;
+    let mut next = || {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+        (seed as f64 / 2_147_483_648.0 - 0.5) * 20.0
+    };
+    let origins: Vec<[f64; 3]> = std::iter::once([0.0; 3]).chain((0..15).map(|_| [next(), next(), next()])).collect();
+    for origin in origins {
         let mut placed = mesh.clone();
         placed.origin = origin;
         let mut c = MeshCollection::new();

@@ -645,4 +645,17 @@ describe('vertical section view depth reaches the far side of the model (#12699)
     assert.ok(projectedIds(north).has(NEAR), `flipped cut at 0% must see the wall 18 m behind it; got ${[...projectedIds(north)]}`);
     assert.equal(middle.config.projectionBelowDepth, 10, 'a cut at the middle still reaches exactly the far side');
   });
+
+  it('keeps manual depth override winning on a vertical elevation and floors zero-remaining depth at 1 mm', async () => {
+    const geometryResult = scene();
+    const [manualBounded, zeroRemaining] = await generateSequence([
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis: 'front', position: 100, flipped: false, depth: 5 },
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis: 'front', position: 0, flipped: false },
+    ]);
+    assert.ok(manualBounded && zeroRemaining);
+    assert.equal(manualBounded.config.projectionBelowDepth, 5, 'manual depth overrides the automatic far-side reach');
+    assert.ok(projectedIds(manualBounded).has(NEAR), 'near wall within 5 m stays visible');
+    assert.ok(!projectedIds(manualBounded).has(FAR), 'far wall at 18 m is excluded by the 5 m manual depth');
+    assert.equal(zeroRemaining.config.projectionBelowDepth, 1e-3, 'zero remaining distance on the kept side floors at 1 mm');
+  });
 });

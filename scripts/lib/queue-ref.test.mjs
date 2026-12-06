@@ -48,7 +48,6 @@ test('every workflow that names the Mergify prefix names the queue/ prefix on th
   const expected = {
     'claude-review.yml': 1,
     'issue-queue.yml': 1,
-    'pr-agent-review.yml': 2,
     'pr-review-signal.yml': 1,
     'pr-risk-label.yml': 1,
     'pr-unresolved-threads.yml': 1,

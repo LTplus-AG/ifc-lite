@@ -4,7 +4,7 @@
 
 /**
  * A node:test reporter that writes, as a JSON array, every test FILE whose
- * run completed. Used by scripts/viewer-concurrency-probe.mjs to count what
+ * run completed. Used by the viewer test shards in test.yml to count what
  * actually ran rather than what was selected.
  *
  * It reads the FILE-level event, not the tests'. A test's `data.file` is where

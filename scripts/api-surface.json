@@ -10748,6 +10748,8 @@
     "invertAppearancePartition: function",
     "isEntityVisible: function",
     "isNegativeDelta: function",
+    "isRenderablePointCloud: function",
+    "loadCompactPages: function",
     "lodCellSizeForBounds: function",
     "materializeShardOccurrences: function",
     "nearestCardinalAxis: function",

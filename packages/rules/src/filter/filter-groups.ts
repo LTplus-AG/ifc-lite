@@ -14,7 +14,7 @@
  * import it without pulling in the whole rule taxonomy's JSON guards.
  */
 
-import { isFilterRule } from './filter-rules.js';
+import { isFilterRule, type FilterRule } from './filter-rules.js';
 import { emptyFilterGroup, type FilterGroup } from './empty-filter-group.js';
 
 export { emptyFilterGroup, type FilterGroup };

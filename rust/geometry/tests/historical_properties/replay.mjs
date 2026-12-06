@@ -6,13 +6,19 @@
  * 2. node rust/geometry/tests/historical_properties/replay.mjs prepare /tmp/inventory.json /tmp/sample
  * 3. node rust/geometry/tests/historical_properties/replay.mjs score /tmp/sample /tmp/results.json
  *
+ * For source that has drifted, run `pairs COHORT RESULTS` instead. COHORT
+ * contains `control` (main SHA) and ordered `records` with pr, landed and
+ * parent. The scratch repository needs those commits locally. Both sides
+ * run the same Rust witness files from the branch. Report this score beside
+ * current-tip reverts because the source trees and controls differ.
+ *
  * Prepare uses GitHub authentication. Score uses the local Rust toolchain and
  * should run within the normal build reservation. Keep the sample directory
  * outside the checkout. Both phases use disposable source checkouts.
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,9 +185,73 @@ function score(sample, destination) {
   });
 }
 
+const witnessPaths = [
+  'rust/geometry/tests/historical_properties.rs',
+  'rust/geometry/tests/historical_properties/step.rs',
+  'rust/geometry/tests/historical_properties/solid.rs',
+];
+
+function runHistoricalWitness(checkout, commit) {
+  git(checkout, 'checkout', '--quiet', '--detach', commit);
+  const paths = witnessPaths.map((path) => join(checkout, path));
+  if (paths.some((path) => existsSync(path))) {
+    return { verdict: 'inconclusive', output: 'Historical tree already contains a witness path' };
+  }
+  mkdirSync(join(checkout, 'rust/geometry/tests/historical_properties'), { recursive: true });
+  try {
+    for (const [index, path] of witnessPaths.entries()) copyFileSync(join(root, path), paths[index]);
+    return runTests(checkout, [propertyTarget])[propertyTarget];
+  } finally {
+    for (const path of paths) rmSync(path, { force: true });
+  }
+}
+
+function scorePairs(input, destination) {
+  const { control, records } = JSON.parse(readFileSync(input, 'utf8'));
+  const sha = /^[a-f0-9]{40}$/;
+  if (!sha.test(control) || !Array.isArray(records)) throw new Error('Invalid historical cohort');
+  const commit = git(root, 'rev-parse', 'HEAD');
+  const results = { control, commit, results: [] };
+  const seen = new Set();
+  withCheckout(commit, (checkout) => {
+    for (const record of records) {
+      const { pr, landed, parent } = record;
+      if (!Number.isSafeInteger(pr) || pr <= 0 || seen.has(pr) || !sha.test(landed) || !sha.test(parent)) {
+        throw new Error('Invalid or duplicate historical pair');
+      }
+      seen.add(pr);
+      const row = { ...record, verdict: 'inconclusive' };
+      results.results.push(row);
+      try {
+        if (git(checkout, 'rev-parse', landed + '^1') !== parent) {
+          row.reason = 'Declared parent does not match landed first parent';
+        } else {
+          git(checkout, 'merge-base', '--is-ancestor', landed, control);
+          row.fixed = runHistoricalWitness(checkout, landed);
+          if (row.fixed.verdict === 'passed') {
+            row.before = runHistoricalWitness(checkout, parent);
+            if (row.before.verdict === 'passed') row.verdict = 'passed';
+            if (row.before.verdict === 'caught' && row.before.failedTests.length > 0) {
+              row.verdict = 'caught';
+            }
+          } else {
+            row.reason = 'Fixed-side control did not pass';
+          }
+        }
+      } catch (error) {
+        row.reason = String(error.message);
+      }
+      writeFileSync(destination, JSON.stringify(results, null, 2) + '\n');
+      console.error('Historical pair #' + pr, row.verdict);
+      if (results.results.filter((row) => row.verdict !== 'inconclusive').length === sampleSize) break;
+    }
+  });
+}
+
 const [command, input, output, ...extra] = process.argv.slice(2);
-if (!input || !output || extra.length || !['prepare', 'score'].includes(command)) {
-  throw new Error('usage: historical-ifc-reverts.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS');
+if (!input || !output || extra.length || !['prepare', 'score', 'pairs'].includes(command)) {
+  throw new Error('usage: replay.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS | pairs COHORT RESULTS');
 }
 if (command === 'prepare') prepare(resolve(input), resolve(output));
-else score(resolve(input), resolve(output));
+else if (command === 'score') score(resolve(input), resolve(output));
+else scorePairs(resolve(input), resolve(output));

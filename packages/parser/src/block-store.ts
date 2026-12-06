@@ -142,6 +142,8 @@ export class BlockStore {
   readonly #cache = new Map<number, Uint8Array>();
   readonly #pool: Uint8Array[] = [];
   readonly #maxCachedBlocks: number;
+  #lastIdx = -1;
+  #lastBlock: Uint8Array | null = null;
 
   readonly counters: BlockStoreCounters = {
     inflates: 0, hits: 0, misses: 0, boundaryStitches: 0,
@@ -179,11 +181,16 @@ export class BlockStore {
    * handing it to a caller.
    */
   #block(i: number): Uint8Array {
+    if (i === this.#lastIdx && this.#lastBlock !== null) return this.#lastBlock;
     const cached = this.#cache.get(i);
     if (cached !== undefined) {
       // Refresh recency: delete + re-set moves it to the end of the Map order.
-      this.#cache.delete(i);
-      this.#cache.set(i, cached);
+      if (this.#cache.size >= this.#maxCachedBlocks) {
+        this.#cache.delete(i);
+        this.#cache.set(i, cached);
+      }
+      this.#lastIdx = i;
+      this.#lastBlock = cached;
       return cached;
     }
 
@@ -216,6 +223,8 @@ export class BlockStore {
     }
     this.#cache.set(i, out);
     this.#evictIfNeeded();
+    this.#lastIdx = i;
+    this.#lastBlock = out;
     return out;
   }
 
@@ -241,6 +250,7 @@ export class BlockStore {
       const oldest = this.#cache.keys().next().value as number;
       const buf = this.#cache.get(oldest);
       this.#cache.delete(oldest);
+      if (oldest === this.#lastIdx) { this.#lastIdx = -1; this.#lastBlock = null; }
       this.counters.evictions++;
       if (buf !== undefined && this.#pool.length < MAX_POOLED_BUFFERS) this.#pool.push(buf);
     }
@@ -359,6 +369,8 @@ export class BlockStore {
   clearCache(): void {
     this.#cache.clear();
     this.#pool.length = 0;
+    this.#lastIdx = -1;
+    this.#lastBlock = null;
   }
 
   /** The payload, for handing this store to a worker without inflating. */

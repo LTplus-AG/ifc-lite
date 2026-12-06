@@ -155,10 +155,10 @@ export async function runGigabyteProbe(opts) {
     await sampler.sampleNow();
     sampler.resetClock();
 
+    const pwCdp = (windowsPaths || opts.cpuProfile) ? await context.newCDPSession(page) : null;
     let targetPage = page;
-    if (windowsPaths) {
+    if (windowsPaths && pwCdp) {
       const winFile = execFileSync('wslpath', ['-w', fixturePath], { encoding: 'utf8' }).trim();
-      const pwCdp = await context.newCDPSession(page);
       targetPage = {
         evaluate: page.evaluate.bind(page),
         waitForFunction: page.waitForFunction.bind(page),
@@ -170,6 +170,11 @@ export async function runGigabyteProbe(opts) {
           },
         }),
       };
+    }
+    if (opts.cpuProfile && pwCdp) {
+      await pwCdp.send('Profiler.enable');
+      await pwCdp.send('Profiler.setSamplingInterval', { interval: 2000 });
+      await pwCdp.send('Profiler.start');
     }
 
     const startedAt = Date.now();
@@ -211,8 +216,21 @@ export async function runGigabyteProbe(opts) {
     result.memoryDialogContinued = memoryDialogContinued;
 
     if (outcome.ok) {
+      if (opts.cpuProfile && pwCdp) {
+        const { profile } = await pwCdp.send('Profiler.stop');
+        writeFileSync(join(outDir, 'page.cpuprofile'), JSON.stringify(profile));
+        const byFn = new Map();
+        const nodes = new Map((profile.nodes ?? []).map((n) => [n.id, n]));
+        const deltas = profile.timeDeltas ?? [];
+        for (let i = 0; i < (profile.samples?.length ?? 0); i++) {
+          const cf = nodes.get(profile.samples[i])?.callFrame;
+          const key = cf ? `${cf.functionName || '(anon)'}@${basename(cf.url || '')}:${cf.lineNumber}` : '(unknown)';
+          byFn.set(key, (byFn.get(key) ?? 0) + (deltas[i] ?? 0) / 1000);
+        }
+        result.cpuProfileTop = [...byFn.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([fn, ms]) => ({ fn, ms: Math.round(ms) }));
+      }
       result.loaded = true;
-      result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GpuOnly\]|\[source-compaction\]/.test(l)).slice(-40);
+      result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]/.test(l)).slice(-60);
       const t = outcome.timings;
       result.timings = {
         firstFrameMs: t.firstFrameMs !== null ? Math.round(t.firstFrameMs) : null,
@@ -220,7 +238,7 @@ export async function runGigabyteProbe(opts) {
         propsMs: Math.round(t.propsMs),
         interactiveMs: Math.round(t.interactiveMs),
         loadPaths: t.loadPaths,
-        topSpans: (t.spans?.[0] ?? []).sort((a, b) => b.ms - a.ms).slice(0, 15),
+        topSpans: (t.spans?.[0] ?? []).sort((a, b) => b.ms - a.ms).slice(0, 35),
       };
       // Wait briefly for post-interactive steady state sample, then run checks.
       await new Promise((r) => setTimeout(r, 1500));
@@ -286,6 +304,7 @@ function cli() {
       'orbit-frames': { type: 'string' },
       guids: { type: 'string' },
       screenshot: { type: 'string' },
+      'cpu-profile': { type: 'boolean' },
       out: { type: 'string' },
     },
   });
@@ -309,6 +328,7 @@ function cli() {
     orbitFrames: Number(v['orbit-frames'] ?? 12),
     guids: v.guids ? v.guids.split(',').map((s) => s.trim()).filter(Boolean) : [],
     screenshot: v.screenshot ?? null,
+    cpuProfile: Boolean(v['cpu-profile']),
     out: v.out ?? null,
   };
   runGigabyteProbe(opts).then(({ result, outDir }) => {

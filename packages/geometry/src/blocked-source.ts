@@ -38,7 +38,7 @@ export function sharedSourceByteLength(source: SharedSourceBacking): number {
   return isBlockedSourceTransfer(source) ? source.totalLength : source.byteLength;
 }
 
-const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 32 * 1024 * 1024;
+const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 48 * 1024 * 1024;
 const MAX_POOLED_BUFFERS = 128;
 
 /**
@@ -114,6 +114,17 @@ export function blockStoreByteSource(
     if (end <= offset) return 0;
     const first = Math.floor(offset / blockSize);
     const last = Math.floor((end - 1) / blockSize);
+    if (first === last) {
+      const block = getBlock(first);
+      const from = offset - first * blockSize;
+      const len = end - offset;
+      if (len <= 128) {
+        for (let k = 0; k < len; k++) dst[dstOffset + k] = block[from + k];
+      } else {
+        dst.set(block.subarray(from, from + len), dstOffset);
+      }
+      return len;
+    }
     let written = 0;
     for (let i = first; i <= last; i++) {
       const block = getBlock(i);

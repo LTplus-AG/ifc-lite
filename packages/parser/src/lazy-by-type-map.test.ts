@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { LazyByTypeMap, type LazyByTypeColumns } from './lazy-by-type-map.js';
+import { structuralSourceIds } from './structural-extractor-values.js';
 
 function makeColumns(): LazyByTypeColumns {
   return {
@@ -65,5 +66,28 @@ describe('LazyByTypeMap', () => {
     map.clear();
     expect(map.size).toBe(0);
     expect([...map.keys()]).toEqual([]);
+  });
+
+  it('forEachId and sampleIds scan columns without materializing buckets', () => {
+    const map = new LazyByTypeMap({
+      expressIds: Uint32Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+      typeIndices: Uint16Array.from([0, 1, 0, 1, 0, 0, 0, 0, 0, 0]),
+      typeStrings: ['IFCCARTESIANPOINT', 'IFCWALL'],
+    });
+    const seen: number[] = [];
+    map.forEachId('IFCCARTESIANPOINT', (id) => seen.push(id));
+    expect(seen).toEqual([1, 3, 5, 6, 7, 8, 9, 10]);
+
+    const exclude = new Map<number, number>([[3, 1], [8, 2]]);
+    // Remaining points: [1, 5, 6, 7, 9, 10] (6 items), stride(3) -> indices 0, 2, 4 -> [1, 6, 9]
+    expect(map.sampleIds('IFCCARTESIANPOINT', 3, exclude)).toEqual([1, 6, 9]);
+    expect(map.sampleIds('IFCCARTESIANPOINT', 10, exclude)).toEqual([1, 5, 6, 7, 9, 10]);
+    expect(map.sampleIds('IFCSLAB', 3)).toEqual([]);
+    // structuralSourceIds must inspect keys() only and never touch IFCCARTESIANPOINT
+    let getCalls = 0;
+    const origGet = map.get.bind(map);
+    map.get = (k: string) => { getCalls++; return origGet(k); };
+    expect(structuralSourceIds(map).size).toBe(0);
+    expect(getCalls).toBe(0);
   });
 });

@@ -119,6 +119,87 @@ export class LazyByTypeMap extends Map<string, number[]> {
     return this.getTypeCounts().get(key) ?? 0;
   }
 
+  /** Visit every entity ID under `key` without allocating or caching a `number[]`. */
+  forEachId(key: string, fn: (id: number) => void): void {
+    const materialized = super.get(key);
+    if (materialized !== undefined) {
+      for (let i = 0; i < materialized.length; i++) fn(materialized[i]);
+      return;
+    }
+    if (!this.unmaterialized.has(key)) return;
+    const group = this.groups.get(key);
+    if (!group) return;
+    const { expressIds, typeIndices } = this.columns;
+    const n = expressIds.length;
+    if (group.length === 1) {
+      const target = group[0];
+      for (let i = 0; i < n; i++) if (typeIndices[i] === target) fn(expressIds[i]);
+    } else {
+      const targets = new Set(group);
+      for (let i = 0; i < n; i++) if (targets.has(typeIndices[i])) fn(expressIds[i]);
+    }
+  }
+
+  /**
+   * Evenly strided sample of up to `max` entity IDs under `key` (excluding any
+   * key present in `exclude`), computed directly over `columns` without
+   * materializing multi-million-entry buckets such as `IFCCARTESIANPOINT`.
+   */
+  sampleIds(key: string, max: number, exclude?: ReadonlyMap<number, unknown>): number[] {
+    if (max <= 0) return [];
+    const materialized = super.get(key);
+    if (materialized !== undefined) {
+      const filtered = exclude && exclude.size > 0 ? materialized.filter((id) => !exclude.has(id)) : materialized;
+      if (filtered.length <= max) return [...filtered];
+      const step = filtered.length / max;
+      const out: number[] = [];
+      for (let i = 0; i < max; i++) out.push(filtered[Math.floor(i * step)]);
+      return out;
+    }
+    if (!this.unmaterialized.has(key)) return [];
+    const group = this.groups.get(key);
+    if (!group) return [];
+    const { expressIds, typeIndices } = this.columns;
+    const n = expressIds.length;
+    const single = group.length === 1 ? group[0] : -1;
+    const targets = single >= 0 ? null : new Set(group);
+    const hasExclude = exclude !== undefined && exclude.size > 0;
+    let total = 0;
+    for (let i = 0; i < n; i++) {
+      if (single >= 0 ? typeIndices[i] !== single : !targets!.has(typeIndices[i])) continue;
+      if (hasExclude && exclude!.has(expressIds[i])) continue;
+      total++;
+    }
+    if (total === 0) return [];
+    const take = Math.min(total, max);
+    const out = new Array<number>(take);
+    if (total <= max) {
+      let at = 0;
+      for (let i = 0; i < n; i++) {
+        if (single >= 0 ? typeIndices[i] !== single : !targets!.has(typeIndices[i])) continue;
+        const id = expressIds[i];
+        if (hasExclude && exclude!.has(id)) continue;
+        out[at++] = id;
+      }
+      return out;
+    }
+    const step = total / max;
+    let picked = 0;
+    let nextTarget = 0;
+    let matchIdx = 0;
+    for (let i = 0; i < n && picked < take; i++) {
+      if (single >= 0 ? typeIndices[i] !== single : !targets!.has(typeIndices[i])) continue;
+      const id = expressIds[i];
+      if (hasExclude && exclude!.has(id)) continue;
+      if (matchIdx === nextTarget) {
+        out[picked++] = id;
+        nextTarget = Math.floor(picked * step);
+      }
+      matchIdx++;
+    }
+    return out;
+  }
+
   override get size(): number {
     return super.size + this.unmaterialized.size;
   }

@@ -60,7 +60,7 @@ export async function convertCommand(args: string[]): Promise<void> {
   // `exportToStep` returns only the string, so the exporter's `stats.warnings`
   // (a value it kept or left unset because the target schema has none) would be
   // dropped; `anonymize` and `merge` print theirs, and so does this.
-  const result = new StepExporter(store).export({ schema: targetSchemaVersion });
+  const result = new StepExporter(store).export({ schema: targetSchemaVersion, preserveSource: true });
   const content = result.content;
   const warnings = result.stats.warnings;
 

@@ -48,7 +48,7 @@ function compareRecords(left, right, allowRenumbering) {
 
 /**
  * Compare IFC DATA and the exact FILE_SCHEMA, with header metadata reported
- * independently. Aggregate order is significant, including EXPRESS SETs.
+ * independently. Whitespace, comments and BOMs count only for byte identity. Aggregate order is significant, including EXPRESS SETs.
  * This conservative rule catches order churn and avoids guessing slot types.
  */
 export function compareStep(before, after, { allowRenumbering = true } = {}) {

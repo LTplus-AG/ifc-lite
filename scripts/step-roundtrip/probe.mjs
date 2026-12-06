@@ -9,7 +9,7 @@ import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './property.mjs'
 
 const [workspace, root, rawEntry] = process.argv.slice(2);
 const entry = JSON.parse(rawEntry);
-const load = (name) => import(join(workspace, 'packages', name, 'dist/index.js'));
+const load = (name, entry = 'index') => import(join(workspace, 'packages', name, 'dist', `${entry}.js`));
 const fail = (cause, error) => ({ status: 'fail', cause, detail: error?.message });
 const blocked = (cause) => ({ status: 'blocked', cause });
 
@@ -36,8 +36,8 @@ async function probe() {
     return { input: fail('STEP loader refused input', error) };
   }
 
-  const { StepExporter, Ifc5Exporter } = await load('export');
-  const options = { schema: store.schemaVersion };
+  const { StepExporter } = await load('export', 'step-exporter');
+  const options = { schema: store.schemaVersion, preserveSource: true };
   let save;
   try {
     const start = performance.now();
@@ -77,6 +77,7 @@ async function probe() {
   let ifc4ViaIfcx;
   if (store.schemaVersion === 'IFC4') {
     try {
+      const { Ifc5Exporter } = await load('export', 'ifc5-exporter');
       const { content } = new Ifc5Exporter(store).export({ onlyTreeEntities: false, onlyKnownProperties: false });
       ifc4ViaIfcx = await reverseAttempt(parser, new TextEncoder().encode(content));
     } catch (error) {

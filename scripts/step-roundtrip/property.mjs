@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { byteView, indexStep, recordTokens, StepReadError } from './records.mjs';
+import { byteView, indexStep, recordReferences, recordTokens, StepReadError } from './records.mjs';
 
 export const EDIT_VALUE = '__ifc_lite_roundtrip_probe__';
 
@@ -60,11 +60,9 @@ export function chooseProperty(model) {
   }
   if (candidates.size === 0) return undefined;
   const watched = new Map([...candidates.values()].flatMap(({ setId, propId }) => [[setId, 0], [propId, 0]]));
-  const refs = /'[^']*(?:''[^']*)*'|"[^"]*"|\/\*[^]*?\*\/|#([0-9]+)/g;
   for (const span of model.records.values()) {
     const line = model.text.slice(span.body, span.end);
-    for (const match of line.matchAll(refs)) {
-      const id = Number(match[1]);
+    for (const id of recordReferences(line)) {
       if (watched.has(id)) watched.set(id, watched.get(id) + 1);
     }
   }
@@ -98,9 +96,18 @@ export function comparePropertyEdit(before, output, target) {
   const tokens = recordTokens(after, edited);
   const oldValue = slots(target.tokens)[2][2];
   const valueIndex = target.tokens.indexOf(oldValue, target.tokens.indexOf('IFCLABEL') + 1);
-  const expected = target.tokens.with(valueIndex, `'${EDIT_VALUE}'`);
+  const expectedValue = `'${EDIT_VALUE}'`;
+  const expected = target.tokens.with(valueIndex, expectedValue);
   if (tokens.length !== expected.length || tokens.some((token, i) => token !== expected[i])) {
     return { status: 'fail', cause: 'property value or neighboring attribute incorrect' };
+  }
+  const spans = [];
+  recordTokens(before, source, spans);
+  const [start, end] = spans[valueIndex];
+  const expectedRecord = before.text.slice(source.start, source.body + start)
+    + expectedValue + before.text.slice(source.body + end, source.end);
+  if (after.text.slice(edited.start, edited.end) !== expectedRecord) {
+    return { status: 'fail', cause: 'bytes beside the edited value changed within its record' };
   }
   if (
     prefixWithoutTimestamp(before, source.start) !== prefixWithoutTimestamp(after, edited.start)

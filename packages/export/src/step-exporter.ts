@@ -34,6 +34,7 @@ import { normalizeMapGeometry } from './step-map-transform.js';
 import { reportStepExportProgress } from './step-export-progress.js';
 import { assembleExportResult } from './step-header.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
+import { trySourceSave } from './step-source-save.js';
 
 /**
  * The export vocabulary lives in `step-export-types.ts` (#2475). Re-exported
@@ -61,10 +62,7 @@ import {
   buildOverlayEntitiesContext,
 } from './step-export-contexts.js';
 
-
-/**
- * IFC STEP file exporter
- */
+/** IFC STEP file exporter. */
 export class StepExporter {
   private dataStore: IfcDataStore;
   private mutationView: MutablePropertyView | null;
@@ -107,6 +105,8 @@ export class StepExporter {
   }
 
   private preparePass(options: StepExportOptions): { pass: ExportPass } | { result: StepExportResult } {
+    const sourceSave = trySourceSave(this.dataStore, this.mutationView, options);
+    if (sourceSave) return { result: sourceSave };
     const overlayNextId = this.mutationView?.peekNextExpressId?.() ?? 1;
     this.nextExpressId = Math.max(this.findMaxExpressId() + 1, overlayNextId);
 
@@ -369,8 +369,6 @@ export class StepExporter {
       georefContext: (deltaOnly) => this.georefContext(deltaOnly),
     };
   }
-
-
 
 }
 

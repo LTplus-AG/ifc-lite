@@ -11,9 +11,9 @@ export class StepReadError extends Error {}
 // Scan to a semicolon outside strings, binary literals and comments. A sticky
 // scanner must consume every byte, including in the gaps between records.
 export function indexStep(text) {
-  const trivia = /(?:[ \t\r\n\f]+|\/\*[^]*?\*\/)+/y;
-  const piece = /'[^']*(?:''[^']*)*'|"[^"]*"|\/\*[^]*?\*\/|[^'"/;]+|;/y;
-  const prefix = /#([0-9]+)\s*=/y;
+  const trivia = /(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)+/y;
+  const piece = /'|"[^"]*"|\/\*[^]*?\*\/|[^'"/;]+|;/y;
+  const prefix = /#([0-9]+)(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)*=/y;
   let offset = text.startsWith('\xEF\xBB\xBF') ? 3 : 0;
 
   function skipTrivia() {
@@ -26,6 +26,7 @@ export function indexStep(text) {
     const start = offset;
     piece.lastIndex = offset;
     for (let match; (match = piece.exec(text));) {
+      if (match[0] === "'") piece.lastIndex = stringEnd(text, match.index);
       if (match[0] === ';') {
         offset = piece.lastIndex;
         return [start, offset];
@@ -36,7 +37,7 @@ export function indexStep(text) {
 
   function readWord(expected) {
     const [start, end] = statement();
-    if (text.slice(start, end).toUpperCase() !== expected) {
+    if (text.slice(start, end).replace(/(?:[ \t\r\n\f\v]|\/\*[^]*?\*\/)*(?=;)/, '').toUpperCase() !== expected) {
       throw new StepReadError(`Expected ${expected} at byte ${start}`);
     }
   }
@@ -49,9 +50,9 @@ export function indexStep(text) {
   for (;;) {
     const [start, end] = statement();
     const raw = text.slice(start, end);
-    if (raw.toUpperCase() === 'ENDSEC;') break;
     const spans = [];
     const tokens = tokenize(raw, spans);
+    if (tokens.length === 2 && tokens[0] === 'ENDSEC' && tokens[1] === ';') break;
     if (tokens[0] === 'FILE_SCHEMA') {
       if (schema !== undefined) throw new StepReadError('Repeated FILE_SCHEMA');
       schema = tokens.slice(1).join(' ');
@@ -59,7 +60,7 @@ export function indexStep(text) {
     // FILE_NAME timestamp is the second top-level argument. No other header
     // field is ignored in the independent header comparison.
     if (tokens[0] === 'FILE_NAME' && tokens[1] === '(' && tokens[2]?.startsWith("'")
-      && tokens[3] === ',' && tokens[4]?.startsWith("'")) {
+      && tokens[3] === ',' && /^'\d{4}-?\d{2}-?\d{2}T\d{2}:?\d{2}:?\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?'$/.test(tokens[4])) {
       timestamp = spans[4].map((position) => start + position);
       tokens[4] = "'<timestamp>'";
     }
@@ -94,14 +95,24 @@ function readId(digits) {
   return id;
 }
 
+function stringEnd(text, open) {
+  for (let quote = text.indexOf("'", open + 1); quote !== -1; quote = text.indexOf("'", quote + 1)) {
+    if (text.slice(quote - 3, quote) === '\\S\\') continue;
+    if (text[quote + 1] === "'") quote++;
+    else return quote + 1;
+  }
+  throw new StepReadError(`Unterminated string at byte ${open}`);
+}
+
 export function tokenize(text, spans) {
-  const token = /(?:[ \t\r\n\f]+|\/\*[^]*?\*\/)+|'[^']*(?:''[^']*)*'|"[0-3][0-9A-Fa-f]*"|#[0-9]+|\.[A-Za-z_][A-Za-z_0-9]*\.|[+-]?[0-9]+(?:\.[0-9]*(?:[Ee][+-]?[0-9]+)?)?|!?[A-Za-z_][A-Za-z_0-9]*|[(),;*$]/y;
+  const token = /(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)+|'|"[0-3][0-9A-Fa-f]*"|#[0-9]+|\.[A-Za-z_][A-Za-z_0-9]*\.|[+-]?[0-9]+(?:\.[0-9]*(?:[Ee][+-]?[0-9]+)?)?|!?[A-Za-z_][A-Za-z_0-9]*|[(),;*$]/y;
   const tokens = [];
   for (let offset = 0; offset < text.length;) {
     const match = token.exec(text);
     if (!match) throw new StepReadError(`Unrecognized token at record byte ${offset}`);
     offset = token.lastIndex;
-    const value = match[0];
+    const value = match[0] === "'" ? text.slice(match.index, stringEnd(text, match.index)) : match[0];
+    if (match[0] === "'") offset = token.lastIndex = match.index + value.length;
     if (/^[ \t\r\n\f/]/.test(value)) continue;
     spans?.push([offset - value.length, offset]);
     tokens.push(normalizeToken(value));
@@ -110,6 +121,7 @@ export function tokenize(text, spans) {
 }
 
 function normalizeToken(value) {
+  if (value[0] === '"') return value.toUpperCase();
   if (value[0] === '#') return `#${readId(value.slice(1))}`;
   if (/^[+\-0-9]/.test(value)) return decimal(value);
   if (/^[.!A-Za-z_]/.test(value)) return value.toUpperCase();
@@ -130,6 +142,16 @@ function decimal(value) {
   return `${kind}:${sign}${significant}e${power}`;
 }
 
-export function recordTokens(model, span) {
-  return tokenize(model.text.slice(span.body, span.end));
+export function recordTokens(model, span, tokenSpans) {
+  return tokenize(model.text.slice(span.body, span.end), tokenSpans);
+}
+
+// Only references in source records count. A quote as the operand of a
+// PAGE directive is part of that literal, including in the references scan.
+export function* recordReferences(text) {
+  const ref = /'|"[^"]*"|\/\*[^]*?\*\/|#([0-9]+)/g;
+  for (let match; (match = ref.exec(text));) {
+    if (match[0] === "'") ref.lastIndex = stringEnd(text, match.index);
+    if (match[1]) yield readId(match[1]);
+  }
 }

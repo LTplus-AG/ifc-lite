@@ -86,6 +86,18 @@ test('only the expected property and header timestamp may change', () => {
   assert.equal(comparePropertyEdit(source, Buffer.from(edited), target).status, 'pass');
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('#1=IFCWALL', '#1 = IFCWALL')), target).status, 'fail');
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('IFCLABEL', 'IFCTEXT')), target).status, 'fail');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('#3=IFC', '#0003 = IFC')), target).status, 'fail');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('2027-01-01T00:00:00', 'arbitrary text')), target).status, 'fail');
   const shared = indexStep(byteView(step(before.toString().split('DATA;\n')[1].split('ENDSEC;')[0] + '#5=OTHER(#3);')));
   assert.equal(chooseProperty(shared), undefined);
+});
+
+test('semantic DATA equivalence reports header metadata and byte changes independently', () => {
+  const input = step("#1=A('Para \\S\\' 5',\"0FF\");");
+  const changed = Buffer.from(input.toString().replace("'audit.ifc'", "'different.ifc'").replace('"0FF"', '"0ff"'));
+  assert.deepEqual(compareStep(input, changed), {
+    status: 'pass', correspondence: 'stable IDs', bytesIdentical: false, headerEqual: false,
+  });
+  const otherString = Buffer.from(changed.toString().replace(" 5'", " 6'"));
+  assert.notEqual(compareStep(input, otherString).status, 'pass');
 });

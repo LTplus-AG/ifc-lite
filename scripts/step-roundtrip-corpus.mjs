@@ -75,6 +75,7 @@ const ifc4 = step.filter(({ schema }) => schema === 'IFC4');
 const ifcx = results.filter(({ path }) => /\.ifcx$/i.test(path));
 const summary = {
   save: score(step, 'save'),
+  headerEqualIgnoringTimestamp: step.filter(({ save }) => save?.headerEqual).length,
   originalBytesIdentical: step.filter(({ save }) => save?.originalBytesIdentical).length,
   property: score(step, 'property'),
   ifc4ViaIfcx: score(ifc4, 'ifc4ViaIfcx'),

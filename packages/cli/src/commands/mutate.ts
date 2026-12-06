@@ -244,6 +244,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
   const result = exporter.export({
     schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5',
     applyMutations: true,
+    preserveSource: attributeMutations.length === 0,
   });
 
   // Apply attribute mutations via STEP text post-processing

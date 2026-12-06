@@ -2617,7 +2617,7 @@ export class SymbolicPolyline {
      */
     readonly points: Float32Array;
     /**
-     * Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis")
+     * Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis", or e.g. "Body" for a Plan-context symbol)
      */
     readonly repIdentifier: string;
     /**

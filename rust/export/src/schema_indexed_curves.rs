@@ -27,6 +27,7 @@
 //! here at scan time and its ids taken from the writer's allocator in file
 //! order.
 
+use ifc_lite_core::slot::{IfcCartesianPointList2D, IfcCartesianPointList3D, IfcIndexedPolyCurve};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -37,6 +38,13 @@ use crate::step_slot::without_comments;
 const CURVE: &str = "IFCINDEXEDPOLYCURVE";
 const LIST_2D: &str = "IFCCARTESIANPOINTLIST2D";
 const LIST_3D: &str = "IFCCARTESIANPOINTLIST3D";
+
+// Both point-list types use the same STEP layout. Check that at compile time
+// so the shared reader follows the generated slots for both dimensions.
+const COORD_LIST: usize = IfcCartesianPointList2D::COORD_LIST.index();
+const TAG_LIST: usize = IfcCartesianPointList2D::TAG_LIST.index();
+const _: () = assert!(COORD_LIST == IfcCartesianPointList3D::COORD_LIST.index());
+const _: () = assert!(TAG_LIST == IfcCartesianPointList3D::TAG_LIST.index());
 
 /// Why the TypeScript twin and this one refuse a curve with an arc segment.
 pub(crate) const ARC_REASON: &str =
@@ -180,7 +188,7 @@ impl IndexedCurves {
             let Some(slots) = read(id).filter(|s| s.len() == 3) else {
                 continue;
             };
-            let Some(list) = slot_ref(&slots[0]) else {
+            let Some(list) = slot_ref(&slots[IfcIndexedPolyCurve::POINTS.index()]) else {
                 continue;
             };
             let dim = match spans.get(&list).map(|&(kind, _, _)| kind) {
@@ -189,7 +197,7 @@ impl IndexedCurves {
                 _ => continue,
             };
             let points = lists.entry(list).or_insert_with(|| {
-                let members = read(list)?.first().and_then(|t| list_items(t))?;
+                let members = read(list)?.get(COORD_LIST).and_then(|t| list_items(t))?;
                 (!members.is_empty()
                     && members.iter().all(|m| {
                         list_items(m).is_some_and(|c| {
@@ -201,7 +209,7 @@ impl IndexedCurves {
             let Some(points) = points.as_deref_mut() else {
                 continue;
             };
-            let through = match read_segments(&slots[1]) {
+            let through = match read_segments(&slots[IfcIndexedPolyCurve::SEGMENTS.index()]) {
                 None => continue,
                 Some(Segments::Arc) => {
                     out.refused.insert(id, id);
@@ -231,7 +239,7 @@ impl IndexedCurves {
             }
             line.push_str("));");
             out.written.insert(id, line);
-            out.dropped_flags += usize::from(populated(slots.get(2)));
+            out.dropped_flags += usize::from(populated(slots.get(IfcIndexedPolyCurve::SELF_INTERSECT.index())));
             *naming.entry(list).or_insert(0) += 1;
         }
         if naming.is_empty() {
@@ -258,7 +266,7 @@ impl IndexedCurves {
         for (list, n) in naming {
             if uses.get(&list) == Some(&n) {
                 out.omitted.insert(list);
-                out.dropped_tags += usize::from(read(list).is_some_and(|s| populated(s.get(1))));
+                out.dropped_tags += usize::from(read(list).is_some_and(|s| populated(s.get(TAG_LIST))));
             }
         }
         out

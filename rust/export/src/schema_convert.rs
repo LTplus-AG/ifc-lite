@@ -160,17 +160,8 @@ pub(crate) fn schema_attribute_names(schema: &str, entity_type: &str) -> Option<
     }
 }
 
-/// Convert an entity type name between schemas (with multi-step chaining).
-/// This owned test helper uses the same [`rename_type`] as the schema plan.
 #[cfg(test)]
-pub(crate) fn convert_entity_type(entity_type: &str, from: &str, to: &str) -> String {
-    let (from, to) = (canon(from), canon(to));
-    if from == to {
-        return entity_type.to_string();
-    }
-    let u = entity_type.to_uppercase();
-    rename_type(&u, from, to).map_or(u, str::to_string)
-}
+pub(crate) use tests::convert_entity_type;
 
 /// The replacement for an uppercase type name when it changes between schemas.
 pub(crate) fn rename_type(u: &str, from: &str, to: &str) -> Option<&'static str> {

@@ -577,9 +577,9 @@ test('entity-table: a source with zero entities is an error naming the caller, e
   assert.throws(() => parseEntityTable(empty, 'caller-y'), /caller-y: no entities parsed/);
 });
 
-test('rust-schema-names: compact SLOT_TAGS ignores trailing commas, handles empty tables, and checks bounds', async () => {
+test('rust-schema-names: compact SLOT_TAGS ignores trailing commas, validates bijection, bounds, and packed names', async () => {
   const { generatedNames } = await import('./lib/rust-schema-names.mjs');
-  const trailingCommaWithoutZero = `
+  const trailingCommaValid = `
 pub enum IfcType {
     IfcBoxedHalfSpace,
     IfcWall,
@@ -591,24 +591,23 @@ impl IfcType {
         0, 17, 24,
     ];
     fn from_canonical_name(s: &str) -> Option<Self> {
-        const SLOT_TAGS: [u16; 1] = [
-            1,
+        const SLOT_TAGS: [u16; 2] = [
+            1, 0,
         ];
         None
     }
     pub fn as_str(&self) -> &str { "" }
 }
 `;
-  assert.deepStrictEqual([...generatedNames(trailingCommaWithoutZero)], ['IFCWALL']);
+  assert.deepStrictEqual([...generatedNames(trailingCommaValid)].sort(), ['IFCBOXEDHALFSPACE', 'IFCWALL']);
 
   const emptyTable = `
 pub enum IfcType {
-    IfcBoxedHalfSpace,
     Unknown(UnknownIfcType),
 }
 impl IfcType {
-    const KNOWN_UPPER_BLOB: &'static str = "IFCBOXEDHALFSPACE";
-    const KNOWN_NAME_OFFSETS: [u16; 2] = [0, 17];
+    const KNOWN_UPPER_BLOB: &'static str = "";
+    const KNOWN_NAME_OFFSETS: [u16; 1] = [0];
     fn from_canonical_name(s: &str) -> Option<Self> {
         const SLOT_TAGS: [u16; 0] = [ ];
         None
@@ -617,6 +616,42 @@ impl IfcType {
 }
 `;
   assert.equal(generatedNames(emptyTable).size, 0);
+
+  const duplicateTag = `
+pub enum IfcType {
+    IfcWall,
+    IfcSlab,
+    Unknown(UnknownIfcType),
+}
+impl IfcType {
+    const KNOWN_UPPER_BLOB: &'static str = "IFCWALLIFCSLAB";
+    const KNOWN_NAME_OFFSETS: [u16; 3] = [0, 7, 14];
+    fn from_canonical_name(s: &str) -> Option<Self> {
+        const SLOT_TAGS: [u16; 2] = [0, 0];
+        None
+    }
+    pub fn as_str(&self) -> &str { "" }
+}
+`;
+  assert.throws(() => generatedNames(duplicateTag), /duplicate SLOT_TAGS entry/);
+
+  const swappedNames = `
+pub enum IfcType {
+    IfcWall,
+    IfcDoor,
+    Unknown(UnknownIfcType),
+}
+impl IfcType {
+    const KNOWN_UPPER_BLOB: &'static str = "IFCDOORIFCWALL";
+    const KNOWN_NAME_OFFSETS: [u16; 3] = [0, 7, 14];
+    fn from_canonical_name(s: &str) -> Option<Self> {
+        const SLOT_TAGS: [u16; 2] = [0, 1];
+        None
+    }
+    pub fn as_str(&self) -> &str { "" }
+}
+`;
+  assert.throws(() => generatedNames(swappedNames), /disagrees with variant/);
 
   const reversedOffsets = `
 pub enum IfcType {

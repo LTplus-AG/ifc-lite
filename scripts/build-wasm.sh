@@ -95,6 +95,23 @@ if ! command -v wasm-pack &> /dev/null; then
   fi
 fi
 
+# Custom `--profile wasm-core` requires wasm-pack >= 0.14.0 (0.14 added `--profile`).
+WASM_PACK_VER="$("$WASM_PACK" --version 2>/dev/null | awk '{print $2}' || true)"
+if [ -n "$WASM_PACK_VER" ]; then
+  WASM_PACK_MAJOR="${WASM_PACK_VER%%.*}"
+  WASM_PACK_REST="${WASM_PACK_VER#*.}"
+  WASM_PACK_MINOR="${WASM_PACK_REST%%.*}"
+  case "$WASM_PACK_MAJOR:$WASM_PACK_MINOR" in
+    [0-9]*:[0-9]*)
+      if [ "$WASM_PACK_MAJOR" -eq 0 ] && [ "$WASM_PACK_MINOR" -lt 14 ]; then
+        echo "❌ Error: wasm-pack $WASM_PACK_VER is too old; --profile wasm-core requires wasm-pack >= 0.14.0."
+        echo "   Upgrade with: cargo install wasm-pack --locked (see docs/contributing/setup.md)"
+        exit 1
+      fi
+      ;;
+  esac
+fi
+
 # Check if debug_geometry feature should be enabled
 FEATURES=""
 if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then

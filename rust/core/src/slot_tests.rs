@@ -418,7 +418,19 @@ impl Slot<kind::Ref> {
 fn schema_slot_is_const_constructible() {
     const AT: Option<Slot<kind::Ref>> = slot::IfcLinearPlacement::CARTESIAN_POSITION.at(SchemaVersion::Ifc4x2);
     assert_eq!(AT.map(Slot::index), Some(4));
-    const LEGACY: SchemaSlot<kind::Ref> = SchemaSlot::new([0; 5], crate::generated::IFCWALL);
-    assert!(LEGACY.entity_declared_in(SchemaVersion::Ifc4x3));
+    const LEGACY_WALL: SchemaSlot<kind::Ref> = SchemaSlot::new([0; 5], crate::generated::IFCWALL);
+    assert!(LEGACY_WALL.entity_declared_in(SchemaVersion::Ifc4x3));
+    // Two-arg SchemaSlot::new preserves owner-derived schema membership and slot_or fallback
+    // for entities absent from IFC4 (such as IfcLinearPlacement).
+    const LEGACY_LINEAR: SchemaSlot<kind::Ref> =
+        SchemaSlot::new([ABSENT, ABSENT, 3, 4, 2], crate::generated::IFCLINEARPLACEMENT);
+    assert!(!LEGACY_LINEAR.entity_declared_in(SchemaVersion::Ifc4));
+    assert!(LEGACY_LINEAR.entity_declared_in(SchemaVersion::Ifc4x1));
+    let ifc4 = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    let mut decoder = EntityDecoder::new(ifc4);
+    assert_eq!(
+        decoder.slot_or(LEGACY_LINEAR, SchemaVersion::Ifc4x3).map(Slot::index),
+        Some(2),
+    );
     let _: SchemaSlot<kind::Enum> = slot::IfcAlignment::PREDEFINED_TYPE;
 }

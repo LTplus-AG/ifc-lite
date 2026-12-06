@@ -317,4 +317,36 @@ describe('generateRust — entity categorisation', () => {
       expect(declaration?.split(variant).length, entity.name).toBe(2);
     }
   });
+
+  it('standalone generateTypeNameParser(schema) emits the same category-ordered SLOT_TAGS as generateRust', () => {
+    const standalone = generateTypeNameParser(schema);
+    const standaloneTags = standalone.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    const generatedTags = rust.schema.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(standaloneTags).toBeDefined();
+    expect(standaloneTags).toBe(generatedTags);
+  });
+
+  it('honors skipCollisionCheck while keeping duplicate rejection enabled by default', () => {
+    const colliding = parseExpressSchema(`
+      SCHEMA TEST_COLLISION;
+
+      ENTITY IfcCollisionNkyohnteca;
+      END_ENTITY;
+
+      ENTITY IfcCollisionQzyesboitc;
+      END_ENTITY;
+
+      END_SCHEMA;
+    `);
+    expect(crc32('IfcCollisionNkyohnteca')).toBe(crc32('IfcCollisionQzyesboitc'));
+    expect(() => generateRust(colliding)).toThrow(/duplicate CRC32 type id/);
+    const allowed = generateRust(colliding, [], false, true);
+    expect(allowed.schema).toContain('    IfcCollisionNkyohnteca,\n');
+    expect(allowed.schema).toContain('    IfcCollisionQzyesboitc,\n');
+    // Both entries keep the colliding CRC32 in KNOWN_IDS, while KNOWN_ID_KEYS keeps the first tag (0).
+    const shared = crc32('IfcCollisionNkyohnteca');
+    expect(allowed.schema).toContain(`const KNOWN_IDS: [u32; 2] = [${shared}, ${shared}];`);
+    expect(allowed.schema).toContain(`const KNOWN_ID_KEYS: [u32; 1] = [${shared}];`);
+    expect(allowed.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [0];');
+  });
 });

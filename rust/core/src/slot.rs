@@ -38,9 +38,7 @@
 //! debug builds every typed accessor asserts that the entity is the slot's
 //! owner or one of its subtypes.
 
-#[cfg(debug_assertions)]
-use crate::generated::IfcType;
-use crate::generated::SchemaVersion;
+use crate::generated::{IfcType, SchemaVersion};
 use crate::schema_gen::{AttributeValue, DecodedEntity};
 use std::fmt;
 use std::marker::PhantomData;
@@ -124,13 +122,24 @@ pub struct SchemaSlot<K> {
     _kind: PhantomData<fn() -> K>,
 }
 
+/// Sentinel `declared_mask` bit set by [`SchemaSlot::new`] so external callers
+/// keep the exact owner-derived schema lookup while generated constants carry
+/// their compile-time 5-bit schema mask via [`SchemaSlot::with_declared_mask`].
+const DERIVE_DECLARED_FROM_OWNER: u8 = 0x80;
+
 impl<K> SchemaSlot<K> {
-    /// Used by older callers and external tests: assumes the owning entity is
-    /// declared in all five bundled schemas. Generated slot tables call
-    /// [`SchemaSlot::with_declared_mask`] to supply the exact 5-bit schema mask.
+    /// Used by older callers and external tests: derives entity declaration per
+    /// schema from `owner` at lookup time, matching the pre-compaction behavior.
+    /// Generated slot tables call [`SchemaSlot::with_declared_mask`] to embed
+    /// the 5-bit schema mask directly.
     #[doc(hidden)]
     pub const fn new(by_schema: [u8; 5], owner: u32) -> Self {
-        Self::with_declared_mask(by_schema, 0b1_1111, owner)
+        Self {
+            by_schema,
+            declared_mask: DERIVE_DECLARED_FROM_OWNER,
+            owner,
+            _kind: PhantomData,
+        }
     }
 
     /// Used by the generated slot tables: the position per schema in
@@ -141,7 +150,7 @@ impl<K> SchemaSlot<K> {
     pub const fn with_declared_mask(by_schema: [u8; 5], declared_mask: u8, owner: u32) -> Self {
         Self {
             by_schema,
-            declared_mask,
+            declared_mask: declared_mask & 0b1_1111,
             owner,
             _kind: PhantomData,
         }
@@ -150,7 +159,12 @@ impl<K> SchemaSlot<K> {
     /// Whether `schema` declares the entity this slot belongs to at all,
     /// whether or not the entity has this attribute there (`IfcLinearPlacement`
     /// is declared from IFC4X1 on; `IfcAlignment` too).
-    pub const fn entity_declared_in(self, schema: SchemaVersion) -> bool {
+    #[inline]
+    pub fn entity_declared_in(self, schema: SchemaVersion) -> bool {
+        if (self.declared_mask & DERIVE_DECLARED_FROM_OWNER) != 0 {
+            return IfcType::from_id(self.owner)
+                .is_some_and(|owner| schema.attribute_names(owner.as_str()).is_some());
+        }
         (self.declared_mask & (1u8 << schema_ordinal(schema))) != 0
     }
 

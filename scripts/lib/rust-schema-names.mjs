@@ -51,12 +51,13 @@ function compactCanonicalNameSlots(schemaSource, lookup) {
       `rust-schema-names: KNOWN_NAME_OFFSETS length ${offsets.length} does not match declared ${declaredOffsetCount} / ${variants.length + 1} variants+1`,
     );
   }
-  if (slotTags.length !== declaredSlotCount) {
+  if (slotTags.length !== declaredSlotCount || slotTags.length !== variants.length) {
     throw new Error(
-      `rust-schema-names: SLOT_TAGS length ${slotTags.length} does not match declared ${declaredSlotCount}`,
+      `rust-schema-names: SLOT_TAGS length ${slotTags.length} does not match declared ${declaredSlotCount} / ${variants.length} variants`,
     );
   }
   const slots = new Map();
+  const seenTags = new Uint8Array(variants.length);
   for (const tag of slotTags) {
     const variant = variants[tag];
     const start = offsets[tag];
@@ -70,7 +71,18 @@ function compactCanonicalNameSlots(schemaSource, lookup) {
     ) {
       throw new Error(`rust-schema-names: SLOT_TAGS entry ${tag} is out of bounds`);
     }
-    slots.set(blob.slice(start, end), variant);
+    if (seenTags[tag]) {
+      throw new Error(`rust-schema-names: duplicate SLOT_TAGS entry ${tag} (${variant})`);
+    }
+    seenTags[tag] = 1;
+    const upper = blob.slice(start, end);
+    const expectedUpper = variant.toUpperCase();
+    if (upper !== expectedUpper) {
+      throw new Error(
+        `rust-schema-names: packed name "${upper}" at tag ${tag} disagrees with variant ${variant} (expected "${expectedUpper}")`,
+      );
+    }
+    slots.set(upper, variant);
   }
   return slots;
 }

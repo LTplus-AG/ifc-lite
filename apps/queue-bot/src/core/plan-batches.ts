@@ -13,6 +13,7 @@
 import { isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
 import { eject } from './plan-eject.js';
+import { handleEarlyFailure } from './plan-fail-fast.js';
 import { handleFailure } from './plan-failure.js';
 import { readiness } from './readiness.js';
 import type { BatchMemory, JobState, RunState } from './world.js';
@@ -55,8 +56,8 @@ export function settledJob(job: JobState, run: RunState): JobState | null {
   return null;
 }
 
-/** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
-export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+/** Each job name on a batch tip, from its latest attempt (then the newest run). */
+export function latestJobs(refSha: string, runs: readonly RunState[]): Map<string, { job: JobState; run: RunState }> {
   const latest = new Map<string, { job: JobState; run: RunState }>();
   for (const run of runs) {
     if (run.headSha !== refSha) continue;
@@ -67,6 +68,12 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
       }
     }
   }
+  return latest;
+}
+
+/** Evaluates the required checks on a batch tip. The latest attempt of each job wins. */
+export function evaluateRuns(refSha: string, runs: readonly RunState[], required: readonly string[]): BatchResult {
+  const latest = latestJobs(refSha, runs);
   const failed: JobState[] = [];
   const failedRuns = new Map<number, number>();
   let runId = 0;
@@ -93,8 +100,14 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
   return pending ? { state: 'pending' } : { state: 'passed' };
 }
 
+/**
+ * Drops a batch: deletes its ref and cancels the CI still running on its tip.
+ * Deleting a ref does not stop its runs; left alone they hold runners the
+ * batches stacked behind it are waiting for.
+ */
 function discard(ctx: PlanContext, b: BatchMemory): void {
   ctx.deleteRef(b.ref);
+  if (b.refSha !== null) ctx.cancelRuns(b.id, b.ref, b.refSha);
 }
 
 /** Grace window past `batch_timeout_min` for a green batch held only by a pending PR-side readiness signal. */
@@ -206,6 +219,13 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
           continue;
         }
         kept.push(b);
+        continue;
+      }
+      // Fail fast: a job the aggregate gates failed for real before the aggregate reported
+      // (plan-fail-fast.ts). Bottom batch only: a stacked batch holds the PRs below it.
+      if (result.state === 'pending' && !prev && handleEarlyFailure(ctx, b) === 'discard') {
+        discard(ctx, b);
+        broken = true;
         continue;
       }
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.

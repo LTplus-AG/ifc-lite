@@ -10,7 +10,7 @@ import type { Action, World } from '../src/core/world.js';
 import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
 import { MAIN, POLICY, T0, admitted, batch, greenRun, job, memory, pr, run, sha, world } from './helpers.js';
 
-const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'pause', 'resume', 'startTrain', 'label']);
+const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'cancelRuns', 'pause', 'resume', 'startTrain', 'label']);
 
 describe('plan transition fixtures', () => {
   it('has at least 40 fixtures with unique names', () => {

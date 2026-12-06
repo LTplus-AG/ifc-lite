@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { analyzeDoorTopology, findDoorTopologyRoute } from '@ifc-lite/sdk';
+import { analyzeDoorTopology, findDoorTopologyRoute, analyzeSpatialTopology, findSpatialTopologyRoute, type DoorTopologyGraph } from '@ifc-lite/sdk';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withIfcBytes } from './export-source.js';
 import type { Tool } from './types.js';
@@ -13,13 +13,14 @@ const spaceId = { type: 'integer', minimum: 1, maximum: 0xffff_ffff };
 export const doorTopologyTool: Tool = {
   name: 'model_door_topology',
   title: 'Analyze door topology',
-  description: 'Page inferred and authored door-to-space evidence for a STEP model. Provide both space IDs to find a minimum-door route in the known graph. Routes describe adjacency, not walking distance or egress.',
+  description: 'Page door evidence for a STEP model or find a route between two spaces. Enable spatial evidence for sampled occupancy, shared walls, stairs and ramps.',
   scope: 'read',
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   inputSchema: {
     type: 'object',
     properties: {
-      model_id: { type: 'string', description: 'Loaded model ID. Defaults to the active model.' },
+      spatial: { type: 'boolean', description: 'Include spatial evidence and vertical connectors.' },
+      model_id: { type: 'string', description: 'Loaded model ID. Optional when only one model is loaded.' },
       from_space: { ...spaceId, description: 'Source IfcSpace EXPRESS ID.' },
       to_space: { ...spaceId, description: 'Destination IfcSpace EXPRESS ID.' },
       offset: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'Zero-based page offset.' },
@@ -38,6 +39,38 @@ export const doorTopologyTool: Tool = {
     const offset = (input.offset as number | undefined) ?? 0;
     const limit = (input.limit as number | undefined) ?? 25;
     const end = offset + limit;
+    if (input.spatial === true) {
+      if (from !== undefined && to !== undefined) {
+        const route = await withIfcBytes(model, (bytes) => findSpatialTopologyRoute(bytes, from, to));
+        if (route.status === 'no_known_route' && route.work_limit_reached) {
+          return okResult('No known route. Spatial analysis reached its work limit.', { ...route });
+        }
+        if (route.status !== 'found') return okResult('No route returned.', { ...route });
+        const workLimit = route.work_limit_reached
+          ? ' Spatial analysis reached its work limit, so a shorter route may exist.'
+          : '';
+        return okResult(`Route through ${route.connectors.length} connectors.${workLimit}`, {
+          status: route.status,
+          spaces: route.spaces.slice(offset, end + 1),
+          connectors: route.connectors.slice(offset, end),
+          total_connectors: route.connectors.length,
+          work_limit_reached: route.work_limit_reached,
+          next_offset: end < route.connectors.length ? end : null,
+        });
+      }
+      const graph = await withIfcBytes(model, analyzeSpatialTopology);
+      const total = Math.max(graph.doors.spaces.length, graph.doors.doors.length,
+        graph.doors.unavailable_spaces.length, graph.occupancy.length,
+        graph.shared_walls.length, graph.circulation.length);
+      return okResult(`Spatial evidence for ${model.name}.`, {
+        ...doorPage(graph.doors, offset, end),
+        occupancy: graph.occupancy.slice(offset, end),
+        shared_walls: graph.shared_walls.slice(offset, end),
+        circulation: graph.circulation.slice(offset, end),
+        work_limit_reached: graph.work_limit_reached,
+        next_offset: end < total ? end : null,
+      });
+    }
     if (from !== undefined && to !== undefined) {
       const route = await withIfcBytes(model, (bytes) => findDoorTopologyRoute(bytes, from, to));
       if (route.status === 'no_known_route' && route.work_limit_reached) {
@@ -59,16 +92,22 @@ export const doorTopologyTool: Tool = {
     const graph = await withIfcBytes(model, analyzeDoorTopology);
     const total = Math.max(graph.spaces.length, graph.doors.length, graph.unavailable_spaces.length);
     return okResult(`Door evidence for ${model.name}.`, {
-      spaces: graph.spaces.slice(offset, end),
-      doors: graph.doors.slice(offset, end).map(({ authored_boundaries, ...door }) => ({
-        ...door,
-        authored_boundaries: authored_boundaries.slice(0, limit),
-        authored_boundary_count: authored_boundaries.length,
-      })),
-      unavailable_spaces: graph.unavailable_spaces.slice(offset, end),
-      total_doors: graph.doors.length,
-      total_spaces: graph.spaces.length,
+      ...doorPage(graph, offset, end),
       next_offset: end < total ? end : null,
     });
   },
 };
+
+function doorPage(graph: DoorTopologyGraph, offset: number, end: number) {
+  return {
+    spaces: graph.spaces.slice(offset, end),
+    doors: graph.doors.slice(offset, end).map(({ authored_boundaries, ...door }) => ({
+      ...door,
+      authored_boundaries: authored_boundaries.slice(0, end - offset),
+      authored_boundary_count: authored_boundaries.length,
+    })),
+    unavailable_spaces: graph.unavailable_spaces.slice(offset, end),
+    total_doors: graph.doors.length,
+    total_spaces: graph.spaces.length,
+  };
+}

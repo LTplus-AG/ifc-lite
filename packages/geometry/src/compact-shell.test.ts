@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
 import { adoptCompactMeshes, boundsView, decodeCompactMesh, processBatchBounds } from './compact-shell.js';
 import * as compactMesh from './compact-mesh.js';
-import { compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
+import { compactDecodedArrays, compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 
@@ -269,6 +269,17 @@ describe('compact shells', () => {
     meshes[0].appearanceSource = { kind: 'canonical-item', indices: meshes[0].indices, sourceIndices: meshes[0].indices };
     adoptCompactMeshes(meshes, [payload]);
     expect(meshes[0].appearanceSource).toBeUndefined();
+  });
+
+  it('report the decode a read left on the shell, shared with its copies, without decoding to measure it', async () => {
+    await loadCompactGeometry(); // the accessor answers through the loaded shell module
+    const [mesh] = adopted([testCompactBox(3, [0, 0, 0], 2)]);
+    const copy = copyMeshShell(mesh);
+    const before = compactHydrationStats().meshes;
+    expect(compactDecodedArrays(mesh)).toEqual([]);
+    expect(compactHydrationStats().meshes, 'measuring decoded nothing').toBe(before);
+    const positions = copy.positions; // a consumer's read (e.g. a bucket restore of a copy)
+    expect(compactDecodedArrays(mesh).map((a) => a.buffer)).toEqual([positions.buffer, mesh.normals.buffer, mesh.indices.buffer]);
   });
 
   it('materialize into an ordinary mesh', () => {

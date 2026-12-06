@@ -34,7 +34,9 @@ export function resolveElementTagLabel(tag: TagAnnotation2D): string | null {
   const base = (id: number) => extractQuantitiesOnDemand(store, id);
   const sets = view ? view.getQuantitiesForEntity(tag.entityId, view.hasQuantityBase() ? undefined : base) : base(tag.entityId);
   const quantity = findQuantityInSets(sets, 'Qto_SpaceBaseQuantities', 'NetFloorArea');
-  const title = name || 'IfcSpace';
+  // A room tag carries number and name: Name is often only the number, LongName the room name.
+  const longName = attr('LongName');
+  const title = [name, longName === name ? '' : longName].filter(Boolean).join(' ') || 'IfcSpace';
   if (!quantity || typeof quantity.value !== 'number' || !Number.isFinite(quantity.value)) return title;
   // The value is in the file's own AREAUNIT (or the quantity's explicit Unit), never pre-converted to m².
   const context = readCurrentProjectUnits(store, view);

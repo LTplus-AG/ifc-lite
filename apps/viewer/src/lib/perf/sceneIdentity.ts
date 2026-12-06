@@ -67,6 +67,7 @@ export function snapshotSignature(snapshot: SceneSnapshot): string {
   const one = (seed: number) => {
     // hostData carries the camera fit adoption applies (fitCameraToSnapshot) and the shard locations (review #9863).
     let h = mixText(seed, JSON.stringify([snapshot.policy ?? '', snapshot.sharedFrameOrigins ?? null, snapshot.activeBuckets ?? null, snapshot.pieceCount, snapshot.nextSplitId, snapshot.hostData ?? null]));
+    h = mixBytes(h, snapshot.paged);
     const batches = [...snapshot.batches].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     for (const b of batches) {
       h = mixText(h, JSON.stringify([b.key, b.color, b.finish ?? null, b.origin ?? null, b.bounds ?? null, b.quantized ?? null, b.modelIndex ?? null, b.vertexBytes]));
@@ -74,6 +75,7 @@ export function snapshotSignature(snapshot: SceneSnapshot): string {
       h = mixBytes(h, b.indices);
       h = mixBytes(h, b.expressIds);
       h = mixBytes(h, b.ordinals);
+      h = mixBytes(h, b.pieceIndexCounts);
       h = mixBytes(h, b.lod1Indices);
     }
     return h >>> 0;

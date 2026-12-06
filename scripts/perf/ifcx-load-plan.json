@@ -1,0 +1,20 @@
+{
+  "name": "ifcx-load",
+  "lanes": ["browser-cold", "browser-cold-settled"],
+  "rounds": 5,
+  "seed": 20261204,
+  "fixtures": [
+    {
+      "name": "tekla-house",
+      "path": "tests/models/ifc5/Tekla_House_TeklaHouse.ifcx",
+      "set": "tuning",
+      "expectedTier": "none (IFCX returns before the cache lookup)"
+    },
+    {
+      "name": "ifc-hero",
+      "path": "tests/models/ifc5/IFC_Hero_Model_IFC_Hero_Model.ifcx",
+      "set": "tuning",
+      "expectedTier": "none (IFCX returns before the cache lookup)"
+    }
+  ]
+}

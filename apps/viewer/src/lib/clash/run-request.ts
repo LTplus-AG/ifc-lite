@@ -21,6 +21,7 @@ import type { useTranslation } from '@/i18n';
 export type ClashRunRequest =
   | { kind: 'all' }
   | { kind: 'matrix' }
+  | { kind: 'host' }
   | { kind: 'preset'; presetId: string; name: string }
   | { kind: 'duplicates' };
 
@@ -51,6 +52,7 @@ export function allElementsRule(mode: ClashMode, clearance: number, reportTouch:
 export interface ClashRunners {
   runAll: () => Promise<void>;
   runMatrix: () => Promise<void>;
+  runHostRules: () => Promise<void>;
   runPreset: (presetId: string) => Promise<void>;
   runDuplicates: () => Promise<void>;
 }
@@ -59,6 +61,7 @@ export interface ClashRunners {
 export function rerunClashRequest(request: ClashRunRequest | null, runners: ClashRunners): Promise<void> {
   switch (request?.kind) {
     case 'matrix': return runners.runMatrix();
+    case 'host': return runners.runHostRules();
     case 'preset': return runners.runPreset(request.presetId);
     case 'duplicates': return runners.runDuplicates();
     default: return runners.runAll();
@@ -69,6 +72,7 @@ export function rerunClashRequest(request: ClashRunRequest | null, runners: Clas
 export function rerunTooltip(t: ReturnType<typeof useTranslation>['t'], request: ClashRunRequest | null): string {
   switch (request?.kind) {
     case 'matrix': return t('clashPanel.rerunTooltipMatrix');
+    case 'host': return t('clashPanel.rerunTooltipHost');
     case 'preset': return t('clashPanel.rerunTooltipPreset', { name: request.name });
     case 'duplicates': return t('clashPanel.rerunTooltipDuplicates');
     default: return t('clashPanel.rerunTooltip');

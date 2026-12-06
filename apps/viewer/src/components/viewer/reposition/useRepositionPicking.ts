@@ -29,7 +29,8 @@ export type PickCapture = (role: 'source' | 'target', anchor: PlacementAnchor) =
  * available on the other mouse buttons while left-click selects an anchor. */
 export function useRepositionPicking(role: PickRole, finish: (role: PickRole) => void, onError: (message: string) => void, reference = '', capture?: PickCapture) {
   const [hover, setHover] = useState<PlacementAnchor | null>(null);
-  if (useChanged([role]) && !role) setHover(null);
+  const currentRenderer = getGlobalRenderer();
+  if ((useChanged([role]) || !role || !currentRenderer?.getCanvas()) && hover !== null) setHover(null);
   const models = useViewerStore((state) => state.models);
   const previewModelIds = useViewerStore((state) => state.modelPlacement.preview?.modelIds);
   const instanceRevision = useInstancedMembershipRevision(role !== null);

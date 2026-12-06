@@ -63,26 +63,29 @@ export function PrivacyPanel() {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
-  const refresh = () => host.flavors.getActive().then(flavor => {
-    // Hydration loads persisted events without notifying subscribers. Re-read after it can have finished.
-    setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
-    setActiveFlavor(flavor);
-    if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
-  }, err => {
-    console.warn('[PrivacyPanel] refresh failed:', err);
-  });
-
   useEffect(() => {
+    let live = true;
+    const refresh = () => host.flavors.getActive().then(flavor => {
+      if (!live) return;
+      setActiveFlavor(flavor);
+      if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
+    }, err => {
+      console.warn('[PrivacyPanel] refresh failed:', err);
+    }).finally(() => {
+      // Hydration loads persisted events without notifying subscribers. Re-read after it can
+      // have finished, even if loading the active flavor rejected.
+      if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+    });
     void refresh();
     const offFlavor = host.flavors.onChange(() => void refresh());
     const offLog = host.actionLog.subscribe(() => {
-      setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
+      if (live) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
     });
     return () => {
+      live = false;
       offFlavor();
       offLog();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
 
   const handleExportLog = () => {

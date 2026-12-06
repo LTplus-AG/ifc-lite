@@ -717,4 +717,45 @@ describe('readWorld', () => {
     expect(run32?.jobs.find((j) => j.name === 'Perf ratchet ceilings')?.logExcerpt).toBe('log 905');
     expect(run31?.jobs.find((j) => j.name === 'Lint')?.logError).toEqual({ stage: 'not-read', status: null });
   });
+
+  it('demotes superseded required failures in an older completed run below a newer active run fail-fast failure', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
+    gh.on('GET', `${API}/actions/runs`, {
+      status: 200,
+      body: {
+        workflow_runs: [
+          { id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' },
+          { id: 32, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' },
+        ],
+      },
+    });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    const pending = (id: number, name: string) => ({ id, name, status: 'in_progress', conclusion: null });
+    const reqNames = POLICY.queueRef.requiredChecks;
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, reqNames[0]), failed(2, reqNames[1]), failed(3, reqNames[2])] },
+    });
+    gh.on('GET', `${API}/actions/runs/32/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [pending(11, reqNames[0]), pending(12, reqNames[1]), pending(13, reqNames[2]), failed(905, 'Perf ratchet ceilings')] },
+    });
+    for (const id of [1, 2, 3, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const run31 = r.world.runs.find((x) => x.runId === 31);
+    const run32 = r.world.runs.find((x) => x.runId === 32);
+    expect(run32?.jobs.find((j) => j.name === 'Perf ratchet ceilings')?.logExcerpt).toBe('log 905');
+    expect(run31?.jobs.find((j) => j.name === reqNames[2])?.logError).toEqual({ stage: 'not-read', status: null });
+  });
 });

@@ -37,7 +37,7 @@
  * (plan-batches.ts checks it before any non-passing result).
  */
 
-import { classifyBatch, type Classification, type FailureClass } from './classify.js';
+import { classifyBatch, isAggregate, type Classification, type FailureClass } from './classify.js';
 import { jobNameMatches } from './glob.js';
 import { evaluateRuns, isPassing, latestJobs, settledJob, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
@@ -239,12 +239,12 @@ export function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: Pick<Fail
 
 function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
   // Fail fast (plan-fail-fast.ts) may already have asked about this same run attempt
-  // while it was going: one question per failure, so its decision is reused when it
-  // already covers every failed fail-fast job in the run. A second gated failure that
-  // appeared later must open a fresh decision instead of reusing an earlier `flake`.
+  // while it was going: one question per failure, so its decision is reused only when
+  // every failed required check is a failing aggregate gate (`isAggregate`) and every
+  // failed fail-fast job in the run is already covered.
   const early = b.failures?.[EARLY_KEY_PREFIX + key];
-  const onlyRunFailures = result.failed.every((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out');
-  if (early?.action === 'decide' && early.decisionId && onlyRunFailures && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0) {
+  const onlyAggregateGates = result.failed.length > 0 && result.failed.every((j) => j.conclusion === 'failure' && isAggregate(j));
+  if (early?.action === 'decide' && early.decisionId && onlyAggregateGates && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0) {
     const id = early.decisionId;
     (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
     const verdict = decisionVerdict(ctx, id);

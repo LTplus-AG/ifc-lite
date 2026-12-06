@@ -117,15 +117,16 @@ export async function readRuns(
     }
     latestBySha.set(sha, latest);
   }
-  // Bottom-batch required (0) and active latest unchecked fail-fast (1) outrank upper stacked
-  // batches (2/3), completed or superseded/other failures (4), and active non-ejecting fail-fast
-  // jobs already checked in an earlier tick (5).
+  // Bottom-batch latest required (0) and active latest unchecked fail-fast (1) outrank upper
+  // stacked batches (2/3), completed or superseded/other failures (4), and active non-ejecting
+  // fail-fast jobs already checked in an earlier tick (5).
   const rank = (run: RunState, bottom: boolean, name: string): number => {
+    const latest = latestBySha.get(run.headSha)?.get(name);
+    const isLatest = latest?.runId === run.runId && latest?.attempt === run.attempt;
+    if (!isLatest) return 4;
     if (required.includes(name)) return bottom ? 0 : 2;
     if (jobNameMatches(name, failFast)) {
-      const latest = latestBySha.get(run.headSha)?.get(name);
-      const activeLatest = run.status !== 'completed' && latest?.runId === run.runId && latest?.attempt === run.attempt;
-      if (!activeLatest) return 4;
+      if (run.status === 'completed') return 4;
       if (checked.get(`${run.runId}#${run.attempt}`)?.has(name)) return 5;
       return bottom ? 1 : 3;
     }

@@ -320,6 +320,26 @@ describe('fail fast: never early', () => {
     expect(kinds(third.actions)).not.toContain('rerunFailed');
     expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
   });
+
+  it('does not reuse an early flake decision when the finished run also has a timed-out required check', () => {
+    const { second } = answered('flake');
+    const timedOutReq = job(REQUIRED[1], 'timed_out', { failedStep: 'Run viewer tests' });
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), timedOutReq, job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
+    expect(kinds(third.actions)).toContain('requestDecision');
+    expect(kinds(third.actions)).not.toContain('rerunFailed');
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
+
+  it('does not reuse an early flake decision when the finished run also has a failed required check with no log excerpt', () => {
+    const { second } = answered('flake');
+    const unreadReq = job(REQUIRED[1], 'failure', { failedStep: 'Run viewer tests', logError: { stage: 'not-read', status: null } });
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), unreadReq, job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
+    expect(kinds(third.actions)).toContain('requestDecision');
+    expect(kinds(third.actions)).not.toContain('rerunFailed');
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
 });
 
 describe('jobNameMatches', () => {

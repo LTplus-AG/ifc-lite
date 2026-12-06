@@ -162,9 +162,10 @@ function targetsOf(name: string): readonly Target[] {
   if (byName.size >= MAX_MEMOISED_NAMES) byName.clear();
   const words = tokens(name);
   const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));
-  const found = words.map(tokenTarget);
-  if (DAEMM.test(name.normalize('NFC'))) found.push('insulation');
-  const targets = found.filter((target): target is Target => !!target && !cancelled.has(target));
+  // NFC so a decomposed `a` plus combining diaeresis still reads as `ä`.
+  const daemm: Target[] = DAEMM.test(name.normalize('NFC')) ? ['insulation'] : [];
+  const targets = [...words.map(tokenTarget), ...daemm]
+    .filter((target): target is Target => !!target && !cancelled.has(target));
   byName.set(name, targets);
   return targets;
 }

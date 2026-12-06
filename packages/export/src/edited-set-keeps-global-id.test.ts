@@ -97,11 +97,20 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
   });
 
   it('deleting one property keeps them too', async () => {
+    const source = await parse(SOURCE);
     const text = await exportEdited(SOURCE, (v) => v.deleteProperty(WALL, 'Pset_Own', 'B'));
     const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own');
-    expect(set).not.toContain('#31');
     expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
     expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownRelGlobalId0000001');
+    const reparsed = await parse(text);
+    const walls = (reparsed.entityIndex.byType.get('IFCWALL') ?? [])
+      .filter((id) => reparsed.entities.getGlobalId(id) === source.entities.getGlobalId(WALL));
+    expect(walls).toHaveLength(1);
+    const names = extractPropertiesOnDemand(reparsed, walls[0])
+      .filter((pset) => pset.name === 'Pset_Own')
+      .flatMap((pset) => pset.properties.map((prop) => prop.name));
+    expect(names).toContain('A');
+    expect(names).not.toContain('B');
   });
 
   it('a set still shared with another element stays as it was, and the copy gets new GlobalIds', async () => {

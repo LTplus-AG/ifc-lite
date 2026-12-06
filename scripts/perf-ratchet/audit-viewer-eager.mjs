@@ -52,6 +52,9 @@ if (args.includes('--expect-lazy')) {
   for (const suffix of [
     '/components/viewer/BCFPanel.tsx',
     '/components/viewer/bcf/BCFOverlay.tsx',
+    '/components/viewer/CesiumOverlay.tsx',
+    '/lib/geo/cesium-bridge.ts',
+    '/packages/geo/dist/egm96-undulation-data.js',
     '/hooks/useBCF.ts',
     '/components/viewer/validation/ValidationPanel.tsx',
     '/components/viewer/LensPanel.tsx',

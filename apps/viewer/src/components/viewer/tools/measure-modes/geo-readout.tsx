@@ -21,7 +21,6 @@ import {
   type LatLon,
 } from '@/lib/geo/reproject';
 import { useTranslation } from '@/i18n/useTranslation';
-import { createCesiumBridge } from '@/lib/geo/cesium-bridge';
 import { isGeographicProj4 } from '@ifc-lite/geo/proj4';
 import { useViewerStore } from '@/store';
 // Side-effect import: merges the measure catalogue into the runtime `en`
@@ -91,6 +90,7 @@ export function useProjectedLatLon(
   const frame = useMemo(() => anchor ? resolveProjection(anchor.eff.projectedCRS).then(async (definition) => {
     if (!definition) return null;
     if (!isGeographicProj4(definition)) return { geographic: false as const, bridge: null };
+    const { createCesiumBridge } = await import('@/lib/geo/cesium-bridge');
     const bridge = await createCesiumBridge(anchor.eff.mapConversion, anchor.eff.projectedCRS,
       coordinateInfo, anchor.eff.lengthUnitScale, undefined, heightsAreEllipsoidal);
     return { geographic: true as const, bridge };

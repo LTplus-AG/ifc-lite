@@ -29,7 +29,9 @@ use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 use std::time::Duration;
 
+mod door_topology;
 mod frame;
+use door_topology::collect_door_topology;
 use frame::placement_phase;
 
 /// Wall-clock windows of the phases before the geometry pass.
@@ -101,31 +103,6 @@ struct Scanned<'c> {
     omitted_type_records: Vec<u32>,
 }
 
-/// Collects door topology evidence and keeps only the bodies it needs.
-fn collect_door_topology(
-    content: &[u8],
-    scanned: &mut Scanned<'_>,
-    sink: &mut dyn ProcessingSink,
-    router: Option<&GeometryRouter>,
-    spatial: bool,
-) {
-    let mut inputs = crate::door_topology::DoorTopologyInputs::default();
-    inputs.collect(
-        scanned.jobs.iter().map(|job| (job.id, &job.ifc_type)),
-        &scanned.spans.fills_rels,
-        &scanned.spans.void_rels,
-        &mut scanned.decoder,
-        spatial,
-    );
-    inputs.collect_curtain_panels(&scanned.spans.aggregate_rels, &mut scanned.decoder);
-    inputs.collect_boundaries(content, &mut scanned.decoder);
-    if let Some(router) = router {
-        inputs.keep_nearby_separators(router, &mut scanned.decoder);
-    }
-    scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
-    sink.on_door_topology_inputs(inputs);
-}
-
 pub(super) fn resolve<'c>(
     content: &'c [u8],
     req: &ProcessingRequest,
@@ -188,7 +165,7 @@ pub(super) fn resolve<'c>(
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
     if filter_nearby {
-        collect_door_topology(content, &mut scanned, sink, Some(&router), false);
+        collect_door_topology(content, &mut scanned, sink, Some((&router, frame)), false);
         geometry_entity_count = scanned.jobs.len();
     }
     tracing::info!(target: "ifc_lite_processing::processor",

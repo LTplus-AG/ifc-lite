@@ -9,53 +9,125 @@
  *   1. A feature that needs `useBim()` / `useExtensionHost()` activates
  *      (`ensureViewerRuntime()`), OR
  *   2. An external tool posts to `BroadcastChannel('ifc-lite')`, OR
- *   3. The browser has previously installed extensions (`ifc-lite:has-installed-extensions`).
+ *   3. The browser has previously installed extensions or a custom flavor.
  *
  * The provider elements around `children` never change shape, so activating
  * the runtime never unmounts or remounts `ViewerLayout` or the WebGPU canvas.
  */
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isChunkLoadError } from '@/lib/chunk-load-error';
+import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import { BimReactContext } from './bim-context.js';
 import {
   ExtensionHostContext,
+  HAS_CUSTOM_FLAVOR_KEY,
+  HAS_INSTALLED_EXTENSIONS_KEY,
   ViewerRuntimePresentContext,
   registerViewerRuntimeActivator,
 } from './extension-host-context.js';
-import type { ViewerRuntimeHandles } from './viewer-runtime-impl.js';
+import type { ViewerRuntimeBootProps, ViewerRuntimeHandles } from './viewer-runtime-impl.js';
 
 const BROADCAST_CHANNEL = 'ifc-lite';
-const HAS_INSTALLED_EXTENSIONS_KEY = 'ifc-lite:has-installed-extensions';
-const HAS_CUSTOM_FLAVOR_KEY = 'ifc-lite:has-custom-flavor';
+const EXTENSION_IDB_NAMES = new Set(['ifc-lite-extensions', 'ifc-lite-flavors']);
 
-const ViewerRuntimeBoot = lazyChunk(() =>
-  import('./viewer-runtime-impl.js').then((m) => ({
-    default: m.ViewerRuntimeBoot,
-  })),
-);
+type ViewerRuntimeBootComponent = (props: ViewerRuntimeBootProps) => null;
+export type ViewerRuntimeLoader = () => Promise<{ ViewerRuntimeBoot: ViewerRuntimeBootComponent }>;
 
-function browserNeedsExtensionRuntime(): boolean {
+const loadDefaultRuntime: ViewerRuntimeLoader = () => import('./viewer-runtime-impl.js');
+
+interface RuntimeWaiter {
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+function readStorageHint(key: string): string | null {
   try {
-    return typeof localStorage !== 'undefined' && (
-      localStorage.getItem(HAS_INSTALLED_EXTENSIONS_KEY) === '1' ||
-      localStorage.getItem(HAS_CUSTOM_FLAVOR_KEY) === '1'
-    );
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
   } catch (error) {
     console.warn('[DeferredRuntimeProviders] Could not read runtime-boot hint:', error);
-    return false;
+    return null;
   }
 }
 
-export function DeferredRuntimeProviders({ children }: { children: ReactNode }) {
-  const [activated, setActivated] = useState(browserNeedsExtensionRuntime);
+function writeStorageHint(key: string, value: '0' | '1'): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  } catch (error) {
+    console.warn('[DeferredRuntimeProviders] Could not persist runtime-boot hint:', error);
+  }
+}
+
+function browserNeedsExtensionRuntime(): boolean {
+  return readStorageHint(HAS_INSTALLED_EXTENSIONS_KEY) === '1'
+    || readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === '1';
+}
+
+function storageHintsUnset(): boolean {
+  return readStorageHint(HAS_INSTALLED_EXTENSIONS_KEY) === null
+    && readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === null;
+}
+
+export function DeferredRuntimeProviders({
+  children,
+  loadRuntime = loadDefaultRuntime,
+}: {
+  children: ReactNode;
+  loadRuntime?: ViewerRuntimeLoader;
+}) {
+  const [BootComponent, setBootComponent] = useState<ViewerRuntimeBootComponent | null>(null);
   const [handles, setHandles] = useState<ViewerRuntimeHandles | null>(null);
-  const waitersRef = useRef<Array<() => void>>([]);
+  const mountedRef = useRef(true);
   const readyRef = useRef(false);
+  const broadcastReadyRef = useRef(false);
+  const loadPromiseRef = useRef<Promise<void> | null>(null);
+  const waitersRef = useRef<RuntimeWaiter[]>([]);
+  const queuedMessagesRef = useRef<unknown[]>([]);
+  const probeChannelRef = useRef<BroadcastChannel | null>(null);
 
   const handleUpdate = useCallback((next: ViewerRuntimeHandles | null) => {
     setHandles(next);
   }, []);
+
+  const handleBroadcastReady = useCallback(() => {
+    broadcastReadyRef.current = true;
+    probeChannelRef.current?.close();
+    probeChannelRef.current = null;
+    const queued = queuedMessagesRef.current.splice(0);
+    if (queued.length === 0 || typeof BroadcastChannel === 'undefined') return;
+    try {
+      const relay = new BroadcastChannel(BROADCAST_CHANNEL);
+      for (const payload of queued) relay.postMessage(payload);
+      relay.close();
+    } catch (error) {
+      console.warn('[DeferredRuntimeProviders] Failed to forward queued BroadcastChannel messages:', error);
+    }
+  }, []);
+
+  const startLoad = useCallback(() => {
+    if (loadPromiseRef.current || readyRef.current) return;
+    loadPromiseRef.current = loadRuntime().then(
+      (mod) => {
+        if (!mountedRef.current) {
+          loadPromiseRef.current = null;
+          return;
+        }
+        setBootComponent(() => mod.ViewerRuntimeBoot);
+      },
+      (error: unknown) => {
+        loadPromiseRef.current = null;
+        queuedMessagesRef.current.length = 0;
+        if (!mountedRef.current) return;
+        const pending = waitersRef.current.splice(0);
+        if (pending.length > 0) {
+          for (const waiter of pending) waiter.reject(error);
+        } else {
+          console.warn('[DeferredRuntimeProviders] Failed to load deferred viewer runtime:', error);
+          if (isChunkLoadError(error)) recoverChunkLoad();
+        }
+      },
+    );
+  }, [loadRuntime]);
 
   // Resolve waiters only AFTER React commits the non-null context values so
   // lazy consumers awaiting `ensureViewerRuntime()` always see `useBim()` and
@@ -64,59 +136,83 @@ export function DeferredRuntimeProviders({ children }: { children: ReactNode }) 
     readyRef.current = handles !== null;
     if (handles !== null && waitersRef.current.length > 0) {
       const pending = waitersRef.current.splice(0);
-      for (const resolve of pending) resolve();
+      for (const waiter of pending) waiter.resolve();
     }
   }, [handles]);
 
-  useEffect(() => {
+  // Register the imperative activator synchronously during commit so lazy
+  // children that called `ensureViewerRuntime()` during initial render drain
+  // immediately instead of no-oping. Defer unmount drain by one microtask so
+  // React 19 StrictMode's synchronous unmount+remount never resolves waiters early.
+  useLayoutEffect(() => {
+    mountedRef.current = true;
     const waiters = waitersRef.current;
     const activate = () => {
       if (readyRef.current) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        waiters.push(resolve);
-        setActivated(true);
+      return new Promise<void>((resolve, reject) => {
+        waiters.push({ resolve, reject });
+        startLoad();
       });
     };
     registerViewerRuntimeActivator(activate);
+    return () => {
+      mountedRef.current = false;
+      registerViewerRuntimeActivator(null);
+      queueMicrotask(() => {
+        if (!mountedRef.current) {
+          for (const waiter of waiters.splice(0)) waiter.resolve();
+        }
+      });
+    };
+  }, [startLoad]);
 
-    let channel: BroadcastChannel | null = null;
-    if (!activated && typeof BroadcastChannel !== 'undefined') {
+  // Keep a passive BroadcastChannel probe open until ViewerBimHost attaches
+  // its own listener (`handleBroadcastReady`), buffering every message that
+  // arrives while the runtime chunk loads. Also honor persisted extension/flavor
+  // hints and run a one-time IndexedDB existence check for pre-hint upgrades.
+  useEffect(() => {
+    let cancelled = false;
+    if (browserNeedsExtensionRuntime()) {
+      startLoad();
+    } else if (storageHintsUnset() && typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      void indexedDB.databases().then((dbs) => {
+        if (cancelled) return;
+        if (dbs.some((db) => db.name && EXTENSION_IDB_NAMES.has(db.name))) {
+          startLoad();
+        } else {
+          writeStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, '0');
+          writeStorageHint(HAS_CUSTOM_FLAVOR_KEY, '0');
+        }
+      }).catch((error: unknown) => {
+        console.warn('[DeferredRuntimeProviders] Could not inspect IndexedDB extension stores:', error);
+      });
+    }
+
+    if (!broadcastReadyRef.current && typeof BroadcastChannel !== 'undefined') {
       try {
-        channel = new BroadcastChannel(BROADCAST_CHANNEL);
+        const channel = new BroadcastChannel(BROADCAST_CHANNEL);
         channel.onmessage = (event) => {
-          const payload = event.data;
-          channel?.close();
-          channel = null;
-          void activate().then(() => {
-            try {
-              const relay = new BroadcastChannel(BROADCAST_CHANNEL);
-              relay.postMessage(payload);
-              relay.close();
-            } catch (error) {
-              console.warn('[DeferredRuntimeProviders] Failed to forward initial BroadcastChannel message:', error);
-            }
-          });
+          queuedMessagesRef.current.push(event.data);
+          startLoad();
         };
+        probeChannelRef.current = channel;
       } catch (error) {
         console.warn('[DeferredRuntimeProviders] BroadcastChannel unavailable:', error);
       }
     }
     return () => {
-      channel?.close();
-      registerViewerRuntimeActivator(null);
-      const pending = waiters.splice(0);
-      for (const resolve of pending) resolve();
+      cancelled = true;
+      probeChannelRef.current?.close();
+      probeChannelRef.current = null;
     };
-  }, [activated]);
+  }, [startLoad]);
 
   return (
     <ViewerRuntimePresentContext.Provider value={true}>
       <BimReactContext.Provider value={handles?.bim ?? null}>
         <ExtensionHostContext.Provider value={handles?.extensions ?? null}>
-          {activated && (
-            <Suspense fallback={null}>
-              <ViewerRuntimeBoot onUpdate={handleUpdate} />
-            </Suspense>
+          {BootComponent && (
+            <BootComponent onUpdate={handleUpdate} onBroadcastReady={handleBroadcastReady} />
           )}
           {children}
         </ExtensionHostContext.Provider>

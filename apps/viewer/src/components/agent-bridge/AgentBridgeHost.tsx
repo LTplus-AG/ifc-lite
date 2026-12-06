@@ -5,7 +5,8 @@
 export { AgentBridgeStatusSlot } from './AgentBridgeStatusSlot';
 import { visible } from './AgentBridgeStatusSlot';
 import { useContext } from 'react';
-import { BimReactContext } from '@/sdk/BimProvider';
+import { BimReactContext } from '@/sdk/bim-context';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 import { savedTicket, saveTicket } from '@/lib/agent-bridge/resume';
 import { isFramed } from '@/lib/agent-bridge/pairing-fragment';
 import { listenForModelTabLinks } from '@/lib/agent-bridge/model-tabs';
@@ -17,7 +18,11 @@ import { closeAgentBridgeDialog, getAgentBridgeState, requestAgentBridgeDialog, 
 import { useViewerStore } from '@/store';
 import { agentSurfaces } from '@/lib/agent-bridge/agent-surfaces';
 
-const AgentBridgeDialog = lazyChunk(() => import('./AgentBridgeDialog').then((m) => ({ default: m.AgentBridgeDialog })));
+const AgentBridgeDialog = lazyChunk(() =>
+  Promise.all([import('./AgentBridgeDialog'), ensureViewerRuntime()]).then(([m]) => ({
+    default: m.AgentBridgeDialog,
+  })),
+);
 /** A fresh dialog per request, so a second link re-seeds the code and port. */
 const requestKeys = new WeakMap<object, number>();
 let nextKey = 0;
@@ -56,7 +61,18 @@ export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSess
     return () => { stopTabs(); stopLinks(); };
   }, [enabled]);
   useEffect(() => {
-    if (!enabled || !bim || isFramed()) return;
+    if (!enabled || isFramed()) return;
+    if (!bim) {
+      const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
+      if (navigation?.type === 'navigate' && getAgentBridgeState().status.kind === 'idle') {
+        saveTicket();
+      } else if (savedTicket()) {
+        void ensureViewerRuntime().catch((error) => {
+          console.warn('[AgentBridgeHost] Runtime boot for session resume failed:', error);
+        });
+      }
+      return;
+    }
     let cancelled = false;
     let generation = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;

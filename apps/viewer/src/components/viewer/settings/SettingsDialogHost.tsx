@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 import {
   EVENT_OPEN_SETTINGS,
   SETTINGS_SECTIONS,
@@ -14,7 +15,9 @@ import {
 } from '@/lib/settings/open-settings';
 
 const SettingsDialog = lazyChunk(() =>
-  import('./SettingsDialog').then((m) => ({ default: m.SettingsDialog })),
+  Promise.all([import('./SettingsDialog'), ensureViewerRuntime()]).then(([m]) => ({
+    default: m.SettingsDialog,
+  })),
 );
 
 /** The mounted instance: opens on `openSettings()`, loading the dialog lazily. */

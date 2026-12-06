@@ -8,12 +8,14 @@
  * `openSettings(section?)` (see `lib/settings/open-settings.ts`).
  */
 
-import { useSyncExternalStore, type ComponentType } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
+  EVENT_OPEN_SETTINGS,
   SETTINGS_SECTIONS,
+  type OpenSettingsDetail,
   type SettingsSection,
 } from '@/lib/settings/open-settings';
 import { GeneralSection } from './GeneralSection';
@@ -123,4 +125,18 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
   );
 }
 
-export { SettingsDialogHost } from './SettingsDialogHost';
+/** The mounted instance: opens on `openSettings()`, on the section it names. */
+export function SettingsDialogHost() {
+  const [open, setOpen] = useState(false);
+  const [section, setSection] = useState<SettingsSection>(SETTINGS_SECTIONS[0]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const requested = (e as CustomEvent<OpenSettingsDetail | undefined>).detail?.section;
+      setSection(requested ?? SETTINGS_SECTIONS[0]);
+      setOpen(true);
+    };
+    window.addEventListener(EVENT_OPEN_SETTINGS, onOpen);
+    return () => window.removeEventListener(EVENT_OPEN_SETTINGS, onOpen);
+  }, []);
+  return <SettingsDialog open={open} section={section} onSectionChange={setSection} onOpenChange={setOpen} />;
+}

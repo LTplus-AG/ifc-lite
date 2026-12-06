@@ -46,7 +46,7 @@ class ViewerBimHost extends BimHost {
  * Initialize the SDK with a local backend and start the BimHost.
  * Returns the BimContext for internal use.
  */
-export function useBimHost(stepWriter = sdkStepWriter): BimContext {
+export function useBimHost(stepWriter = sdkStepWriter, onBroadcastReady?: () => void): BimContext {
   const hostRef = useRef<BimHost | null>(null);
   const backendRef = useRef<LocalBackendCore | null>(null);
 
@@ -65,6 +65,7 @@ export function useBimHost(stepWriter = sdkStepWriter): BimContext {
 
     try {
       host.listenBroadcast(BROADCAST_CHANNEL);
+      onBroadcastReady?.();
     } catch (error) {
       console.warn('[useBimHost] Could not start the BroadcastChannel host', error);
     }
@@ -76,7 +77,7 @@ export function useBimHost(stepWriter = sdkStepWriter): BimContext {
       host.close();
       hostRef.current = null;
     };
-  }, [stepWriter]);
+  }, [stepWriter, onBroadcastReady]);
 
   return bim;
 }

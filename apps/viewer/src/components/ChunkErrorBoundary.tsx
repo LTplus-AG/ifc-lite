@@ -56,11 +56,7 @@ const CHUNK_LABEL_KEYS = {
   'Lists panel': 'lists.panel.title',
   'Extensions panel': 'extensionsFlavors.extensionsPanel.heading',
   'Command palette': 'commandPalette.ariaLabel',
-  'File tab': 'ribbon.tab.file',
   'View tab': 'ribbon.tab.view',
-  'Elements tab': 'ribbon.tab.elements',
-  'Analyze tab': 'ribbon.tab.analyze',
-  'Author tab': 'ribbon.tab.author',
   'Bulk Property Editor': 'bulkPropertyEditor.title',
   'Data Connector': 'dataConnector.dialogTitle',
   'Compare models': 'comparePanel.panel.title',
@@ -104,8 +100,6 @@ const CHUNK_LABEL_KEYS = {
   'Cost panel': 'costPanel.title',
   'Measurements panel': 'measure.panel.title',
   'Settings': 'settings.title',
-  'Search results': 'searchModal.text.resultsAriaLabel',
-  'Search filters': 'searchModal.shell.filterTab',
 } as const satisfies Record<string, TranslationKey>;
 
 type ChunkLabel = keyof typeof CHUNK_LABEL_KEYS;

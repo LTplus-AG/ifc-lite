@@ -13,7 +13,7 @@ import { openSelectedEntityActions, selectedEntityActionTarget } from '../../sel
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useCopyGlobalId } from '../../properties/useCopyValue';
-import { BimReactContext } from '@/sdk/BimProvider';
+import { BimReactContext } from '@/sdk/bim-context';
 import { surfaceCommand } from '../../surface-command-registry';
 import { ClassVisibilityMenuContent, useVisibleClassCount } from '../../toolbar/ClassVisibilityMenu';
 import {
@@ -186,8 +186,8 @@ export function ElementsTab() {
               disabled={!command.enabled({ canEditInSession })}
               commandContext={{
                 resetColors: () => {
-                  if (!bim) throw new Error('Reset Colors requires a BimProvider');
-                  bim.viewer.resetColors();
+                  if (bim) bim.viewer.resetColors();
+                  else useViewerStore.getState().setPendingColorUpdates(new Map());
                 },
               }}
             />

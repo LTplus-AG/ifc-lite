@@ -17,10 +17,11 @@ import { isSafeMode } from '@/lib/safe-mode';
 import { toast } from '@/components/ui/toast';
 import { ExtensionHostService } from '@/services/extensions/host.js';
 import { attachCoordinationExtensions } from '@/services/coordination-hosts';
+import {
+  HAS_CUSTOM_FLAVOR_KEY,
+  HAS_INSTALLED_EXTENSIONS_KEY,
+} from './extension-host-context.js';
 import { useBimHost } from './useBimHost.js';
-
-export const HAS_INSTALLED_EXTENSIONS_KEY = 'ifc-lite:has-installed-extensions';
-export const HAS_CUSTOM_FLAVOR_KEY = 'ifc-lite:has-custom-flavor';
 
 export interface ViewerRuntimeHandles {
   readonly bim: BimContext;
@@ -29,10 +30,14 @@ export interface ViewerRuntimeHandles {
   readonly revision: number;
 }
 
+export interface ViewerRuntimeBootProps {
+  onUpdate: (handles: ViewerRuntimeHandles | null) => void;
+  onBroadcastReady?: () => void;
+}
+
 function recordStorageHint(key: string, active: boolean): void {
   try {
-    if (active) localStorage.setItem(key, '1');
-    else localStorage.removeItem(key);
+    localStorage.setItem(key, active ? '1' : '0');
   } catch (error) {
     console.warn(`[ViewerRuntimeBoot] Could not persist ${key} hint:`, error);
   }
@@ -105,10 +110,9 @@ export function useExtensionHostLifecycle(
 
 export function ViewerRuntimeBoot({
   onUpdate,
-}: {
-  onUpdate: (handles: ViewerRuntimeHandles | null) => void;
-}): null {
-  const bim = useBimHost();
+  onBroadcastReady,
+}: ViewerRuntimeBootProps): null {
+  const bim = useBimHost(undefined, onBroadcastReady);
   const { service, revision } = useExtensionHostLifecycle(bim, true);
 
   useLayoutEffect(() => {

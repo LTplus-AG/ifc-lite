@@ -330,8 +330,6 @@ export default defineConfig(({ mode }) => {
         lazProbe: path.resolve(__dirname, 'laz-probe.html'),
       },
       output: {
-        // Chunk paths recur throughout the dependency lists and preload tables.
-        chunkFileNames: `${assetsDir}/[hash].js`,
         // Package-wide groups pull optional payloads into the boot graph.
         codeSplitting: {
           groups: [

@@ -8,7 +8,7 @@
  * cold startup bundle until activated.
  */
 
-import { Suspense, useLayoutEffect } from 'react';
+import { Suspense, useCallback, useLayoutEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
@@ -49,20 +49,38 @@ export function TourHostLazy() {
   return <Suspense fallback={null}><TourHost /></Suspense>;
 }
 
+function NotifyMounted({ onMounted }: { onMounted: () => void }) {
+  useLayoutEffect(onMounted, [onMounted]);
+  return null;
+}
+
 export function SearchModalHost() {
   const mounted = useLatch(useViewerStore((s) => s.searchModalOpen));
+  const [ready, setReady] = useState(false);
+  const markReady = useCallback(() => setReady(true), []);
 
+  // Keep the global Ctrl/Cmd+Shift+F toggle active until SearchModal itself
+  // commits and registers its own global/modal bindings, avoiding a dead window
+  // while the SearchModal chunk is downloading.
   useLayoutEffect(() => {
-    if (mounted) return;
+    if (ready) return;
     return registerKeyboardCommand('search.openAdvanced', () => {
       const state = useViewerStore.getState();
-      state.setSearchModalTab('search');
-      state.setSearchModalOpen(true);
+      if (state.searchModalOpen) state.setSearchModalOpen(false);
+      else {
+        state.setSearchModalTab('search');
+        state.setSearchModalOpen(true);
+      }
     }, { allowInTextEntry: true });
-  }, [mounted]);
+  }, [ready]);
 
   if (!mounted) return null;
-  return <Suspense fallback={null}><SearchModal /></Suspense>;
+  return (
+    <Suspense fallback={null}>
+      <SearchModal />
+      <NotifyMounted onMounted={markReady} />
+    </Suspense>
+  );
 }
 
 export function ModelToolRailHost() {

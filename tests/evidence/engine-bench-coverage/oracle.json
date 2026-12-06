@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop the volume completeness check in computeCoverageVerdict so a candidate that skips geometry volume would falsely pass coverage.",
+  "key": "scripts/perf/engine-bench-metrics.mjs",
+  "mutation": "tests/evidence/engine-bench-coverage/behaviour.oracle.patch",
+  "test": "scripts/perf/engine-bench.test.mjs"
+}

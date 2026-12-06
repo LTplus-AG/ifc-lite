@@ -163,10 +163,14 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
       { id: 'a', name: 'A', dataStore: original },
       { id: 'b', name: 'B', dataStore: edited, mutationView: view },
     ]).exportAsync({ schema: 'IFC4' });
-    const text = new TextDecoder().decode(content);
-    const value = /^#(\d+)=IFCPROPERTYSINGLEVALUE\('A',\$,IFCLABEL\('changed'\)/m.exec(text)?.[1];
-    expect(value).toBeDefined();
-    expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own').some((l) => new RegExp(`[(,]#${value}[,)]`).test(l))).toBe(true);
+    const merged = await parse(new TextDecoder().decode(content));
+    const walls = (merged.entityIndex.byType.get('IFCWALL') ?? [])
+      .filter((id) => merged.entities.getGlobalId(id) === original.entities.getGlobalId(WALL));
+    expect(walls).toHaveLength(1);
+    const values = extractPropertiesOnDemand(merged, walls[0])
+      .filter((set) => set.name === 'Pset_Own')
+      .flatMap((set) => set.properties.filter((prop) => prop.name === 'A').map((prop) => prop.value));
+    expect(values).toContain('changed');
   });
 
   it('a merge of the edited model alone keeps the GlobalId, as nothing can unify with it', async () => {

@@ -13,8 +13,9 @@
  *
  * Matching is lexical and deliberately small. Names are folded to ASCII
  * lower case and split into letter tokens. A token matches a keyword exactly,
- * or ends with a compound head (`Stahlbeton` ends with `beton`, `Isolierglas`
- * with `glas`), which covers German and Dutch compounds. Short keywords never
+ * ends with a compound head (`Stahlbeton` ends with `beton`, `Isolierglas`
+ * with `glas`), or else starts with a stem (`Isolierplatte`), which covers
+ * German and Dutch compounds. Short keywords never
  * match as suffixes (`clamp` is not a lamp). Opt-out words rule presets
  * out for the whole element: mineral wool rules out all of them, so
  * `Glaswolle` is not glazing; any other insulation word rules out all but
@@ -54,7 +55,7 @@ const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
 
 /** The presets each opt-out rules out for every name of the element. */
 const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
-  // Mineral wool and cellular glass are never glazing, metal or anything else here.
+  // Mineral wool, cellular glass and German Dämm- words are never glazing, metal or anything else here.
   wool: new Set(ALL_PRESETS),
   // An insulation word also names insulating glazing ("Isolatie glas"), so only glass is kept.
   insulation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
@@ -75,12 +76,18 @@ const LEXICON: ReadonlyArray<{
   target: Target; exact: readonly string[]; heads?: readonly string[]; stems?: readonly string[];
   unless?: readonly string[];
 }> = [
-  { target: 'wool', exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'], heads: ['wolle'] },
+  {
+    target: 'wool',
+    exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'],
+    heads: ['wolle', 'schaumglas', 'dammung', 'dammstoff', 'dammplatte', 'dammplatten', 'dammschicht', 'dammmatte'],
+  },
+  // "Vibration isolation" is a mount, not insulation.
   {
     target: 'insulation',
-    exact: ['insulation', 'insulating', 'isolatie', 'isolant'],
-    heads: ['dammung', 'dammstoff'],
-    stems: ['damm', 'isolier', 'isolatie'],
+    exact: ['insulation', 'insulating', 'isolation', 'isolant'],
+    heads: ['isolatie', 'isolierung'],
+    stems: ['isolier', 'isolatie'],
+    unless: ['vibration', 'seismic'],
   },
   { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'] },
   {

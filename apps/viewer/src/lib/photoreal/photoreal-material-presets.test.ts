@@ -58,7 +58,13 @@ describe('photorealPresetForNames (#12436)', () => {
     ['Hot water pipe insulation', undefined],
     ['GRP water tank', undefined],
     ['Vibration isolation steel', 'metal'],
-    ['Isolierglas Wärmedämmung', 'glass'],
+    ['Isolierglas Wärmedämmung', undefined],
+    ['Wärmedämmplatte Alu-kaschiert', undefined],
+    ['Schaumglas-Dämmplatte', undefined],
+    ['Isolation thermique aluminium', undefined],
+    ['Spouwisolatie aluminium', undefined],
+    ['Isolierplatte Alu', undefined],
+    ['Dammbalken Stahl', 'metal'],
     ['Clamp', undefined],
     ['Plasterboard', undefined],
     ['Standard, extra solar gain (--50)', undefined],
@@ -81,6 +87,7 @@ describe('photorealPresetForNames (#12436)', () => {
     assert.equal(photorealPresetForNames(['Wood', 'Holzfaserdämmung']), undefined);
     assert.equal(photorealPresetForNames(['Insulation', 'Aluminium']), undefined);
     assert.equal(photorealPresetForNames(['Insulation', 'Glass']), 'glass');
+    assert.equal(photorealPresetForNames(['Glas', 'Dämmplatte']), undefined);
   });
 
   it('lets a composite in any name rule out only the look of its fibres', () => {

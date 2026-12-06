@@ -1,6 +1,6 @@
 {
   "issue": 7955,
-  "why": "Match Render preset keywords only as whole tokens, so German and Dutch compounds such as Stahlbeton and Isolierglas get no preset (#12436).",
+  "why": "Match Render preset keywords only as whole tokens, so German and Dutch compounds such as Stahlbeton, Isolierglas and Dämmplatten get no preset or the wrong one (#12436).",
   "key": "apps/viewer/src/lib/photoreal/photoreal-material-presets.ts",
   "mutation": "tests/evidence/12436-preset-compounds/behaviour.oracle.patch",
   "test": "apps/viewer/src/lib/photoreal/photoreal-material-presets.test.ts"

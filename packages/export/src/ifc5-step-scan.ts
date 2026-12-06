@@ -284,6 +284,15 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
   return { headerStatements, records, duplicateIds };
 }
 
+function stepBodySlice(line: string): string {
+  let i = skipStepTrivia(line, 0);
+  if (i < 0 || line.charCodeAt(i) !== 0x23) return line;
+  i++;
+  while (i < line.length && line.charCodeAt(i) >= 0x30 && line.charCodeAt(i) <= 0x39) i++;
+  const eq = skipStepTrivia(line, i);
+  return eq >= 0 && line.charCodeAt(eq) === 0x3d ? line.slice(eq + 1) : line;
+}
+
 /** Prune references to deleted IFCX entities from IFCREL* lines and warn on non-relationship dangling refs. */
 export function pruneDeletedStepRecords<T extends { id: number; line: string }>(
   records: T[],
@@ -302,10 +311,7 @@ export function pruneDeletedStepRecords<T extends { id: number; line: string }>(
       kept.push(pruned === rec.line ? rec : { ...rec, line: pruned });
       continue;
     }
-    // Check surviving non-relationship records for direct references to deleted ids.
-    const eq = rec.line.indexOf('=');
-    const body = eq >= 0 ? rec.line.slice(eq + 1) : rec.line;
-    for (const ref of refsOutsideStrings(body)) {
+    for (const ref of refsOutsideStrings(stepBodySlice(rec.line))) {
       if (deletedIds.has(ref)) {
         warnings.push(`STEP record #${rec.id} still references deleted entity #${ref}.`);
         break;

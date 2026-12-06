@@ -84,6 +84,10 @@ function parseIfcxInput(input: Uint8Array | string | IfcxFile): IfcxFile {
     if (!node || typeof node !== 'object' || typeof node.path !== 'string') {
       throw new Error(`Invalid IFCX input: data[${i}] must be an object with a string path.`);
     }
+    if (node.attributes !== undefined && node.attributes !== null
+      && (typeof node.attributes !== 'object' || Array.isArray(node.attributes))) {
+      throw new Error(`Invalid IFCX input: data[${i}].attributes must be an object.`);
+    }
   }
   return file;
 }
@@ -131,7 +135,7 @@ function isPureRecordChunkNode(node: IfcxNode): boolean {
 function normalizeStepSchema(schema: string): StepTargetSchema {
   const upper = schema.trim().toUpperCase();
   if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
-  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper.startsWith('IFC4.3')) return 'IFC4X3';
+  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper === 'IFC4.3' || upper.startsWith('IFC4.3_')) return 'IFC4X3';
   if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
   throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
 }
@@ -199,6 +203,7 @@ export function exportIfcxToStep(
       } else {
         if (!isStepHeader(raw)) throw new Error(`Invalid ${IFCX_STEP_HEADER} attribute on node "${node.path}".`);
         for (const stmt of raw.statements) validateStepHeaderStatement(stmt);
+        headerByPath.delete(node.path);
         headerByPath.set(node.path, raw);
       }
     }

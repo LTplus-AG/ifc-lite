@@ -9,9 +9,9 @@ import { IfcParser, extractPropertiesOnDemand, validateStepInput, type IfcDataSt
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType, StringTable, EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder } from '@ifc-lite/data';
 import { parseIfcx, IFCLITE_ATTR, type IfcxFile } from '@ifc-lite/ifcx';
-import { Ifc5Exporter } from './ifc5-exporter.js';
-import * as exportApi from './index.js';
+import * as exportApi from './ifc5-exporter.js';
 import { validateIfcxFile } from './__fixtures__/ifc5-official-schemas.js';
+const { Ifc5Exporter } = exportApi;
 
 const IFCX_STEP_HEADER = 'ifclite::step::header';
 const IFCX_STEP_INSTANCE = 'ifclite::step::instance';
@@ -184,12 +184,22 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const doc = JSON.parse(new Ifc5Exporter(store, null, view).export({ preserveStep: true, includeGeometry: false }).content) as IfcxFile;
     // Unrelated node nulling ifclite::step::header must NOT wipe the real header node
     doc.data.push({ path: 'unrelated-node', attributes: { [IFCX_STEP_HEADER]: null } });
+    // Layer-3 update on earlier header path beats layer-2 header on a second path
+    const headerPath = doc.data.find((n) => n.attributes?.[IFCX_STEP_HEADER])!.path;
+    const origHeader = doc.data.find((n) => n.path === headerPath)!.attributes![IFCX_STEP_HEADER] as { schemaVersion: string; statements: string[] };
+    doc.data.push(
+      { path: 'h2', attributes: { [IFCX_STEP_HEADER]: { schemaVersion: 'IFC4', statements: ["FILE_DESCRIPTION(('older'),'2;1');", "FILE_NAME('old','2020-01-01T00:00:00',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));"] } } },
+      { path: headerPath, attributes: { [IFCX_STEP_HEADER]: origHeader } },
+    );
     const back = exportApi.exportIfcxToStep(doc);
     expect(new TextDecoder().decode(back.content)).toContain("#19=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI90'),$);");
+    expect(new TextDecoder().decode(back.content)).toContain("FILE_NAME('sample.ifc',");
 
-    // Tombstoning the header node removes provenance
-    const headerPath = doc.data.find((n) => n.attributes?.[IFCX_STEP_HEADER])!.path;
-    doc.data.push({ path: headerPath, attributes: { [IFCLITE_ATTR.DELETED]: true } });
+    // Tombstoning both header paths removes provenance
+    doc.data.push(
+      { path: headerPath, attributes: { [IFCLITE_ATTR.DELETED]: true } },
+      { path: 'h2', attributes: { [IFCLITE_ATTR.DELETED]: true } },
+    );
     expect(() => exportApi.exportIfcxToStep(doc)).toThrow(/ifclite::step::header/);
   });
 
@@ -231,10 +241,24 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     dupId.data.push({ path: 'dup', attributes: { [IFCX_STEP_RECORDS]: ["#17=IFCWALL('a',#6,'X',$,$,#16,$,'W',.STANDARD.);"] } });
     expect(() => exportApi.exportIfcxToStep(dupId)).toThrow(/Duplicate STEP entity id #17/);
 
-    // Malformed IFCX structures & non-string ifcxVersion
+    // Malformed IFCX structures, primitive/array attributes, non-string ifcxVersion, invalid schema version
     expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":123},"data":[]}')).toThrow(/ifcxVersion/);
     expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":"ifcx_alpha"},"data":[null]}')).toThrow(/data\[0\]/);
+    expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"a","attributes":123}]}')).toThrow(/attributes/);
+    expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"a","attributes":[]}]}')).toThrow(/attributes/);
     expect(() => exportApi.exportIfcxToStep(new Uint8Array([0xff, 0xfe]))).toThrow();
+    const badSchema = JSON.parse(preserved.content) as IfcxFile;
+    badSchema.data.push({ path: 'hs', attributes: { [IFCX_STEP_HEADER]: { schemaVersion: 'IFC4.39', statements: [] } } });
+    expect(() => exportApi.exportIfcxToStep(badSchema)).toThrow(/Unsupported preserved STEP schema/);
+
+    // Comment containing '=' and quote before '#' does not hide dangling-ref warning
+    const warnDoc = JSON.parse(preserved.content) as IfcxFile;
+    warnDoc.data.push(
+      { path: '3k3rYVmQDDW90hT9mO86pt', attributes: { [IFCLITE_ATTR.DELETED]: true } },
+      { path: 'extra-ref', attributes: { [IFCX_STEP_RECORDS]: ["/* 'a=b' */ #99=IFCGROUP('1234567890123456789012',#6,'G',$,$,#25);"] } },
+    );
+    const warned = exportApi.exportIfcxToStep(warnDoc);
+    expect(warned.stats.warnings.some((w) => w.includes('#99') && w.includes('#25'))).toBe(true);
   });
 
   const fzkPath = resolve(__dirname, '../../../tests/models/ara3d/AC20-FZK-Haus.ifc');

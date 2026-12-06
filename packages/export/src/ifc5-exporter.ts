@@ -31,10 +31,8 @@ import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope, type Ifc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
-
-// ============================================================================
+export { exportIfcxToStep } from './ifcx-to-step.js';
 // Types
-// ============================================================================
 
 /** Options for IFC5 export */
 export interface Ifc5ExportOptions {

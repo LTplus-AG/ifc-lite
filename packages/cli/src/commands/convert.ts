@@ -77,8 +77,11 @@ export async function convertCommand(args: string[]): Promise<void> {
         fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
       }
       const version = parsed?.header?.ifcxVersion;
-      if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !Array.isArray(parsed.data)) {
-        fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or data array.`);
+      const validNodes = Array.isArray(parsed.data) && parsed.data.every(
+        (node) => node && typeof node === 'object' && typeof (node as { path?: unknown }).path === 'string',
+      );
+      if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !validNodes) {
+        fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or valid data array.`);
       }
       await writeFile(outPath, input.bytes);
       emitResult(outPath, 'IFC5', 'IFC5', input.bytes.byteLength, [], [], jsonOutput);

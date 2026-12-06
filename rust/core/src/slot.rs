@@ -38,7 +38,9 @@
 //! debug builds every typed accessor asserts that the entity is the slot's
 //! owner or one of its subtypes.
 
-use crate::generated::{IfcType, SchemaVersion};
+#[cfg(debug_assertions)]
+use crate::generated::IfcType;
+use crate::generated::SchemaVersion;
 use crate::schema_gen::{AttributeValue, DecodedEntity};
 use std::fmt;
 use std::marker::PhantomData;
@@ -117,6 +119,7 @@ impl<K> Slot<K> {
 /// (the source's own schema); there is deliberately no `index()`.
 pub struct SchemaSlot<K> {
     by_schema: [u8; 5],
+    declared_mask: u8,
     owner: u32,
     _kind: PhantomData<fn() -> K>,
 }
@@ -124,11 +127,13 @@ pub struct SchemaSlot<K> {
 impl<K> SchemaSlot<K> {
     /// Used by the generated slot tables: the position per schema in
     /// [`SchemaVersion`] declaration order ([`ABSENT`] when the schema has no
-    /// such attribute) and the CRC32 id of the owning entity.
+    /// such attribute), the 5-bit schema-declaration mask of the owning entity,
+    /// and the CRC32 id of the owning entity.
     #[doc(hidden)]
-    pub const fn new(by_schema: [u8; 5], owner: u32) -> Self {
+    pub const fn new(by_schema: [u8; 5], declared_mask: u8, owner: u32) -> Self {
         Self {
             by_schema,
+            declared_mask,
             owner,
             _kind: PhantomData,
         }
@@ -137,8 +142,8 @@ impl<K> SchemaSlot<K> {
     /// Whether `schema` declares the entity this slot belongs to at all,
     /// whether or not the entity has this attribute there (`IfcLinearPlacement`
     /// is declared from IFC4X1 on; `IfcAlignment` too).
-    pub fn entity_declared_in(self, schema: SchemaVersion) -> bool {
-        IfcType::from_id(self.owner).is_some_and(|owner| schema.attribute_names(owner.as_str()).is_some())
+    pub const fn entity_declared_in(self, schema: SchemaVersion) -> bool {
+        (self.declared_mask & (1u8 << schema_ordinal(schema))) != 0
     }
 
     /// The slot as `schema` lays it out, or `None` when that schema has no

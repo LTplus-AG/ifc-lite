@@ -42,12 +42,15 @@ impl IfcActionRequest {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCACTIONREQUEST);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCACTIONREQUEST);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCACTIONREQUEST);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCACTIONREQUEST);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(6, ids::IFCACTIONREQUEST);
     pub const STATUS: Slot<Text> = Slot::new(7, ids::IFCACTIONREQUEST);
     pub const LONG_DESCRIPTION: Slot<Text> = Slot::new(8, ids::IFCACTIONREQUEST);
-    pub const REQUEST_ID: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCACTIONREQUEST);
+    pub const REQUEST_ID: SchemaSlot<Text> = SchemaSlot::new(
+        [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCACTIONREQUEST,
+    );
 }
 
 /// `IfcActor` attribute slots.
@@ -305,9 +308,9 @@ impl IfcAlignment {
     pub const OBJECT_PLACEMENT: Slot<Ref> = Slot::new(5, ids::IFCALIGNMENT);
     pub const REPRESENTATION: Slot<Ref> = Slot::new(6, ids::IFCALIGNMENT);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, ABSENT, 8, 8, 7], ids::IFCALIGNMENT);
+        SchemaSlot::new([ABSENT, ABSENT, 8, 8, 7], 28, ids::IFCALIGNMENT);
     pub const AXIS: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, 7, 7, ABSENT], ids::IFCALIGNMENT);
+        SchemaSlot::new([ABSENT, ABSENT, 7, 7, ABSENT], 28, ids::IFCALIGNMENT);
 }
 
 /// `IfcAlignment2DHorizontal` attribute slots.
@@ -719,24 +722,27 @@ pub struct IfcApproval;
 impl IfcApproval {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcApproval;
-    pub const IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new([6, 0, 0, 0, 0], ids::IFCAPPROVAL);
-    pub const NAME: SchemaSlot<Text> = SchemaSlot::new([5, 1, 1, 1, 1], ids::IFCAPPROVAL);
-    pub const DESCRIPTION: SchemaSlot<Text> = SchemaSlot::new([0, 2, 2, 2, 2], ids::IFCAPPROVAL);
+    pub const IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new([6, 0, 0, 0, 0], 31, ids::IFCAPPROVAL);
+    pub const NAME: SchemaSlot<Text> = SchemaSlot::new([5, 1, 1, 1, 1], 31, ids::IFCAPPROVAL);
+    pub const DESCRIPTION: SchemaSlot<Text> =
+        SchemaSlot::new([0, 2, 2, 2, 2], 31, ids::IFCAPPROVAL);
     pub const TIME_OF_APPROVAL: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCAPPROVAL);
-    pub const STATUS: SchemaSlot<Text> = SchemaSlot::new([ABSENT, 4, 4, 4, 4], ids::IFCAPPROVAL);
-    pub const LEVEL: SchemaSlot<Text> = SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCAPPROVAL);
-    pub const QUALIFIER: SchemaSlot<Text> = SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCAPPROVAL);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCAPPROVAL);
+    pub const STATUS: SchemaSlot<Text> =
+        SchemaSlot::new([ABSENT, 4, 4, 4, 4], 31, ids::IFCAPPROVAL);
+    pub const LEVEL: SchemaSlot<Text> = SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCAPPROVAL);
+    pub const QUALIFIER: SchemaSlot<Text> =
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCAPPROVAL);
     pub const REQUESTING_APPROVAL: Slot<Ref> = Slot::new(7, ids::IFCAPPROVAL);
     pub const GIVING_APPROVAL: Slot<Ref> = Slot::new(8, ids::IFCAPPROVAL);
     pub const APPROVAL_DATE_TIME: SchemaSlot<Ref> =
-        SchemaSlot::new([1, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCAPPROVAL);
+        SchemaSlot::new([1, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCAPPROVAL);
     pub const APPROVAL_STATUS: SchemaSlot<Text> =
-        SchemaSlot::new([2, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCAPPROVAL);
+        SchemaSlot::new([2, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCAPPROVAL);
     pub const APPROVAL_LEVEL: SchemaSlot<Text> =
-        SchemaSlot::new([3, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCAPPROVAL);
+        SchemaSlot::new([3, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCAPPROVAL);
     pub const APPROVAL_QUALIFIER: SchemaSlot<Text> =
-        SchemaSlot::new([4, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCAPPROVAL);
+        SchemaSlot::new([4, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCAPPROVAL);
 }
 
 /// `IfcApprovalActorRelationship` attribute slots.
@@ -768,15 +774,16 @@ impl IfcApprovalRelationship {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcApprovalRelationship;
     pub const NAME: SchemaSlot<Text> =
-        SchemaSlot::new([3, 0, 0, 0, 0], ids::IFCAPPROVALRELATIONSHIP);
+        SchemaSlot::new([3, 0, 0, 0, 0], 31, ids::IFCAPPROVALRELATIONSHIP);
     pub const DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([2, 1, 1, 1, 1], ids::IFCAPPROVALRELATIONSHIP);
+        SchemaSlot::new([2, 1, 1, 1, 1], 31, ids::IFCAPPROVALRELATIONSHIP);
     pub const RELATING_APPROVAL: SchemaSlot<Ref> =
-        SchemaSlot::new([1, 2, 2, 2, 2], ids::IFCAPPROVALRELATIONSHIP);
+        SchemaSlot::new([1, 2, 2, 2, 2], 31, ids::IFCAPPROVALRELATIONSHIP);
     pub const RELATED_APPROVALS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCAPPROVALRELATIONSHIP);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCAPPROVALRELATIONSHIP);
     pub const RELATED_APPROVAL: SchemaSlot<Ref> = SchemaSlot::new(
         [0, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCAPPROVALRELATIONSHIP,
     );
 }
@@ -827,7 +834,7 @@ impl IfcAsset {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCASSET);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCASSET);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCASSET);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCASSET);
     pub const ORIGINAL_VALUE: Slot<Ref> = Slot::new(6, ids::IFCASSET);
     pub const CURRENT_VALUE: Slot<Ref> = Slot::new(7, ids::IFCASSET);
     pub const TOTAL_REPLACEMENT_COST: Slot<Ref> = Slot::new(8, ids::IFCASSET);
@@ -837,7 +844,7 @@ impl IfcAsset {
     pub const INCORPORATION_DATE: Slot<Select> = Slot::new(12, ids::IFCASSET);
     pub const DEPRECIATED_VALUE: Slot<Ref> = Slot::new(13, ids::IFCASSET);
     pub const ASSET_ID: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCASSET);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCASSET);
 }
 
 /// `IfcAsymmetricIShapeProfileDef` attribute slots.
@@ -850,37 +857,44 @@ impl IfcAsymmetricIShapeProfileDef {
     pub const PROFILE_NAME: Slot<Text> = Slot::new(1, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const POSITION: Slot<Ref> = Slot::new(2, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const BOTTOM_FLANGE_WIDTH: SchemaSlot<Real> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCASYMMETRICISHAPEPROFILEDEF);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const OVERALL_DEPTH: Slot<Real> = Slot::new(4, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const WEB_THICKNESS: Slot<Real> = Slot::new(5, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const BOTTOM_FLANGE_THICKNESS: SchemaSlot<Real> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCASYMMETRICISHAPEPROFILEDEF);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const BOTTOM_FLANGE_FILLET_RADIUS: SchemaSlot<Real> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCASYMMETRICISHAPEPROFILEDEF);
+        SchemaSlot::new([ABSENT, 7, 7, 7, 7], 31, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const TOP_FLANGE_WIDTH: Slot<Real> = Slot::new(8, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const TOP_FLANGE_THICKNESS: Slot<Real> = Slot::new(9, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const TOP_FLANGE_FILLET_RADIUS: Slot<Real> =
         Slot::new(10, ids::IFCASYMMETRICISHAPEPROFILEDEF);
-    pub const BOTTOM_FLANGE_EDGE_RADIUS: SchemaSlot<Real> =
-        SchemaSlot::new([ABSENT, 11, 11, 11, 11], ids::IFCASYMMETRICISHAPEPROFILEDEF);
+    pub const BOTTOM_FLANGE_EDGE_RADIUS: SchemaSlot<Real> = SchemaSlot::new(
+        [ABSENT, 11, 11, 11, 11],
+        31,
+        ids::IFCASYMMETRICISHAPEPROFILEDEF,
+    );
     pub const BOTTOM_FLANGE_SLOPE: Slot<Real> = Slot::new(12, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const TOP_FLANGE_EDGE_RADIUS: Slot<Real> =
         Slot::new(13, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const TOP_FLANGE_SLOPE: Slot<Real> = Slot::new(14, ids::IFCASYMMETRICISHAPEPROFILEDEF);
     pub const OVERALL_WIDTH: SchemaSlot<Real> = SchemaSlot::new(
         [3, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCASYMMETRICISHAPEPROFILEDEF,
     );
     pub const FLANGE_THICKNESS: SchemaSlot<Real> = SchemaSlot::new(
         [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCASYMMETRICISHAPEPROFILEDEF,
     );
     pub const FILLET_RADIUS: SchemaSlot<Real> = SchemaSlot::new(
         [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCASYMMETRICISHAPEPROFILEDEF,
     );
     pub const CENTRE_OF_GRAVITY_IN_Y: SchemaSlot<Real> = SchemaSlot::new(
         [11, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCASYMMETRICISHAPEPROFILEDEF,
     );
 }
@@ -1137,11 +1151,11 @@ impl IfcBlobTexture {
     pub const MODE: Slot<Select> = Slot::new(2, ids::IFCBLOBTEXTURE);
     pub const TEXTURE_TRANSFORM: Slot<Ref> = Slot::new(3, ids::IFCBLOBTEXTURE);
     pub const PARAMETER: SchemaSlot<List> =
-        SchemaSlot::new([ABSENT, 4, 4, 4, 4], ids::IFCBLOBTEXTURE);
+        SchemaSlot::new([ABSENT, 4, 4, 4, 4], 31, ids::IFCBLOBTEXTURE);
     pub const RASTER_FORMAT: SchemaSlot<Text> =
-        SchemaSlot::new([4, 5, 5, 5, 5], ids::IFCBLOBTEXTURE);
+        SchemaSlot::new([4, 5, 5, 5, 5], 31, ids::IFCBLOBTEXTURE);
     pub const RASTER_CODE: SchemaSlot<Select> =
-        SchemaSlot::new([5, 6, 6, 6, 6], ids::IFCBLOBTEXTURE);
+        SchemaSlot::new([5, 6, 6, 6, 6], 31, ids::IFCBLOBTEXTURE);
 }
 
 /// `IfcBlock` attribute slots.
@@ -1256,11 +1270,11 @@ impl IfcBoundaryEdgeCondition {
     pub const IFC_TYPE: IfcType = IfcType::IfcBoundaryEdgeCondition;
     pub const NAME: Slot<Text> = Slot::new(0, ids::IFCBOUNDARYEDGECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_BY_LENGTH_X: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 1, 1, 1, 1], ids::IFCBOUNDARYEDGECONDITION);
+        SchemaSlot::new([ABSENT, 1, 1, 1, 1], 31, ids::IFCBOUNDARYEDGECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_BY_LENGTH_Y: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 2, 2, 2, 2], ids::IFCBOUNDARYEDGECONDITION);
+        SchemaSlot::new([ABSENT, 2, 2, 2, 2], 31, ids::IFCBOUNDARYEDGECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_BY_LENGTH_Z: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCBOUNDARYEDGECONDITION);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCBOUNDARYEDGECONDITION);
     pub const ROTATIONAL_STIFFNESS_BY_LENGTH_X: Slot<Select> =
         Slot::new(4, ids::IFCBOUNDARYEDGECONDITION);
     pub const ROTATIONAL_STIFFNESS_BY_LENGTH_Y: Slot<Select> =
@@ -1269,14 +1283,17 @@ impl IfcBoundaryEdgeCondition {
         Slot::new(6, ids::IFCBOUNDARYEDGECONDITION);
     pub const LINEAR_STIFFNESS_BY_LENGTH_X: SchemaSlot<Real> = SchemaSlot::new(
         [1, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYEDGECONDITION,
     );
     pub const LINEAR_STIFFNESS_BY_LENGTH_Y: SchemaSlot<Real> = SchemaSlot::new(
         [2, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYEDGECONDITION,
     );
     pub const LINEAR_STIFFNESS_BY_LENGTH_Z: SchemaSlot<Real> = SchemaSlot::new(
         [3, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYEDGECONDITION,
     );
 }
@@ -1289,21 +1306,24 @@ impl IfcBoundaryFaceCondition {
     pub const IFC_TYPE: IfcType = IfcType::IfcBoundaryFaceCondition;
     pub const NAME: Slot<Text> = Slot::new(0, ids::IFCBOUNDARYFACECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_BY_AREA_X: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 1, 1, 1, 1], ids::IFCBOUNDARYFACECONDITION);
+        SchemaSlot::new([ABSENT, 1, 1, 1, 1], 31, ids::IFCBOUNDARYFACECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_BY_AREA_Y: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 2, 2, 2, 2], ids::IFCBOUNDARYFACECONDITION);
+        SchemaSlot::new([ABSENT, 2, 2, 2, 2], 31, ids::IFCBOUNDARYFACECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_BY_AREA_Z: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCBOUNDARYFACECONDITION);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCBOUNDARYFACECONDITION);
     pub const LINEAR_STIFFNESS_BY_AREA_X: SchemaSlot<Real> = SchemaSlot::new(
         [1, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYFACECONDITION,
     );
     pub const LINEAR_STIFFNESS_BY_AREA_Y: SchemaSlot<Real> = SchemaSlot::new(
         [2, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYFACECONDITION,
     );
     pub const LINEAR_STIFFNESS_BY_AREA_Z: SchemaSlot<Real> = SchemaSlot::new(
         [3, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYFACECONDITION,
     );
 }
@@ -1316,24 +1336,27 @@ impl IfcBoundaryNodeCondition {
     pub const IFC_TYPE: IfcType = IfcType::IfcBoundaryNodeCondition;
     pub const NAME: Slot<Text> = Slot::new(0, ids::IFCBOUNDARYNODECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_X: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 1, 1, 1, 1], ids::IFCBOUNDARYNODECONDITION);
+        SchemaSlot::new([ABSENT, 1, 1, 1, 1], 31, ids::IFCBOUNDARYNODECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_Y: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 2, 2, 2, 2], ids::IFCBOUNDARYNODECONDITION);
+        SchemaSlot::new([ABSENT, 2, 2, 2, 2], 31, ids::IFCBOUNDARYNODECONDITION);
     pub const TRANSLATIONAL_STIFFNESS_Z: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCBOUNDARYNODECONDITION);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCBOUNDARYNODECONDITION);
     pub const ROTATIONAL_STIFFNESS_X: Slot<Select> = Slot::new(4, ids::IFCBOUNDARYNODECONDITION);
     pub const ROTATIONAL_STIFFNESS_Y: Slot<Select> = Slot::new(5, ids::IFCBOUNDARYNODECONDITION);
     pub const ROTATIONAL_STIFFNESS_Z: Slot<Select> = Slot::new(6, ids::IFCBOUNDARYNODECONDITION);
     pub const LINEAR_STIFFNESS_X: SchemaSlot<Real> = SchemaSlot::new(
         [1, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYNODECONDITION,
     );
     pub const LINEAR_STIFFNESS_Y: SchemaSlot<Real> = SchemaSlot::new(
         [2, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYNODECONDITION,
     );
     pub const LINEAR_STIFFNESS_Z: SchemaSlot<Real> = SchemaSlot::new(
         [3, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYNODECONDITION,
     );
 }
@@ -1345,12 +1368,21 @@ impl IfcBoundaryNodeConditionWarping {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcBoundaryNodeConditionWarping;
     pub const NAME: Slot<Text> = Slot::new(0, ids::IFCBOUNDARYNODECONDITIONWARPING);
-    pub const TRANSLATIONAL_STIFFNESS_X: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 1, 1, 1, 1], ids::IFCBOUNDARYNODECONDITIONWARPING);
-    pub const TRANSLATIONAL_STIFFNESS_Y: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 2, 2, 2, 2], ids::IFCBOUNDARYNODECONDITIONWARPING);
-    pub const TRANSLATIONAL_STIFFNESS_Z: SchemaSlot<Select> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCBOUNDARYNODECONDITIONWARPING);
+    pub const TRANSLATIONAL_STIFFNESS_X: SchemaSlot<Select> = SchemaSlot::new(
+        [ABSENT, 1, 1, 1, 1],
+        31,
+        ids::IFCBOUNDARYNODECONDITIONWARPING,
+    );
+    pub const TRANSLATIONAL_STIFFNESS_Y: SchemaSlot<Select> = SchemaSlot::new(
+        [ABSENT, 2, 2, 2, 2],
+        31,
+        ids::IFCBOUNDARYNODECONDITIONWARPING,
+    );
+    pub const TRANSLATIONAL_STIFFNESS_Z: SchemaSlot<Select> = SchemaSlot::new(
+        [ABSENT, 3, 3, 3, 3],
+        31,
+        ids::IFCBOUNDARYNODECONDITIONWARPING,
+    );
     pub const ROTATIONAL_STIFFNESS_X: Slot<Select> =
         Slot::new(4, ids::IFCBOUNDARYNODECONDITIONWARPING);
     pub const ROTATIONAL_STIFFNESS_Y: Slot<Select> =
@@ -1360,14 +1392,17 @@ impl IfcBoundaryNodeConditionWarping {
     pub const WARPING_STIFFNESS: Slot<Select> = Slot::new(7, ids::IFCBOUNDARYNODECONDITIONWARPING);
     pub const LINEAR_STIFFNESS_X: SchemaSlot<Real> = SchemaSlot::new(
         [1, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYNODECONDITIONWARPING,
     );
     pub const LINEAR_STIFFNESS_Y: SchemaSlot<Real> = SchemaSlot::new(
         [2, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYNODECONDITIONWARPING,
     );
     pub const LINEAR_STIFFNESS_Z: SchemaSlot<Real> = SchemaSlot::new(
         [3, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBOUNDARYNODECONDITIONWARPING,
     );
 }
@@ -1445,9 +1480,9 @@ impl IfcBridgePart {
     pub const LONG_NAME: Slot<Text> = Slot::new(7, ids::IFCBRIDGEPART);
     pub const COMPOSITION_TYPE: Slot<Enum> = Slot::new(8, ids::IFCBRIDGEPART);
     pub const USAGE_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 9], ids::IFCBRIDGEPART);
+        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 9], 24, ids::IFCBRIDGEPART);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, 9, 10], ids::IFCBRIDGEPART);
+        SchemaSlot::new([ABSENT, ABSENT, ABSENT, 9, 10], 24, ids::IFCBRIDGEPART);
 }
 
 /// `IfcBuilding` attribute slots.
@@ -1552,9 +1587,10 @@ impl IfcBuildingElementProxy {
     pub const REPRESENTATION: Slot<Ref> = Slot::new(6, ids::IFCBUILDINGELEMENTPROXY);
     pub const TAG: Slot<Text> = Slot::new(7, ids::IFCBUILDINGELEMENTPROXY);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCBUILDINGELEMENTPROXY);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCBUILDINGELEMENTPROXY);
     pub const COMPOSITION_TYPE: SchemaSlot<Enum> = SchemaSlot::new(
         [8, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCBUILDINGELEMENTPROXY,
     );
 }
@@ -2772,27 +2808,42 @@ impl IfcConstructionEquipmentResource {
     pub const NAME: Slot<Text> = Slot::new(2, ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
-    pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
-    pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
-    pub const USAGE: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
-    pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
+    pub const IDENTIFICATION: SchemaSlot<Text> = SchemaSlot::new(
+        [ABSENT, 5, 5, 5, 5],
+        31,
+        ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
+    );
+    pub const LONG_DESCRIPTION: SchemaSlot<Text> = SchemaSlot::new(
+        [ABSENT, 6, 6, 6, 6],
+        31,
+        ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
+    );
+    pub const USAGE: SchemaSlot<Ref> = SchemaSlot::new(
+        [ABSENT, 7, 7, 7, 7],
+        31,
+        ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
+    );
+    pub const BASE_COSTS: SchemaSlot<RefList> = SchemaSlot::new(
+        [ABSENT, 8, 8, 8, 8],
+        31,
+        ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
+    );
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(10, ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE);
     pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
         [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
     );
     pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
         [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
     );
     pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
         [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONEQUIPMENTRESOURCE,
     );
 }
@@ -2832,38 +2883,56 @@ impl IfcConstructionMaterialResource {
     pub const NAME: Slot<Text> = Slot::new(2, ids::IFCCONSTRUCTIONMATERIALRESOURCE);
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCCONSTRUCTIONMATERIALRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCCONSTRUCTIONMATERIALRESOURCE);
-    pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCCONSTRUCTIONMATERIALRESOURCE);
-    pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCCONSTRUCTIONMATERIALRESOURCE);
-    pub const USAGE: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCCONSTRUCTIONMATERIALRESOURCE);
-    pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCCONSTRUCTIONMATERIALRESOURCE);
+    pub const IDENTIFICATION: SchemaSlot<Text> = SchemaSlot::new(
+        [ABSENT, 5, 5, 5, 5],
+        31,
+        ids::IFCCONSTRUCTIONMATERIALRESOURCE,
+    );
+    pub const LONG_DESCRIPTION: SchemaSlot<Text> = SchemaSlot::new(
+        [ABSENT, 6, 6, 6, 6],
+        31,
+        ids::IFCCONSTRUCTIONMATERIALRESOURCE,
+    );
+    pub const USAGE: SchemaSlot<Ref> = SchemaSlot::new(
+        [ABSENT, 7, 7, 7, 7],
+        31,
+        ids::IFCCONSTRUCTIONMATERIALRESOURCE,
+    );
+    pub const BASE_COSTS: SchemaSlot<RefList> = SchemaSlot::new(
+        [ABSENT, 8, 8, 8, 8],
+        31,
+        ids::IFCCONSTRUCTIONMATERIALRESOURCE,
+    );
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCCONSTRUCTIONMATERIALRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCCONSTRUCTIONMATERIALRESOURCE);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> = SchemaSlot::new(
         [ABSENT, 10, 10, 10, 10],
+        31,
         ids::IFCCONSTRUCTIONMATERIALRESOURCE,
     );
     pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
         [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONMATERIALRESOURCE,
     );
     pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
         [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONMATERIALRESOURCE,
     );
     pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
         [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONMATERIALRESOURCE,
     );
     pub const SUPPLIERS: SchemaSlot<RefList> = SchemaSlot::new(
         [9, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONMATERIALRESOURCE,
     );
     pub const USAGE_RATIO: SchemaSlot<Real> = SchemaSlot::new(
         [10, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONMATERIALRESOURCE,
     );
 }
@@ -2901,27 +2970,42 @@ impl IfcConstructionProductResource {
     pub const NAME: Slot<Text> = Slot::new(2, ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
-    pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
-    pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
-    pub const USAGE: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
-    pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
+    pub const IDENTIFICATION: SchemaSlot<Text> = SchemaSlot::new(
+        [ABSENT, 5, 5, 5, 5],
+        31,
+        ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
+    );
+    pub const LONG_DESCRIPTION: SchemaSlot<Text> = SchemaSlot::new(
+        [ABSENT, 6, 6, 6, 6],
+        31,
+        ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
+    );
+    pub const USAGE: SchemaSlot<Ref> = SchemaSlot::new(
+        [ABSENT, 7, 7, 7, 7],
+        31,
+        ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
+    );
+    pub const BASE_COSTS: SchemaSlot<RefList> = SchemaSlot::new(
+        [ABSENT, 8, 8, 8, 8],
+        31,
+        ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
+    );
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(10, ids::IFCCONSTRUCTIONPRODUCTRESOURCE);
     pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
         [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
     );
     pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
         [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
     );
     pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
         [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONPRODUCTRESOURCE,
     );
 }
@@ -2960,25 +3044,28 @@ impl IfcConstructionResource {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCCONSTRUCTIONRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCCONSTRUCTIONRESOURCE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCCONSTRUCTIONRESOURCE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCCONSTRUCTIONRESOURCE);
     pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCCONSTRUCTIONRESOURCE);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCCONSTRUCTIONRESOURCE);
     pub const USAGE: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCCONSTRUCTIONRESOURCE);
+        SchemaSlot::new([ABSENT, 7, 7, 7, 7], 31, ids::IFCCONSTRUCTIONRESOURCE);
     pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCCONSTRUCTIONRESOURCE);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCCONSTRUCTIONRESOURCE);
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCCONSTRUCTIONRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCCONSTRUCTIONRESOURCE);
     pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
         [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONRESOURCE,
     );
     pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
         [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONRESOURCE,
     );
     pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
         [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCCONSTRUCTIONRESOURCE,
     );
 }
@@ -3282,20 +3369,29 @@ impl IfcCostSchedule {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCCOSTSCHEDULE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCCOSTSCHEDULE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCCOSTSCHEDULE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCCOSTSCHEDULE);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([12, 6, 6, 6, 6], ids::IFCCOSTSCHEDULE);
-    pub const STATUS: SchemaSlot<Text> = SchemaSlot::new([8, 7, 7, 7, 7], ids::IFCCOSTSCHEDULE);
+        SchemaSlot::new([12, 6, 6, 6, 6], 31, ids::IFCCOSTSCHEDULE);
+    pub const STATUS: SchemaSlot<Text> = SchemaSlot::new([8, 7, 7, 7, 7], 31, ids::IFCCOSTSCHEDULE);
     pub const SUBMITTED_ON: SchemaSlot<Select> =
-        SchemaSlot::new([7, 8, 8, 8, 8], ids::IFCCOSTSCHEDULE);
+        SchemaSlot::new([7, 8, 8, 8, 8], 31, ids::IFCCOSTSCHEDULE);
     pub const UPDATE_DATE: SchemaSlot<Select> =
-        SchemaSlot::new([10, 9, 9, 9, 9], ids::IFCCOSTSCHEDULE);
-    pub const SUBMITTED_BY: SchemaSlot<Ref> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCOSTSCHEDULE);
-    pub const PREPARED_BY: SchemaSlot<Ref> =
-        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCOSTSCHEDULE);
-    pub const TARGET_USERS: SchemaSlot<RefList> =
-        SchemaSlot::new([9, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCOSTSCHEDULE);
+        SchemaSlot::new([10, 9, 9, 9, 9], 31, ids::IFCCOSTSCHEDULE);
+    pub const SUBMITTED_BY: SchemaSlot<Ref> = SchemaSlot::new(
+        [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCCOSTSCHEDULE,
+    );
+    pub const PREPARED_BY: SchemaSlot<Ref> = SchemaSlot::new(
+        [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCCOSTSCHEDULE,
+    );
+    pub const TARGET_USERS: SchemaSlot<RefList> = SchemaSlot::new(
+        [9, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCCOSTSCHEDULE,
+    );
     pub const ID: Slot<Text> = Slot::new(11, ids::IFCCOSTSCHEDULE);
 }
 
@@ -3311,12 +3407,13 @@ impl IfcCostValue {
     pub const UNIT_BASIS: Slot<Ref> = Slot::new(3, ids::IFCCOSTVALUE);
     pub const APPLICABLE_DATE: Slot<Select> = Slot::new(4, ids::IFCCOSTVALUE);
     pub const FIXED_UNTIL_DATE: Slot<Select> = Slot::new(5, ids::IFCCOSTVALUE);
-    pub const CATEGORY: SchemaSlot<Text> = SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCCOSTVALUE);
+    pub const CATEGORY: SchemaSlot<Text> =
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCCOSTVALUE);
     pub const CONDITION: Slot<Text> = Slot::new(7, ids::IFCCOSTVALUE);
     pub const ARITHMETIC_OPERATOR: Slot<Enum> = Slot::new(8, ids::IFCCOSTVALUE);
     pub const COMPONENTS: Slot<RefList> = Slot::new(9, ids::IFCCOSTVALUE);
     pub const COST_TYPE: SchemaSlot<Text> =
-        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCOSTVALUE);
+        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCCOSTVALUE);
 }
 
 /// `IfcCourse` attribute slots.
@@ -3444,21 +3541,31 @@ impl IfcCrewResource {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCCREWRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCCREWRESOURCE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCCREWRESOURCE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCCREWRESOURCE);
     pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCCREWRESOURCE);
-    pub const USAGE: SchemaSlot<Ref> = SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCCREWRESOURCE);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCCREWRESOURCE);
+    pub const USAGE: SchemaSlot<Ref> =
+        SchemaSlot::new([ABSENT, 7, 7, 7, 7], 31, ids::IFCCREWRESOURCE);
     pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCCREWRESOURCE);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCCREWRESOURCE);
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCCREWRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCCREWRESOURCE);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(10, ids::IFCCREWRESOURCE);
-    pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCREWRESOURCE);
-    pub const RESOURCE_GROUP: SchemaSlot<Text> =
-        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCREWRESOURCE);
-    pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> =
-        SchemaSlot::new([7, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCCREWRESOURCE);
+    pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
+        [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCCREWRESOURCE,
+    );
+    pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
+        [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCCREWRESOURCE,
+    );
+    pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
+        [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCCREWRESOURCE,
+    );
 }
 
 /// `IfcCrewResourceType` attribute slots.
@@ -3506,19 +3613,19 @@ impl IfcCurrencyRelationship {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcCurrencyRelationship;
     pub const NAME: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 0, 0, 0, 0], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([ABSENT, 0, 0, 0, 0], 31, ids::IFCCURRENCYRELATIONSHIP);
     pub const DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 1, 1, 1, 1], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([ABSENT, 1, 1, 1, 1], 31, ids::IFCCURRENCYRELATIONSHIP);
     pub const RELATING_MONETARY_UNIT: SchemaSlot<Ref> =
-        SchemaSlot::new([0, 2, 2, 2, 2], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([0, 2, 2, 2, 2], 31, ids::IFCCURRENCYRELATIONSHIP);
     pub const RELATED_MONETARY_UNIT: SchemaSlot<Ref> =
-        SchemaSlot::new([1, 3, 3, 3, 3], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([1, 3, 3, 3, 3], 31, ids::IFCCURRENCYRELATIONSHIP);
     pub const EXCHANGE_RATE: SchemaSlot<Real> =
-        SchemaSlot::new([2, 4, 4, 4, 4], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([2, 4, 4, 4, 4], 31, ids::IFCCURRENCYRELATIONSHIP);
     pub const RATE_DATE_TIME: SchemaSlot<Select> =
-        SchemaSlot::new([3, 5, 5, 5, 5], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([3, 5, 5, 5, 5], 31, ids::IFCCURRENCYRELATIONSHIP);
     pub const RATE_SOURCE: SchemaSlot<Ref> =
-        SchemaSlot::new([4, 6, 6, 6, 6], ids::IFCCURRENCYRELATIONSHIP);
+        SchemaSlot::new([4, 6, 6, 6, 6], 31, ids::IFCCURRENCYRELATIONSHIP);
 }
 
 /// `IfcCurtainWall` attribute slots.
@@ -3642,11 +3749,12 @@ impl IfcCurveStyleFontAndScaling {
     pub const NAME: Slot<Text> = Slot::new(0, ids::IFCCURVESTYLEFONTANDSCALING);
     pub const CURVE_STYLE_FONT: SchemaSlot<Ref> = SchemaSlot::new(
         [ABSENT, ABSENT, ABSENT, ABSENT, 1],
+        31,
         ids::IFCCURVESTYLEFONTANDSCALING,
     );
     pub const CURVE_FONT_SCALING: Slot<Real> = Slot::new(2, ids::IFCCURVESTYLEFONTANDSCALING);
     pub const CURVE_FONT: SchemaSlot<Ref> =
-        SchemaSlot::new([1, 1, 1, 1, ABSENT], ids::IFCCURVESTYLEFONTANDSCALING);
+        SchemaSlot::new([1, 1, 1, 1, ABSENT], 31, ids::IFCCURVESTYLEFONTANDSCALING);
 }
 
 /// `IfcCurveStyleFontPattern` attribute slots.
@@ -4209,7 +4317,7 @@ impl IfcDocumentInformation {
     pub const NAME: Slot<Text> = Slot::new(1, ids::IFCDOCUMENTINFORMATION);
     pub const DESCRIPTION: Slot<Text> = Slot::new(2, ids::IFCDOCUMENTINFORMATION);
     pub const LOCATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 3, 3, 3, 3], ids::IFCDOCUMENTINFORMATION);
+        SchemaSlot::new([ABSENT, 3, 3, 3, 3], 31, ids::IFCDOCUMENTINFORMATION);
     pub const PURPOSE: Slot<Text> = Slot::new(4, ids::IFCDOCUMENTINFORMATION);
     pub const INTENDED_USE: Slot<Text> = Slot::new(5, ids::IFCDOCUMENTINFORMATION);
     pub const SCOPE: Slot<Text> = Slot::new(6, ids::IFCDOCUMENTINFORMATION);
@@ -4225,6 +4333,7 @@ impl IfcDocumentInformation {
     pub const STATUS: Slot<Enum> = Slot::new(16, ids::IFCDOCUMENTINFORMATION);
     pub const DOCUMENT_REFERENCES: SchemaSlot<RefList> = SchemaSlot::new(
         [3, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCDOCUMENTINFORMATION,
     );
 }
@@ -4237,18 +4346,20 @@ impl IfcDocumentInformationRelationship {
     pub const IFC_TYPE: IfcType = IfcType::IfcDocumentInformationRelationship;
     pub const NAME: SchemaSlot<Text> = SchemaSlot::new(
         [ABSENT, 0, 0, 0, 0],
+        31,
         ids::IFCDOCUMENTINFORMATIONRELATIONSHIP,
     );
     pub const DESCRIPTION: SchemaSlot<Text> = SchemaSlot::new(
         [ABSENT, 1, 1, 1, 1],
+        31,
         ids::IFCDOCUMENTINFORMATIONRELATIONSHIP,
     );
     pub const RELATING_DOCUMENT: SchemaSlot<Ref> =
-        SchemaSlot::new([0, 2, 2, 2, 2], ids::IFCDOCUMENTINFORMATIONRELATIONSHIP);
+        SchemaSlot::new([0, 2, 2, 2, 2], 31, ids::IFCDOCUMENTINFORMATIONRELATIONSHIP);
     pub const RELATED_DOCUMENTS: SchemaSlot<RefList> =
-        SchemaSlot::new([1, 3, 3, 3, 3], ids::IFCDOCUMENTINFORMATIONRELATIONSHIP);
+        SchemaSlot::new([1, 3, 3, 3, 3], 31, ids::IFCDOCUMENTINFORMATIONRELATIONSHIP);
     pub const RELATIONSHIP_TYPE: SchemaSlot<Text> =
-        SchemaSlot::new([2, 4, 4, 4, 4], ids::IFCDOCUMENTINFORMATIONRELATIONSHIP);
+        SchemaSlot::new([2, 4, 4, 4, 4], 31, ids::IFCDOCUMENTINFORMATIONRELATIONSHIP);
 }
 
 /// `IfcDocumentReference` attribute slots.
@@ -6676,11 +6787,11 @@ impl IfcGridPlacement {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcGridPlacement;
     pub const PLACEMENT_REL_TO: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, 0, 0], ids::IFCGRIDPLACEMENT);
+        SchemaSlot::new([ABSENT, ABSENT, ABSENT, 0, 0], 31, ids::IFCGRIDPLACEMENT);
     pub const PLACEMENT_LOCATION: SchemaSlot<Ref> =
-        SchemaSlot::new([0, 0, 0, 1, 1], ids::IFCGRIDPLACEMENT);
+        SchemaSlot::new([0, 0, 0, 1, 1], 31, ids::IFCGRIDPLACEMENT);
     pub const PLACEMENT_REF_DIRECTION: SchemaSlot<Ref> =
-        SchemaSlot::new([1, 1, 1, 2, 2], ids::IFCGRIDPLACEMENT);
+        SchemaSlot::new([1, 1, 1, 2, 2], 31, ids::IFCGRIDPLACEMENT);
 }
 
 /// `IfcGroup` attribute slots.
@@ -6823,7 +6934,7 @@ impl IfcImageTexture {
     pub const MODE: Slot<Select> = Slot::new(2, ids::IFCIMAGETEXTURE);
     pub const TEXTURE_TRANSFORM: Slot<Ref> = Slot::new(3, ids::IFCIMAGETEXTURE);
     pub const PARAMETER: SchemaSlot<List> =
-        SchemaSlot::new([ABSENT, 4, 4, 4, 4], ids::IFCIMAGETEXTURE);
+        SchemaSlot::new([ABSENT, 4, 4, 4, 4], 31, ids::IFCIMAGETEXTURE);
     pub const URL_REFERENCE: Slot<Text> = Slot::new(5, ids::IFCIMAGETEXTURE);
 }
 
@@ -6997,14 +7108,14 @@ impl IfcInventory {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCINVENTORY);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCINVENTORY);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCINVENTORY);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCINVENTORY);
     pub const JURISDICTION: Slot<Ref> = Slot::new(6, ids::IFCINVENTORY);
     pub const RESPONSIBLE_PERSONS: Slot<RefList> = Slot::new(7, ids::IFCINVENTORY);
     pub const LAST_UPDATE_DATE: Slot<Select> = Slot::new(8, ids::IFCINVENTORY);
     pub const CURRENT_VALUE: Slot<Ref> = Slot::new(9, ids::IFCINVENTORY);
     pub const ORIGINAL_VALUE: Slot<Ref> = Slot::new(10, ids::IFCINVENTORY);
     pub const INVENTORY_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCINVENTORY);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCINVENTORY);
 }
 
 /// `IfcIrregularTimeSeries` attribute slots.
@@ -7135,23 +7246,36 @@ impl IfcLaborResource {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCLABORRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCLABORRESOURCE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCLABORRESOURCE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCLABORRESOURCE);
     pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCLABORRESOURCE);
-    pub const USAGE: SchemaSlot<Ref> = SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCLABORRESOURCE);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCLABORRESOURCE);
+    pub const USAGE: SchemaSlot<Ref> =
+        SchemaSlot::new([ABSENT, 7, 7, 7, 7], 31, ids::IFCLABORRESOURCE);
     pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCLABORRESOURCE);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCLABORRESOURCE);
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCLABORRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCLABORRESOURCE);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(10, ids::IFCLABORRESOURCE);
-    pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCLABORRESOURCE);
-    pub const RESOURCE_GROUP: SchemaSlot<Text> =
-        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCLABORRESOURCE);
-    pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> =
-        SchemaSlot::new([7, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCLABORRESOURCE);
-    pub const SKILL_SET: SchemaSlot<Text> =
-        SchemaSlot::new([9, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCLABORRESOURCE);
+    pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
+        [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCLABORRESOURCE,
+    );
+    pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
+        [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCLABORRESOURCE,
+    );
+    pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
+        [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCLABORRESOURCE,
+    );
+    pub const SKILL_SET: SchemaSlot<Text> = SchemaSlot::new(
+        [9, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCLABORRESOURCE,
+    );
 }
 
 /// `IfcLaborResourceType` attribute slots.
@@ -7233,10 +7357,11 @@ impl IfcLibraryInformation {
     pub const PUBLISHER: Slot<Ref> = Slot::new(2, ids::IFCLIBRARYINFORMATION);
     pub const VERSION_DATE: Slot<Select> = Slot::new(3, ids::IFCLIBRARYINFORMATION);
     pub const LOCATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 4, 4, 4, 4], ids::IFCLIBRARYINFORMATION);
+        SchemaSlot::new([ABSENT, 4, 4, 4, 4], 31, ids::IFCLIBRARYINFORMATION);
     pub const DESCRIPTION: Slot<Text> = Slot::new(5, ids::IFCLIBRARYINFORMATION);
     pub const LIBRARY_REFERENCE: SchemaSlot<RefList> = SchemaSlot::new(
         [4, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCLIBRARYINFORMATION,
     );
 }
@@ -7458,16 +7583,22 @@ impl IfcLinearPlacement {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcLinearPlacement;
     pub const PLACEMENT_REL_TO: Slot<Ref> = Slot::new(0, ids::IFCLINEARPLACEMENT);
-    pub const RELATIVE_PLACEMENT: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 1], ids::IFCLINEARPLACEMENT);
+    pub const RELATIVE_PLACEMENT: SchemaSlot<Ref> = SchemaSlot::new(
+        [ABSENT, ABSENT, ABSENT, ABSENT, 1],
+        28,
+        ids::IFCLINEARPLACEMENT,
+    );
     pub const CARTESIAN_POSITION: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, 3, 4, 2], ids::IFCLINEARPLACEMENT);
-    pub const PLACEMENT_MEASURED_ALONG: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, 1, ABSENT], ids::IFCLINEARPLACEMENT);
+        SchemaSlot::new([ABSENT, ABSENT, 3, 4, 2], 28, ids::IFCLINEARPLACEMENT);
+    pub const PLACEMENT_MEASURED_ALONG: SchemaSlot<Ref> = SchemaSlot::new(
+        [ABSENT, ABSENT, ABSENT, 1, ABSENT],
+        28,
+        ids::IFCLINEARPLACEMENT,
+    );
     pub const DISTANCE: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, 1, 2, ABSENT], ids::IFCLINEARPLACEMENT);
+        SchemaSlot::new([ABSENT, ABSENT, 1, 2, ABSENT], 28, ids::IFCLINEARPLACEMENT);
     pub const ORIENTATION: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, ABSENT, 2, 3, 3], ids::IFCLINEARPLACEMENT);
+        SchemaSlot::new([ABSENT, ABSENT, 2, 3, 3], 28, ids::IFCLINEARPLACEMENT);
 }
 
 /// `IfcLinearPositioningElement` attribute slots.
@@ -7850,11 +7981,11 @@ impl IfcMaterialProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcMaterialProperties;
     pub const NAME: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 0, 0, 0, 0], ids::IFCMATERIALPROPERTIES);
+        SchemaSlot::new([ABSENT, 0, 0, 0, 0], 31, ids::IFCMATERIALPROPERTIES);
     pub const DESCRIPTION: Slot<Text> = Slot::new(1, ids::IFCMATERIALPROPERTIES);
     pub const PROPERTIES: Slot<RefList> = Slot::new(2, ids::IFCMATERIALPROPERTIES);
     pub const MATERIAL: SchemaSlot<Ref> =
-        SchemaSlot::new([0, 3, 3, 3, 3], ids::IFCMATERIALPROPERTIES);
+        SchemaSlot::new([0, 3, 3, 3, 3], 31, ids::IFCMATERIALPROPERTIES);
 }
 
 /// `IfcMaterialRelationship` attribute slots.
@@ -7869,10 +8000,11 @@ impl IfcMaterialRelationship {
     pub const RELATED_MATERIALS: Slot<RefList> = Slot::new(3, ids::IFCMATERIALRELATIONSHIP);
     pub const MATERIAL_EXPRESSION: SchemaSlot<Text> = SchemaSlot::new(
         [ABSENT, ABSENT, ABSENT, ABSENT, 4],
+        30,
         ids::IFCMATERIALRELATIONSHIP,
     );
     pub const EXPRESSION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 4, 4, 4, ABSENT], ids::IFCMATERIALRELATIONSHIP);
+        SchemaSlot::new([ABSENT, 4, 4, 4, ABSENT], 30, ids::IFCMATERIALRELATIONSHIP);
 }
 
 /// `IfcMaterialUsageDefinition` attribute slots.
@@ -8356,11 +8488,11 @@ impl IfcObjective {
     pub const USER_DEFINED_GRADE: Slot<Text> = Slot::new(6, ids::IFCOBJECTIVE);
     pub const BENCHMARK_VALUES: Slot<Select> = Slot::new(7, ids::IFCOBJECTIVE);
     pub const LOGICAL_AGGREGATOR: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCOBJECTIVE);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCOBJECTIVE);
     pub const OBJECTIVE_QUALIFIER: Slot<Enum> = Slot::new(9, ids::IFCOBJECTIVE);
     pub const USER_DEFINED_QUALIFIER: Slot<Text> = Slot::new(10, ids::IFCOBJECTIVE);
     pub const RESULT_VALUES: SchemaSlot<Ref> =
-        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCOBJECTIVE);
+        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCOBJECTIVE);
 }
 
 /// `IfcOccupant` attribute slots.
@@ -8715,9 +8847,9 @@ impl IfcPerformanceHistory {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCPERFORMANCEHISTORY);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCPERFORMANCEHISTORY);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCPERFORMANCEHISTORY);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCPERFORMANCEHISTORY);
     pub const LIFE_CYCLE_PHASE: SchemaSlot<Text> =
-        SchemaSlot::new([5, 6, 6, 6, 6], ids::IFCPERFORMANCEHISTORY);
+        SchemaSlot::new([5, 6, 6, 6, 6], 31, ids::IFCPERFORMANCEHISTORY);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(7, ids::IFCPERFORMANCEHISTORY);
 }
 
@@ -8750,12 +8882,12 @@ impl IfcPermit {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCPERMIT);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCPERMIT);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCPERMIT);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCPERMIT);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(6, ids::IFCPERMIT);
     pub const STATUS: Slot<Text> = Slot::new(7, ids::IFCPERMIT);
     pub const LONG_DESCRIPTION: Slot<Text> = Slot::new(8, ids::IFCPERMIT);
     pub const PERMIT_ID: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCPERMIT);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCPERMIT);
 }
 
 /// `IfcPerson` attribute slots.
@@ -8937,12 +9069,12 @@ impl IfcPixelTexture {
     pub const MODE: Slot<Select> = Slot::new(2, ids::IFCPIXELTEXTURE);
     pub const TEXTURE_TRANSFORM: Slot<Ref> = Slot::new(3, ids::IFCPIXELTEXTURE);
     pub const PARAMETER: SchemaSlot<List> =
-        SchemaSlot::new([ABSENT, 4, 4, 4, 4], ids::IFCPIXELTEXTURE);
-    pub const WIDTH: SchemaSlot<Int> = SchemaSlot::new([4, 5, 5, 5, 5], ids::IFCPIXELTEXTURE);
-    pub const HEIGHT: SchemaSlot<Int> = SchemaSlot::new([5, 6, 6, 6, 6], ids::IFCPIXELTEXTURE);
+        SchemaSlot::new([ABSENT, 4, 4, 4, 4], 31, ids::IFCPIXELTEXTURE);
+    pub const WIDTH: SchemaSlot<Int> = SchemaSlot::new([4, 5, 5, 5, 5], 31, ids::IFCPIXELTEXTURE);
+    pub const HEIGHT: SchemaSlot<Int> = SchemaSlot::new([5, 6, 6, 6, 6], 31, ids::IFCPIXELTEXTURE);
     pub const COLOUR_COMPONENTS: SchemaSlot<Int> =
-        SchemaSlot::new([6, 7, 7, 7, 7], ids::IFCPIXELTEXTURE);
-    pub const PIXEL: SchemaSlot<List> = SchemaSlot::new([7, 8, 8, 8, 8], ids::IFCPIXELTEXTURE);
+        SchemaSlot::new([6, 7, 7, 7, 7], 31, ids::IFCPIXELTEXTURE);
+    pub const PIXEL: SchemaSlot<List> = SchemaSlot::new([7, 8, 8, 8, 8], 31, ids::IFCPIXELTEXTURE);
 }
 
 /// `IfcPlacement` attribute slots.
@@ -9338,17 +9470,17 @@ impl IfcProcedure {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCPROCEDURE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCPROCEDURE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCPROCEDURE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCPROCEDURE);
     pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCPROCEDURE);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCPROCEDURE);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCPROCEDURE);
+        SchemaSlot::new([ABSENT, 7, 7, 7, 7], 31, ids::IFCPROCEDURE);
     pub const PROCEDURE_ID: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCPROCEDURE);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCPROCEDURE);
     pub const PROCEDURE_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCPROCEDURE);
+        SchemaSlot::new([6, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCPROCEDURE);
     pub const USER_DEFINED_PROCEDURE_TYPE: SchemaSlot<Text> =
-        SchemaSlot::new([7, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCPROCEDURE);
+        SchemaSlot::new([7, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCPROCEDURE);
 }
 
 /// `IfcProcedureType` attribute slots.
@@ -9452,14 +9584,15 @@ impl IfcProfileProperties {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcProfileProperties;
     pub const NAME: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 0, 0, 0, 0], ids::IFCPROFILEPROPERTIES);
+        SchemaSlot::new([ABSENT, 0, 0, 0, 0], 31, ids::IFCPROFILEPROPERTIES);
     pub const DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 1, 1, 1, 1], ids::IFCPROFILEPROPERTIES);
+        SchemaSlot::new([ABSENT, 1, 1, 1, 1], 31, ids::IFCPROFILEPROPERTIES);
     pub const PROPERTIES: Slot<RefList> = Slot::new(2, ids::IFCPROFILEPROPERTIES);
     pub const PROFILE_DEFINITION: SchemaSlot<Ref> =
-        SchemaSlot::new([1, 3, 3, 3, 3], ids::IFCPROFILEPROPERTIES);
+        SchemaSlot::new([1, 3, 3, 3, 3], 31, ids::IFCPROFILEPROPERTIES);
     pub const PROFILE_NAME: SchemaSlot<Text> = SchemaSlot::new(
         [0, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCPROFILEPROPERTIES,
     );
 }
@@ -9510,12 +9643,15 @@ impl IfcProjectOrder {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCPROJECTORDER);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCPROJECTORDER);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCPROJECTORDER);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCPROJECTORDER);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(6, ids::IFCPROJECTORDER);
     pub const STATUS: Slot<Text> = Slot::new(7, ids::IFCPROJECTORDER);
     pub const LONG_DESCRIPTION: Slot<Text> = Slot::new(8, ids::IFCPROJECTORDER);
-    pub const ID: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCPROJECTORDER);
+    pub const ID: SchemaSlot<Text> = SchemaSlot::new(
+        [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCPROJECTORDER,
+    );
 }
 
 /// `IfcProjectOrderRecord` attribute slots.
@@ -9640,13 +9776,13 @@ impl IfcPropertyDependencyRelationship {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcPropertyDependencyRelationship;
     pub const NAME: SchemaSlot<Text> =
-        SchemaSlot::new([2, 0, 0, 0, 0], ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
+        SchemaSlot::new([2, 0, 0, 0, 0], 31, ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
     pub const DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([3, 1, 1, 1, 1], ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
+        SchemaSlot::new([3, 1, 1, 1, 1], 31, ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
     pub const DEPENDING_PROPERTY: SchemaSlot<Ref> =
-        SchemaSlot::new([0, 2, 2, 2, 2], ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
+        SchemaSlot::new([0, 2, 2, 2, 2], 31, ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
     pub const DEPENDANT_PROPERTY: SchemaSlot<Ref> =
-        SchemaSlot::new([1, 3, 3, 3, 3], ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
+        SchemaSlot::new([1, 3, 3, 3, 3], 31, ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
     pub const EXPRESSION: Slot<Text> = Slot::new(4, ids::IFCPROPERTYDEPENDENCYRELATIONSHIP);
 }
 
@@ -10148,9 +10284,9 @@ impl IfcRamp {
     pub const REPRESENTATION: Slot<Ref> = Slot::new(6, ids::IFCRAMP);
     pub const TAG: Slot<Text> = Slot::new(7, ids::IFCRAMP);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCRAMP);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCRAMP);
     pub const SHAPE_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCRAMP);
+        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCRAMP);
 }
 
 /// `IfcRampFlight` attribute slots.
@@ -10458,10 +10594,13 @@ impl IfcReinforcingBar {
     pub const CROSS_SECTION_AREA: Slot<Real> = Slot::new(10, ids::IFCREINFORCINGBAR);
     pub const BAR_LENGTH: Slot<Real> = Slot::new(11, ids::IFCREINFORCINGBAR);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 12, 12, 12, 12], ids::IFCREINFORCINGBAR);
+        SchemaSlot::new([ABSENT, 12, 12, 12, 12], 31, ids::IFCREINFORCINGBAR);
     pub const BAR_SURFACE: Slot<Enum> = Slot::new(13, ids::IFCREINFORCINGBAR);
-    pub const BAR_ROLE: SchemaSlot<Enum> =
-        SchemaSlot::new([12, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCREINFORCINGBAR);
+    pub const BAR_ROLE: SchemaSlot<Enum> = SchemaSlot::new(
+        [12, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCREINFORCINGBAR,
+    );
 }
 
 /// `IfcReinforcingBarType` attribute slots.
@@ -11767,9 +11906,9 @@ impl IfcRoof {
     pub const REPRESENTATION: Slot<Ref> = Slot::new(6, ids::IFCROOF);
     pub const TAG: Slot<Text> = Slot::new(7, ids::IFCROOF);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCROOF);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCROOF);
     pub const SHAPE_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCROOF);
+        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCROOF);
 }
 
 /// `IfcRoofType` attribute slots.
@@ -12509,10 +12648,10 @@ impl IfcSpace {
     pub const LONG_NAME: Slot<Text> = Slot::new(7, ids::IFCSPACE);
     pub const COMPOSITION_TYPE: Slot<Enum> = Slot::new(8, ids::IFCSPACE);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 9, 9, 9, 9], ids::IFCSPACE);
+        SchemaSlot::new([ABSENT, 9, 9, 9, 9], 31, ids::IFCSPACE);
     pub const ELEVATION_WITH_FLOORING: Slot<Real> = Slot::new(10, ids::IFCSPACE);
     pub const INTERIOR_OR_EXTERIOR_SPACE: SchemaSlot<Enum> =
-        SchemaSlot::new([9, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCSPACE);
+        SchemaSlot::new([9, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCSPACE);
 }
 
 /// `IfcSpaceHeater` attribute slots.
@@ -12795,9 +12934,9 @@ impl IfcStair {
     pub const REPRESENTATION: Slot<Ref> = Slot::new(6, ids::IFCSTAIR);
     pub const TAG: Slot<Text> = Slot::new(7, ids::IFCSTAIR);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCSTAIR);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCSTAIR);
     pub const SHAPE_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCSTAIR);
+        SchemaSlot::new([8, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCSTAIR);
 }
 
 /// `IfcStairFlight` attribute slots.
@@ -12972,10 +13111,11 @@ impl IfcStructuralCurveConnection {
     pub const APPLIED_CONDITION: Slot<Ref> = Slot::new(7, ids::IFCSTRUCTURALCURVECONNECTION);
     pub const AXIS_DIRECTION: SchemaSlot<Ref> = SchemaSlot::new(
         [8, ABSENT, ABSENT, ABSENT, 8],
+        31,
         ids::IFCSTRUCTURALCURVECONNECTION,
     );
     pub const AXIS: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 8, 8, 8, ABSENT], ids::IFCSTRUCTURALCURVECONNECTION);
+        SchemaSlot::new([8, 8, 8, 8, ABSENT], 31, ids::IFCSTRUCTURALCURVECONNECTION);
 }
 
 /// `IfcStructuralCurveMember` attribute slots.
@@ -13062,11 +13202,12 @@ impl IfcStructuralLinearAction {
     pub const GLOBAL_OR_LOCAL: Slot<Enum> = Slot::new(8, ids::IFCSTRUCTURALLINEARACTION);
     pub const DESTABILIZING_LOAD: Slot<Logical> = Slot::new(9, ids::IFCSTRUCTURALLINEARACTION);
     pub const PROJECTED_OR_TRUE: SchemaSlot<Enum> =
-        SchemaSlot::new([11, 10, 10, 10, 10], ids::IFCSTRUCTURALLINEARACTION);
+        SchemaSlot::new([11, 10, 10, 10, 10], 31, ids::IFCSTRUCTURALLINEARACTION);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 11, 11, 11, 11], ids::IFCSTRUCTURALLINEARACTION);
+        SchemaSlot::new([ABSENT, 11, 11, 11, 11], 31, ids::IFCSTRUCTURALLINEARACTION);
     pub const CAUSED_BY: SchemaSlot<Ref> = SchemaSlot::new(
         [10, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSTRUCTURALLINEARACTION,
     );
 }
@@ -13314,11 +13455,12 @@ impl IfcStructuralPlanarAction {
     pub const GLOBAL_OR_LOCAL: Slot<Enum> = Slot::new(8, ids::IFCSTRUCTURALPLANARACTION);
     pub const DESTABILIZING_LOAD: Slot<Logical> = Slot::new(9, ids::IFCSTRUCTURALPLANARACTION);
     pub const PROJECTED_OR_TRUE: SchemaSlot<Enum> =
-        SchemaSlot::new([11, 10, 10, 10, 10], ids::IFCSTRUCTURALPLANARACTION);
+        SchemaSlot::new([11, 10, 10, 10, 10], 31, ids::IFCSTRUCTURALPLANARACTION);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 11, 11, 11, 11], ids::IFCSTRUCTURALPLANARACTION);
+        SchemaSlot::new([ABSENT, 11, 11, 11, 11], 31, ids::IFCSTRUCTURALPLANARACTION);
     pub const CAUSED_BY: SchemaSlot<Ref> = SchemaSlot::new(
         [10, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSTRUCTURALPLANARACTION,
     );
 }
@@ -13680,35 +13822,40 @@ impl IfcSubContractResource {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCSUBCONTRACTRESOURCE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCSUBCONTRACTRESOURCE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCSUBCONTRACTRESOURCE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCSUBCONTRACTRESOURCE);
     pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCSUBCONTRACTRESOURCE);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCSUBCONTRACTRESOURCE);
     pub const USAGE: SchemaSlot<Ref> =
-        SchemaSlot::new([ABSENT, 7, 7, 7, 7], ids::IFCSUBCONTRACTRESOURCE);
+        SchemaSlot::new([ABSENT, 7, 7, 7, 7], 31, ids::IFCSUBCONTRACTRESOURCE);
     pub const BASE_COSTS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCSUBCONTRACTRESOURCE);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCSUBCONTRACTRESOURCE);
     pub const BASE_QUANTITY: SchemaSlot<Ref> =
-        SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCSUBCONTRACTRESOURCE);
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCSUBCONTRACTRESOURCE);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 10, 10, 10, 10], ids::IFCSUBCONTRACTRESOURCE);
+        SchemaSlot::new([ABSENT, 10, 10, 10, 10], 31, ids::IFCSUBCONTRACTRESOURCE);
     pub const RESOURCE_IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
         [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSUBCONTRACTRESOURCE,
     );
     pub const RESOURCE_GROUP: SchemaSlot<Text> = SchemaSlot::new(
         [6, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSUBCONTRACTRESOURCE,
     );
     pub const RESOURCE_CONSUMPTION: SchemaSlot<Enum> = SchemaSlot::new(
         [7, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSUBCONTRACTRESOURCE,
     );
     pub const SUB_CONTRACTOR: SchemaSlot<Ref> = SchemaSlot::new(
         [9, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSUBCONTRACTRESOURCE,
     );
     pub const JOB_DESCRIPTION: SchemaSlot<Text> = SchemaSlot::new(
         [10, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCSUBCONTRACTRESOURCE,
     );
 }
@@ -14154,17 +14301,18 @@ impl IfcTask {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCTASK);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCTASK);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCTASK);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCTASK);
     pub const LONG_DESCRIPTION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 6, 6, 6, 6], ids::IFCTASK);
-    pub const STATUS: SchemaSlot<Text> = SchemaSlot::new([6, 7, 7, 7, 7], ids::IFCTASK);
-    pub const WORK_METHOD: SchemaSlot<Text> = SchemaSlot::new([7, 8, 8, 8, 8], ids::IFCTASK);
-    pub const IS_MILESTONE: SchemaSlot<Logical> = SchemaSlot::new([8, 9, 9, 9, 9], ids::IFCTASK);
-    pub const PRIORITY: SchemaSlot<Int> = SchemaSlot::new([9, 10, 10, 10, 10], ids::IFCTASK);
+        SchemaSlot::new([ABSENT, 6, 6, 6, 6], 31, ids::IFCTASK);
+    pub const STATUS: SchemaSlot<Text> = SchemaSlot::new([6, 7, 7, 7, 7], 31, ids::IFCTASK);
+    pub const WORK_METHOD: SchemaSlot<Text> = SchemaSlot::new([7, 8, 8, 8, 8], 31, ids::IFCTASK);
+    pub const IS_MILESTONE: SchemaSlot<Logical> =
+        SchemaSlot::new([8, 9, 9, 9, 9], 31, ids::IFCTASK);
+    pub const PRIORITY: SchemaSlot<Int> = SchemaSlot::new([9, 10, 10, 10, 10], 31, ids::IFCTASK);
     pub const TASK_TIME: Slot<Ref> = Slot::new(11, ids::IFCTASK);
     pub const PREDEFINED_TYPE: Slot<Enum> = Slot::new(12, ids::IFCTASK);
     pub const TASK_ID: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCTASK);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCTASK);
 }
 
 /// `IfcTaskTime` attribute slots.
@@ -14513,11 +14661,11 @@ impl IfcTextureCoordinateGenerator {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcTextureCoordinateGenerator;
     pub const MAPS: SchemaSlot<RefList> =
-        SchemaSlot::new([ABSENT, 0, 0, 0, 0], ids::IFCTEXTURECOORDINATEGENERATOR);
+        SchemaSlot::new([ABSENT, 0, 0, 0, 0], 31, ids::IFCTEXTURECOORDINATEGENERATOR);
     pub const MODE: SchemaSlot<Text> =
-        SchemaSlot::new([0, 1, 1, 1, 1], ids::IFCTEXTURECOORDINATEGENERATOR);
+        SchemaSlot::new([0, 1, 1, 1, 1], 31, ids::IFCTEXTURECOORDINATEGENERATOR);
     pub const PARAMETER: SchemaSlot<List> =
-        SchemaSlot::new([1, 2, 2, 2, 2], ids::IFCTEXTURECOORDINATEGENERATOR);
+        SchemaSlot::new([1, 2, 2, 2, 2], 31, ids::IFCTEXTURECOORDINATEGENERATOR);
 }
 
 /// `IfcTextureCoordinateIndices` attribute slots.
@@ -14548,11 +14696,12 @@ pub struct IfcTextureMap;
 impl IfcTextureMap {
     /// The entity type these slots belong to.
     pub const IFC_TYPE: IfcType = IfcType::IfcTextureMap;
-    pub const MAPS: SchemaSlot<RefList> = SchemaSlot::new([ABSENT, 0, 0, 0, 0], ids::IFCTEXTUREMAP);
+    pub const MAPS: SchemaSlot<RefList> =
+        SchemaSlot::new([ABSENT, 0, 0, 0, 0], 31, ids::IFCTEXTUREMAP);
     pub const VERTICES: Slot<RefList> = Slot::new(1, ids::IFCTEXTUREMAP);
     pub const MAPPED_TO: Slot<Ref> = Slot::new(2, ids::IFCTEXTUREMAP);
     pub const TEXTURE_MAPS: SchemaSlot<RefList> =
-        SchemaSlot::new([0, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCTEXTUREMAP);
+        SchemaSlot::new([0, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCTEXTUREMAP);
 }
 
 /// `IfcTextureVertex` attribute slots.
@@ -14794,9 +14943,10 @@ impl IfcTransportElement {
     pub const REPRESENTATION: Slot<Ref> = Slot::new(6, ids::IFCTRANSPORTELEMENT);
     pub const TAG: Slot<Text> = Slot::new(7, ids::IFCTRANSPORTELEMENT);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 8, 8, 8, 8], ids::IFCTRANSPORTELEMENT);
+        SchemaSlot::new([ABSENT, 8, 8, 8, 8], 31, ids::IFCTRANSPORTELEMENT);
     pub const OPERATION_TYPE: SchemaSlot<Enum> = SchemaSlot::new(
         [8, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
         ids::IFCTRANSPORTELEMENT,
     );
     pub const CAPACITY_BY_WEIGHT: Slot<Real> = Slot::new(9, ids::IFCTRANSPORTELEMENT);
@@ -15630,7 +15780,7 @@ impl IfcWorkControl {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCWORKCONTROL);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCWORKCONTROL);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCWORKCONTROL);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCWORKCONTROL);
     pub const CREATION_DATE: Slot<Select> = Slot::new(6, ids::IFCWORKCONTROL);
     pub const CREATORS: Slot<RefList> = Slot::new(7, ids::IFCWORKCONTROL);
     pub const PURPOSE: Slot<Text> = Slot::new(8, ids::IFCWORKCONTROL);
@@ -15639,7 +15789,7 @@ impl IfcWorkControl {
     pub const START_TIME: Slot<Select> = Slot::new(11, ids::IFCWORKCONTROL);
     pub const FINISH_TIME: Slot<Select> = Slot::new(12, ids::IFCWORKCONTROL);
     pub const IDENTIFIER: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCWORKCONTROL);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCWORKCONTROL);
     pub const WORK_CONTROL_TYPE: Slot<Enum> = Slot::new(13, ids::IFCWORKCONTROL);
     pub const USER_DEFINED_CONTROL_TYPE: Slot<Text> = Slot::new(14, ids::IFCWORKCONTROL);
 }
@@ -15656,7 +15806,7 @@ impl IfcWorkPlan {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCWORKPLAN);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCWORKPLAN);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCWORKPLAN);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCWORKPLAN);
     pub const CREATION_DATE: Slot<Select> = Slot::new(6, ids::IFCWORKPLAN);
     pub const CREATORS: Slot<RefList> = Slot::new(7, ids::IFCWORKPLAN);
     pub const PURPOSE: Slot<Text> = Slot::new(8, ids::IFCWORKPLAN);
@@ -15665,11 +15815,11 @@ impl IfcWorkPlan {
     pub const START_TIME: Slot<Select> = Slot::new(11, ids::IFCWORKPLAN);
     pub const FINISH_TIME: Slot<Select> = Slot::new(12, ids::IFCWORKPLAN);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 13, 13, 13, 13], ids::IFCWORKPLAN);
+        SchemaSlot::new([ABSENT, 13, 13, 13, 13], 31, ids::IFCWORKPLAN);
     pub const IDENTIFIER: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCWORKPLAN);
+        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCWORKPLAN);
     pub const WORK_CONTROL_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([13, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCWORKPLAN);
+        SchemaSlot::new([13, ABSENT, ABSENT, ABSENT, ABSENT], 31, ids::IFCWORKPLAN);
     pub const USER_DEFINED_CONTROL_TYPE: Slot<Text> = Slot::new(14, ids::IFCWORKPLAN);
 }
 
@@ -15685,7 +15835,7 @@ impl IfcWorkSchedule {
     pub const DESCRIPTION: Slot<Text> = Slot::new(3, ids::IFCWORKSCHEDULE);
     pub const OBJECT_TYPE: Slot<Text> = Slot::new(4, ids::IFCWORKSCHEDULE);
     pub const IDENTIFICATION: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, 5], ids::IFCWORKSCHEDULE);
+        SchemaSlot::new([ABSENT, 5, 5, 5, 5], 31, ids::IFCWORKSCHEDULE);
     pub const CREATION_DATE: Slot<Select> = Slot::new(6, ids::IFCWORKSCHEDULE);
     pub const CREATORS: Slot<RefList> = Slot::new(7, ids::IFCWORKSCHEDULE);
     pub const PURPOSE: Slot<Text> = Slot::new(8, ids::IFCWORKSCHEDULE);
@@ -15694,11 +15844,17 @@ impl IfcWorkSchedule {
     pub const START_TIME: Slot<Select> = Slot::new(11, ids::IFCWORKSCHEDULE);
     pub const FINISH_TIME: Slot<Select> = Slot::new(12, ids::IFCWORKSCHEDULE);
     pub const PREDEFINED_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([ABSENT, 13, 13, 13, 13], ids::IFCWORKSCHEDULE);
-    pub const IDENTIFIER: SchemaSlot<Text> =
-        SchemaSlot::new([5, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCWORKSCHEDULE);
-    pub const WORK_CONTROL_TYPE: SchemaSlot<Enum> =
-        SchemaSlot::new([13, ABSENT, ABSENT, ABSENT, ABSENT], ids::IFCWORKSCHEDULE);
+        SchemaSlot::new([ABSENT, 13, 13, 13, 13], 31, ids::IFCWORKSCHEDULE);
+    pub const IDENTIFIER: SchemaSlot<Text> = SchemaSlot::new(
+        [5, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCWORKSCHEDULE,
+    );
+    pub const WORK_CONTROL_TYPE: SchemaSlot<Enum> = SchemaSlot::new(
+        [13, ABSENT, ABSENT, ABSENT, ABSENT],
+        31,
+        ids::IFCWORKSCHEDULE,
+    );
     pub const USER_DEFINED_CONTROL_TYPE: Slot<Text> = Slot::new(14, ids::IFCWORKSCHEDULE);
 }
 
@@ -15713,13 +15869,13 @@ impl IfcWorkTime {
     pub const USER_DEFINED_DATA_ORIGIN: Slot<Text> = Slot::new(2, ids::IFCWORKTIME);
     pub const RECURRENCE_PATTERN: Slot<Ref> = Slot::new(3, ids::IFCWORKTIME);
     pub const START_DATE: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 4], ids::IFCWORKTIME);
+        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 4], 30, ids::IFCWORKTIME);
     pub const FINISH_DATE: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 5], ids::IFCWORKTIME);
+        SchemaSlot::new([ABSENT, ABSENT, ABSENT, ABSENT, 5], 30, ids::IFCWORKTIME);
     pub const START: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 4, 4, 4, ABSENT], ids::IFCWORKTIME);
+        SchemaSlot::new([ABSENT, 4, 4, 4, ABSENT], 30, ids::IFCWORKTIME);
     pub const FINISH: SchemaSlot<Text> =
-        SchemaSlot::new([ABSENT, 5, 5, 5, ABSENT], ids::IFCWORKTIME);
+        SchemaSlot::new([ABSENT, 5, 5, 5, ABSENT], 30, ids::IFCWORKTIME);
 }
 
 /// `IfcZShapeProfileDef` attribute slots.

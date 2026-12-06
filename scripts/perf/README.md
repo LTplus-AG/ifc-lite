@@ -8,6 +8,39 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
+
+Compacting generated `IfcType` dispatch tables (replacing per-variant match
+arms with `#[repr(C, u16)]` tag-indexed static tables, sorted CRC32 lookup, and
+a boxed `UnknownIfcType` payload so `IfcType` shrinks to two pointer words),
+embedding per-schema entity declaration masks directly in `SchemaSlot` (keeping
+full-schema `attribute_names` tables out of hot paths), collapsing repeated
+fixed-width exact-kernel instantiations into generic `fixed_ops`, gating
+`rayon` in `FacetedBrepPlan` behind `wasm-threads` on `wasm32`, adding sorted
+fast paths to index builders, and moving single-threaded WASM builds onto a
+scoped `[profile.wasm-core]` (inheriting `release`'s `-O3`, Fat LTO,
+`strip = true`, `panic = "abort"`, and `ifc-lite-landxml` `-Os`, keeping
+`ifc-lite-export` at `-Os`, and setting cold external leaf crates to `-Oz`)
+shrinks the single-thread engine WASM with zero JS/TS API changes while
+preserving `#1196/#2527` panic-location telemetry (`panic = "abort"`).
+
+Dead ends refuted during this work (do not re-spike without a new mechanism):
+- Setting `opt-level = "z"` on `ifc-lite-{geometry,processing,wasm}` (even with
+  per-function `#[optimize(speed)]` overrides on hot kernels) breaks cross-crate
+  Fat LTO inlining, inflates function count, and regresses CSG/geometry
+  throughput on heavy models.
+- Enabling `-C panic=immediate-abort` bypasses `std::panic::set_hook`, and
+  `-Z location-detail=none` redacts file/line/column metadata — both break
+  `globalThis.__ifclite_wasm_panic` source-location attribution (#1196/#2527).
+- Enabling `CARGO_UNSTABLE_BUILD_STD_FEATURES="optimize_for_size"` switches
+  `std::slice::sort_unstable*` from `ipnsort` to heapsort at every length (and
+  drops run detection from stable sort), introducing tie-order divergence vs
+  native builds and O(N log N) presorted risk in exchange for minimal savings.
+- Using a custom `--profile` with `wasm-pack` without `--no-opt` silently
+  re-enables `wasm-opt` (ignoring `[package.metadata.wasm-pack.profile.release]`);
+  and `strip = "none"` leaves the `name` custom section intact. Always pair
+  `--profile wasm-core` with `--no-opt` and `strip = true`.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

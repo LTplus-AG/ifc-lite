@@ -51,23 +51,42 @@ pub(crate) fn min_area_direction(hull: &[P2]) -> P2 {
 /// [`min_area_direction`] with the rectangle's extent along that direction
 /// and across it.
 pub(crate) fn min_area_rectangle(hull: &[P2]) -> (P2, [f64; 2]) {
+    if hull.len() < 2 {
+        return ([1., 0.], [0.; 2]);
+    }
     let mut best = ([1., 0.], [0.; 2], f64::INFINITY);
+    let mut supports = [0; 4];
+    let mut limits = [0; 4];
     for i in 0..hull.len() {
         let (a, b) = (hull[i], hull[(i + 1) % hull.len()]);
         let length = (b[0] - a[0]).hypot(b[1] - a[1]);
-        if length <= 0. {
+        if length == 0.0 {
             continue;
         }
-        let e = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for p in hull {
-            let (s, t) = (p[0] * e[0] + p[1] * e[1], -p[0] * e[1] + p[1] * e[0]);
-            lo = [lo[0].min(s), lo[1].min(t)];
-            hi = [hi[0].max(s), hi[1].max(t)];
-        }
-        let extent = [hi[0] - lo[0], hi[1] - lo[1]];
+        let [x, y] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+        let directions = [[x, y], [-x, -y], [-y, x], [y, -x]];
+        let bounds = std::array::from_fn::<_, 4, _>(|side| {
+            let [u, v] = directions[side];
+            let dot = |position| {
+                let [px, py]: P2 = hull[position % hull.len()];
+                px * u + py * v
+            };
+            let support = &mut supports[side];
+            if limits[side] == 0 {
+                *support = (1..hull.len()).fold(0, |best, j| if dot(j) > dot(best) { j } else { best });
+                limits[side] = *support + hull.len();
+            } else {
+                // As the edge turns around the convex hull, its four extreme
+                // vertices advance in the same order and make at most one lap.
+                while *support < limits[side] && dot(*support + 1) >= dot(*support) {
+                    *support += 1;
+                }
+            }
+            dot(*support)
+        });
+        let extent = [bounds[0] + bounds[1], bounds[2] + bounds[3]];
         if extent[0] * extent[1] < best.2 {
-            best = (e, extent, extent[0] * extent[1]);
+            best = ([x, y], extent, extent[0] * extent[1]);
         }
     }
     (best.0, best.1)
@@ -106,4 +125,28 @@ mod tests {
         let folded = e[1].atan2(e[0]).rem_euclid(std::f64::consts::FRAC_PI_2);
         assert!((folded - angle).abs() < 1e-9, "{folded}");
     }
+    #[test]
+    fn issue_12540_calipers_match_exhaustive_support_on_an_asymmetric_hull() {
+        let points = (0..1024).map(|i| {
+            let angle = i as f64 * std::f64::consts::TAU / 1024.;
+            let radius = 1.0 + 0.13 * (3.0 * angle).sin();
+            [radius * angle.cos(), 2.0 * radius * angle.sin()]
+        });
+        let hull = convex_hull(points.collect());
+        let (_, [width, depth]) = min_area_rectangle(&hull);
+        let expected = (0..hull.len()).map(|i| {
+            let [dx, dy] = v2::sub(hull[(i + 1) % hull.len()], hull[i]);
+            let length = dx.hypot(dy);
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for &[x, y] in &hull {
+                let along = (dx * x + dy * y) / length;
+                let across = (-dy * x + dx * y) / length;
+                lo = [lo[0].min(along), lo[1].min(across)];
+                hi = [hi[0].max(along), hi[1].max(across)];
+            }
+            (hi[0] - lo[0]) * (hi[1] - lo[1])
+        }).fold(f64::INFINITY, f64::min);
+        assert!((width * depth - expected).abs() < 1e-10);
+    }
+
 }

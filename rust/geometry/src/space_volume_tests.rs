@@ -252,6 +252,57 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 }
 
+#[test]
+fn tapered_jambs_supply_both_host_faces_12540() {
+    use crate::space_portal::{PortalSide, SpacePortal};
+
+    let portal = SpacePortal {
+        center: [0., 0., 1.],
+        across: [1., 0.],
+        width: 1.,
+        depth: 0.6,
+        height: 2.,
+    };
+    let mut host = [
+        cuboid([-2., -0.1, 0.], [-0.5, 0.1, 3.]),
+        cuboid([0.5, -0.1, 0.], [2., 0.1, 3.]),
+    ];
+    for (mesh, jamb) in host.iter_mut().zip([-0.5_f32, 0.5]) {
+        for position in mesh.positions.chunks_exact_mut(3) {
+            if position[0] == jamb && position[1] > 0. {
+                position[0] = jamb.signum() * 0.49;
+            }
+        }
+    }
+    let near = cuboid([-0.45, -2., 0.], [0.45, -0.1, 3.]);
+    let far = cuboid([-0.45, 0.1, 0.], [0.45, 2., 3.]);
+    let rooms = SpaceIndex::new(vec![
+        (1, SpaceVolume::new(&near).unwrap()),
+        (2, SpaceVolume::new(&far).unwrap()),
+    ]);
+    let expected = Ok([PortalSide::Room(1), PortalSide::Room(2)]);
+    assert_eq!(portal.probe_through_host_indexed(0, &host, &rooms, &mut 100_000), expected);
+
+    host.reverse();
+    for mesh in &mut host {
+        mesh.indices.reverse();
+    }
+    assert_eq!(portal.probe_through_host_indexed(0, &host, &rooms, &mut 100_000), expected);
+}
+
+#[test]
+fn a_room_index_miss_pays_for_the_root_visit_12540() {
+    use crate::space_portal::{probe_point_indexed, PortalSide};
+
+    let mesh = cuboid([0.; 3], [1.; 3]);
+    let index = SpaceIndex::new(vec![(1, SpaceVolume::new(&mesh).unwrap())]);
+    let point = [5.; 3];
+    assert_eq!(probe_point_indexed(point, &index, &mut 0), Err(PortalRefusal::WorkLimit));
+    let mut budget = 1;
+    assert_eq!(probe_point_indexed(point, &index, &mut budget), Ok(PortalSide::NoRoom));
+    assert_eq!(budget, 0);
+}
+
 // #12540. The index must list every room whose bounds can hold a point,
 // so an indexed probe answers exactly as a visit to every room would.
 #[test]

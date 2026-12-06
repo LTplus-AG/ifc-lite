@@ -189,63 +189,57 @@ fn rising_profile(
     let max_rise = bin_width * MAX_SLOPE + MAX_RISER;
     let mut peak = lower;
     let mut previous = lower;
-    for (index, height) in bins.into_iter().chain([upper]).enumerate() {
+    for height in bins.into_iter().chain([upper]) {
         if height < peak - MAX_DROP || height - previous > max_rise {
             return Ok(None);
-        }
-        if height - previous > MAX_RISER {
-            let boundary = -half + index as f64 * bin_width;
-            let boundary = if reversed { -boundary } else { boundary };
-            if !walking_surface_is_continuous(
-                &segments,
-                [boundary - bin_width, boundary + bin_width],
-                reversed,
-                budget,
-            )? {
-                return Ok(None);
-            }
         }
         peak = peak.max(height);
         previous = height;
     }
+    if !walking_surface_is_continuous(&segments, reversed, budget)? {
+        return Ok(None);
+    }
     Ok(Some(heights))
 }
 
-/// A bin can span several ordinary treads. Check the upper section
-/// immediately before and after each segment endpoint in the transition.
-/// Between endpoints the upper envelope of the active segments is continuous.
+/// Check the upper section immediately before and after each segment endpoint.
+/// The upper envelope can only jump at an endpoint. Sweeping the segments
+/// keeps the work local to the geometry present at each transition.
 fn walking_surface_is_continuous(
     segments: &[SectionSegment],
-    [left, right]: [f64; 2],
     reversed: bool,
     budget: &mut usize,
 ) -> Result<bool, PortalRefusal> {
-    let mut local = Vec::new();
     let mut crossings = Vec::new();
-    for &segment @ [[start, _], [end, _]] in segments.iter().take_while(|s| s[0][0] <= right) {
+    let mut remaining = segments.iter().filter(|segment| segment[0][0] < segment[1][0]).peekable();
+    for &[[start, _], [end, _]] in remaining.clone() {
         *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
-        if end < left || end <= start {
-            continue;
-        }
-        local.push(segment);
-        crossings.extend([start, end].into_iter().filter(|x| *x >= left && *x <= right));
+        crossings.extend([start, end]);
     }
     crossings.sort_unstable_by(|a, b| cmp_f64_nan_last(*a, *b));
     crossings.dedup();
+    let mut active: Vec<SectionSegment> = Vec::new();
     for x in crossings {
+        while remaining.peek().is_some_and(|segment| segment[0][0] <= x + SEAM_TOLERANCE) {
+            active.extend(remaining.next().copied());
+        }
         let mut before = f64::NEG_INFINITY;
         let mut after = f64::NEG_INFINITY;
-        for &[[start, low], [end, high]] in &local {
-            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        *budget = budget.checked_sub(active.len()).ok_or(PortalRefusal::WorkLimit)?;
+        active.retain(|&[[start, low], [end, high]]| {
+            if end < x - SEAM_TOLERANCE {
+                return false;
+            }
             let position = x.clamp(start, end);
             let z = low + (high - low) * (position - start) / (end - start);
-            if start < x && end >= x - SEAM_TOLERANCE {
+            if start < x {
                 before = before.max(z);
             }
-            if end > x && start <= x + SEAM_TOLERANCE {
+            if end > x {
                 after = after.max(z);
             }
-        }
+            true
+        });
         let rise = if reversed { before - after } else { after - before };
         if before.is_finite() && after.is_finite() && rise > MAX_RISER + SEAM_TOLERANCE {
             return Ok(false);

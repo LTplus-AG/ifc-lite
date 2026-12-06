@@ -59,12 +59,19 @@ impl<'a> SpaceIndex<'a> {
     pub(crate) fn candidates(
         &self,
         point: [f64; 3],
+        budget: &mut usize,
     ) -> Result<impl Iterator<Item = &(u32, SpaceVolume<'a>)>, PortalRefusal> {
         let mut positions = Vec::new();
-        let mut lookup_budget = MAX_ROOM_LOOKUP_NODES;
-        self.space_tree
-            .point_candidates_bounded(point, SPATIAL_PROBE_SURFACE_EPS_M, &mut positions, &mut lookup_budget)
-            .map_err(|_| PortalRefusal::WorkLimit)?;
+        let limit = (*budget).min(MAX_ROOM_LOOKUP_NODES);
+        let mut remaining = limit;
+        let lookup = self.space_tree.point_candidates_bounded(
+            point,
+            SPATIAL_PROBE_SURFACE_EPS_M,
+            &mut positions,
+            &mut remaining,
+        );
+        *budget -= limit - remaining;
+        lookup.map_err(|_| PortalRefusal::WorkLimit)?;
         positions.sort_unstable();
         Ok(positions.into_iter().map(|position| &self.spaces[position as usize]))
     }

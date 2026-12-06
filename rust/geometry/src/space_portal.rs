@@ -262,7 +262,8 @@ pub fn probe_point_indexed(
     if point.iter().any(|value| !value.is_finite()) {
         return Err(PortalRefusal::InvalidPortal);
     }
-    probe_candidates(point, rooms.candidates(point)?, budget)
+    let candidates = rooms.candidates(point, budget)?;
+    probe_candidates(point, candidates, budget)
 }
 
 fn probe_candidates<'a, 'mesh: 'a>(

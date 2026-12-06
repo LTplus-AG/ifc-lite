@@ -22,8 +22,7 @@ pub(super) fn aperture_faces(
     let jamb = portal.width / 2.0;
     let across_limit = portal.depth / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
     let height_limit = portal.height / 2.0 + SPATIAL_PROBE_SURFACE_EPS_M;
-    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-    let mut closest_jamb = f64::INFINITY;
+    let mut reveals = Vec::new();
     let (mut skin_low, mut skin_high) = (f64::INFINITY, f64::NEG_INFINITY);
     for mesh in host {
         if mesh.indices.is_empty()
@@ -56,32 +55,34 @@ pub(super) fn aperture_faces(
                 continue;
             }
             let section = clip(&clip(&triangle, 2, -height_limit, 1.0), 2, height_limit, -1.0);
-            let from = |sign: f64| {
-                clip(
+            let section = clip(&clip(&section, 1, -across_limit, 1.0), 1, across_limit, -1.0);
+            for sign in [-1.0, 1.0] {
+                let at_jamb = clip(
                     &clip(&section, 0, sign * jamb - SPATIAL_PROBE_JAMB_MARGIN_M, 1.0),
                     0,
                     sign * jamb + SPATIAL_PROBE_JAMB_MARGIN_M,
                     -1.0,
-                )
-            };
-            for point in from(-1.0).into_iter().chain(from(1.0)) {
-                let [along, across, _] = point;
-                let inset = (along.abs() - jamb).abs();
-                // Prefer the closest reveal to the fitted jamb over a return
-                // displaced along the wall. Both reveals can be slightly inset.
-                if across.abs() > across_limit {
+                );
+                if at_jamb.is_empty() {
                     continue;
                 }
-                if inset + SPATIAL_PROBE_SURFACE_EPS_M < closest_jamb {
-                    (low, high) = (f64::INFINITY, f64::NEG_INFINITY);
-                    closest_jamb = inset;
+                let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+                for &[along, depth, _] in &at_jamb {
+                    lo = [lo[0].min(along), lo[1].min(depth)];
+                    hi = [hi[0].max(along), hi[1].max(depth)];
                 }
-                if inset <= closest_jamb + SPATIAL_PROBE_SURFACE_EPS_M {
-                    low = low.min(across);
-                    high = high.max(across);
-                }
+                let edge = sign * jamb;
+                reveals.push(((lo[0] - edge).max(edge - hi[0]).max(0.0), lo[1], hi[1]));
             }
         }
+    }
+    // Select the closest reveal surfaces before taking their depth range.
+    // This keeps tapered reveals and excludes separate returns farther inboard.
+    let closest_jamb = reveals.iter().map(|reveal| reveal.0).fold(f64::INFINITY, f64::min);
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (_, from, to) in reveals.into_iter().filter(|reveal| reveal.0 <= closest_jamb + SPATIAL_PROBE_SURFACE_EPS_M) {
+        low = low.min(from);
+        high = high.max(to);
     }
     // The faces need not straddle the cutter's centre: an opening can
     // straddle a host face (as in the Archicad fixture) or lie mostly

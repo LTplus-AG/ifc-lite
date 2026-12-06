@@ -184,6 +184,19 @@ fn flat_slabs_cannot_hide_a_large_step_at_a_bin_boundary_12540() {
     assert_eq!(stair_endpoints(&body, low, high), [None, None]);
 }
 
+// #12540: the first bin's raised tread masks the dip just before the jump.
+#[test]
+fn a_drop_inside_one_bin_cannot_hide_the_next_rise_12540() {
+    let body = [
+        block([0., 0., -0.2], [0.875, 2., 0.1875]),
+        block([0.875, 0., -0.2], [1., 2., 0.]),
+        block([1., 0., 0.203125], [2., 2., 0.40625]),
+    ];
+    let low = block([-2., 0., 0.1875], [0., 2., 2.]);
+    let high = block([2., 0., 0.40625], [4., 2., 2.5]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
 // #12540: an inclined underside stops below the upper walking surface.
 #[test]
 fn a_sloping_underside_does_not_connect_two_flat_treads_12540() {

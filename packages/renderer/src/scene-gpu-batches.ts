@@ -65,6 +65,7 @@ export class SceneGpuBatches {
   private readonly batchSet = new Set<BatchedMesh>();
   /** Per-batch, per-span entity bounds: keeping individual span boxes separate prevents disjoint spans or batches of the same entity from creating phantom raycast hits in the empty gap between them. */
   private readonly batchEntityBoxes = new Map<BatchedMesh, Map<number, BoundingBox[]>>();
+  private readonly cachedRaycastLayers = new WeakMap<BatchedMesh, Map<number, BoundingBox>[]>();
   private cachedUnionBounds: Map<number, BoundingBox> | null = null;
   private cachedBase: BatchedMesh[] | null = null;
   private cachedBaseLen = -1;
@@ -145,6 +146,7 @@ export class SceneGpuBatches {
       const map = this.batchEntityBoxes.get(b);
       if (!map) continue;
       for (const [id, list] of map) map.set(id, list.map((box) => cloneBox(box, dx, dy, dz)));
+      this.cachedRaycastLayers.delete(b);
       moved = true;
     }
     if (moved) this.cachedUnionBounds = null;
@@ -158,6 +160,7 @@ export class SceneGpuBatches {
       const bBoxes = this.batchEntityBoxes.get(b);
       if (bBoxes?.delete(expressId)) {
         touched = true;
+        this.cachedRaycastLayers.delete(b);
         if (bBoxes.size === 0) this.batchEntityBoxes.delete(b);
       }
       if (!b.expressIds.includes(expressId)) continue;
@@ -214,11 +217,19 @@ export class SceneGpuBatches {
       const map = this.batchEntityBoxes.get(b);
       if (!map || map.size === 0) continue;
       const scope = b.modelIndices?.[0];
-      let maxBoxes = 0;
-      for (const list of map.values()) if (list.length > maxBoxes) maxBoxes = list.length;
-      for (let k = 0; k < maxBoxes; k++) {
-        const layer = new Map<number, BoundingBox>();
-        for (const [id, list] of map) if (k < list.length) layer.set(id, list[k]!);
+      let layers = this.cachedRaycastLayers.get(b);
+      if (!layers) {
+        layers = [];
+        for (const [id, list] of map) {
+          for (let k = 0; k < list.length; k++) {
+            let layer = layers[k];
+            if (!layer) { layer = new Map(); layers[k] = layer; }
+            layer.set(id, list[k]!);
+          }
+        }
+        this.cachedRaycastLayers.set(b, layers);
+      }
+      for (const layer of layers) {
         const hit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, layer, hiddenIds, isolatedIds, clip);
         if (!hit) continue;
         if (!best || hit.distance < best.distance) {

@@ -68,8 +68,15 @@ fn placeTriangles(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocatio
 
   let b = findDesc(gt, 6u) * STRIDE;
   let outVertOff = descs[b + 4u];
+  let maxLocalV = max(descs[b + 3u], 1u) - 1u;
   let flip = (descs[b + 7u] & 1u) != 0u;
   let si = descs[b + 2u] + (gt - descs[b + 6u]) * 3u;
-  writeTri(gt * 3u, outVertOff + srcIdx[si], outVertOff + srcIdx[si + 1u], outVertOff + srcIdx[si + 2u], flip);
+  writeTri(
+    gt * 3u,
+    outVertOff + min(srcIdx[si], maxLocalV),
+    outVertOff + min(srcIdx[si + 1u], maxLocalV),
+    outVertOff + min(srcIdx[si + 2u], maxLocalV),
+    flip,
+  );
 }
 `;

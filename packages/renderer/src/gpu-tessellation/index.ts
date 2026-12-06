@@ -2,7 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** Opt-in WebGPU compute mesh-placement and analytic parametric extrusion subsystem (`@ifc-lite/renderer/gpu-tessellation`). */
+/**
+ * @experimental Opt-in WebGPU compute mesh-placement and analytic parametric extrusion
+ * subsystem (`@ifc-lite/renderer/gpu-tessellation`). Disabled by default (`gpuTessellation: false`).
+ */
 
 export {
   GPU_VERTEX_BYTES, GPU_VERTEX_WORDS, IDENTITY_3X4, MAX_FAST_EXTRUSION_SEGMENTS, ParametricProfileKind,

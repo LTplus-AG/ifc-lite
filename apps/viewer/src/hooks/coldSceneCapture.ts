@@ -20,6 +20,7 @@ import {
 } from '../components/viewer/sceneSnapshotOwnership.js';
 import { readPerfFlag } from '../lib/perf/flags.js';
 import type { CapturedScene, SnapshotEntry } from './sceneSnapshotWrite.js';
+import type { WriteOpfsColdSnapshotParams } from './opfsSnapshotWrite.js';
 
 /**
  * Merged flat geometry a capture may keep from the swap until it is stored.
@@ -155,4 +156,10 @@ export function armColdSceneCapture(
       settleEntry(written);
     },
   };
+}
+
+/** Lazily load and run the off-path OPFS snapshot writer (keeps its chunk map out of eager `useIfcLoader`). */
+export async function writeOpfsCapturedScene(params: WriteOpfsColdSnapshotParams): Promise<void> {
+  const { writeOpfsColdSnapshot } = await import('./opfsSnapshotWrite.js');
+  await writeOpfsColdSnapshot(params);
 }

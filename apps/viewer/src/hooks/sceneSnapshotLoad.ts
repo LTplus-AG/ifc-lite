@@ -23,7 +23,7 @@ import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { clearSceneSnapshot, type CacheResult } from '../services/cacheService.js';
 import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
 import { modelIndices } from '../lib/model-placement/model-indices.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer, subscribeGlobalRenderer } from './useBCF.js';
 import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import type { DecodedCacheMetadata } from './ifcCacheDecode.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
@@ -74,7 +74,20 @@ export async function waitRendererReady(isStale: (() => boolean) | undefined, ti
     const renderer = getGlobalRenderer();
     if (renderer?.getGPUDevice() && renderer.getPipeline()) return renderer;
     if (isStale?.() || performance.now() > deadline) return null;
-    await new Promise((resolve) => setTimeout(resolve, 16));
+    if (renderer && typeof renderer.whenReady === 'function') {
+      const remaining = Math.max(1, deadline - performance.now());
+      await Promise.race([
+        renderer.whenReady().catch(() => { /* swallow-ok: recheck renderer readiness after init or loss */ }),
+        new Promise((resolve) => setTimeout(resolve, remaining)),
+      ]);
+      continue;
+    }
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => { if (done) return; done = true; unsub(); clearTimeout(timer); resolve(); };
+      const unsub = subscribeGlobalRenderer(() => { if (getGlobalRenderer()) finish(); });
+      const timer = setTimeout(finish, 4);
+    });
   }
 }
 

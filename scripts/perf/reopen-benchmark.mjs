@@ -204,7 +204,6 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
     const cold = await readTimingsAndTrace(page);
     const coldDigest = await collectCorrectnessDigest(page);
     const coldProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
-    const coldPng = await captureCanvasPng(page);
     const cacheTail = await waitForBackgroundCacheWrites(page, timeoutMs);
     if (!cacheTail.settled) {
       await page.waitForFunction(() => {
@@ -212,6 +211,9 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, 
         return load?.spans?.every((s) => !s.name.startsWith('cache.write') || s.end !== null);
       }, null, { timeout: 120_000, polling: 250 }).catch(() => { /* swallow-ok: timeout falls through to reopen */ });
     }
+    // Capture cold color frame after settle so lazy symbolic overlays (IfcGrid / IfcAnnotation)
+    // have painted on cold just as they paint immediately from cached symbolicFlat on reopen.
+    const coldPng = await captureCanvasPng(page);
     if (offline) {
       await page.evaluate(async () => {
         if (!('serviceWorker' in navigator)) return;

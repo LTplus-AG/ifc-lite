@@ -57,7 +57,7 @@ import { notifyResourceRetry, resolveResourceRetryTier } from '../lib/resource-r
 import { publishLoadTrace } from '../lib/perf/activeLoadTrace.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../utils/acquireFileBuffer.js';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
-import { armColdSceneCapture, coldCaptureEligible } from './coldSceneCapture.js';
+import type { ColdSceneCapture } from './coldSceneCapture.js';
 import { getOpfsFastReopen, isOpfsCacheEnabled } from './opfsReopenBridge.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
@@ -1238,8 +1238,11 @@ export function useIfcLoader() {
       const opfsWriteEligible = isOpfsCacheEnabled() && target.kind === 'primary' && !textureBitmaps && !headIsZip(headBuf) && !options?.ifcxOverlays
         && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function'
         && buffer.byteLength >= 4096 && buffer.byteLength <= CACHE_MESH_ONLY_MAX_SIZE;
-      const coldSceneCapture = (coldCaptureEligible({ primary: target.kind === 'primary', shouldCache: cachePlan.shouldCache, textured: !!textureBitmaps }) || opfsWriteEligible)
-        ? armColdSceneCapture(isStale, trace, modelId, opfsWriteEligible ? { onCaptured: (c) => { opfsCapturedScene = c; }, skipLegacyWrite: true } : undefined)
+      const coldCaptureMod = (target.kind === 'primary' && !textureBitmaps && (cachePlan.shouldCache || opfsWriteEligible))
+        ? await import('./coldSceneCapture.js') : null;
+      if (isStale()) return;
+      const coldSceneCapture: ColdSceneCapture | null = coldCaptureMod
+        ? coldCaptureMod.armColdSceneCapture(isStale, trace, modelId, opfsWriteEligible ? { onCaptured: (c) => { opfsCapturedScene = c; }, skipLegacyWrite: true } : undefined)
         : null;
       if (target.kind === 'primary') setGeometryStreamingActive(true);
 
@@ -1906,9 +1909,9 @@ export function useIfcLoader() {
                 const opfsCacheable = opfsWriteEligible && !hasTexturedMeshes && !(useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
                 if ((opfsCacheable || cacheable) && await whenSceneSettled(isCurrent)) {
                   applyColorUpdatesToMeshes(allMeshes, cumulativeColorUpdates);
-                  if (opfsCacheable && opfsCapturedScene) {
+                  if (opfsCacheable && opfsCapturedScene && coldCaptureMod) {
                     const tv = allMeshes.reduce((s, m) => s + meshVertexCount(m), 0), tt = allMeshes.reduce((s, m) => s + meshTriangleCount(m), 0);
-                    await (await import('./opfsSnapshotWrite.js')).writeOpfsColdSnapshot({ captured: opfsCapturedScene, cacheKey: cacheKeyFor(compactRecords.produced()), sampledFingerprint: sourceKeyFingerprint.hex, file, headBuf, modelId, dataStore, allMeshes, totalVertices: tv, totalTriangles: tt, coordinateInfo: cacheCoordinateInfo, maxExpressId: getMaxExpressId(dataStore, allMeshes, undefined, allInstancedGeometryAabbs), instancedShards: allInstancedShards, placementIdentity, mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact: compactRecords.produced(), isStale, trace });
+                    await coldCaptureMod.writeOpfsCapturedScene({ captured: opfsCapturedScene, cacheKey: cacheKeyFor(compactRecords.produced()), sampledFingerprint: sourceKeyFingerprint.hex, file, headBuf, modelId, dataStore, allMeshes, totalVertices: tv, totalTriangles: tt, coordinateInfo: cacheCoordinateInfo, maxExpressId: getMaxExpressId(dataStore, allMeshes, undefined, allInstancedGeometryAabbs), instancedShards: allInstancedShards, placementIdentity, mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact: compactRecords.produced(), isStale, trace });
                   } else if (cacheable) {
                     coldSceneCapture?.entryWritten((await writeCache(allMeshes)) || null);
                   }

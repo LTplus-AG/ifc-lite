@@ -174,6 +174,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   updateModel(modelId, { sourceFingerprint: `${file.name}:${entry.sampledFingerprint}` });
 
   const stream = specStream ?? readOpfsSnapshotFiles(entry);
+  const georefModPromise = import('../lib/geo/georef-diagnosis.js').catch(() => { /* swallow-ok: georef pre-seed is optional on reopen */ return null; });
   let adoption: object | null = null;
   let typeToken: object | null = null;
 
@@ -280,8 +281,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       seedSharedMeshedIds(geometryResult, new Set(meshedExpressIds));
     }
     if (hasGeorefFacts) {
-      const { seedCachedGeorefFacts } = await import('../lib/geo/georef-diagnosis.js');
-      seedCachedGeorefFacts(dataStore, georefFacts ?? null);
+      const georefMod = await georefModPromise;
+      georefMod?.seedCachedGeorefFacts(dataStore, georefFacts ?? null);
     }
 
     setGeometryResult(geometryResult);

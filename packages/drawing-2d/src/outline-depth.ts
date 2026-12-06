@@ -14,7 +14,13 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { type DepthSpan, fillEnvelopeGaps, insertIntoEnvelope } from './outline-depth-envelope.js';
+import {
+  type DepthSpan,
+  fillEnvelopeGaps,
+  findUncoveredIntervals,
+  insertIntoEnvelope,
+  mergeFallbackEnvelope,
+} from './outline-depth-envelope.js';
 
 export type { DepthSpan };
 
@@ -201,22 +207,30 @@ export class OutlineDepthIndex {
     const nx = -uy, ny = ux;
     let tol = this.baseTol;
     let env = this.collectEnvelope(sx, sy, ex, ey, ux, uy, nx, ny, len, tol);
-    if (env.length === 0 && this.quantizeF32) {
-      const roundTol = Math.abs(nx) * Math.max(Math.abs(sx), Math.abs(ex)) * F32_EPS
-        + Math.abs(ny) * Math.max(Math.abs(sy), Math.abs(ey)) * F32_EPS;
-      if (roundTol > 0) {
-        tol = this.baseTol + roundTol;
-        env = this.collectEnvelope(sx, sy, ex, ey, ux, uy, nx, ny, len, tol);
-      }
-    }
-
-    if (env.length === 0) return [{ t0: 0, t1: 1, d0: fallbackDepth, d1: fallbackDepth }];
-    const gapTol = Math.min(0.05, Math.max(1e-4, (2 * tol) / len));
     const alongRound = this.quantizeF32
       ? Math.abs(ux) * Math.max(Math.abs(sx), Math.abs(ex)) * F32_EPS
         + Math.abs(uy) * Math.max(Math.abs(sy), Math.abs(ey)) * F32_EPS
       : 0;
-    const endGapTol = Math.min(0.5, Math.max(gapTol, alongRound / len));
+    let gapTol = Math.min(0.05, Math.max(1e-4, (2 * tol) / len));
+    let endGapTol = Math.min(0.5, Math.max(gapTol, alongRound / len));
+    if (this.quantizeF32) {
+      const gaps = findUncoveredIntervals(env, gapTol, endGapTol);
+      if (gaps.length > 0) {
+        const roundTol = Math.abs(nx) * Math.max(Math.abs(sx), Math.abs(ex)) * F32_EPS
+          + Math.abs(ny) * Math.max(Math.abs(sy), Math.abs(ey)) * F32_EPS;
+        if (roundTol > 0) {
+          tol = this.baseTol + roundTol;
+          const wideEnv = this.collectEnvelope(sx, sy, ex, ey, ux, uy, nx, ny, len, tol);
+          if (wideEnv.length > 0) {
+            env = mergeFallbackEnvelope(env, wideEnv, gaps);
+            gapTol = Math.min(0.05, Math.max(1e-4, (2 * tol) / len));
+            endGapTol = Math.min(0.5, Math.max(gapTol, alongRound / len));
+          }
+        }
+      }
+    }
+
+    if (env.length === 0) return [{ t0: 0, t1: 1, d0: fallbackDepth, d1: fallbackDepth }];
     return fillEnvelopeGaps(env, gapTol, fallbackDepth, endGapTol);
   }
 

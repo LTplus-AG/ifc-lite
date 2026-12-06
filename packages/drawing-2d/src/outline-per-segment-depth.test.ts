@@ -585,6 +585,71 @@ describe('outline per-segment depth (#12702)', () => {
     expect(leftEdge.every((l) => l.visibility === 'hidden')).toBe(true);
   });
 
+  it('fills uncovered Float32-rounded sub-intervals for adjoining panels at y = 500,000 and y = 500,000.01', async () => {
+    // Regression for #discussion_r4819318736: panel 1 sits at world y = 500,000
+    // (depth 2) and adjoining panel 2 sits at world y = 500,000.01 (depth 8).
+    // Float32Array rounds both bottom edges to y = 500,000, so the tight pass
+    // covers only [0, 0.5]; the ULP fallback must fill the uncovered [0.5, 1]
+    // interval with depth 8 (hidden behind the depth-5 occluder) instead of
+    // leaving a gap that receives fallback depth 2.
+    const origin: [number, number, number] = [0, 500_000, 0];
+    const adjoining: MeshData = {
+      expressId: 28,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      origin,
+      positions: new Float32Array([
+        // Left panel: x in [0, 5], local y in [0, 4], z = -2 (depth 2)
+        0, 0, -2, 5, 0, -2, 5, 4, -2, 0, 4, -2,
+        // Right panel: x in [5, 10], local y in [0.01, 4], z = -8 (depth 8)
+        5, 0.01, -8, 10, 0.01, -8, 10, 4, -8, 5, 4, -8,
+      ]),
+      normals: new Float32Array(24),
+      indices: new Uint32Array([
+        0, 1, 2, 0, 2, 3,
+        4, 5, 6, 4, 6, 7,
+      ]),
+      color: [1, 1, 1, 1],
+    };
+    const occluder = hexMesh(
+      29,
+      'IfcWall',
+      [
+        [-1, -1, -5], [11, -1, -5], [11, -1, -5.2], [-1, -1, -5.2],
+        [-1, 5, -5], [11, 5, -5], [11, 5, -5.2], [-1, 5, -5.2],
+      ],
+      origin,
+    );
+
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const drawing = await generator.generate([adjoining, occluder], elevationConfig(0, false), {
+      useGPU: false,
+      includeHiddenLines: true,
+      includeProjection: true,
+      includeEdges: true,
+      mergeLines: false,
+      outlineProvider: rectOutlineProvider,
+    });
+
+    const bottomEdge = drawing.lines.filter(
+      (l) => l.entityId === 28
+        && l.category === 'projection'
+        && Math.abs(l.line.start.y - 500_000) < 1e-5
+        && Math.abs(l.line.end.y - 500_000) < 1e-5,
+    );
+    const vis = bottomEdge.filter((l) => l.visibility === 'visible');
+    const hid = bottomEdge.filter((l) => l.visibility === 'hidden');
+    expect(vis.length).toBeGreaterThan(0);
+    expect(hid.length).toBeGreaterThan(0);
+    for (const l of vis) {
+      expect(Math.max(l.line.start.x, l.line.end.x)).toBeLessThanOrEqual(5.05);
+    }
+    for (const l of hid) {
+      expect(Math.min(l.line.start.x, l.line.end.x)).toBeGreaterThanOrEqual(4.95);
+    }
+  });
+
   it('hides a subdivided sloped rafter (>64 triangles, spatial grid path) behind a roof slab', async () => {
     const slope = 5.5 / 4;
     const roof = slopedSlabMesh(1, 'IfcRoof', 0, 6, 2.8, 7.2, -9.42 + 0.2 * slope, -14.92 - 0.2 * slope, 0.06);

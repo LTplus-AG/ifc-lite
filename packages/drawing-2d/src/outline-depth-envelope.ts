@@ -96,6 +96,42 @@ export function insertIntoEnvelope(env: DepthSpan[], seg: DepthSpan): DepthSpan[
   return coalesceEnvelope(out, DEPTH_MERGE_EPS);
 }
 
+export function findUncoveredIntervals(
+  env: DepthSpan[],
+  gapTol: number,
+  endGapTol = gapTol,
+): Array<[number, number]> {
+  if (env.length === 0) return [[0, 1]];
+  const gaps: Array<[number, number]> = [];
+  if (env[0].t0 > endGapTol) gaps.push([0, env[0].t0]);
+  for (let i = 1; i < env.length; i++) {
+    const prevEnd = env[i - 1].t1;
+    const curStart = env[i].t0;
+    if (curStart - prevEnd > gapTol) gaps.push([prevEnd, curStart]);
+  }
+  const lastEnd = env[env.length - 1].t1;
+  if (1 - lastEnd > endGapTol) gaps.push([lastEnd, 1]);
+  return gaps;
+}
+
+export function mergeFallbackEnvelope(
+  primary: DepthSpan[],
+  fallback: DepthSpan[],
+  gaps: ReadonlyArray<[number, number]>,
+): DepthSpan[] {
+  let merged = primary;
+  for (let g = 0; g < gaps.length; g++) {
+    const [g0, g1] = gaps[g];
+    for (let i = 0; i < fallback.length; i++) {
+      const s = fallback[i];
+      const a = Math.max(g0, s.t0);
+      const b = Math.min(g1, s.t1);
+      if (b > a + EPS_T) merged = insertIntoEnvelope(merged, subSpan(s, a, b));
+    }
+  }
+  return merged;
+}
+
 function extendDepth(s: DepthSpan, t: number, fallback: number): number {
   return s.t1 - s.t0 >= 1e-4 ? Math.max(0, evalSpan(s, t)) : fallback;
 }

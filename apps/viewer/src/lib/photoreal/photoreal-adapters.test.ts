@@ -235,9 +235,10 @@ describe('collectPhotorealScene', () => {
     const cold = collectPhotorealScene(sourceOf(pieces), hidden);
     assert.equal(next.triangles, cold.triangles);
     assert.equal(next.signature, cold.signature);
-    for (const [a, b] of (worldBounds(next) ?? []).map((v, i) => [v, worldBounds(cold)?.[i] ?? NaN])) {
-      assert.ok(Math.abs(a - b) < 1e-4, `bounds ${a} vs ${b}`);
-    }
+    const [reused, built] = [worldBounds(next), worldBounds(cold)];
+    assert.ok(reused && built, 'both scenes have bounds');
+    assert.equal(reused.length, 6);
+    reused.forEach((v, i) => assert.ok(Math.abs(v - built[i]) < 1e-4, `bounds ${v} vs ${built[i]}`));
   });
 
   it('copies a group whose vertices were mirrored in place (#12593)', () => {

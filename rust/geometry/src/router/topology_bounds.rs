@@ -65,7 +65,9 @@ impl GeometryRouter {
                 let shear = extrusion_local_transform(&direction, depth).unwrap_or_else(Matrix4::identity);
                 let position = position.unwrap_or_else(Matrix4::identity);
                 for region in regions {
-                    for vertex in region.outer {
+                    // The mesher emits sides for every ring, including an
+                    // inner ring supplied outside the outer boundary.
+                    for vertex in region.outer.into_iter().chain(region.holes.into_iter().flatten()) {
                         for z in [0.0, depth] {
                             let raw = Point3::new(vertex.x, vertex.y, z);
                             let offset = position.transform_point(&shear.transform_point(&raw));

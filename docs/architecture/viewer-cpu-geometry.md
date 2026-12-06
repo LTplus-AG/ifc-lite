@@ -104,7 +104,6 @@ Corrections to the design note's inventory table:
 
 - **Colour overrides (row 6).** Embed-host overrides go through the store's `updateMeshColors`, which maps the whole list into `{...mesh, color}` copies. It reads no arrays and is release-aware.
 - **Measure (row 12).**
-  - `measure-modes/min-distance.ts` has no importer: it is dead code.
   - The selection quantity summary sums every triangle of every model whenever the quantities panel is mounted and any model changes, not once per selection. With empty arrays it reports 0 m² as a complete measurement.
 - **2D drawings (row 14).** `useDrawingViewModel.ts` reads only colour. `plan/usePlanCut.ts` is a second drawing producer that the row did not list.
 - **Id-only readers (row 27).** Ten files actually read `entityIds`, so a release would silently change their result. They feed hidden-entity sets, the empty-view notice, storey ghosting, appearance scope, level arrival, reposition picking, and the "mesh hosts other entities" check used by delete, prune and remesh. Three readers listed there use bounds: compare's `describeChange`, `exportReport`, and report snapshots.

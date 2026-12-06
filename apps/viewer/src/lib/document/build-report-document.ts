@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { SavedComparison } from '../compare/savedComparisonSchema';
 import { isSavedComparisonChart } from '../charts/comparison-source';
-import { savedReportBlock, type SavedValidationReport } from '../validation/reports/history';
 import { DOCUMENT_VERSION, migrateDocumentSpec, validateDocumentSpec, type DocumentSpec, type DocumentBlock, type IdsReportBlock } from './types';
 import { setBlockTitleFields } from './block-title';
 import { copyDocumentBlock, freshBlockId, freshDocumentId } from './persistence';
@@ -165,17 +164,4 @@ export function buildReportDocument(options: BuildReportDocumentOptions): Docume
   const layout = structuredClone(template);
   delete layout.aiReport;
   return { ...layout, id: freshDocumentId(), name: options.name ?? template.name, blocks };
-}
-
-/** Convenience for library-backed automation callers; result IDs are library evidence IDs. */
-export function buildAutomationDocument(options: Omit<BuildReportDocumentOptions, 'results'> & {
-  validationReports: readonly SavedValidationReport[]; comparisons: readonly SavedComparison[];
-}): DocumentSpec {
-  return buildReportDocument({ ...options, results: [
-    ...options.validationReports.map((entry): DocumentReportResult => {
-      if (entry.snapshot.kind !== 'ids-report') throw new Error('Manual validation evidence is not supported by workflow report mappings');
-      return { jobId: entry.id, resultId: entry.id, kind: 'validation', snapshot: savedReportBlock(entry, entry.snapshot.id) as IdsReportBlock };
-    }),
-    ...options.comparisons.map((comparison): DocumentReportResult => ({ jobId: comparison.id, resultId: comparison.id, kind: 'comparison', comparison })),
-  ] });
 }

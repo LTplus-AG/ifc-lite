@@ -8,11 +8,11 @@ degraded-boolean policy (W1.19) is decided in that repository.
 ## What runs
 
 `rust/geometry/tests/wasm32_op_parity.rs` drives each op on fixed inputs
-(`tests/wasm32_op_parity/cases.rs`) and writes one line per case: the outcome,
+(`rust/geometry/tests/wasm32_op_parity/cases.rs`) and writes one line per case: the outcome,
 vertex and triangle counts, FNV-1a hashes of the exact `f32` bits of positions
 and normals and of the `u32` indices, and the failure flags
 (`ClippingProcessor::take_failures()` reasons, `kernel::budget::tripped()`).
-Every target asserts the same pinned file, `tests/wasm32_op_parity.expected`,
+Every target asserts the same pinned file, `rust/geometry/tests/wasm32_op_parity.expected`,
 so any wasm32 line that differs from native fails. The pin is absolute, not a
 native-vs-wasm32 diff, because no single run sees both targets: each leg can
 only compare itself with a recorded value, as `mesh_determinism` does.
@@ -39,7 +39,7 @@ rejected, so the native test is compiled out in those builds.
 | wasm32-unknown-unknown | `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity` |
 
 The native leg runs in CI's workspace test run on x86_64 Linux (PRs that
-touch Rust, except the `fast` lane). The
+touch Rust, except the `fast` lane). No CI job runs it on aarch64 Linux. The
 wasm32-unknown-unknown leg is the shipping browser target; it reuses the case
 module by path and runs weekly in `.github/workflows/determinism.yml` beside
 `mesh_determinism`. The wasm32-wasip1 leg is a local check only.
@@ -54,7 +54,7 @@ host, 2026-12-07.
 | aarch64-apple-darwin | debug, release | matches pin (source of the pin) |
 | wasm32-wasip1, wasmtime 47.0.3 | debug, release | matches pin, 35 of 35 lines |
 | wasm32-unknown-unknown, wasm-pack 0.14 in Node 22 | debug, release | matches pin, 35 of 35 lines; a corrupted pin line makes it fail |
-| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | matches pin (run before `kernel_union/both_empty` was added and error text dropped from the lines; every other line is unchanged) |
+| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | one-off local run, not repeated in CI: matches pin (run before `kernel_union/both_empty` was added and error text dropped from the lines; every other line is unchanged) |
 | x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin (same 34-line run as aarch64 Linux). Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
 | x86_64-apple-darwin under Rosetta | debug | not run: the test process hung uninterruptibly at start. |
 
@@ -152,7 +152,7 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
 ## Re-pinning
 
 An intended geometry change that moves a line re-pins
-`tests/wasm32_op_parity.expected` from the native run's printed lines, then
+`rust/geometry/tests/wasm32_op_parity.expected` from the native run's printed lines, then
 re-runs both wasm32 legs. If a wasm32 leg differs by design, split the pin
 into a native and a wasm32 file, as `mesh_determinism` does, and say why in
 this document.

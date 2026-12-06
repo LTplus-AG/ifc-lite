@@ -123,3 +123,44 @@ fn admit_profile(
     }
     Some(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_profile_is_refused_before_decoding_points_12691() {
+        let router = GeometryRouter::new();
+        for (tail, admitted) in [(1, true), (128, false)] {
+            let mut points = vec!["#11", "#12", "#13", "#42"];
+            points.extend(std::iter::repeat_n("#11", tail));
+            let model = format!("ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCDIRECTION((0.,0.,1.));
+#5=IFCPOLYLINE(({}));
+#6=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#5);
+#7=IFCEXTRUDEDAREASOLID(#6,#2,#4,2.);
+#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);
+#9=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#7));
+#10=IFCPRODUCTDEFINITIONSHAPE($,$,(#9));
+#11=IFCCARTESIANPOINT((0.,0.));
+#12=IFCCARTESIANPOINT((1.,0.));
+#13=IFCCARTESIANPOINT((1.,1.));
+#42=IFCCARTESIANPOINT((0.,1.));
+#43=IFCWALL('0000000000000000000043',$,$,$,$,#3,#10,$,.PARTITIONING.);
+ENDSEC;
+END-ISO-10303-21;", points.join(","));
+            let mut decoder = EntityDecoder::new(model.as_bytes());
+            let wall = decoder.decode_by_id(43).unwrap();
+            assert!(decoder.get_cached(42).is_none());
+            assert_eq!(router.topology_extrusion_bounds(&wall, &mut decoder).is_some(), admitted);
+            assert_eq!(decoder.get_cached(42).is_some(), admitted);
+        }
+    }
+}

@@ -481,6 +481,18 @@ ${shape(12, '#11')}`;
     const escaped = cube('.T.').replace("'Tessellation'", "'\\X2\\0054\\X0\\essellation'");
     expect(record((await convert(escaped)).step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','Brep',(#11));");
   });
+
+  it('does not block a 3D point list that indexed-curve conversion omits', async () => {
+    const data = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.)));
+#11=IFCINDEXEDPOLYCURVE(#10,(IFCLINEINDEX((1,2,3))),$);
+#12=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#11));`;
+    const store = await parse(model('IFC4', data));
+    const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3');
+    expect(report.hasBlocking).toBe(false);
+    expect(report.entries.filter((e) => e.sourceType === 'IFCCARTESIANPOINTLIST3D')).toEqual([]);
+    expect(exportToStep(store, { schema: 'IFC2X3' })).toContain('#11=IFCPOLYLINE(');
+  });
 });
 
 function CUBE_POINTS_DATA(): string {

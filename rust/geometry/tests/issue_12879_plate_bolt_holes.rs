@@ -76,3 +76,92 @@ fn both_bolt_holes_stay_round_in_the_kernel_12879() {
         assert!(n >= 2 * 24, "hole {k}: only {n} rim vertices");
     }
 }
+
+/// #12879: two rectangular openings separated by an authored 1 mm pier on a vertical
+/// plate rotated 45° in-plane (the report screenshot's orientation). The kernel preserves
+/// both inner pier walls at x = -0.5 mm and x = +0.5 mm to within 10 µm.
+#[test]
+fn one_mm_clearance_between_rectangular_openings_survives_in_the_kernel_12879() {
+    let ifc = concat!(
+        "ISO-10303-21;\n",
+        "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('gap.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;\n",
+        "DATA;\n",
+        "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#20),#7);\n",
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+        "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+        "#7=IFCUNITASSIGNMENT((#2,#3));\n",
+        "#10=IFCCARTESIANPOINT((0.,0.,0.));\n",
+        "#11=IFCDIRECTION((0.,0.,1.));\n",
+        "#13=IFCAXIS2PLACEMENT3D(#10,$,$);\n",
+        "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);\n",
+        "#21=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);\n",
+        "#30=IFCSITE('1YvctVUKr0kugbFTf53O9L',$,'S',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);\n",
+        "#31=IFCLOCALPLACEMENT($,#13);\n",
+        "#32=IFCRELAGGREGATES('2YvctVUKr0kugbFTf53O9L',$,$,$,#1,(#30));\n",
+        "#40=IFCCARTESIANPOINT((1234.,567.,890.));\n",
+        "#41=IFCDIRECTION((0.,1.,0.));\n",
+        "#42=IFCDIRECTION((0.7071067811865476,0.,0.7071067811865476));\n",
+        "#43=IFCAXIS2PLACEMENT3D(#40,#41,#42);\n",
+        "#44=IFCLOCALPLACEMENT(#31,#43);\n",
+        "#50=IFCRECTANGLEPROFILEDEF(.AREA.,$,#51,400.,200.);\n",
+        "#51=IFCAXIS2PLACEMENT2D(#52,$);\n",
+        "#52=IFCCARTESIANPOINT((0.,0.));\n",
+        "#53=IFCEXTRUDEDAREASOLID(#50,#13,#11,10.);\n",
+        "#54=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#53));\n",
+        "#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#54));\n",
+        "#56=IFCPLATE('3YvctVUKr0kugbFTf53O9L',$,'Plate',$,$,#44,#55,$,.NOTDEFINED.);\n",
+        "#57=IFCRELCONTAINEDINSPATIALSTRUCTURE('4YvctVUKr0kugbFTf53O9L',$,$,$,(#56),#30);\n",
+        "#60=IFCRECTANGLEPROFILEDEF(.AREA.,$,#61,60.,60.);\n",
+        "#61=IFCAXIS2PLACEMENT2D(#62,$);\n",
+        "#62=IFCCARTESIANPOINT((-30.5,0.));\n",
+        "#63=IFCEXTRUDEDAREASOLID(#60,#64,#11,20.);\n",
+        "#64=IFCAXIS2PLACEMENT3D(#65,$,$);\n",
+        "#65=IFCCARTESIANPOINT((0.,0.,-5.));\n",
+        "#66=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#63));\n",
+        "#67=IFCPRODUCTDEFINITIONSHAPE($,$,(#66));\n",
+        "#68=IFCOPENINGELEMENT('5YvctVUKr0kugbFTf53O9L',$,'O1',$,$,#69,#67,$,.OPENING.);\n",
+        "#69=IFCLOCALPLACEMENT(#44,#13);\n",
+        "#70=IFCRELVOIDSELEMENT('6YvctVUKr0kugbFTf53O9L',$,$,$,#56,#68);\n",
+        "#80=IFCRECTANGLEPROFILEDEF(.AREA.,$,#81,60.,60.);\n",
+        "#81=IFCAXIS2PLACEMENT2D(#82,$);\n",
+        "#82=IFCCARTESIANPOINT((30.5,0.));\n",
+        "#83=IFCEXTRUDEDAREASOLID(#80,#64,#11,20.);\n",
+        "#86=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#83));\n",
+        "#87=IFCPRODUCTDEFINITIONSHAPE($,$,(#86));\n",
+        "#88=IFCOPENINGELEMENT('7YvctVUKr0kugbFTf53O9L',$,'O2',$,$,#69,#87,$,.OPENING.);\n",
+        "#90=IFCRELVOIDSELEMENT('8YvctVUKr0kugbFTf53O9L',$,$,$,#56,#88);\n",
+        "ENDSEC;\n",
+        "END-ISO-10303-21;\n"
+    );
+    let mut decoder = EntityDecoder::with_index(ifc, ifc_lite_core::build_entity_index(ifc));
+    let router = GeometryRouter::with_units(ifc, &mut decoder);
+    let plate = decoder.decode_by_id(56).expect("decode the plate");
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(56, vec![68, 88])].into_iter().collect();
+    let mesh = router
+        .process_element_with_voids(&plate, &mut decoder, &voids)
+        .expect("mesh the 1 mm clearance plate");
+    let at = Point3::new(1.234, 0.567, 0.890);
+    let h = std::f64::consts::FRAC_1_SQRT_2;
+    let x = Vector3::new(h, 0.0, h);
+    let y = Vector3::new(h, 0.0, -h);
+    let (mut left_wall, mut right_wall) = (0usize, 0usize);
+    for v in mesh.positions.chunks_exact(3) {
+        let world = Point3::new(
+            mesh.origin[0] + v[0] as f64,
+            mesh.origin[1] + v[1] as f64,
+            mesh.origin[2] + v[2] as f64,
+        );
+        let d = world - at;
+        let (lx, ly) = (d.dot(&x), d.dot(&y));
+        if ly.abs() <= 0.031 {
+            if (lx + 0.0005).abs() < 1e-5 {
+                left_wall += 1;
+            }
+            if (lx - 0.0005).abs() < 1e-5 {
+                right_wall += 1;
+            }
+        }
+    }
+    assert!(left_wall >= 4, "missing left 1 mm pier wall vertices: {left_wall}");
+    assert!(right_wall >= 4, "missing right 1 mm pier wall vertices: {right_wall}");
+}

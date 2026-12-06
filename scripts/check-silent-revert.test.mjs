@@ -329,13 +329,16 @@ test('a Mergify draft is judged on the queued PR behind it, read live', () => {
   assert.equal(labelled.code, 0, labelled.err);
 });
 
-test('the current `Merge of PR <n>` subject names the queued PR too', () => {
+test("Mergify's `Merge of PR <n>` subject names the queued PR too (#12854)", () => {
   const repo = batchIncident([['feat', 'Merge of PR 105']]);
   const declared = run(repo, BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
   assert.equal(declared.code, 0, declared.err);
   assert.match(declared.out, /queued #105 behind Mergify draft #900/);
   const silent = run(repo, BATCH, fakeGhByPr({ 900: draft(), 105: source() }));
   assert.equal(silent.code, 1, silent.err);
+  assert.match(silent.err, /Judged on the declarations of queued #105/);
+  const hashed = run(batchIncident([['feat', 'Merge of PR #105']]), BATCH, fakeGhByPr({ 900: draft(), 105: source('Reverts #101') }));
+  assert.equal(hashed.code, 0, hashed.err);
 });
 
 test('only a draft opened by Mergify on its own branch reads other PRs', () => {

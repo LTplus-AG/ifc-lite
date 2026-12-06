@@ -222,7 +222,7 @@ function batchSources(git, o) {
   return chain.map((line) => {
     const [sha, parents, subject] = line.split('\x1f');
     // Mergify has written both `Merge of #N` and `Merge of PR N`.
-    const number = /^Merge of (?:#|PR )(\d+)$/.exec(subject)?.[1];
+    const number = /^Merge of (?:PR )?#?(\d+)$/.exec(subject)?.[1];
     if (!number) throw new Unevaluable(`Mergify draft #${o.pr} carries ${sha.slice(0, 10)} "${subject}", not a \`Merge of PR N\` or \`Merge of #N\` commit, so its source PR is unknown`);
     const pr = readPr(o, Number(number));
     const declarations = parseDeclarations({ title: pr.title, body: pr.body ?? '', labels: pr.labels.map((l) => l.name) });

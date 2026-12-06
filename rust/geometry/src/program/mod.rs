@@ -47,6 +47,11 @@ impl OwnedConstructor {
     pub fn evaluate(self) -> crate::Result<crate::Mesh> {
         execute::construct(self)
     }
+
+    #[cfg(feature = "class_timings")]
+    pub(crate) fn geom_class(&self) -> crate::class_timings::GeomClass {
+        self.0.geom_class()
+    }
 }
 
 #[cfg(test)]

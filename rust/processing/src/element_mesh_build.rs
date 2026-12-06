@@ -41,7 +41,13 @@ pub(super) fn build_mesh_data(
     // Backstop for f32 vertex-storage collapse, at the single funnel for every
     // element MeshData, tallying what it removed — `produce_element_meshes`
     // drains that tally both into the result and into the closure retraction.
+    #[cfg(feature = "class-timings")]
+    let t_bm = std::time::Instant::now();
+    #[cfg(feature = "class-timings")]
+    let t_deg = std::time::Instant::now();
     degenerate::clean(&mut mesh);
+    #[cfg(feature = "class-timings")]
+    ifc_lite_geometry::class_timings::record_degen(t_deg.elapsed().as_nanos() as u64);
     // Source vertex weld, second half (#4103). See `mesh_weld`'s module doc for
     // why a world-frame weld must not touch shared geometry, and `mesh_weld::weld`'s
     // for what legitimately arrives here.
@@ -64,7 +70,12 @@ pub(super) fn build_mesh_data(
     let welded_uvs = if mesh.instance_meta.is_some() || mesh.welded_in_object_frame {
         uvs
     } else {
-        ifc_lite_geometry::mesh_weld::weld(&mut mesh, uvs)
+        #[cfg(feature = "class-timings")]
+        let t_w = std::time::Instant::now();
+        let w = ifc_lite_geometry::mesh_weld::weld(&mut mesh, uvs);
+        #[cfg(feature = "class-timings")]
+        ifc_lite_geometry::class_timings::record_weld(t_w.elapsed().as_nanos() as u64);
+        w
     };
     let mesh_origin = mesh.origin;
     // #1474: drop local-bounds/local-to-world only when the site placement
@@ -123,5 +134,7 @@ pub(super) fn build_mesh_data(
     // per-vertex coordinates through the funnel so they can't desync.
     mesh_data.uvs = welded_uvs;
     convert_mesh_to_site_local(&mut mesh_data, site_local_rotation);
+    #[cfg(feature = "class-timings")]
+    ifc_lite_geometry::class_timings::record_build_mesh(t_bm.elapsed().as_nanos() as u64);
     mesh_data
 }

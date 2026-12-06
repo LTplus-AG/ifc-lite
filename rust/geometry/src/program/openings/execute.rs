@@ -152,6 +152,8 @@ pub(crate) fn execute(
     id: u32,
     quality: TessellationQuality,
 ) -> NumericalOutcome {
+    #[cfg(feature = "class_timings")]
+    let t_vc = std::time::Instant::now();
     let execution = Execution::new(quality);
     let (result, telemetry) = crate::telemetry_transaction::capture(|| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -174,6 +176,8 @@ pub(crate) fn execute(
             cut
         }))
     });
+    #[cfg(feature = "class_timings")]
+    crate::class_timings::record_void_cut(t_vc.elapsed().as_nanos() as u64);
     NumericalOutcome {
         result,
         effects: execution.finish(),

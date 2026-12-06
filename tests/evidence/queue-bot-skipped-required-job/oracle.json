@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Count a skipped required job on the queue ref as a pass, so a batch whose lane never ran merges.",
-  "key": "apps/queue-bot/src/core/plan-batches.ts",
-  "mutation": "tests/evidence/queue-bot-skipped-required-job/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/plan-skipped.test.ts"
-}

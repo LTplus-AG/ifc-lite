@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Leave stray queue-build/ staging refs behind.",
-  "key": "apps/queue-bot/src/core/plan.ts",
-  "mutation": "tests/evidence/queue-bot-staging-sweep/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/plan-commands.test.ts"
-}

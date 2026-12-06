@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Ask for the rerun while the run is still going: GitHub answers 403 already running (live sandbox stall).",
-  "key": "apps/queue-bot/src/core/plan-failure.ts",
-  "mutation": "tests/evidence/queue-bot-rerun-after-run-completes/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/rerun-stall.test.ts"
-}

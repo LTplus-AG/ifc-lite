@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Bind a comment to the current head even when it predates that push.",
-  "key": "apps/queue-bot/src/github/read-world-query.ts",
-  "mutation": "tests/evidence/queue-bot-runtime-approval-head/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/read-world-query.test.ts"
-}

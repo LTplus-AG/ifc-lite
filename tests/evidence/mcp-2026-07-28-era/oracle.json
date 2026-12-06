@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Classify every 2026-07-28 request as 2025-era, so it is never served without initialize.",
-  "key": "packages/mcp/src/sdk/era.ts",
-  "mutation": "tests/evidence/mcp-2026-07-28-era/behaviour.oracle.patch",
-  "test": "packages/mcp/src/sdk/connection.test.ts"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Keep the decision hook loadable but echo host-supplied decisions back to the host's own listeners: the host-decisions test must go red.",
-  "key": "apps/viewer/src/lib/clash/host-decisions.ts",
-  "mutation": "tests/evidence/host-clash-decisions/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/clash/host-decisions.test.ts"
-}

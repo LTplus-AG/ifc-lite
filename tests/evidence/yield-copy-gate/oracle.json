@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop the MessageChannel pattern from the yield copy gate: the self-test row planting the validator's MessageChannel copy must go red.",
-  "key": "scripts/check-yield-copies.mjs",
-  "mutation": "tests/evidence/yield-copy-gate/behaviour.oracle.patch",
-  "test": "scripts/check-yield-copies.test.mjs"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let a Grok-marked /queue release lift a Grok Bot budget hold.",
-  "key": "apps/queue-bot/src/core/plan-commands.ts",
-  "mutation": "tests/evidence/queue-bot-budget-release/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/plan-commands.test.ts"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop the Render-mode type exclusion, so visible spaces, grids, annotations and openings reach the path tracer.",
-  "key": "apps/viewer/src/lib/photoreal/photoreal-scene.ts",
-  "mutation": "tests/evidence/photoreal-excluded-types/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/photoreal/photoreal-adapters.test.ts"
-}

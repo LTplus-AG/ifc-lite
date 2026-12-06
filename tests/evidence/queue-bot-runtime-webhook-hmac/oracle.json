@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Accept any well-formed webhook signature without comparing it.",
-  "key": "apps/queue-bot/src/runtime/auth.ts",
-  "mutation": "tests/evidence/queue-bot-runtime-webhook-hmac/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/worker.test.ts"
-}

@@ -130,36 +130,68 @@ function onValidBase(ctx: PlanContext, b: BatchMemory, prev: BatchMemory | undef
  *
  * Nothing merges until every unmerged entry is ready to: a batch that starts
  * landing should finish, not stop half-way behind a pending signal.
+ *
+ * A clean refusal (GitHub did not merge) comes back as `mergeRefused` on the
+ * entry: retried after a backoff, and after `MAX_MERGE_REFUSALS` the batch is
+ * dropped and rebuilt, so a refusal never waits for the batch timeout.
  */
-function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number, string>): void {
+function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number, string>): 'keep' | 'discard' {
   const open = b.entries.filter((e) => !e.merged);
   const next = open[0];
-  if (!next) return;
+  if (!next) return 'keep';
   const waiting = open.find((e) => notYet.has(e.pr));
   if (waiting) {
     for (const e of open) {
       ctx.notes.set(e.pr, e === waiting ? `Passed on ${b.ref}; waiting to merge: ${notYet.get(e.pr)}` : `Passed on ${b.ref}; waiting to merge with #${waiting.pr}`);
     }
-    return;
+    return 'keep';
   }
   const missing = open.find((e) => e.tree === null || e.tree === '');
   if (missing) {
     ctx.emit({ kind: 'alert', severity: 'page', text: `${b.ref} passed but has no recorded tree for #${missing.pr}; not merging` });
-    return;
+    return 'keep';
   }
   const last = b.entries[b.entries.length - 1];
   if (b.tipTree && last.tree !== b.tipTree) {
     ctx.emit({ kind: 'alert', severity: 'page', text: `${b.ref} passed but its last entry's tree ${last.tree?.slice(0, 7)} is not the tested tip tree ${b.tipTree.slice(0, 7)}; not merging` });
-    return;
+    return 'keep';
+  }
+  const refused = next.mergeRefused;
+  if (refused && refused.count >= MAX_MERGE_REFUSALS) {
+    ctx.emit({
+      kind: 'alert',
+      severity: 'info',
+      text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (last: ${refused.detail}); dropping the batch, its PRs are rebuilt on main`,
+    });
+    return 'discard';
+  }
+  if (refused && ctx.world.now < refused.at + mergeRetryMs(refused.count)) {
+    ctx.notes.set(next.pr, `Passed on ${b.ref}; GitHub refused the merge (${refused.detail}), retrying`);
+    return 'keep';
   }
   ctx.mutate({ kind: 'mergeEntry', batchId: b.id, pr: next.pr, headSha: next.headSha, expectTree: next.tree ?? '' });
   ctx.notes.set(next.pr, `Merging from ${b.ref}${b.entries.length > 1 ? ` (${b.entries.length - open.length + 1} of ${b.entries.length})` : ''}`);
+  return 'keep';
+}
+
+/**
+ * Clean merge refusals of one entry (GitHub did not act: 405 "Base branch was
+ * modified", 409, 422, a PR closed or retargeted) before the batch is dropped
+ * and its PRs rebuilt. Below it, the merge is planned again after a backoff.
+ */
+export const MAX_MERGE_REFUSALS = 3;
+
+/** Spacing after a refused merge: 30 s, 60 s, then 120 s. */
+export function mergeRetryMs(refused: number): number {
+  return 30_000 * 2 ** Math.min(Math.max(refused - 1, 0), 2);
 }
 
 /** Validates and advances every active batch. Returns the batches still active, in stack order. */
 export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
   const { world, mem, policy } = ctx;
   const kept: BatchMemory[] = [];
+  /** Batches whose required checks passed this tick (or that are already landing). */
+  const passed = new Set<string>();
   let broken = false;
 
   for (const b of mem.batches) {
@@ -220,7 +252,11 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     const timeoutMs = policy.queueRef.batchTimeoutMin * 60_000;
     // A batch stuck in `building` (the runtime never recorded the build) times out from creation.
     const since = b.testingSince ?? b.createdAt;
-    if (world.now - since > timeoutMs) {
+    // A batch that has started landing is never timed out between two entries:
+    // that would leave main on an intermediate tree. Its merges are bounded by
+    // MAX_MERGE_REFUSALS instead (mergeNext).
+    const landing = b.entries.some((e) => e.merged);
+    if (!landing && world.now - since > timeoutMs) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
@@ -233,6 +269,15 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
 
     if (b.status === 'testing' && b.refSha !== null) {
       const result = evaluateRuns(b.refSha, world.runs, policy.queueRef.requiredChecks);
+      if (result.state === 'passed') passed.add(b.id);
+      if (result.state === 'failed' && prev && !passed.has(prev.id)) {
+        // A stacked batch carries every PR below it, so a failure here may be
+        // theirs: judge it only once the batch below has passed. If that one
+        // fails, `broken` drops this one unjudged; batch_timeout_min bounds the wait.
+        for (const e of b.entries) ctx.notes.set(e.pr, `Failed on ${b.ref}; waiting for ${prev.ref} below before judging it`);
+        kept.push(b);
+        continue;
+      }
       if (result.state === 'failed') {
         // C-5: rerun a flake suspect once, trip the breaker on repeated infra,
         // ask about `unknown`, eject a real failure (plan-failure.ts).
@@ -245,7 +290,11 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         continue;
       }
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.
-      if (result.state === 'passed' && !prev && !mem.pause.safety) mergeNext(ctx, b, notYet);
+      if (result.state === 'passed' && !prev && !mem.pause.safety && mergeNext(ctx, b, notYet) === 'discard') {
+        discard(ctx, b);
+        broken = true;
+        continue;
+      }
     }
     kept.push(b);
   }

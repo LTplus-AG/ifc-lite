@@ -217,6 +217,20 @@ describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => 
       ...replacement,
       MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
     })).code).toBe('INVALID_INPUT');
+    for (const crsUpdate of [{ Name: '' }, { Name: '', MapUnit: 'METRE' }, undefined]) {
+      const err = refusal(() => m.bim.georef.update({
+        ...(crsUpdate ? { ProjectedCRS: crsUpdate } : {}),
+        MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+      }));
+      expect(err.code).toBe('INVALID_INPUT');
+      expect(err.missing).toEqual(['ProjectedCRS.Name']);
+    }
+    m.bim.georef.update({
+      ProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+      MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+    });
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:2056');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
   });
 
   it('resolves a map unit label as the exported ePSet reads it', async () => {

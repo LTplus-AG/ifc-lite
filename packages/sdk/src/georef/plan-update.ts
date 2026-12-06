@@ -163,6 +163,14 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     const absent = ['Eastings', 'Northings', 'OrthogonalHeight'].filter((f) => typeof (mergedMc as unknown as Attrs)[f] !== 'number');
     if (absent.length > 0) throw new GeoreferencingError('MISSING_INPUT', `The IfcMapConversion has no ${absent.join(', ')} (unset in the file); update would keep a value it does not know. Pass ${absent.map((f) => `MapConversion.${f}`).join(', ')}.`, absent.map((f) => `MapConversion.${f}`));
   }
+  if (
+    storage === 'propertySets'
+    && mergedMc
+    && mergedMc.Eastings === 0 && mergedMc.Northings === 0 && mergedMc.OrthogonalHeight === 0
+    && !String(mergedCrs?.Name ?? '').trim()
+  ) {
+    throw new GeoreferencingError('INVALID_INPUT', 'ProjectedCRS.Name is required when all three ePSet offsets are zero.', ['ProjectedCRS.Name']);
+  }
 
   // ---- MapUnit: explicit or kept, never assumed ----
   let mapUnit: GeorefMapUnitDecision;

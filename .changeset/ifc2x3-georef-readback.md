@@ -1,6 +1,6 @@
 ---
 "@ifc-lite/export": patch
-"@ifc-lite/parser": patch
+"@ifc-lite/parser": minor
 "@ifc-lite/sdk": patch
 ---
 
@@ -8,4 +8,4 @@ Use the same IFC2X3 georeferencing rules for edited sessions and reopened files.
 
 Preserve each untouched property record when exporting an edited set with repeated property names.
 
-An IFC2X3 update or replacement can preserve an existing unnamed CRS. Replacing it with all offsets set to zero still requires a CRS name.
+An IFC2X3 update or replacement can preserve an existing unnamed CRS. Updating or replacing it with all offsets set to zero still requires a CRS name.

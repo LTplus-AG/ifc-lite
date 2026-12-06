@@ -286,3 +286,44 @@ fn type_map_symbol_with_type_body_and_no_own_representation_ignores_wcs() {
         fp.points
     );
 }
+
+#[test]
+fn plan_swept_solid_body_and_footprint_on_rotated_model_context_align() {
+    // When a product has no primary 'Body' and instead carries a 3D 'Plan'
+    // SweptSolid alongside a separate 'FootPrint' on a rotated model context,
+    // Select::Meshed admits the 3D Plan/SweptSolid as the meshed body (in the
+    // context-free frame). The FootPrint must therefore ignore the model WCS
+    // too so it lands on the meshed solid.
+    let source = MODEL.replace(
+        "#18=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#17));",
+        "#18=IFCSHAPEREPRESENTATION(#5,'Plan','SweptSolid',(#17));",
+    );
+    let result = process_geometry(&source);
+    let vertices = mesh_vertices(&result);
+    let symbolic = extract_symbolic_data_with_provenance_in_frame(&source, result.frame)
+        .expect("symbolic extraction must complete")
+        .into_parts()
+        .0;
+    let outline = symbolic
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .unwrap_or_else(|| panic!("the FootPrint must be drawn: {:?}", symbolic.polylines));
+    assert!(outline.points.len() >= 8, "{:?}", outline.points);
+    for plan in outline.points.chunks_exact(2) {
+        let nearest = vertices
+            .iter()
+            .map(|v| {
+                let dx = plan[0] - v[0];
+                let dy = plan[1] - -v[1];
+                (dx * dx + dy * dy).sqrt()
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            nearest < EPS,
+            "FootPrint vertex {plan:?} is {nearest} m from the nearest 3D Plan/SweptSolid \
+             body vertex; outline: {:?}",
+            outline.points
+        );
+    }
+}

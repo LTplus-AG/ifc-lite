@@ -166,24 +166,14 @@ fn has_symbolic_identifier(shape_rep: &DecodedEntity) -> bool {
 }
 
 /// Whether `rep` — already selected by the mesher (`Select::Meshed`) — is a
-/// product body rather than a symbolic or annotation-fill representation.
+/// 3D product body rather than an annotation-path representation.
+///
+/// `Select::Meshed` already applies the 3D-context and body-role admission
+/// rules (excluding 2D symbolic curve reps while admitting legacy 3D solids
+/// such as a 3D `Plan`/`SweptSolid` when no primary `Body` is present), so the
+/// only non-body shapes that can reach this check are annotation fills/panels.
 fn is_selected_product_body(entity: &DecodedEntity, rep: &DecodedEntity) -> bool {
-    if rep.ifc_type == IfcType::IfcShapeRepresentation {
-        let rep_id = rep
-            .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
-            .unwrap_or("")
-            .trim();
-        if ["Plan", "Annotation", "FootPrint", "Axis"]
-            .iter()
-            .any(|sym| rep_id.eq_ignore_ascii_case(sym))
-        {
-            return false;
-        }
-        if is_annotation_meshed_representation(entity, rep) {
-            return false;
-        }
-    }
-    true
+    !is_annotation_meshed_representation(entity, rep)
 }
 
 fn has_selected_product_body(

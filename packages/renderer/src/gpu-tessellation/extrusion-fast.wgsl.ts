@@ -99,8 +99,8 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     let rx = p0; let ry = select(p0, p1, isEllipse);
     let rawN = select(p1, p2, isEllipse);
     let maxN = vBudget / 6u;
-    let n = min(select(36u, max(u32(rawN), 3u), rawN >= 1.0), maxN);
-    if (n < 3u || iBudget < (2u * (n - 2u) + 2u * n) * 3u) { fallbackFlags[idx] = 1u; } else {
+    let n = select(36u, u32(min(max(floor(rawN + 0.5), 3.0), 65535.0)), rawN >= 1.0);
+    if (n < 3u || n > maxN || iBudget < (2u * (n - 2u) + 2u * n) * 3u) { fallbackFlags[idx] = 1u; } else {
     let botB = vCur; let topB = vCur + n;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
       let a = TAU * f32(i) / f32(n); let px = rx * cos(a); let py = ry * sin(a);
@@ -131,8 +131,8 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
   } else if (kind == 4u) {
     let rOut = p0; let rIn = p0 - p1;
     let maxN = vBudget / 12u;
-    let n = min(select(36u, max(u32(p2), 3u), p2 >= 1.0), maxN);
-    if (n < 3u || rIn <= 0.0 || iBudget < 24u * n) { fallbackFlags[idx] = 1u; } else {
+    let n = select(36u, u32(min(max(floor(p2 + 0.5), 3.0), 65535.0)), p2 >= 1.0);
+    if (n < 3u || n > maxN || rIn <= 0.0 || iBudget < 24u * n) { fallbackFlags[idx] = 1u; } else {
     let botOutB = vCur; let botInB = vCur + n; let topOutB = vCur + 2u * n; let topInB = vCur + 3u * n;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
       let a = TAU * f32(i) / f32(n); let ca = cos(a); let sa = sin(a);

@@ -507,13 +507,23 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     scene.addGpuTessellatedBatch(makeBatch(0, [4324], 13), collectSpanEntityBounds([{ entityId: 4324, boundsMin: [0.4, -0.1, -0.5], boundsMax: [0.6, 0.1, 0.5] }]));
     const degenCpuTri = refineLaneHit(scene, { expressId: 4324, worldXYZ: { x: 0.5, y: 0, z: 0 } }, { origin: { x: 0.5, y: 0, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(degenCpuTri.modelIndex, 13); assert.equal('geometryItemId' in degenCpuTri, false);
-    // Missing depth and equal-distance raycast tie where CPU and GPU agree on the same model still preserve that modelIndex (and omit geometryItemId).
+    // Missing depth omits geometryItemId; equal-distance raycast tie and matching-surface refineLaneHit on the SAME model preserve both modelIndex and geometryItemId, while CPU behind the sampled surface omits geometryItemId.
     scene.addMeshData({ expressId: 4325, modelIndex: 0, geometryItemId: 914, positions: new Float32Array([-100, 0, 0, -99, 0, 0, -99, 1, 0]), normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
     scene.addGpuTessellatedBatch(makeBatch(0, [4325], 0), collectSpanEntityBounds([{ entityId: 4325, boundsMin: [-100, 0, -0.5], boundsMax: [-99, 1, 0] }]));
     const missingDepthSameModel = refineLaneHit(scene, { expressId: 4325 }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(missingDepthSameModel.modelIndex, 0); assert.equal('geometryItemId' in missingDepthSameModel, false);
+    const sameModelSurfaceHit = refineLaneHit(scene, { expressId: 4325, worldXYZ: { x: 0.8, y: 0.2, z: 0 } }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(sameModelSurfaceHit.modelIndex, 0); assert.equal(sameModelSurfaceHit.geometryItemId, 914);
+    const sameModelCpuBehind = refineLaneHit(scene, { expressId: 4325, worldXYZ: { x: 0.8, y: 0.2, z: -0.4 } }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(sameModelCpuBehind.modelIndex, 0); assert.equal('geometryItemId' in sameModelCpuBehind, false);
     const sameModelTie = scene.raycast({ x: 0.8, y: 0.2, z: 5 }, { x: 0, y: 0, z: -1 }, undefined, new Set([4325]));
-    assert.equal(sameModelTie?.expressId, 4325); assert.equal(sameModelTie?.modelIndex, 0); assert.equal('geometryItemId' in (sameModelTie ?? {}), false);
+    assert.equal(sameModelTie?.expressId, 4325); assert.equal(sameModelTie?.modelIndex, 0); assert.equal(sameModelTie?.geometryItemId, 914);
+    // Ambiguous multi-model GPU lane hit without CPU pieces must NOT fall back to an unrelated textured mesh's modelIndex.
+    const prevGetTextured = scene.getTexturedMeshes.bind(scene);
+    scene.getTexturedMeshes = () => [{ expressId: 7009, modelIndex: 99, bounds: { min: [500, 500, 500], max: [501, 501, 501] } } as ReturnType<typeof prevGetTextured>[number]];
+    const ambiguousGpuWithTextured = refineLaneHit(scene, { expressId: 7009, worldXYZ: { x: 50.5, y: 0.5, z: 0.5 } }, { origin: { x: 50.5, y: 0.5, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(ambiguousGpuWithTextured.modelIndex, undefined);
+    scene.getTexturedMeshes = prevGetTextured;
     const bModel7Late = makeBatch(0, [7002], 7);
     scene.addGpuTessellatedBatch(bModel7Late, collectSpanEntityBounds([{ entityId: 7002, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     assert.deepEqual(bModel7Late.origin, [100, 0, 0]);
@@ -652,6 +662,6 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
 
   it('exports WGSL compute shader entry points and expected layout constants', () => {
     assert.ok(meshPlacementWgsl.includes('fn placeVertices') && meshPlacementWgsl.includes('fn placeTriangles'));
-    assert.ok(meshPlacementWgsl.includes('maxLocalV') && meshPlacementWgsl.includes('0x00FFFFFFu') && extrusionFastWgsl.includes('@compute'));
+    assert.ok(meshPlacementWgsl.includes('maxLocalV') && meshPlacementWgsl.includes('0x00FFFFFFu') && extrusionFastWgsl.includes('@compute') && extrusionFastWgsl.includes('floor(rawN + 0.5)') && extrusionFastWgsl.includes('floor(p2 + 0.5)'));
   });
 });

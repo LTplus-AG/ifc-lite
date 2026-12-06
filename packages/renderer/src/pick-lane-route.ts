@@ -139,17 +139,6 @@ function soleModelIndex(indices: Iterable<number | undefined>): number | undefin
   return found;
 }
 
-/** Model index of `id` from the batches' own entries, for a scene without CPU pieces. */
-function batchModelIndex(batches: readonly BatchedMesh[], id: number): number | undefined {
-  const indices: (number | undefined)[] = [];
-  for (const batch of batches) {
-    batch.expressIds.forEach((entry, i) => { if (entry === id) indices.push(batch.modelIndices?.[i]); });
-    // A secondary lane id has no entry: it takes the batch's model when the batch has one (#10653).
-    if (batch.laneIds?.includes(id)) indices.push(soleModelIndex(batch.modelIndices ?? []));
-  }
-  return soleModelIndex(indices);
-}
-
 /**
  * Complete an entity sample (a batch lane or an instanced occurrence). The
  * GPU found `hit.expressId` as the nearest visible surface at the pick texel;
@@ -274,8 +263,22 @@ export function refineLaneHit(
       batch.expressIds.forEach((entry, i) => { if (entry === id) matchedModels.push(batch.modelIndices?.[i]); });
       if (batch.laneIds?.includes(id)) matchedModels.push(soleModelIndex(batch.modelIndices ?? []));
     }
-    const modelIndex = (matchedModels.length > 0 ? soleModelIndex(matchedModels) : batchModelIndex(scene.getBatchedMeshes(), id))
-      ?? soleModelIndex(scene.getTexturedMeshes().filter((mesh) => mesh.expressId === id).map((mesh) => mesh.modelIndex));
+    for (const mesh of scene.getTexturedMeshes()) {
+      if (mesh.expressId === id && (!mesh.bounds || matchBox(mesh.bounds))) matchedModels.push(mesh.modelIndex);
+    }
+    if (matchedModels.length > 0) {
+      const modelIndex = soleModelIndex(matchedModels);
+      return modelIndex === undefined ? hit : { ...hit, modelIndex };
+    }
+    const allModels: (number | undefined)[] = [];
+    for (const batch of scene.getBatchedMeshes()) {
+      batch.expressIds.forEach((entry, i) => { if (entry === id) allModels.push(batch.modelIndices?.[i]); });
+      if (batch.laneIds?.includes(id)) allModels.push(soleModelIndex(batch.modelIndices ?? []));
+    }
+    for (const mesh of scene.getTexturedMeshes()) {
+      if (mesh.expressId === id) allModels.push(mesh.modelIndex);
+    }
+    const modelIndex = soleModelIndex(allModels);
     return modelIndex === undefined ? hit : { ...hit, modelIndex };
   }
   const { rayDirInv, rayDirSign } = prepareRayDirInv(ray.direction);
@@ -299,11 +302,22 @@ export function refineLaneHit(
   const pieces = [...flat, ...instanced];
   if (gpuModels.length > 0) {
     const matchingPieces = pieces.filter((piece) => pieceMatchesSurface(piece, id, hit.worldXYZ, matchBox));
-    const modelIndex = soleModelIndex([...gpuModels, ...matchingPieces.map((piece) => piece.modelIndex)]);
+    const allModels = [...gpuModels, ...matchingPieces.map((piece) => piece.modelIndex)];
+    const modelIndex = soleModelIndex(allModels);
+    const cpuMatchesHit = (hitPoint: Vec3, cpuHit: RaycastHit): boolean => {
+      const cx = ray.origin.x + cpuHit.distance * ray.direction.x;
+      const cy = ray.origin.y + cpuHit.distance * ray.direction.y;
+      const cz = ray.origin.z + cpuHit.distance * ray.direction.z;
+      const tol = 1e-3 + 1e-4 * Math.abs(cpuHit.distance) + 1e-6 * Math.max(Math.abs(hitPoint.x), Math.abs(hitPoint.y), Math.abs(hitPoint.z));
+      return Math.hypot(cx - hitPoint.x, cy - hitPoint.y, cz - hitPoint.z) <= tol;
+    };
+    const keepCpuItem = cpu !== null && hit.worldXYZ !== undefined && cpu.geometryItemId !== undefined
+      && allModels.every((m) => m === cpu.modelIndex) && cpuMatchesHit(hit.worldXYZ, cpu);
     return {
       expressId: id,
       ...(modelIndex !== undefined ? { modelIndex } : {}),
       ...(hit.worldXYZ ? { worldXYZ: hit.worldXYZ } : {}),
+      ...(keepCpuItem ? { geometryItemId: cpu.geometryItemId } : {}),
     };
   }
   const modelIndex = soleModelIndex(pieces.map((piece) => piece.modelIndex));

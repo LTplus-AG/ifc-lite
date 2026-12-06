@@ -227,12 +227,14 @@ export class SceneGpuBatches {
     return layers;
   }
 
-  /** Per-span bounding-box fallback raycast when GPU lane picking is unavailable (matches `geometryReleased` fidelity for zero-CPU-copy GPU batches). */
-  raycast(
+  /** Per-span bounding-box fallback raycast merged against a CPU hit, preserving model ambiguity on cross-model ties while keeping CPU item identity when both agree on the model. */
+  raycastAgainstCpu(
+    cpuHit: RaycastHit | null,
     rayOrigin: Vec3, rayDir: Vec3, rayDirInv: Vec3, rayDirSign: [number, number, number],
     hiddenIds?: Set<number>, isolatedIds?: Set<number> | null, clip?: PickClipState | null,
   ): RaycastHit | null {
     let best: RaycastHit | null = null;
+    let ambiguous = false;
     for (const b of this.batches) {
       const layers = this.getLayers(b);
       if (!layers) continue;
@@ -243,33 +245,30 @@ export class SceneGpuBatches {
         const eps = best ? 1e-9 * Math.max(1, Math.abs(best.distance), Math.abs(hit.distance)) : 0;
         if (!best || hit.distance < best.distance - eps) {
           best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
-        } else if (Math.abs(hit.distance - best.distance) <= eps && hit.expressId === best.expressId && best.modelIndex !== scope) {
-          best = { expressId: best.expressId, distance: Math.min(best.distance, hit.distance) };
+          ambiguous = false;
+        } else if (Math.abs(hit.distance - best.distance) <= eps && hit.expressId === best.expressId) {
+          if (best.modelIndex !== scope) {
+            best = { expressId: best.expressId, distance: Math.min(best.distance, hit.distance) };
+            ambiguous = true;
+          } else if (hit.distance < best.distance) {
+            best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
+          }
         } else if (hit.distance < best.distance) {
           best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
+          ambiguous = false;
         }
       }
     }
-    return best;
-  }
-
-  /** Merge a GPU fallback raycast against a CPU hit, preserving model ambiguity on same-entity equal-distance ties. */
-  raycastAgainstCpu(
-    cpuHit: RaycastHit | null,
-    rayOrigin: Vec3, rayDir: Vec3, rayDirInv: Vec3, rayDirSign: [number, number, number],
-    hiddenIds?: Set<number>, isolatedIds?: Set<number> | null, clip?: PickClipState | null,
-  ): RaycastHit | null {
-    const gpuHit = this.raycast(rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
-    if (!gpuHit) return cpuHit;
-    if (!cpuHit) return gpuHit;
-    const eps = 1e-9 * Math.max(1, Math.abs(cpuHit.distance), Math.abs(gpuHit.distance));
-    if (gpuHit.expressId === cpuHit.expressId && Math.abs(gpuHit.distance - cpuHit.distance) <= eps) {
-      const distance = Math.min(cpuHit.distance, gpuHit.distance);
-      return gpuHit.modelIndex !== undefined && gpuHit.modelIndex === cpuHit.modelIndex
-        ? { expressId: cpuHit.expressId, distance, modelIndex: cpuHit.modelIndex }
+    if (!best) return cpuHit;
+    if (!cpuHit) return best;
+    const eps = 1e-9 * Math.max(1, Math.abs(cpuHit.distance), Math.abs(best.distance));
+    if (best.expressId === cpuHit.expressId && Math.abs(best.distance - cpuHit.distance) <= eps) {
+      const distance = Math.min(cpuHit.distance, best.distance);
+      return !ambiguous && best.modelIndex === cpuHit.modelIndex
+        ? { ...cpuHit, distance }
         : { expressId: cpuHit.expressId, distance };
     }
-    return gpuHit.distance < cpuHit.distance ? gpuHit : cpuHit;
+    return best.distance < cpuHit.distance ? best : cpuHit;
   }
 
   /** Test each individual GPU span box against a selection rectangle so disjoint spans never match in the empty gap between them. */

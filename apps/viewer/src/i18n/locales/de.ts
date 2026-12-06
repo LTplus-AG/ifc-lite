@@ -68,6 +68,7 @@ import { filterOperatorsDe } from './de/filter-operators';
 import { flowAssistantDe } from './de/flow-assistant';
 import { flowPanelDe } from './de/flow-panel';
 import { flowReviewDe } from './de/flow-review';
+import { renderPanelDe } from './de/render-panel';
 import { flowStartupDe } from './de/flow-startup';
 import { ganttWorkCalendarDe } from './de/gantt-work-calendar';
 import { gaussianCaptureDe } from './de/gaussian-capture';
@@ -238,6 +239,7 @@ export default {
   ...flowAssistantDe,
   ...flowPanelDe,
   ...flowReviewDe,
+  ...renderPanelDe,
   ...flowStartupDe,
   ...ganttWorkCalendarDe,
   ...gaussianCaptureDe,

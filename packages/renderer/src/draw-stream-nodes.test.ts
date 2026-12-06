@@ -13,6 +13,7 @@ import { HlodTree, nodeKey, proxySlotKey, type HlodNode } from './draw-stream-hl
 import type { MeshData } from '@ifc-lite/geometry';
 import { PROXY_WORKER_SOURCE } from './draw-stream-proxy-worker.js';
 import { resolveDrawStreamConfig } from './draw-stream-config.js';
+import { STREAM_LOD1_BIT } from './shaders/main-stream.wgsl.js';
 import { BASE_OPAQUE_MODE } from './opaque-draw-variants.js';
 import { cellOf, MemberPick, orthoSlot, pxPerMetre, type StreamFrameInputs, type StreamFrameStats } from './draw-stream-types.js';
 
@@ -121,7 +122,7 @@ describe('draw stream culling', () => {
     const drawn: number[] = [];
     const px = (min: number[]) => ({ 0: 400, 2: 20, 6: 0.2 })[min[0]!] ?? 0;
     const s = stream.encode(fake({ pass: pass as unknown as GPURenderPassEncoder, projectedPx: px, contribPx: 0.5, lodPx: 48 }), (b) => drawn.push(b.id));
-    assert.deepEqual(draws, [[0, 0], [1, 1]], 'member 0 at LOD0, member 1 at LOD1, member 2 culled');
+    assert.deepEqual(draws, [[0, 0], [1, 1 | STREAM_LOD1_BIT]], 'member 0 at LOD0, member 1 at LOD1 (its record index with the LOD1 signal), member 2 culled');
     assert.deepEqual(drawn, [1, 2]);
     assert.deepEqual([s.draws, s.tris], [2, 10 + 2], 'stats count the drawn members at their LOD');
   });

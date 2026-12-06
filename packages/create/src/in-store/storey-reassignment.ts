@@ -47,6 +47,8 @@ export function reassignElementsToStoreyInStore(
       draft.setPositionalAttribute(membership.id, membership.listIndex, remaining.map(ref));
       const attributes = [...membership.attributes] as Parameters<StoreEditor['addEntity']>[1];
       attributes[0] = generateIfcGuid(options.guidRandom);
+      // A parsed reference reads as a bare number, which would export as an INTEGER literal.
+      if (typeof attributes[1] === 'number') attributes[1] = ref(attributes[1]);
       if (store.schemaVersion === 'IFC2X3' && attributes[1] == null) attributes[1] = ref(ownerHistory!);
       attributes[membership.parentIndex] = ref(destinationStoreyId);
       attributes[membership.listIndex] = membership.children.filter(id => moved.has(id)).map(ref);

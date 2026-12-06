@@ -22,7 +22,7 @@ Each drawing includes:
 | **Projection lines** | Visible geometry beyond the cut plane |
 | **Hidden lines** | Occluded geometry rendered as dashed lines |
 | **Hatching** | Material-based fill patterns (concrete, masonry, insulation, etc.) |
-| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; stair arrows from `generateStairArrow` |
+| **Architectural symbols** | Door swings and window frames in floor plans generated with `openingSymbols: true`; walking-line UP arrows on stair flights with `stairArrows: true`, or by hand from `generateStairArrow` |
 | **Annotations** | Dimensions and labels |
 
 IFC export includes the active model's Distance measurements, linear dimensions
@@ -115,9 +115,16 @@ projection-depth control in this viewer workflow.
 
 For SDK callers, set `SectionConfig.clipProjectionBands` to `true` alongside
 `projectionBelowDepth` and `projectionAboveDepth` to request this bounded
-projection behavior. Omitting the flag preserves the existing outline behavior.
+projection behavior. Without the flag, outlines are not bounded by depth. With an
+`outlineProvider`, a mesh that crosses a plan cut, such as a stair flight, is
+still split at the cut: its part below is drawn solid and its part above dashed.
 For bounded projections, `includeHiddenLines: false` excludes occluded lines
 behind the section while keeping dashed overhead outlines.
+
+An element's own parts do not hide its profile and outline edges: a window's
+sash or glazing in front of its frame leaves the frame edge solid. Those edges
+are tested against other elements only; lines with true per-edge depth are still
+hidden by their own element.
 
 ## Saved Sheet Setup
 
@@ -188,7 +195,9 @@ console.log(`${drawing.stats.cutLineCount} cut lines`);
 console.log(`${drawing.stats.projectionLineCount} projection lines`);
 ```
 
-With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without them a door swings `SINGLE_SWING_LEFT` at its mesh width. A door whose operation has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
+With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without a width the mesh extent is used. A door gets a symbol only when it states an operation that has one: a door whose operation is `NOTDEFINED`, unstated, or has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
+
+With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP arrow (`kind: 'stair-arrow'`) for each `IfcStairFlight` and `IfcStair` with treads below the cut whose body is drawn: none beyond the projection depth, for a flight hidden under a slab, or below the cut with `includeProjection: false`. The arrow runs up the flight's centre line over the treads the plan draws, stopping at the cut. The direction comes from the rise of the flight's own geometry, so a flight that does not rise along one straight run, such as a spiral stair, gets no arrow. An `IfcStair` whose body covers a drawn flight adds no arrow of its own. The flight body is still drawn.
 
 ### Generating a Section
 
@@ -253,6 +262,17 @@ Lines land on per-category layers (`IFC-CUT`, `IFC-PROJECTION`,
 resolved to the nearest AutoCAD Color Index. Layer names follow the strict
 R12 symbol rules (31 chars, `A-Z a-z 0-9 $ - _`); names that collide after
 sanitizing get a numeric suffix instead of merging.
+
+A polyline layer can give each polyline its own colour (`colors`, by index)
+and draw `dashed`; a `textLayers` entry (`DXFText`) takes an optional
+`color`. For content laid out on paper rather than in the model, such as a
+note box, `dxfPaperAxes(drawing.config.plane, coordinateTransform)` returns
+`right`, the drawing X direction that reads left to right in the output
+(bottom to top when vertical), `down` a quarter turn clockwise from it, and
+the output scale along each. Content laid out along them turns with a map
+rotation, as the drawing does. The
+viewer writes its drawing markups this way, on `MARKUP-AREA`, `MARKUP-TEXT`
+and `MARKUP-CLOUD`.
 
 The returned string declares `$DWGCODEPAGE ANSI_1252` in its HEADER — DXF
 has no UTF-8 support before R2007 (AC1021). Encode it with

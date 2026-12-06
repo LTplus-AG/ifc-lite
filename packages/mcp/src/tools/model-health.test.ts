@@ -7,7 +7,8 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import type { DoorTopologyEvidence } from '@ifc-lite/sdk';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { fullScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
 import { loadIfcModel } from '../loader.js';
@@ -74,4 +75,69 @@ it('evaluates a delivery recipe and refuses secondary files outside its allowed 
   ctx.config.allowedPaths = [root];
   await expect(run('model_delivery', { recipe_path: recipePath }))
     .rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+});
+
+it.skipIf(!existsSync(wasmPath))('uses real WASM for door topology even when Tauri is detected (#12430)', async () => {
+  ctx.registry.add(await loadIfcModel(wallPath));
+  vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+  try {
+    const graph = await run('model_door_topology', { limit: 1 });
+    expect(graph.structuredContent).toMatchObject({
+      spaces: [1494], doors: [], unavailable_spaces: [], total_doors: 0, next_offset: null,
+    });
+    const route = await run('model_door_topology', { from_space: 1, to_space: 2 });
+    expect(route.structuredContent).toEqual({ status: 'unknown_space', space: 1 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  await expect(run('model_door_topology', { from_space: 1 })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+});
+
+const topologyFixture = fileURLToPath(new URL('../../../../tests/models/ara3d/AC20-FZK-Haus.ifc', import.meta.url));
+it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages a real route without dropping the joining space (#12430)', async () => {
+  ctx.registry.add(await loadIfcModel(topologyFixture));
+  const args = { from_space: 20909, to_space: 21283, limit: 1 };
+  const first = await run('model_door_topology', args);
+  const second = await run('model_door_topology', { ...args, offset: 1 });
+  expect(first.structuredContent).toMatchObject({
+    status: 'found', spaces: [20909, 34191], doors: [17468], total_doors: 2, next_offset: 1,
+    work_limit_reached: false,
+  });
+  expect(second.structuredContent).toMatchObject({
+    status: 'found', spaces: [34191, 21283], doors: [19199], total_doors: 2, next_offset: null,
+    work_limit_reached: false,
+  });
+});
+
+const duplexFixture = fileURLToPath(new URL('../../../../tests/models/ara3d/duplex.ifc', import.meta.url));
+it.skipIf(!existsSync(wasmPath) || !existsSync(duplexFixture))('reads every authored boundary of a disputed door (#12540)', async () => {
+  ctx.registry.add(await loadIfcModel(duplexFixture));
+  const all = await run('model_door_topology', { limit: 100 });
+  const offset = (all.structuredContent as { doors: DoorTopologyEvidence[] }).doors.findIndex(({ door }) => door === 35413);
+  const page = await run('model_door_topology', { limit: 1, offset });
+  const paged = (page.structuredContent as { doors: (DoorTopologyEvidence & { authored_boundary_count: number })[] }).doors;
+  expect(paged).toMatchObject([{ door: 35413, authored_boundary_count: 6 }]);
+  expect(paged[0].authored_boundaries).toHaveLength(1);
+  const detail = await run('model_door_topology', { door: 35413 });
+  expect(detail.structuredContent).toMatchObject({
+    door: { door: 35413, spaces: [1059, 3197], routing_eligible: false, authored_boundary_count: 6 },
+  });
+  const spaces = (detail.structuredContent as { door: DoorTopologyEvidence }).door.authored_boundaries.map(({ space }) => space);
+  expect(spaces).toHaveLength(6);
+  expect(new Set(spaces)).toEqual(new Set([819, 1059, 3197]));
+  await expect(run('model_door_topology', { door: 1 })).rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND' });
+  for (const extra of [{ from_space: 1059, to_space: 3197 }, { spatial: true }, { limit: 5 }]) {
+    await expect(run('model_door_topology', { door: 35413, ...extra })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  }
+});
+
+it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages spatial routes using connector IDs (#12430)', async () => {
+  ctx.registry.add(await loadIfcModel(topologyFixture));
+  const result = await run('model_door_topology', {
+    spatial: true, from_space: 20909, to_space: 21283, offset: 1, limit: 1,
+  });
+  expect(result.structuredContent).toMatchObject({
+    status: 'found', spaces: [34191, 21283], connectors: [19199],
+    total_connectors: 2, work_limit_reached: false, next_offset: null,
+  });
 });

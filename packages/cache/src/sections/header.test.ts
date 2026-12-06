@@ -83,7 +83,8 @@ describe('writeHeader', () => {
     // v25 appends optional per-mesh shading/local metadata (#7350).
     // v26 invalidates graphs that may hold misread relationship edges (#9192).
     // v28 retains worker relationship coverage in the entity-index trailer (#9947).
-    expect(view.getUint16(4, true)).toBe(28);
+    // v29 stores compact GPU-record rows in chunks flagged CompactRows.
+    expect(view.getUint16(4, true)).toBe(29);
   });
 
   it('writes each section-table entry field at its documented byte offset within the 16-byte entry', () => {

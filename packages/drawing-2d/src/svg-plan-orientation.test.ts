@@ -8,7 +8,6 @@ import { Drawing2DGenerator, createSectionConfig, generateFloorPlan } from './dr
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
-import type { DxfPolylineEntity } from './dxf/types.js';
 
 type V3 = [number, number, number];
 
@@ -78,12 +77,24 @@ describe('exportToSVG sheet orientation (#10930)', () => {
   // DXF is written in the same sheet frame as SVG, so the same rule applies.
   // The walls differ in width so each cut polygon is identifiable by extent.
   function dxfCutBoxes(dxf: string): { minX: number; width: number; minY: number }[] {
-    return parseDxf(dxf).entities
-      .filter((e): e is DxfPolylineEntity => e.kind === 'polyline' && e.layer === 'IFC-FILL')
-      .map((e) => {
-        const xs = e.vertices.map((v) => v.x);
-        return { minX: Math.min(...xs), width: Math.max(...xs) - Math.min(...xs), minY: Math.min(...e.vertices.map((v) => v.y)) };
-      });
+    // Coincident fill rings may be omitted. Measure the visible cut outlines.
+    type Point = readonly [number, number];
+    const outlines = new Map<string, Set<Point>>();
+    const key = ([x, y]: Point) => `${x},${y}`;
+    for (const entity of parseDxf(dxf).entities) {
+      if (entity.kind !== 'line' || entity.layer !== 'IFC-CUT') continue;
+      const start: Point = [entity.x1, entity.y1], end: Point = [entity.x2, entity.y2];
+      const points = outlines.get(key(start)) ?? new Set<Point>();
+      for (const point of outlines.get(key(end)) ?? []) points.add(point);
+      points.add(start);
+      points.add(end);
+      for (const point of points) outlines.set(key(point), points);
+    }
+    return [...new Set(outlines.values())].map((points) => {
+      const xs = [...points].map(([x]) => x);
+      const minX = Math.min(...xs);
+      return { minX, width: Math.max(...xs) - minX, minY: Math.min(...[...points].map(([, y]) => y)) };
+    });
   }
   const thin = (boxes: ReturnType<typeof dxfCutBoxes>) => boxes.reduce((a, b) => (a.width < b.width ? a : b));
   const thick = (boxes: ReturnType<typeof dxfCutBoxes>) => boxes.reduce((a, b) => (a.width > b.width ? a : b));

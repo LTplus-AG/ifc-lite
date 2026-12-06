@@ -169,6 +169,7 @@ function pushContourLines(
       modelIndex: profile.modelIndex,
       depth: nearestViewDepth(w0),
       depthEnd: nearestViewDepth(w1),
+      nearestExtent: true,
     });
   }
 }

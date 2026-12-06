@@ -22,7 +22,9 @@ on:
       - 'apps/server/**'
       - 'rust/**'
       - 'rust-toolchain.toml'
+      - 'scripts/check-glibc-baseline.sh'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/server-binaries.yml'
       - '.github/workflows/release.yml'
@@ -32,6 +34,7 @@ on:
       - 'apps/server/**'
       - 'rust/**'
       - 'rust-toolchain.toml'
+      - 'scripts/check-glibc-baseline.sh'
   release:
     types:
       - published
@@ -59,12 +62,31 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Highest GLIBC symbol version a linux-*-gnu server binary may require
+  # (#12658). A Rust binary picks up the symbol versions of the glibc it is
+  # LINKED against, so it needs at least the build runner's glibc for any
+  # symbol that glibc re-versioned. ubuntu-latest (24.04, glibc 2.39) made
+  # mimalloc's C code bind `strtol` to `__isoc23_strtol@GLIBC_2.38`, and the
+  # binary stopped starting on Ubuntu 22.04 (2.35) and Debian 12 / node:*-slim
+  # (2.36). The gnu legs therefore build on ubuntu-22.04, and the "Check the
+  # glibc baseline" step holds them to 2.35, the ceiling 2.0.0 shipped with.
+  # Raising this drops support for those systems: say so in the changelog.
+  # When GitHub retires the ubuntu-22.04 image, keep the floor by running the
+  # gnu legs in `container: ubuntu:22.04` rather than moving to a newer runner.
+  GLIBC_BASELINE: '2.35'
+
 jobs:
   validate-server-binaries:
     name: Validate Server Binary (${{ matrix.target }})
     # Changesets emits a release event for every scoped package. Only the
     # server-bin release (`server-v*`) should spend runners validating server bins.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'server-v')
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: >-
+      (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'server-v'))
+      && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -75,7 +97,8 @@ jobs:
         # matrix; the cross legs are `validate-server-binaries-cross` below.
         include:
           - target: linux-x64
-            os: ubuntu-latest
+            # ubuntu-22.04, not -latest: see GLIBC_BASELINE at the top.
+            os: ubuntu-22.04
             rust-target: x86_64-unknown-linux-gnu
             archive: tar.gz
 
@@ -158,6 +181,13 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
 
+      - name: Check the glibc baseline
+        # Fails when the binary needs a GLIBC symbol version above
+        # GLIBC_BASELINE (#12658), naming the offending symbols. readelf
+        # reads any ELF architecture, so this covers cross-built legs too.
+        if: endsWith(matrix.rust-target, '-linux-gnu')
+        run: scripts/check-glibc-baseline.sh "target/${{ matrix.rust-target }}/server-release/ifc-lite-server" "$GLIBC_BASELINE"
+
       - name: Assert the built binary unwinds
         # BEHAVIOURAL, against the artefact rather than against the flags that
         # were meant to produce it: this runs the binary that is about to be
@@ -201,7 +231,9 @@ jobs:
       matrix:
         include:
           - target: linux-arm64
-            os: ubuntu-latest
+            # ubuntu-22.04, not -latest: the cross linker links against the
+            # runner distro's arm64 glibc. See GLIBC_BASELINE at the top.
+            os: ubuntu-22.04
             rust-target: aarch64-unknown-linux-gnu
             archive: tar.gz
             cross: true
@@ -291,6 +323,11 @@ jobs:
           fi
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+
+      - name: Check the glibc baseline
+        # See the same step in validate-server-binaries.
+        if: endsWith(matrix.rust-target, '-linux-gnu')
+        run: scripts/check-glibc-baseline.sh "target/${{ matrix.rust-target }}/server-release/ifc-lite-server" "$GLIBC_BASELINE"
 
       # The `cargo build` step above is the validation — it fails the job
       # if the binary doesn't compile. We deliberately don't archive or
@@ -347,11 +384,14 @@ jobs:
       matrix:
         include:
           - target: linux-x64
-            os: ubuntu-latest
+            # ubuntu-22.04, not -latest: see GLIBC_BASELINE at the top.
+            os: ubuntu-22.04
             rust-target: x86_64-unknown-linux-gnu
             archive: tar.gz
           - target: linux-arm64
-            os: ubuntu-latest
+            # ubuntu-22.04, not -latest: the cross linker links against the
+            # runner distro's arm64 glibc. See GLIBC_BASELINE at the top.
+            os: ubuntu-22.04
             rust-target: aarch64-unknown-linux-gnu
             archive: tar.gz
             cross: true
@@ -388,6 +428,21 @@ jobs:
           # `inputs.upload-to-tag` is empty, so this falls back to
           # `github.ref` (the release tag), identical to the default.
           ref: ${{ inputs.upload-to-tag || github.ref }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Checkout the glibc gate from the workflow ref
+        # A backfill builds a historical tag whose tree may predate
+        # scripts/check-glibc-baseline.sh. Taking the gate from the workflow
+        # ref checks every uploaded linux-gnu archive. A backfill never
+        # replaces an archive the release already has, so re-shipping one
+        # that is above the baseline means deleting it and its sidecar first.
+        if: endsWith(matrix.rust-target, '-linux-gnu')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .workflow-ref
+          sparse-checkout: scripts/check-glibc-baseline.sh
+          sparse-checkout-cone-mode: false
           lfs: false
           persist-credentials: false
 
@@ -465,6 +520,12 @@ jobs:
           fi
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+
+      - name: Check the glibc baseline
+        # See the same step in validate-server-binaries. The script comes
+        # from the workflow ref (see the second checkout above).
+        if: endsWith(matrix.rust-target, '-linux-gnu')
+        run: .workflow-ref/scripts/check-glibc-baseline.sh "target/${{ matrix.rust-target }}/server-release/ifc-lite-server" "$GLIBC_BASELINE"
 
       - name: Assert the built binary unwinds
         # BEHAVIOURAL, against the artefact: see the same step in

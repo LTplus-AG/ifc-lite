@@ -60,9 +60,9 @@ struct Source {
 
 impl Source {
     #[inline(never)]
-    fn scan(content: &[u8], kept: &dyn Fn(u32, usize) -> bool, upgrade: bool) -> Self {
+    fn scan(content: &[u8], data: usize, kept: &dyn Fn(u32, usize) -> bool, upgrade: bool) -> Self {
         let mut source = Self::default();
-        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        let mut scanner = ifc_lite_core::EntityScanner::new_at(content, data);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
             let structural = ty.get(..13).is_some_and(|p| p.eq_ignore_ascii_case("IFCSTRUCTURAL"));
             let relationship = ty.eq_ignore_ascii_case("IFCRELASSIGNSTOPRODUCT");
@@ -116,8 +116,10 @@ fn read_relationship(line: &str) -> Option<(u32, Vec<u32>)> {
 impl StructuralCarriers {
     /// IFC2X3 -> IFC4: the CausedBy of each action that names a point reaction,
     /// as a 'Causes' relationship. Ids come from [`Self::assign`].
-    pub(crate) fn scan_ifc2x3(content: &[u8], kept: impl Fn(u32, usize) -> bool) -> Self {
-        let source = Source::scan(content, &kept, true);
+    /// `data` is where `content`'s records start, as for
+    /// [`StructuralVarying::scan_ifc2x3`](crate::schema_structural_varying::StructuralVarying::scan_ifc2x3).
+    pub(crate) fn scan_ifc2x3(content: &[u8], data: usize, kept: impl Fn(u32, usize) -> bool) -> Self {
+        let source = Source::scan(content, data, &kept, true);
         let written = source.causes(ifc_lite_core::SchemaVersion::Ifc2x3);
         let mut result = Self::default();
         for (id, ty, args) in &source.actions {
@@ -139,7 +141,7 @@ impl StructuralCarriers {
 
     /// IFC4 -> IFC2X3: the actions one 'Causes' relationship names one point reaction for.
     pub(crate) fn scan_ifc4(content: &[u8], kept: impl Fn(u32, usize) -> bool) -> Self {
-        let source = Source::scan(content, &kept, false);
+        let source = Source::scan(content, ifc_lite_core::EntityScanner::new(content).position(), &kept, false);
         let mut result = Self::default();
         for (action, reactions) in source.causes(ifc_lite_core::SchemaVersion::Ifc4) {
             if reactions.len() != 1 { continue; }

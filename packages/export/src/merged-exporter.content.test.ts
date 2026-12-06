@@ -715,4 +715,56 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([]);
   });
+
+  it('drops a later empty site when an earlier model had a hidden duplicate of a newly introduced GlobalId', async () => {
+    const newGuid = guid('wallnew');
+    const b = building('b');
+    b.push(`#60=IFCWALL('${newGuid}',$,'Hidden Dup',$,$,$,$,'W-H',.STANDARD.);`);
+    b.push(`#61=IFCWALL('${newGuid}',$,'New Wall',$,$,$,$,'W-N',.STANDARD.);`);
+    b[7] = `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb')}',$,$,$,(#6,#7,#60,#61),#4);`;
+    const c = [
+      `#1=IFCPROJECT('${guid('pc')}',$,'P',$,$,$,$,$,$);`,
+      `#2=IFCSITE('${guid('sitec')}',$,'Site c',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#3=IFCRELAGGREGATES('${guid('rac')}',$,$,$,#1,(#2));`,
+      `#4=IFCWALL('${newGuid}',$,'New Wall',$,$,$,$,'W-N',.STANDARD.);`,
+      `#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcc')}',$,$,$,(#4),#2);`,
+    ];
+    const { content, warnings } = await merge(
+      [await model('a', building('a')), await model('b', b), await model('c', c)],
+      {
+        visibleOnly: true,
+        hiddenEntityIdsByModel: new Map([['b', new Set([60])]]),
+        dropEmptyContainers: true,
+        mergeSites: 'by-name',
+      },
+    );
+    expect(content).not.toContain(guid('sitec'));
+    const newWalls = linesOf(content, 'IFCWALL').filter(l => l.includes(newGuid));
+    expect(newWalls).toHaveLength(1);
+    expect(newWalls[0]).toContain("'New Wall'");
+    expect(dangling(content)).toEqual([]);
+    expect(keptApart(warnings)).toEqual([]);
+  });
+
+  it('reports duplicate same-name property sets when RelatedObjects contains inline STEP comments', async () => {
+    const psetGuid = guid('psetcmt');
+    const a = [
+      ...building('a'),
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v1'),$);",
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Comment',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpa')}',$,$,$,(#7),#30);`,
+    ];
+    const b = [
+      ...building('b'),
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v2'),$);",
+      `#30=IFCPROPERTYSET('${psetGuid}',$,/* note */'Pset_Comment',$,(#20));`,
+      `#31 /* rel */ =IFCRELDEFINESBYPROPERTIES('${guid('rdpb')}',$,$,$,(#6,/* note */#7),#30);`,
+    ];
+    const { content, warnings } = await merge([await model('a', a), await model('b', b)]);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${psetGuid}`,
+      `1 element(s) now carry property sets of the same name from different models, all kept (#12648): ${DOOR} now carries two Pset_Comment: from model a and model b`,
+    ]);
+  });
 });

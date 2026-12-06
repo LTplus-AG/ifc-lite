@@ -875,3 +875,63 @@ fn excluded_local_duplicate_does_not_block_visible_copy_from_unifying() {
     assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "visible #9 should unify onto A's wall: {out}");
     assert!(stats.warnings.iter().all(|w| !w.contains("(#12648)")), "{:?}", stats.warnings);
 }
+
+#[test]
+fn drop_planner_ignores_excluded_duplicate_of_newly_introduced_global_id() {
+    let new_guid = guid("wallnew");
+    let a = file("IFC4", &building("a", &Building::default()));
+    let mut b_lines = building("b", &Building::default());
+    // #60 (excluded) and #61 (included) share a GlobalId unseen in model A.
+    b_lines.push(format!("#60=IFCWALL('{new_guid}',$,'Hidden Dup',$,$,$,$,'W-H',.STANDARD.);"));
+    b_lines.push(format!("#61=IFCWALL('{new_guid}',$,'New Wall',$,$,$,$,'W-N',.STANDARD.);"));
+    b_lines[7] = format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6,#7,#61),#4);", guid("rcb"));
+    let b = file("IFC4", &b_lines);
+    let c = file("IFC4", &[
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,$);", guid("pc")),
+        format!("#2=IFCSITE('{}',$,'Site c',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("sitec")),
+        format!("#3=IFCRELAGGREGATES('{}',$,$,$,#1,(#2));", guid("rac")),
+        format!("#4=IFCWALL('{new_guid}',$,'New Wall',$,$,$,$,'W-N',.STANDARD.);"),
+        format!("#5=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#4),#2);", guid("rcc")),
+    ]);
+    let models = vec![
+        MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 61]) },
+        MergedModel { content: c.as_bytes(), id: "c".into(), included: None },
+    ];
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, stats) = export_merged_models(&models, &opts);
+    assert!(!out.contains(&guid("sitec")), "C's empty site should be dropped once C's wall unifies onto B's #61: {out}");
+    let new_walls: Vec<&str> = lines_of(&out, "IFCWALL").into_iter().filter(|l| l.contains(&new_guid)).collect();
+    assert_eq!(new_walls.len(), 1, "{out}");
+    assert!(new_walls[0].contains("'New Wall'"), "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    assert!(stats.warnings.iter().all(|w| !w.contains("(#12648)")), "{:?}", stats.warnings);
+}
+
+#[test]
+fn reports_duplicate_same_name_sets_when_related_objects_contains_inline_comments() {
+    let pset_guid = guid("psetcmt");
+    let mut a = building("a", &Building::default());
+    a.extend([
+        "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v1'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{pset_guid}',$,'Pset_Comment',$,(#20));"),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#30);", guid("rdpa")),
+    ]);
+    let mut b = building("b", &Building::default());
+    b.extend([
+        "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v2'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{pset_guid}',$,/* note */'Pset_Comment',$,(#20));"),
+        format!("#31 /* rel */ =IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6,/* note */#7),#30);", guid("rdpb")),
+    ]);
+    let (out, warnings) = merge(&pair(a, b), &ifc4());
+    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2, "{out}");
+    assert_eq!(warnings, vec![
+        format!(
+            "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {pset_guid}"
+        ),
+        format!(
+            "1 element(s) now carry property sets of the same name from different models, all kept (#12648): {} now carries two Pset_Comment: from model a and model b",
+            guid("door"),
+        ),
+    ]);
+}

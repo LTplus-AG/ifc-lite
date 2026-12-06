@@ -21,13 +21,17 @@
 
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
 import { isPropertySetDefinition } from './merged-content-key.js';
+import { withoutComments } from './step-comment-skip.js';
 import { stepRecordFrame, frameArgs } from './step-record-frame.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
 
 /** How many elements the warning names. */
 const NAMED_ELEMENTS = 3;
 
-const refOf = (item: string | undefined): number | undefined => /^#\d+$/.test(item ?? '') ? Number(item!.slice(1)) : undefined;
+const refOf = (item: string | undefined): number | undefined => {
+  const clean = withoutComments(item ?? '');
+  return /^#\d+$/.test(clean) ? Number(clean.slice(1)) : undefined;
+};
 
 /** The label of the model whose id range holds a final id: the last one starting below it, or '?'. */
 function modelLabel(modelOffsets: ReadonlyMap<string, number>): (finalId: number) => string {
@@ -63,17 +67,19 @@ export function keptApartWarnings(
   for (const line of lines) {
     const frame = stepRecordFrame(line);
     if (frame === null) continue;
-    const id = Number(line.slice(line.indexOf('#') + 1, frame.head.eq).trim());
+    const idHead = withoutComments(line.slice(0, frame.head.eq));
+    const id = Number(idHead.slice(1));
     const type = line.slice(frame.head.typeStart, frame.head.typeEnd).toUpperCase();
     lineOf.set(id, line);
     if (isPropertySetDefinition(type)) {
-      const name = splitStepTopLevel(frameArgs(line, frame))[2] ?? '';
+      const name = withoutComments(splitStepTopLevel(frameArgs(line, frame))[2] ?? '');
       if (name.length >= 2 && name.startsWith("'") && name.endsWith("'")) names.set(id, decodeStepStringLiteral(name.slice(1, -1)));
     } else if (type === 'IFCRELDEFINESBYPROPERTIES') {
-      const [objects = '', definition = ''] = splitStepTopLevel(frameArgs(line, frame)).slice(4);
+      const [rawObjects = '', definition = ''] = splitStepTopLevel(frameArgs(line, frame)).slice(4);
+      const objects = withoutComments(rawObjects);
       // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
       const setIds = refsOutsideStrings(definition);
-      if (setIds.length === 0 || !objects.startsWith('(')) continue;
+      if (setIds.length === 0 || !objects.startsWith('(') || !objects.endsWith(')')) continue;
       for (const object of splitStepTopLevel(objects.slice(1, -1)).map(refOf)) {
         if (object === undefined) continue;
         const sets = setsOf.get(object);

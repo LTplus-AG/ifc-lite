@@ -133,7 +133,7 @@ export class PlannerGuids {
   private typeSets(model: PlannerGuidModel): Set<number> {
     const sets = new Set<number>();
     for (const [id, guid] of model.guids) {
-      if (model.unifiedEarlier(id) || !this.records.has(guid) || !isTypeObject(model.typeOf(id))) continue;
+      if (model.unifiedEarlier(id) || !model.isIncluded(id) || !this.records.has(guid) || !isTypeObject(model.typeOf(id))) continue;
       for (const set of typeSetIds(textOf(model.origin.bytes, model.origin.index.get(id)!))) sets.add(set);
     }
     return sets;

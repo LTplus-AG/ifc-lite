@@ -74,7 +74,9 @@ impl<'c> PlannerGuids<'c> {
     /// Local id → final id for the entities the emit loop is sure to unify by
     /// GlobalId, then record what this model writes. Call once per model.
     pub(super) fn plan(&mut self, m: &GuidModel<'_, 'c>) -> HashMap<u32, u32> {
-        let skipped = |id: &u32| m.remap.contains_key(id) || (!m.first && m.compatible && m.index.projects.contains(id));
+        let skipped = |id: &u32| {
+            m.remap.contains_key(id) || !m.included.contains(id) || (!m.first && m.compatible && m.index.projects.contains(id))
+        };
         let guids: Vec<(u32, &str, String)> = m.index.order.iter().filter(|id| !skipped(id)).filter_map(|&id| {
             let ty = m.index.type_of.get(&id)?;
             extract_global_id_fast(ty, m.index.line_bytes(id)?).map(|g| (id, ty.as_str(), g))
@@ -96,7 +98,7 @@ impl<'c> PlannerGuids<'c> {
         let mut local = HashSet::new();
         for (id, ty, g) in &guids {
             let repeated = seen[g.as_str()] > 1;
-            let first_local = m.included.contains(id) && local.insert(g.as_str());
+            let first_local = local.insert(g.as_str());
             match self.records.get(g) {
                 Some(Some(prior)) if m.compatible && can_unify_converted_type(ty, m.schemas) => {
                     let later = source(*id);
@@ -107,7 +109,7 @@ impl<'c> PlannerGuids<'c> {
                         Match::Onto(&(final_id, _, container, _)) if first_local && container == is_container_type(ty) => {
                             unified.insert(*id, final_id);
                         }
-                        Match::Apart if !type_sets.contains(id) && m.included.contains(id) && m.schemas.0 == m.schemas.1
+                        Match::Apart if !type_sets.contains(id) && m.schemas.0 == m.schemas.1
                             && can_unify_by_global_id(ty, None) => {
                             copies_made.push((g.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), later)));
                         }
@@ -116,11 +118,10 @@ impl<'c> PlannerGuids<'c> {
                 }
                 Some(_) => {}
                 None if repeated => written.push((g.clone(), None)),
-                None if m.included.contains(id) => {
+                None => {
                     let known = m.schemas.0 == m.schemas.1 && can_unify_by_global_id(ty, None) && !type_sets.contains(id);
                     written.push((g.clone(), known.then(|| (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id)))));
                 }
-                None => {}
             }
         }
         for (g, record) in written {

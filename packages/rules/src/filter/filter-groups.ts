@@ -14,18 +14,10 @@
  * import it without pulling in the whole rule taxonomy's JSON guards.
  */
 
-import { isFilterRule, type Combinator, type FilterRule } from './filter-rules.js';
+import { isFilterRule, type FilterRule } from './filter-rules.js';
+import { emptyFilterGroup, type FilterGroup } from './empty-filter-group.js';
 
-export interface FilterGroup {
-  rules: FilterRule[];
-  combinator: Combinator;
-}
-
-/** A fresh, empty AND group — what a brand-new filter (or a brand-new
- *  group added in the builder) starts from. */
-export function emptyFilterGroup(): FilterGroup {
-  return { rules: [], combinator: 'AND' };
-}
+export { emptyFilterGroup, type FilterGroup };
 
 export function isFilterGroup(value: unknown): value is FilterGroup {
   if (typeof value !== 'object' || value === null) return false;

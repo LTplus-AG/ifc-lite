@@ -3,6 +3,10 @@
   "version": "0.16.0",
   "description": "Point cloud decoders and types for IFC-Lite",
   "type": "module",
+  "sideEffects": [
+    "./src/streaming/decode-worker.ts",
+    "./dist/streaming/decode-worker.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "Shared reviewed error report protocol",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

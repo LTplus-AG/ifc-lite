@@ -82,10 +82,13 @@ export function requestPhotorealStart(options: { quietWhenEmpty?: boolean } = {}
       // The controls chunk itself failed (a network error, a deploy that
       // replaced it): a failed start, said so, not a quiet "stopped".
       async (error: unknown) => {
+        // A start stopped meanwhile owes nobody a failure notice.
+        if (ticket !== startRequest) return 'cancelled' as const;
         console.error('[photoreal] Render controls failed to load', error);
         const [{ toast }, { resolve: t }] = await Promise.all([
           import('@/components/ui/toast-store'), import('@/i18n/registry'),
         ]);
+        if (ticket !== startRequest) return 'cancelled' as const;
         toast.error(t('ribbon.view.renderFailed', { reason: error instanceof Error ? error.message : String(error) }));
         return 'failed' as const;
       },

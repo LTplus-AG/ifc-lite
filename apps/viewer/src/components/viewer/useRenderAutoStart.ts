@@ -24,11 +24,19 @@ export function useRenderAutoStart(available: boolean): () => void {
   const models = useViewerStore((state) => state.models);
   // Instanced-only models carry their geometry here too, with no meshes.
   const geometry = useViewerStore((state) => state.geometryResult);
+  // Everything that can hide geometry: an empty scene retries when any changes.
   const hidden = useViewerStore((state) => state.hiddenEntities);
   const isolated = useViewerStore((state) => state.isolatedEntities);
+  const visibilityRevision = useViewerStore((state) => state.visibilityRevision);
+  const typeVisibility = useViewerStore((state) => state.typeVisibility);
+  const classFilter = useViewerStore((state) => state.classFilter);
+  const hostHiddenTypes = useViewerStore((state) => state.hostHiddenIfcTypes);
+  const structuralView = useViewerStore((state) => state.structuralViewMode);
+  const typeViewMode = useViewerStore((state) => state.typeViewMode);
   // One mutable record per mounted panel: whether its start is settled, the
-  // scene it last tried, and a token that retires replies from earlier tries.
-  const [start] = useState(() => ({ done: false, scene: null as readonly unknown[] | null, token: 0 }));
+  // scene it last tried, whether that try is still on its way, and a token
+  // that retires replies from earlier tries.
+  const [start] = useState(() => ({ done: false, scene: null as readonly unknown[] | null, token: 0, trying: false }));
   const [retry, bump] = useReducer((n: number) => n + 1, 0);
   const active = useSyncExternalStore(subscribePhotoreal, photorealActive, photorealActive);
 
@@ -40,24 +48,34 @@ export function useRenderAutoStart(available: boolean): () => void {
       start.token++;
       start.done = false;
       start.scene = null;
+      start.trying = false;
       release();
     };
   }, [start]);
 
   useEffect(() => {
     // Rendering while shown, whoever started it, settles this panel's start:
-    // after a Stop, a visibility change must not start it again.
-    if (active) start.done = true;
+    // after a Stop, a visibility change must not start it again. Its own try
+    // reads active while it loads, before it knows the scene is empty; that
+    // try settles through its outcome instead.
+    if (active && !start.trying) start.done = true;
     if (start.done || !available || models.size === 0 || photorealRequested()) return;
-    const scene = [models, geometry, hidden, isolated] as const;
+    const scene = [
+      models, geometry, hidden, isolated, visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode,
+    ] as const;
     if (start.scene?.every((value, i) => value === scene[i])) return;
     start.scene = scene;
     const token = ++start.token;
+    start.trying = true;
     void requestPhotorealStart({ quietWhenEmpty: true }).then((outcome) => {
       if (token !== start.token) return;
+      start.trying = false;
       if (outcome === 'empty') bump();
       else start.done = true;
     });
-  }, [start, active, available, models, geometry, hidden, isolated, retry]);
+  }, [
+    start, active, available, models, geometry, hidden, isolated,
+    visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode, retry,
+  ]);
   return () => { start.done = true; };
 }

@@ -9,7 +9,7 @@ import { act, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { cleanup, render } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
-import { __resetPhotorealStartForTests, notePhotorealPanelOpening, photorealRequested } from '@/lib/photoreal/photoreal-state';
+import { __resetPhotorealStartForTests, notePhotorealPanelOpening, photorealPanelOpening, photorealRequested } from '@/lib/photoreal/photoreal-state';
 import { useRenderAutoStart } from './useRenderAutoStart.js';
 
 const originalState = useViewerStore.getState();
@@ -51,7 +51,8 @@ describe('Render panel automatic start (#12386)', () => {
     useViewerStore.setState(fixtureModels(fixtureModel('m1')));
     notePhotorealPanelOpening();
     render(<Probe available />);
-    // The hold cleared the mark, so this is the panel's own start request.
+    assert.equal(photorealPanelOpening(), false, 'the mount cleared the opening mark');
+    // So this is the panel's own start request.
     assert.equal(photorealRequested(), true);
   });
 

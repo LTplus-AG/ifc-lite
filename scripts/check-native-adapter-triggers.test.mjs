@@ -612,7 +612,7 @@ test('split artifacts stay namespaced, and only na-native saves the adapter Rust
   inJob(siblingMoved, 'na-wasm', '          cache-prefix: geometry-platform-adapter-v1\n', '          cache-prefix: geometry-platform-adapter-v2\n');
   assert.ok(audit(siblingMoved).some((f) => f.includes('split job na-wasm must use the single adapter Rust cache')));
   const writerSilent = copyTree(context);
-  inJob(writerSilent, 'na-native', '          save-if: ${{ github.ref == \'refs/heads/main\' && !inputs.bisect_sha && (github.event_name == \'schedule\' || github.event_name == \'workflow_dispatch\') }}\n', "          save-if: 'false'\n");
+  inJob(writerSilent, 'na-native', `          save-if: \${{ github.ref == 'refs/heads/main' && !inputs.bisect_sha && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}\n`, "          save-if: 'false'\n");
   assert.ok(audit(writerSilent).some((f) => f.includes('na-native must save the adapter Rust cache')));
 });
 
@@ -638,11 +638,11 @@ test('browser-corpus still receives the engine and the CLI dist it downloads', (
 
 test('the judge step must carry NEEDS_JSON, if: always(), and no continue-on-error on that same step', (context) => {
   const noNeeds = copyTree(context);
-  inJob(noNeeds, 'native-adapter', '          NEEDS_JSON: ${{ toJSON(needs) }}\n', '');
+  inJob(noNeeds, 'native-adapter', `          NEEDS_JSON: \${{ toJSON(needs) }}\n`, '');
   assert.ok(audit(noNeeds).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
 
   const exprCoe = copyTree(context);
-  inJob(exprCoe, 'native-adapter', '        if: always()\n        env:\n          NEEDS_JSON:', '        if: always()\n        continue-on-error: ${{ true }}\n        env:\n          NEEDS_JSON:');
+  inJob(exprCoe, 'native-adapter', '        if: always()\n        env:\n          NEEDS_JSON:', `        if: always()\n        continue-on-error: \${{ true }}\n        env:\n          NEEDS_JSON:`);
   assert.ok(audit(exprCoe).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
 
   const splitStep = copyTree(context);

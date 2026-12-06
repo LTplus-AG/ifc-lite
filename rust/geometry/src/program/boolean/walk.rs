@@ -6,12 +6,15 @@
 //! Revit exports building-element-part chains 42 DIFFERENCE nodes deep.
 use super::state::{Batch, CutPlane};
 use super::{BooleanMachine, Frame, Walk};
-use crate::processors::boolean::{boolean_operator, BoundedPrismPlan, GroupExecution, HalfSpacePlan};
+use crate::processors::boolean::{
+    boolean_operator, host_stays_on_kept_side, BoundedPrismPlan, GroupExecution, HalfSpacePlan,
+};
 use crate::processors::BooleanClippingProcessor;
 use crate::{BoolFailureReason, BoolOp, Error, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
 impl BooleanMachine {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn walk(&mut self, mut walk: Walk, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
         if self.retained.is_some() {
@@ -36,6 +39,10 @@ impl BooleanMachine {
             return Ok(());
         }
         if self.retained.is_none() && boolean_operator(&walk.current) == Ok(BoolOp::Difference) {
+            if walk.skip_batch_steps > 0 {
+                walk.skip_batch_steps -= 1;
+                return self.next_first(walk, decoder);
+            }
             // The batched attempt meshes the base provisionally and can be
             // retried at every spine level it defers on. Those are real node
             // entries and remain charged: refunding them would let nested
@@ -83,38 +90,65 @@ impl BooleanMachine {
             return Ok(());
         }
         let prisms = Vec::with_capacity(cutters.len());
-        self.frames.push(Frame::BatchLower(Batch { walk, cutters, mark, base, prisms, length_unit_scale: 1.0 }));
+        let prism_cutter_pos = Vec::with_capacity(cutters.len());
+        self.frames.push(Frame::BatchLower(Batch {
+            walk,
+            cutters,
+            next_cutter: 0,
+            mark,
+            base,
+            prisms,
+            prism_cutter_pos,
+            length_unit_scale: 1.0,
+        }));
         Ok(())
     }
 
     /// Admit the next cutter's plane and prism boundary, in cutter order. An
     /// unreadable plane or boundary defers; the sequential step records it
     /// (#7688), and the rewind drops what this attempt recorded.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn batch_lower(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
-        let Some(cutter) = batch.cutters.get(batch.prisms.len()) else { return Err(super::stale()) };
-        let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(HalfSpacePlan::components) else {
-            return self.defer(batch, recorder);
-        };
-        let Ok(Some(prism)) = BoundedPrismPlan::lower(recorder, cutter, decoder, self.quality) else {
-            return self.defer(batch, recorder);
-        };
-        // The group's unit scale is read with its last cutter.
-        batch.length_unit_scale = decoder.length_unit_scale();
-        self.frames.push(Frame::BatchBuild(batch, plane, prism));
+        while let Some(cutter) = batch.cutters.get(batch.next_cutter) {
+            let Ok(plane) = HalfSpacePlan::lower(cutter, decoder).map(HalfSpacePlan::components) else {
+                return self.defer(batch, recorder);
+            };
+            if host_stays_on_kept_side(&batch.base, plane.0, plane.1, plane.2) {
+                batch.next_cutter += 1;
+                continue;
+            }
+            let Ok(Some(prism)) = BoundedPrismPlan::lower(recorder, cutter, decoder, self.quality) else {
+                return self.defer(batch, recorder);
+            };
+            // The group's unit scale is read with its last active cutter.
+            batch.length_unit_scale = decoder.length_unit_scale();
+            batch.next_cutter += 1;
+            self.frames.push(Frame::BatchBuild(batch, plane, prism));
+            return Ok(());
+        }
+        if batch.prisms.is_empty() {
+            self.frames.push(Frame::Steps(batch.walk.steps((batch.base, false), true)));
+        } else {
+            self.frames.push(Frame::BatchGroup(batch));
+        }
         Ok(())
     }
 
     /// Build one cutter's prism around the base. A cutter we can't build a
     /// prism for would be silently dropped here; defer to the sequential path,
     /// which records the loss. Reads no source.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn batch_build(&mut self, mut batch: Batch, plane: CutPlane, prism: BoundedPrismPlan,
         recorder: &BooleanClippingProcessor) -> Result<()> {
         match prism.build_mesh(&batch.base, plane) {
-            Ok(prism) if !prism.is_empty() => batch.prisms.push(prism),
+            Ok(prism) if !prism.is_empty() => {
+                batch.prisms.push(prism);
+                batch.prism_cutter_pos.push(batch.next_cutter - 1);
+            }
             _ => return self.defer(batch, recorder),
         }
-        let frame = match batch.prisms.len() == batch.cutters.len() {
+        let frame = match batch.next_cutter == batch.cutters.len() {
             true => Frame::BatchGroup(batch),
             false => Frame::BatchLower(batch),
         };
@@ -131,9 +165,16 @@ impl BooleanMachine {
     /// union from producing a wrong subtraction is downstream: the per-cutter
     /// trial subtracts, the intersected-bounds check, the #3919 accept gate
     /// and the #3925 removal-bound check.
-    pub(super) fn batch_group(&mut self, batch: Batch, recorder: &BooleanClippingProcessor) -> Result<()> {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn batch_group(&mut self, mut batch: Batch, recorder: &BooleanClippingProcessor) -> Result<()> {
         match recorder.execute_polygonal_group(&batch.base, &batch.prisms, batch.length_unit_scale) {
-            GroupExecution::Defer => self.defer(batch, recorder),
+            GroupExecution::Defer { failed_cutter_idx } => {
+                if let Some(&orig) = failed_cutter_idx.and_then(|idx| batch.prism_cutter_pos.get(idx)) {
+                    // `defer` already steps past `walk.current` (`cutters.len() - 1`).
+                    batch.walk.skip_batch_steps = (batch.cutters.len() - 1).saturating_sub(orig);
+                }
+                self.defer(batch, recorder)
+            }
             GroupExecution::UnionUnavailable(failures) => {
                 recorder.rewind_to(batch.mark);
                 recorder.absorb_failures(failures);

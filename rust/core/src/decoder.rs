@@ -125,6 +125,9 @@ pub struct EntityDecoder<'a> {
     /// worker's parts exactly like `point_cache`; see
     /// [`Self::take_placement_transform_cache`].
     placement_transform_cache: FxHashMap<u32, [f64; 16]>,
+    /// Lazy memo for sampled `IfcLinearPlacement` basis curves (empty until a
+    /// model uses linear placements; linear scan avoids hash-table codegen).
+    linear_basis_cache: Vec<(u32, Arc<dyn std::any::Any + Send + Sync>)>,
     /// Context id -> can carry 3D geometry; cleared when the shared cache is injected.
     pub(crate) representation_contexts: FxHashMap<u32, bool>,
     sharing_representation_contexts: bool,
@@ -170,6 +173,7 @@ impl<'a> EntityDecoder<'a> {
             geometric_precision_cache: None,
             uniform_precision_cache: Default::default(),
             placement_transform_cache: FxHashMap::default(),
+            linear_basis_cache: Vec::new(),
             representation_contexts: FxHashMap::default(),
             sharing_representation_contexts: false,
             check_record_spans: false,

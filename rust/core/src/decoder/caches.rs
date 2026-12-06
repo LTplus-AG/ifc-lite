@@ -64,6 +64,7 @@ impl EntityDecoder<'_> {
         self.cache.clear();
         self.point_cache.clear();
         self.placement_transform_cache.clear();
+        self.linear_basis_cache.clear();
         self.clear_derived_state();
     }
 
@@ -176,6 +177,59 @@ impl EntityDecoder<'_> {
     /// [`Self::take_placement_transform_cache`].
     pub fn cache_placement_transform(&mut self, id: u32, transform: [f64; 16]) {
         self.placement_transform_cache.insert(id, transform);
+    }
+
+    /// Read a memoized linear-placement basis curve payload by curve entity id.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn get_linear_basis_cached(
+        &self,
+        id: u32,
+    ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.linear_basis_cache
+            .iter()
+            .find(|(k, _)| *k == id)
+            .map(|(_, v)| Arc::clone(v))
+    }
+
+    /// Memoize a deterministic linear-placement basis curve payload by curve id.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub fn cache_linear_basis(
+        &mut self,
+        id: u32,
+        entry: Arc<dyn std::any::Any + Send + Sync>,
+    ) {
+        if let Some((_, slot)) = self.linear_basis_cache.iter_mut().find(|(k, _)| *k == id) {
+            *slot = entry;
+        } else {
+            self.linear_basis_cache.push((id, entry));
+        }
+    }
+
+    /// Move the linear-placement basis curve memo out of this decoder.
+    pub fn take_linear_basis_cache(
+        &mut self,
+    ) -> Vec<(u32, Arc<dyn std::any::Any + Send + Sync>)> {
+        if self.linear_basis_cache.is_empty() {
+            return Vec::new();
+        }
+        self.execution_owner.cache_changed();
+        self.execution_owner.changed();
+        std::mem::take(&mut self.linear_basis_cache)
+    }
+
+    /// Install a previously-accumulated linear-placement basis curve memo.
+    pub fn set_linear_basis_cache(
+        &mut self,
+        cache: Vec<(u32, Arc<dyn std::any::Any + Send + Sync>)>,
+    ) {
+        // Installing an empty memo into an already-empty decoder changes no
+        // cached state, so source authority stays intact.
+        if cache.is_empty() && self.linear_basis_cache.is_empty() {
+            return;
+        }
+        self.revoke_cache_authority();
+        self.execution_owner.changed();
+        self.linear_basis_cache = cache;
     }
 
     /// Get cache size

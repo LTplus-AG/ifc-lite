@@ -15,7 +15,10 @@ use crate::{ClippingProcessor, Mesh, Point3};
 /// Outcome of one grouped-cut attempt.
 pub(crate) enum GroupExecution {
     /// Batching is not provably safe; the sequential path resolves the chain.
-    Defer,
+    /// When `failed_cutter_idx` is `Some(idx)`, that specific prism failed its
+    /// single-cutter trial against `base_mesh`, so any shorter prefix still
+    /// containing that prism would fail identically.
+    Defer { failed_cutter_idx: Option<usize> },
     /// The cutter union produced nothing usable. Carries the kernel failures
     /// the attempt alone saw, for the caller to keep after its rewind.
     UnionUnavailable(Vec<BoolFailure>),
@@ -34,6 +37,7 @@ impl BooleanClippingProcessor {
     /// **Measured contract (issue #3980):** `build_cutter_union` does NOT
     /// verify that its union is watertight or manifold; the checks above are
     /// what keep a non-closed union from producing a wrong subtraction.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn execute_polygonal_group(
         &self,
         base_mesh: &Mesh,
@@ -56,15 +60,21 @@ impl BooleanClippingProcessor {
         let mut tight_min = Point3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut tight_max = Point3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
         let mut removal_bound = polygonal_removal::RemovalBound::new(base_mesh);
-        for prism in prisms {
+        let mut active_prisms: Vec<&Mesh> = Vec::with_capacity(prisms.len());
+        let mut single_result: Option<(Mesh, Vec<BoolFailure>)> = None;
+        for (idx, prism) in prisms.iter().enumerate() {
+            if !ClippingProcessor::bounds_overlap(base_mesh, prism) {
+                continue;
+            }
             // `subtract_checked` folds in the #3919 accept-gate check: a
             // rejection hands back the base UN-CUT, which would wrongly widen
             // tight_min/tight_max, so it is treated like empty/errored/degenerate.
             let Some(trial) = Self::subtract_checked(&clipper, base_mesh, prism) else {
                 let _ = clipper.take_failures();
-                return GroupExecution::Defer;
+                return GroupExecution::Defer { failed_cutter_idx: Some(idx) };
             };
-            if !clipper.take_failures().is_empty() {
+            let trial_failures = clipper.take_failures();
+            if !trial_failures.is_empty() {
                 // A diagnostic-only tear is not a default accept gate. It
                 // cannot certify a moved cutter's removal bound, either.
                 removal_bound.invalidate();
@@ -82,48 +92,41 @@ impl BooleanClippingProcessor {
                 tight_max.y.min(tmx.y),
                 tight_max.z.min(tmx.z),
             );
+            active_prisms.push(prism);
+            if active_prisms.len() == 1 {
+                single_result = Some((trial, trial_failures));
+            } else {
+                single_result = None;
+            }
         }
         let _ = clipper.take_failures();
 
-        // Every cutter is a clean partial cut: union them into ONE solid (a
-        // true CSG union, so abutting roof segments share no internal seam)
-        // and subtract once. This is what eliminates the zero-thickness seam
-        // fins that sequential subtraction leaves behind and the deep-chain
-        // MAX_BOOLEAN_DEPTH drops. `build_cutter_union` returns `None` when
-        // the primary result is empty and the fallback is empty or errors —
-        // it does not check the union for closure (issue #3980; see its doc
-        // comment for the measured contract) — so we still defer whenever no
-        // kernel produces even a nonempty result, which is the case that used
-        // to feed a broken union into the subtract and have the CSG kernel
-        // silently return the host UNCHANGED (issue #960 wall #2152: the gable-end
-        // wall rendered at full 7000 mm extrusion height).
-        let combined = match self.build_cutter_union(&clipper, prisms) {
+        if active_prisms.is_empty() {
+            return GroupExecution::Clipped {
+                mesh: base_mesh.clone(),
+                failures: Vec::new(),
+            };
+        }
+        if let Some((mesh, failures)) = single_result {
+            return GroupExecution::Clipped { mesh, failures };
+        }
+
+        // Every active cutter is a clean partial cut: union them into ONE solid
+        // (a true CSG union, so abutting roof segments share no internal seam)
+        // and subtract once.
+        let combined = match self.build_cutter_union(&clipper, &active_prisms) {
             Some(m) if !m.is_empty() => m,
             _ => {
-                // Unlike the trial-subtract probes above (whose failures the
-                // sequential path re-encounters and re-logs), the union
-                // attempt is unique to this path: its kernel failures are
-                // handed back so the caller can preserve them and record the
-                // deferral, since the sequential fallback can leave seam fins
-                // the batched subtract avoids.
                 return GroupExecution::UnionUnavailable(clipper.take_failures());
             }
         };
-        // `subtract_checked` folds in the #3919 accept-gate check: a rejected
-        // gate hands back the base UN-CUT — the same shape as "nothing to
-        // cut", which `difference_result_looks_degenerate` can't catch — so
-        // it is treated like a kernel error and defers to the sequential
-        // per-cutter path (whose own accept-gate + #635 fallback handle it).
-        // Uncaught, the full-height base used to be accepted here and the
-        // issue-#960 seam sliver silently regrew.
         let mut checked = Self::subtract_checked(&clipper, base_mesh, &combined);
         let mut cut_failures = clipper.take_failures();
         if (checked.is_none() || !cut_failures.is_empty()) && removal_bound.is_valid() {
             // #3925: a rejected or diagnostically torn cut permits one moved
             // candidate. Publish it only if its actual subtraction is clean;
             // otherwise retain the original result and its failure records.
-            let refs: Vec<&Mesh> = prisms.iter().collect();
-            let repaired = clipper.consolidate(crate::kernel::mesh_bridge::union_many(&refs));
+            let repaired = clipper.consolidate(crate::kernel::mesh_bridge::union_many(&active_prisms));
             if !repaired.is_empty() {
                 let candidate = Self::subtract_checked(&clipper, base_mesh, &repaired);
                 let candidate_failures = clipper.take_failures();
@@ -136,7 +139,7 @@ impl BooleanClippingProcessor {
             }
         }
         let Some(clipped) = checked else {
-            return GroupExecution::Defer;
+            return GroupExecution::Defer { failed_cutter_idx: None };
         };
 
         // Reject a silently under-removing union: the result must fit inside the
@@ -156,7 +159,7 @@ impl BooleanClippingProcessor {
             || rmn.y < tight_min.y - tol
             || rmn.z < tight_min.z - tol;
         if under_removed {
-            return GroupExecution::Defer;
+            return GroupExecution::Defer { failed_cutter_idx: None };
         }
         GroupExecution::Clipped {
             mesh: clipped,

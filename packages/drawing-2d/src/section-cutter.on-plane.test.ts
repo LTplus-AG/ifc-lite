@@ -106,6 +106,14 @@ describe('SectionCutter: a section on the jamb of an opening', () => {
       expect(cut({ axis: 'x', position: 1 + off, flipped: true })).toEqual([{ area: 0.2, holes: 0 }, { area: 0.2, holes: 0 }]);
     }
   });
+
+  it('a plane a few µm off the jamb cuts through the jamb\'s vertices, not a few µm beside them', () => {
+    for (const [off, flipped] of [[4e-6, false], [-4e-6, true]] as const) {
+      const { segments } = new SectionCutter({ axis: 'x', position: 1 + off, flipped }).cutSingleMesh(wallWithOpening());
+      expect(segments.length).toBeGreaterThan(0);
+      for (const { p0, p1 } of segments) expect([p0.x, p1.x]).toEqual([1, 1]);
+    }
+  });
 });
 
 describe('SectionCutter: a plan cut a hair under the sill of an opening', () => {

@@ -1095,7 +1095,7 @@ export class MergedExporter {
       // GlobalId reconciliation against earlier models; only the first local copy of a GlobalId unifies (matches Rust).
       const seenLocal = new Set<string>();
       for (const [id, guid] of localGuids) {
-        if (skipEntityIds.has(id)) continue; // already unified/deduped above
+        if (skipEntityIds.has(id) || (visibility && !visibility.included.has(id))) continue; // already unified/deduped or hidden
         const firstLocal = !seenLocal.has(guid);
         seenLocal.add(guid);
         if (!guidToFinalId.has(guid)) continue; // first occurrence — kept as-is

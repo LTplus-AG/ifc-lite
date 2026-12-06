@@ -96,7 +96,7 @@ export class PlannerGuids {
     const typeSets = this.typeSets(model);
     const seenLocal = new Set<string>();
     for (const [id, guid] of model.guids) {
-      if (model.unifiedEarlier(id)) continue;
+      if (model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
       const firstLocal = !seenLocal.has(guid);
       seenLocal.add(guid);
       if (!this.records.has(guid)) continue;

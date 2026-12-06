@@ -172,6 +172,8 @@ pub(super) struct ParentClaims {
     pub(super) separate_ids: HashSet<u32>,
     /// Occurrences a later typing rel lost to an earlier one, each with that rel's type and the rel (#12648).
     pub(super) untyped: Vec<(u32, u32, u32)>,
+    /// Winning `IFCRELDEFINESBYTYPE` final id → its type final id (avoids false type-loss warnings on same-type duplicates).
+    type_of_rel: HashMap<u32, u32>,
 }
 
 impl ParentClaims {
@@ -221,7 +223,9 @@ impl ParentClaims {
                                 if self.separate_ids.contains(&ty) {
                                     for member in redundant {
                                         strip.insert(member);
-                                        self.untyped.push((member, ty, rel));
+                                        if claimed.get(&member).and_then(|win| self.type_of_rel.get(win)) != Some(&ty) {
+                                            self.untyped.push((member, ty, rel));
+                                        }
                                     }
                                     continue;
                                 }
@@ -257,6 +261,11 @@ impl ParentClaims {
                         // Folded, its surviving members are now written: record their list claims.
                         for list_rule in rules {
                             if let Some(Side::List(members)) = read_side(&line, list_rule.claimed) {
+                                if rel_type == "IFCRELDEFINESBYTYPE" {
+                                    if let Some(Side::Single(ty)) = read_side(&line, list_rule.partner) {
+                                        self.type_of_rel.entry(owner.rel).or_insert(ty);
+                                    }
+                                }
                                 let claimed = self.claimed.entry(list_rule.inverse).or_default();
                                 claimed.extend(members.into_iter().filter(|m| !strip.contains(m)).map(|m| (m, owner.rel)));
                             }
@@ -280,6 +289,11 @@ impl ParentClaims {
         };
         for rule in rules {
             if let Some(Side::List(members)) = read_side(&line, rule.claimed) {
+                if rel_type == "IFCRELDEFINESBYTYPE" {
+                    if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
+                        self.type_of_rel.entry(rel).or_insert(ty);
+                    }
+                }
                 self.claimed.entry(rule.inverse).or_default().extend(members.into_iter().map(|m| (m, rel)));
             }
         }

@@ -20,15 +20,23 @@
  *   compared by value, so `1.`, `1.0` and `1.E0` match, as do `.5` and `0.5`;
  * - one exception to positions only: in a property set definition
  *   ({@link keyedKind}), a reference inside a list (`HasProperties`,
- *   `Quantities`) is replaced by its member's own key, in sorted SET order.
- *   A set's own record does not change when a property value is edited; its
- *   members do. A compound member (`IfcComplexProperty`,
- *   `IfcPhysicalComplexQuantity`) recurses into its own member list (sorted,
- *   folded to a fixed-size digest and memoized per acyclic node so shared DAGs
- *   stay linear in time and space, and bounded by {@link MAX_COMPOUND_DEPTH}
- *   and {@link MAX_COMPOUND_VISITS}; exceeding either budget returns `null` so
- *   unverified records stay separate rather than unifying); a property set
- *   definition's rare LIST attribute is therefore compared as a set too;
+ *   `Quantities`, `ReinforcementSectionDefinitions`) is replaced by its
+ *   member's own key. A set's own record does not change when a property value
+ *   is edited; its members do. `SET` attributes (`IfcPropertySet.HasProperties`,
+ *   `IfcElementQuantity.Quantities`, `IfcComplexProperty.HasProperties`,
+ *   `IfcPhysicalComplexQuantity.HasQuantities`, `IfcTypeObject.HasPropertySets`)
+ *   are sorted; `LIST` attributes (`IfcReinforcementDefinitionProperties`,
+ *   `IfcSoundProperties`) preserve declared order. A compound member
+ *   (`IfcComplexProperty`, `IfcPhysicalComplexQuantity`) recurses into its own
+ *   member list (sorted, folded to a fixed-size digest and memoized with its
+ *   subtree height per acyclic node so shared DAGs stay linear and depth
+ *   checks stay member-order-independent, bounded by {@link MAX_COMPOUND_DEPTH}
+ *   and {@link MAX_COMPOUND_VISITS}; exceeding either budget or encountering an
+ *   overflowing non-finite REAL returns `null` so unverified records stay
+ *   separate rather than unifying);
+ * - the top-level `GlobalId` (attribute 0 of any `IfcRoot` subtype) is left
+ *   out of the key because GlobalId lookup already matched the candidate and a
+ *   re-stamped copy's source bytes still carry its original GlobalId;
  * - a type object's own property sets (`HasPropertySets`) are part of its
  *   content: each is replaced by the set's key, members (and any nested
  *   compound properties/quantities) included, and sorted. An edited type
@@ -48,6 +56,7 @@
 
 import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { isRootedType } from './merged-guid.js';
 import { isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
 import { stepRecordHead } from './step-record-frame.js';
 
@@ -62,7 +71,7 @@ const MAX_COMPOUND_VISITS = 512;
 
 interface CompoundWalk {
   ancestors: number[];
-  memo: Map<number, string>;
+  memo: Map<number, { digest: string; height: number }>;
   visits: number;
   unverified: boolean;
 }
@@ -71,11 +80,13 @@ const isDigit = (code: number) => code >= 0x30 && code <= 0x39;
 const isWordCode = (code: number) => isDigit(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
 
 /**
- * Which references a record keys by content: none, every list member of a
- * property set definition, a nested compound property/quantity's list members,
- * or a type object's `HasPropertySets`.
+ * Which references a record keys by content: none, unordered SET members of
+ * `IfcPropertySet`/`IfcQuantitySet`, ordered LIST members of other property
+ * set definitions (`IfcReinforcementDefinitionProperties`, `IfcSoundProperties`),
+ * a nested compound property/quantity's SET members, or a type object's
+ * `HasPropertySets`.
  */
-type Keyed = 'none' | 'members' | 'compound' | 'typeSets';
+type Keyed = 'none' | 'members' | 'orderedMembers' | 'compound' | 'typeSets';
 const keyedKinds = new Map<string, Keyed>();
 /** `HasPropertySets`, IfcTypeObject's sixth attribute in every schema. */
 export const HAS_PROPERTY_SETS = 5;
@@ -85,7 +96,8 @@ function keyedKind(typeUpper: string): Keyed {
   let known = keyedKinds.get(typeUpper);
   if (known === undefined) {
     const chain = getInheritanceChainAcrossSchemas(typeUpper);
-    known = chain.includes('IfcPropertySetDefinition') ? 'members'
+    known = chain.includes('IfcPropertySet') || chain.includes('IfcQuantitySet') ? 'members'
+      : chain.includes('IfcPropertySetDefinition') ? 'orderedMembers'
       : chain.includes('IfcComplexProperty') || chain.includes('IfcPhysicalComplexQuantity') ? 'compound'
       : chain.includes('IfcTypeObject') ? 'typeSets'
       : 'none';
@@ -95,7 +107,10 @@ function keyedKind(typeUpper: string): Keyed {
 }
 
 /** IfcPropertySetDefinition and its subtypes. Rust: `IfcType::is_subtype_of(IfcPropertySetDefinition)`. */
-export const isPropertySetDefinition = (typeUpper: string): boolean => keyedKind(typeUpper) === 'members';
+export const isPropertySetDefinition = (typeUpper: string): boolean => {
+  const kind = keyedKind(typeUpper);
+  return kind === 'members' || kind === 'orderedMembers';
+};
 /** IfcTypeObject and its subtypes. Rust: `IfcType::is_subtype_of(IfcTypeObject)`. */
 export const isTypeObject = (typeUpper: string): boolean => keyedKind(typeUpper) === 'typeSets';
 
@@ -112,14 +127,18 @@ function numberAt(record: string, i: number): number {
   return next === 0x2c || next === 0x29 || isStepSpaceCode(next) || (next === 0x2f && record.charCodeAt(end + 1) === 0x2a) ? end : -1;
 }
 
-/** Keep integer digits exact; REAL tokens retain the STEP reader's binary64 semantics. */
-function numberKey(token: string): string {
+/** Keep integer digits exact; finite REAL tokens retain binary64 semantics, non-finite marks unverified. */
+function numberKey(token: string, walk: CompoundWalk): string {
   if (!/[.Ee]/.test(token)) {
     const digits = token.replace(/^[+-]?0*/, '');
     if (!digits) return '0';
     return token.startsWith('-') ? '-' + digits : digits;
   }
   const value = Number(token);
+  if (!Number.isFinite(value)) {
+    walk.unverified = true;
+    return '';
+  }
   // Shortest float formatting can differ from the integer represented (e.g. 2^60).
   if (Number.isInteger(value) && !Number.isSafeInteger(value)) return BigInt(value).toString();
   return String(value);
@@ -142,52 +161,61 @@ function recordId(record: string): number | undefined {
  */
 export function stepContentKey(record: string, member: (id: number) => string | undefined): string | null {
   const head = stepRecordHead(record);
-  const keyed = head === null ? 'none' : keyedKind(record.slice(head.typeStart, head.typeEnd).toUpperCase());
+  const typeUpper = head === null ? '' : record.slice(head.typeStart, head.typeEnd).toUpperCase();
+  const keyed = head === null ? 'none' : keyedKind(typeUpper);
   const walk: CompoundWalk = { ancestors: [], memo: new Map(), visits: 0, unverified: false };
   if (keyed === 'compound') {
     const id = recordId(record);
     if (id !== undefined) walk.ancestors.push(id);
   }
-  const { key } = normalise(record, member, keyed, false, walk);
+  const { key } = normalise(record, member, keyed, head !== null && isRootedType(typeUpper), walk);
   return walk.unverified ? null : key;
 }
 
-/** A property-set or compound member's key: recurses into compound properties/quantities with memoized digests and cycle/depth/visit bounds. */
+/** A property-set or compound member's key: recurses into compound properties/quantities with height-checked memoized digests. */
 function memberKey(
   id: number,
   text: string,
   member: (id: number) => string | undefined,
   walk: CompoundWalk,
-): { key: string | undefined; cyclic: boolean } {
+): { key: string | undefined; cyclic: boolean; height: number } {
   const head = stepRecordHead(text);
   const kind = head === null ? 'none' : keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase());
-  if (kind !== 'compound') return { key: normalise(text, member, 'none', false, walk).key, cyclic: false };
-  if (walk.ancestors.includes(id)) return { key: undefined, cyclic: true };
+  if (kind !== 'compound') return { key: normalise(text, member, 'none', false, walk).key, cyclic: false, height: 0 };
+  if (walk.ancestors.includes(id)) return { key: undefined, cyclic: true, height: 0 };
   const cached = walk.memo.get(id);
-  if (cached !== undefined) return { key: cached, cyclic: false };
+  if (cached !== undefined) {
+    if (walk.ancestors.length + cached.height > MAX_COMPOUND_DEPTH) {
+      walk.unverified = true;
+      return { key: undefined, cyclic: false, height: 0 };
+    }
+    return { key: cached.digest, cyclic: false, height: cached.height };
+  }
   if (walk.ancestors.length >= MAX_COMPOUND_DEPTH || walk.visits >= MAX_COMPOUND_VISITS) {
     walk.unverified = true;
-    return { key: undefined, cyclic: false };
+    return { key: undefined, cyclic: false, height: 0 };
   }
   walk.visits++;
   walk.ancestors.push(id);
-  let child: { key: string; cyclic: boolean };
+  let child: { key: string; cyclic: boolean; maxChildHeight: number };
   try {
     child = normalise(text, member, 'compound', false, walk);
   } finally {
     walk.ancestors.pop();
   }
-  if (walk.unverified) return { key: undefined, cyclic: child.cyclic };
+  if (walk.unverified) return { key: undefined, cyclic: child.cyclic, height: 0 };
+  const height = 1 + child.maxChildHeight;
   const digest = `~${deterministicGlobalId(child.key)}`;
-  if (!child.cyclic) walk.memo.set(id, digest);
-  return { key: digest, cyclic: child.cyclic };
+  if (!child.cyclic) walk.memo.set(id, { digest, height });
+  return { key: digest, cyclic: child.cyclic, height };
 }
 
 /** A type's property set as its key, GlobalId left out, members included; undefined for anything else. */
 function typeSetKey(text: string, member: (id: number) => string | undefined, walk: CompoundWalk): string | undefined {
   const head = stepRecordHead(text);
-  return head !== null && keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase()) === 'members'
-    ? normalise(text, member, 'members', true, walk).key
+  const kind = head === null ? 'none' : keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase());
+  return kind === 'members' || kind === 'orderedMembers'
+    ? normalise(text, member, kind, true, walk).key
     : undefined;
 }
 
@@ -197,14 +225,17 @@ function normalise(
   keyed: Keyed,
   withoutGlobalId: boolean,
   walk: CompoundWalk,
-): { key: string; cyclic: boolean } {
+): { key: string; cyclic: boolean; maxChildHeight: number } {
   let out = '';
   let depth = 0;
-  let set: string[] | undefined; // a keyed member list, sorted when it closes
+  let set: string[] | undefined; // a keyed SET member list, sorted when it closes
   let setStart = 0;
   let attribute = 0;
   let cyclic = false;
-  const keyedHere = () => keyed === 'members' || keyed === 'compound' ? depth >= 2 : keyed === 'typeSets' && depth >= 2 && attribute === HAS_PROPERTY_SETS;
+  let maxChildHeight = 0;
+  const keyedHere = () => keyed === 'members' || keyed === 'orderedMembers' || keyed === 'compound'
+    ? depth >= 2
+    : keyed === 'typeSets' && depth >= 2 && attribute === HAS_PROPERTY_SETS;
   for (let i = 0; i < record.length && !walk.unverified;) {
     const code = record.charCodeAt(i);
     const past = skipStepTrivia(record, i);
@@ -235,6 +266,7 @@ function normalise(
           } else {
             const resolved = memberKey(id, text, member, walk);
             if (resolved.cyclic) cyclic = true;
+            if (resolved.height > maxChildHeight) maxChildHeight = resolved.height;
             key = resolved.key;
           }
         }
@@ -243,7 +275,7 @@ function normalise(
     } else {
       const end = numberAt(record, i);
       if (end !== -1) {
-        out += numberKey(record.slice(i, end));
+        out += numberKey(record.slice(i, end), walk);
         i = end;
       } else if (set !== undefined && depth === 2 && (code === 0x2c || code === 0x29)) { // a SET member ends
         set.push(out.slice(setStart));
@@ -255,7 +287,7 @@ function normalise(
         }
         i++;
       } else {
-        if (code === 0x28 && ++depth === 2 && keyedHere()) {
+        if (code === 0x28 && ++depth === 2 && keyedHere() && keyed !== 'orderedMembers') {
           set = [];
           setStart = out.length + 1;
         } else if (code === 0x29) depth--;
@@ -265,5 +297,5 @@ function normalise(
       }
     }
   }
-  return { key: out, cyclic };
+  return { key: out, cyclic, maxChildHeight };
 }

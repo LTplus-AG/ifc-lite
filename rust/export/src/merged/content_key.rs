@@ -18,15 +18,23 @@
 //!   `0.5`;
 //! - one exception to positions only: in a property set definition
 //!   ([`keyed_kind`]), a reference inside a list (`HasProperties`,
-//!   `Quantities`) is replaced by its member's own key, in sorted SET order.
-//!   A set's own record does not change when a property value is edited; its
-//!   members do. A compound member (`IfcComplexProperty`,
-//!   `IfcPhysicalComplexQuantity`) recurses into its own member list (sorted,
-//!   folded to a fixed-size digest and memoized per acyclic node so shared DAGs
-//!   stay linear in time and space, and bounded by [`MAX_COMPOUND_DEPTH`] and
-//!   [`MAX_COMPOUND_VISITS`]; exceeding either budget returns `None` so
-//!   unverified records stay separate rather than unifying); a property set
-//!   definition's rare LIST attribute is therefore compared as a set too;
+//!   `Quantities`, `ReinforcementSectionDefinitions`) is replaced by its
+//!   member's own key. A set's own record does not change when a property value
+//!   is edited; its members do. `SET` attributes (`IfcPropertySet.HasProperties`,
+//!   `IfcElementQuantity.Quantities`, `IfcComplexProperty.HasProperties`,
+//!   `IfcPhysicalComplexQuantity.HasQuantities`, `IfcTypeObject.HasPropertySets`)
+//!   are sorted; `LIST` attributes (`IfcReinforcementDefinitionProperties`,
+//!   `IfcSoundProperties`) preserve declared order. A compound member
+//!   (`IfcComplexProperty`, `IfcPhysicalComplexQuantity`) recurses into its own
+//!   member list (sorted, folded to a fixed-size digest and memoized with its
+//!   subtree height per acyclic node so shared DAGs stay linear and depth
+//!   checks stay member-order-independent, bounded by [`MAX_COMPOUND_DEPTH`]
+//!   and [`MAX_COMPOUND_VISITS`]; exceeding either budget or encountering an
+//!   unrepresentable REAL returns `None` so unverified records stay separate
+//!   rather than unifying);
+//! - the top-level `GlobalId` (attribute 0 of any `IfcRoot` subtype) is left
+//!   out of the key because GlobalId lookup already matched the candidate and a
+//!   re-stamped copy's source bytes still carry its original GlobalId;
 //! - a type object's own property sets (`HasPropertySets`) are part of its
 //!   content: each is replaced by the set's key, members (and any nested
 //!   compound properties/quantities) included, and sorted. An edited type
@@ -64,7 +72,7 @@ const MAX_COMPOUND_VISITS: usize = 512;
 #[derive(Default)]
 struct CompoundWalk {
     ancestors: Vec<u32>,
-    memo: HashMap<u32, String>,
+    memo: HashMap<u32, (String, usize)>,
     visits: usize,
     unverified: bool,
 }
@@ -72,13 +80,16 @@ struct CompoundWalk {
 /// Resolves a local id to its record's source bytes, in the same model.
 pub(super) type Members<'m> = &'m dyn Fn(u32) -> Option<&'m [u8]>;
 
-/// Which references a record keys by content: none, every list member of a
-/// property set definition, a nested compound property/quantity's list members,
-/// or a type object's `HasPropertySets`.
+/// Which references a record keys by content: none, unordered SET members of
+/// `IfcPropertySet`/`IfcQuantitySet`, ordered LIST members of other property
+/// set definitions (`IfcReinforcementDefinitionProperties`, `IfcSoundProperties`),
+/// a nested compound property/quantity's SET members, or a type object's
+/// `HasPropertySets`.
 #[derive(Clone, Copy, PartialEq)]
 enum Keyed {
     None,
     Members,
+    OrderedMembers,
     Compound,
     TypeSets,
 }
@@ -91,8 +102,10 @@ pub(in crate::merged) const HAS_PROPERTY_SETS: usize = 5;
 /// the enum's parents.
 fn keyed_kind(keyword: &str) -> Keyed {
     let ty = IfcType::from_str(keyword);
-    if ty.is_subtype_of(IfcType::IfcPropertySetDefinition) {
+    if ty.is_subtype_of(IfcType::IfcPropertySet) || ty.is_subtype_of(IfcType::IfcQuantitySet) {
         Keyed::Members
+    } else if ty.is_subtype_of(IfcType::IfcPropertySetDefinition) {
+        Keyed::OrderedMembers
     } else if ty.is_subtype_of(IfcType::IfcComplexProperty) || ty.is_subtype_of(IfcType::IfcPhysicalComplexQuantity) {
         Keyed::Compound
     } else if ty.is_subtype_of(IfcType::IfcTypeObject) {
@@ -104,74 +117,84 @@ fn keyed_kind(keyword: &str) -> Keyed {
 
 /// Whether a reference at `depth` in attribute `attribute` is keyed by content.
 fn keys(keyed: Keyed, depth: i32, attribute: usize) -> bool {
-    depth >= 2 && (matches!(keyed, Keyed::Members | Keyed::Compound) || (keyed == Keyed::TypeSets && attribute == HAS_PROPERTY_SETS))
+    depth >= 2 && (matches!(keyed, Keyed::Members | Keyed::OrderedMembers | Keyed::Compound)
+        || (keyed == Keyed::TypeSets && attribute == HAS_PROPERTY_SETS))
 }
 
 /// The content key of one STEP record (`#n=TYPE(...);`), normalised as the
 /// module doc says, or `None` if a compound member graph exceeded the depth or
-/// expansion budget and could not be verified. `members` resolves the members
-/// a property set definition or a type keys, in the same model.
+/// expansion budget (or held an unrepresentable REAL) and could not be verified.
+/// `members` resolves the members a property set definition or a type keys, in
+/// the same model.
 pub(super) fn content_key(record: &[u8], members: Members<'_>) -> Option<String> {
     let parsed = StepRecord::parse(record);
-    let keyed = parsed.as_ref().and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
+    let keyword = parsed.as_ref().and_then(|r| r.keyword());
+    let keyed = keyword.map_or(Keyed::None, keyed_kind);
+    let without_global_id = keyword.is_some_and(|kw| super::is_rooted_entity_type(&kw.to_ascii_uppercase()));
     let mut walk = CompoundWalk::default();
     if keyed == Keyed::Compound {
         if let Some(id) = parsed.and_then(|r| r.id()) {
             walk.ancestors.push(id);
         }
     }
-    let (key, _) = normalise_with(record, members, keyed, false, &mut walk);
+    let (key, _, _) = normalise_with(record, members, keyed, without_global_id, &mut walk);
     (!walk.unverified).then_some(key)
 }
 
 /// A property-set or compound member's key: recurses into compound
-/// properties/quantities with memoized digests and cycle/depth/visit bounds.
-fn member_key(id: u32, record: &[u8], members: Members<'_>, walk: &mut CompoundWalk) -> (Option<String>, bool) {
+/// properties/quantities with height-checked memoized digests.
+fn member_key(id: u32, record: &[u8], members: Members<'_>, walk: &mut CompoundWalk) -> (Option<String>, bool, usize) {
     let kind = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
     if kind != Keyed::Compound {
-        return (Some(normalise_with(record, members, Keyed::None, false, walk).0), false);
+        return (Some(normalise_with(record, members, Keyed::None, false, walk).0), false, 0);
     }
     if walk.ancestors.contains(&id) {
-        return (None, true);
+        return (None, true, 0);
     }
-    if let Some(cached) = walk.memo.get(&id) {
-        return (Some(cached.clone()), false);
+    if let Some((cached, height)) = walk.memo.get(&id) {
+        if walk.ancestors.len() + *height > MAX_COMPOUND_DEPTH {
+            walk.unverified = true;
+            return (None, false, 0);
+        }
+        return (Some(cached.clone()), false, *height);
     }
     if walk.ancestors.len() >= MAX_COMPOUND_DEPTH || walk.visits >= MAX_COMPOUND_VISITS {
         walk.unverified = true;
-        return (None, false);
+        return (None, false, 0);
     }
     walk.visits += 1;
     walk.ancestors.push(id);
-    let (raw, child_cyclic) = normalise_with(record, members, Keyed::Compound, false, walk);
+    let (raw, child_cyclic, max_child_height) = normalise_with(record, members, Keyed::Compound, false, walk);
     walk.ancestors.pop();
     if walk.unverified {
-        return (None, child_cyclic);
+        return (None, child_cyclic, 0);
     }
+    let height = 1 + max_child_height;
     let digest = format!("~{}", deterministic(&raw));
     if !child_cyclic {
-        walk.memo.insert(id, digest.clone());
+        walk.memo.insert(id, (digest.clone(), height));
     }
-    (Some(digest), child_cyclic)
+    (Some(digest), child_cyclic, height)
 }
 
 /// A type's property set as its key, GlobalId left out, members included;
 /// `None` for anything else.
 fn type_set_key(record: &[u8], members: Members<'_>, walk: &mut CompoundWalk) -> Option<String> {
     let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
-    (keyed == Keyed::Members).then(|| normalise_with(record, members, Keyed::Members, true, walk).0)
+    matches!(keyed, Keyed::Members | Keyed::OrderedMembers)
+        .then(|| normalise_with(record, members, keyed, true, walk).0)
 }
 
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_global_id: bool, walk: &mut CompoundWalk) -> (String, bool) {
+fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_global_id: bool, walk: &mut CompoundWalk) -> (String, bool, usize) {
     // Lossy, as the TypeScript twin decodes the source as UTF-8.
     let text = String::from_utf8_lossy(record);
     let bytes = text.as_bytes();
-    let (mut out, mut depth, mut i, mut cyclic) = (String::with_capacity(bytes.len()), 0i32, 0usize, false);
-    // A keyed member list, sorted when it closes.
+    let (mut out, mut depth, mut i, mut cyclic, mut max_child_height) = (String::with_capacity(bytes.len()), 0i32, 0usize, false, 0usize);
+    // A keyed SET member list, sorted when it closes.
     let (mut set, mut set_start, mut attribute): (Option<Vec<String>>, usize, usize) = (None, 0, 0);
     while i < bytes.len() && !walk.unverified {
         let byte = bytes[i];
@@ -202,8 +225,9 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
                 let key = if keyed == Keyed::TypeSets {
                     type_set_key(member, members, walk)
                 } else {
-                    let (resolved, child_cyclic) = member_key(id, member, members, walk);
+                    let (resolved, child_cyclic, height) = member_key(id, member, members, walk);
                     cyclic |= child_cyclic;
+                    max_child_height = max_child_height.max(height);
                     resolved
                 };
                 match key {
@@ -219,13 +243,11 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
             match number {
                 StepNumber::Integer(n) => { let _ = write!(out, "{n}"); }
                 StepNumber::Real(0.0) => out.push('0'),
+                StepNumber::Real(r) if !r.is_finite() => { walk.unverified = true; }
                 // A shortest float spelling can differ from the exact integer it represents.
                 StepNumber::Real(r) if r.abs() >= (1_u64 << 53) as f64 => { let _ = write!(out, "{r:.0}"); }
                 StepNumber::Real(r) => { let _ = write!(out, "{r}"); }
-                StepNumber::Unrepresentable(raw) => {
-                    let r = text[i..i + raw.len()].parse::<f64>().unwrap_or(f64::NAN);
-                    let _ = write!(out, "{r}");
-                }
+                StepNumber::Unrepresentable(_) => { walk.unverified = true; }
             }
             i += len;
         } else if let Some(items) = set.as_mut().filter(|_| depth == 2 && matches!(byte, b',' | b')')) {
@@ -243,7 +265,7 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
             match byte {
                 b'(' => {
                     depth += 1;
-                    if depth == 2 && keys(keyed, depth, attribute) {
+                    if depth == 2 && keys(keyed, depth, attribute) && keyed != Keyed::OrderedMembers {
                         set = Some(Vec::new());
                         set_start = out.len() + 1;
                     }
@@ -257,7 +279,7 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
             i += ch.len_utf8();
         }
     }
-    (out, cyclic)
+    (out, cyclic, max_child_height)
 }
 
 #[cfg(test)]

@@ -65,6 +65,9 @@ fn keyed_kinds_are_the_property_set_definitions_compounds_and_types() {
     for ty in ["IFCPROPERTYSET", "IFCELEMENTQUANTITY"] {
         assert!(keyed_kind(ty) == Keyed::Members, "{ty}");
     }
+    for ty in ["IFCREINFORCEMENTDEFINITIONPROPERTIES", "IFCSOUNDPROPERTIES"] {
+        assert!(keyed_kind(ty) == Keyed::OrderedMembers, "{ty}");
+    }
     for ty in ["IFCCOMPLEXPROPERTY", "IFCPHYSICALCOMPLEXQUANTITY"] {
         assert!(keyed_kind(ty) == Keyed::Compound, "{ty}");
     }
@@ -158,4 +161,56 @@ fn compound_properties_and_quantities_recurse_with_cycle_and_depth_bounds() {
     chain.push((41, "#41=IFCPROPERTYSINGLEVALUE('Deep',$,IFCLABEL('v'),$);".to_owned()));
     let deep_members = |id: u32| chain.iter().find(|(n, _)| *n == id).map(|(_, line)| line.as_bytes());
     assert_eq!(content_key(b"#92=IFCPROPERTYSET('g',$,'Pset_Deep',$,(#1));", &deep_members), None);
+}
+
+#[test]
+fn ordered_property_set_definitions_preserve_list_order() {
+    let sections: [(u32, &[u8]); 2] = [
+        (20, b"#20=IFCSECTIONREINFORCEMENTPROPERTIES(0.,10.,$,$,.NOTDEFINED.,(#99));"),
+        (21, b"#21=IFCSECTIONREINFORCEMENTPROPERTIES(10.,20.,$,$,.NOTDEFINED.,(#99));"),
+    ];
+    let members = |id: u32| sections.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
+    let rdp = |list: &str| {
+        content_key(
+            format!("#30=IFCREINFORCEMENTDEFINITIONPROPERTIES('g',$,'R',$,'Desc',{list});").as_bytes(),
+            &members,
+        )
+        .unwrap()
+    };
+    assert_eq!(rdp("(#20,#21)"), rdp("(#20,#21)"));
+    assert_ne!(rdp("(#20,#21)"), rdp("(#21,#20)"), "ReinforcementSectionDefinitions is an ordered LIST");
+}
+
+#[test]
+fn non_finite_reals_return_none_and_root_global_id_is_excluded_for_rooted_records_only() {
+    assert_eq!(content_key(b"#7=IFCDOOR('g',$,'D',$,$,$,$,$,1.E400,0.9);", &|_| None), None);
+    assert_eq!(content_key(b"#7=IFCDOOR('g',$,'D',$,$,$,$,$,2.E400,0.9);", &|_| None), None);
+    assert_eq!(
+        key("#6=IFCWALL('g1',$,'Wall',$,$,#9,$,'W-1',.STANDARD.);"),
+        key("#6=IFCWALL('g2',$,'Wall',$,$,#9,$,'W-1',.STANDARD.);"),
+        "root GlobalId is excluded for IfcRoot subtypes",
+    );
+    assert_ne!(
+        key("#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('v'),$);"),
+        key("#20=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('v'),$);"),
+        "attribute 0 is preserved for non-rooted records",
+    );
+}
+
+#[test]
+fn depth_limit_on_shared_compound_is_member_order_independent() {
+    // #50 has height 1; #1 -> ... -> #32 -> #50 has height 33 (> MAX_COMPOUND_DEPTH = 32);
+    // #2 -> ... -> #32 -> #50 has height 32 (exactly at the limit).
+    let mut nodes: Vec<(u32, String)> = (1..=31u32)
+        .map(|n| (n, format!("#{n}=IFCCOMPLEXPROPERTY('L{n}',$,'U',(#{}));", n + 1)))
+        .collect();
+    nodes.push((32, "#32=IFCCOMPLEXPROPERTY('L32',$,'U',(#50));".to_owned()));
+    nodes.push((50, "#50=IFCCOMPLEXPROPERTY('Shared',$,'U',(#99));".to_owned()));
+    nodes.push((99, "#99=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v'),$);".to_owned()));
+    let members = |id: u32| nodes.iter().find(|(n, _)| *n == id).map(|(_, line)| line.as_bytes());
+    let pset = |list: &str| content_key(format!("#90=IFCPROPERTYSET('g',$,'Pset_Depth',$,{list});").as_bytes(), &members);
+    assert_eq!(pset("(#50,#1)"), None, "cached height check rejects depth 33 even when #50 is visited first");
+    assert_eq!(pset("(#1,#50)"), None, "uncached walk also rejects depth 33");
+    assert!(pset("(#50,#2)").is_some(), "height 32 succeeds when #50 is visited first");
+    assert_eq!(pset("(#50,#2)"), pset("(#2,#50)"), "height 32 produces the same key in both member orders");
 }

@@ -585,8 +585,111 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const walls = linesOf(content, 'IFCWALL');
     expect(walls).toHaveLength(3);
     expect(walls.filter(l => l.includes("'Wall (edited)'"))).toHaveLength(1);
+    const wallGuids = walls.map(l => /'([^']{22})'/.exec(l)?.[1]);
+    expect(new Set(wallGuids).size).toBe(3);
+    expect(wallGuids.filter(g => g === WALL)).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([
       `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
     ]);
+  });
+
+  it('preserves LIST order for IfcReinforcementDefinitionProperties and keeps non-finite REALs apart', async () => {
+    const rdpGuid = guid('rdplist');
+    const withRdp = (tag: string, list: string) => [
+      ...building(tag),
+      '#20=IFCSECTIONREINFORCEMENTPROPERTIES(0.,10.,$,$,.NOTDEFINED.,(#22));',
+      '#21=IFCSECTIONREINFORCEMENTPROPERTIES(10.,20.,$,$,.NOTDEFINED.,(#22));',
+      "#22=IFCREINFORCEMENTBARPROPERTIES('B',1.,'S',$,$,$);",
+      `#30=IFCREINFORCEMENTDEFINITIONPROPERTIES('${rdpGuid}',$,'R',$,'Desc',${list});`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rrd${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const reversed = await merge([await model('a', withRdp('a', '(#20,#21)')), await model('b', withRdp('b', '(#21,#20)'))]);
+    expect(linesOf(reversed.content, 'IFCREINFORCEMENTDEFINITIONPROPERTIES')).toHaveLength(2);
+    expect(keptApart(reversed.warnings).some(w => w.includes(rdpGuid))).toBe(true);
+    const identical = await merge([await model('a', withRdp('a', '(#20,#21)')), await model('b', withRdp('b', '(#20,#21)'))]);
+    expect(linesOf(identical.content, 'IFCREINFORCEMENTDEFINITIONPROPERTIES')).toHaveLength(1);
+    expect(keptApart(identical.warnings)).toEqual([]);
+
+    const inf = await merge([
+      await model('a', building('a', '$', { door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,1.E400,0.9,.DOOR.,$,$);` })),
+      await model('b', building('b', '$', { door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.E400,0.9,.DOOR.,$,$);` })),
+    ]);
+    expect(linesOf(inf.content, 'IFCDOOR')).toHaveLength(2);
+    expect(keptApart(inf.warnings).some(w => w.includes(DOOR))).toBe(true);
+  });
+
+  it('unifies when re-merging a kept-apart copy under its minted GlobalId', async () => {
+    const first = await merge([
+      await model('a', building('a')),
+      await model('b', building('b', '$', { wallName: 'Wall (edited)' })),
+    ]);
+    const editedLine = linesOf(first.content, 'IFCWALL').find(l => l.includes("'Wall (edited)'"))!;
+    const minted = /'([^']{22})'/.exec(editedLine)![1];
+    expect(minted).not.toBe(WALL);
+
+    const firstLines = first.content.split('\n').filter(l => /^#\d+=/.test(l));
+    const c = building('c', '$', { wallName: 'Wall (edited)' });
+    c[5] = `#6=IFCWALL('${minted}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`;
+    const remerged = await merge([await model('ab', firstLines), await model('c', c)]);
+    expect(linesOf(remerged.content, 'IFCWALL')).toHaveLength(2);
+    expect(keptApart(remerged.warnings)).toEqual([]);
+  });
+
+  it('enforces the compound depth limit identically regardless of member order', async () => {
+    const psetGuid = guid('psetbound');
+    const make = (tag: string, list: string) => [
+      ...building(tag),
+      ...Array.from({ length: 31 }, (_, i) => `#${20 + i}=IFCCOMPLEXPROPERTY('L${20 + i}',$,'U',(#${21 + i}));`),
+      "#51=IFCCOMPLEXPROPERTY('L51',$,'U',(#60));",
+      "#60=IFCCOMPLEXPROPERTY('Shared',$,'U',(#61));",
+      "#61=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v'),$);",
+      `#70=IFCPROPERTYSET('${psetGuid}',$,'Pset_Depth',$,${list});`,
+      `#71=IFCRELDEFINESBYPROPERTIES('${guid(`rdp${tag}`)}',$,$,$,(#6),#70);`,
+    ];
+    const overA = await merge([await model('a', make('a', '(#60,#20)')), await model('b', make('b', '(#60,#20)'))]);
+    const overB = await merge([await model('a', make('a', '(#20,#60)')), await model('b', make('b', '(#60,#20)'))]);
+    expect(linesOf(overA.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(linesOf(overB.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    const ok = await merge([await model('a', make('a', '(#60,#21)')), await model('b', make('b', '(#21,#60)'))]);
+    expect(linesOf(ok.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(ok.warnings)).toEqual([]);
+  });
+
+  it('strips a duplicate typing rel for the same edited type without emitting a false untyped warning', async () => {
+    const wtGuid = guid('walltype');
+    const w2Guid = guid('wall2');
+    const a = [
+      ...building('a'),
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdta')}',$,$,$,(#6),#40);`,
+    ];
+    const editedWithW2 = (tag: string) => [
+      ...building(tag),
+      `#10=IFCWALL('${w2Guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rc2${tag}`)}',$,$,$,(#10),#4);`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid(`rdt${tag}`)}',$,$,$,(#10),#40);`,
+    ];
+    const { content, warnings } = await merge([
+      await model('a', a),
+      await model('b', editedWithW2('b')),
+      await model('c', editedWithW2('c')),
+    ]);
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(2);
+    expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
+  });
+
+  it('does not let a hidden local duplicate block a visible copy from unifying under visibleOnly', async () => {
+    const b = building('b');
+    b[5] = `#6=IFCWALL('${WALL}',$,'Hidden Dup',$,$,$,$,'W-H',.STANDARD.);`;
+    b[7] = `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb')}',$,$,$,(#6,#9,#7),#4);`;
+    b.push(`#9=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`);
+    const { content, warnings } = await merge(
+      [await model('a', building('a')), await model('b', b)],
+      { visibleOnly: true, hiddenEntityIdsByModel: new Map([['b', new Set([6])]]) },
+    );
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
   });
 });

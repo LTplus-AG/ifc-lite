@@ -10,12 +10,7 @@
  * unified across two models is named by both models' rels, and where IFC
  * bounds the inverse those rels fill to one (`SET [0:1]`), the output breaks
  * it. {@link inverseRules} lists those inverses per output schema, and
- * {@link claimInverses} is the one pass that keeps each of them to one.
- *
- * Split out of {@link ../merged-exporter.ts} (kept under its module-size
- * budget) rather than duplicated: `findEntitiesByType`/`extractStepAttribute`
- * stay the single source of truth in `MergedExporter` and are passed in here,
- * so this file has no data-model logic of its own to drift from it.
+ * {@link claimInverses} keeps each of them to one.
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -140,6 +135,7 @@ export class InverseClaims {
   readonly unfolded = new Map<number, number>();
   readonly separateIds = new Set<number>(); // final ids planned for separate emission across models
   readonly untyped: Array<[number, number, number]> = []; // occurrence a later typing rel lost, its type, the rel (#12648)
+  readonly typeOfRel = new Map<number, number>(); // winning IFCRELDEFINESBYTYPE final id → its type final id
 
   /** `only` narrows the claimed relationship types (the #5725 drop planner's view). */
   constructor(outputSchema: IfcSchemaVersion, only: (relType: string) => boolean = () => true) {
@@ -154,19 +150,13 @@ export class InverseClaims {
 
   releaseOmitted(omitted: ReadonlySet<number>): void {
     const revived = new Set<number>();
-    for (const [rel, fold] of this.folds) {
-      if (omitted.has(rel) && fold.ids.some(id => !omitted.has(id))) revived.add(rel);
-    }
+    for (const [rel, fold] of this.folds) if (omitted.has(rel) && fold.ids.some(id => !omitted.has(id))) revived.add(rel);
     for (const members of this.members.values()) {
-      for (const [member, rel] of members) {
-        if (omitted.has(rel) && !revived.has(rel)) members.delete(member);
-      }
+      for (const [member, rel] of members) if (omitted.has(rel) && !revived.has(rel)) members.delete(member);
     }
     for (const owners of this.owners.values()) {
-      for (const [id, owner] of owners) {
-        // A later fold can still supply a missing required list member.
-        if (omitted.has(owner.rel) && !owner.foldable) owners.delete(id);
-      }
+      // A later fold can still supply a missing required list member.
+      for (const [id, owner] of owners) if (omitted.has(owner.rel) && !owner.foldable) owners.delete(id);
     }
   }
 
@@ -271,7 +261,10 @@ export function claimInverses(
           const typeId = typeRef === undefined ? undefined : finalId(typeRef);
           if (typeId !== undefined && claims.separateIds.has(typeId)) {
             const rel = finalId(relId);
-            for (const ref of redundant) claims.untyped.push([finalId(ref), typeId, rel]);
+            for (const ref of redundant) {
+              const occ = finalId(ref);
+              if (claims.typeOfRel.get(claimedIds.get(occ)!) !== typeId) claims.untyped.push([occ, typeId, rel]);
+            }
           }
           if (redundant.length > 0 && redundant.length === members.length) skip = true;
         } else {
@@ -289,20 +282,18 @@ export function claimInverses(
         if (skip) break;
       }
       if (fold !== undefined) claims.fold(fold.owner, fold.ids);
-      if (skip && fold === undefined) {
-        skipEntityIds.add(relId);
-        continue;
-      }
+      if (skip && fold === undefined) { skipEntityIds.add(relId); continue; }
       // Kept, or folded into its owner: either way its surviving members are now written.
       for (const rule of rules) {
         if (!sides.get(rule.claimed)?.list) continue;
-        const members = claims.membersOf(rule.inverse);
-        for (const ref of live(rule.claimed)) members.set(finalId(ref), fold?.owner.rel ?? finalId(relId));
+        const members = claims.membersOf(rule.inverse), winRel = fold?.owner.rel ?? finalId(relId);
+        if (relType === 'IFCRELDEFINESBYTYPE') {
+          const t = sides.get(rule.partner)?.refs[0];
+          if (t !== undefined && !claims.typeOfRel.has(winRel)) claims.typeOfRel.set(winRel, finalId(t));
+        }
+        for (const ref of live(rule.claimed)) members.set(finalId(ref), winRel);
       }
-      if (skip) {
-        skipEntityIds.add(relId);
-        continue;
-      }
+      if (skip) { skipEntityIds.add(relId); continue; }
       if (strip.size > 0) relMemberStrip.set(relId, strip);
       for (const [owners, ref, rule] of newOwners) {
         owners.set(finalId(ref), { rel: finalId(relId), relType, partnerIndex: rule.partner, foldable: !!sides.get(rule.partner)?.list && !rule.onePartner, partners: new Set(live(rule.partner).map(finalId)) });

@@ -198,7 +198,7 @@ pub(super) fn match_copy<'s, T>(copies: impl IntoIterator<Item = (T, &'s SourceR
 pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx<'a>) {
     let mut seen_local = HashSet::new();
     for &id in &index.order {
-        if plan.skip.contains(&id) { continue; }
+        if plan.skip.contains(&id) || !ctx.included.contains(&id) { continue; }
         let Some(guid) = plan.local_guids.get(&id) else { continue };
         let first_local = seen_local.insert(guid);
         if !ctx.guid_to_final.contains_key(guid) { continue; }

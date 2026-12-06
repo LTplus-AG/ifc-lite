@@ -482,7 +482,17 @@ fn a_third_models_set_is_written_apart_when_the_only_matching_copy_was_a_withhel
         [("a", a), ("b", b), ("c", c)].into_iter().map(|(id, f)| (id.to_string(), f)).collect();
     let (out, warnings) = merge(&files, &MergedOptions { drop_empty_containers: true, ..ifc4() });
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
-    assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 3, "{out}");
+    let psets = lines_of(&out, "IFCPROPERTYSET");
+    assert_eq!(psets.len(), 3, "{out}");
+    let id_of = |line: &str| line[1..line.find('=').unwrap()].to_string();
+    let p1_id = id_of(psets.iter().find(|l| l.contains(&format!("'{}'", guid("p1")))).unwrap());
+    let p2_id = id_of(psets.iter().find(|l| l.contains(&format!("'{}'", guid("p2")))).unwrap());
+    let kept_id = id_of(psets.iter().find(|l| !l.contains(&format!("'{}'", guid("p1"))) && !l.contains(&format!("'{}'", guid("p2")))).unwrap());
+    let rels = lines_of(&out, "IFCRELDEFINESBYPROPERTIES");
+    assert_eq!(rels.len(), 2, "{out}");
+    assert!(rels.iter().any(|l| l.contains(&guid("rdpa")) && l.ends_with(&format!(",#{p2_id});"))), "{out}");
+    assert!(rels.iter().any(|l| l.contains(&guid("rdpc")) && l.ends_with(&format!(",#{kept_id});"))), "{out}");
+    assert!(lines_of(&out, "IFCWALLTYPE")[0].contains(&format!("(#{p1_id})")), "{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert_eq!(warnings, vec![format!(
         "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
@@ -570,14 +580,16 @@ fn the_drop_planner_reaches_the_same_verdict_as_the_emit_loop() {
     // edge redundant) and drop B's site as empty.
     let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
     let (out, _) = merge(&pair(building("a", &Building::default()), site_with_wall("b")), &opts);
-    assert!(out.contains(&guid("siteb")), "{out}");
+    let site_b = lines_of(&out, "IFCSITE").into_iter().find(|l| l.contains(&guid("siteb"))).unwrap();
+    let site_b_id = &site_b[1..site_b.find('=').unwrap()];
     let edited = lines_of(&out, "IFCWALL").into_iter().find(|l| l.contains("'Wall (edited)'")).unwrap();
     let id = &edited[1..edited.find('=').unwrap()];
-    let holders = lines_of(&out, "IFCRELCONTAINEDINSPATIALSTRUCTURE")
+    let holders: Vec<&str> = lines_of(&out, "IFCRELCONTAINEDINSPATIALSTRUCTURE")
         .into_iter()
         .filter(|l| l.contains(&format!("(#{id},")) || l.contains(&format!("(#{id})")) || l.contains(&format!(",#{id},")) || l.contains(&format!(",#{id})")))
-        .count();
-    assert_eq!(holders, 1, "{out}");
+        .collect();
+    assert_eq!(holders.len(), 1, "{out}");
+    assert!(holders[0].ends_with(&format!(",#{site_b_id});")), "edited wall should stay in B's site #{site_b_id}: {}", holders[0]);
 }
 
 #[test]
@@ -705,8 +717,146 @@ fn a_later_local_duplicate_after_an_edited_copy_is_restamped_not_unified() {
     let walls = lines_of(&out, "IFCWALL");
     assert_eq!(walls.len(), 3, "{out}");
     assert_eq!(walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{out}");
+    let guids: Vec<&str> = walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 3, "all 3 walls must have distinct GlobalIds: {guids:?}");
+    assert_eq!(guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "exactly 1 wall retains the original GlobalId: {guids:?}");
     assert_eq!(warnings, vec![format!(
         "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
         guid("wall"),
     )]);
+}
+
+#[test]
+fn ordered_property_set_definitions_and_non_finite_reals_respect_content_gate() {
+    let rdp_guid = guid("rdplist");
+    let with_rdp = |tag: &str, list: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCSECTIONREINFORCEMENTPROPERTIES(0.,10.,$,$,.NOTDEFINED.,(#22));".into(),
+            "#21=IFCSECTIONREINFORCEMENTPROPERTIES(10.,20.,$,$,.NOTDEFINED.,(#22));".into(),
+            "#22=IFCREINFORCEMENTBARPROPERTIES('B',1.,'S',$,$,$);".into(),
+            format!("#30=IFCREINFORCEMENTDEFINITIONPROPERTIES('{rdp_guid}',$,'R',$,'Desc',{list});"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rrd{tag}"))),
+        ]);
+        lines
+    };
+    let (rev_out, rev_w) = merge(&pair(with_rdp("a", "(#20,#21)"), with_rdp("b", "(#21,#20)")), &ifc4());
+    assert_eq!(lines_of(&rev_out, "IFCREINFORCEMENTDEFINITIONPROPERTIES").len(), 2, "{rev_out}");
+    assert!(rev_w.iter().any(|w| w.contains(&rdp_guid)), "{rev_w:?}");
+    let (same_out, same_w) = merge(&pair(with_rdp("a", "(#20,#21)"), with_rdp("b", "(#20,#21)")), &ifc4());
+    assert_eq!(lines_of(&same_out, "IFCREINFORCEMENTDEFINITIONPROPERTIES").len(), 1, "{same_out}");
+    assert!(same_w.is_empty(), "{same_w:?}");
+
+    let (inf_out, inf_w) = merge(
+        &pair(
+            building("a", &Building { door: door("1.E400,0.9,.DOOR.,$,$"), ..Default::default() }),
+            building("b", &Building { door: door("2.E400,0.9,.DOOR.,$,$"), ..Default::default() }),
+        ),
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&inf_out, "IFCDOOR").len(), 2, "{inf_out}");
+    assert!(inf_w.iter().any(|w| w.contains(&guid("door"))), "{inf_w:?}");
+}
+
+#[test]
+fn remerging_a_kept_apart_copy_under_its_minted_global_id_unifies() {
+    let edited = Building { wall_name: "Wall (edited)", ..Default::default() };
+    let (first_out, _) = merge(&pair(building("a", &Building::default()), building("b", &edited)), &ifc4());
+    let edited_wall = lines_of(&first_out, "IFCWALL").into_iter().find(|l| l.contains("'Wall (edited)'")).unwrap();
+    let start = edited_wall.find('\'').unwrap() + 1;
+    let minted = &edited_wall[start..start + 22];
+    assert_ne!(minted, guid("wall"));
+
+    // Model C carries the same edited wall already under the minted GlobalId H.
+    let mut c = building("c", &edited);
+    c[5] = format!("#6=IFCWALL('{minted}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);");
+    let files: Vec<(String, String)> = [
+        ("ab".to_string(), first_out),
+        ("c".to_string(), file("IFC4", &c)),
+    ].into();
+    let (remerged, warnings) = merge(&files, &ifc4());
+    assert_eq!(lines_of(&remerged, "IFCWALL").len(), 2, "{remerged}");
+    assert!(warnings.is_empty(), "re-merging under minted GlobalId should unify without warning: {warnings:?}");
+}
+
+#[test]
+fn shared_compound_at_depth_limit_is_member_order_independent_in_merge() {
+    let pset_guid = guid("psetbound");
+    let make = |tag: &str, list: &str| {
+        let mut lines = building(tag, &Building::default());
+        for n in 20..=50u32 {
+            lines.push(format!("#{n}=IFCCOMPLEXPROPERTY('L{n}',$,'U',(#{}));", n + 1));
+        }
+        lines.push("#51=IFCCOMPLEXPROPERTY('L51',$,'U',(#60));".into());
+        lines.push("#60=IFCCOMPLEXPROPERTY('Shared',$,'U',(#61));".into());
+        lines.push("#61=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v'),$);".into());
+        lines.push(format!("#70=IFCPROPERTYSET('{pset_guid}',$,'Pset_Depth',$,{list});"));
+        lines.push(format!("#71=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#70);", guid(&format!("rdp{tag}"))));
+        lines
+    };
+    // Height 33 (#20..#51 -> #60): both member orders exceed MAX_COMPOUND_DEPTH and stay apart.
+    let (over_a, _) = merge(&pair(make("a", "(#60,#20)"), make("b", "(#60,#20)")), &ifc4());
+    let (over_b, _) = merge(&pair(make("a", "(#20,#60)"), make("b", "(#60,#20)")), &ifc4());
+    assert_eq!(lines_of(&over_a, "IFCPROPERTYSET").len(), 2, "{over_a}");
+    assert_eq!(lines_of(&over_b, "IFCPROPERTYSET").len(), 2, "{over_b}");
+    // Height 32 (#21..#51 -> #60): both member orders stay within limit and unify.
+    let (ok, ok_w) = merge(&pair(make("a", "(#60,#21)"), make("b", "(#21,#60)")), &ifc4());
+    assert_eq!(lines_of(&ok, "IFCPROPERTYSET").len(), 1, "{ok}");
+    assert!(ok_w.is_empty(), "{ok_w:?}");
+}
+
+#[test]
+fn duplicate_typing_rel_for_same_edited_type_strips_without_false_warning() {
+    let wt_guid = guid("walltype");
+    let w2_guid = guid("wall2");
+    let mut a = building("a", &Building::default());
+    a.extend([
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdta")),
+    ]);
+    let edited_with_w2 = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+            format!("#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#10),#4);", guid(&format!("rc2{tag}"))),
+            format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
+            format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#10),#40);", guid(&format!("rdt{tag}"))),
+        ]);
+        lines
+    };
+    let files: Vec<(String, String)> = [
+        ("a", a),
+        ("b", edited_with_w2("b")),
+        ("c", edited_with_w2("c")),
+    ].into_iter().map(|(id, lines)| (id.to_string(), file("IFC4", &lines))).collect();
+    let models: Vec<MergedModel> = files.iter().map(|(id, text)| MergedModel { content: text.as_bytes(), id: id.clone(), included: None }).collect();
+    let (out, stats) = export_merged_models(&models, &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "C's duplicate typing rel is stripped: {out}");
+    assert!(
+        !stats.warnings.iter().any(|w| w.contains("not typed by")),
+        "same-type duplicate rel must not emit a false 'not typed by' warning: {:?}",
+        stats.warnings
+    );
+}
+
+#[test]
+fn excluded_local_duplicate_does_not_block_visible_copy_from_unifying() {
+    let a = file("IFC4", &building("a", &Building::default()));
+    let mut b_lines = building("b", &Building::default());
+    // #6 (same GlobalId, excluded) precedes #9 (same GlobalId, included).
+    b_lines[5] = format!("#6=IFCWALL('{}',$,'Hidden Dup',$,$,$,$,'W-H',.STANDARD.);", guid("wall"));
+    b_lines[7] = format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9,#7),#4);", guid("rcb"));
+    b_lines.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    let b = file("IFC4", &b_lines);
+    let models = vec![
+        MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 7, 8, 9]) },
+    ];
+    let (out, stats) = export_merged_models(&models, &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "visible #9 should unify onto A's wall: {out}");
+    assert!(stats.warnings.iter().all(|w| !w.contains("(#12648)")), "{:?}", stats.warnings);
 }

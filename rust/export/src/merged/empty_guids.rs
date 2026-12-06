@@ -96,7 +96,7 @@ impl<'c> PlannerGuids<'c> {
         let mut local = HashSet::new();
         for (id, ty, g) in &guids {
             let repeated = seen[g.as_str()] > 1;
-            let first_local = local.insert(g.as_str());
+            let first_local = m.included.contains(id) && local.insert(g.as_str());
             match self.records.get(g) {
                 Some(Some(prior)) if m.compatible && can_unify_converted_type(ty, m.schemas) => {
                     let later = source(*id);

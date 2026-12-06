@@ -442,8 +442,9 @@ export function useIfcLoader() {
           replacedScene ??= captureReplacedScene(st.models); clearModelLoadedSnapshot(); resetGlobalInstancingArm(); // the plan's telemetry arm starts at the default
           getGlobalRenderer()?.getScene()?.setColdGeometryProvider(null);
           resetViewerState({ preserveLoading: true });
-          clearAllModels(); resetOutOfCoreArm(); // out-of-core's telemetry arm starts at the default
-          notifyPrimaryLoadReset();
+          clearAllModels(); resetOutOfCoreArm(); notifyPrimaryLoadReset(); // out-of-core telemetry + scout reset
+          const prevScene = getGlobalRenderer()?.isReady() ? getGlobalRenderer()!.getScene() : null;
+          if (prevScene) for (const idx of prevScene.getInstancedModelIndices()) prevScene.removeInstancedTemplatesForModel(idx);
           if (useViewerStore.getState().layerStack.length > 0) useViewerStore.getState().clearLayerStack();
         }
         primarySession?.settle(true);
@@ -1215,6 +1216,7 @@ export function useIfcLoader() {
               }
               if (cacheOutcome === 'serve') {
                 const state = useViewerStore.getState();
+                if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !state.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, true);
                 if (target.kind === 'primary') await trace.span('load.finalize', () => finalizeModel(state.ifcDataStore, state.geometryResult, getViewerSchemaVersion(state.ifcDataStore), {
                   loadState: 'complete', cacheState: 'hit',
                   loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
@@ -1799,8 +1801,7 @@ export function useIfcLoader() {
               omittedTypeRecords = event.omittedTypeRecords;
               reportOmittedTypeRecords(file.name, omittedTypeRecords, toast.info);
 
-              if (target.kind === 'primary') {
-                earlyScout?.clearProvisionalIfActive(setGeometryResult);
+                if (target.kind === 'primary') { earlyScout?.clearProvisionalIfActive(setGeometryResult, true);
                 // Finalize the primary slot; federated geometry is published by addModel.
                 if (cumulativeColorUpdates.size > 0) {
                   updateMeshColors(cumulativeColorUpdates);

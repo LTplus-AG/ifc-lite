@@ -75,10 +75,13 @@ function acquireModule(url: string | URL): Promise<WebAssembly.Module> {
     const boot = (globalThis as { __ifcLiteWasmBoot?: { url?: string; promise?: Promise<WebAssembly.Module | null> } }).__ifcLiteWasmBoot;
     if (boot && typeof boot.url === 'string' && boot.promise) {
       let resolvedKey = key;
-      try { resolvedKey = new URL(key, globalThis.location?.href).href; } catch { /* swallow-ok: relative/non-URL key */ }
+      const base = (globalThis as { document?: { baseURI?: string } }).document?.baseURI ?? globalThis.location?.href;
+      try { resolvedKey = new URL(key, base).href; } catch { /* swallow-ok: relative/non-URL key */ }
       if (boot.url === resolvedKey) {
-        const bootMod = await boot.promise;
-        if (bootMod) return bootMod;
+        try {
+          const bootMod = await boot.promise;
+          if (bootMod) return bootMod;
+        } catch { /* swallow-ok: fall back to fetch */ }
       }
     }
     const response = await fetch(url);

@@ -31,7 +31,7 @@ import { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.j
 import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
-import { getPrimaryLoadEpoch, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
+import { getPrimaryLoadEpoch, hasDirectUploadedScout, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { computeBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
@@ -203,7 +203,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         finalBoundsRefittedRef.current = false;
         cameraSnapshotRef.current = null;
         robustFitAccRef.current.reset();
-        if (renderer && isInitialized) {
+        if (renderer && isInitialized && !hasDirectUploadedScout() && !adoptedSceneOutlivesEmptyGeometry(renderer.getScene())) {
           clearSceneSupersedingReplays(renderer.getScene());
           invalidateLandXmlGpuOwnershipAfterSceneClear();
           renderer.getCamera().reset();
@@ -302,8 +302,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
     if (isNewFile) {
       traceGeometrySync(`new file currentLength=${currentLength} lastLength=${lastLength} releaseAfterFinalize=${releaseGeometryAfterFinalize}`);
-      if (primaryReset || authoritativeScoutReplace) clearSceneSupersedingReplays(scene);
-      else reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
+      reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
       processedMeshIdsRef.current.clear();
@@ -523,12 +522,6 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       }
     }
 
-    if ((isNewFile || authoritativeScoutReplace) && isStreaming && !appendFailed && newMeshes.length > 0) {
-      const pipeline = renderer.getPipeline();
-      if (pipeline && scene.hasQueuedMeshes() && runGpuUpload('flushPending:firstBatch', () => flushPlacementGeometry(scene, device, pipeline, false))) {
-        notifyGeometryUploadedToGpu(); renderer.clearCaches();
-      }
-    }
     renderer.requestRender();
   }, [geometryKernel, geometry, geometryVersion, geometryReplacementVersion, geometryContentVersion, appearanceSourceGeometry, coordinateInfo, isInitialized, gpuRecoveryEpoch, isStreaming, modelCount, rendererRef.current]);
 

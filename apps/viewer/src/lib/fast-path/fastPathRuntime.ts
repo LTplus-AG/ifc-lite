@@ -80,7 +80,7 @@ export interface FastPathDeps {
   warmSamples(): Promise<Uint8Array[]>;
   spawnGeometryWorker(): Worker;
   /** Optional standby geometry worker pool warmed alongside the spares and released together. */
-  standbyPool?: { prepare(): Promise<void>; release(): void };
+  standbyPool?: { prepare(): Promise<void>; has?: () => boolean; release(): void };
   parser: {
     prepare(options: { warmSource: SharedArrayBuffer | null }): Promise<boolean>;
     has(): boolean;
@@ -165,7 +165,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
   const prepare = async () => {
     cancelIdle = null;
     if (stopped || preparing || deps.isLoading() || deps.isHidden()) return;
-    if ((!parts.geometry || geometry) && (!parts.parser || deps.parser.has())) return;
+    if ((!parts.geometry || (geometry && (!deps.standbyPool?.has || deps.standbyPool.has()))) && (!parts.parser || deps.parser.has())) return;
     preparing = true;
     const generation = releases;
     // Checked again after every await: never start a spare while a load runs, in a hidden tab, or after a release.

@@ -4,6 +4,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { hasStepPrefix, selectScoutJobs, trimToStepRecord } from './worker-prefix-scout.js';
+import { hasWarmGeometryWorker, releaseWarmGeometryWorkers, startPrefixGeometryScout } from './scout.js';
+import { standbyPool, takeWarmGeometryWorker } from './warm-geometry-standby.js';
 
 describe('worker-prefix-scout helpers', () => {
   it('recognises STEP prefixes with BOM, leading whitespace, and comments', () => {
@@ -49,5 +51,23 @@ describe('worker-prefix-scout helpers', () => {
   it('returns empty array when every job is a void host', () => {
     const jobs = new Uint32Array([10, 0, 5, 20, 5, 5]);
     expect(selectScoutJobs(jobs, new Set([10, 20]), 4).length).toBe(0);
+  });
+
+  it('filters standby workers by wasmUrl and terminates workers on cancel/release', async () => {
+    let terminated = 0;
+    const makeStub = () => ({ onmessage: null, onerror: null, postMessage() {}, terminate() { terminated++; } }) as unknown as Worker;
+    releaseWarmGeometryWorkers();
+    standbyPool.push({ worker: makeStub(), wasmUrl: '/custom.wasm', wasmInitialized: true, jitWarming: false, jitWarmed: true, ready: true });
+    expect(hasWarmGeometryWorker()).toBe(true);
+    expect(takeWarmGeometryWorker(true, undefined)).toBeNull();
+    expect(takeWarmGeometryWorker(true, '/custom.wasm')).not.toBeNull();
+    expect(hasWarmGeometryWorker()).toBe(false);
+
+    standbyPool.push({ worker: makeStub(), wasmUrl: undefined, wasmInitialized: true, jitWarming: false, jitWarmed: false, ready: true });
+    releaseWarmGeometryWorkers();
+    expect(terminated).toBe(1);
+
+    const handle = startPrefixGeometryScout(new Blob([]), { timeoutMs: 50 });
+    expect(await handle.promise).toBeNull();
   });
 });

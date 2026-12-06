@@ -7303,6 +7303,7 @@
     "PrefixScoutHandle: interface",
     "PrefixScoutOptions: interface",
     "PrefixScoutResult: interface",
+    "hasWarmGeometryWorker: function",
     "prewarmGeometryWorkers: function",
     "releaseWarmGeometryWorkers: function",
     "startPrefixGeometryScout: function"
@@ -10521,6 +10522,7 @@
     "pickFitPolicy: function",
     "planeBasis: function",
     "positionedGaussianChunks: function",
+    "prewarmAdapterWithTimeout: function",
     "projectedAabbRadiusPx: function",
     "quantizeInterleaved: function",
     "reorderSnapshotPieces: function",
@@ -10761,6 +10763,7 @@
     "pickFitPolicy: function",
     "planeBasis: function",
     "positionedGaussianChunks: function",
+    "prewarmAdapterWithTimeout: function",
     "projectedAabbRadiusPx: function",
     "quantizeInterleaved: function",
     "reorderSnapshotPieces: function",

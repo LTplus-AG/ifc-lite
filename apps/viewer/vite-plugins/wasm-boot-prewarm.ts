@@ -37,10 +37,10 @@ export function wasmBootPrewarm(): Plugin {
           '(function(){try{',
           'var c=navigator.connection;',
           'if(c&&(c.saveData||/^(?:2g|slow-2g)$/.test(c.effectiveType||"")))return;',
-          'if(/[?&](?:processed|model)=/i.test(location.search)||/^\\/oauth\\b/i.test(location.pathname))return;',
+          'if(/[?&](?:processed|model)=/i.test(location.search)||/(?:^|\\/)oauth\\b/i.test(location.pathname))return;',
           'if(typeof WebAssembly!=="object"||typeof WebAssembly.compileStreaming!=="function")return;',
           'if(!WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11])))return;',
-          `var u=${JSON.stringify(wasmUrl)};`,
+          `var u=${JSON.stringify(wasmUrl).replace(/</g, '\\u003c')};`,
           'window.__ifcLiteWasmBoot={url:new URL(u,document.baseURI).href,promise:WebAssembly.compileStreaming(fetch(u)).catch(function(){return null;})};',
           '}catch(e){}})();',
         ].join('');

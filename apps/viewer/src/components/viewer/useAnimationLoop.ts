@@ -25,7 +25,6 @@ import { useViewerStore, type SectionPlane } from '@/store';
 import { reprojectMeasurementsForCamera, type MeasureCameraState } from './measureCameraState';
 import { getContributionCullConfig } from '../../utils/renderCullConfig.js';
 import { getLodScreenPx } from '../../utils/lodConfig.js';
-import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { runGpuUpload } from './gpu-upload-guard';
 import { captureAwaitingLiveFrame, noteLiveFrameSubmitted, registerViewportCapture, viewportCaptureOwnsFrame } from '@/lib/viewport-capture';
 import { isFeatureEnabled } from '@/lib/features';
@@ -144,7 +143,6 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
     let wasInteracting = false;
     let residencyRestoreErrorLogged = false;
     let renderErrorLogged = false;
-    let quantizedProbeTriggered = !isQuantizedEnabled();
     /** Frames that asked again for the live frame a capture's picks wait on (#9031), and that capture (#9153). */
     let liveFrameRetries = 0;
     let liveFrameRetriesFor = 0;
@@ -285,12 +283,6 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
         // Encode cost only (FrameStats.cpuMs excludes the swap-chain wait);
         // wall time when this call produced no frame stats.
         const stats = renderer.getFrameStats();
-        if (submitted && !quantizedProbeTriggered && stats && stats.drawCalls > 0) {
-          quantizedProbeTriggered = true;
-          void renderer.enableQuantizedBatches().then((on) => {
-            console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
-          });
-        }
         throttle.noteRenderCost(stats && stats.timestamp >= renderStart ? stats.cpuMs : performance.now() - renderStart);
         // Only a frame that really reached the queue can owe the page a completion.
         if (submitted) {

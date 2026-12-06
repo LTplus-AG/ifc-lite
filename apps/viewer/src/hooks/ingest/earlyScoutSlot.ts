@@ -33,7 +33,7 @@ export interface EarlyGeometryScout {
     coordinateInfo: CoordinateInfo | undefined,
     setGeometryResult: (result: GeometryResult | null) => void,
   ): void;
-  clearProvisionalIfActive(setGeometryResult: (result: GeometryResult | null) => void): void;
+  clearProvisionalIfActive(setGeometryResult: (result: GeometryResult | null) => void, preserveInstanced?: boolean): void;
   cancel(): void;
 }
 
@@ -47,10 +47,11 @@ export type EarlyScoutStarter = (
 let gpuUploadEpoch = 0;
 let lastGpuUploadTime = 0;
 let primaryLoadEpoch = 0;
-let provisionalMeshesRef: readonly MeshData[] | null = null;
+let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
 let authoritativeReplacementPending = false;
-let directUploadedScout: { meshes: readonly MeshData[]; bounds: ScoutBounds | null } | null = null;
+let directUploadedScout: { owner: object; meshes: readonly MeshData[]; bounds: ScoutBounds | null } | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
+let gpuClearer: (() => void) | null = null;
 
 export function notifyGeometryUploadedToGpu(): void { gpuUploadEpoch += 1; lastGpuUploadTime = performance.now(); }
 export function getGpuUploadState(): { epoch: number; lastTime: number } { return { epoch: gpuUploadEpoch, lastTime: lastGpuUploadTime }; }
@@ -58,8 +59,15 @@ export function getGpuUploadState(): { epoch: number; lastTime: number } { retur
 export function notifyPrimaryLoadReset(): void {
   primaryLoadEpoch += 1;
   directUploadedScout = null;
-  provisionalMeshesRef = null;
+  provisionalSlot = null;
   authoritativeReplacementPending = false;
+}
+
+/** Called on primary load Cancel so direct-uploaded provisional meshes never linger on an empty scene. */
+export function clearDirectScoutOnCancel(): void {
+  const hadGpuScout = directUploadedScout !== null || provisionalSlot !== null;
+  notifyPrimaryLoadReset();
+  if (hadGpuScout) gpuClearer?.();
 }
 
 export function getPrimaryLoadEpoch(): number { return primaryLoadEpoch; }
@@ -70,9 +78,8 @@ function sameMeshList(a: readonly MeshData[], b: readonly MeshData[] | null): bo
   return true;
 }
 
-export function setProvisionalMeshesRef(meshes: readonly MeshData[] | null): void { provisionalMeshesRef = meshes; }
-export function hasProvisionalMeshesRef(): boolean { return provisionalMeshesRef !== null; }
-export function isProvisionalScoutGeometry(geometry: readonly MeshData[]): boolean { return sameMeshList(geometry, provisionalMeshesRef); }
+export function setProvisionalMeshesRef(owner: object, meshes: readonly MeshData[]): void { provisionalSlot = { owner, meshes }; }
+export function isProvisionalScoutGeometry(geometry: readonly MeshData[]): boolean { return sameMeshList(geometry, provisionalSlot?.meshes ?? null); }
 export function setAuthoritativeScoutReplacement(pending: boolean): void { authoritativeReplacementPending = pending; }
 
 export function takeAuthoritativeScoutReplacement(): boolean {
@@ -81,8 +88,19 @@ export function takeAuthoritativeScoutReplacement(): boolean {
   return true;
 }
 
-export function setDirectUploadedScout(entry: { meshes: readonly MeshData[]; bounds: ScoutBounds | null } | null): void { directUploadedScout = entry; }
+export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], bounds: ScoutBounds | null): void {
+  directUploadedScout = { owner, meshes, bounds };
+}
+
 export function hasDirectUploadedScout(): boolean { return directUploadedScout !== null; }
+
+/** Clear provisional/direct scout slots ONLY when owned by `owner` (prevents a superseded load wiping a newer load's scout). */
+export function clearScoutSlotsForOwner(owner: object): boolean {
+  let cleared = false;
+  if (directUploadedScout?.owner === owner) { directUploadedScout = null; cleared = true; }
+  if (provisionalSlot?.owner === owner) { provisionalSlot = null; cleared = true; }
+  return cleared;
+}
 
 export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: ScoutBounds | null } | null {
   const cur = directUploadedScout;
@@ -91,9 +109,13 @@ export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: 
   return { bounds: cur.bounds };
 }
 
-export function registerEarlyScoutStarter(starter: EarlyScoutStarter): () => void {
+export function registerEarlyScoutStarter(starter: EarlyScoutStarter, clearGpu?: () => void): () => void {
   registeredStarter = starter;
-  return () => { if (registeredStarter === starter) registeredStarter = null; };
+  if (clearGpu) gpuClearer = clearGpu;
+  return () => {
+    if (registeredStarter === starter) registeredStarter = null;
+    if (clearGpu && gpuClearer === clearGpu) gpuClearer = null;
+  };
 }
 
 export function beginEarlyGeometryScout(

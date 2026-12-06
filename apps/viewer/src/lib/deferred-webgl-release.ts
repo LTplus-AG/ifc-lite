@@ -10,20 +10,23 @@ const FALLBACK_RELEASE_MS = 3_000;
 export function runOrDeferWebglRelease(release: () => void): void {
   if (!useViewerStore.getState().loading) { release(); return; }
   let done = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let unsubscribe: (() => void) | undefined;
   const finish = () => {
     if (done) return;
     done = true;
-    if (timer !== undefined) clearTimeout(timer);
+    if (settleTimer !== undefined) clearTimeout(settleTimer);
+    if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
     unsubscribe?.();
     release();
   };
   unsubscribe = useViewerStore.subscribe((state) => {
-    if (!state.loading) {
-      if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(() => { if (!useViewerStore.getState().loading) finish(); }, 50);
+    if (state.loading) {
+      if (settleTimer !== undefined) { clearTimeout(settleTimer); settleTimer = undefined; }
+    } else if (settleTimer === undefined) {
+      settleTimer = setTimeout(() => { settleTimer = undefined; if (!useViewerStore.getState().loading) finish(); }, 50);
     }
   });
-  timer = setTimeout(finish, FALLBACK_RELEASE_MS);
+  fallbackTimer = setTimeout(finish, FALLBACK_RELEASE_MS);
 }

@@ -10,16 +10,13 @@
  */
 export const ADAPTER_REQUEST_TIMEOUT_MS = 10_000;
 
-/** One-shot unused adapters stashed by pre-init capability probes (e.g. `useWebGPU`). */
-const prewarmedAdapters = new WeakMap<GPU, GPUAdapter>();
-
 interface PrewarmedDeviceEntry {
   adapter: GPUAdapter;
   promise: Promise<GPUDevice | null>;
   lost: boolean;
 }
 
-/** One-shot pre-requested GPUDevice stashed after the boot capability probe succeeds. */
+/** One-shot pre-requested GPUDevice stashed after the viewer's opt-in boot probe succeeds. */
 const prewarmedDevices = new WeakMap<GPU, PrewarmedDeviceEntry>();
 
 async function requestFreshAdapter(gpu: GPU, options?: GPURequestAdapterOptions): Promise<GPUAdapter | null> {
@@ -101,13 +98,20 @@ function prewarmDeviceForAdapter(gpu: GPU, adapter: GPUAdapter): void {
   prewarmedDevices.set(gpu, entry);
 }
 
-/** `gpu.requestAdapter()`, rejecting once {@link ADAPTER_REQUEST_TIMEOUT_MS} passes unsettled. */
+/** `gpu.requestAdapter()`, rejecting once {@link ADAPTER_REQUEST_TIMEOUT_MS} passes unsettled. Pure: does not consume the adapter. */
 export async function requestAdapterWithTimeout(gpu: GPU, options?: GPURequestAdapterOptions): Promise<GPUAdapter | null> {
-  const adapter = await requestFreshAdapter(gpu, options);
-  if (adapter && options === undefined && !prewarmedAdapters.has(gpu)) {
-    prewarmedAdapters.set(gpu, adapter);
-    prewarmDeviceForAdapter(gpu, adapter);
-  }
+  return requestFreshAdapter(gpu, options);
+}
+
+/**
+ * Opt-in boot capability probe (used by the viewer's `useWebGPU`): requests an
+ * adapter and immediately starts a single one-shot `requestDevice()` so
+ * `WebGPUDevice.init()` can claim the ready device on first mount. Because
+ * `requestDevice()` consumes the adapter, it is never stashed separately.
+ */
+export async function prewarmAdapterWithTimeout(gpu: GPU): Promise<GPUAdapter | null> {
+  const adapter = await requestFreshAdapter(gpu);
+  if (adapter) prewarmDeviceForAdapter(gpu, adapter);
   return adapter;
 }
 
@@ -116,18 +120,10 @@ export function takePrewarmedDevice(gpu: GPU): Promise<{ adapter: GPUAdapter; de
   const entry = prewarmedDevices.get(gpu);
   if (!entry) return null;
   prewarmedDevices.delete(gpu);
-  if (prewarmedAdapters.get(gpu) === entry.adapter) prewarmedAdapters.delete(gpu);
   return entry.promise.then((device) => (!device || entry.lost ? null : { adapter: entry.adapter, device }));
 }
 
-/** Internal `WebGPUDevice.init()` entry: consumes one prewarmed probe adapter if available. */
+/** Internal `WebGPUDevice.init()` entry: requests a fresh unexpired adapter under the timeout bound. */
 export async function acquireAdapterWithTimeout(gpu: GPU, options?: GPURequestAdapterOptions): Promise<GPUAdapter | null> {
-  if (options === undefined) {
-    const stashed = prewarmedAdapters.get(gpu);
-    if (stashed) {
-      prewarmedAdapters.delete(gpu);
-      return stashed;
-    }
-  }
   return requestFreshAdapter(gpu, options);
 }

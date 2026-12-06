@@ -185,7 +185,11 @@ export class RendererOverlays {
      */
     draw(pass: GPURenderPassEncoder, ctx: OverlayDrawContext): void {
         const { viewProj, camera } = ctx;
-        const needsSection = Boolean(ctx.options.sectionPlane?.enabled || (ctx.extraPlanes && ctx.extraPlanes.length > 0));
+        const needsSection = Boolean(
+            (ctx.options.sectionPlane && ctx.options.sectionPlane.showGizmo !== false)
+            || ctx.options.sectionPlane?.enabled
+            || (ctx.extraPlanes && ctx.extraPlanes.length > 0),
+        );
         const sectionPlane = needsSection ? this.ensureSectionPlane() : this.sectionPlaneRenderer;
         if (sectionPlane || this.section2DOverlayRenderer) {
             drawSectionOverlays(pass, sectionPlane, this.section2DOverlayRenderer, ctx);
@@ -366,7 +370,7 @@ export class RendererOverlays {
     uploadAnnotationFills3D(fills: readonly SymbolicFillInput[]): void {
         if (!this.gpuConfig && !this.section2DOverlayRenderer) return;
         this.annotationPicker.setFills([]);
-        if (fills.length === 0 && !this.symbolicInitialized && !this.section2DOverlayRenderer) return;
+        if (fills.length === 0 && !this.symbolicInitialized) return;
         if (this.gpuConfig) this.ensureSymbolic();
         this.symbolic.uploadFills(fills);
         this.annotationPicker.setFills(fills);
@@ -376,7 +380,7 @@ export class RendererOverlays {
     uploadAnnotationTexts3D(texts: readonly SymbolicTextInput[]): void {
         if (!this.gpuConfig && !this.section2DOverlayRenderer) return;
         this.annotationPicker.setGlyphs([]);
-        if (texts.length === 0 && !this.symbolicInitialized && !this.section2DOverlayRenderer) return;
+        if (texts.length === 0 && !this.symbolicInitialized) return;
         if (this.gpuConfig) this.ensureSymbolic();
         this.symbolic.uploadTexts(texts);
         this.annotationPicker.setGlyphs(this.symbolic.getPickGlyphs());

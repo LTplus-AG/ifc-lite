@@ -24,7 +24,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { WebGPUDevice } from './device.js';
+import { WebGPUDevice, prewarmAdapterWithTimeout, requestAdapterWithTimeout } from './device.js';
 
 // `configureContext()` reads GPUTextureUsage.RENDER_ATTACHMENT, which node
 // does not define. Same stub as device-adapter-info.test.ts.
@@ -361,5 +361,54 @@ describe('WebGPUDevice adapter request bound (#9076)', () => {
     assert.notEqual(outcome, pending, 'init() must settle once the adapter request times out');
     assert.ok(outcome instanceof Error, 'init() must reject, so callers can show the no-GPU error');
     assert.match(outcome.message, /adapter request timed out/);
+  });
+
+  it('prewarmAdapterWithTimeout claims prewarmed device once and falls back to fresh adapter after loss', async () => {
+    let adapterCalls = 0;
+    let deviceCalls = 0;
+    const lostFirst = deferred<{ message: string; reason?: string }>();
+    const gpu = {
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+      requestAdapter: async () => {
+        const id = ++adapterCalls;
+        return {
+          info: { vendor: `v${id}`, architecture: 'a' },
+          features: new Set<string>(),
+          limits: {},
+          requestDevice: async () => {
+            const devId = ++deviceCalls;
+            return {
+              lost: devId === 1 ? lostFirst.promise : new Promise(() => {}),
+              limits: { maxTextureDimension2D: 8192 },
+              features: new Set<string>(),
+              destroy: () => {},
+            };
+          },
+        };
+      },
+    } as unknown as GPU;
+    Object.defineProperty(globalThis, 'navigator', { value: { gpu }, configurable: true });
+
+    // Pure requestAdapterWithTimeout must not call requestDevice().
+    const pure = await requestAdapterWithTimeout(gpu);
+    assert.ok(pure);
+    assert.equal(adapterCalls, 1);
+    assert.equal(deviceCalls, 0);
+
+    // Opt-in prewarm requests adapter + device once, then WebGPUDevice.init() claims it with 0 extra calls.
+    const prewarmed = await prewarmAdapterWithTimeout(gpu);
+    assert.ok(prewarmed);
+    await Promise.resolve();
+    assert.equal(adapterCalls, 2);
+    assert.equal(deviceCalls, 1);
+
+    // Simulate device loss before claim: init() must NOT reuse the expired adapter; it must request a fresh adapter.
+    lostFirst.resolve({ message: 'prewarm lost', reason: 'unknown' });
+    await Promise.resolve();
+    await Promise.resolve();
+    const wgpu = new WebGPUDevice();
+    await wgpu.init(makeCanvas());
+    assert.equal(adapterCalls, 3, 'fresh adapter requested after prewarmed device was lost');
+    assert.equal(deviceCalls, 2);
   });
 });

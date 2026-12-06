@@ -86,7 +86,7 @@ export class StreamPipelines {
       const { descriptor, source } = this.describe(slot, quantized, mode);
       this.pipeline.visibility.createAsync(descriptor, source).then(
         (p) => { if (building === this.building) { building.delete(slot); this.pipelines[slot] ??= p; this.onBuilt(); } }, // a build from before `clear` is dropped
-        (err) => { if (building !== this.building) return; building.set(slot, 'failed'); console.warn(`[DrawStream] ${descriptor.label} failed to build asynchronously:`, err); });
+        (err) => { if (building !== this.building) return; building.set(slot, 'failed'); console.warn(`[DrawStream] ${descriptor.label} failed to build asynchronously:`, err); this.onBuilt(); });
     }
     return pending ? false : failed ? null : true;
   }

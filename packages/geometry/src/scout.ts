@@ -9,9 +9,18 @@
 
 import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { spawnGeometryWorker } from './geometry-worker-init.js';
-import { bumpPrewarmGeneration, getPrewarmGeneration, standbyPool, takeWarmGeometryWorker, type StandbyWorker } from './warm-geometry-standby.js';
+import {
+  bumpPrewarmGeneration,
+  getPrewarmGeneration,
+  hasWarmGeometryWorker,
+  standbyPool,
+  takeWarmGeometryWorker,
+  type StandbyWorker,
+} from './warm-geometry-standby.js';
 import type { CoordinateInfo, MeshData, TessellationQuality } from './types.js';
 import type { GeometryWorkerPrefixScoutMessage, GeometryWorkerScoutResultMessage, PrefixScoutMeta } from './worker-prefix-scout.js';
+
+export { hasWarmGeometryWorker };
 
 export interface PrefixScoutOptions {
   prefixBytes?: number;
@@ -57,13 +66,13 @@ export async function prewarmGeometryWorkers(targetCount = 4, wasmUrl?: string, 
   if (!wasmModule || gen !== getPrewarmGeneration()) return standbyPool.length;
 
   const need = capped - standbyPool.length;
-  const shouldWarmJit = options?.warmJit !== false && !standbyPool.some((w) => w.jitWarmed);
+  const shouldWarmJit = options?.warmJit !== false && !standbyPool.some((w) => w.jitWarmed || w.jitWarming);
   for (let i = 0; i < need; i++) {
     if (gen !== getPrewarmGeneration()) break;
     let worker: Worker;
     try { worker = spawnGeometryWorker(); } catch { break; }
-    const entry: StandbyWorker = { worker, wasmInitialized: true, jitWarmed: false, ready: false };
-    standbyPool.push(entry);
+    const warmThis = shouldWarmJit && i === 0;
+    const entry: StandbyWorker = { worker, wasmUrl, wasmInitialized: true, jitWarming: warmThis, jitWarmed: false, ready: false };
     const dropDead = () => {
       const pos = standbyPool.indexOf(entry);
       if (pos >= 0) standbyPool.splice(pos, 1);
@@ -73,12 +82,18 @@ export async function prewarmGeometryWorkers(targetCount = 4, wasmUrl?: string, 
     worker.onmessage = (e: MessageEvent) => {
       const msg = e.data as { type?: string } | null;
       if (msg?.type === 'ready') entry.ready = true;
-      else if (msg?.type === 'warmed') { entry.ready = true; entry.jitWarmed = true; }
+      else if (msg?.type === 'warmed') { entry.ready = true; entry.jitWarming = false; entry.jitWarmed = true; }
       else if (msg?.type === 'error') dropDead();
     };
     worker.onerror = dropDead;
-    worker.postMessage({ type: 'init', wasmModule });
-    if (shouldWarmJit && i === 0) worker.postMessage({ type: 'warmup-inline' });
+    standbyPool.push(entry);
+    try {
+      worker.postMessage({ type: 'init', wasmModule });
+      if (warmThis) worker.postMessage({ type: 'warmup-inline' });
+    } catch {
+      dropDead();
+      break;
+    }
   }
   return standbyPool.length;
 }
@@ -109,18 +124,19 @@ export function startPrefixGeometryScout(file: Blob, options: PrefixScoutOptions
     const timeoutMs = options.timeoutMs ?? 4_000;
 
     const dispatch = async () => {
-      const warm = takeWarmGeometryWorker(true);
+      const warm = takeWarmGeometryWorker(true, options.wasmUrl);
       let w: Worker;
       if (warm) {
         w = warm;
+        worker = w;
       } else {
         try { w = spawnGeometryWorker(); } catch { settle(null); return; }
+        worker = w;
         const mod = await compileSharedWasmModule(options.wasmUrl);
-        if (cancelled) { try { w.terminate(); } catch { /* swallow-ok: cancelled before init */ } settle(null); return; }
-        w.postMessage(mod ? { type: 'init', wasmModule: mod } : { type: 'init' });
+        if (cancelled) { settle(null); return; }
+        w.postMessage(mod ? { type: 'init', wasmModule: mod } : options.wasmUrl ? { type: 'init', wasmUrl: options.wasmUrl } : { type: 'init' });
       }
-      if (cancelled) { try { w.terminate(); } catch { /* swallow-ok: cancelled before dispatch */ } settle(null); return; }
-      worker = w;
+      if (cancelled) { settle(null); return; }
       timer = setTimeout(() => settle(null), timeoutMs);
       w.onmessage = (e: MessageEvent) => {
         const msg = e.data as GeometryWorkerScoutResultMessage | { type?: string } | null;

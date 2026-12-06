@@ -482,7 +482,7 @@ export interface GeometryWorkerMemoryMessage {
 }
 
 let api: IfcAPI | null = null;
-let initializedWasmModule: WebAssembly.Module | null = null;
+let wasmInstantiated = false;
 
 /**
  * Captured at the explicit `init` message and used for every subsequent
@@ -1546,9 +1546,9 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'init') {
       if (e.data.wasmUrl) cachedWasmUrl = e.data.wasmUrl;
       if (e.data.wasmModule) {
-        if (initializedWasmModule !== e.data.wasmModule) {
+        if (!wasmInstantiated) {
           initSync({ module: e.data.wasmModule });
-          initializedWasmModule = e.data.wasmModule;
+          wasmInstantiated = true;
         }
         installFreshApi();
       } else { await ensureInit(); }

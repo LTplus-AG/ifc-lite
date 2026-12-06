@@ -195,12 +195,6 @@ export class PickingManager {
         const scaledX = x * viewport.scaleX;
         const scaledY = y * viewport.scaleY;
 
-        // Skip picker during streaming for consistent performance
-        // Picking during streaming would be slow and incomplete anyway
-        if (options?.isStreaming) {
-            return null;
-        }
-
         const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The point and batch passes project in this immutable RTE frame. Never
         // decode a delayed readback with a later camera placement: that turns a
@@ -305,7 +299,6 @@ export class PickingManager {
         if (!viewport) return new Set();
         const sx0 = x0 * viewport.scaleX, sy0 = y0 * viewport.scaleY;
         const sx1 = x1 * viewport.scaleX, sy1 = y1 * viewport.scaleY;
-        if (options?.isStreaming) return new Set();
 
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
         const plan = this.gpuPickPlan(this.pickRoute(options), options, pointRteSnapshot, null, clip);

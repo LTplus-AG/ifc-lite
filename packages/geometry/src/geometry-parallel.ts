@@ -172,7 +172,7 @@ export async function* processParallel(
   // `geometry.worker.ts` (one `@ifc-lite/wasm` instance per worker).
   // #6957: `accountWorkerMessages` counts each pool's messages per direction (identity when counters are off).
   const acquireWorker = (role: 'geometry' | 'prepass', thread: string): Worker => enableWorkerTrace(
-    accountWorkerMessages(takeWarmGeometryWorker(role === 'prepass') ?? spawnGeometryWorker(), role), trace, thread);
+    accountWorkerMessages(takeWarmGeometryWorker(role === 'prepass', options?.wasmUrls?.wasm) ?? spawnGeometryWorker(), role), trace, thread);
   const makeGeometryWorker = () => acquireWorker('geometry', `geom-${tracedWorkers++}`);
   const makePrepassWorker = () => acquireWorker('prepass', 'prepass');
 

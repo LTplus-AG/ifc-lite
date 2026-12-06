@@ -14,7 +14,7 @@ import { PickSourceRevision } from './pick-source-revision.js';
  * the Renderer constructs are reached through `point-cloud-support.ts`.
  */
 
-export { WebGPUDevice, ADAPTER_REQUEST_TIMEOUT_MS, requestAdapterWithTimeout } from './device.js';
+export { WebGPUDevice, ADAPTER_REQUEST_TIMEOUT_MS, prewarmAdapterWithTimeout, requestAdapterWithTimeout } from './device.js';
 export type { AdapterInfoSnapshot } from './device.js';
 export { RenderPipeline } from './pipeline.js';
 export { Camera } from './camera.js';
@@ -235,7 +235,7 @@ import type { DeviationAssetStats } from './deviation/deviation-readback.js';
 import type { DeviationDistances } from './deviation/deviation-statistics.js';
 export type { DeviationAssetRange, DeviationAssetSummary, DeviationAsyncOptions, DeviationDistances, DeviationHistogram, DeviationHistogramRange, DeviationStatistics, DeviationStatisticsOptions, DeviationToleranceShare } from './deviation/deviation-statistics.js';
 import { runGuardedGpuUpload, isDeviceLossThrow, type GpuUploadOutcome } from './gpu-upload-guard.js';
-import { enableRendererQuantizedBatches } from './quantized-lifecycle.js';
+import { cancelDeferredQuantizedProbe, deferRendererQuantizedBatches, enableRendererQuantizedBatches, flushDeferredQuantizedProbe } from './quantized-lifecycle.js';
 import { recoverRendererDevice, rendererDestroyedError, rendererDeviceLostError, type DeviceRecoveryOmission, type DeviceRecoveryResult, type RendererRecoveryHost } from './device-recovery.js';
 import type { ReleasedSceneRebuild } from './released-scene-recovery.js';
 import type { StreamFrameStats } from './draw-stream.js';
@@ -1102,7 +1102,7 @@ export class Renderer {
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
-        this.pendingPointCloudOptions = opts;
+        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...opts };
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
         this.requestRender();
     }
@@ -1501,8 +1501,9 @@ export class Renderer {
      * whether quantization is active — on failure (e.g. a fragile backend
      * rejecting pipeline creation) batches stay on the f32 path.
      */
-    async enableQuantizedBatches(): Promise<boolean> {
-        return enableRendererQuantizedBatches(this as unknown as RendererRecoveryHost);
+    private recoveryHost(): RendererRecoveryHost { return this as unknown as RendererRecoveryHost; }
+    async enableQuantizedBatches(options?: { deferUntilFirstFrame?: boolean }): Promise<boolean> {
+        return options?.deferUntilFirstFrame ? deferRendererQuantizedBatches(this.recoveryHost()) : enableRendererQuantizedBatches(this.recoveryHost());
     }
 
     /** Draw a frame through the shared submission path, preserving the void API. */
@@ -1549,6 +1550,7 @@ export class Renderer {
             // as "did not fail" — see `frameContainedThrow`.
             if (!this.frameContainedThrow) this.consecutiveDegradedFrames = 0;
             retryRendererColorFrame(this, () => this.requestRender());
+            if (submitted && ((this.getFrameStats()?.drawCalls ?? 0) > 0 || (this.scene.hasQueuedMeshes() && this.scene.getBatchedMeshes().length === 0))) flushDeferredQuantizedProbe(this.recoveryHost());
             return submitted;
         } catch (error) {
             // Safari (26.5) reports device loss SYNCHRONOUSLY: a call against a
@@ -3528,6 +3530,7 @@ export class Renderer {
         this._selectionHighlight.clear(); // borrowed uniform slots, never source geometry
         this.pipeline?.destroy();
         this.pipeline = null;
+        cancelDeferredQuantizedProbe(this.recoveryHost());
         this.scene.setQuantizedBatches(false);
 
         // Picker GPU resources. The manager holds its own reference, so clear

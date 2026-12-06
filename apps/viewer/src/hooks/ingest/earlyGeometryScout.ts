@@ -20,9 +20,8 @@ import { runGpuUpload } from '@/components/viewer/gpu-upload-guard';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from './landXmlGpuOwnership.js';
 import { getGlobalRenderer } from '../useBCF.js';
 import {
+  clearScoutSlotsForOwner,
   getGpuUploadState,
-  hasDirectUploadedScout,
-  hasProvisionalMeshesRef,
   notifyGeometryUploadedToGpu,
   registerEarlyScoutStarter,
   setAuthoritativeScoutReplacement,
@@ -33,7 +32,7 @@ import {
   type ScoutBounds,
 } from './earlyScoutSlot.js';
 
-function tryDirectUploadScout(meshes: MeshData[], coordinateInfo: CoordinateInfo | undefined, trace: LoadTrace): boolean {
+function tryDirectUploadScout(owner: object, meshes: MeshData[], coordinateInfo: CoordinateInfo | undefined, trace: LoadTrace): boolean {
   const renderer = getGlobalRenderer();
   if (!renderer?.isReady()) return false;
   const device = renderer.getGPUDevice(), pipeline = renderer.getPipeline();
@@ -59,7 +58,7 @@ function tryDirectUploadScout(meshes: MeshData[], coordinateInfo: CoordinateInfo
       renderer.getCamera().setSceneBounds(fittedBounds);
     }
   }
-  setDirectUploadedScout({ meshes, bounds: fittedBounds });
+  setDirectUploadedScout(owner, meshes, fittedBounds);
   renderer.clearCaches();
   notifyGeometryUploadedToGpu();
   renderer.requestRender();
@@ -96,6 +95,7 @@ export function startEarlyGeometryScout(
   if (targetKind !== 'primary' || kernelKind !== 'exact' || isRetry) return null;
   if (!/\.ifc$/i.test(file.name) || file.size === 0 || typeof Worker === 'undefined') return null;
 
+  const owner = {};
   const { mergeLayers, geometryMode } = useViewerStore.getState();
   const handle: PrefixScoutHandle = startPrefixGeometryScout(file, {
     mergeLayers,
@@ -107,6 +107,7 @@ export function startEarlyGeometryScout(
   let pendingResult: PrefixScoutResult | null = null;
   let superseded = false;
   let provisionalActive = false;
+  let uploadedToGpu = false;
 
   const tryPublish = () => {
     if (superseded || provisionalActive || !attached || !pendingResult) return;
@@ -116,12 +117,13 @@ export function startEarlyGeometryScout(
     provisionalActive = true;
 
     const startUploadEpoch = getGpuUploadState().epoch;
-    setProvisionalMeshesRef(result.meshes);
+    setProvisionalMeshesRef(owner, result.meshes);
     const appendMs = ctx.trace.milestone('geometry.firstAppend');
     ctx.onFirstAppend(appendMs);
     console.log(`[useIfc] First appendGeometryBatch (prefix-scout, ${result.meshes.length} meshes in ${result.elapsedMs.toFixed(0)}ms) for ${ctx.fileName}: ${appendMs.toFixed(0)}ms`);
 
-    const directOk = tryDirectUploadScout(result.meshes, result.coordinateInfo, ctx.trace);
+    const directOk = tryDirectUploadScout(owner, result.meshes, result.coordinateInfo, ctx.trace);
+    uploadedToGpu = directOk;
     if (!directOk) useViewerStore.getState().appendGeometryBatch(ctx.modelId, result.meshes, result.coordinateInfo);
 
     waitForRenderedGeometry(startUploadEpoch, () => !superseded && ctx.isCurrent(), () => {
@@ -151,14 +153,15 @@ export function startEarlyGeometryScout(
     supersede() {
       const wasProvisional = provisionalActive;
       superseded = true; pendingResult = null; provisionalActive = false;
-      setDirectUploadedScout(null); setProvisionalMeshesRef(null);
+      clearScoutSlotsForOwner(owner);
       if (wasProvisional) setAuthoritativeScoutReplacement(true);
       handle.cancel();
     },
     isProvisionalActive: () => provisionalActive,
     replaceWithAuthoritativeBatch(meshes, coordinateInfo, setGeometryResult) {
-      superseded = true; pendingResult = null; provisionalActive = false;
-      setDirectUploadedScout(null); setProvisionalMeshesRef(null); setAuthoritativeScoutReplacement(true);
+      superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false;
+      clearScoutSlotsForOwner(owner);
+      setAuthoritativeScoutReplacement(true);
       handle.cancel();
       let totalVertices = 0, totalTriangles = 0;
       for (let i = 0; i < meshes.length; i++) {
@@ -172,21 +175,23 @@ export function startEarlyGeometryScout(
         coordinateInfo: coordinateInfo ?? createCoordinateInfo(calculateMeshBounds(meshes).bounds),
       });
     },
-    clearProvisionalIfActive(setGeometryResult) {
-      if (!provisionalActive && !hasDirectUploadedScout() && !hasProvisionalMeshesRef()) return;
-      superseded = true; provisionalActive = false;
-      setDirectUploadedScout(null); setProvisionalMeshesRef(null); setAuthoritativeScoutReplacement(false);
-      setGeometryResult(null);
+    clearProvisionalIfActive(setGeometryResult, preserveInstanced = false) {
+      const owned = clearScoutSlotsForOwner(owner);
+      if (!provisionalActive && !uploadedToGpu && !owned) return;
+      superseded = true; provisionalActive = false; uploadedToGpu = false;
+      setAuthoritativeScoutReplacement(false);
+      if (!preserveInstanced) setGeometryResult(null);
       const renderer = getGlobalRenderer();
       if (renderer?.isReady()) {
-        clearSceneSupersedingReplays(renderer.getScene());
+        if (preserveInstanced) renderer.getScene().clearFlatGeometry();
+        else clearSceneSupersedingReplays(renderer.getScene());
         invalidateLandXmlGpuOwnershipAfterSceneClear();
         renderer.requestRender();
       }
     },
     cancel() {
       superseded = true; pendingResult = null;
-      setDirectUploadedScout(null); setProvisionalMeshesRef(null);
+      clearScoutSlotsForOwner(owner);
       handle.cancel();
     },
   };
@@ -196,5 +201,12 @@ let installed = false;
 export function installEarlyGeometryScout(): void {
   if (installed) return;
   installed = true;
-  registerEarlyScoutStarter(startEarlyGeometryScout);
+  registerEarlyScoutStarter(startEarlyGeometryScout, () => {
+    const renderer = getGlobalRenderer();
+    if (renderer?.isReady()) {
+      clearSceneSupersedingReplays(renderer.getScene());
+      invalidateLandXmlGpuOwnershipAfterSceneClear();
+      renderer.requestRender();
+    }
+  });
 }

@@ -127,7 +127,7 @@ export class RendererDrawStream {
   begin(device: GPUDevice, pipeline: RenderPipeline, batches: readonly BatchedMesh[], revision: number, epoch: string, cell: number, inputs: StreamEligibilityInputs,
     mode: OpaqueDrawMode, allowEngage = true): readonly BatchedMesh[] {
     this.active = null;
-    if (!allowEngage) { this.gate.cancel(); return batches; }
+    if (!allowEngage) { this.dropStream(); this.gate.reset(); return batches; }
     // Unsettled (a load, an unload, a model move): free the old arena, proxies and worker now.
     if (!this.gate.settled(batches, this.config, revision, inputs.requestRender)) { this.dropStream(); return batches; }
     const shared = (this.sharedPipelines ??= new StreamPipelines(device, pipeline));

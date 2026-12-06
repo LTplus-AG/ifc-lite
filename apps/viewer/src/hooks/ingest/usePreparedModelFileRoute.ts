@@ -34,11 +34,15 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
   if (pendingCount === 0 && files.length === 1 && /\.ifc$/i.test(files[0].name)) {
     const file = files[0];
     const list = [file];
-    route(list, handles ? [handles[0]] : undefined);
-    recordRecentFiles([{ name: file.name, size: file.size }]);
-    setRecentFiles?.(getRecentFiles());
-    setTimeout(() => { void cacheFileBlobs(list); }, 0);
-    return Promise.resolve();
+    try {
+      route(list, handles ? [handles[0]] : undefined);
+      recordRecentFiles([{ name: file.name, size: file.size }]);
+      setRecentFiles?.(getRecentFiles());
+      setTimeout(() => { void cacheFileBlobs(list); }, 0);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(error);
+    }
   }
   pendingCount += 1;
   const turn = queue.then(async () => {

@@ -238,9 +238,9 @@ export interface LatticeLoss {
   area: number;
   collapsed: number;
   turned: number;
-  triangles: number;
-  distortedTriangles: number;
-  severelyDistortedTriangles: number;
+  triangles?: number;
+  distortedTriangles?: number;
+  severelyDistortedTriangles?: number;
   rimSegments?: Set<string>;
   flattenedRim?: boolean;
 }
@@ -251,9 +251,10 @@ export function emptyLatticeLoss(): LatticeLoss {
 
 /** Whether the lattice visibly destroys the shape `loss` sums up: the batch gate's rule for one entity. */
 export function latticeLoses(loss: LatticeLoss): boolean {
+  const triangles = loss.triangles ?? 0;
   return loss.flattenedRim === true || loss.collapsed > loss.area * MAX_COLLAPSED_AREA_FRACTION || loss.turned > loss.area * MAX_TURNED_AREA_FRACTION
-    || loss.distortedTriangles > loss.triangles * MAX_DISTORTED_TRIANGLE_FRACTION
-    || loss.severelyDistortedTriangles > loss.triangles * MAX_SEVERE_TRIANGLE_FRACTION;
+    || (loss.distortedTriangles ?? 0) > triangles * MAX_DISTORTED_TRIANGLE_FRACTION
+    || (loss.severelyDistortedTriangles ?? 0) > triangles * MAX_SEVERE_TRIANGLE_FRACTION;
 }
 
 /** Each vertex's lattice node, `round(p / QUANT_STEP)` per axis, from positions at `strideFloats`; into `nodes` when given (at least 3 per vertex). */
@@ -299,15 +300,15 @@ export function addLatticeTriangle(
   const qvx = nodes[nc] - nodes[na], qvy = nodes[nc + 1] - nodes[na + 1], qvz = nodes[nc + 2] - nodes[na + 2];
   const wx = vertexData[pc] - vertexData[pb], wy = vertexData[pc + 1] - vertexData[pb + 1], wz = vertexData[pc + 2] - vertexData[pb + 2];
   const qwx = nodes[nc] - nodes[nb], qwy = nodes[nc + 1] - nodes[nb + 1], qwz = nodes[nc + 2] - nodes[nb + 2];
-  loss.triangles++;
+  loss.triangles = (loss.triangles ?? 0) + 1;
   const tier = Math.max(
     edgeDistortionTier(ux, uy, uz, qux, quy, quz),
     edgeDistortionTier(wx, wy, wz, qwx, qwy, qwz),
     edgeDistortionTier(vx, vy, vz, qvx, qvy, qvz),
   );
   if (tier > 0) {
-    loss.distortedTriangles++;
-    if (tier > 1) loss.severelyDistortedTriangles++;
+    loss.distortedTriangles = (loss.distortedTriangles ?? 0) + 1;
+    if (tier > 1) loss.severelyDistortedTriangles = (loss.severelyDistortedTriangles ?? 0) + 1;
   }
   // Integer lattice offsets: every product is exact, so zero means collapsed.
   const qnx = quy * qvz - quz * qvy, qny = quz * qvx - qux * qvz, qnz = qux * qvy - quy * qvx;

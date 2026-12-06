@@ -16,7 +16,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { MeshData } from '@ifc-lite/geometry';
-import { latticeCollapsesGeometry } from './quantize.js';
+import { latticeCollapsesGeometry, latticeLoses, type LatticeLoss } from './quantize.js';
 import { mergeGeometry } from './scene-geometry.js';
 import { Scene } from './scene.js';
 
@@ -233,5 +233,10 @@ describe('lattice edge distortion guard (#12879)', () => {
     const wall = box(2, [5, 0.2, 3], FLAT, [0.00031, 0.00047, 0.00013]);
     assert.deepStrictEqual(sceneRouting([wall]), [{ ids: [2], quantized: true }], 'sanity: the wall alone quantizes');
     assert.deepStrictEqual(sceneRouting([plate, wall]), [{ ids: [1], quantized: false }, { ids: [2], quantized: true }]);
+  });
+
+  it('keeps LatticeLoss backward-compatible for callers constructing the original 3-field shape', () => {
+    const legacy: LatticeLoss = { area: 1, collapsed: 0, turned: 0 };
+    assert.strictEqual(latticeLoses(legacy), false);
   });
 });

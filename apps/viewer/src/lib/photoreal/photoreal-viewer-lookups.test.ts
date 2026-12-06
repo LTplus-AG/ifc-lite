@@ -162,21 +162,19 @@ it('authored style values win over presets through the real WASM path (#12436)',
 
 it('reads live material edits, every association, and no set it cannot open (#12436)', async () => {
   const store = await parse(AUTHORED);
-  const preset = (id: number, dataStore = store, view: MutablePropertyView | null = null) =>
-    createPhotorealPresetLookup((globalId) => ({ dataStore, expressId: globalId, view }))({ expressId: id } as MeshData);
+  const preset = (id: number, dataStore = store, view: MutablePropertyView | null = null, materialId?: number) =>
+    createPhotorealPresetLookup((globalId) => ({ dataStore, expressId: globalId, view }))({ expressId: id, materialId } as MeshData);
   assert.equal(preset(10), 'metal');
   // Plasterboard over steel studs, and glass with an aluminium frame, disagree.
   assert.equal(preset(50), undefined);
   assert.equal(preset(60), undefined);
   // Without source bytes the layer set is opaque: its own name must not stand in for its layers.
-  assert.equal(preset(50, { ...store, source: EMPTY_SOURCE_BYTES }), undefined);
   const sourceless = { ...store, source: EMPTY_SOURCE_BYTES };
+  assert.equal(preset(50, sourceless), undefined);
   const sourcelessView = new MutablePropertyView(store.properties ?? null, 'sourceless');
-  const opaqueSlice = () => createPhotorealPresetLookup((globalId) => ({ dataStore: sourceless, expressId: globalId,
-    view: sourcelessView }))({ expressId: 50, materialId: 40 } as MeshData);
-  assert.equal(opaqueSlice(), 'metal', 'a source-less slice still names its material');
+  assert.equal(preset(50, sourceless, sourcelessView, 40), 'metal', 'a source-less slice still names its material');
   sourcelessView.setAttribute(41, 'Name', 'Oak');
-  assert.equal(opaqueSlice(), 'metal', 'and keeps it through an unrelated rename');
+  assert.equal(preset(50, sourceless, sourcelessView, 40), 'metal', 'and keeps it through an unrelated rename');
   const view = new MutablePropertyView(store.properties ?? null, 'presets');
   const before = createPhotorealPresetLookup((globalId) => ({ dataStore: store, expressId: globalId, view }));
   assert.equal(before({ expressId: 10 } as MeshData), 'metal');

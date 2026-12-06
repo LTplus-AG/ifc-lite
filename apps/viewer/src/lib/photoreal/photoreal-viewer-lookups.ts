@@ -130,7 +130,7 @@ const sliceMaterial = (md: MeshData, edits: MaterialEdits) => (edits === 'links'
  * to read; its memo names the definition itself, so a rename there is missed.
  */
 function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyView | null, edits: MaterialEdits) {
-  const live = edits !== 'none' && dataStore.source?.length;
+  const live = edits !== 'none' && !!dataStore.source?.length;
   return collectMaterialLeaves(dataStore, defId, live ? view : null).map(leafNames);
 }
 

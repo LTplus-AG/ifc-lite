@@ -127,6 +127,7 @@ export function uploadInstancedRteDeltas(
 ): (readonly InstanceRun[])[] {
   const codec = getGpuCodecRuntime();
   const gpuDispatches: GpuRteStreamCache[] = [];
+  const pendingCommits: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[] }> = [];
   const results = templates.map((template) => {
     if (template.canonicalAnchors.length !== template.instanceCount * 3) {
       throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
@@ -149,8 +150,7 @@ export function uploadInstancedRteDeltas(
         }
         if (cache) {
           gpuDispatches.push(cache);
-          stream.camera = [camera[0], camera[1], camera[2]];
-          stream.runs = runs;
+          pendingCommits.push({ stream, runs });
           return runs;
         }
       } else {
@@ -180,6 +180,10 @@ export function uploadInstancedRteDeltas(
   });
   if (codec && gpuDispatches.length > 0) {
     codec.dispatchGpuRteDeltas(device, camera, gpuDispatches);
+    for (const { stream, runs } of pendingCommits) {
+      stream.camera = [camera[0], camera[1], camera[2]];
+      stream.runs = runs;
+    }
   }
   return results;
 }

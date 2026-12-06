@@ -627,7 +627,8 @@ export class Renderer {
         });
         const resolveModule = this.rasterHdr ? await import('./raster-resolve.js') : null;
         if (resolveModule && generation !== this.initGeneration) return;
-        await Promise.all([initializingDevice.init(this.canvas), preloadGpuCodecRuntime()]);
+        const codecPreload = preloadGpuCodecRuntime();
+        try { await initializingDevice.init(this.canvas); } finally { await codecPreload; }
 
         // A `destroy()` (or a newer `init()`) landed while we were parked on the
         // device. Everything below allocates a full GPU stack — two pipelines,

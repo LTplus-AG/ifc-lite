@@ -212,7 +212,9 @@ export function encodeExpandFlatIndices(
   const dict = getTopoDict(device);
   const startUsedWords = dict.poolUsedWords;
   let pendingWords = 0;
-  const newlyInterned: Array<{ key: string; indices: Uint32Array; wordOffset: number }> = [];
+  const MAX_BUCKET_SCAN = 16;
+  const newlyInterned: Array<{ key: string | null; indices: Uint32Array; wordOffset: number }> = [];
+  const pendingByKey = new Map<string, Array<{ indices: Uint32Array; wordOffset: number }>>();
   const planned: Array<{ wordOffset: number; dstEnd: number; dstOff: number; baseVertex: number }> = [];
 
   let dstOff = 0;
@@ -227,24 +229,28 @@ export function encodeExpandFlatIndices(
 
     const key = topologyKey(indices);
     let foundWordOff = -1;
+    let scanned = 0;
     const bucket = dict.map.get(key);
     if (bucket) {
-      for (let b = 0; b < bucket.length; b++) {
+      for (let b = 0; b < bucket.length && scanned < MAX_BUCKET_SCAN; b++, scanned++) {
         if (indicesEqual(bucket[b].indices, indices)) { foundWordOff = bucket[b].wordOffset; break; }
       }
     }
-    if (foundWordOff < 0) {
-      for (let k = 0; k < newlyInterned.length; k++) {
-        if (newlyInterned[k].key === key && indicesEqual(newlyInterned[k].indices, indices)) {
-          foundWordOff = newlyInterned[k].wordOffset;
-          break;
-        }
+    const pBucket = foundWordOff < 0 ? pendingByKey.get(key) : undefined;
+    if (foundWordOff < 0 && pBucket) {
+      for (let k = 0; k < pBucket.length && scanned < MAX_BUCKET_SCAN; k++, scanned++) {
+        if (indicesEqual(pBucket[k].indices, indices)) { foundWordOff = pBucket[k].wordOffset; break; }
       }
     }
     if (foundWordOff < 0) {
+      const canIntern = (bucket?.length ?? 0) + (pBucket?.length ?? 0) < MAX_BUCKET_SCAN;
       foundWordOff = startUsedWords + pendingWords;
       pendingWords += (idxCount + 1) >> 1;
-      newlyInterned.push({ key, indices, wordOffset: foundWordOff });
+      newlyInterned.push({ key: canIntern ? key : null, indices, wordOffset: foundWordOff });
+      if (canIntern) {
+        if (pBucket) pBucket.push({ indices, wordOffset: foundWordOff });
+        else pendingByKey.set(key, [{ indices, wordOffset: foundWordOff }]);
+      }
     }
     planned.push({ wordOffset: foundWordOff, dstEnd: dstOff + idxCount, dstOff, baseVertex });
     dstOff += idxCount;
@@ -260,10 +266,12 @@ export function encodeExpandFlatIndices(
     for (let k = 0; k < newlyInterned.length; k++) {
       const item = newlyInterned[k];
       cursor += packU16Words(item.indices, packed, cursor);
-      let bucket = dict.map.get(item.key);
-      if (!bucket) { bucket = []; dict.map.set(item.key, bucket); }
-      // Snapshot indices so later caller mutations cannot corrupt dictionary matching.
-      bucket.push({ indices: new Uint32Array(item.indices), wordOffset: item.wordOffset });
+      if (item.key !== null) {
+        let bucket = dict.map.get(item.key);
+        if (!bucket) { bucket = []; dict.map.set(item.key, bucket); }
+        // Snapshot indices so later caller mutations cannot corrupt dictionary matching.
+        bucket.push({ indices: new Uint32Array(item.indices), wordOffset: item.wordOffset });
+      }
     }
     device.queue.writeBuffer(dict.pool!, startUsedWords * 4, packed);
     dict.poolUsedWords = startUsedWords + pendingWords;
@@ -301,11 +309,12 @@ export function encodeExpandSingleIndexArray(
   let srcWordOff = 0;
 
   if (intern) {
+    const MAX_BUCKET_SCAN = 16;
     const dict = getTopoDict(device);
     const key = topologyKey(indices);
     let bucket = dict.map.get(key);
     if (bucket) {
-      for (let i = 0; i < bucket.length; i++) {
+      for (let i = 0; i < bucket.length && i < MAX_BUCKET_SCAN; i++) {
         if (indicesEqual(bucket[i].indices, indices) && dict.pool) {
           poolBuffer = dict.pool;
           srcWordOff = bucket[i].wordOffset;
@@ -313,7 +322,7 @@ export function encodeExpandSingleIndexArray(
         }
       }
     }
-    if (!poolBuffer) {
+    if (!poolBuffer && (bucket?.length ?? 0) < MAX_BUCKET_SCAN) {
       const words = (n + 1) >> 1;
       const wordOff = dict.poolUsedWords;
       if (ensurePoolCapacity(device, encoder, dict, wordOff + words, retiredBuffers)) {

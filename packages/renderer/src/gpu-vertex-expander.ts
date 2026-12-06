@@ -162,6 +162,8 @@ export function encodeExpandFlatVertices(
   const capVerts = Math.min(MAX_DICT_VERTS, Math.floor(maxStorage / 16));
   let pendingDictVerts = 0, totalRawVerts = 0, totalDeltaWords = 0, totalPatches = 0, dstOff = 0;
   const newlyInterned: Array<{ key: string; positions: Float32Array; normals: Float32Array; vertOffset: number }> = [];
+  const MAX_BUCKET_SCAN = 16;
+  const pendingByKey = new Map<string, Array<{ positions: Float32Array; normals: Float32Array; vertOffset: number }>>();
   const planned: PlannedVertexMesh[] = [];
   const qMin = options.quantMin;
 
@@ -177,27 +179,32 @@ export function encodeExpandFlatVertices(
     let templatePos: Float32Array | undefined;
 
     if (key !== null) {
+      let scanned = 0;
       const existing = dict.map.get(key);
       if (existing) {
-        for (let b = 0; b < existing.length; b++) {
+        for (let b = 0; b < existing.length && scanned < MAX_BUCKET_SCAN; b++, scanned++) {
           if (shapeCandidateMatches(mesh.positions, mesh.normals, existing[b]!.positions, existing[b]!.normals, vc, isQuant)) {
             dictOff = existing[b]!.vertOffset; templatePos = existing[b]!.positions; break;
           }
         }
       }
-      if (dictOff < 0) {
-        for (let k = 0; k < newlyInterned.length; k++) {
-          const item = newlyInterned[k]!;
-          if (item.key === key && shapeCandidateMatches(mesh.positions, mesh.normals, item.positions, item.normals, vc, isQuant)) {
+      const pBucket = dictOff < 0 ? pendingByKey.get(key) : undefined;
+      if (dictOff < 0 && pBucket) {
+        for (let k = 0; k < pBucket.length && scanned < MAX_BUCKET_SCAN; k++, scanned++) {
+          const item = pBucket[k]!;
+          if (shapeCandidateMatches(mesh.positions, mesh.normals, item.positions, item.normals, vc, isQuant)) {
             dictOff = item.vertOffset; templatePos = item.positions; break;
           }
         }
       }
-      if (dictOff < 0 && (options.internAll === true || (keyCounts.get(key) ?? 0) >= 2) && startUsedVerts + pendingDictVerts + vc <= capVerts) {
+      const bucketLen = (existing?.length ?? 0) + (pBucket?.length ?? 0);
+      if (dictOff < 0 && bucketLen < MAX_BUCKET_SCAN && (options.internAll === true || (keyCounts.get(key) ?? 0) >= 2) && startUsedVerts + pendingDictVerts + vc <= capVerts) {
         dictOff = startUsedVerts + pendingDictVerts;
         pendingDictVerts += vc;
         templatePos = mesh.positions;
         newlyInterned.push({ key, positions: mesh.positions, normals: mesh.normals, vertOffset: dictOff });
+        if (pBucket) pBucket.push({ positions: mesh.positions, normals: mesh.normals, vertOffset: dictOff });
+        else pendingByKey.set(key, [{ positions: mesh.positions, normals: mesh.normals, vertOffset: dictOff }]);
       }
     }
 

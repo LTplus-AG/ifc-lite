@@ -86,29 +86,23 @@ test('the judge passes only when every lane job succeeded, on one commit', () =>
 test('the judge fails a skipped job, a masked failure, a missing verdict or two commits', () => {
   const skipped = greenNeeds();
   skipped['na-viewer'] = { result: 'skipped', outputs: {} };
-  // @source-text-assertion-ok judge diagnostic from in-memory job results
   assert.ok(judge(skipped).problems.includes('na-viewer: result skipped'));
   // A green job result with a failed verdict is still a failure.
   const masked = greenNeeds();
   masked['na-wasm'].outputs.verdict = 'failure';
-  // @source-text-assertion-ok judge diagnostic from in-memory job results
   assert.ok(judge(masked).problems.includes('na-wasm: verdict failure'));
   const noVerdict = greenNeeds();
   delete noVerdict['na-browser'].outputs.verdict;
-  // @source-text-assertion-ok judge diagnostic from in-memory job results
   assert.ok(judge(noVerdict).problems.includes('na-browser: verdict absent'));
   const twoCommits = greenNeeds();
   twoCommits['na-native'].outputs.head = 'b'.repeat(40);
-  // @source-text-assertion-ok judge diagnostic from in-memory job results
   assert.ok(judge(twoCommits).problems.some((p) => p.startsWith('lane jobs ran different commits')));
   const missing = greenNeeds();
   delete missing['na-cli-parity'];
-  // @source-text-assertion-ok judge diagnostic from in-memory job results
   assert.ok(judge(missing).problems.includes('na-cli-parity: not in needs'));
   // A lane split over two jobs is red when either half is.
   const half = greenNeeds();
   half['na-cli-parity'].outputs.steps = JSON.stringify({ ...ok(jobLaneSteps('na-cli-parity')), 'cli-parity': { outcome: 'failure' } });
-  // @source-text-assertion-ok judge diagnostic from in-memory job results
   assert.ok(judge(half).problems.includes('CLI_RETAINED=failure'));
 });
 

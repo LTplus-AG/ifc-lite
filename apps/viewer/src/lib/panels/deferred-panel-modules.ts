@@ -25,6 +25,8 @@ export const loadGanttPanel = cachedPanel(() => import('@/components/viewer/sche
 export const loadListPanel = cachedPanel(() => import('@/components/viewer/lists/ListPanel').then(module => ({ default: module.ListPanel })));
 export const loadExtensionsPanel = cachedPanel(() => import('@/components/extensions/ExtensionsPanel').then(module => ({ default: module.ExtensionsPanel })));
 
+export const loadRenderPanel = cachedPanel(() => import('@/components/viewer/RenderPanel').then(module => ({ default: module.RenderPanel })));
+
 export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> {
   switch (id) {
     case 'bcf': await loadBcfPanel(); break;
@@ -32,6 +34,7 @@ export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> 
     case 'lens': await loadLensPanel(); break;
     case 'gantt': await loadGanttPanel(); break;
     case 'lists': await loadListPanel(); break;
+    case 'render': await loadRenderPanel(); break;
     case 'extensions': await loadExtensionsPanel(); break;
   }
 }

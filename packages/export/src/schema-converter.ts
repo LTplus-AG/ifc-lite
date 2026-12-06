@@ -31,6 +31,7 @@ import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { paddedSlots } from './schema-converter-padded-enums.js';
 import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
+import { indexedCurveRecord } from './schema-converter-indexed-curves.js';
 import { attrMapFor, DELETED_SUBTYPES, remapByAttrMap, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
 import { retypeInPlace } from './schema-converter-retyped.js';
 export { computeWithheldRefIds } from './schema-untranslatable.js';
@@ -290,6 +291,8 @@ export function convertStepLine(
   if (fromSchema === toSchema) return line;
   if ((enums?.boundaries ?? new SpaceBoundaryElements()).apply(line, fromSchema, toSchema) === null) return null; // an IfcRelSpaceBoundary IFC4 cannot take without its element
   const kept = (enums?.materials ?? new MaterialReferents()).apply(line, fromSchema, toSchema); // #10763: null when Material names no one IfcMaterial
+  const polyline = enums?.curves.armed ? indexedCurveRecord(enums.curves, line) : undefined; // #12611: an indexed poly curve written as a polyline, or its point list omitted
+  if (polyline !== undefined) return polyline === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(polyline, maxReferenceId);
   let converted = kept === null ? null : retypeInPlace(convertRecord(kept, fromSchema, toSchema, random, withheldRefIds, fromSchema === 'IFC2X3' && toSchema === 'IFC4' ? enums?.structural.axes.axis(kept) : undefined, enums, maxReferenceId), fromSchema, toSchema);
   converted = carryUserDefinedLabel(line, converted, fromSchema, toSchema, maxReferenceId); // #10824
   if (converted === null) return null;

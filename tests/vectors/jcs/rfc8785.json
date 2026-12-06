@@ -1,0 +1,640 @@
+{
+  "description": "Shared RFC 8785 canonicalisation vectors. Each case parses `input` as JSON text, with numbers read as the nearest binary64 value (ties to even), canonicalises it, and must equal `expected` (UTF-8 bytes `expectedUtf8Hex`). Each error case must fail at parse or canonicalise; `code` is the TypeScript error code, and another port must reject the same inputs but may report its own error. Inputs never repeat a member name: RFC 8785 section 3.1 forbids it and the loader rejects such documents before hashing. Nesting depth is not part of this suite; the loader enforces the spec's limit. TypeScript: packages/ifcx/src/param/jcs.test.ts.",
+  "sources": {
+    "RFC 8785 Appendix B": "https://www.rfc-editor.org/rfc/rfc8785 Appendix B number samples, reproduced by hand",
+    "RFC 8785 section 3.2.2": "https://www.rfc-editor.org/rfc/rfc8785 section 3.2.2 example, reproduced by hand",
+    "RFC 8785 section 3.2.3": "https://www.rfc-editor.org/rfc/rfc8785 section 3.2.3 sorting example, reproduced by hand",
+    "RFC 8785 section 3.2.2 rule, authored here": "Cases written for this suite from the section 3.2.2 serialisation rules; not copied from the RFC",
+    "RFC 8785 section 3.2.3 rule, authored here": "Cases written for this suite from the stated rules; not copied from the RFC",
+    "ES Number::toString rules, authored here": "Number cases written for this suite from ECMAScript Number::toString; not RFC table rows",
+    "IEEE 754 sum 0.1 + 0.2": "The binary64 result of 0.1 + 0.2 is 0.30000000000000004",
+    "RFC 8785 section 3.2.1 rule, authored here": "Case written for this suite from the section 3.2.1 whitespace rule; not copied from the RFC",
+    "IEEE 754 overflow, authored here": "A number literal beyond binary64 range reads as infinity, which has no JSON form"
+  },
+  "cases": [
+    {
+      "name": "number: zero",
+      "source": "RFC 8785 Appendix B",
+      "input": "0",
+      "expected": "0",
+      "expectedUtf8Hex": "30"
+    },
+    {
+      "name": "number: negative zero",
+      "source": "ES Number::toString rules, authored here",
+      "input": "-0",
+      "expected": "0",
+      "expectedUtf8Hex": "30"
+    },
+    {
+      "name": "number: negative zero with fraction",
+      "source": "ES Number::toString rules, authored here",
+      "input": "-0.0",
+      "expected": "0",
+      "expectedUtf8Hex": "30"
+    },
+    {
+      "name": "number: min subnormal",
+      "source": "RFC 8785 Appendix B",
+      "input": "5e-324",
+      "expected": "5e-324",
+      "expectedUtf8Hex": "35652d333234"
+    },
+    {
+      "name": "number: min subnormal negative",
+      "source": "ES Number::toString rules, authored here",
+      "input": "-5e-324",
+      "expected": "-5e-324",
+      "expectedUtf8Hex": "2d35652d333234"
+    },
+    {
+      "name": "number: min subnormal long spelling",
+      "source": "ES Number::toString rules, authored here",
+      "input": "4.9406564584124654e-324",
+      "expected": "5e-324",
+      "expectedUtf8Hex": "35652d333234"
+    },
+    {
+      "name": "number: max double",
+      "source": "RFC 8785 Appendix B",
+      "input": "1.7976931348623157e308",
+      "expected": "1.7976931348623157e+308",
+      "expectedUtf8Hex": "312e37393736393331333438363233313537652b333038"
+    },
+    {
+      "name": "number: max double negative",
+      "source": "ES Number::toString rules, authored here",
+      "input": "-1.7976931348623157e308",
+      "expected": "-1.7976931348623157e+308",
+      "expectedUtf8Hex": "2d312e37393736393331333438363233313537652b333038"
+    },
+    {
+      "name": "number: 2^53",
+      "source": "RFC 8785 Appendix B",
+      "input": "9007199254740992",
+      "expected": "9007199254740992",
+      "expectedUtf8Hex": "39303037313939323534373430393932"
+    },
+    {
+      "name": "number: 2^53 plus 1 rounds to 2^53",
+      "source": "ES Number::toString rules, authored here",
+      "input": "9007199254740993",
+      "expected": "9007199254740992",
+      "expectedUtf8Hex": "39303037313939323534373430393932"
+    },
+    {
+      "name": "number: -2^53",
+      "source": "RFC 8785 Appendix B",
+      "input": "-9007199254740992",
+      "expected": "-9007199254740992",
+      "expectedUtf8Hex": "2d39303037313939323534373430393932"
+    },
+    {
+      "name": "number: 2^53 plus 2",
+      "source": "ES Number::toString rules, authored here",
+      "input": "9007199254740994",
+      "expected": "9007199254740994",
+      "expectedUtf8Hex": "39303037313939323534373430393934"
+    },
+    {
+      "name": "number: 295147905179352830000",
+      "source": "RFC 8785 Appendix B",
+      "input": "295147905179352825856",
+      "expected": "295147905179352830000",
+      "expectedUtf8Hex": "323935313437393035313739333532383330303030"
+    },
+    {
+      "name": "number: 9.999999999999997e22",
+      "source": "RFC 8785 Appendix B",
+      "input": "9.999999999999997e22",
+      "expected": "9.999999999999997e+22",
+      "expectedUtf8Hex": "392e393939393939393939393939393937652b3232"
+    },
+    {
+      "name": "number: 1e23",
+      "source": "RFC 8785 Appendix B",
+      "input": "1e23",
+      "expected": "1e+23",
+      "expectedUtf8Hex": "31652b3233"
+    },
+    {
+      "name": "number: 1.0000000000000001e23",
+      "source": "RFC 8785 Appendix B",
+      "input": "1.0000000000000001e23",
+      "expected": "1.0000000000000001e+23",
+      "expectedUtf8Hex": "312e30303030303030303030303030303031652b3233"
+    },
+    {
+      "name": "number: 999999999999999700000",
+      "source": "RFC 8785 Appendix B",
+      "input": "999999999999999700000",
+      "expected": "999999999999999700000",
+      "expectedUtf8Hex": "393939393939393939393939393939373030303030"
+    },
+    {
+      "name": "number: 999999999999999900000",
+      "source": "RFC 8785 Appendix B",
+      "input": "999999999999999900000",
+      "expected": "999999999999999900000",
+      "expectedUtf8Hex": "393939393939393939393939393939393030303030"
+    },
+    {
+      "name": "number: 1e21",
+      "source": "RFC 8785 Appendix B",
+      "input": "1e21",
+      "expected": "1e+21",
+      "expectedUtf8Hex": "31652b3231"
+    },
+    {
+      "name": "number: 1e21 long spelling",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1000000000000000000000",
+      "expected": "1e+21",
+      "expectedUtf8Hex": "31652b3231"
+    },
+    {
+      "name": "number: 1e20 stays positional",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1e20",
+      "expected": "100000000000000000000",
+      "expectedUtf8Hex": "313030303030303030303030303030303030303030"
+    },
+    {
+      "name": "number: 9.999999999999997e-7",
+      "source": "RFC 8785 Appendix B",
+      "input": "9.999999999999997e-7",
+      "expected": "9.999999999999997e-7",
+      "expectedUtf8Hex": "392e393939393939393939393939393937652d37"
+    },
+    {
+      "name": "number: 1e-6 stays positional",
+      "source": "RFC 8785 Appendix B",
+      "input": "0.000001",
+      "expected": "0.000001",
+      "expectedUtf8Hex": "302e303030303031"
+    },
+    {
+      "name": "number: 1e-7",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1e-7",
+      "expected": "1e-7",
+      "expectedUtf8Hex": "31652d37"
+    },
+    {
+      "name": "number: 1e-7 negative",
+      "source": "ES Number::toString rules, authored here",
+      "input": "-1e-7",
+      "expected": "-1e-7",
+      "expectedUtf8Hex": "2d31652d37"
+    },
+    {
+      "name": "number: 333333333.3333332",
+      "source": "RFC 8785 Appendix B",
+      "input": "333333333.3333332",
+      "expected": "333333333.3333332",
+      "expectedUtf8Hex": "3333333333333333332e33333333333332"
+    },
+    {
+      "name": "number: 333333333.33333325",
+      "source": "RFC 8785 Appendix B",
+      "input": "333333333.33333325",
+      "expected": "333333333.33333325",
+      "expectedUtf8Hex": "3333333333333333332e3333333333333235"
+    },
+    {
+      "name": "number: 333333333.3333333",
+      "source": "RFC 8785 Appendix B",
+      "input": "333333333.3333333",
+      "expected": "333333333.3333333",
+      "expectedUtf8Hex": "3333333333333333332e33333333333333"
+    },
+    {
+      "name": "number: 333333333.3333334",
+      "source": "RFC 8785 Appendix B",
+      "input": "333333333.3333334",
+      "expected": "333333333.3333334",
+      "expectedUtf8Hex": "3333333333333333332e33333333333334"
+    },
+    {
+      "name": "number: 333333333.33333343",
+      "source": "RFC 8785 Appendix B",
+      "input": "333333333.33333343",
+      "expected": "333333333.33333343",
+      "expectedUtf8Hex": "3333333333333333332e3333333333333433"
+    },
+    {
+      "name": "number: -0.0000033333333333333333",
+      "source": "RFC 8785 Appendix B",
+      "input": "-0.0000033333333333333333",
+      "expected": "-0.0000033333333333333333",
+      "expectedUtf8Hex": "2d302e30303030303333333333333333333333333333333333"
+    },
+    {
+      "name": "number: 1424953923781206.2",
+      "source": "RFC 8785 Appendix B",
+      "input": "1424953923781206.2",
+      "expected": "1424953923781206.2",
+      "expectedUtf8Hex": "313432343935333932333738313230362e32"
+    },
+    {
+      "name": "number: 0.1 + 0.2 as parsed",
+      "source": "IEEE 754 sum 0.1 + 0.2",
+      "input": "0.30000000000000004",
+      "expected": "0.30000000000000004",
+      "expectedUtf8Hex": "302e3330303030303030303030303030303034"
+    },
+    {
+      "name": "number: 0.3 spelled long",
+      "source": "ES Number::toString rules, authored here",
+      "input": "0.30000000000000001",
+      "expected": "0.3",
+      "expectedUtf8Hex": "302e33"
+    },
+    {
+      "name": "number: one point zero",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1.0",
+      "expected": "1",
+      "expectedUtf8Hex": "31"
+    },
+    {
+      "name": "number: exponent zero",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1e0",
+      "expected": "1",
+      "expectedUtf8Hex": "31"
+    },
+    {
+      "name": "number: fraction exponent",
+      "source": "ES Number::toString rules, authored here",
+      "input": "100e-2",
+      "expected": "1",
+      "expectedUtf8Hex": "31"
+    },
+    {
+      "name": "number: uppercase exponent",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1E3",
+      "expected": "1000",
+      "expectedUtf8Hex": "31303030"
+    },
+    {
+      "name": "number: trailing zeros",
+      "source": "ES Number::toString rules, authored here",
+      "input": "4.50",
+      "expected": "4.5",
+      "expectedUtf8Hex": "342e35"
+    },
+    {
+      "name": "number: large integer beyond 2^53",
+      "source": "ES Number::toString rules, authored here",
+      "input": "123456789012345678901234567890",
+      "expected": "1.2345678901234568e+29",
+      "expectedUtf8Hex": "312e32333435363738393031323334353638652b3239"
+    },
+    {
+      "name": "number: negative large integer",
+      "source": "ES Number::toString rules, authored here",
+      "input": "-12345678901234567890",
+      "expected": "-12345678901234567000",
+      "expectedUtf8Hex": "2d3132333435363738393031323334353637303030"
+    },
+    {
+      "name": "number: int max safe",
+      "source": "ES Number::toString rules, authored here",
+      "input": "9007199254740991",
+      "expected": "9007199254740991",
+      "expectedUtf8Hex": "39303037313939323534373430393931"
+    },
+    {
+      "name": "number: 0.5",
+      "source": "ES Number::toString rules, authored here",
+      "input": "0.5",
+      "expected": "0.5",
+      "expectedUtf8Hex": "302e35"
+    },
+    {
+      "name": "number: one third",
+      "source": "ES Number::toString rules, authored here",
+      "input": "0.3333333333333333",
+      "expected": "0.3333333333333333",
+      "expectedUtf8Hex": "302e33333333333333333333333333333333"
+    },
+    {
+      "name": "number: 1e300",
+      "source": "ES Number::toString rules, authored here",
+      "input": "1e300",
+      "expected": "1e+300",
+      "expectedUtf8Hex": "31652b333030"
+    },
+    {
+      "name": "rfc 3.2.2 example",
+      "source": "RFC 8785 section 3.2.2",
+      "input": "{\"numbers\":[333333333.33333329,1E30,4.50,2e-3,0.000000000000000000000000001],\"string\":\"\\u20ac$\\u000F\\u000aA'\\u0042\\u0022\\u005c\\\\\\\"\\/\",\"literals\":[null,true,false]}",
+      "expected": "{\"literals\":[null,true,false],\"numbers\":[333333333.3333333,1e+30,4.5,0.002,1e-27],\"string\":\"€$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"}",
+      "expectedUtf8Hex": "7b226c69746572616c73223a5b6e756c6c2c747275652c66616c73655d2c226e756d62657273223a5b3333333333333333332e333333333333332c31652b33302c342e352c302e3030322c31652d32375d2c22737472696e67223a22e282ac245c75303030665c6e4127425c225c5c5c5c5c222f227d"
+    },
+    {
+      "name": "rfc 3.2.3 sorting example",
+      "source": "RFC 8785 section 3.2.3",
+      "input": "{\"\\u20ac\":\"Euro Sign\",\"\\r\":\"Carriage Return\",\"\\ufb33\":\"Hebrew Letter Dalet With Dagesh\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Emoji: Grinning Face\",\"\\u0080\":\"Control\",\"\\u00f6\":\"Latin Small Letter O With Diaeresis\"}",
+      "expected": "{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\":\"Control\",\"ö\":\"Latin Small Letter O With Diaeresis\",\"€\":\"Euro Sign\",\"😀\":\"Emoji: Grinning Face\",\"דּ\":\"Hebrew Letter Dalet With Dagesh\"}",
+      "expectedUtf8Hex": "7b225c72223a2243617272696167652052657475726e222c2231223a224f6e65222c22c280223a22436f6e74726f6c222c22c3b6223a224c6174696e20536d616c6c204c6574746572204f205769746820446961657265736973222c22e282ac223a224575726f205369676e222c22f09f9880223a22456d6f6a693a204772696e6e696e672046616365222c22efacb3223a22486562726577204c65747465722044616c6574205769746820446167657368227d"
+    },
+    {
+      "name": "keys: astral sorts before U+FFFF in UTF-16",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"\\uffff\":1,\"\\ud800\\udc00\":2}",
+      "expected": "{\"𐀀\":2,\"￿\":1}",
+      "expectedUtf8Hex": "7b22f0908080223a322c22efbfbf223a317d"
+    },
+    {
+      "name": "keys: U+E000 after surrogate pair in UTF-16",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"\\ue000\":1,\"\\ud83d\\ude00\":2}",
+      "expected": "{\"😀\":2,\"\":1}",
+      "expectedUtf8Hex": "7b22f09f9880223a322c22ee8080223a317d"
+    },
+    {
+      "name": "keys: shorter prefix first",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"ab\":1,\"a\":2,\"\":3,\"abc\":4}",
+      "expected": "{\"\":3,\"a\":2,\"ab\":1,\"abc\":4}",
+      "expectedUtf8Hex": "7b22223a332c2261223a322c226162223a312c22616263223a347d"
+    },
+    {
+      "name": "keys: digits are text, not numeric",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"10\":1,\"9\":2,\"2\":3,\"1\":4}",
+      "expected": "{\"1\":4,\"10\":1,\"2\":3,\"9\":2}",
+      "expectedUtf8Hex": "7b2231223a342c223130223a312c2232223a332c2239223a327d"
+    },
+    {
+      "name": "keys: case sensitive",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"b\":1,\"B\":2,\"a\":3,\"A\":4}",
+      "expected": "{\"A\":4,\"B\":2,\"a\":3,\"b\":1}",
+      "expectedUtf8Hex": "7b2241223a342c2242223a322c2261223a332c2262223a317d"
+    },
+    {
+      "name": "keys: escaped key is sorted by its unescaped value",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"a\\nb\":1,\"a b\":2,\"a\\\"b\":3}",
+      "expected": "{\"a\\nb\":1,\"a b\":2,\"a\\\"b\":3}",
+      "expectedUtf8Hex": "7b22615c6e62223a312c22612062223a322c22615c2262223a337d"
+    },
+    {
+      "name": "keys: duplicate-looking keys differ by normalisation form (no NFC)",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"\\u00e9\":1,\"e\\u0301\":2}",
+      "expected": "{\"é\":2,\"é\":1}",
+      "expectedUtf8Hex": "7b2265cc81223a322c22c3a9223a317d"
+    },
+    {
+      "name": "keys: surrogate pair key kept whole",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"\\ud83d\\ude00x\":1,\"\\ud83d\\ude00\":2}",
+      "expected": "{\"😀\":2,\"😀x\":1}",
+      "expectedUtf8Hex": "7b22f09f9880223a322c22f09f988078223a317d"
+    },
+    {
+      "name": "string: all C0 controls",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\"",
+      "expected": "\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\b\\t\\n\\u000b\\f\\r\\u000e\\u000f\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f\"",
+      "expectedUtf8Hex": "225c75303030305c75303030315c75303030325c75303030335c75303030345c75303030355c75303030365c75303030375c625c745c6e5c75303030625c665c725c75303030655c75303030665c75303031305c75303031315c75303031325c75303031335c75303031345c75303031355c75303031365c75303031375c75303031385c75303031395c75303031615c75303031625c75303031635c75303031645c75303031655c753030316622"
+    },
+    {
+      "name": "string: quote and backslash",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\\"\\\\\"",
+      "expected": "\"\\\"\\\\\"",
+      "expectedUtf8Hex": "225c225c5c22"
+    },
+    {
+      "name": "string: solidus is not escaped",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"a\\/b\"",
+      "expected": "\"a/b\"",
+      "expectedUtf8Hex": "22612f6222"
+    },
+    {
+      "name": "string: DEL is literal",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u007f\"",
+      "expected": "\"\"",
+      "expectedUtf8Hex": "227f22"
+    },
+    {
+      "name": "string: U+2028 and U+2029 are literal",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u2028\\u2029\"",
+      "expected": "\"  \"",
+      "expectedUtf8Hex": "22e280a8e280a922"
+    },
+    {
+      "name": "string: U+0080 and U+009F are literal",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u0080\\u009f\"",
+      "expected": "\"\"",
+      "expectedUtf8Hex": "22c280c29f22"
+    },
+    {
+      "name": "string: lowercase hex in \\u escapes",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u001F\\u001E\"",
+      "expected": "\"\\u001f\\u001e\"",
+      "expectedUtf8Hex": "225c75303031665c753030316522"
+    },
+    {
+      "name": "string: non-BMP is literal UTF-8",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\ud83d\\ude00\"",
+      "expected": "\"😀\"",
+      "expectedUtf8Hex": "22f09f988022"
+    },
+    {
+      "name": "string: BMP escapes are decoded",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u00e9\\u20ac\"",
+      "expected": "\"é€\"",
+      "expectedUtf8Hex": "22c3a9e282ac22"
+    },
+    {
+      "name": "string: empty",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\"",
+      "expected": "\"\"",
+      "expectedUtf8Hex": "2222"
+    },
+    {
+      "name": "string: NUL",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\u0000\"",
+      "expected": "\"\\u0000\"",
+      "expectedUtf8Hex": "225c753030303022"
+    },
+    {
+      "name": "string: no NFC applied",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "\"e\\u0301\"",
+      "expected": "\"é\"",
+      "expectedUtf8Hex": "2265cc8122"
+    },
+    {
+      "name": "literals",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "null",
+      "expected": "null",
+      "expectedUtf8Hex": "6e756c6c"
+    },
+    {
+      "name": "true",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "true",
+      "expected": "true",
+      "expectedUtf8Hex": "74727565"
+    },
+    {
+      "name": "false",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "false",
+      "expected": "false",
+      "expectedUtf8Hex": "66616c7365"
+    },
+    {
+      "name": "whitespace removed",
+      "source": "RFC 8785 section 3.2.1 rule, authored here",
+      "input": " {\n \"a\" : [ 1 , 2 ] ,\t\"b\" : { } \r\n} ",
+      "expected": "{\"a\":[1,2],\"b\":{}}",
+      "expectedUtf8Hex": "7b2261223a5b312c325d2c2262223a7b7d7d"
+    },
+    {
+      "name": "empty object",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{}",
+      "expected": "{}",
+      "expectedUtf8Hex": "7b7d"
+    },
+    {
+      "name": "empty array",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "[]",
+      "expected": "[]",
+      "expectedUtf8Hex": "5b5d"
+    },
+    {
+      "name": "array order is preserved",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "[3,1,2,[],{}]",
+      "expected": "[3,1,2,[],{}]",
+      "expectedUtf8Hex": "5b332c312c322c5b5d2c7b7d5d"
+    },
+    {
+      "name": "nested objects sort at every depth",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"z\":{\"b\":[{\"y\":1,\"x\":2}],\"a\":null},\"a\":{\"d\":1,\"c\":2}}",
+      "expected": "{\"a\":{\"c\":2,\"d\":1},\"z\":{\"a\":null,\"b\":[{\"x\":2,\"y\":1}]}}",
+      "expectedUtf8Hex": "7b2261223a7b2263223a322c2264223a317d2c227a223a7b2261223a6e756c6c2c2262223a5b7b2278223a322c2279223a317d5d7d7d"
+    },
+    {
+      "name": "null members are kept",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"a\":null}",
+      "expected": "{\"a\":null}",
+      "expectedUtf8Hex": "7b2261223a6e756c6c7d"
+    },
+    {
+      "name": "top-level number",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "1.0",
+      "expected": "1",
+      "expectedUtf8Hex": "31"
+    },
+    {
+      "name": "top-level string",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "\"x\"",
+      "expected": "\"x\"",
+      "expectedUtf8Hex": "227822"
+    },
+    {
+      "name": "top-level array of mixed scalars",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "[1.0,-0,\"\\u00e9\",true,null,1e21]",
+      "expected": "[1,0,\"é\",true,null,1e+21]",
+      "expectedUtf8Hex": "5b312c302c22c3a9222c747275652c6e756c6c2c31652b32315d"
+    },
+    {
+      "name": "keys: __proto__ is an ordinary member",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"b\":2,\"__proto__\":{\"a\":1}}",
+      "expected": "{\"__proto__\":{\"a\":1},\"b\":2}",
+      "expectedUtf8Hex": "7b225f5f70726f746f5f5f223a7b2261223a317d2c2262223a327d"
+    },
+    {
+      "name": "keys: constructor and toString are ordinary members",
+      "source": "RFC 8785 section 3.2.3 rule, authored here",
+      "input": "{\"toString\":1,\"constructor\":2}",
+      "expected": "{\"constructor\":2,\"toString\":1}",
+      "expectedUtf8Hex": "7b22636f6e7374727563746f72223a322c22746f537472696e67223a317d"
+    },
+    {
+      "name": "strings: raw UTF-8 in the input text stays raw",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "{\"é\":\"€ 😀\"}",
+      "expected": "{\"é\":\"€ 😀\"}",
+      "expectedUtf8Hex": "7b22c3a9223a22e282ac20f09f9880227d"
+    }
+  ],
+  "errors": [
+    {
+      "name": "number overflows to infinity",
+      "source": "IEEE 754 overflow, authored here",
+      "input": "1e999",
+      "code": "non-finite-number"
+    },
+    {
+      "name": "negative overflow to infinity",
+      "source": "IEEE 754 overflow, authored here",
+      "input": "-1e999",
+      "code": "non-finite-number"
+    },
+    {
+      "name": "nested overflow",
+      "source": "IEEE 754 overflow, authored here",
+      "input": "{\"a\":[1e999]}",
+      "code": "non-finite-number"
+    },
+    {
+      "name": "lone high surrogate in string",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\ud800\"",
+      "code": "lone-surrogate"
+    },
+    {
+      "name": "lone low surrogate in string",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\udc00\"",
+      "code": "lone-surrogate"
+    },
+    {
+      "name": "high surrogate then non-surrogate",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\ud800a\"",
+      "code": "lone-surrogate"
+    },
+    {
+      "name": "reversed surrogate pair",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "\"\\udc00\\ud800\"",
+      "code": "lone-surrogate"
+    },
+    {
+      "name": "lone surrogate in key",
+      "source": "RFC 8785 section 3.2.2 rule, authored here",
+      "input": "{\"\\ud800\":1}",
+      "code": "lone-surrogate"
+    }
+  ]
+}

@@ -73,6 +73,7 @@ fn pset_lines(
     psets: &[PSet],
     type_owned: &[String],
     source_members: &SourceMembers,
+    source_units: &SourceMembers,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
@@ -93,7 +94,18 @@ fn pset_lines(
             }
             let id = pass.allocate()?;
             let value = serialize_nominal_value(&prop.value, prop.ty, prop.data_type.as_deref());
-            let unit = unit_token(pass, prop.unit.as_deref());
+            // A unit the edit did not name stays the source member's own
+            // `Unit` reference; `unit_token` resolves length units only. The
+            // collector only records such members, whatever symbol the overlay carries.
+            let source_unit = source_units
+                .get(&pset.name)
+                .and_then(|m| m.get(&prop.name))
+                .copied()
+                .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
+            let unit = match source_unit {
+                Some(u) => format!("#{u}"),
+                None => unit_token(pass, prop.unit.as_deref()),
+            };
             // A list value is an `IfcPropertyListValue`; `()` is `$` (#5794).
             let (entity, value) = match value.as_str() {
                 "()" => ("IFCPROPERTYLISTVALUE", "$".to_string()),
@@ -188,13 +200,13 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    for (host, psets, source_members) in &collected.new_psets {
+    for (host, psets, source_members, source_units) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_units)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

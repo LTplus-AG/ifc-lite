@@ -35,7 +35,7 @@ export interface ObjectStyleLineProps {
 export interface ObjectStyleHatch {
   /** SVG / architectural hatch pattern type */
   pattern: HatchPatternType;
-  /** Spacing between hatch lines in mm at 1:1 scale */
+  /** Spacing between hatch lines in paper mm (on the printed sheet), at every drawing scale */
   spacing: number;
   /** Primary angle in degrees */
   angle: number;

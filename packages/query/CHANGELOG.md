@@ -1,5 +1,15 @@
 # @ifc-lite/query
 
+## 2.5.8
+
+### Patch Changes
+
+- [#12590](https://github.com/LTplus-AG/ifc-lite/pull/12590) [`4af85d0`](https://github.com/LTplus-AG/ifc-lite/commit/4af85d056317dadf2b0195efc1a8423299b16747) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Room areas now show for IFC2X3 files: a `Qto_SpaceBaseQuantities.NetFloorArea` (or any `Qto_<X>BaseQuantities`) lookup falls back to the legacy `BaseQuantities` set when no `Qto_` set carries the quantity, so the space schedule, export columns and 2D space tags are no longer blank.
+- Updated dependencies [[`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632)]:
+  - @ifc-lite/parser@11.4.1
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/spatial@1.16.2
+
 ## 2.5.7
 
 ### Patch Changes

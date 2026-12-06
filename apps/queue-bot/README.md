@@ -58,7 +58,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **No ejection.** In these cases the batch is dropped and the PR goes back to WAITING without an eject:
   - a head push or `queue:hold` mid-test;
   - unlabelling or closing the PR (its `Queue` check gets one closing update);
-  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert);
+  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert). A batch whose required checks have already passed is not timed out, unless a pending PR-side readiness signal holds the merge past a 15-minute grace, after which the batch is dropped and the PR keeps its place;
   - a stale base.
 
   Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.

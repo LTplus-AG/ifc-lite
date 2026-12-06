@@ -5,6 +5,7 @@
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { completeReport, forgetReport, rememberReport } from '@/lib/error-reports/pending';
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { isPublicSharingConsent } from '@ifc-lite/report-contract';
 import type { ReportDiagnostics, ReportReceipt, ReportSession } from '@ifc-lite/report-contract';
 import { useTranslation } from '@/i18n';
@@ -66,12 +67,16 @@ export function ErrorReportDialog({ context, onClose, client: injectedClient }: 
     return () => { controller.abort(); abort.current?.abort(); };
   }, [client]);
 
+  const publicationChanged = useChanged([client, receipt?.id, receipt?.status, receipt?.publicationHold, deleteState]);
+  if (publicationChanged && receipt?.status === 'submitted' && !receipt.publicationHold && deleteState === 'idle') {
+    setPublicationPending(false);
+  }
+
   useEffect(() => {
     if (receipt?.status !== 'submitted' || receipt.publicationHold || deleteState !== 'idle') return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;
-    setPublicationPending(false);
     const poll = async () => {
       try {
         const next = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}`, 'GET', undefined, controller.signal);

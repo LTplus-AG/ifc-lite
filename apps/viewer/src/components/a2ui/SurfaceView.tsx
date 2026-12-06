@@ -8,7 +8,7 @@
  * our own placeholder instead of an empty gap.
  */
 
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, useCallback, useSyncExternalStore, type ReactNode } from 'react';
 import { A2uiSurface, type ReactCatalogComponent } from '@a2ui/react';
 import type { MessageProcessor, SurfaceModel } from '@a2ui/web_core/v1_0';
 import { Spinner } from '@/components/ui/spinner';
@@ -18,25 +18,26 @@ import { Note } from './notes';
 type Surface = SurfaceModel<ReactCatalogComponent>;
 
 function useSurface(processor: MessageProcessor<ReactCatalogComponent>, surfaceId: string): Surface | undefined {
-  const [surface, setSurface] = useState(() => processor.getSurface(surfaceId));
-  useEffect(() => {
-    setSurface(processor.getSurface(surfaceId));
-    const created = processor.onSurfaceCreated((s) => { if (s.id === surfaceId) setSurface(s); });
-    const deleted = processor.onSurfaceDeleted((id) => { if (id === surfaceId) setSurface(undefined); });
+  const subscribe = useCallback((notify: () => void) => {
+    const created = processor.onSurfaceCreated((surface) => { if (surface.id === surfaceId) notify(); });
+    const deleted = processor.onSurfaceDeleted((id) => { if (id === surfaceId) notify(); });
     return () => { created.unsubscribe(); deleted.unsubscribe(); };
   }, [processor, surfaceId]);
-  return surface;
+  return useSyncExternalStore(subscribe, () => processor.getSurface(surfaceId));
 }
 
 function useHasRoot(surface: Surface | undefined): boolean {
-  const [hasRoot, setHasRoot] = useState(() => !!surface?.componentsModel.has(surface.rootId));
-  useEffect(() => {
-    if (!surface) { setHasRoot(false); return; }
-    setHasRoot(surface.componentsModel.has(surface.rootId));
-    const sub = surface.componentsModel.onCreated.subscribe((c) => { if (c.id === surface.rootId) setHasRoot(true); });
-    return () => sub.unsubscribe();
+  const subscribe = useCallback((notify: () => void) => {
+    if (!surface) return () => {};
+    const created = surface.componentsModel.onCreated.subscribe((component) => {
+      if (component.id === surface.rootId) notify();
+    });
+    const deleted = surface.componentsModel.onDeleted.subscribe((id) => {
+      if (id === surface.rootId) notify();
+    });
+    return () => { created.unsubscribe(); deleted.unsubscribe(); };
   }, [surface]);
-  return hasRoot;
+  return useSyncExternalStore(subscribe, () => !!surface?.componentsModel.has(surface.rootId));
 }
 
 /** A broken surface must not take the chat down with it. */

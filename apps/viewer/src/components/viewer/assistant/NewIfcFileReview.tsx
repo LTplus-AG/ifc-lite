@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { prepareNewIfcFile, type NewIfcProposal, type NewIfcFileReview as PreparedFile } from '@/lib/actions/new-ifc-file';
@@ -10,7 +11,14 @@ export function NewIfcFileReview({ proposal }: { proposal: NewIfcProposal }) {
   const owner = useRef({ active: true, generation: 0, proposal, review: null as PreparedFile | null });
   const boundProposal = useRef<NewIfcProposal | null>(null); owner.current.proposal = proposal;
   const currentReview = boundProposal.current === proposal ? review : null;
-  useEffect(() => { const current = owner.current; current.active = true; setBusy(false); setReview(null); setProblem(null); setDownloaded(false); setRequested(false); return () => { current.active = false; current.generation++; current.review = null; }; }, [proposal]);
+  if (useChanged([proposal])) {
+    setBusy(false); setReview(null); setProblem(null); setDownloaded(false); setRequested(false);
+  }
+  useEffect(() => {
+    const current = owner.current;
+    current.active = true;
+    return () => { current.active = false; current.generation++; current.review = null; };
+  }, [proposal]);
   const prepare = async () => {
     const generation = ++owner.current.generation; setBusy(true); setProblem(null); setReview(null); owner.current.review = null; setDownloaded(false); setRequested(false);
     try { const next = await prepareNewIfcFile(proposal); if (!owner.current.active || owner.current.generation !== generation || owner.current.proposal !== proposal) return; boundProposal.current = proposal; owner.current.review = next; setReview(next); }

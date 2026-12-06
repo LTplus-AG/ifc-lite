@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ClipboardCheck, Download, Play, Save, Square } from 'lucide-react';
 import type { IDSAuditIssue } from '@ifc-lite/ids';
 import { Button } from '@/components/ui/button';
@@ -61,10 +62,10 @@ export function IdsDraftReview({ initial, audit = auditIdsDraft }: { initial: Id
   const abort = useRef<AbortController | null>(null);
   // Re-render on model and edit changes so the dry run's currency is always live.
   useViewerStore(s => s.models); useViewerStore(s => s.mutationVersion); useViewerStore(s => s.geometryContentVersion);
+  if (useChanged([draft, audit])) { setIssues(null); setAuditFailure(null); }
   useEffect(() => {
-    let live = true;
-    setIssues(null); setAuditFailure(null);
     if (!draft) return;
+    let live = true;
     audit(draft).then(result => { if (live) setIssues(result); },
       (failure: unknown) => { if (live) setAuditFailure(message(failure)); });
     return () => { live = false; };

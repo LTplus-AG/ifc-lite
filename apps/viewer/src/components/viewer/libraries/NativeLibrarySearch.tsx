@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
@@ -32,8 +33,9 @@ export function NativeLibrarySearch({ onOpened }: { onOpened: () => void }) {
     void Promise.allSettled([current.initializeDocuments(), current.initializeValidationReports(),
       current.initializeSavedComparisons(), current.initializeSavedClashReports()]);
   }, []);
+  if (useChanged([host])) setProfiles({ phase: host ? 'loading' : 'unavailable', entries: [] });
   useEffect(() => {
-    if (!host) { setProfiles({ phase: 'unavailable', entries: [] }); return; }
+    if (!host) return;
     let current = true, sequence = 0;
     const refresh = async () => {
       const request = ++sequence;
@@ -46,7 +48,6 @@ export function NativeLibrarySearch({ onOpened }: { onOpened: () => void }) {
           warning: error instanceof Error ? error.message : String(error) });
       }
     };
-    setProfiles({ phase: 'loading', entries: [] });
     void refresh();
     const off = host.flavors.onChange(() => void refresh());
     return () => { current = false; off(); };

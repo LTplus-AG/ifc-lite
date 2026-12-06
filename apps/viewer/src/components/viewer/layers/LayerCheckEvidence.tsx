@@ -13,7 +13,8 @@
  */
 
 import { trackExportCompleted } from '@/lib/analytics';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Download } from 'lucide-react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -50,22 +51,19 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
   const { t } = useTranslation();
   const collabToken = useViewerStore((s) => s.collabSelfToken);
   const pathToId = useViewerStore((s) => s.layerStackPathToId);
+  const client = useMemo(() => LayerRegistryClient.fromCollabConfig(collabToken ?? undefined), [collabToken]);
   const [state, setState] = useState<
     | { kind: 'loading' }
     | { kind: 'offline' }
     | { kind: 'missing' }
     | { kind: 'error'; message: string }
     | { kind: 'loaded'; raw: string; parsed: IdsReportJson | null }
-  >({ kind: 'loading' });
+  >({ kind: client ? 'loading' : 'offline' });
 
+  if (useChanged([digest, client])) setState({ kind: client ? 'loading' : 'offline' });
   useEffect(() => {
+    if (!client) return;
     let cancelled = false;
-    const client = LayerRegistryClient.fromCollabConfig(collabToken ?? undefined);
-    if (!client) {
-      setState({ kind: 'offline' });
-      return;
-    }
-    setState({ kind: 'loading' });
     client
       .getReport(digest)
       .then((raw) => {
@@ -88,7 +86,7 @@ export function LayerCheckEvidence({ digest }: { digest: string }) {
     return () => {
       cancelled = true;
     };
-  }, [digest, collabToken]);
+  }, [digest, client]);
 
   const selectEntity = useCallback((globalId: string) => {
     const store = useViewerStore.getState();

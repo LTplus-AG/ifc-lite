@@ -280,6 +280,22 @@ export interface SectionCutResult {
 // COMPLETE DRAWING OUTPUT
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** One storey's level marker, in drawing space (metres, Y up the section's vertical axis): a datum `line` from the `symbol` (an inverted triangle, apex on the line) to the far end, and a `label` text set on the side facing away from the drawing. */
+export interface LevelMarker {
+  name: string;
+  /** Height above the project's ±0.00 in metres (the label's number). */
+  elevation: number;
+  /** Drawing Y of the datum line. */
+  y: number;
+  /** `"<name> ±0.00"` or `"<name> +3.00"`. */
+  label: string;
+  line: Line2D;
+  symbol: Line2D[];
+  text: { at: Point2D; heightM: number; value: string };
+  /** Symbol width and label height on paper (mm) the geometry was sized for; an SVG export at another scale keeps them. */
+  paperMm?: { symbol: number; text: number };
+}
+
 /**
  * Complete 2D drawing result
  */
@@ -304,6 +320,8 @@ export interface Drawing2D {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
+  /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
+  levelMarkers?: LevelMarker[];
 
   /** Bounding box in 2D drawing space */
   bounds: Bounds2D;

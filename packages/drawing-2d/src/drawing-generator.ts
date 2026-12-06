@@ -32,6 +32,7 @@ import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.j
 import { DrawingSession } from './drawing-session.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
 import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+import type { LevelStorey, LevelMarkerOptions } from './level-markers.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -77,6 +78,15 @@ export interface GeneratorOptions {
   onProgress?: (stage: string, progress: number) => void;
   /** Abandons the drawing between batches: the promise rejects with the signal's reason. */
   signal?: AbortSignal;
+  /**
+   * Storeys to mark with level markers (#12707). Opt-in: unset, the drawing
+   * carries none. Only a cardinal vertical section or elevation gets them; see
+   * `withLevelMarkers`. Applied when the drawing is finished, on a batch session
+   * (`beginDrawing`) as on `generateFromSource`.
+   */
+  levelStoreys?: readonly LevelStorey[];
+  /** How the level markers are drawn and labelled (with `levelStoreys`). */
+  levelMarkerOptions?: LevelMarkerOptions;
 }
 
 const DEFAULT_OPTIONS: GeneratorOptions = {

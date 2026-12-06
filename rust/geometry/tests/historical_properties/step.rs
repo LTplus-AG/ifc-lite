@@ -85,6 +85,21 @@ proptest! {
         prop_assert_eq!(value.as_float(), Some(digits as f64 / 10.0));
     }
 
+    // #3796: a list can have no members. Trivia before the closing
+    // parenthesis cannot become an argument or invalidate the containing record.
+    #[test]
+    fn delimited_step_lists_preserve_empty_and_nonempty_members(
+        ids in proptest::collection::vec(2u32..10_000, 0..8),
+        trivia in proptest::sample::select(vec![" ", "\n\t", "/* () #0 */", "/* ' , */\r\n"]),
+    ) {
+        use ifc_lite_core::parser::{parse_entity, Token};
+        let members = ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(",");
+        let record = format!("#1=IFCUNITASSIGNMENT(({trivia}{members}{trivia}));");
+        let (_, _, values) = parse_entity(&record).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let expected = Token::List(ids.into_iter().map(Token::EntityRef).collect());
+        prop_assert_eq!(values.as_slice(), &[expected]);
+    }
+
     // #7678: typed numeric values and Part 21 sentinels retain distinct meanings.
     #[test]
     fn decoded_attribute_slots_preserve_sentinels_and_numeric_kind(

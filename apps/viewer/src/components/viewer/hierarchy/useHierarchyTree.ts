@@ -94,7 +94,7 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
 
-  // Build unified storey data for multi-model mode (moved before useEffect that depends on it)
+  // Build unified storey data for multi-model mode.
   const unifiedStoreys = useMemo(
     (): UnifiedStorey[] => buildUnifiedStoreys(models, sortMode, geometricIds, geometryReadyModelIds, georefMutations,
       (modelId) => mutationViews.get(modelId)),
@@ -103,86 +103,33 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
     [models, sortMode, geometricIds, geometryReadyModelIds, georefMutations, mutationViews, mutationVersion]
   );
 
-  // Auto-expand nodes on initial load based on model count
-  useEffect(() => {
-    // Only run once when data is first loaded
-    if (hasInitializedExpansion) return;
-
-    const newExpanded = new Set<string>();
-
-    if (models.size === 1) {
-      // Single model in federation: expand full hierarchy to show all storeys
-      const [, model] = Array.from(models.entries())[0];
-      const hierarchy = model.ifcDataStore?.spatialHierarchy;
-
-      // Wait until spatial hierarchy is computed before initializing
-      if (!hierarchy?.project) {
-        return; // Don't mark as initialized - will retry when hierarchy is ready
-      }
-
-      // Expand Project -> Site -> Building to reveal storeys
-      const project = hierarchy.project;
-      const projectNodeId = `root-${project.expressId}`;
-      newExpanded.add(projectNodeId);
-
-      for (const site of project.children || []) {
-        const siteNodeId = `${projectNodeId}-${site.expressId}`;
-        newExpanded.add(siteNodeId);
-
-        for (const building of site.children || []) {
-          const buildingNodeId = `${siteNodeId}-${building.expressId}`;
-          newExpanded.add(buildingNodeId);
-        }
-      }
-    } else if (models.size > 1) {
-      // Multi-model: expand all model entries in Models section
-      // But collapse if there are too many items (rough estimate based on viewport)
-      const totalItems = unifiedStoreys.length + models.size;
-      const estimatedRowHeight = 36;
-      const availableHeight = window.innerHeight * 0.6; // Estimate panel takes ~60% of viewport
-      const maxVisibleItems = Math.floor(availableHeight / estimatedRowHeight);
-
-      if (totalItems <= maxVisibleItems) {
-        // Enough space - expand all model entries
-        for (const [modelId] of models) {
-          newExpanded.add(`model-${modelId}`);
-        }
-      }
-      // If not enough space, leave collapsed (newExpanded stays empty for models)
-    } else if (models.size === 0 && ifcDataStore?.spatialHierarchy?.project) {
-      // Legacy single-model mode (loaded via loadFile, not in models Map)
-      const hierarchy = ifcDataStore.spatialHierarchy;
-      const project = hierarchy.project;
-      const projectNodeId = `root-${project.expressId}`;
-      newExpanded.add(projectNodeId);
-
-      for (const site of project.children || []) {
-        const siteNodeId = `${projectNodeId}-${site.expressId}`;
-        newExpanded.add(siteNodeId);
-
-        for (const building of site.children || []) {
-          const buildingNodeId = `${siteNodeId}-${building.expressId}`;
-          newExpanded.add(buildingNodeId);
-        }
+  // Keep the initial expansion with the loaded hierarchy until all data is cleared.
+  const project = models.size === 1
+    ? models.values().next().value?.ifcDataStore?.spatialHierarchy?.project
+    : models.size === 0 ? ifcDataStore?.spatialHierarchy?.project : undefined;
+  if (!hasInitializedExpansion && (project || models.size > 1)) {
+    const initial = new Set<string>();
+    if (project) {
+      const rootId = `root-${project.expressId}`;
+      initial.add(rootId);
+      for (const site of project.children ?? []) {
+        const siteId = `${rootId}-${site.expressId}`;
+        initial.add(siteId);
+        for (const building of site.children ?? []) initial.add(`${siteId}-${building.expressId}`);
       }
     } else {
-      // No data loaded yet
-      return;
+      // Roughly 60% of the viewport is available for 36px hierarchy rows.
+      const maxVisibleItems = Math.floor((window.innerHeight * 0.6) / 36);
+      if (unifiedStoreys.length + models.size <= maxVisibleItems) {
+        for (const modelId of models.keys()) initial.add(`model-${modelId}`);
+      }
     }
-
-    if (newExpanded.size > 0) {
-      setExpandedNodes(newExpanded);
-    }
+    if (initial.size > 0) setExpandedNodes(initial);
     setHasInitializedExpansion(true);
-  }, [models, ifcDataStore, hasInitializedExpansion, unifiedStoreys.length]);
-
-  // Reset expansion state when all data is cleared
-  useEffect(() => {
-    if (models.size === 0 && !ifcDataStore) {
-      setHasInitializedExpansion(false);
-      setExpandedNodes(new Set());
-    }
-  }, [models.size, ifcDataStore]);
+  } else if (models.size === 0 && !ifcDataStore) {
+    if (hasInitializedExpansion) setHasInitializedExpansion(false);
+    if (expandedNodes.size > 0) setExpandedNodes(new Set());
+  }
 
   // Get all element IDs for a unified storey (as global IDs)
   const getUnifiedStoreyElements = useCallback(

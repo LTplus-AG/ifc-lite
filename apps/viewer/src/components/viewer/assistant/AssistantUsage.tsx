@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { getModelById } from '@/lib/llm/models';
@@ -42,10 +43,10 @@ export function FreeQuotaNote({ model, proxyUrl }: { model: string; proxyUrl: st
   const free = entry?.tier === 'free' && entry.source === 'proxy';
   const answered = useRequestReceipts(s => lastAnsweredProxyRequest(s.receipts));
   const [quota, setQuota] = useState<Quota>({ status: 'checking' });
+  if (useChanged([free, proxyUrl, answered]) && free) setQuota({ status: 'checking' });
   useEffect(() => {
     if (!free) return;
     let cancelled = false;
-    setQuota({ status: 'checking' });
     fetchUsageSnapshot(proxyUrl).then(result => {
       if (!cancelled) setQuota(result.ok ? { status: 'known', usage: result.usage } : { status: 'unknown' });
     }, (error: unknown) => {

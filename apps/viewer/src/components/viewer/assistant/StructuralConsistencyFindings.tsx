@@ -9,6 +9,7 @@
  * and a way to show each analysis model.
  */
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { StructuralConsistencyIssue, StructuralSkippedMember } from '@ifc-lite/parser';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';
@@ -61,9 +62,9 @@ export function StructuralConsistencyFindings({ modelId, prepared, existing }: {
 }) {
   const { t } = useTranslation();
   const [result, setResult] = useState<StructuralConsistencyReview | 'checking' | { failed: string }>('checking');
+  if (useChanged([modelId, prepared])) setResult('checking');
   useEffect(() => {
     let live = true;
-    setResult('checking');
     // Lazy: the checks export and re-parse an edited model, and read every curve element's shape.
     import('@/lib/actions/structural-consistency-review')
       .then(({ reviewStructuralConsistency }) => reviewStructuralConsistency(useViewerStore.getState(), modelId))

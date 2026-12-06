@@ -20,6 +20,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { DeviationDistances } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -71,7 +72,8 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
   const [error, setError] = useState<string | null>(null);
   // Signed distances read back once per run (#6872): 4 bytes per point, the
   // size of the GPU deviation buffers. Statistics and the CSV derive from it.
-  const [distances, setDistances] = useState<DeviationDistances | null>(null);
+  const [readback, setReadback] = useState<{ revision: number; distances: DeviationDistances } | null>(null);
+  const distances = computed && readback?.revision === revision ? readback.distances : null;
   const [tolerance, setTolerance] = useState(() =>
     useViewerStore.getState().pointCloudDeviationStatistics?.withinTolerance?.tolerance ?? DEFAULT_TOLERANCE_M);
   // The analysis stamp of the run the held readback belongs to (#6833).
@@ -87,13 +89,12 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
 
   // A placement change, model removal or device loss clears `computed`; drop
   // the copy too (4 B/point), and stop an export reading it.
-  useEffect(() => {
-    if (!computed) { setDistances(null); setStats(null); }
-  }, [computed]);
+  if (readback && (!computed || readback.revision !== revision)) setReadback(null);
+  if (!computed && stats) setStats(null);
+  if (useChanged([distances])) setExportNotice(null);
   useEffect(() => {
     const pending = exportRef.current;
     if (pending && pending.distances !== distances) pending.controller.abort();
-    setExportNotice(null);
   }, [distances]);
 
   // COPC LOD streaming re-runs deviation on the chunks of each settled view
@@ -112,7 +113,6 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
     if (!renderer) return;
     readRevisionRef.current = revision;
     runStampRef.current = captureAnalysisStamp(true);
-    setDistances(null);
     let current = true;
     renderer.readDeviationDistances().then(
       (read) => {
@@ -121,7 +121,7 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
         // readback failed on: that failure (the renderer refuses a read the
         // moment a re-run starts, before the revision is announced) is stale.
         setError(null);
-        setDistances(read);
+        setReadback({ revision, distances: read });
       },
       // A newer refresh is already queued behind the run that raced this read.
       (err: unknown) => { if (current) console.warn('[DeviationPanel] statistics refresh failed', err); },
@@ -199,16 +199,16 @@ export function DeviationPanel({ triangleCount }: DeviationPanelProps) {
       return;
     }
     setError(null);
-    setDistances(null);
+    setReadback(null);
     setStatistics(null);
     setRunning(true);
     runStampRef.current = captureAnalysisStamp(true);
     try {
-      const { read } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs }) => {
+      const { read, revision: readRevision } = await computeNativeDeviation(renderer, DEVIATION_CLIP_RANGE_M, ({ result, revision: readRevision, durationMs }) => {
         setStats({ triangles: result.bvhTriangles, points: result.pointsProcessed, durationMs });
         readRevisionRef.current = readRevision;
       });
-      setDistances(read);
+      setReadback({ revision: readRevision, distances: read });
     } catch (err) {
       // A COPC LOD re-run that landed during this readback superseded it
       // (#6880): the refresh below reads the new run, so this is not an error.

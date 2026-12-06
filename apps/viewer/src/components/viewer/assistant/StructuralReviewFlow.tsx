@@ -45,14 +45,14 @@ export function useStructuralReview<R extends { validate(): void }>(label: strin
   };
   // The structural builders load in their own chunk (#9668). Prepare stays disabled until it has
   // loaded, so the review is never refused for loading; a failed load turns Prepare into a retry.
-  const loadWrites = () => {
-    setWrites('loading');
+  const fetchWrites = () => {
     loadStructuralWrites().then(() => { if (owner.current.mounted) { setWrites('ready'); setProblem(null); } }, (error: unknown) => {
       console.warn(`[${label}] structural write path failed to load`, error);
       if (owner.current.mounted) { setWrites('failed'); refuse(error); }
     });
   };
-  useEffect(loadWrites, []);
+  useEffect(fetchWrites, []);
+  const loadWrites = () => { setWrites('loading'); fetchWrites(); };
   const prepare = (build: () => R) => {
     try {
       const next = build();

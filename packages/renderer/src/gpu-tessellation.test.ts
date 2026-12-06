@@ -246,13 +246,15 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(checkMeshEquivalence({ ...mOk, signedVolume: 24.1 }, BOX_CPU_REF, 10).passed, false);
     const leaky = makeBoxPackedMesh(1, 2, 3, 42, { dropLastTri: true });
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(leaky.vf, leaky.idx, 0, leaky.idx.length), BOX_CPU_REF, 10).report.watertightOk, false);
-    // Micro-scale open cube (+/-2e-6) must NOT collapse to 0 open edges under welding.
+    // Micro-scale open cube (+/-2e-6) must NOT collapse under welding, and inverted micro-scale winding must fail signOk.
     const tinyOpen = makeBoxPackedMesh(2e-6, 2e-6, 4e-6, 42, { dropTopCap: true });
     const tinyClosed = makeBoxPackedMesh(2e-6, 2e-6, 4e-6, 42);
+    const tinyInv = makeBoxPackedMesh(2e-6, 2e-6, 4e-6, 42, { flipWinding: true, flipNormals: true });
     const mTinyClosed = measurePackedGpuMesh(tinyClosed.vf, tinyClosed.idx, 0, tinyClosed.idx.length);
     const tinyRef: CpuReferenceMetrics = { bboxMin: [-2e-6, -2e-6, 0], bboxMax: [2e-6, 2e-6, 4e-6], signedVolume: 6.4e-17, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 24, triangleCount: 12 };
     assert.equal(classifyGpuEquivalence(mTinyClosed, tinyRef, 1).route, 'gpu');
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(tinyOpen.vf, tinyOpen.idx, 0, tinyOpen.idx.length), tinyRef, 1).route, 'cpu-fallback');
+    assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(tinyInv.vf, tinyInv.idx, 0, tinyInv.idx.length), tinyRef, 1).report.normalOrientationOk, false);
     const nm = makeBoxPackedMesh(1, 2, 3, 42, { addNonManifoldTri: true });
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(nm.vf, nm.idx, 0, nm.idx.length), { ...BOX_CPU_REF, openEdges: 10 }, 10).report.watertightOk, false);
     const flippedN = makeBoxPackedMesh(1, 2, 3, 42, { flipNormals: true });

@@ -158,8 +158,8 @@ export function checkMeshEquivalence(
 
   const cpuVol = Math.abs(cpu.signedVolume), gpuVol = Math.abs(gpu.signedVolume);
   const volumeRelError = !Number.isFinite(cpuVol) || !Number.isFinite(gpuVol)
-    ? NaN : (cpuVol > 1e-12 ? Math.abs(gpuVol - cpuVol) / cpuVol : (gpuVol > 1e-9 ? 1 : 0));
-  if (!Number.isFinite(volumeRelError) || ((cpuVol > 1e-12 || gpuVol > 1e-9) && !(volumeRelError <= volRelTol))) {
+    ? NaN : (cpuVol > 0 ? Math.abs(gpuVol - cpuVol) / cpuVol : (gpuVol > 1e-9 ? 1 : 0));
+  if (!Number.isFinite(volumeRelError) || ((cpuVol > 0 || gpuVol > 1e-9) && !(volumeRelError <= volRelTol))) {
     reasons.push(`volume rel err ${(volumeRelError * 100).toFixed(4)}% exceeds ${(volRelTol * 100).toFixed(2)}%`);
   }
 
@@ -168,7 +168,7 @@ export function checkMeshEquivalence(
   if (!watertightOk) reasons.push(`watertightness mismatch: gpu(${gpu.openEdges}/${gpu.nonManifoldEdges}) vs cpu(${cpu.openEdges}/${cpu.nonManifoldEdges})`);
 
   const signOk = Number.isFinite(gpu.signedVolume) && Number.isFinite(cpu.signedVolume)
-    && (cpu.signedVolume > 1e-12 ? gpu.signedVolume > 0 : (cpu.signedVolume < -1e-12 ? gpu.signedVolume < 0 : true));
+    && (cpu.signedVolume > 0 ? gpu.signedVolume > 0 : (cpu.signedVolume < 0 ? gpu.signedVolume < 0 : true));
   const normalOrientationOk = signOk && Number.isFinite(gpu.outwardNormalRatio) && Number.isFinite(cpu.outwardNormalRatio)
     && gpu.outwardNormalRatio >= Math.min(0.99, Math.max(0, cpu.outwardNormalRatio - 0.01));
   if (!normalOrientationOk) reasons.push(`normal orientation mismatch: ratio=${gpu.outwardNormalRatio.toFixed(4)}, gpuVol=${gpu.signedVolume.toExponential(3)}`);

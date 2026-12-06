@@ -58,14 +58,16 @@ describe('photorealPresetForNames (#12436)', () => {
   });
 
   it('reads the names in order and takes the first that matches', () => {
-    assert.equal(photorealPresetForNames(['Concrete', 'Glass']), 'concrete');
+    assert.equal(photorealPresetForNames(['Concrete', 'Glass fibre reinforced concrete']), 'concrete');
     assert.equal(photorealPresetForNames([undefined, 'Paint', 'Glass']), 'glass');
     assert.equal(photorealPresetForNames([]), undefined);
   });
 
-  it('lets an opt-out in any name win over a match in another', () => {
+  it('lets an opt-out in any name rule out glazing from another', () => {
     assert.equal(photorealPresetForNames(['Glass', 'Glass wool insulation']), undefined);
     assert.equal(photorealPresetForNames(['Glass wool insulation', 'Glass']), undefined);
+    assert.equal(photorealPresetForNames(['Water', 'Mineral wool']), undefined);
+    assert.equal(photorealPresetForNames(['Concrete', 'Fibre reinforced concrete C30/37']), 'concrete');
   });
 });
 

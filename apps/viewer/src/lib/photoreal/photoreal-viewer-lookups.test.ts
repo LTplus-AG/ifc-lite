@@ -210,6 +210,8 @@ it('reads live material edits, every association, and no set it cannot open (#12
   assert.equal(slice(50), 'glass', 'glass over oak studs still: a description edit on the layer set moves no layer');
   view.setAttribute(42, 'Name', 'Renamed association');
   assert.equal(slice(50), 'glass', 'renaming an unrelated association moves no layer');
+  view.setAttribute(51, 'LayerSetName', 'Renamed partition');
+  assert.equal(slice(50), 'glass', 'nor does renaming the layer set');
   view.deleteEntity(52);
   assert.equal(slice(50), undefined, 'a layer edit reads the element whole, where glass and oak disagree');
   assert.equal(slice(10), 'timber', 'and keys each element apart');

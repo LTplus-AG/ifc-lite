@@ -140,15 +140,14 @@ function targetForName(name: string): Target | undefined {
 /**
  * The preset implied by an element's material names, in the caller's order
  * (`IfcMaterial.Category`, a classifying term, before the free-text `Name`).
- * The first name that matches wins, unless any name opts out: a `Glass`
- * category does not make `Glass wool insulation` glazing.
+ * The first name that matches wins. A name that opts out gets no preset, and
+ * it also rules out the transmissive presets for the other names: a `Glass`
+ * category does not make `Glass wool insulation` glazing, but a `Concrete`
+ * category still makes `Glass fibre reinforced concrete` concrete.
  */
 export function photorealPresetForNames(names: Iterable<string | undefined>): PhotorealPresetId | undefined {
-  let preset: PhotorealPresetId | undefined;
-  for (const name of names) {
-    const target = name ? targetForName(name) : undefined;
-    if (target === null) return undefined;
-    preset ??= target;
-  }
-  return preset;
+  const targets = Array.from(names, (name) => (name ? targetForName(name) : undefined));
+  const optedOut = targets.includes(null);
+  return targets.find((target): target is PhotorealPresetId =>
+    !!target && !(optedOut && PHOTOREAL_PRESETS[target].transmissive));
 }

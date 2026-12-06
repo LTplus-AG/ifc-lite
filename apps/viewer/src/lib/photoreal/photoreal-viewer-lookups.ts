@@ -66,13 +66,16 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
 
 /**
  * How a model's live edits reach its materials: not at all, only the
- * `IfcMaterial` records themselves (a rename keeps every layer where it was),
- * or the sets, layers, associations or type links. Unknown kinds are links.
- * The parser's per-definition memo cannot see edits, so this picks between
- * it and a read through the view. Property and description edits leave
- * names and links alone and do not count.
+ * `IfcMaterial` records themselves or the names of other material records
+ * (a rename keeps every layer where it was), or the sets, layers,
+ * associations or type links. Unknown kinds are links. The parser's
+ * per-definition memo cannot see edits, so this picks between it and a read
+ * through the view. Property and description edits do not count.
  */
 type MaterialEdits = 'none' | 'names' | 'links';
+
+/** Named name attributes of material records (`IfcMaterialLayerSet` calls it `LayerSetName`). */
+const RECORD_NAMES = new Set(['Name', 'LayerSetName']);
 
 /**
  * What one change does to materials. `relabel`: renaming a set, layer or
@@ -84,7 +87,7 @@ function editKind(change: EffectiveChange, type: string | undefined, newType: st
   const retypedKind = newType?.toUpperCase();
   if (!MATERIAL_KINDS.test(kind) && !(retypedKind && MATERIAL_KINDS.test(retypedKind))) return 'none';
   if (kind === 'IFCMATERIAL' && retypedKind === undefined) return 'names';
-  return change.kind === 'attribute' && change.name === 'Name' ? 'relabel' : 'links';
+  return change.kind === 'attribute' && RECORD_NAMES.has(change.name ?? '') ? 'relabel' : 'links';
 }
 
 /** Changes that move no material name or link. */
@@ -226,7 +229,7 @@ export function photorealEditKey(): string {
   for (const [modelId, view] of useViewerStore.getState().mutationViews) {
     parts.push(`${modelId}:${objectIdentity(view)}:${view.getMutationRevision()}`);
   }
-  return parts.join('|');
+  return parts.sort().join('|');
 }
 
 /** Notices model edits between watch ticks, so Render re-collects presets without a geometry event. */

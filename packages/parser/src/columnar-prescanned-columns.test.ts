@@ -163,8 +163,24 @@ describe('issue #3985 pre-scanned column preparation', () => {
     });
     expect(out.typeStrings).toEqual(typeStrings.map((s) => s.toUpperCase()));
     expect(Array.from(out.expressIds)).toEqual([1, 7, 7, 9, 30, 40, 41, 50]);
-    expect(out.typeStrings[out.typeIndices[1]]).toBe('IFCCARTESIANPOINT');
-    expect(out.typeStrings[out.typeIndices[3]]).toBe('IFCDIRECTION');
+    const expectedRows = [
+      { id: 1, type: 'IFCPROJECT', record: records[0] },
+      { id: 7, type: 'IFCCARTESIANPOINT', record: records[5] },
+      { id: 7, type: 'IFCCARTESIANPOINT', record: records[6] },
+      { id: 9, type: 'IFCDIRECTION', record: records[7] },
+      { id: 30, type: 'IFCSPACE', record: records[1] },
+      { id: 40, type: 'IFCPROPERTYSET', record: records[2] },
+      { id: 41, type: 'IFCPROPERTYSINGLEVALUE', record: records[3] },
+      { id: 50, type: 'IFCRELDEFINESBYPROPERTIES', record: records[4] },
+    ];
+    for (let i = 0; i < expectedRows.length; i++) {
+      expect(out.expressIds[i]).toBe(expectedRows[i].id);
+      expect(out.typeStrings[out.typeIndices[i]]).toBe(expectedRows[i].type);
+      const decoded = new TextDecoder().decode(
+        bytes.subarray(out.byteOffsets[i], out.byteOffsets[i] + out.byteLengths[i]),
+      );
+      expect(decoded).toBe(expectedRows[i].record);
+    }
 
     // Empty columns with preScannedTypes return empty typeStrings (no phantom keys)
     const emptyOut = buildEntityColumnsFromIndex(bytes, new Uint32Array(0), new Uint32Array(0), new Uint32Array(0), {

@@ -22,6 +22,12 @@ export interface PackedIdListColumns {
   offsets: Uint32Array;
   /** Concatenated u32 value lists. */
   values: Uint32Array;
+  /**
+   * Optional permutation of `0..keys.length - 1` preserving original Map
+   * insertion order when the source map's keys were not strictly ascending.
+   * Omitted when keys are already in insertion order.
+   */
+  order?: Uint32Array;
 }
 
 function isU32Key(key: number): boolean {
@@ -36,6 +42,7 @@ export class LazyPackedIdListMap extends Map<number, number[]> {
   private readonly packedKeys: Uint32Array;
   private readonly packedOffsets: Uint32Array;
   private readonly packedValues: Uint32Array;
+  private readonly packedOrder: Uint32Array | undefined;
   /** Base keys deleted at least once (detached from their original sorted slot). */
   private readonly tombstonedBase = new Set<number>();
   private materializedFromBase = 0;
@@ -60,9 +67,23 @@ export class LazyPackedIdListMap extends Map<number, number[]> {
         throw new Error('LazyPackedIdListMap: CSR offsets must be non-decreasing');
       }
     }
+    if (columns.order !== undefined) {
+      if (columns.order.length !== n) {
+        throw new Error('LazyPackedIdListMap: invalid insertion order length');
+      }
+      const seen = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        const row = columns.order[i];
+        if (row >= n || seen[row]) {
+          throw new Error('LazyPackedIdListMap: invalid insertion order permutation');
+        }
+        seen[row] = 1;
+      }
+    }
     this.packedKeys = columns.keys;
     this.packedOffsets = columns.offsets;
     this.packedValues = columns.values;
+    this.packedOrder = columns.order;
   }
 
   /** True while untouched by `set`/`delete`/`clear` (safe to re-export raw columns). */
@@ -77,7 +98,12 @@ export class LazyPackedIdListMap extends Map<number, number[]> {
 
   /** Underlying CSR columns for pristine transport without materialization. */
   get packedColumns(): PackedIdListColumns {
-    return { keys: this.packedKeys, offsets: this.packedOffsets, values: this.packedValues };
+    return {
+      keys: this.packedKeys,
+      offsets: this.packedOffsets,
+      values: this.packedValues,
+      ...(this.packedOrder ? { order: this.packedOrder } : {}),
+    };
   }
 
   private findRow(key: number): number {
@@ -167,9 +193,10 @@ export class LazyPackedIdListMap extends Map<number, number[]> {
   override *keys(): MapIterator<number> {
     if (!this.cleared) {
       const keys = this.packedKeys;
+      const order = this.packedOrder;
       for (let i = 0; i < keys.length; i++) {
         if (this.cleared) break;
-        const k = keys[i];
+        const k = order ? keys[order[i]] : keys[i];
         if (!this.tombstonedBase.has(k)) yield k;
       }
     }

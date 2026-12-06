@@ -54,19 +54,22 @@ function packIdListMap(map: Map<number, number[]> | undefined, transfers: Transf
     const keys = src.keys.slice();
     const offsets = src.offsets.slice();
     const values = src.values.slice();
+    const order = src.order ? src.order.slice() : undefined;
     transfers.push(keys.buffer, offsets.buffer, values.buffer);
-    return { keys, offsets, values };
+    if (order) transfers.push(order.buffer);
+    return order ? { keys, offsets, values, order } : { keys, offsets, values };
   }
-  const entries: Array<[number, number[]]> = [];
+  const entries: Array<[number, number[], number]> = [];
   let totalValues = 0;
   let sorted = true;
   let prevKey = -1;
+  let insertPos = 0;
   for (const [k, list] of map) {
     if (!isU32(k)) return undefined;
     for (let i = 0; i < list.length; i++) if (!isU32(list[i])) return undefined;
     if (k <= prevKey) sorted = false;
     prevKey = k;
-    entries.push([k, list]);
+    entries.push([k, list, insertPos++]);
     totalValues += list.length;
     if (totalValues > 0xffff_ffff) return undefined;
   }
@@ -74,16 +77,19 @@ function packIdListMap(map: Map<number, number[]> | undefined, transfers: Transf
   const keys = new Uint32Array(entries.length);
   const offsets = new Uint32Array(entries.length + 1);
   const values = new Uint32Array(totalValues);
+  const order = sorted ? undefined : new Uint32Array(entries.length);
   let at = 0;
   for (let row = 0; row < entries.length; row++) {
-    const [k, list] = entries[row];
+    const [k, list, origPos] = entries[row];
     keys[row] = k;
     offsets[row] = at;
+    if (order) order[origPos] = row;
     for (let i = 0; i < list.length; i++) values[at++] = list[i];
   }
   offsets[entries.length] = at;
   transfers.push(keys.buffer, offsets.buffer, values.buffer);
-  return { keys, offsets, values };
+  if (order) transfers.push(order.buffer);
+  return order ? { keys, offsets, values, order } : { keys, offsets, values };
 }
 
 function unpackIdListMap(packed: PackedIdListMap | undefined): Map<number, number[]> | undefined {
@@ -110,6 +116,9 @@ function packIndex(
   if (preferColumnsByType && isMatchingLazyByType(byType, byId)) {
     return { format: 'columns-by-type-v1', byId, names: byType.getOrderedKeys() };
   }
+  if (byType instanceof LazyByTypeMap) {
+    byType.materializeAll();
+  }
   const entries = [...byType];
   let count = 0;
   let u32 = true;
@@ -135,7 +144,9 @@ function packIndex(
 }
 
 function packedMapBytes(packed: PackedIdListMap | undefined): number {
-  return packed ? packed.keys.byteLength + packed.offsets.byteLength + packed.values.byteLength : 0;
+  return packed
+    ? packed.keys.byteLength + packed.offsets.byteLength + packed.values.byteLength + (packed.order?.byteLength ?? 0)
+    : 0;
 }
 
 /** #3985: canonical parser primary columns/byType are immutable after the

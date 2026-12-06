@@ -196,8 +196,8 @@ describe('WorkerParser.setEntityIndex and the #3790 malformed-record stop', () =
     liveParser.parseColumnar(new SharedArrayBuffer(64), {}).catch(() => {});
     const liveWorker = StubWorker.last!;
     liveParser.setEntityIndex(IDS, STARTS, LENGTHS, 0, 0, typeIndices, typeStrings);
-    expect(entityIndexMessage(liveWorker).typeIndices).toBe(typeIndices);
-    expect(entityIndexMessage(liveWorker).typeStrings).toEqual(typeStrings);
+    expect(Array.from(entityIndexMessage(liveWorker).typeIndices ?? [])).toEqual([0, 1]);
+    expect(entityIndexMessage(liveWorker).typeStrings).toEqual(['IFCWALL', 'IFCSLAB']);
     liveParser.terminate();
 
     // Queued path (arrives before worker exists)
@@ -207,8 +207,8 @@ describe('WorkerParser.setEntityIndex and the #3790 malformed-record stop', () =
     expect(StubWorker.last).toBeNull();
     queuedParser.parseColumnar(new SharedArrayBuffer(64), {}).catch(() => {});
     const queuedWorker = StubWorker.last!;
-    expect(entityIndexMessage(queuedWorker).typeIndices).toBe(typeIndices);
-    expect(entityIndexMessage(queuedWorker).typeStrings).toEqual(typeStrings);
+    expect(Array.from(entityIndexMessage(queuedWorker).typeIndices ?? [])).toEqual([0, 1]);
+    expect(entityIndexMessage(queuedWorker).typeStrings).toEqual(['IFCWALL', 'IFCSLAB']);
     queuedParser.terminate();
   });
 });

@@ -80,6 +80,9 @@ describe('LazyByTypeMap', () => {
       typeIndices: Uint16Array.from([0, 1, 0, 1, 0, 0, 0, 0, 0, 0]),
       typeStrings: ['IFCCARTESIANPOINT', 'IFCWALL'],
     });
+    let getCalls = 0;
+    const origGet = map.get.bind(map);
+    map.get = (k: string) => { getCalls++; return origGet(k); };
     const seen: number[] = [];
     map.forEachId('IFCCARTESIANPOINT', (id) => seen.push(id));
     expect(seen).toEqual([1, 3, 5, 6, 7, 8, 9, 10]);
@@ -89,10 +92,7 @@ describe('LazyByTypeMap', () => {
     expect(map.sampleIds('IFCCARTESIANPOINT', 3, exclude)).toEqual([1, 6, 9]);
     expect(map.sampleIds('IFCCARTESIANPOINT', 10, exclude)).toEqual([1, 5, 6, 7, 9, 10]);
     expect(map.sampleIds('IFCSLAB', 3)).toEqual([]);
-    // structuralSourceIds must inspect keys() only and never touch IFCCARTESIANPOINT
-    let getCalls = 0;
-    const origGet = map.get.bind(map);
-    map.get = (k: string) => { getCalls++; return origGet(k); };
+    // The helpers and structuralSourceIds must inspect keys() and columns only without calling get().
     expect(structuralSourceIds(map).size).toBe(0);
     expect(getCalls).toBe(0);
   });
@@ -147,7 +147,7 @@ describe('LazyByTypeMap', () => {
     expect(unmat.sampleIds('IFCWALL', Number.POSITIVE_INFINITY)).toEqual([10, 30, 40]);
     expect(unmat.getCount('IFCCARTESIANPOINT')).toBe(2);
 
-    // In-place mutation to a materialized bucket invalidates isPristineColumnsView
+    // In-place mutation to a materialized bucket invalidates isPristineColumnsView deterministically
     expect(unmat.isPristineColumnsView).toBe(true);
     matWall.push(999);
     expect(unmat.isPristineColumnsView).toBe(false);
@@ -155,5 +155,25 @@ describe('LazyByTypeMap', () => {
     expect(unmat.isPristineColumnsView).toBe(true);
     matWall[0] = 777;
     expect(unmat.isPristineColumnsView).toBe(false);
+
+    // Deterministic equality catches 32-bit-hash-colliding edits like [1, 2] -> [2147483649, 2147483650]
+    const collisionMap = createLazyByTypeMap({
+      expressIds: Uint32Array.from([1, 2]),
+      typeIndices: Uint16Array.from([0, 0]),
+      typeStrings: ['IFCWALL'],
+    });
+    const bucket = collisionMap.get('IFCWALL')!;
+    expect(collisionMap.isPristineColumnsView).toBe(true);
+    bucket[0] = 2147483649;
+    bucket[1] = 2147483650;
+    expect(collisionMap.isPristineColumnsView).toBe(false);
+
+    // materializeAll builds all cold buckets in one pass while preserving existing materialized buckets
+    const allMap = createLazyByTypeMap(makeColumns());
+    const wallsBefore = allMap.get('IFCWALL');
+    allMap.materializeAll();
+    expect(allMap.get('IFCWALL')).toBe(wallsBefore);
+    expect(allMap.get('IFCCARTESIANPOINT')).toEqual([20, 50]);
+    expect(allMap.isPristineColumnsView).toBe(true);
   });
 });

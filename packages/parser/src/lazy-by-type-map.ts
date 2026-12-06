@@ -20,24 +20,6 @@ export type LazyByTypeColumns = Pick<CompactEntityIndexColumns, 'expressIds' | '
   typeIndices: Uint16Array | Uint32Array;
 };
 
-interface BucketFingerprint {
-  len: number;
-  h1: number;
-  h2: number;
-}
-
-function fingerprintU32Bucket(arr: readonly number[]): BucketFingerprint | null {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < arr.length; i++) {
-    const v = arr[i];
-    if (!Number.isInteger(v) || v < 0 || v > 0xffff_ffff || Object.is(v, -0)) return null;
-    h1 = Math.imul(h1 ^ v, 0x01000193);
-    h2 = Math.imul(h2 ^ (v + i + 1), 0x85ebca6b);
-  }
-  return { len: arr.length, h1, h2 };
-}
-
 export class LazyByTypeMap extends Map<string, number[]> {
   private readonly columns: LazyByTypeColumns;
   /** Uppercase type key -> matching indices into `columns.typeStrings`. */
@@ -46,8 +28,6 @@ export class LazyByTypeMap extends Map<string, number[]> {
   private readonly keyOrder = new Set<string>();
   /** Keys still backed lazily by `columns` rather than materialized in `super`. */
   private readonly unmaterialized = new Set<string>();
-  /** Fingerprints of lazily materialized buckets to detect in-place array edits. */
-  private readonly materializedFingerprints = new Map<string, BucketFingerprint>();
   /** Cached per-key counts over `columns` (computed lazily without allocating ID arrays). */
   private columnCounts: Map<string, number> | null = null;
   private mutated = false;
@@ -87,17 +67,54 @@ export class LazyByTypeMap extends Map<string, number[]> {
     }
   }
 
-  /** True while this map still represents the exact unmutated column view. */
+  /**
+   * True while this map still represents the exact unmutated column view.
+   * When any bucket was lazily materialized, verifies exact element-for-element
+   * equality against `columns` (deterministic — never relies on hash equality).
+   */
   get isPristineColumnsView(): boolean {
     if (this.mutated) return false;
     if (super.size === 0) return true;
+    const counts = this.ensureColumnCounts();
+    const checks = new Map<number, { arr: number[]; pos: number }>();
     for (const [key, arr] of super.entries()) {
-      const expected = this.materializedFingerprints.get(key);
-      if (!expected || arr.length !== expected.len) return false;
-      const actual = fingerprintU32Bucket(arr);
-      if (!actual || actual.h1 !== expected.h1 || actual.h2 !== expected.h2) return false;
+      if (arr.length !== (counts.get(key) ?? -1)) return false;
+      const group = this.groups.get(key);
+      if (!group) return false;
+      const entry = { arr, pos: 0 };
+      for (let g = 0; g < group.length; g++) checks.set(group[g], entry);
+    }
+    const { expressIds, typeIndices } = this.columns;
+    for (let i = 0; i < typeIndices.length; i++) {
+      const entry = checks.get(typeIndices[i]);
+      if (!entry) continue;
+      if (entry.pos >= entry.arr.length || !Object.is(entry.arr[entry.pos++], expressIds[i])) return false;
     }
     return true;
+  }
+
+  /**
+   * Materialize every remaining cold bucket in a single O(N) pass over `columns`,
+   * avoiding K x N repeated column scans when packing all buckets eagerly.
+   */
+  materializeAll(): void {
+    if (this.unmaterialized.size === 0) return;
+    const counts = this.ensureColumnCounts();
+    const { expressIds, typeIndices, typeStrings } = this.columns;
+    const writeSlots: Array<{ arr: number[]; pos: number } | undefined> = new Array(typeStrings.length);
+    for (const key of this.unmaterialized) {
+      const group = this.groups.get(key);
+      if (!group) continue;
+      const arr = new Array<number>(counts.get(key) ?? 0);
+      const slot = { arr, pos: 0 };
+      for (let g = 0; g < group.length; g++) writeSlots[group[g]] = slot;
+      super.set(key, arr);
+    }
+    this.unmaterialized.clear();
+    for (let i = 0; i < expressIds.length; i++) {
+      const slot = writeSlots[typeIndices[i]];
+      if (slot) slot.arr[slot.pos++] = expressIds[i];
+    }
   }
 
   /** Underlying columns this lazy view scans from. */
@@ -256,40 +273,24 @@ export class LazyByTypeMap extends Map<string, number[]> {
     const ids: number[] = [];
     const { expressIds, typeIndices } = this.columns;
     const n = expressIds.length;
-    let h1 = 0x811c9dc5;
-    let h2 = 0x9e3779b9;
     if (group.length === 1) {
       const target = group[0];
       for (let i = 0; i < n; i++) {
-        if (typeIndices[i] === target) {
-          const id = expressIds[i];
-          const idx = ids.length;
-          ids.push(id);
-          h1 = Math.imul(h1 ^ id, 0x01000193);
-          h2 = Math.imul(h2 ^ (id + idx + 1), 0x85ebca6b);
-        }
+        if (typeIndices[i] === target) ids.push(expressIds[i]);
       }
     } else {
       const targets = new Set(group);
       for (let i = 0; i < n; i++) {
-        if (targets.has(typeIndices[i])) {
-          const id = expressIds[i];
-          const idx = ids.length;
-          ids.push(id);
-          h1 = Math.imul(h1 ^ id, 0x01000193);
-          h2 = Math.imul(h2 ^ (id + idx + 1), 0x85ebca6b);
-        }
+        if (targets.has(typeIndices[i])) ids.push(expressIds[i]);
       }
     }
     this.unmaterialized.delete(key);
-    this.materializedFingerprints.set(key, { len: ids.length, h1, h2 });
     super.set(key, ids);
     return ids;
   }
 
   override set(key: string, value: number[]): this {
     this.unmaterialized.delete(key);
-    this.materializedFingerprints.delete(key);
     this.mutated = true;
     super.set(key, value);
     this.keyOrder.add(key);
@@ -302,7 +303,6 @@ export class LazyByTypeMap extends Map<string, number[]> {
     if (!hadLazy && !hadSuper) return false;
     this.mutated = true;
     this.groups.delete(key);
-    this.materializedFingerprints.delete(key);
     this.keyOrder.delete(key);
     return true;
   }
@@ -310,7 +310,6 @@ export class LazyByTypeMap extends Map<string, number[]> {
   override clear(): void {
     this.unmaterialized.clear();
     this.groups.clear();
-    this.materializedFingerprints.clear();
     this.keyOrder.clear();
     this.mutated = true;
     super.clear();

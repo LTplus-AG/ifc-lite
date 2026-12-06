@@ -153,5 +153,29 @@ describe('LazyPackedIdListMap', () => {
       offsets: Uint32Array.of(0, 1, 2),
       values: Uint32Array.of(10, 20),
     })).toThrow(/strictly ascending/);
+    // Malformed insertion order length or permutation
+    expect(() => new Ctor({
+      keys: Uint32Array.of(1, 2),
+      offsets: Uint32Array.of(0, 1, 2),
+      values: Uint32Array.of(10, 20),
+      order: Uint32Array.of(0),
+    })).toThrow(/insertion order length/);
+    expect(() => new Ctor({
+      keys: Uint32Array.of(1, 2),
+      offsets: Uint32Array.of(0, 1, 2),
+      values: Uint32Array.of(10, 20),
+      order: Uint32Array.of(1, 1),
+    })).toThrow(/insertion order permutation/);
+
+    // Valid insertion order permutation preserves original insertion order across iteration
+    const ordered = new Ctor({
+      keys: Uint32Array.of(10, 20, 30),
+      offsets: Uint32Array.of(0, 1, 2, 3),
+      values: Uint32Array.of(1, 2, 3),
+      order: Uint32Array.of(2, 0, 1), // insertion order: 30, 10, 20
+    });
+    expect([...ordered.keys()]).toEqual([30, 10, 20]);
+    expect([...ordered.entries()]).toEqual([[30, [3]], [10, [1]], [20, [2]]]);
+    expect(ordered.get(20)).toEqual([2]);
   });
 });

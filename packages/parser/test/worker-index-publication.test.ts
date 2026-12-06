@@ -286,6 +286,31 @@ describe('immutable worker index publication (#3985)', () => {
     expect(repub.entityIndex.byType.get('IFCWALL')).toEqual([1, 777]);
     expect(repub.onDemandPropertyMap?.get(1)).toEqual([3, 888]);
   });
+
+  it('preserves unsorted on-demand map insertion order across worker transport and omits order when sorted', async () => {
+    const input = source();
+    const parsed = await new IfcParser().parseColumnar(input, { disableWorkerScan: true });
+    const unsortedProps = new Map<number, number[]>([[30, [100]], [10, [200]], [20, [300]]]);
+    const sortedQty = new Map<number, number[]>([[10, [1]], [20, [2]]]);
+    const storeWithUnsorted: IfcDataStore = {
+      ...parsed,
+      onDemandPropertyMap: unsortedProps,
+      onDemandQuantityMap: sortedQty,
+    };
+
+    const env = new WorkerIndexPublisher('columns-by-type-v1').serialize(storeWithUnsorted, true);
+    expect(env.payload.packedOnDemand?.property?.order).toBeDefined();
+    expect(env.payload.packedOnDemand?.quantity?.order).toBeUndefined();
+    const hydrated = new WorkerIndexReceiver().hydrate(structuredClone(env.payload, { transfer: env.transfers }), parsed.source);
+    expect([...hydrated.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
+    expect([...hydrated.onDemandQuantityMap!.keys()]).toEqual([10, 20]);
+
+    // Pristine re-publication retains exact unsorted insertion order too
+    const env2 = new WorkerIndexPublisher('columns-by-type-v1').serialize(hydrated, true);
+    const hydrated2 = new WorkerIndexReceiver().hydrate(structuredClone(env2.payload, { transfer: env2.transfers }), parsed.source);
+    expect([...hydrated2.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
+    expect(hydrated2.onDemandPropertyMap!.get(10)).toEqual([200]);
+  });
 });
 
 // Archicad Haus contains real IfcRelDefinesByProperties and property atoms;

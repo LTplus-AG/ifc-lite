@@ -67,6 +67,16 @@ export class SceneGpuBatches {
     return base ? mergeBox(base, gpu) : cloneBox(gpu);
   }
 
+  mergedEntityBounds(base: Map<number, BoundingBox>): Map<number, BoundingBox> {
+    if (this.entityBounds.size === 0) return base;
+    const merged = new Map<number, BoundingBox>(base);
+    for (const [id, box] of this.entityBounds) {
+      const prev = merged.get(id);
+      merged.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
+    }
+    return merged;
+  }
+
   unionSceneBounds(base: BoundingBox | null): BoundingBox | null {
     if (this.batches.length === 0) return base;
     const boxes: BoundingBox[] = base ? [base] : [];

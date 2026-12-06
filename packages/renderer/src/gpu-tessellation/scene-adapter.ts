@@ -70,9 +70,10 @@ export function collectSpanEntityBounds(
 
 /**
  * Wrap a non-empty `GpuTessellationResult` directly as a renderer `BatchedMesh` with ZERO CPU copies.
- * Rejects empty batches or cross-2^24-page federated entity IDs. `Scene.addGpuTessellatedBatch`
- * assigns the authoritative `batch.id`. Pass the `GpuDispatchHandle` (or `fallbackBuffer`) so the
- * unused fallback flag buffer is destroyed and nulled out safely before any later `readbackBatchAsMeshData`.
+ * Rejects empty batches or cross-2^24-page federated entity IDs. Await `handle.ready` (must be `null`)
+ * before adopting into `Scene` so an async GPU error cannot destroy buffers already scheduled to draw.
+ * `Scene.addGpuTessellatedBatch` assigns the authoritative `batch.id`. Pass `handle` (or `fallbackBuffer`)
+ * so the unused fallback flag buffer is destroyed and nulled out safely before any later `readbackBatchAsMeshData`.
  */
 export function createGpuTessellatedBatchedMesh(
   result: GpuTessellationResult,
@@ -167,12 +168,16 @@ export function packMeshPlacements(instances: readonly MeshPlacementInstance[]):
   const descriptors = new ArrayBuffer(instances.length * MESH_PLACEMENT_STRIDE_WORDS * 4);
   const u = new Uint32Array(descriptors), f = new Float32Array(descriptors);
   let totalVertices = 0, totalTris = 0;
-  const isNonNegInt = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const isU32 = (n: number) => Number.isInteger(n) && n >= 0 && n <= 0xFFFFFFFF;
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i]!, m = inst.transform;
     const triCount = Math.floor(inst.srcIndexCount / 3);
-    if (!isNonNegInt(inst.srcVertexOffset) || !isNonNegInt(inst.srcVertexCount)
-      || !isNonNegInt(inst.srcIndexOffset) || !isNonNegInt(inst.srcIndexCount)
+    if (!isU32(inst.srcVertexOffset) || !isU32(inst.srcVertexCount)
+      || !isU32(inst.srcIndexOffset) || !isU32(inst.srcIndexCount)
+      || !isU32(inst.srcVertexOffset + inst.srcVertexCount)
+      || !isU32(inst.srcIndexOffset + triCount * 3)
+      || !isU32(totalVertices + inst.srcVertexCount)
+      || !isU32((totalTris + triCount) * 3)
       || (triCount > 0 && inst.srcVertexCount === 0) || !m.every(isF32Finite)) {
       throw new RangeError(`Invalid MeshPlacementInstance at index ${i}`);
     }

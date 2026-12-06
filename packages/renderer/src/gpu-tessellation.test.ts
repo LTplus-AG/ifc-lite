@@ -159,12 +159,12 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
 
   it('budgets fast analytic profiles, guards f32 overflow/underflow, and matches analytic equivalence across all 5 kinds + mirror', () => {
     const mirror: Affine3x4 = [-1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0];
-    const samples: { kind: ParametricProfileKind; params: number[]; depth: number; transform: Affine3x4; expectedVol: number }[] = [
-      { kind: ParametricProfileKind.Rectangle, params: [2, 3], depth: 4, transform: IDENTITY_3X4, expectedVol: 24 },
-      { kind: ParametricProfileKind.Circle, params: [1.5, 48], depth: 3, transform: IDENTITY_3X4, expectedVol: 0.5 * 48 * 1.5 * 1.5 * Math.sin(Math.PI * 2 / 48) * 3 },
-      { kind: ParametricProfileKind.CircleHollow, params: [1.5, 0.3, 48], depth: 2, transform: IDENTITY_3X4, expectedVol: 0.5 * 48 * (1.5 * 1.5 - 1.2 * 1.2) * Math.sin(Math.PI * 2 / 48) * 2 },
-      { kind: ParametricProfileKind.Ellipse, params: [2, 1, 48], depth: 2.5, transform: IDENTITY_3X4, expectedVol: 0.5 * 48 * 2 * 1 * Math.sin(Math.PI * 2 / 48) * 2.5 },
-      { kind: ParametricProfileKind.Trapezium, params: [2, 1, 1.5, 0.3], depth: 2, transform: mirror, expectedVol: 0.5 * (2 + 1) * 1.5 * 2 },
+    const samples: { kind: ParametricProfileKind; params: number[]; depth: number; transform: Affine3x4; expectedVol: number; bboxMin: [number, number, number]; bboxMax: [number, number, number] }[] = [
+      { kind: ParametricProfileKind.Rectangle, params: [2, 3], depth: 4, transform: IDENTITY_3X4, expectedVol: 24, bboxMin: [-1, -1.5, 0], bboxMax: [1, 1.5, 4] },
+      { kind: ParametricProfileKind.Circle, params: [1.5, 48], depth: 3, transform: IDENTITY_3X4, expectedVol: 0.5 * 48 * 1.5 * 1.5 * Math.sin(Math.PI * 2 / 48) * 3, bboxMin: [-1.5, -1.5, 0], bboxMax: [1.5, 1.5, 3] },
+      { kind: ParametricProfileKind.CircleHollow, params: [1.5, 0.3, 48], depth: 2, transform: IDENTITY_3X4, expectedVol: 0.5 * 48 * (1.5 * 1.5 - 1.2 * 1.2) * Math.sin(Math.PI * 2 / 48) * 2, bboxMin: [-1.5, -1.5, 0], bboxMax: [1.5, 1.5, 2] },
+      { kind: ParametricProfileKind.Ellipse, params: [2, 1, 48], depth: 2.5, transform: IDENTITY_3X4, expectedVol: 0.5 * 48 * 2 * 1 * Math.sin(Math.PI * 2 / 48) * 2.5, bboxMin: [-2, -1, 0], bboxMax: [2, 1, 2.5] },
+      { kind: ParametricProfileKind.Trapezium, params: [2, 1, 1.5, 0.3], depth: 2, transform: mirror, expectedVol: 0.5 * (2 + 1) * 1.5 * 2, bboxMin: [4, -0.75, 0], bboxMax: [6, 0.75, 2] },
     ];
     for (const s of samples) assert.equal(isFastAnalyticKind(s.kind), true);
     const packed = packParametricExtrusions([
@@ -180,12 +180,14 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, -5]), null);
     const evaluated = evalPackedFastExtrusionsOnCpu(packed);
     for (const sp of packed.spans) {
+      const sample = samples[sp.inputIndex]!;
       const m = measurePackedGpuMesh(evaluated.vf, evaluated.idx, sp.indexOffset, sp.indexCount, { offset: sp.vertexOffset, count: sp.vertexCount });
       const ref: CpuReferenceMetrics = {
-        bboxMin: m.bboxMin, bboxMax: m.bboxMax, signedVolume: samples[sp.inputIndex]!.expectedVol,
+        bboxMin: sample.bboxMin, bboxMax: sample.bboxMax, signedVolume: sample.expectedVol,
         openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: sp.vertexCount, triangleCount: sp.indexCount / 3,
       };
       assert.equal(classifyGpuEquivalence(m, ref, 10).route, 'gpu');
+      assert.equal(classifyGpuEquivalence({ ...m, bboxMin: [m.bboxMin[0] + 1, m.bboxMin[1], m.bboxMin[2]], bboxMax: [m.bboxMax[0] + 1, m.bboxMax[1], m.bboxMax[2]] }, ref, 10).route, 'cpu-fallback');
       assert.equal(m.openEdges, 0); assert.equal(m.nonManifoldEdges, 0); assert.equal(m.outwardNormalRatio, 1);
     }
   });
@@ -212,6 +214,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(u[MESH_PLACEMENT_STRIDE_WORDS + 7], 1); assert.deepEqual(mulNorm(1, [1, 0, 0]), [-1, 0, 0]);
     assert.equal(u[2 * MESH_PLACEMENT_STRIDE_WORDS + 7], 0); assert.deepEqual(mulNorm(2, [0, 0, 1]), [0, 1, 0]); assert.deepEqual(mulNorm(3, [1, 1, 1]), [0, 0, 0]);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: -1, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
+    assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0x100000000, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
+    assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0x100000000, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: [1e39, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }]), RangeError);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0, srcVertexCount: 0, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
   });
@@ -315,6 +319,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const r2 = makeLostRenderer(), s2 = r2['scene'];
     s2.addGpuTessellatedBatch(makeBatch(0, 7777), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     s2.releaseGeometryData();
+    assert.equal(s2.raycast({ x: 0.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 7777);
+    assert.ok(s2.selectRect(0, 0, 200, 200, 200, 200, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])).has(7777));
     r2.setReleasedSceneRebuild(async () => true);
     const rec2 = await r2.recoverDevice();
     assert.equal(rec2.ok, true); if (rec2.ok) assert.ok(rec2.omissions.includes('gpu-tessellated-batches'));

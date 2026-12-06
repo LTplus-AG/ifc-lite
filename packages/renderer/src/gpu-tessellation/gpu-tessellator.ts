@@ -196,6 +196,7 @@ export class GpuTessellator {
     return { result, fallbackBuffer: fOut, gpuTimePromise, ready };
   }
 
+  /** Read back vertex/index/fallback buffers; when `fallbackBuffer` is `null` (already destroyed on adoption), flags default to `0` (zero-filled degenerate spans are still caught by `readbackBatchAsMeshData`). */
   async readback(result: GpuTessellationResult, fallbackBuffer: GPUBuffer | null, gpuTimePromise?: Promise<number | null>): Promise<GpuReadbackBuffers> {
     const vBytes = Math.max(GPU_VERTEX_BYTES, result.vertexCount * GPU_VERTEX_BYTES);
     const iBytes = Math.max(16, result.indexCount * 4);

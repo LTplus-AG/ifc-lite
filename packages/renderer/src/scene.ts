@@ -3868,7 +3868,7 @@ export class Scene {
 
     // When geometry data has been released, use bounding-box-only raycast.
     if (this.geometryReleased) {
-      return raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, this.boundingBoxes, hiddenIds, isolatedIds, clip);
+      return raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, this.gpuBatches.mergedEntityBounds(this.boundingBoxes), hiddenIds, isolatedIds, clip);
     }
 
     // Full triangle-level raycast with bounding-box pre-filter
@@ -3965,7 +3965,7 @@ export class Scene {
     }
 
     return selectBoundingBoxesInRect(
-      this.boundingBoxes,
+      this.gpuBatches.mergedEntityBounds(this.boundingBoxes),
       viewProj,
       { x0, y0, x1, y1 },
       viewportWidth,

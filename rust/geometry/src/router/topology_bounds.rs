@@ -14,8 +14,8 @@ use crate::{
 
 impl GeometryRouter {
     /// Conservative probe bounds in world metres for products whose bodies
-    /// consist of plain extrusions. Boolean results can move operand vertices
-    /// during snapping. Bodies without certified bounds stay in the mesh pass.
+    /// consist of extrusions of rectangles or short polyline rings. Bodies
+    /// without certified bounds stay in the mesh pass.
     pub fn topology_extrusion_bounds(
         &self,
         product: &DecodedEntity,
@@ -25,6 +25,7 @@ impl GeometryRouter {
         // including repeated references. Charge each list before decoding its
         // members. A refusal leaves the product to the normal mesh walk.
         const MAX_BOUNDS_ENTRIES: usize = 64;
+        const MAX_PROFILE_MEMBERS: usize = 128;
         let shape = decoder.decode_by_id(product_shape_id(product)?).ok()?;
         if shape.ifc_type != IfcType::IfcProductDefinitionShape {
             return None;
@@ -40,6 +41,7 @@ impl GeometryRouter {
         let processor = ExtrudedAreaSolidProcessor::new(self.schema().clone());
         let mut bounds = Aabb3::EMPTY;
         let mut magnitude: f64 = 1.0;
+        let mut profile_members = MAX_PROFILE_MEMBERS;
         // Enclose all tiers in case the preferred representation meshes empty.
         for rep in topology_mesh_representations(product, &representations, decoder) {
             if rep.ifc_type != IfcType::IfcShapeRepresentation {
@@ -52,6 +54,7 @@ impl GeometryRouter {
                 if item.ifc_type != IfcType::IfcExtrudedAreaSolid {
                     return None;
                 }
+                admit_profile(&item, decoder, &mut profile_members)?;
                 let plan = processor.lower(&item, decoder, self.tessellation_quality()).ok()?;
                 let ExtrusionPlan::Regions { regions, direction, depth, position, .. } = plan else {
                     return None;
@@ -87,4 +90,36 @@ impl GeometryRouter {
         bounds.max.iter_mut().for_each(|value| *value += pad);
         Some(bounds)
     }
+}
+
+/// Certify the work before lowering. Composite profiles and curved rings
+/// can expand far beyond the size of the representation's Items list.
+fn admit_profile(
+    extrusion: &DecodedEntity,
+    decoder: &mut EntityDecoder<'_>,
+    remaining: &mut usize,
+) -> Option<()> {
+    let profile = decoder.decode_by_id(extrusion.ref_at(slot::IfcExtrudedAreaSolid::SWEPT_AREA)?).ok()?;
+    let holes = match profile.ifc_type {
+        IfcType::IfcRectangleProfileDef => {
+            *remaining = remaining.checked_sub(4)?;
+            return Some(());
+        }
+        IfcType::IfcArbitraryClosedProfileDef => &[][..],
+        IfcType::IfcArbitraryProfileDefWithVoids => {
+            profile.get_list(slot::IfcArbitraryProfileDefWithVoids::INNER_CURVES.index())?
+        }
+        _ => return None,
+    };
+    let outer = profile.get_ref(slot::IfcArbitraryClosedProfileDef::OUTER_CURVE.index())?;
+    *remaining = remaining.checked_sub(holes.len().saturating_add(1))?;
+    for curve in std::iter::once(Some(outer)).chain(holes.iter().map(|hole| hole.as_entity_ref())) {
+        let curve = decoder.decode_by_id(curve?).ok()?;
+        if curve.ifc_type != IfcType::IfcPolyline {
+            return None;
+        }
+        let points = curve.get_list(slot::IfcPolyline::POINTS.index())?;
+        *remaining = remaining.checked_sub(points.len())?;
+    }
+    Some(())
 }

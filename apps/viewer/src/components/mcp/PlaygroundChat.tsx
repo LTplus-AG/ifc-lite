@@ -21,6 +21,7 @@
  * reasoning trail is the page's main signal.
  */
 
+import { useChanged } from '@/hooks/useChanged';
 import {
   type ReactNode,
   useCallback,
@@ -100,12 +101,13 @@ export function PlaygroundChat({
   const dispatchPending = useRef<{ assistantId: string; released: boolean } | null>(null);
   const [dispatching, setDispatching] = useState(false);
   const { busy: isStreaming, start, reset } = useAsyncRun({ key: model, label: 'playground conversation' });
-  useEffect(() => {
-    // A new IFC model retires any stopped tool's lock; written here, not during
-    // render, so a discarded render cannot release it.
-    dispatchPending.current = null;
+  if (useChanged([model])) {
     setDispatching(false);
     setMessages(prior => prior.map(message => message.pending ? { ...message, pending: false } : message));
+  }
+  useEffect(() => () => {
+    // Retire the old tool's lock only after the model change commits.
+    dispatchPending.current = null;
   }, [model]);
   const [error, setError] = useState<LiveTranslationMessage | null>(null); const errorText = resolveLiveMessage(t, error);
   const scrollRef = useRef<HTMLDivElement>(null);

@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { useChanged } from '@/hooks/useChanged';
 import { useCallback, useEffect, useState } from 'react';
 import type { FileSourceProvider, PluginContext, SourceContainer } from '@ifc-lite/plugin-api';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,8 @@ export function SourceWriteBackFolder({ provider, ctx, projectId, onChoose }: {
     fetchContainerPage(provider, ctx, projectId, listed, cursor, signal), [provider, ctx, projectId, listed]);
   const folders = usePagedList(fetchPage, setError);
   const start = folders.start;
-  useEffect(() => { setError(null); start(); }, [start]);
+  if (useChanged([fetchPage])) setError(null);
+  useEffect(() => { start(); }, [start]);
   const visible = flat ? folders.items.filter(folder => folder.parentId === parent?.id) : folders.items;
   return <section className="space-y-2 rounded border p-2" aria-label={t('sources.writeBack.folder')}>
     <p>{trail.map(folder => folder.name).join(' / ') || t('sources.writeBack.projectFolders')}</p>

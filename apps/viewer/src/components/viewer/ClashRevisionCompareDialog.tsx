@@ -24,6 +24,7 @@
  * folded into `resolved` — see `compareClashRevisions`'s module doc.
  */
 
+import { useChanged } from '@/hooks/useChanged';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GitCompare, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -128,14 +129,15 @@ interface ClashRevisionCompareDialogProps {
 export function ClashRevisionCompareDialog({ open: openProp, onOpenChange }: ClashRevisionCompareDialogProps = {}) {
   const { t } = useTranslation();
   const original = useOriginalClashBaseline(state => state.finding);
-  const [innerOpen, setInnerOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(!!original);
   const controlled = openProp !== undefined;
   const open = controlled ? openProp : innerOpen;
   const setOpen = useCallback((next: boolean) => {
     if (!controlled) setInnerOpen(next);
     onOpenChange?.(next);
   }, [controlled, onOpenChange]);
-  useEffect(() => { if (original) setOpen(true); }, [original, setOpen]);
+  if (useChanged([original, controlled]) && original && !controlled) setInnerOpen(true);
+  useEffect(() => { if (original) onOpenChange?.(true); }, [original, onOpenChange]);
   const clashResult = useViewerStore((s) => s.clashResult);
   const models = useViewerStore((s) => s.models);
 

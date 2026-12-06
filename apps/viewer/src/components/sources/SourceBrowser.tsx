@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import type {
   FileSourceProvider,
   PluginContext,
@@ -65,7 +65,7 @@ export function SourceBrowser({
   const [step, setStep] = useState<Step>('projects');
   const [skipProjectsOnBack, setSkipProjectsOnBack] = useState(false);
   const [selectedProject, setSelectedProject] = useState<SourceProject | null>(null);
-  const [selectedFileArea, setSelectedFileArea] = useState<SourceContainer | null>(null);
+  const [selectedFileArea, setFileArea] = useState<SourceContainer | null>(null);
   const [selectedContainer, setSelectedContainer] = useState<SourceContainer | null>(null);
   // Selections persist across folders within a file area, so files picked
   // from several folders can be loaded together as one federated model.
@@ -136,9 +136,10 @@ export function SourceBrowser({
     [visibleFiles],
   );
 
-  useEffect(() => {
+  const setSelectedFileArea = useCallback((area: SourceContainer | null) => {
+    setFileArea(area);
     refreshDownloadedRecords();
-  }, [refreshDownloadedRecords, selectedFileArea?.id]);
+  }, [refreshDownloadedRecords]);
 
   const clearSearch = search.clear;
 
@@ -163,7 +164,7 @@ export function SourceBrowser({
       projectIdRef.current = p.id;
       fileAreasPaged.start();
     },
-    [catalog, clearSearch, fileAreasPaged],
+    [catalog, clearSearch, fileAreasPaged, setSelectedFileArea, setSelectedFiles],
   );
 
   const openFileArea = useCallback(
@@ -177,7 +178,7 @@ export function SourceBrowser({
       clearSearch();
       catalog.openFileArea(selectedProject.id, c.id);
     },
-    [catalog, clearSearch, selectedProject],
+    [catalog, clearSearch, selectedProject, setSelectedFileArea, setSelectedFiles],
   );
 
   const favourites = useSourceFavourites({
@@ -229,7 +230,7 @@ export function SourceBrowser({
     } else {
       onBack();
     }
-  }, [catalog, clearSearch, fileAreasPaged, step, onBack, skipProjectsOnBack]);
+  }, [catalog, clearSearch, fileAreasPaged, step, onBack, skipProjectsOnBack, setSelectedFileArea, setSelectedFiles]);
 
   // Opening a favourite is one entry point plus the hook that drives the
   // two-phase jump. It cannot reuse `openFileArea` above: that one reads the
@@ -252,7 +253,7 @@ export function SourceBrowser({
       setStep('folders');
       openFileAreaFromCatalog(project.id, fileArea.id);
     },
-    [openFileAreaFromCatalog, startFileAreas],
+    [openFileAreaFromCatalog, startFileAreas, setSelectedFileArea],
   );
 
   const selectedContainerId = selectedContainer?.id ?? null;

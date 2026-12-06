@@ -20,6 +20,17 @@ export const STREAMING_MESSAGE_ID = 'streaming';
 const MAX_SESSIONS = CHAT_MAX_MESSAGES + 1;
 
 const sessions = new Map<string, A2uiMessageSession>();
+const replacements = new Map<string, Set<() => void>>();
+
+export function subscribeChatSession(id: string, notify: () => void): () => void {
+  let listeners = replacements.get(id);
+  if (!listeners) replacements.set(id, listeners = new Set());
+  listeners.add(notify);
+  return () => {
+    listeners.delete(notify);
+    if (listeners.size === 0) replacements.delete(id);
+  };
+}
 
 function remember(id: string, session: A2uiMessageSession): void {
   sessions.delete(id);
@@ -71,6 +82,7 @@ export function syncSession(message: SessionMessage, host: A2uiViewerHost, strea
     session.dispose();
     session = sessionFor({ id: message.id, content: message.content }, host);
     session.feed(message.content);
+    for (const notify of replacements.get(message.id) ?? []) notify();
   }
   if (!streaming) session.close();
   return session;

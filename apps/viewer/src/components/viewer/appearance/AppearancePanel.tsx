@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { useChanged } from '@/hooks/useChanged';
 import { AppearanceAssignments } from './AppearanceAssignments.js';
 import { useAppearanceAssignments } from './useAppearanceAssignments.js';
 import { AppearanceScanPanel } from './AppearanceScanPanel';
@@ -16,16 +17,15 @@ export function AppearancePanel() {
   const entry = useViewerStore(state => state.appearanceReferenceEntry);
   const handledEntry = useRef<string | null>(null);
   const [intent, setIntent] = useState<AppearanceIntent>(() => useViewerStore.getState().appearanceReferenceEntry ? 'reference' : useViewerStore.getState().appearanceDraft?.intent ?? 'apply');
+  if (useChanged([entry]) && entry && intent !== 'reference') setIntent('reference');
   const hasAssignments = useViewerStore(state => !!state.appearanceAssignments?.assignments.length);
   const appearance = useAppearancePanel(intent, hasAssignments);
   const assignments = useAppearanceAssignments(appearance, intent === 'apply');
   const controls = useReferenceAppearance(appearance, intent === 'reference');
   useEffect(() => {
     if (!entry || handledEntry.current === entry.id) return;
-    if (intent !== 'reference') { controls.onDiscard(); assignments.cancel(); setIntent('reference'); return; }
     handledEntry.current = entry.id;
     controls.onDiscard(); assignments.cancel();
-    setIntent('reference');
     if (entry.editReferenceId) controls.onEditReference?.(entry.editReferenceId);
     else if (entry.settings) appearance.onSettingsChange(entry.settings);
     useViewerStore.getState().consumeAppearanceReferenceEntry(entry.id);

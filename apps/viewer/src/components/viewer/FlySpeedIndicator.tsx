@@ -13,7 +13,7 @@
  * that is steering the camera.
  */
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { flySpeedStore } from './flySpeedStore.js';
 import { FLY_SPEED_LEVELS } from './flyNavigation.js';
 import { useTranslation } from '@/i18n';
@@ -24,16 +24,15 @@ const LINGER_MS = 1200;
 
 export function FlySpeedIndicator() {
   const { level, active, changedAt } = useSyncExternalStore(flySpeedStore.subscribe, flySpeedStore.get);
-  const [lingering, setLingering] = useState(false);
   const { t } = useTranslation();
-
-  useEffect(() => {
-    const remaining = changedAt + LINGER_MS - performance.now();
-    if (remaining <= 0) return;
-    setLingering(true);
-    const timer = setTimeout(() => setLingering(false), remaining);
+  const deadline = changedAt + LINGER_MS;
+  const subscribeUntilExpiry = useCallback((notify: () => void) => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return () => {};
+    const timer = setTimeout(notify, Math.ceil(remaining));
     return () => clearTimeout(timer);
-  }, [changedAt]);
+  }, [deadline]);
+  const lingering = useSyncExternalStore(subscribeUntilExpiry, () => performance.now() < deadline);
 
   if (!active && !lingering) return null;
   const multiplier = FLY_SPEED_LEVELS[level];

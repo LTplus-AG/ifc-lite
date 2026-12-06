@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { claimLayerAutomationReview, useLayerAutomationReview } from '@/lib/layers/automation-review';
+import { useChanged } from '@/hooks/useChanged';
+import { claimLayerAutomationReview, subscribeLayerAutomationReview } from '@/lib/layers/automation-review';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, GitMerge, RefreshCw, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -175,16 +176,14 @@ export function LayerMergeSection() {
   const [requiredChecks, setRequiredChecks] = useState<RequiredCheckStatus[]>([]);
   const [waiverReasons, setWaiverReasons] = useState<Map<string, string>>(new Map());
   const [executing, setExecuting] = useState(false);
-  const automationReview = useLayerAutomationReview(state => state.candidate);
-  useEffect(() => {
+  useEffect(() => subscribeLayerAutomationReview(automationReview => {
     if (!automationReview || !claimLayerAutomationReview(automationReview, 'merge')) return;
     setCandidateId(automationReview.candidateId); setTargetKey(`registry:${automationReview.refName}`);
-  }, [automationReview]);
+  }), []);
 
   const registryClient = useMemo(() => LayerRegistryClient.fromCollabConfig(collabToken ?? undefined), [collabToken]);
 
-  const refresh = useCallback(async () => {
-    const store = await getBrowserLayerStore();
+  const refresh = useCallback(() => getBrowserLayerStore().then(async store => {
     const refs = Object.keys(store.listRefs());
     setLocalRefs(refs.length > 0 ? refs : [DEFAULT_LOCAL_REF]);
     setCandidates(store.listLayers().map((id) => ({ id, label: candidateLabel(store, id) })));
@@ -196,22 +195,22 @@ export function LayerMergeSection() {
         setRegistryRefs([]);
       }
     }
-  }, [registryClient]);
+  }), [registryClient]);
 
   useEffect(() => {
-    void refresh();
+    void refresh().catch(error => console.warn('[layer merge] Refresh failed', error));
   }, [refresh, layerStack]);
 
   // A previewed plan is only valid for the (candidate, target) it was
   // computed for — a stale conflicts+choices pair against a new pair
   // would silently auto-resolve conflicts the user never reviewed.
-  useEffect(() => {
+  if (useChanged([candidateId, targetKey])) {
     setResult(null);
     setChoices(new Map());
     setEditedTexts(new Map());
     setRequiredChecks([]);
     setWaiverReasons(new Map());
-  }, [candidateId, targetKey]);
+  }
 
   const target = useMemo<MergeTarget | null>(() => {
     // Ref names may themselves contain ':' — slice on the FIRST separator

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { useChanged } from '@/hooks/useChanged';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReportReceipt } from '@ifc-lite/report-contract';
 import { useTranslation } from '@/i18n';
@@ -13,9 +14,10 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
 }) {
   const { t } = useTranslation();
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
+  type Request = { controller: AbortController; receipt: ReportReceipt; withdraw: boolean };
+  const [activeRequest, setActiveRequest] = useState<Request>();
   const [error, setError] = useState('');
-  const pending = useRef<{ controller: AbortController; receipt: ReportReceipt; withdraw: boolean } | undefined>(undefined);
+  const pending = useRef<Request | undefined>(undefined);
   const withdrawn = receipt.publicModel?.state === 'withdrawn';
   const deleted = receipt.status === 'deleted';
   const [terminal, setTerminal] = useState({ id: receipt.id, withdrawn, deleted });
@@ -29,15 +31,22 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
   const latestReceipt = useRef({ receipt, terminal });
   useLayoutEffect(() => { latestReceipt.current = { receipt, terminal }; }, [receipt, terminal]);
   useEffect(() => () => pending.current?.controller.abort(), []);
-  useEffect(() => {
+  if (useChanged([receipt, terminal.deleted])) {
+    if (!activeRequest?.withdraw || activeRequest.receipt.id !== receipt.id || terminal.deleted) {
+      setActiveRequest(undefined);
+      setConfirm(false);
+    }
+    setError('');
+  }
+  const busy = activeRequest !== undefined;
+  useLayoutEffect(() => {
     const request = pending.current;
     // A same-report refresh may supersede a GET, but cannot cancel an
     // authoritative withdrawal. Changing report or deletion invalidates both.
     if (request && (!request.withdraw || request.receipt.id !== receipt.id || terminal.deleted)) {
       request.controller.abort(); pending.current = undefined;
     }
-    if (!pending.current) { setBusy(false); setConfirm(false); }
-    setError('');
+
   }, [receipt, terminal.deleted]);
   const model: ReportReceipt['publicModel'] = terminal.withdrawn ? { state: 'withdrawn' } : receipt.publicModel;
   if (!model || terminal.deleted) return null;
@@ -52,7 +61,7 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
     const work = { controller, receipt, withdraw }; pending.current = work;
     const relevant = () => !controller.signal.aborted && latestReceipt.current.receipt.id === receipt.id &&
       !latestReceipt.current.terminal.deleted && (withdraw || latestReceipt.current.receipt === receipt);
-    setBusy(true); setError('');
+    setActiveRequest(work); setError('');
     try {
       const next = await client.request<ReportReceipt>(`/${encodeURIComponent(receipt.id)}${withdraw ? '/public-model' : ''}`,
         withdraw ? 'DELETE' : 'GET', undefined, controller.signal);
@@ -64,7 +73,10 @@ export function PublicModelReceipt({ receipt, client, onChange, disabled = false
     } catch (reason) {
       if (relevant()) setError(reason instanceof Error ? reason.message : 'Public model request failed');
     } finally {
-      if (pending.current === work) { if (!controller.signal.aborted) setBusy(false); pending.current = undefined; }
+      if (pending.current === work) {
+        pending.current = undefined;
+        setActiveRequest(current => current === work ? undefined : current);
+      }
     }
   }
   return <section className="space-y-2 rounded border p-3" aria-label={t('errorReport.publicModelStatus')}>

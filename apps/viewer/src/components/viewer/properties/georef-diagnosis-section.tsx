@@ -20,6 +20,7 @@
  * everything it imports load only when the panel shows.
  */
 
+import { useChanged } from '@/hooks/useChanged';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CircleAlert, Info, Stethoscope } from 'lucide-react';
 import type { GeorefFindingCode, Severity } from '@ifc-lite/sdk/georef-doctor';
@@ -127,11 +128,13 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   }, [store, view, mutationVersion]);
   const [state, setState] = useState<CheckState>({ status: 'running' });
   const [open, setOpen] = useState(false);
+  if (useChanged([store, edits, mapUnitScale, modelId, siteKey]) && store) {
+    setState({ status: 'running', previous: state.status === 'done' ? state.diagnosis : state.status === 'running' ? state.previous : undefined });
+  }
 
   useEffect(() => {
     if (!store) return;
     let live = true;
-    setState((prev) => ({ status: 'running', previous: prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined }));
     diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
       (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
       (error) => {

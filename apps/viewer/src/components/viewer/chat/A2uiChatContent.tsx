@@ -9,11 +9,11 @@
  * message once it is final so a reload replays it.
  */
 
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { useViewerStore } from '@/store';
 import type { ChatMessage } from '@/lib/llm/types';
 import { followUpToChat } from '@/lib/a2ui/actions';
-import { sessionFor, syncSession, STREAMING_MESSAGE_ID } from '@/lib/a2ui/chat-sessions';
+import { sessionFor, subscribeChatSession, syncSession, STREAMING_MESSAGE_ID } from '@/lib/a2ui/chat-sessions';
 import { SegmentsView, useViewerHost } from '@/components/a2ui/SegmentsView';
 
 export interface A2uiChatContentProps {
@@ -27,21 +27,17 @@ export interface A2uiChatContentProps {
 export default function A2uiChatContent({ message, isStreaming, renderText, fallback }: A2uiChatContentProps) {
   const host = useViewerHost();
   const { id, content, a2ui } = message;
-  // Looking a session up (or replaying a record) notifies nobody, so it is safe while rendering.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- the session is per message id
-  const initial = useMemo(() => (host ? sessionFor({ id, content, a2ui }, host) : null), [host, id]);
-  const [replaced, setReplaced] = useState<{ id: string; session: ReturnType<typeof syncSession> } | null>(null);
-  const synced = replaced?.id === id ? replaced.session : initial;
+  const subscribe = useCallback((notify: () => void) => subscribeChatSession(id, notify), [id]);
+  const synced = useSyncExternalStore(subscribe, () => host ? sessionFor(message, host) : null);
 
   // Feeding notifies the rendered segments, so it runs after render, before paint.
   useLayoutEffect(() => {
     if (!host) return;
     const session = syncSession({ id, content, a2ui }, host, isStreaming);
-    if (session !== synced) setReplaced({ id, session });
     if (!isStreaming && id !== STREAMING_MESSAGE_ID && !a2ui && session.closed && session.hasSurfaces()) {
       useViewerStore.getState().setChatMessageA2ui(id, session.toRecord());
     }
-  }, [host, id, content, a2ui, isStreaming, synced]);
+  }, [host, id, content, a2ui, isStreaming]);
 
   if (!host || !synced) return <>{fallback}</>;
   return <SegmentsView session={synced} host={host} onFollowUp={followUpToChat} renderText={renderText} />;

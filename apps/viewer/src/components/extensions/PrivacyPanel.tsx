@@ -19,6 +19,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §7.
  */
 
+import { useChanged } from '@/hooks/useChanged';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Download, Eraser, ScrollText, Save, Shield } from 'lucide-react';
@@ -47,7 +48,8 @@ export function PrivacyPanel() {
   const { t, locale } = useTranslation();
   const { confirmDialog } = useDialogs();
   const host = useExtensionHost();
-  const [logSize, setLogSize] = useState({ events: 0, bytes: 0 });
+  const [logSize, setLogSize] = useState(() => ({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() }));
+  if (useChanged([host])) setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
   const [activeFlavor, setActiveFlavor] = useState<Flavor | undefined>();
   const [overlayDraft, setOverlayDraft] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -61,18 +63,12 @@ export function PrivacyPanel() {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
-  const refresh = async () => {
-    try {
-      setLogSize({ events: host.actionLog.size(), bytes: host.actionLog.byteSize() });
-      const flavor = await host.flavors.getActive();
-      setActiveFlavor(flavor);
-      if (flavor && !dirtyRef.current) {
-        setOverlayDraft(flavor.promptOverlay?.content ?? '');
-      }
-    } catch (err) {
-      console.warn('[PrivacyPanel] refresh failed:', err);
-    }
-  };
+  const refresh = () => host.flavors.getActive().then(flavor => {
+    setActiveFlavor(flavor);
+    if (flavor && !dirtyRef.current) setOverlayDraft(flavor.promptOverlay?.content ?? '');
+  }, err => {
+    console.warn('[PrivacyPanel] refresh failed:', err);
+  });
 
   useEffect(() => {
     void refresh();

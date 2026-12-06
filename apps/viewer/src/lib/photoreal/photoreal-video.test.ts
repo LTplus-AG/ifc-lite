@@ -14,6 +14,7 @@ const viewpoint = (extra: Partial<CameraViewpoint> = {}): CameraViewpoint => ({
 it('gives the encoder even sides (#12438)', () => {
   assert.deepEqual(photorealVideoSize({ width: 1921, height: 1081 }), { width: 1920, height: 1080 });
   assert.deepEqual(photorealVideoSize({ width: 1920, height: 1080 }), { width: 1920, height: 1080 });
+  assert.deepEqual(photorealVideoSize({ width: 800.5, height: 601 }), { width: 800.5, height: 600 }, 'a fraction is left for the size check to refuse');
 });
 
 it('reads sampled cameras as the worker reads the viewer camera (#12438)', () => {

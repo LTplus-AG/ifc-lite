@@ -23,9 +23,10 @@ export async function photorealVideoRefusal(size: PhotorealExportSize, fps: numb
   return codec ? null : 'codec';
 }
 
-/** Video encoders take even sizes: an odd side loses one pixel. */
+/** Video encoders take even sizes: an odd side loses one pixel. A fraction stays, to be refused like a still's. */
 export function photorealVideoSize({ width, height }: PhotorealExportSize): PhotorealExportSize {
-  return { width: width - (width % 2), height: height - (height % 2) };
+  const even = (n: number) => (Number.isInteger(n) ? n - (n % 2) : n);
+  return { width: even(width), height: even(height) };
 }
 
 /**

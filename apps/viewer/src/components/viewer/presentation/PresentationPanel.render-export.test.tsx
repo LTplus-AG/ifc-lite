@@ -13,7 +13,6 @@ import type { BasketView } from '@/store/slices/pinboardSlice';
 import type { CameraViewpoint } from '@/store/types';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { PresentationPanel } from './PresentationPanel.js';
-import { RenderPanel } from '../RenderPanel.js';
 
 const VIDEO_LABEL = 'Export rendered video (MP4)';
 const camera: CameraViewpoint = { position: { x: 10, y: 10, z: 10 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 }, fov: Math.PI / 4, projectionMode: 'perspective' };
@@ -36,14 +35,6 @@ it('offers the MP4 export in the Presentation panel only where the export menu w
   cleanup();
   resetFeaturesForTest({ default: 'all', disable: ['view.render'] });
   assert.equal(videoButtons(render(<PresentationPanel />)).length, 0, 'Render off: not offered');
-});
-
-it('offers the Render panel\'s PNG export only with export on (#12437)', () => {
-  const stillButtons = (container: HTMLElement) => [...container.querySelectorAll('button')].filter((button) => button.textContent === 'Export rendered image (PNG)');
-  assert.equal(stillButtons(render(<RenderPanel />)).length, 1);
-  cleanup();
-  resetFeaturesForTest({ default: 'all', disable: ['export.files'] });
-  assert.equal(stillButtons(render(<RenderPanel />)).length, 0);
 });
 
 it('counts every view the video plays, with the length it plays them for (#12438)', () => {

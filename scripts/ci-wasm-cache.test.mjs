@@ -41,7 +41,7 @@ test('only the exact strings `shadow` and `on` leave the cache off', () => {
   }
 });
 
-test('plan: only an `on` ordinary PR run may skip the build; only main saves', () => {
+test('plan: only an `on` ordinary PR run or queue bot run may skip the build; only main saves', () => {
   const main = 'refs/heads/main';
   const pr = 'refs/pull/7/merge';
   const queue = 'refs/heads/gh-readonly-queue/main/pr-7-abc';
@@ -55,6 +55,14 @@ test('plan: only an `on` ordinary PR run may skip the build; only main saves', (
     ['on', 'pull_request', 'true', pr, true, true, false],
     ['on', 'push', 'false', main, true, true, true],
     ['on', 'merge_group', 'false', queue, true, true, false],
+    // The queue bot's batch refs reuse main's verified entries; nothing else under queue/ does.
+    ['on', 'push', 'true', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['shadow', 'push', 'true', 'refs/heads/queue/main/b-0042', true, true, false],
+    ['off', 'push', 'true', 'refs/heads/queue/main/b-0042', false, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/canary/exact-tree', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/queue-build/main/x', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', main, true, true, true],
     ['on', undefined, undefined, undefined, true, true, false],

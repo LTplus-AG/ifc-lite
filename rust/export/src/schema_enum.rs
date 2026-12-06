@@ -226,6 +226,7 @@ pub(crate) struct ConversionChecks {
     /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
     pub(crate) typed_properties: crate::schema_typed_properties::TypedPropertyUpgrade,
+    pub(crate) georef: crate::schema_georef_psets::GeorefPsets, // #12564: the IfcProjectedCRS and IfcMapConversion an IFC2X3 downgrade writes as property sets
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
@@ -252,6 +253,7 @@ impl ConversionChecks {
             boundaries: Default::default(),
             upgrade_omissions: Vec::new(),
             typed_properties: Default::default(),
+            georef: Default::default(),
             plans: Default::default(),
             indexed_curves: Default::default(),
             merged: false,
@@ -289,6 +291,7 @@ impl ConversionChecks {
             }
             _ => {}
         }
+        checks.georef = crate::schema_georef_psets::GeorefPsets::scan(content, from, to, kept, allocate, opts.property_mutations.is_empty()); // #12564
         // #12611: an IFC4 or IFC4X3 source going to IFC2X3; the scan checks the pair.
         checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, allocate);
         checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
@@ -323,6 +326,7 @@ impl ConversionChecks {
         added.extend(self.structural.values.added());
         added.extend(self.indexed_curves.added());
         added.extend(self.structural.axes.added());
+        added.extend(self.georef.added());
         let count = added.len() as isize;
         for record in added {
             let record = match slots.as_deref_mut() {
@@ -386,6 +390,7 @@ impl ConversionChecks {
         out.extend(self.plans.warnings());
         out.extend(self.upgrade_omissions.iter().cloned());
         out.extend(self.typed_properties.warning());
+        out.extend(self.georef.warnings());
         out
     }
 }

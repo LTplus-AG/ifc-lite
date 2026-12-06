@@ -232,7 +232,7 @@ fn resolve_exact_unit_label(key: &str) -> Option<f64> {
 /// Twin of `inferMapUnitScaleFromLabel` in
 /// packages/parser/src/georef-extractor.ts; both are pinned to the shared
 /// vectors in rust/core/tests/fixtures/georef_vectors.json.
-pub(crate) fn infer_map_unit_scale(label: &str) -> Option<f64> {
+pub fn infer_map_unit_scale(label: &str) -> Option<f64> {
     let tokens: Vec<String> = label
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())

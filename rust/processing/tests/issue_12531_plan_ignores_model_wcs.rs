@@ -213,3 +213,42 @@ fn type_map_symbol_without_selected_body_keeps_wcs() {
         fp.points
     );
 }
+
+#[test]
+fn type_map_symbol_with_type_body_and_no_own_representation_ignores_wcs() {
+    // Occurrence #23 has no own Representation ($), while its type #41 carries
+    // both a Body map (#39 -> #18) and a FootPrint map (#40 -> #24 on the
+    // rotated+offset model context #5). The type Body uses the mesher's
+    // context-free frame, so the type-map FootPrint must ignore #5's WCS too.
+    let source = MODEL
+        .replace(
+            "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,#19,$,$);",
+            "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,$,$,$);",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#39=IFCREPRESENTATIONMAP(#15,#18);\n\
+             #40=IFCREPRESENTATIONMAP(#15,#24);\n\
+             #41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#39,#40),$,$,.NOTDEFINED.);\n\
+             #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
+    let fp = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .expect("occurrence with type Body + FootPrint maps must emit FootPrint");
+    // Context-free 4x1 box vertices in plan (x, -y): (0,0), (4,0), (4,-1), (0,-1).
+    // Composing #5's WCS would shift/rotate them to x in [9, 10], y in [-4, 0].
+    assert!(
+        fp.points[0].abs() < EPS && fp.points[1].abs() < EPS,
+        "origin vertex must stay context-free: {:?}",
+        fp.points
+    );
+    assert!(
+        (fp.points[4] - 4.0).abs() < EPS && (fp.points[5] - -1.0).abs() < EPS,
+        "opposite corner must stay context-free (4, -1), not rotated by WCS: {:?}",
+        fp.points
+    );
+}

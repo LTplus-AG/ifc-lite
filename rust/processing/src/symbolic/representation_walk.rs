@@ -177,14 +177,16 @@ fn has_selected_product_body(
         .any(|rep| is_selected_product_body(entity, rep))
 }
 
-/// Context-WCS policy for a product whose representations have not been
-/// decoded locally (used by the type-map fallback so occurrence and type-map
-/// paths apply the exact same selected-body check).
-pub(super) fn context_wcs_policy_for_entity(
+/// Context-WCS policy for the type-map fallback: applies the same
+/// selected-body check as `walk_own_representations`, considering both the
+/// occurrence's own `ProductShape` and the type's `RepresentationMaps` being
+/// walked.
+pub(super) fn context_wcs_policy_for_type_maps(
     entity: &DecodedEntity,
+    maps: &[DecodedEntity],
     decoder: &mut EntityDecoder,
 ) -> ContextWcsPolicy {
-    let has_body = product_shape(entity, decoder)
+    let occurrence_has_body = product_shape(entity, decoder)
         .ok()
         .flatten()
         .is_some_and(|shape| {
@@ -192,9 +194,23 @@ pub(super) fn context_wcs_policy_for_entity(
                 .select(entity, Select::Meshed)
                 .any(|rep| is_selected_product_body(entity, rep))
         });
-    if has_body {
+    if occurrence_has_body || type_maps_have_selected_body(entity, maps, decoder) {
         ContextWcsPolicy::IgnoreForProductBody
     } else {
         ContextWcsPolicy::Compose
     }
+}
+
+fn type_maps_have_selected_body(
+    entity: &DecodedEntity,
+    maps: &[DecodedEntity],
+    decoder: &mut EntityDecoder,
+) -> bool {
+    let reps: Vec<DecodedEntity> = maps
+        .iter()
+        .filter(|map| map.ifc_type == IfcType::IfcRepresentationMap)
+        .filter_map(|map| map.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION))
+        .filter_map(|rep_id| decoder.decode_by_id(rep_id).ok())
+        .collect();
+    has_selected_product_body(entity, &reps, decoder)
 }

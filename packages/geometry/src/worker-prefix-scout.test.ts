@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { hasStepPrefix, selectScoutJobs, trimToStepRecord } from './worker-prefix-scout.js';
-import { hasWarmGeometryWorker, releaseWarmGeometryWorkers, startPrefixGeometryScout } from './scout.js';
+import { hasWarmGeometryWorker, prewarmGeometryWorkers, releaseWarmGeometryWorkers, startPrefixGeometryScout } from './scout.js';
 import { standbyPool, takeWarmGeometryWorker } from './warm-geometry-standby.js';
 
 describe('worker-prefix-scout helpers', () => {
@@ -69,5 +69,57 @@ describe('worker-prefix-scout helpers', () => {
 
     const handle = startPrefixGeometryScout(new Blob([]), { timeoutMs: 50 });
     expect(await handle.promise).toBeNull();
+  });
+
+  it('prewarms per-wasmUrl standby workers even when default-URL slots are full', async () => {
+    const emptyWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const fakeModule = await WebAssembly.compile(emptyWasm);
+    const posted: unknown[][] = [];
+    const origWorker = globalThis.Worker;
+    const g = globalThis as unknown as { __ifcLiteWasmBoot?: { url?: string; promise?: Promise<WebAssembly.Module | null> } };
+    const origBoot = g.__ifcLiteWasmBoot;
+    const customUrl = 'https://example.test/custom.wasm';
+    class StubWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      messages: unknown[] = [];
+      constructor() { posted.push(this.messages); }
+      postMessage(msg: unknown) { this.messages.push(msg); }
+      terminate() {}
+    }
+    try {
+      releaseWarmGeometryWorkers();
+      // Fill 4 default-URL workers first.
+      for (let i = 0; i < 4; i++) {
+        standbyPool.push({
+          worker: new StubWorker() as unknown as Worker,
+          wasmUrl: undefined,
+          wasmInitialized: true,
+          jitWarming: false,
+          jitWarmed: i === 0,
+          ready: true,
+        });
+      }
+      posted.length = 0;
+      globalThis.Worker = StubWorker as unknown as typeof Worker;
+      g.__ifcLiteWasmBoot = { url: customUrl, promise: Promise.resolve(fakeModule) };
+
+      const count = await prewarmGeometryWorkers(2, customUrl);
+      expect(count).toBe(2);
+      expect(posted.length).toBe(2);
+      expect(posted[0].some((m) => (m as { type?: string }).type === 'warmup-inline')).toBe(true);
+      expect(posted[1].some((m) => (m as { type?: string }).type === 'warmup-inline')).toBe(false);
+
+      // Both custom-URL workers can be claimed while the 4 default-URL workers stay pooled.
+      expect(takeWarmGeometryWorker(false, customUrl)).not.toBeNull();
+      expect(takeWarmGeometryWorker(false, customUrl)).not.toBeNull();
+      expect(takeWarmGeometryWorker(false, customUrl)).toBeNull();
+      expect(standbyPool.length).toBe(4);
+    } finally {
+      releaseWarmGeometryWorkers();
+      globalThis.Worker = origWorker;
+      if (origBoot === undefined) delete g.__ifcLiteWasmBoot;
+      else g.__ifcLiteWasmBoot = origBoot;
+    }
   });
 });

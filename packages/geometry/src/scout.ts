@@ -7,6 +7,7 @@
  * bounded STEP prefix scout driver (dedicated subpath to keep root eager chunks lean).
  */
 
+import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { spawnGeometryWorker } from './geometry-worker-init.js';
 import {
@@ -59,14 +60,16 @@ export function releaseWarmGeometryWorkers(): void {
 export async function prewarmGeometryWorkers(targetCount = 4, wasmUrl?: string, options?: { warmJit?: boolean }): Promise<number> {
   if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return 0;
   const capped = Math.max(0, Math.min(targetCount, 4));
-  if (standbyPool.length >= capped) return standbyPool.length;
+  const matchesUrl = (w: StandbyWorker) => (w.wasmUrl ?? undefined) === (wasmUrl ?? undefined);
+  const countMatching = () => standbyPool.reduce((n, w) => n + (matchesUrl(w) ? 1 : 0), 0);
+  if (countMatching() >= capped) return countMatching();
 
   const gen = getPrewarmGeneration();
   const wasmModule = await compileSharedWasmModule(wasmUrl);
-  if (!wasmModule || gen !== getPrewarmGeneration()) return standbyPool.length;
+  if (!wasmModule || gen !== getPrewarmGeneration()) return countMatching();
 
-  const need = capped - standbyPool.length;
-  const shouldWarmJit = options?.warmJit !== false && !standbyPool.some((w) => w.jitWarmed || w.jitWarming);
+  const need = Math.max(0, capped - countMatching());
+  const shouldWarmJit = options?.warmJit !== false && !standbyPool.some((w) => matchesUrl(w) && (w.jitWarmed || w.jitWarming));
   for (let i = 0; i < need; i++) {
     if (gen !== getPrewarmGeneration()) break;
     let worker: Worker;
@@ -95,7 +98,7 @@ export async function prewarmGeometryWorkers(targetCount = 4, wasmUrl?: string, 
       break;
     }
   }
-  return standbyPool.length;
+  return countMatching();
 }
 
 /** Launch a non-blocking prefix scout on one standby (or fresh) geometry worker. */
@@ -127,10 +130,10 @@ export function startPrefixGeometryScout(file: Blob, options: PrefixScoutOptions
       const warm = takeWarmGeometryWorker(true, options.wasmUrl);
       let w: Worker;
       if (warm) {
-        w = warm;
+        w = accountWorkerMessages(warm, 'geometry');
         worker = w;
       } else {
-        try { w = spawnGeometryWorker(); } catch { settle(null); return; }
+        try { w = accountWorkerMessages(spawnGeometryWorker(), 'geometry'); } catch { settle(null); return; }
         worker = w;
         const mod = await compileSharedWasmModule(options.wasmUrl);
         if (cancelled) { settle(null); return; }

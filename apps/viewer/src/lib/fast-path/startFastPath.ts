@@ -10,6 +10,7 @@
 
 import { compileSharedWasmModule, DEFAULT_GEOM_HASH_TOLERANCE } from '@ifc-lite/geometry';
 import { hasWarmGeometryWorker, prewarmGeometryWorkers, releaseWarmGeometryWorkers } from '@ifc-lite/geometry/scout';
+import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { installEarlyGeometryScout } from '@/hooks/ingest/earlyGeometryScout';
 import { hasSpareParserWorker, isSpareParserWorkerWarming, prepareSpareParser, releaseSpareParserWorker } from '@ifc-lite/parser/browser';
 import { useViewerStore } from '@/store';
@@ -155,7 +156,7 @@ export function startFastPath(): boolean {
     clearTimer: (handle) => window.clearTimeout(handle as number),
     compileModule: () => compileSharedWasmModule(),
     warmSamples: fetchWarmSamples,
-    spawnGeometryWorker: () => new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }),
+    spawnGeometryWorker: () => accountWorkerMessages(new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }), 'geometry'),
     standbyPool: {
       prepare: () => prewarmGeometryWorkers(4).then(() => undefined),
       has: hasWarmGeometryWorker,

@@ -22,6 +22,7 @@ import {
   createGpuRteStreamCache,
   destroyGpuRteStreamCache,
   dispatchGpuRteDeltas,
+  extendGpuRteStreamCache,
 } from './gpu-instanced-rte.js';
 import type { GpuCodecRuntime } from './gpu-codec-loader.js';
 
@@ -40,6 +41,7 @@ export const gpuCodecRuntime: GpuCodecRuntime = {
   canonicalAnchorsMatchInstanceCol3,
   canComputeRteDeltasOnGpu,
   createGpuRteStreamCache,
+  extendGpuRteStreamCache,
   destroyGpuRteStreamCache,
   dispatchGpuRteDeltas,
 };

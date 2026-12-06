@@ -19,23 +19,26 @@ export function computeDispatch2D(count: number): { wx: number; wy: number; stri
   return { wx, wy, strideX: wx * CODEC_WORKGROUP_SIZE };
 }
 
-/** Pack a unit normal into 2×u16 octahedral coordinates (~0.004° max error). */
+/** Pack a unit normal into 2×u16 octahedral coordinates (~0.004° max error); zero normal → 0xffffffff sentinel. */
 export function packOct16x2(nx: number, ny: number, nz: number): number {
   const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
-  let ox = 0;
-  let oy = 0;
-  if (l1 >= 1e-12) {
-    ox = nx / l1;
-    oy = ny / l1;
-    if (nz < 0) {
-      const tx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
-      const ty = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
-      ox = tx;
-      oy = ty;
-    }
+  if (l1 < 1e-12) return 0xffffffff;
+  let ox = nx / l1;
+  let oy = ny / l1;
+  if (nz < 0) {
+    const tx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
+    const ty = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
+    ox = tx;
+    oy = ty;
   }
-  const ux = Math.max(0, Math.min(65535, Math.round((ox * 0.5 + 0.5) * 65535)));
-  const uy = Math.max(0, Math.min(65535, Math.round((oy * 0.5 + 0.5) * 65535)));
+  const fx = ox * 0.5 + 0.5;
+  const fy = oy * 0.5 + 0.5;
+  // Clamp each u16 within its canonical u8 oct bucket so oct16ToOct8 is bit-identical to octEncode.
+  const bx = Math.max(0, Math.min(255, Math.round(fx * 255)));
+  const by = Math.max(0, Math.min(255, Math.round(fy * 255)));
+  let ux = Math.max(Math.max(0, bx * 257 - 128), Math.min(Math.min(65535, bx * 257 + 128), Math.round(fx * 65535)));
+  const uy = Math.max(Math.max(0, by * 257 - 128), Math.min(Math.min(65535, by * 257 + 128), Math.round(fy * 65535)));
+  if (ux === 65535 && uy === 65535) ux = 65534; // reserve 0xffffffff for zero normals; still maps to [255,255]
   return ((ux << 16) | uy) >>> 0;
 }
 
@@ -104,6 +107,7 @@ fn findDesc(i: u32) -> Desc {
 }
 
 fn unpackOct16ToVec3(packed: u32) -> vec3<f32> {
+  if (packed == 0xffffffffu) { return vec3<f32>(0.0, 0.0, 0.0); }
   let ox = (f32(packed >> 16u) / 65535.0) * 2.0 - 1.0;
   let oy = (f32(packed & 65535u) / 65535.0) * 2.0 - 1.0;
   var n = vec3<f32>(ox, oy, 1.0 - abs(ox) - abs(oy));
@@ -116,6 +120,7 @@ fn unpackOct16ToVec3(packed: u32) -> vec3<f32> {
 }
 
 fn oct16ToOct8(packed: u32) -> u32 {
+  if (packed == 0xffffffffu) { return (128u << 8u) | 128u; }
   let ux = f32(packed >> 16u) / 65535.0;
   let uy = f32(packed & 65535u) / 65535.0;
   let bx = u32(clamp(floor(ux * 255.0 + 0.5), 0.0, 255.0));
@@ -196,6 +201,7 @@ struct Params {
 @group(0) @binding(2) var<storage, read_write> dst: array<u32>;
 
 fn unpackOct16ToVec3(packed: u32) -> vec3<f32> {
+  if (packed == 0xffffffffu) { return vec3<f32>(0.0, 0.0, 0.0); }
   let ox = (f32(packed >> 16u) / 65535.0) * 2.0 - 1.0;
   let oy = (f32(packed & 65535u) / 65535.0) * 2.0 - 1.0;
   var n = vec3<f32>(ox, oy, 1.0 - abs(ox) - abs(oy));

@@ -15,7 +15,7 @@
  * `gpu-instance-cull.ts`) so 5,000 km georeferenced models stay sub-millimetre.
  */
 
-import { canUseGpuCompute } from './gpu-index-rebase.js';
+import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D } from './gpu-geometry-codec-shaders.js';
 import type { WorldPoint } from './relative-to-eye.js';
 
@@ -85,9 +85,11 @@ export interface GpuRteStreamCache {
   readonly ownsAnchorBuffer: boolean;
   readonly paramBuffer: GPUBuffer;
   readonly bindGroup: GPUBindGroup;
-  readonly count: number;
-  readonly wx: number;
-  readonly wy: number;
+  readonly capacity: number;
+  readonly strideWords: 3 | 6 | 22;
+  count: number;
+  wx: number;
+  wy: number;
 }
 
 interface RteComputeState {
@@ -158,10 +160,13 @@ export function createGpuRteStreamCache(
   dstBuffer: GPUBuffer,
   sourceInstanceBuffer?: GPUBuffer,
   sourceMatchesAnchors?: boolean,
+  capacity = count,
 ): GpuRteStreamCache | null {
   if (count <= 0 || !canComputeRteDeltasOnGpu(device, dstBuffer)) return null;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   const state = getRteComputeState(device);
+  const allocCapacity = Math.max(count, capacity);
+  const growable = allocCapacity > count;
 
   let anchorBuffer: GPUBuffer;
   let ownsAnchorBuffer = false;
@@ -169,6 +174,7 @@ export function createGpuRteStreamCache(
   let offsetWords: 0 | 12;
 
   const canReuseInstance =
+    !growable &&
     sourceMatchesAnchors === true &&
     sourceInstanceBuffer !== undefined &&
     typeof sourceInstanceBuffer.usage === 'number' &&
@@ -181,15 +187,17 @@ export function createGpuRteStreamCache(
     strideWords = 22;
     offsetWords = 12;
   } else {
-    let hasLo = false;
-    for (let i = 0; i < count * 3; i++) {
-      const v = canonicalAnchors[i];
-      if (Math.fround(v) !== v) { hasLo = true; break; }
+    let hasLo = growable;
+    if (!hasLo) {
+      for (let i = 0; i < count * 3; i++) {
+        const v = canonicalAnchors[i];
+        if (Math.fround(v) !== v) { hasLo = true; break; }
+      }
     }
     strideWords = hasLo ? 6 : 3;
     offsetWords = 0;
-    const bytes = count * strideWords * 4;
-    if (bytes > maxStorage) return null;
+    const allocBytes = allocCapacity * strideWords * 4;
+    if (allocBytes > maxStorage) return null;
     const data = new Float32Array(count * strideWords);
     if (hasLo) {
       for (let i = 0; i < count; i++) {
@@ -207,7 +215,7 @@ export function createGpuRteStreamCache(
     }
     anchorBuffer = device.createBuffer({
       label: hasLo ? 'inst-rte-anchors-24b' : 'inst-rte-anchors-12b',
-      size: Math.max(16, bytes),
+      size: Math.max(16, allocBytes),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     device.queue.writeBuffer(anchorBuffer, 0, data);
@@ -232,12 +240,44 @@ export function createGpuRteStreamCache(
         { binding: 3, resource: { buffer: dstBuffer } },
       ],
     });
-    return { device, anchorBuffer, ownsAnchorBuffer, paramBuffer, bindGroup, count, wx, wy };
+    return { device, anchorBuffer, ownsAnchorBuffer, paramBuffer, bindGroup, capacity: allocCapacity, strideWords, count, wx, wy };
   } catch (err) {
     paramBuffer?.destroy();
     if (ownsAnchorBuffer) anchorBuffer.destroy();
     throw err;
   }
+}
+
+/** Append `[first, first + appended)` anchors into a capacity-sized GPU cache in O(appended). */
+export function extendGpuRteStreamCache(
+  device: GPUDevice,
+  cache: GpuRteStreamCache,
+  canonicalAnchors: Float64Array,
+  first: number,
+  appended: number,
+): boolean {
+  const nextCount = first + appended;
+  if (appended <= 0 || cache.device !== device || !cache.ownsAnchorBuffer || cache.strideWords !== 6 || nextCount > cache.capacity) {
+    return false;
+  }
+  const tail = new Float32Array(appended * 6);
+  for (let i = 0; i < appended; i++) {
+    const a = (first + i) * 3, o = i * 6;
+    const hx = Math.fround(canonicalAnchors[a]);
+    const hy = Math.fround(canonicalAnchors[a + 1]);
+    const hz = Math.fround(canonicalAnchors[a + 2]);
+    tail[o] = hx; tail[o + 1] = hy; tail[o + 2] = hz;
+    tail[o + 3] = Math.fround(canonicalAnchors[a] - hx);
+    tail[o + 4] = Math.fround(canonicalAnchors[a + 1] - hy);
+    tail[o + 5] = Math.fround(canonicalAnchors[a + 2] - hz);
+  }
+  device.queue.writeBuffer(cache.anchorBuffer, first * 24, tail);
+  const { wx, wy, strideX } = computeDispatch2D(nextCount);
+  cache.count = nextCount;
+  cache.wx = wx;
+  cache.wy = wy;
+  device.queue.writeBuffer(cache.paramBuffer, 0, new Uint32Array([nextCount, 6, 0, strideX]));
+  return true;
 }
 
 /**

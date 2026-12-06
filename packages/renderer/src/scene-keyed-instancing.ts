@@ -254,7 +254,8 @@ export class KeyedInstancing {
         }
       } else {
         device.queue.writeBuffer(next.instanceBuffer, 0, data, 0, count * INSTANCE_STRIDE_BYTES);
-        template.instanceBuffer.destroy();
+        if (batch) batch.retired.push(template.instanceBuffer);
+        else template.instanceBuffer.destroy();
       }
     } else {
       template.instanceBuffer.destroy();

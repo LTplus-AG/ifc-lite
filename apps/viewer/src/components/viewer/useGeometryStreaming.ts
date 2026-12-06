@@ -632,7 +632,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
             });
           };
           const probe = quantizedReadyRef?.current;
-          if (probe) { pending.running = true; void probe.then(() => { pending.running = false; runFinalize(); }); }
+          if (probe) { pending.running = true; const afterProbe = () => { pending.running = false; runFinalize(); }; void probe.then(afterProbe, afterProbe); }
           else runFinalize();
         }, 0);
       };

@@ -180,7 +180,9 @@ impl ColumnarEntityIndex {
             rows.push((id, start, len));
         }
         // `map` dropped with the loop; sort is in-place on `rows` alone.
-        rows.sort_unstable_by_key(|r| r.0);
+        if !rows.is_sorted_by_key(|r| r.0) {
+            rows.sort_unstable_by_key(|r| r.0);
+        }
         let mut ids = Vec::with_capacity(rows.len());
         let mut starts = Vec::with_capacity(rows.len());
         let mut lengths = Vec::with_capacity(rows.len());
@@ -255,7 +257,21 @@ impl ColumnarEntityIndex {
     /// keeping the one that appeared **last** in the input order (matching
     /// `FxHashMap::insert`). The input `Vec`s are in original (file / delivery)
     /// order.
-    fn from_unsorted(ids: Vec<u32>, starts: Vec<u32>, lengths: Vec<u32>) -> Self {
+    fn from_unsorted(mut ids: Vec<u32>, mut starts: Vec<u32>, mut lengths: Vec<u32>) -> Self {
+        // Common STEP case: strictly ascending unique entity IDs need neither
+        // permutation allocation nor an O(N log N) sort pass.
+        if is_strictly_ascending(&ids) {
+            ids.shrink_to_fit();
+            starts.shrink_to_fit();
+            lengths.shrink_to_fit();
+            return Self {
+                ids,
+                starts,
+                lengths,
+                styled_item_index: std::sync::OnceLock::new(),
+                grid_axis_index: Arc::default(),
+            };
+        }
         let n = ids.len();
         // Argsort a permutation, ordering by (id, original_index). Ties break by
         // original index ascending, so within an equal-id run the last element

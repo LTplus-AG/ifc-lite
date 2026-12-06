@@ -45,7 +45,9 @@ export function measurePackedGpuMesh(
   const activeTris: [number, number, number][] = [];
   let invalidVertices = 0, invalidIndices = 0;
 
-  if (!Number.isInteger(indexOffset) || !Number.isInteger(indexCount) || indexOffset < 0 || indexCount < 0) {
+  if (!Number.isInteger(indexOffset) || !Number.isInteger(indexCount) || indexOffset < 0 || indexCount < 0
+    || (vertexRange && (!Number.isInteger(vertexRange.offset) || !Number.isInteger(vertexRange.count)
+      || vertexRange.offset < 0 || vertexRange.count < 0 || vertexRange.offset + vertexRange.count > totalVerts))) {
     return { bboxMin: [0, 0, 0], bboxMax: [0, 0, 0], signedVolume: 0, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 0, nonDegenerateTris: 0, invalidVertices: 0, invalidIndices: 1 };
   }
   const safeEnd = Math.min(end, indices.length);
@@ -141,7 +143,9 @@ export function checkMeshEquivalence(
   const bboxTol = bboxRelTol * Math.max(safeModelSize, 1.0);
   const reasons: string[] = [];
 
-  if (!Number.isFinite(safeModelSize) || !(bboxRelTol >= 0) || !(volRelTol >= 0)) reasons.push(`invalid equivalence tolerance or modelSize=${modelSize}`);
+  if (!Number.isFinite(safeModelSize) || !Number.isFinite(bboxRelTol) || !(bboxRelTol >= 0) || !Number.isFinite(volRelTol) || !(volRelTol >= 0)) {
+    reasons.push(`invalid equivalence tolerance or modelSize=${modelSize}`);
+  }
   if (gpu.invalidVertices > 0 || gpu.invalidIndices > 0) reasons.push(`invalid GPU geometry: verts=${gpu.invalidVertices}, idx=${gpu.invalidIndices}`);
   if (gpu.nonDegenerateTris === 0 && cpu.triangleCount > 0) reasons.push(`empty GPU mesh: 0 active tris vs cpu=${cpu.triangleCount}`);
 

@@ -43,11 +43,13 @@ export class SceneGpuBatches {
         this.entityBounds.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
       }
     } else if (batch.bounds) {
-      const box: BoundingBox = {
-        min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },
-        max: { x: batch.bounds.max[0], y: batch.bounds.max[1], z: batch.bounds.max[2] },
-      };
-      for (const id of batch.expressIds) {
+      const uniqueIds = new Set(batch.expressIds);
+      if (uniqueIds.size === 1) {
+        const id = batch.expressIds[0]!;
+        const box: BoundingBox = {
+          min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },
+          max: { x: batch.bounds.max[0], y: batch.bounds.max[1], z: batch.bounds.max[2] },
+        };
         const prev = this.entityBounds.get(id);
         this.entityBounds.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
       }

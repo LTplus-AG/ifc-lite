@@ -131,10 +131,14 @@ export async function readbackBatchAsMeshData(
   const meshes: MeshData[] = [], fallbackInputIndices = [...handle.result.fallbackIndices];
   for (let s = 0; s < handle.result.spans.length; s++) {
     const sp = handle.result.spans[s]!;
-    if (rb.fallbackFlags[s] !== 0 || sp.vertexOffset < 0 || sp.vertexCount < 0 || sp.vertexOffset + sp.vertexCount > totalVerts
+    if (rb.fallbackFlags[s] !== 0 || !Number.isInteger(sp.vertexOffset) || !Number.isInteger(sp.vertexCount)
+      || sp.vertexOffset < 0 || sp.vertexCount < 0 || sp.vertexOffset + sp.vertexCount > totalVerts
+      || !Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount)
       || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > rb.indices.length) { fallbackInputIndices.push(sp.inputIndex); continue; }
-    const cpuRef = options?.cpuReferences?.[sp.inputIndex];
-    if (cpuRef && classifyGpuEquivalence(measurePackedGpuMesh(vf, rb.indices, sp.indexOffset, sp.indexCount, { offset: sp.vertexOffset, count: sp.vertexCount }), cpuRef, options!.modelSize!).route === 'cpu-fallback') { fallbackInputIndices.push(sp.inputIndex); continue; }
+    if (options?.cpuReferences) {
+      const cpuRef = options.cpuReferences[sp.inputIndex];
+      if (!cpuRef || classifyGpuEquivalence(measurePackedGpuMesh(vf, rb.indices, sp.indexOffset, sp.indexCount, { offset: sp.vertexOffset, count: sp.vertexCount }), cpuRef, options.modelSize!).route === 'cpu-fallback') { fallbackInputIndices.push(sp.inputIndex); continue; }
+    }
     const positions = new Float32Array(sp.vertexCount * 3), normals = new Float32Array(sp.vertexCount * 3);
     let okVerts = true;
     for (let v = 0; v < sp.vertexCount; v++) {

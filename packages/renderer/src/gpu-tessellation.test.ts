@@ -242,6 +242,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const nanVerts = new Float32Array(ok.vf); nanVerts[GPU_VERTEX_WORDS + 4] = Number.NaN;
     assert.equal(checkMeshEquivalence(measurePackedGpuMesh(nanVerts, ok.idx, 0, ok.idx.length), BOX_CPU_REF, 10).passed, false);
     assert.equal(checkMeshEquivalence(mOk, BOX_CPU_REF, Number.NaN).passed, false);
+    assert.equal(checkMeshEquivalence(mOk, BOX_CPU_REF, 10, { bboxRelTol: Number.POSITIVE_INFINITY }).passed, false);
+    assert.equal(checkMeshEquivalence(mOk, BOX_CPU_REF, 10, { volumeRelTol: Number.POSITIVE_INFINITY }).passed, false);
     const flippedOneTri = new Uint32Array(ok.idx); const t = flippedOneTri[1]!; flippedOneTri[1] = flippedOneTri[2]!; flippedOneTri[2] = t;
     assert.ok(measurePackedGpuMesh(ok.vf, flippedOneTri, 0, flippedOneTri.length).nonManifoldEdges > 0);
   });
@@ -264,6 +266,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       makeHandle(idx, ready), [0.8, 0.8, 0.8, 1], opts,
     );
     await assert.rejects(() => run(idxClean, { cpuReferences: [BOX_CPU_REF] }), RangeError);
+    const outMissingRef = await run(idxClean, { cpuReferences: [], modelSize: 10 });
+    assert.equal(outMissingRef.meshes.length, 0); assert.deepEqual(outMissingRef.fallbackInputIndices, [99, 0, 1]);
     const out = await run(idxClean, { cpuReferences: [BOX_CPU_REF], modelSize: 10, origin: [10, 20, 30] });
     assert.deepEqual(out.fallbackInputIndices, [99, 1]); assert.equal(out.meshes.length, 1);
     assert.deepEqual(out.meshes[0]!.origin, [10, 20, 30]); assert.equal(Math.max(...out.meshes[0]!.indices), 23);
@@ -302,8 +306,11 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       bounds: { min: [-1, -2, 0], max: [1, 2, 3] },
     } as BatchedMesh);
     const b1 = makeBatch(0, 4242), b2 = makeBatch(0, 9999);
+    const bMultiNoBounds: BatchedMesh = { ...makeBatch(0, 8801), expressIds: [8801, 8802], bounds: { min: [10, 0, 0], max: [20, 1, 1] } };
     scene.addGpuTessellatedBatch(b1, collectSpanEntityBounds([{ entityId: 4242, boundsMin: [-1, -2, 0], boundsMax: [1, 2, 3] }]));
     scene.addGpuTessellatedBatch(b2, collectSpanEntityBounds([{ entityId: 9999, boundsMin: [2, 0, 0], boundsMax: [3, 1, 1] }]));
+    scene.addGpuTessellatedBatch(bMultiNoBounds);
+    assert.equal(scene.getEntityBoundingBox(8801), null); assert.equal(scene.getEntityBoundingBox(8802), null);
     assert.notEqual(b1.id, b2.id); assert.strictEqual(scene.getBatchedMeshes(), scene.getBatchedMeshes());
     // Adding CPU mesh data invalidates CPU `boundingBoxes` but must preserve dedicated GPU entity bounds.
     scene.addMeshData({ expressId: 4242, positions: new Float32Array([-6, 0, 0, -5, 0, 0, -5, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
@@ -323,7 +330,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const rec = await r.recoverDevice();
     assert.equal(rec.ok, true); if (rec.ok) assert.ok(rec.omissions.includes('gpu-tessellated-batches'));
     assert.equal(scene.hasGpuTessellatedBatches(), false); assert.equal(scene.getEntityBoundingBox(9999), null);
-    assert.equal(vDestroyed, 2); assert.equal(iDestroyed, 2);
+    assert.equal(vDestroyed, 3); assert.equal(iDestroyed, 3);
     // Released-scene recovery with rebuild hook also reports `'gpu-tessellated-batches'` omission and clears GPU bounds.
     const r2 = makeLostRenderer(), s2 = r2['scene'];
     s2.addGpuTessellatedBatch(makeBatch(0, 7777), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));

@@ -114,14 +114,207 @@ function sampleNames(id: string, j: WfJob): string[] {
   );
 }
 
+type Tri = boolean | 'unknown';
+type ExprVal = boolean | string | number | null | 'unknown';
+
+const BATCH_VARS: Record<string, Exclude<ExprVal, 'unknown'>> = {
+  'inputs.batch': true,
+  'inputs.bisect_sha': '',
+  'inputs.bisect_adapter': false,
+  'inputs.bisect_shards': '',
+  'inputs.corpus': false,
+  'github.event_name': 'push',
+  'github.ref': 'refs/heads/queue/main/b-0001',
+};
+
+function toTriBool(v: ExprVal): Tri {
+  if (v === 'unknown') return 'unknown';
+  return Boolean(v);
+}
+
+function triNot(v: Tri): Tri {
+  return v === 'unknown' ? 'unknown' : !v;
+}
+
+function triAnd(a: Tri, b: Tri): Tri {
+  if (a === false || b === false) return false;
+  if (a === true && b === true) return true;
+  return 'unknown';
+}
+
+function triOr(a: Tri, b: Tri): Tri {
+  if (a === true || b === true) return true;
+  if (a === false && b === false) return false;
+  return 'unknown';
+}
+
+function tokenizeExpr(raw: string): string[] {
+  const s = raw.trim().replace(/^\$\{\{([\s\S]*)\}\}$/, '$1').trim();
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === '&' && s[i + 1] === '&') { tokens.push('&&'); i += 2; continue; }
+    if (ch === '|' && s[i + 1] === '|') { tokens.push('||'); i += 2; continue; }
+    if (ch === '=' && s[i + 1] === '=') { tokens.push('=='); i += 2; continue; }
+    if (ch === '!' && s[i + 1] === '=') { tokens.push('!='); i += 2; continue; }
+    if (ch === '!' || ch === '(' || ch === ')' || ch === ',') { tokens.push(ch); i++; continue; }
+    if (ch === "'") {
+      let val = "'";
+      i++;
+      while (i < s.length) {
+        if (s[i] === "'" && s[i + 1] === "'") { val += "'"; i += 2; continue; }
+        if (s[i] === "'") { val += "'"; i++; break; }
+        val += s[i++];
+      }
+      if (!val.endsWith("'")) throw new Error(`unterminated string in expression: ${raw}`);
+      tokens.push(val);
+      continue;
+    }
+    const rest = s.slice(i);
+    const m = /^(?:-?\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_.*-]*)/.exec(rest);
+    if (!m) throw new Error(`unexpected token in expression near "${rest.slice(0, 20)}"`);
+    tokens.push(m[0]);
+    i += m[0].length;
+  }
+  return tokens;
+}
+
+function evalCondExpr(
+  raw: string,
+  calledJobs: Record<string, WfJob>,
+  memo: Map<string, boolean>,
+  visiting: Set<string>,
+): Tri {
+  const tokens = tokenizeExpr(raw);
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+
+  const evalNeedsResult = (dep: string): ExprVal => {
+    const job = calledJobs[dep];
+    if (!job) return 'unknown';
+    return evalBatchJob(dep, calledJobs, memo, visiting) ? 'unknown' : 'skipped';
+  };
+
+  const parsePrimary = (): ExprVal => {
+    const t = next();
+    if (t === undefined) throw new Error(`unexpected end of expression: ${raw}`);
+    if (t === '(') {
+      const v = parseOr();
+      if (next() !== ')') throw new Error(`missing ")" in expression: ${raw}`);
+      return v;
+    }
+    if (t.startsWith("'")) return t.slice(1, -1);
+    if (t === 'true') return true;
+    if (t === 'false') return false;
+    if (t === 'null') return null;
+    if (/^-?\d+(?:\.\d+)?$/.test(t)) return Number(t);
+    if (peek() === '(') {
+      next();
+      const argTokens: string[] = [];
+      let depth = 1;
+      const args: ExprVal[][] = [[]];
+      while (pos < tokens.length && depth > 0) {
+        const cur = next();
+        if (cur === '(') { depth++; argTokens.push(cur); args[args.length - 1].push(cur as ExprVal); }
+        else if (cur === ')') {
+          depth--;
+          if (depth > 0) { argTokens.push(cur); args[args.length - 1].push(cur as ExprVal); }
+        } else if (cur === ',' && depth === 1) {
+          args.push([]);
+        } else {
+          argTokens.push(cur);
+          args[args.length - 1].push(cur as ExprVal);
+        }
+      }
+      if (depth !== 0) throw new Error(`unterminated call ${t}(...) in expression: ${raw}`);
+      if (t === 'always' && argTokens.length === 0) return true;
+      if (t === 'cancelled' && argTokens.length === 0) return false;
+      if (t === 'contains' && args.length === 2 && args[0].join('') === 'needs.*.result' && args[1].join('') === "'cancelled'") {
+        return false;
+      }
+      return 'unknown';
+    }
+    if (t in BATCH_VARS) return BATCH_VARS[t];
+    const needMatch = /^needs\.([A-Za-z0-9_-]+)\.result$/.exec(t);
+    if (needMatch) return evalNeedsResult(needMatch[1]);
+    return 'unknown';
+  };
+
+  const parseUnary = (): ExprVal => (peek() === '!' ? (next(), triNot(toTriBool(parseUnary()))) : parsePrimary());
+
+  const parseEq = (): ExprVal => {
+    let left = parseUnary();
+    while (peek() === '==' || peek() === '!=') {
+      const op = next();
+      const right = parseUnary();
+      left = left === 'unknown' || right === 'unknown' ? 'unknown' : op === '==' ? left === right : left !== right;
+    }
+    return left;
+  };
+
+  const parseAnd = (): ExprVal => {
+    let left = parseEq();
+    while (peek() === '&&') {
+      next();
+      left = triAnd(toTriBool(left), toTriBool(parseEq()));
+    }
+    return left;
+  };
+
+  const parseOr = (): ExprVal => {
+    let left = parseAnd();
+    while (peek() === '||') {
+      next();
+      left = triOr(toTriBool(left), toTriBool(parseAnd()));
+    }
+    return left;
+  };
+
+  const result = toTriBool(parseOr());
+  if (pos !== tokens.length) throw new Error(`trailing tokens in expression "${raw}" near "${tokens[pos]}"`);
+  return result;
+}
+
+function evalBatchJob(
+  id: string,
+  calledJobs: Record<string, WfJob>,
+  memo: Map<string, boolean>,
+  visiting: Set<string>,
+): boolean {
+  const cached = memo.get(id);
+  if (cached !== undefined) return cached;
+  if (visiting.has(id)) throw new Error(`${id}: cyclic needs dependency in called workflow`);
+  const inner = calledJobs[id];
+  if (!inner) throw new Error(`${id}: missing job in called workflow`);
+  visiting.add(id);
+  try {
+    if (inner.if === undefined) {
+      memo.set(id, true);
+      return true;
+    }
+    const cond = String(inner.if);
+    const tri = evalCondExpr(cond, calledJobs, memo, visiting);
+    if (tri === 'unknown') {
+      throw new Error(`${id}: cannot establish whether if: runs on a batch (${cond}); classify explicitly`);
+    }
+    memo.set(id, tri);
+    return tri;
+  } finally {
+    visiting.delete(id);
+  }
+}
+
 /** Whether a called-workflow job can run on a merge-queue batch (`inputs.batch == true`); throws on unknown conditions. */
-function runsOnBatchCall(id: string, inner: WfJob): boolean {
+function runsOnBatchCall(id: string, inner: WfJob, calledJobs: Record<string, WfJob> = {}, memo = new Map<string, boolean>()): boolean {
   if (inner.if === undefined) return true;
-  const cond = String(inner.if);
-  if (/inputs\.batch\s*!=\s*true/.test(cond)) return false;
-  if (/inputs\.batch\s*==\s*true/.test(cond)) return true;
-  if (/github\.event_name\s*==\s*'(?:schedule|workflow_dispatch)'/.test(cond) || /needs\.native-corpus-result\.result\s*==\s*'success'/.test(cond)) return false;
-  throw new Error(`${id}: unrecognized if: condition in called workflow (${cond}); classify explicitly whether it runs on a batch`);
+  const jobs = { ...calledJobs, [id]: inner };
+  return evalBatchJob(id, jobs, memo, new Set());
 }
 
 /** A continue-on-error job's failure never fails what needs it. Only a literal `true` is certain; an expression is refused. */
@@ -172,8 +365,9 @@ function expectedPatterns(): string[] {
     // A called workflow: its jobs report as `<caller name> / <job name>`. Those that can run on a
     // queue batch (`inputs.batch == true` in their `if:`) and are not continue-on-error fail the caller.
     const called = workflow(j.uses.replace(/^\.\/\.github\/workflows\//, ''));
+    const memo = new Map<string, boolean>();
     for (const [innerId, inner] of Object.entries(called.jobs)) {
-      if (continuesOnError(innerId, inner) || !runsOnBatchCall(innerId, inner)) continue;
+      if (continuesOnError(innerId, inner) || !runsOnBatchCall(innerId, inner, called.jobs, memo)) continue;
       out.push(`${j.name ?? id} / ${displayPattern(innerId, inner)}`);
     }
   }
@@ -257,5 +451,14 @@ describe('expandMatrix / sampleNames', () => {
       { os: 'ubuntu' },
       { os: 'macos' },
     ]);
+  });
+});
+
+describe('runsOnBatchCall', () => {
+  it('evaluates compound boolean if: expressions with three-valued short-circuiting and fails on unknown results', () => {
+    expect(runsOnBatchCall('unconditional', {})).toBe(true);
+    expect(runsOnBatchCall('orTrue', { if: 'inputs.batch != true || inputs.batch == true' })).toBe(true);
+    expect(runsOnBatchCall('andFalse', { if: 'inputs.batch == true && inputs.batch != true' })).toBe(false);
+    expect(() => runsOnBatchCall('ambiguous', { if: "vars.SOME_FLAG == 'on'" })).toThrow(/cannot establish/);
   });
 });

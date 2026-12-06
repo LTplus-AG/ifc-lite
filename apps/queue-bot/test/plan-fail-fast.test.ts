@@ -340,6 +340,54 @@ describe('fail fast: never early', () => {
     expect(kinds(third.actions)).not.toContain('rerunFailed');
     expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
   });
+
+  it('revalidates an answered early flake across an intermediate pending tick before a required check becomes skipped', () => {
+    const { second } = answered('flake');
+    const pendingReq = job(REQUIRED[1], null);
+    const intermediate = run(
+      TIP,
+      [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), pendingReq, job(REQUIRED[2], 'success'), unknownJob],
+      { runId: 100, status: 'in_progress' },
+    );
+    const mid = step(world({ now: T0 + 90_000, prs: [p1], runs: [intermediate], memory: second.memory }));
+    expect(kinds(mid.actions)).not.toContain('rerunFailed');
+    expect(kinds(mid.actions)).not.toContain('requestDecision');
+    expect(mid.memory.batches[0].failures?.['100#1']).toBeUndefined();
+
+    const done = run(
+      TIP,
+      [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'skipped'), job(REQUIRED[2], 'success'), unknownJob],
+      { runId: 100, status: 'completed' },
+    );
+    const final = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: mid.memory }));
+    expect(kinds(final.actions)).toContain('requestDecision');
+    expect(kinds(final.actions)).not.toContain('rerunFailed');
+    expect(final.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
+
+  it('revalidates a pending early reuse record in handleFailure once a previously pending required check becomes skipped', () => {
+    const { first } = answered(null);
+    const intermediate = run(
+      TIP,
+      [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], null), job(REQUIRED[2], 'success'), unknownJob],
+      { runId: 100, status: 'in_progress' },
+    );
+    const mid = step(world({ now: T0 + 60_000, prs: [p1], runs: [intermediate], memory: first.memory }));
+    expect(kinds(mid.actions)).not.toContain('requestDecision');
+    expect(mid.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0001' });
+
+    const m = structuredClone(mid.memory);
+    m.decisions[0].answer = 'flake';
+    const done = run(
+      TIP,
+      [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'skipped'), job(REQUIRED[2], 'success'), unknownJob],
+      { runId: 100, status: 'completed' },
+    );
+    const final = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: m }));
+    expect(kinds(final.actions)).toContain('requestDecision');
+    expect(kinds(final.actions)).not.toContain('rerunFailed');
+    expect(final.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
 });
 
 describe('jobNameMatches', () => {

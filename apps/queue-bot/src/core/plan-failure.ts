@@ -79,9 +79,15 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
 
   let cls: Classification;
   if (prior?.action === 'decide') {
-    const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
-    if (verdict === null) return 'keep';
-    cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
+    const early = b.failures[EARLY_KEY_PREFIX + key];
+    const reusedEarly = early?.action === 'decide' && early.decisionId === prior.decisionId;
+    if (!reusedEarly || canReuseEarly(ctx, b, result, early)) {
+      const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
+      if (verdict === null) return 'keep';
+      cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
+    } else {
+      cls = classifyBatch(result.failed, ctx.policy);
+    }
   } else {
     cls = classifyBatch(result.failed, ctx.policy);
   }
@@ -237,18 +243,30 @@ export function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: Pick<Fail
   return 'discard';
 }
 
+function canReuseEarly(
+  ctx: PlanContext,
+  b: BatchMemory,
+  result: FailedResult,
+  early: FailureRecord | undefined,
+): early is FailureRecord & { decisionId: string } {
+  if (early?.action !== 'decide' || !early.decisionId) return false;
+  const onlyAggregateGates = result.failed.length > 0 && result.failed.every((j) => j.conclusion === 'failure' && isAggregate(j));
+  return onlyAggregateGates && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0;
+}
+
 function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
   // Fail fast (plan-fail-fast.ts) may already have asked about this same run attempt
   // while it was going: one question per failure, so its decision is reused only when
   // every failed required check is a failing aggregate gate (`isAggregate`) and every
   // failed fail-fast job in the run is already covered.
   const early = b.failures?.[EARLY_KEY_PREFIX + key];
-  const onlyAggregateGates = result.failed.length > 0 && result.failed.every((j) => j.conclusion === 'failure' && isAggregate(j));
-  if (early?.action === 'decide' && early.decisionId && onlyAggregateGates && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0) {
+  if (canReuseEarly(ctx, b, result, early)) {
     const id = early.decisionId;
-    (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
     const verdict = decisionVerdict(ctx, id);
-    if (verdict === null) return 'keep';
+    if (verdict === null) {
+      (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
+      return 'keep';
+    }
     return act(ctx, b, result, key, { class: verdictClass(verdict), rule: `classify_unknown ${id} answered ${verdict}` });
   }
   const hp = ctx.policy.hooks.classifyUnknown;

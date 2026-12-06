@@ -128,6 +128,21 @@ describe('an edited set keeps its Description and MethodOfMeasurement', () => {
     expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_Twin')).toContain("'Qto_Twin',$,$,(");
   });
 
+  it('two source quantity sets with the same Description but different MethodOfMeasurement claim neither (#12512)', async () => {
+    const methodConflict = SOURCE.replace('ENDSEC;\nEND-ISO', `#82=IFCQUANTITYLENGTH('Width',$,$,1.,$);
+#83=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1R1',$,'Qto_MethodDiff','Same desc','MethodA',(#82));
+#84=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1R2',$,$,$,(#8),#83);
+#85=IFCQUANTITYLENGTH('Depth',$,$,1.,$);
+#86=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1R3',$,'Qto_MethodDiff','Same desc','MethodB',(#85));
+#87=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1R4',$,$,$,(#8),#86);
+ENDSEC;
+END-ISO`);
+    const text = await exportEdited((v) => {
+      v.setQuantity(WALL, 'Qto_MethodDiff', 'Width', 3, QuantityType.Length);
+    }, methodConflict);
+    expect(record(text, 'IFCELEMENTQUANTITY', 'Qto_MethodDiff')).toContain("'Qto_MethodDiff',$,$,(");
+  });
+
   it('two source sets of one name that say the same thing keep it on the regenerated set', async () => {
     const text = await exportEdited((v) => {
       v.setProperty(WALL, 'Pset_Same', 'T1', 'x', PropertyValueType.Label);
@@ -202,5 +217,80 @@ END-ISO`);
     expect(qsets[0]).not.toMatch(/^#94=/);
     expect(qsets[0]).toContain(",'','Empty-name qset desc','Empty-name method',(");
     expect(memberOf(qsets[0])).toContain("IFCQUANTITYLENGTH('Span',$,$,2.5,$)");
+  });
+
+  it('a type-owned property set with an empty-string name replaces and deletes cleanly without dangling refs (#12512)', async () => {
+    const WALL_TYPE = 100;
+    const withType = SOURCE.replace('ENDSEC;\nEND-ISO', `#101=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('old'),$);
+#102=IFCPROPERTYSET('0x8Q_7Can5hOwBoiPhy1S1',$,'','Type empty-name desc',(#101));
+#100=IFCWALLTYPE('0x8Q_7Can5hOwBoiPhy1S2',$,'WallType',$,$,(#102),$,$,$,.STANDARD.);
+ENDSEC;
+END-ISO`);
+    const replaced = await exportEdited((v) => {
+      v.setProperty(WALL_TYPE, '', 'T', 'updated', PropertyValueType.Label);
+    }, withType);
+    const replacedLines = replaced.split('\n');
+    const psets = replacedLines.filter((l) => l.includes('IFCPROPERTYSET(') && l.includes(",'',"));
+    expect(psets).toHaveLength(1);
+    const newSetId = /^#(\d+)=/.exec(psets[0])?.[1];
+    expect(newSetId).toBeDefined();
+    expect(newSetId).not.toBe('102');
+    expect(replacedLines.some((l) => l.startsWith('#102='))).toBe(false);
+    expect(psets[0]).toContain(",'','Type empty-name desc',(");
+    const typeLine = replacedLines.find((l) => l.startsWith('#100=IFCWALLTYPE('));
+    expect(typeLine).toContain(`(#${newSetId})`);
+    expect(typeLine).not.toContain('#102');
+    const memberRef = /\((#\d+)\)\);\s*$/.exec(psets[0])?.[1];
+    expect(replacedLines.find((l) => l.startsWith(`${memberRef}=`))).toContain("IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('updated'),$)");
+
+    const deleted = await exportEdited((v) => {
+      v.deletePropertySet(WALL_TYPE, '');
+    }, withType);
+    const deletedLines = deleted.split('\n');
+    expect(deletedLines.some((l) => l.startsWith('#102='))).toBe(false);
+    const deletedTypeLine = deletedLines.find((l) => l.startsWith('#100=IFCWALLTYPE('));
+    expect(deletedTypeLine).not.toContain('#102');
+    expect(deletedTypeLine).toContain("'WallType',$,$,$,$,$,$,.STANDARD.");
+  });
+
+  it('editing a scalar in an empty-named occurrence quantity set preserves untouched IfcPhysicalComplexQuantity siblings (#12512)', async () => {
+    const withComplex = SOURCE.replace('ENDSEC;\nEND-ISO', `#93=IFCQUANTITYLENGTH('Span',$,$,1.,$);
+#97=IFCQUANTITYLENGTH('Sub',$,$,0.5,$);
+#96=IFCPHYSICALCOMPLEXQUANTITY('Assembly',$,(#93,#97),'Complex',$,$);
+#94=IFCELEMENTQUANTITY('0x8Q_7Can5hOwBoiPhy1T1',$,'','Complex qset desc','Complex method',(#93,#96));
+#95=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1T2',$,$,$,(#8),#94);
+ENDSEC;
+END-ISO`);
+    const text = await exportEdited((v) => {
+      v.setQuantity(WALL, '', 'Span', 2.5, QuantityType.Length);
+    }, withComplex);
+    const lines = text.split('\n');
+    const qsets = lines.filter((l) => l.includes('IFCELEMENTQUANTITY(') && l.includes(",'',"));
+    expect(qsets).toHaveLength(1);
+    expect(qsets[0]).not.toMatch(/^#94=/);
+    expect(lines.some((l) => l.startsWith('#94='))).toBe(false);
+    expect(qsets[0]).toContain(",'','Complex qset desc','Complex method',(");
+    const refs = /\((#\d+(?:,#\d+)*)\)\);\s*$/.exec(qsets[0])?.[1].split(',') ?? [];
+    expect(refs).toHaveLength(2);
+    expect(refs).toContain('#96');
+    const scalarRef = refs.find((r) => r !== '#96');
+    expect(lines.find((l) => l.startsWith(`${scalarRef}=`))).toContain("IFCQUANTITYLENGTH('Span',$,$,2.5,$)");
+    expect(lines.find((l) => l.startsWith('#96='))).toContain("IFCPHYSICALCOMPLEXQUANTITY('Assembly',$,(#93,#97),'Complex',$,$)");
+    expect(lines.find((l) => l.startsWith('#93='))).toContain("IFCQUANTITYLENGTH('Span',$,$,1.,$)");
+    expect(lines.find((l) => l.startsWith('#97='))).toContain("IFCQUANTITYLENGTH('Sub',$,$,0.5,$)");
+
+    // Editing a scalar with the same name as the complex sibling does not emit duplicate names (`UniqueQuantityNames`).
+    const collided = await exportEdited((v) => {
+      v.setQuantity(WALL, '', 'Assembly', 9.5, QuantityType.Length);
+    }, withComplex);
+    const collidedLines = collided.split('\n');
+    const collidedSet = collidedLines.find((l) => l.includes('IFCELEMENTQUANTITY(') && l.includes(",'',"))!;
+    const collidedRefs = /\((#\d+(?:,#\d+)*)\)\);\s*$/.exec(collidedSet)?.[1].split(',') ?? [];
+    expect(collidedRefs).not.toContain('#96');
+    const assemblyMembers = collidedRefs
+      .map((r) => collidedLines.find((l) => l.startsWith(`${r}=`)) ?? '')
+      .filter((l) => l.includes("'Assembly'"));
+    expect(assemblyMembers).toHaveLength(1);
+    expect(assemblyMembers[0]).toContain("IFCQUANTITYLENGTH('Assembly',$,$,9.5,$)");
   });
 });

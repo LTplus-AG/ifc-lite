@@ -167,6 +167,8 @@ export function generateQuantitySetEntities(
   random?: RandomSource,
   typeOwned = false,
   sourceText?: ReadonlyMap<string, SourceSetText>,
+  preservedMembers?: ReadonlyMap<string, readonly number[]>,
+  canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
 ): { lines: string[]; count: number; generatedSetIds: number[] } {
   const lines: string[] = [];
   const generatedSetIds: number[] = [];
@@ -176,13 +178,15 @@ export function generateQuantitySetEntities(
   for (const qset of qsets) {
     // `Quantities` is `SET [1:?] OF IfcPhysicalQuantity` — same rule and same
     // reasoning as `HasProperties` above; see that comment (#5199).
-    if (qset.quantities.length === 0) continue;
+    const preserved = (preservedMembers?.get(qset.name) ?? []).filter((id) => canReferenceSourceMember(id));
+    if (qset.quantities.length === 0 && preserved.length === 0) continue;
     const quantityIds: number[] = [];
 
     for (const q of qset.quantities) {
       const atom = generateQuantityAtom(ctx, q, effective, typeOwned);
       lines.push(atom.line); quantityIds.push(atom.id); count++;
     }
+    quantityIds.push(...preserved);
 
     // Create IfcElementQuantity
     const qsetId = ctx.allocateExpressId();

@@ -726,8 +726,8 @@ export function useIfcLoader() {
         options?.onGaussianLoadSettled?.(isCurrent() ? outcome : 'cancelled'); return;
       }
       const pointCloudFormat = detectPointCloudFormat(file.name, headBuf), landXmlCandidate = format === 'landxml';
-      const fileReadStart = performance.now();
-      const earlyReadPromise = !pointCloudFormat && !landXmlCandidate ? acquireFileBuffer(file, detectFormat(headBuf) !== 'ifcx') : null;
+      let fileReadStart = performance.now();
+      const earlyReadPromise = !pointCloudFormat && !landXmlCandidate && !headIsZip(headBuf) ? acquireFileBuffer(file, headFormat !== 'ifcx') : null;
       earlyReadPromise?.catch(() => { /* swallow-ok: re-awaited or dropped if superseded */ });
       beginLoad();
 
@@ -767,7 +767,7 @@ export function useIfcLoader() {
       } else { earlyScout?.cancel(); }
       const acquired: AcquiredBuffer = pointCloudFormat
         ? { buffer: headBuf, view: new Uint8Array(headBuf), isShared: false }
-        : await (earlyReadPromise ?? acquireFileBuffer(file, detectFormat(headBuf) !== 'ifcx')); // IFCX is JSON: never a SAB (#647)
+        : await (earlyReadPromise ?? (fileReadStart = performance.now(), acquireFileBuffer(file, headFormat !== 'ifcx'))); // IFCX is JSON: never a SAB (#647)
       // The one source buffer; ArrayBuffer-only APIs copy at their call site (ingest/sourceBuffers.ts).
       let buffer: ArrayBuffer | SharedArrayBuffer = acquired.buffer;
       const fileReadMs = performance.now() - fileReadStart;
@@ -1189,6 +1189,7 @@ export function useIfcLoader() {
               // Pass the same staleness check `loadFromServer` already takes (see its `isStale` param): `getCached`
               // above is an awaited IndexedDB read, so a second primary load can own the active slot by now.
               let federatedHitStore: IfcDataStore | null = null;
+              earlyScout?.supersede(setGeometryResult);
               const supersededHit = { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true };
               const cacheLoadResult = target.kind === 'federated'
                 ? await loadFederatedFromCache(cacheResult, servedKey, buffer, () => isStale() || removedSinceLookup(), trace, (hit) => {
@@ -1196,7 +1197,7 @@ export function useIfcLoader() {
                   return finalizeModel(hit.dataStore, hit.geometry, getViewerSchemaVersion(hit.dataStore), { loadState: 'complete', cacheState: 'hit',
                     loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad }, hit.instancedShards);
                 }).then((result) => (!result.success && removedSinceLookup() ? supersededHit : result))
-                : (earlyScout?.supersede(setGeometryResult), await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace));
+                : await loadFromCache(cacheResult, file.name, modelId, servedKey, buffer, () => isStale(), trace);
               // `loadFromCache` returns the SAME `{ success: false }` for a
               // superseded load as for an ordinary miss, so branching on
               // `success` alone would send a superseded load on to a full
@@ -1799,7 +1800,7 @@ export function useIfcLoader() {
               omittedTypeRecords = event.omittedTypeRecords;
               reportOmittedTypeRecords(file.name, omittedTypeRecords, toast.info);
 
-                if (target.kind === 'primary') { earlyScout?.clearProvisionalIfActive(setGeometryResult, true);
+                if (target.kind === 'primary') { if (allMeshes.length === 0) earlyScout?.clearProvisionalIfActive(setGeometryResult, true);
                 // Finalize the primary slot; federated geometry is published by addModel.
                 if (cumulativeColorUpdates.size > 0) {
                   updateMeshColors(cumulativeColorUpdates);

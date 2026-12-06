@@ -169,6 +169,7 @@ describe('beginEarlyGeometryScout', () => {
       // uploadedToGpu so later WASM batches never re-arm replacement and complete never wipes flat geometry.
       let flatClears = 0;
       const fakeScene = {
+        clear: () => {},
         clearFlatGeometry: () => { flatClears += 1; },
         getInstancedModelIndices: () => [] as number[],
         removeInstancedTemplatesForModel: () => {},
@@ -214,6 +215,26 @@ describe('beginEarlyGeometryScout', () => {
         assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout before clearProvisionalIfActive');
         scout4.clearProvisionalIfActive(() => {}, true);
         assert.equal(hasGpuScoutOwner(), false, 'clearProvisionalIfActive clears both slot refs and GPU scout ownership');
+
+        // 5. Fast complete before React uploads the authoritative batch: clearProvisionalIfActive(preserveInstanced=true)
+        // must keep the direct GPU scout visible and preserve authoritativeScoutReplacement until React uploads it.
+        const scout5 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+        assert.ok(scout5);
+        scout5.attach({ modelId: 'm5', fileName: 'fast-complete.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout');
+        const clearsBefore5 = flatClears;
+        const replacedResults: Array<GeometryResult | null> = [];
+        scout5.replaceWithAuthoritativeBatch([makeMesh(501)], undefined, (r) => { replacedResults.push(r); });
+        assert.equal(replacedResults.length, 1);
+        // Worker emits complete before React streaming effect runs: must NOT clear flat GPU geometry or drop ownership/replacement.
+        scout5.clearProvisionalIfActive(() => {}, true);
+        assert.equal(flatClears, clearsBefore5, 'must not blank flat GPU geometry before authoritative upload runs');
+        assert.equal(hasGpuScoutOwner(), true, 'GPU scout ownership remains until authoritative upload replaces it');
+        assert.equal(takeAuthoritativeScoutReplacement(), true, 'authoritative replacement flag remains armed for React effect');
+        // If the load aborts before React uploads (preserveInstanced=false), GPU scout ownership is cleaned up.
+        scout5.clearProvisionalIfActive(() => {}, false);
+        assert.equal(hasGpuScoutOwner(), false, 'abort cleanup releases un-replaced GPU scout ownership');
       } finally {
         setGlobalRendererRef(null);
       }

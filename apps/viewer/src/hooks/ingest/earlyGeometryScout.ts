@@ -116,6 +116,7 @@ export function startEarlyGeometryScout(
   let provisionalActive = false;
   let uploadedToGpu = false;
   let mirroredToStore = false;
+  let authoritativeHandedOff = false;
 
   const tryPublish = () => {
     if (superseded || provisionalActive || !attached || !pendingResult) return;
@@ -178,7 +179,7 @@ export function startEarlyGeometryScout(
     },
     isProvisionalActive: () => provisionalActive,
     replaceWithAuthoritativeBatch(meshes, coordinateInfo, setGeometryResult) {
-      superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false;
+      superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; authoritativeHandedOff = true;
       clearScoutSlotsForOwner(owner);
       setAuthoritativeScoutReplacement(true);
       handle.cancel();
@@ -195,6 +196,7 @@ export function startEarlyGeometryScout(
       });
     },
     clearProvisionalIfActive(setGeometryResult, preserveInstanced = false) {
+      if (authoritativeHandedOff && preserveInstanced) return;
       const clearedSlots = clearScoutSlotsForOwner(owner);
       const clearedGpu = clearGpuScoutOwnership(owner);
       const owned = clearedSlots || clearedGpu;

@@ -164,6 +164,39 @@ describe('Render panel automatic start (#12386)', () => {
     await flush();
   });
 
+  it('a Stop survives re-docking the open panel; closing and reopening it starts afresh', async () => {
+    useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), hiddenEntities: new Set<number>() });
+    const tries: unknown[] = [];
+    const emptyStart = async () => { tries.push(1); return 'empty' as const; };
+    const panel: { press?: () => void } = {};
+    function Panel() {
+      const settle = useRenderAutoStart(true, emptyStart);
+      panel.press = () => { settle(); stopPhotorealLazily(); };
+      return null;
+    }
+    const dock: { move?: () => void } = {};
+    function Pane() {
+      const [slot, setSlot] = useState('main');
+      dock.move = () => setSlot((current) => (current === 'main' ? 'secondary' : 'main'));
+      return <Panel key={slot} />;
+    }
+    const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    render(<Pane />);
+    await flush();
+    assert.equal(tries.length, 1);
+    act(() => { panel.press?.(); }); // Stop
+    act(() => { dock.move?.(); });
+    await flush();
+    act(() => { useViewerStore.setState({ hiddenEntities: new Set([1]) }); });
+    await flush();
+    assert.equal(tries.length, 1, 'the re-docked panel kept the Stop');
+    cleanup();
+    await flush(); // closed: the next panel is a new session
+    render(<Pane />);
+    await flush();
+    assert.equal(tries.length, 2, 'reopening starts afresh');
+  });
+
   describe('after an empty start, through the panel button (component level)', () => {
     function setup() {
       useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), hiddenEntities: new Set<number>() });

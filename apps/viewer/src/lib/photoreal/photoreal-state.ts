@@ -122,6 +122,15 @@ export function stopPhotorealLazily(): void {
 }
 
 let holders = 0;
+let autoStartSettled = false;
+
+/**
+ * Whether the shown Render panel's automatic start is settled: it ran,
+ * failed, or the user chose Render or Stop. It lasts while any panel holds,
+ * so a re-docked panel keeps a Stop; closing the panel clears it.
+ */
+export function photorealAutoStartSettled(): boolean { return autoStartSettled; }
+export function settlePhotorealAutoStart(): void { autoStartSettled = true; }
 
 /** Whether a Render panel is mounted (shown) right now. */
 export function photorealPanelShown(): boolean { return holders > 0; }
@@ -139,8 +148,12 @@ export function holdPhotoreal(): () => void {
     if (released) return;
     released = true;
     holders--;
-    setTimeout(() => { if (holders === 0) stopPhotorealLazily(); }, 0);
+    setTimeout(() => {
+      if (holders > 0) return;
+      autoStartSettled = false;
+      stopPhotorealLazily();
+    }, 0);
   };
 }
 
-export function __resetPhotorealStartForTests(): void { cancelPhotorealStartRequest(); }
+export function __resetPhotorealStartForTests(): void { autoStartSettled = false; cancelPhotorealStartRequest(); }

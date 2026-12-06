@@ -5,7 +5,8 @@
 import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import {
-  holdPhotoreal, photorealActive, photorealRequested, photorealStartTicket, requestPhotorealStart, subscribePhotoreal,
+  holdPhotoreal, photorealActive, photorealAutoStartSettled, photorealRequested, photorealStartTicket, requestPhotorealStart,
+  settlePhotorealAutoStart, subscribePhotoreal,
   type PhotorealStartOutcome,
 } from '@/lib/photoreal/photoreal-state';
 
@@ -54,6 +55,8 @@ export function useRenderAutoStart(
   // that retires replies from earlier tries.
   const [record] = useState(() => ({ done: false, scene: null as readonly unknown[] | null, token: 0, trying: false }));
   const [retry, bump] = useReducer((n: number) => n + 1, 0);
+  // Settled for this panel and, until the panel closes, for any panel re-docked from it.
+  const [settleRecord] = useState(() => () => { record.done = true; settlePhotorealAutoStart(); });
   const active = useSyncExternalStore(subscribePhotoreal, photorealActive, photorealActive);
 
   // First: the hold clears the ribbon's "opening" mark before the start below reads it.
@@ -83,15 +86,17 @@ export function useRenderAutoStart(
         if (token !== record.token) return;
         record.trying = false;
         if (outcome === 'empty') bump();
-        else record.done = true;
+        else settleRecord();
       });
     };
+    // A panel re-docked after a Stop (or a start that ran) stays settled.
+    if (photorealAutoStartSettled()) record.done = true;
     if (!record.done && !record.trying && pendingAutoStart?.ticket === photorealStartTicket()) follow(pendingAutoStart.attempt);
     // Rendering while shown, whoever started it, settles this panel's start:
     // after a Stop, a visibility change must not start it again. Its own try
     // reads active while it loads, before it knows the scene is empty; that
     // try settles through its outcome instead.
-    if (active && !record.trying) record.done = true;
+    if (active && !record.trying) settleRecord();
     if (record.done || !available || models.size === 0 || photorealRequested()) return;
     if (record.scene?.every((value, i) => value === scene[i])) return;
     const attempt = startRequest({ quietWhenEmpty: true });
@@ -101,8 +106,8 @@ export function useRenderAutoStart(
     void attempt.finally(() => { if (pendingAutoStart === pending) pendingAutoStart = null; });
     follow(attempt);
   }, [
-    record, startRequest, active, available, models, geometry, hidden, isolated,
+    record, settleRecord, startRequest, active, available, models, geometry, hidden, isolated,
     visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode, retry,
   ]);
-  return () => { record.done = true; };
+  return settleRecord;
 }

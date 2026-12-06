@@ -89,6 +89,26 @@ describe('bim.semantic bridge', () => {
       await expect(
         sandbox.eval('bim.semantic.evaluate({ inputs: [] })', { typescript: false }),
       ).rejects.toThrow(/non-empty array/);
+
+      await sandbox.eval(
+        `bim.semantic.evaluate({
+          inputs: [{ content: '<urn:a> <urn:p> "1" .', format: 'ntriples' }],
+          limits: { maxRows: 5001, maxFindings: 99999 },
+        })`,
+        { typescript: false },
+      );
+      expect(seenRequest?.limits?.maxRows).toBe(5000);
+      expect(seenRequest?.limits?.maxFindings).toBe(1000);
+
+      await expect(
+        sandbox.eval(
+          `bim.semantic.evaluate({
+            inputs: [{ content: '<urn:a> <urn:p> "1" .', format: 'ntriples' }],
+            limits: { maxRows: 0 },
+          })`,
+          { typescript: false },
+        ),
+      ).rejects.toThrow(/positive integer/);
     } finally {
       sandbox.dispose();
     }

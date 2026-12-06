@@ -175,13 +175,13 @@ function compileClosedConstraint(
   }
   const filter = allowed.size === 0
     ? ''
-    : ` FILTER(?__pred NOT IN (${[...allowed].map((iri) => `<${iri}>`).join(', ')}))`;
+    : ` FILTER(?path NOT IN (${[...allowed].map((iri) => `<${iri}>`).join(', ')}))`;
   pushCheck({
     sourceShape,
     severity,
     message,
     sourceConstraintComponent: SH + 'ClosedConstraintComponent',
-    query: `SELECT DISTINCT ?focus ?value WHERE { ${distinctFocus} ?focus ?__pred ?value .${filter} }`,
+    query: `SELECT DISTINCT ?focus ?path ?value WHERE { ${distinctFocus} ?focus ?path ?value .${filter} }`,
     hasValueBinding: true,
   });
 }

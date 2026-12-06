@@ -257,4 +257,51 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
       queries: [{ id: 'bad', query: 'SELECT ?s WHERE { SERVICE <https://evil.invalid/> { ?s ?p ?o } }' }],
     })).rejects.toThrow(/SERVICE/);
   });
+
+  it('keeps distinct forbidden predicates on sh:closed shapes and permits exact maxFindings when later checks pass', async () => {
+    const closedData = `
+      @prefix ex: <https://example.invalid/ex#> .
+      ex:a a ex:Item ;
+        ex:allowed "ok" ;
+        ex:p "x" ;
+        ex:q "x" .
+    `;
+    const closedShapes = `
+      @prefix sh: <http://www.w3.org/ns/shacl#> .
+      @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+      @prefix ex: <https://example.invalid/ex#> .
+      ex:ClosedShape a sh:NodeShape ;
+        sh:targetClass ex:Item ;
+        sh:closed true ;
+        sh:ignoredProperties ( rdf:type ) ;
+        sh:property [ sh:path ex:allowed ] .
+    `;
+    const closedResult = await evaluateSemanticRules({
+      inputs: [{ content: closedData, format: 'turtle' }],
+      shapes: closedShapes,
+    });
+    expect(closedResult.findings).toHaveLength(2);
+    expect(closedResult.findings.map((f) => f.path).sort()).toEqual([
+      'https://example.invalid/ex#p',
+      'https://example.invalid/ex#q',
+    ]);
+
+    const boundaryShapes = `
+      @prefix sh: <http://www.w3.org/ns/shacl#> .
+      @prefix ex: <https://example.invalid/ex#> .
+      ex:CheckA a sh:NodeShape ;
+        sh:targetNode ex:a ;
+        sh:property [ sh:path ex:missing ; sh:minCount 1 ] .
+      ex:CheckB a sh:NodeShape ;
+        sh:targetNode ex:a ;
+        sh:property [ sh:path ex:allowed ; sh:minCount 1 ] .
+    `;
+    const boundaryResult = await evaluateSemanticRules({
+      inputs: [{ content: closedData, format: 'turtle' }],
+      shapes: boundaryShapes,
+      limits: { maxFindings: 1 },
+    });
+    expect(boundaryResult.findings).toHaveLength(1);
+    expect(boundaryResult.findings[0].path).toBe('https://example.invalid/ex#missing');
+  });
 });

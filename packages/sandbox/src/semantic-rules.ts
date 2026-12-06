@@ -169,12 +169,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function assertPositiveIntLimit(name: string, value: unknown, ceiling: number): number | undefined {
+function clampPositiveIntLimit(name: string, value: unknown, ceiling: number): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > ceiling) {
-    throw new RangeError(`bim.semantic.evaluate: limits.${name} must be an integer between 1 and ${ceiling}`);
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new RangeError(`bim.semantic.evaluate: limits.${name} must be a positive integer`);
   }
-  return value;
+  return Math.min(value, ceiling);
 }
 
 /** Validate and normalize a caller-supplied `SemanticRuleRequest` before crossing to a host worker. */
@@ -272,12 +272,12 @@ export function validateSemanticRuleRequest(raw: unknown): SemanticRuleRequest {
       throw new TypeError('bim.semantic.evaluate: request.limits must be an object');
     }
     limits = {
-      maxGraphTriples: assertPositiveIntLimit('maxGraphTriples', raw.limits.maxGraphTriples, SEMANTIC_RULE_CEILINGS.maxGraphTriples),
-      maxOutputTriples: assertPositiveIntLimit('maxOutputTriples', raw.limits.maxOutputTriples, SEMANTIC_RULE_CEILINGS.maxOutputTriples),
-      maxOutputBytes: assertPositiveIntLimit('maxOutputBytes', raw.limits.maxOutputBytes, SEMANTIC_RULE_CEILINGS.maxOutputBytes),
-      maxRows: assertPositiveIntLimit('maxRows', raw.limits.maxRows, SEMANTIC_RULE_CEILINGS.maxRows),
-      maxFindings: assertPositiveIntLimit('maxFindings', raw.limits.maxFindings, SEMANTIC_RULE_CEILINGS.maxFindings),
-      fuelLimit: assertPositiveIntLimit('fuelLimit', raw.limits.fuelLimit, SEMANTIC_RULE_CEILINGS.fuelLimit),
+      maxGraphTriples: clampPositiveIntLimit('maxGraphTriples', raw.limits.maxGraphTriples, SEMANTIC_RULE_CEILINGS.maxGraphTriples),
+      maxOutputTriples: clampPositiveIntLimit('maxOutputTriples', raw.limits.maxOutputTriples, SEMANTIC_RULE_CEILINGS.maxOutputTriples),
+      maxOutputBytes: clampPositiveIntLimit('maxOutputBytes', raw.limits.maxOutputBytes, SEMANTIC_RULE_CEILINGS.maxOutputBytes),
+      maxRows: clampPositiveIntLimit('maxRows', raw.limits.maxRows, SEMANTIC_RULE_CEILINGS.maxRows),
+      maxFindings: clampPositiveIntLimit('maxFindings', raw.limits.maxFindings, SEMANTIC_RULE_CEILINGS.maxFindings),
+      fuelLimit: clampPositiveIntLimit('fuelLimit', raw.limits.fuelLimit, SEMANTIC_RULE_CEILINGS.fuelLimit),
     };
   }
 

@@ -136,13 +136,13 @@ function executeCompiledCheck(
   const parsed = JSON.parse(raw) as SelectResultJson;
   const out: SemanticShaclFinding[] = [];
   for (const row of parsed.rows) {
+    const focusTerm = check.isSparqlConstraint ? row.this : row.focus;
+    if (!focusTerm) continue;
     if (out.length >= remainingFindings) {
       throw new Error('SHACL report finding limit');
     }
-    const focusTerm = check.isSparqlConstraint ? row.this : row.focus;
-    if (!focusTerm) continue;
     const valueTerm = check.isSparqlConstraint ? row.value : (check.hasValueBinding ? row.value : undefined);
-    const pathTerm = check.isSparqlConstraint ? row.path : undefined;
+    const pathTerm = row.path;
     const path = pathTerm?.value ?? check.path;
     out.push({
       focusNode: focusTerm.value,
@@ -247,7 +247,6 @@ export async function evaluateSemanticRules(
       for (const check of compiledShacl.checks) {
         checkAborted(options.signal);
         const remaining = limits.maxFindings - findings.length;
-        if (remaining <= 0) throw new Error('SHACL report finding limit');
         findings.push(...executeCompiledCheck(graph, check, remaining, limits.maxOutputBytes));
       }
     }

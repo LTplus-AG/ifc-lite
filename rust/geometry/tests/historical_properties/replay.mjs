@@ -138,8 +138,10 @@ function runTests(checkout, targets) {
       : summary?.[1] === 'FAILED' && Number(summary[3]) > 0 && /Test failed:|assertion failed|assertion `left == right` failed/.test(output)
         ? 'caught'
         : 'inconclusive';
-    const failedTests = [...output.matchAll(/^test (.+) \.\.\. FAILED$/gm)].map((match) => match[1]);
-    results[target] = { verdict, failedTests, output };
+    const tests = [...output.matchAll(/^test (.+) \.\.\. (ok|FAILED|ignored)$/gm)];
+    const failedTests = tests.filter((match) => match[2] === 'FAILED').map((match) => match[1]);
+    const testNames = tests.filter((match) => match[2] !== 'ignored').map((match) => match[1]).sort();
+    results[target] = { verdict, failedTests, testNames, output };
   }
   return results;
 }
@@ -185,24 +187,39 @@ function score(sample, destination) {
   });
 }
 
-const witnessPaths = [
-  'rust/geometry/tests/historical_properties.rs',
-  'rust/geometry/tests/historical_properties/step.rs',
-  'rust/geometry/tests/historical_properties/solid.rs',
-];
+const witnessDirectory = 'rust/geometry/tests/historical_properties';
+const historicalClasses = new Map([
+  ['STEP string encoding', 'strings'],
+  ['STEP token boundaries', 'tokens'],
+  ['Attribute value decoding', 'attributes'],
+  ['Schema dispatch and attribute layout', 'schema'],
+  ['Project units', 'units'],
+  ['Placement composition and coordinate frames', 'mapped'],
+  ['Profile and surface tessellation', 'solid'],
+  ['Mesh normals and winding', 'solid'],
+  ['Boolean topology and openings', 'solid'],
+]);
 
-function runHistoricalWitness(checkout, commit) {
+function runHistoricalWitness(checkout, commit, witness) {
   git(checkout, 'checkout', '--quiet', '--detach', commit);
-  const paths = witnessPaths.map((path) => join(checkout, path));
-  if (paths.some((path) => existsSync(path))) {
+  const entry = join(checkout, witnessDirectory + '.rs');
+  const paths = ['common', witness].map((name) => join(witnessDirectory, name + '.rs'));
+  const targets = paths.map((path) => join(checkout, path));
+  if ([entry, ...targets].some((path) => existsSync(path))) {
     return { verdict: 'inconclusive', output: 'Historical tree already contains a witness path' };
   }
-  mkdirSync(join(checkout, 'rust/geometry/tests/historical_properties'), { recursive: true });
+  mkdirSync(join(checkout, witnessDirectory), { recursive: true });
   try {
-    for (const [index, path] of witnessPaths.entries()) copyFileSync(join(root, path), paths[index]);
+    for (const [index, path] of paths.entries()) copyFileSync(join(root, path), targets[index]);
+    // The per-class entry and witness bytes are identical on both sides.
+    writeFileSync(entry, [
+      '#[allow(dead_code)]', '#[path = "historical_properties/common.rs"]', 'mod common;',
+      '#[allow(unused_imports)]', 'use common::{config, step_file};',
+      '#[path = "historical_properties/' + witness + '.rs"]', 'mod ' + witness + ';',
+    ].join('\n'));
     return runTests(checkout, [propertyTarget])[propertyTarget];
   } finally {
-    for (const path of paths) rmSync(path, { force: true });
+    for (const path of [entry, ...targets]) rmSync(path, { force: true });
   }
 }
 
@@ -220,19 +237,23 @@ function scorePairs(input, destination) {
         throw new Error('Invalid or duplicate historical pair');
       }
       seen.add(pr);
-      const row = { ...record, verdict: 'inconclusive' };
+      const witness = historicalClasses.get(record.classification);
+      const row = { ...record, witness, verdict: 'inconclusive' };
       results.results.push(row);
       try {
-        if (git(checkout, 'rev-parse', landed + '^1') !== parent) {
+        if (!witness) {
+          row.reason = 'No corresponding property module';
+        } else if (git(checkout, 'rev-parse', landed + '^1') !== parent) {
           row.reason = 'Declared parent does not match landed first parent';
         } else {
           git(checkout, 'merge-base', '--is-ancestor', landed, control);
-          row.fixed = runHistoricalWitness(checkout, landed);
+          row.fixed = runHistoricalWitness(checkout, landed, witness);
           if (row.fixed.verdict === 'passed') {
-            row.before = runHistoricalWitness(checkout, parent);
-            if (row.before.verdict === 'passed') row.verdict = 'passed';
-            if (row.before.verdict === 'caught' && row.before.failedTests.length > 0) {
-              row.verdict = 'caught';
+            row.before = runHistoricalWitness(checkout, parent, witness);
+            if (row.fixed.testNames.length > 0
+              && JSON.stringify(row.before.testNames) === JSON.stringify(row.fixed.testNames)) {
+              if (row.before.verdict === 'passed') row.verdict = 'passed';
+              if (row.before.verdict === 'caught' && row.before.failedTests.length > 0) row.verdict = 'caught';
             }
           } else {
             row.reason = 'Fixed-side control did not pass';

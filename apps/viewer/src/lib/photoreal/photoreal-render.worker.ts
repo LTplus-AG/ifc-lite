@@ -37,6 +37,8 @@ function fail(error: unknown): void {
 
 /** Whether the canvas holds an image of the current scene at the current size. */
 let imageReady = false;
+/** A new scene arrived since the last full setup committed it. */
+let sceneReplaced = false;
 
 /** Statuses that tell the viewer to show the canvas. */
 const SHOWS_IMAGE = new Set<RenderLoopStatus>(['previewing', 'converging', 'denoising', 'finished']);
@@ -136,6 +138,13 @@ function run(view: PhotorealWorkerView): void {
       committed: engine.update(), environmentChanged, resized, sameLoopSettings, finished: finishedRevision === revision,
     });
     if (outcome === 'restart') loop.final.restart();
+    // A paused loop can still present late work of the old scene after the
+    // 'scene' message. The commit above drops pending work, so only an image
+    // presented from here on shows the new scene.
+    if (sceneReplaced) {
+      imageReady = false;
+      sceneReplaced = false;
+    }
     revision = view.revision;
     lastView = view;
     post({ type: 'environment', revision, ...environment.state });
@@ -165,6 +174,7 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
           const { anchor, bounds } = data.scene;
           scene = { anchor, bounds };
           imageReady = false;
+          sceneReplaced = true;
           engine.scene = {
             meshes: [...photorealMeshes(data.scene), ...environment.meshesFor(data.scene)],
             lights: [environment.light],

@@ -97,6 +97,18 @@ describe('shared View palette commands (#5870)', () => {
     assert.equal(useViewerStore.getState().sidebarActivePanel, 'properties');
   });
 
+  it('opens Render from a collapsed sidebar instead of handing back an invisible slot (#12386)', () => {
+    useViewerStore.setState({ models: new Map() });
+    const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {})
+      .find((command) => command.id === 'view:render');
+    assert.ok(renderCommand);
+    useViewerStore.getState().showWorkspacePanel('render');
+    useViewerStore.getState().setSidebarMode('collapsed');
+    renderCommand.action();
+    assert.equal(useViewerStore.getState().sidebarActivePanel, 'render');
+    assert.equal(useViewerStore.getState().sidebarMode, 'expanded');
+  });
+
   it('closes Render in the lower split half when a press stops it (#12386)', () => {
     const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {})
       .find((command) => command.id === 'view:render');

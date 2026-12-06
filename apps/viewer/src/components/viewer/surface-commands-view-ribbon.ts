@@ -82,10 +82,12 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
         void requestPhotorealStart();
         return;
       }
-      // Render already holds a slot without its panel mounted (the no-model
-      // prompt, or a panel still loading from the rail): the button reads
-      // active, so the press closes it.
-      if (store.sidebarActivePanel === 'render' || store.sidebarSecondaryPanel === 'render') {
+      // Render holds a slot in the drawn pane without its panel mounted (the
+      // no-model prompt, or a panel still loading from the rail): the press
+      // closes it. In a collapsed sidebar the slot is not on screen, so the
+      // press opens Render instead of handing back an invisible slot.
+      const paneDrawn = store.sidebarMode === 'expanded';
+      if (paneDrawn && (store.sidebarActivePanel === 'render' || store.sidebarSecondaryPanel === 'render')) {
         handBack();
         return;
       }

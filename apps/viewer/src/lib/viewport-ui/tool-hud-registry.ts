@@ -10,9 +10,10 @@ import { TOOL_IDS } from './tool-ids';
 // Resolves once the Section tool's chunks are loaded (see `lazy-section-tool.tsx`).
 export { loadSectionTool } from './lazy-section-tool';
 import { SelectEditScene } from '@/components/viewer/tools/SelectEditScene';
-import { CommandBar, CommandScene } from '@/components/viewer/tools/command/CommandHud';
-// Registers the built-in modeling commands the `command` row renders.
-import '@/lib/commands/modeling/builtin';
+import { CommandBar, CommandScene } from './lazy-command-hud';
+// The workplane resolvers the Model workspace needs before any command runs;
+// the built-in commands themselves load on first use (`lazy-edit-commands.ts`).
+import '@/lib/commands/modeling/builtin-resolvers';
 
 /**
  * `TOOL_HUD` registry (#5485, #5503; charter #5478 item 3).

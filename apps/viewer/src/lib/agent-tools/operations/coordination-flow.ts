@@ -5,7 +5,7 @@ import type { FlowData, RunResult } from '@ifc-lite/flow';
 // This operation module is already lazy. A namespace import in Promise.all
 // retains the entire extensions barrel in the eager sandbox chunk.
 import { parseCapabilities } from '@ifc-lite/extensions';
-import { isContributedFlowId } from '@/services/extensions/host-flows';
+import { isContributedFlowId } from '@/services/extensions/contributed-flow-id';
 import { useViewerStore } from '@/store';
 import { emptySchema } from './contract';
 import { modelCoordination, coordination, idSchema, textSchema } from './coordination-common';

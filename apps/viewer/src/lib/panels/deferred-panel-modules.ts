@@ -31,6 +31,9 @@ export const loadChangesPanel = cachedPanel(() => import('@/components/viewer/Ch
 export const loadChangeSetPanel = cachedPanel(() => import('@/components/viewer/change-sets/ChangeSetPanel').then(module => ({ default: module.ChangeSetPanel })));
 export const loadPlacementPanel = cachedPanel(() => import('@/components/viewer/placement/PlacementPanel').then(module => ({ default: module.PlacementPanel })));
 export const loadModelInspectorPanel = cachedPanel(() => import('@/components/viewer/model-inspector/ModelInspectorPanel').then(module => ({ default: module.ModelInspectorPanel })));
+export const loadZonesPanel = cachedPanel(() => import('@/components/viewer/ZonesPanel').then(module => ({ default: module.ZonesPanel })));
+export const loadCostPanel = cachedPanel(() => import('@/components/viewer/CostPanel').then(module => ({ default: module.CostPanel })));
+export const loadMeasurementsPanel = cachedPanel(() => import('@/components/viewer/MeasurementsPanel').then(module => ({ default: module.MeasurementsPanel })));
 
 export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> {
   switch (id) {
@@ -46,5 +49,8 @@ export async function preloadDeferredPanel(id: WorkspacePanelId): Promise<void> 
     case 'changeSets': await loadChangeSetPanel(); break;
     case 'placement': await loadPlacementPanel(); break;
     case 'model': await loadModelInspectorPanel(); break;
+    case 'zones': await loadZonesPanel(); break;
+    case 'cost': await loadCostPanel(); break;
+    case 'measurements': await loadMeasurementsPanel(); break;
   }
 }

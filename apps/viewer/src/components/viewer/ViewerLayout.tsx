@@ -53,7 +53,7 @@ const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentB
 const LEFT_PANEL_MIN_SIZE = 10;
 import { ActivityTrayDialog } from './activity/ActivityTray';
 import { CommandPaletteHost as CommandPalette } from './CommandPaletteHost';
-import { SearchModal } from './SearchModal';
+import { SearchModalHost } from './SearchModalHost';
 import { FlowStartupPrompt } from './flow/FlowStartupPrompt';
 import { TourHost } from '@/components/tours/TourHost';
 import { SidebarDock } from './sidebar/SidebarDock';
@@ -256,7 +256,7 @@ export function ViewerLayout() {
         <CommandPalette open={commandPaletteOpen} onOpenChange={setCommandPaletteOpen}
           surfaceContext={{ openActivity: () => setActivityOpen(true) }} />
         <ActivityTrayDialog open={activityOpen} onOpenChange={setActivityOpen} announce={false} />
-        <SearchModal />
+        <SearchModalHost />
         <TourHost />
         <FlowStartupPrompt />
         {/* Trigger-less: this instance exists so the entity context menu's

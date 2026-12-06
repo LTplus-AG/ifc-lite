@@ -4,7 +4,7 @@
 
 import { digest, type FlowDocument } from '@ifc-lite/flow';
 import { useViewerStore } from '@/store';
-import { isContributedFlowId } from '@/services/extensions/host-flows';
+import { isContributedFlowId } from '@/services/extensions/contributed-flow-id';
 import { flowRegistry } from '../flow/runner';
 import { addNode, removeNode, moveNode, setParam, updateNode, connect, disconnect, requiredCapabilities } from '../flow/editor-ops';
 import { evidenceIsCurrent, type EvidenceSnapshot } from './evidence';

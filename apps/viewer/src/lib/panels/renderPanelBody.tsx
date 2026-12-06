@@ -14,10 +14,11 @@
 import {
   loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel,
   loadRenderPanel, loadRoomPanel, loadChangesPanel, loadChangeSetPanel, loadPlacementPanel, loadModelInspectorPanel,
+  loadZonesPanel, loadCostPanel, loadMeasurementsPanel,
 } from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
 import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
-import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
+import { AssistantSourceContext } from '@/components/viewer/assistant/assistant-source-context';
 import { Suspense, type ReactNode } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { panelModelGateMode, type WorkspacePanelId } from './registry';
@@ -28,12 +29,9 @@ const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPan
 
 const ComparePanel = lazyChunk(() => import('@/components/viewer/ComparePanel').then(module => ({ default: module.ComparePanel })));
 const ClashPanel = lazyChunk(() => import('@/components/viewer/ClashPanel').then(module => ({ default: module.ClashPanel })));
-import { ZonesPanel } from '@/components/viewer/ZonesPanel';
 // Opened on demand; kept off the boot path (eager-bundle ratchet, #8341).
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
-import { CostPanel } from '@/components/viewer/CostPanel';
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
-import { MeasurementsPanel } from '@/components/viewer/MeasurementsPanel';
 import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
@@ -200,7 +198,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'gantt': return <DeferredPanel id="gantt" onClose={onClose} load={loadGanttPanel} />;
     case 'lists': return <DeferredPanel id="lists" onClose={onClose} load={loadListPanel} />;
     case 'collab': return <DeferredPanel id="collab" onClose={onClose} load={loadRoomPanel} />;
-    case 'zones': return <ZonesPanel onClose={onClose} />;
+    case 'zones': return <DeferredPanel id="zones" onClose={onClose} load={loadZonesPanel} />;
     case 'loadReport': return <LoadReportPanelBody onClose={onClose} />;
     case 'changes': return <DeferredPanel id="changes" onClose={onClose} load={loadChangesPanel} />;
     case 'layers': return <LayersPanelBody onClose={onClose} />;
@@ -208,13 +206,13 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'charts': return <ChartsPanelBody />;
     case 'flow': return <FlowPanelBody />;
     case 'document': return <DocumentPanelBody />;
-    case 'cost': return <CostPanel onClose={onClose} />;
+    case 'cost': return <DeferredPanel id="cost" onClose={onClose} load={loadCostPanel} />;
     case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={stopRenderThen(onClose)} />;
     case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;
     case 'pointclouds': return <PointCloudPanelBody onClose={onClose} />;
-    case 'measurements': return <MeasurementsPanel onClose={onClose} />;
+    case 'measurements': return <DeferredPanel id="measurements" onClose={onClose} load={loadMeasurementsPanel} />;
     case 'placement': return <DeferredPanel id="placement" onClose={onClose} load={loadPlacementPanel} />;
     case 'model': return <DeferredPanel id="model" onClose={onClose} load={loadModelInspectorPanel} />;
     case 'semantic': return <SemanticPanelBody />;

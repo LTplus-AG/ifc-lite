@@ -34,6 +34,7 @@ import type { TranslationKey } from '@/i18n';
 import { HudHint, HudItem } from '../viewport-ui/hud';
 import { TOOL_HUD, isToolId } from '@/lib/viewport-ui/tool-hud-registry';
 import { preloadSectionTool } from '@/lib/viewport-ui/lazy-section-tool';
+import { loadBuiltinCommands } from '@/lib/commands/modeling/lazy-edit-commands';
 import { WorkplaneScene } from './model/WorkplaneScene';
 import { ModelOnboardingHint } from './model/ModelOnboardingHint';
 import { SnapCornerMarkers } from './tools/SnapCornerMarkers';
@@ -60,6 +61,11 @@ export function ToolOverlays(): ReactNode {
   }, [repositionOpen, activeTool]);
   // The Section tool's code is not in the entry chunk (#7616): fetch it once the browser is idle, so the first open is instant.
   useEffect(() => whenIdle(preloadSectionTool), []);
+  // The built-in modeling commands load on first use; entering the Model workspace fetches them ahead of the first tool.
+  useEffect(() => {
+    if (!modelWorkspace) return;
+    return whenIdle(() => { loadBuiltinCommands().catch((error: unknown) => console.warn('Modeling commands preload failed', error)); });
+  }, [modelWorkspace]);
   if (repositionOpen && activeTool === 'select') return (
     <>
       <Suspense fallback={<RepositionLoading />}><RepositionRuntimeHost /></Suspense>

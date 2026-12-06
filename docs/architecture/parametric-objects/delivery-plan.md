@@ -18,7 +18,7 @@ Every work package (WP) below is one pull request against `main`, unless it says
 4. **Pre-flight.** A simplification pass, then a correctness review, on the exact commit.
 5. **Publish.** The PR opens ready for review, with the gates' output in its description.
 6. **Merge.** Once every check is genuinely green (a skipped or rate-limited bot review is not a
-   pass), the orchestrator adds the `mergify-trial` label and the Mergify queue squash-merges, on
+   pass), the orchestrator adds the `mergify-trial` (or `queue`) label and the merge queue (`apps/queue-bot`) squash-merges, on
    Louis's standing authorisation of 2026-12-04 for the PRs in this plan. The repository refuses
    admin merges.
 

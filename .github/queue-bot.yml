@@ -3,9 +3,9 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
 # Queue-bot policy (apps/queue-bot), read by the Worker from main at each tick.
-# While QUEUE_ENABLED is unset the Worker only reports (shadow); Mergify
-# (.mergify.yml) runs the queue until cut-over. The parser is strict: an
-# unknown key or a wrong type fails apps/queue-bot's tests.
+# Queue-bot is the active merge queue when QUEUE_ENABLED is on; unset runs in
+# report-only (shadow) mode. The parser is strict: an unknown key or a wrong
+# type fails apps/queue-bot's tests.
 version: 1
 base: main
 labels: { queue: [queue, mergify-trial], hold: "queue:hold", hotfix: "queue:hotfix", halt: "grok-bot:halt" }

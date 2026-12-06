@@ -61,6 +61,12 @@ export class PhotorealSession {
   /** When the traced view last changed: camera, light, quality, geometry or size. */
   private traceChangedAt = 0;
   private readonly stats = initialPhotorealStats();
+  /** start() completed; only a started, healthy session can be parked and resumed. */
+  private started = false;
+  /** The worker reported an error (a lost device, a failed trace). */
+  private failed = false;
+  /** Stopped but kept warm (PhotorealParking): no tracing, no overlay, no stats. */
+  private parked = false;
 
   constructor(private readonly options: PhotorealSessionOptions) {}
 
@@ -80,15 +86,23 @@ export class PhotorealSession {
     const presenter = new PhotorealPresenter(host);
     this.presenter = presenter;
 
-    let scene = await this.collectInitialScene();
-    if (!scene) return;
-    let collectMs = performance.now() - startedAt;
+    // The worker loads MuTracer and opens its GPU device while the scene is
+    // collected: neither waits for the other.
     const worker = new PhotorealWorkerClient(
       presenter.canvas,
       (event) => this.onWorkerUpdate(event, startedAt),
-      (error) => this.options.onError?.(error),
+      (error) => {
+        this.failed = true;
+        this.options.onError?.(error);
+      },
     );
     this.worker = worker;
+    // A failed collect throws below; the caller disposes, so this must not
+    // also surface as an unhandled rejection.
+    worker.ready.catch(() => {});
+    let scene = await this.collectInitialScene();
+    if (!scene) return;
+    let collectMs = performance.now() - startedAt;
     try {
       await worker.ready;
     } catch (error) {
@@ -122,6 +136,54 @@ export class PhotorealSession {
     if (this.checkInvalidated()) return;
     this.syncTracing(camera);
     this.watchCamera();
+    this.started = true;
+  }
+
+  /** Whether park() keeps this session usable for resume(). */
+  get parkable(): boolean {
+    return this.started && !this.disposed && !this.invalidated && !this.failed;
+  }
+
+  /**
+   * Stop tracing but keep the worker, its GPU device and the traced scene,
+   * so resume() can show an image again without rebuilding them. Geometry
+   * events are still counted and a scheduled rebuild completes: resume()
+   * traces the scene as it is now.
+   */
+  park(): void {
+    this.parked = true;
+    if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
+    this.watchFrame = 0;
+    this.resizeObserver?.disconnect();
+    // A scheduled rebuild still runs: the content watch already took its
+    // key, so resume() would not notice the change again.
+    this.pauseTracing();
+    this.hideOverlay();
+  }
+
+  /**
+   * Trace again after park(). False when the session cannot continue (it
+   * failed, or something now blocks Render): the caller starts a new one,
+   * which reports the reason.
+   */
+  resume(): boolean {
+    if (!this.parked || !this.parkable) return false;
+    const { renderer } = this.options;
+    if (this.readBlocker(this.options.renderOptions())) return false;
+    this.parked = false;
+    // Settings, light and size may have changed while parked.
+    this.applySettings();
+    this.resize();
+    this.resizeObserver?.observe(renderer.getCanvas());
+    const camera = readViewerCamera(renderer);
+    this.lastCameraKey = camera.key;
+    // A changed scene rebuilds as during tracing; an unchanged view shows
+    // its finished image again at once.
+    if (this.checkInvalidated()) return false;
+    this.syncTracing(camera);
+    this.watchCamera();
+    this.emit();
+    return true;
   }
 
   private async collectInitialScene(): Promise<PhotorealSceneData | null> {
@@ -376,7 +438,9 @@ export class PhotorealSession {
     this.presenter = null;
   }
 
-  private emit(): void { this.options.onStats?.(this.getStats()); }
+  private emit(): void {
+    if (!this.parked) this.options.onStats?.(this.getStats());
+  }
 
   private showOverlay(): void {
     if (!this.presenter) return;

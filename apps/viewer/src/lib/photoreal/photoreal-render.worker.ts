@@ -12,12 +12,16 @@ import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-s
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import { photorealLoopSettingsKey, photorealRunOutcome } from './photoreal-run-outcome.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerView } from './photoreal-worker-protocol.js';
-import { PHOTOREAL_LOOP_OPTIONS, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PHOTOREAL_LOOP_OPTIONS, PHOTOREAL_PREVIEW_SCALE, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PhotorealPreviewScale } from './photoreal-preview-scale.js';
+import { PhotorealNavigationSync } from './photoreal-navigation.js';
 
 const post = (message: PhotorealWorkerEvent) => self.postMessage(message);
 
 let engine: Engine | null = null;
 let loop: RenderLoop | null = null;
+let navigation: PhotorealNavigationSync | null = null;
+const previewScale = new PhotorealPreviewScale(PHOTOREAL_PREVIEW_SCALE);
 let scene: Pick<PhotorealSceneData, 'anchor' | 'bounds'> | null = null;
 let revision = 0;
 let finishedRevision = 0;
@@ -66,6 +70,8 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
   engine.bvhBuilder = 'tinybvh';
   engine.camera = camera;
   loop = new RenderLoop(engine, PHOTOREAL_LOOP_OPTIONS);
+  navigation = new PhotorealNavigationSync(engine);
+  loop.addSync(navigation);
   // MuTracer reports 'previewing' while it still holds back the first preview
   // frame, so the status alone does not say the canvas holds this scene's
   // image. Only a successful presentation does.
@@ -76,6 +82,13 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
     if (shown && !imageReady) {
       imageReady = true;
       if (loop) postStatus(loop.status);
+    }
+    if (shown) previewScale.displayed(performance.now());
+    if (shown && loop && render === loop.preview && navigation?.active) {
+      const scale = previewScale.presented(performance.now());
+      if (scale !== undefined) loop.preview.resolutionScale = scale;
+    } else if (render !== loop?.preview || !navigation?.active) {
+      previewScale.pause();
     }
     return shown;
   };
@@ -111,6 +124,7 @@ function run(view: PhotorealWorkerView): void {
     // cancel the preview's in-flight denoise on every frame of a drag, and
     // no preview would ever reach the canvas.
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
+    navigation?.moved(PHOTOREAL_LOOP_OPTIONS.idleMs);
     revision = view.revision;
     lastView = view;
     // The canvas still holds this scene's last image, so the overlay stays
@@ -124,6 +138,7 @@ function run(view: PhotorealWorkerView): void {
     if (resized) {
       engine.display.setSize(view.width, view.height);
       imageReady = false;
+      previewScale.reset();
     }
     const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);

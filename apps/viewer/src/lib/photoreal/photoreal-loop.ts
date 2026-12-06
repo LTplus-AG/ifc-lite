@@ -7,8 +7,9 @@
  * pure comparison, so the policy is testable without WebGPU.
  *
  * Navigation must feel real-time: while the camera moves, the loop's preview
- * render traces at a reduced, self-adjusting resolution with few bounces and
- * denoises every sample, so the path-traced view follows the cursor. When
+ * render traces at a reduced resolution with few bounces and denoises every
+ * sample, so the path-traced view follows the cursor. The worker adapts that
+ * resolution to the frame rate (PhotorealPreviewScale). When
  * the camera stops, the final render takes over at full resolution. It keeps
  * the GPU busy between display frames (batched samples) and shows denoised
  * intermediate images as it converges, instead of a blank wait for the last
@@ -20,10 +21,12 @@ import type { PhotorealWorkerView } from './photoreal-worker-protocol.js';
 
 export const PHOTOREAL_LOOP_OPTIONS = {
   preview: {
+    // The starting scale; PhotorealPreviewScale adapts it while moving.
     resolutionScale: 0.5,
-    // Aim for ~30 fps while moving; resolution drops on slower GPUs.
+    // RenderLoop's default preview adapts too (and never steps up while
+    // moving); one controller only.
+    adaptiveResolution: false,
     timeBudgetMs: 33,
-    adaptiveResolution: { targetFrameMs: 33, minScale: 0.35 },
     bounces: 2,
     bevel: false,
     dispersionWavelengths: 1,
@@ -40,6 +43,12 @@ export const PHOTOREAL_LOOP_OPTIONS = {
   // latest one: every preview completes and reaches the canvas mid-drag.
   coalesceSceneUpdates: true,
 } as const satisfies RenderLoopOptions;
+
+/**
+ * Moving-preview resolution: the starting scale and the range
+ * PhotorealPreviewScale adapts within to keep previews at frame rate.
+ */
+export const PHOTOREAL_PREVIEW_SCALE = { initial: PHOTOREAL_LOOP_OPTIONS.preview.resolutionScale, min: 0.35, max: 0.5625 } as const;
 
 /**
  * True when only the camera differs: the loop can keep running and switch to

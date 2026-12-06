@@ -4,7 +4,7 @@
 
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PHOTOREAL_LOOP_OPTIONS, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PHOTOREAL_LOOP_OPTIONS, PHOTOREAL_PREVIEW_SCALE, photorealCameraOnlyChange } from './photoreal-loop.js';
 import { DEFAULT_PHOTOREAL_SETTINGS } from './photoreal-settings.js';
 import type { PhotorealWorkerView } from './photoreal-worker-protocol.js';
 
@@ -12,7 +12,9 @@ it('Render navigates on a denoised preview that completes mid-drag (#12386)', ()
   const { preview, final, coalesceSceneUpdates } = PHOTOREAL_LOOP_OPTIONS;
   assert.equal(coalesceSceneUpdates, true, 'continuous camera edits must not cancel every preview denoise');
   assert.equal(preview.denoiser.schedule, 'every-sample');
-  assert.ok(preview.adaptiveResolution.minScale >= 0.35, 'the preview never drops to an unreadable resolution');
+  assert.equal(preview.adaptiveResolution, false, 'one resolution controller: MuTracer\'s never steps up mid-drag');
+  assert.ok(PHOTOREAL_PREVIEW_SCALE.min >= 0.35, 'the preview never drops to an unreadable resolution');
+  assert.equal(PHOTOREAL_PREVIEW_SCALE.initial, preview.resolutionScale);
   assert.equal(final.batchSamples, true);
   assert.equal(final.denoiser.schedule, 'progressive');
 });

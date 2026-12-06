@@ -240,6 +240,8 @@ export interface BatchMemory {
   createdAt: Millis;
   /** When the tip was pushed and testing started. */
   testingSince: Millis | null;
+  /** When the most recent entry in a partly merged batch landed (`recordMerge`), to bound landing waits. */
+  lastMergedAt?: Millis;
   /** Contains a singleton (ceilings) PR: nothing runs beside it. */
   singleton: boolean;
   /** Set by `recordBuild` when an entry did not apply onto the batch base. */

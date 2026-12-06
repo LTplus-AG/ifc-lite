@@ -76,7 +76,7 @@ export function applyEffect(memory: DoMemory, effect: MemoryEffect, now: Millis)
       return m;
     }
     case 'merge':
-      return recordMerge(memory, effect.batchId, effect.pr, effect.mergeSha);
+      return recordMerge(memory, effect.batchId, effect.pr, effect.mergeSha, now);
     case 'mergeRefused':
       return recordMergeRefused(memory, effect.batchId, effect.pr, effect.detail, now);
     case 'pause':

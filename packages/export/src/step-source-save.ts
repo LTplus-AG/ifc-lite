@@ -8,7 +8,12 @@ import type { StepExportOptions, StepExportResult } from './step-export-types.js
 
 // All ordinary STEP saves have this tail. Refuse the byte copy when a viewer
 // has loaded recoverable records from a file with a missing terminator.
-const stepEnd = new RegExp(`ENDSEC${STEP_TRIVIA};${STEP_TRIVIA}END-ISO-10303-21${STEP_TRIVIA};${STEP_TRIVIA}$`);
+let stepEnd: RegExp | undefined;
+
+function hasStepEnd(tail: string): boolean {
+  stepEnd ??= new RegExp(`ENDSEC${STEP_TRIVIA};${STEP_TRIVIA}END-ISO-10303-21${STEP_TRIVIA};${STEP_TRIVIA}$`);
+  return stepEnd.test(tail);
+}
 
 /** Preserve the authored STEP envelope, record order and original string bytes. */
 export function trySourceSave(
@@ -34,7 +39,7 @@ export function trySourceSave(
 
   const source = asSourceBytes(store.source);
   if (source.byteLength === 0 || !(store.sourceHeader ?? parseSourceHeader(source))?.schemaIdentifiers.length
-    || !stepEnd.test(source.decodeUtf8(Math.max(0, source.byteLength - 16_384), source.byteLength))) return undefined;
+    || !hasStepEnd(source.decodeUtf8(Math.max(0, source.byteLength - 16_384), source.byteLength))) return undefined;
 
   // A returned buffer belongs to the caller. In the resident case slice()
   // is a source view, so copy it before returning a writable byte array.

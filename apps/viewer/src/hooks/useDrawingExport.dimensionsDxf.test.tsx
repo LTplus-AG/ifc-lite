@@ -9,7 +9,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { GraphicOverrideEngine, parseDxf, DEFAULT_SECTION_CONFIG, type Drawing2D, type DxfEntity } from '@ifc-lite/drawing-2d';
+import { GraphicOverrideEngine, parseDxf, DEFAULT_SECTION_CONFIG, type Drawing2D } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 import type { CloudAnnotation2D, PolygonArea2DResult, TextAnnotation2D } from '@/store/slices/drawing2DSlice';
@@ -49,7 +49,7 @@ function Harness({ outline, show, markups, onReady }: { outline: ScanOutlineLaye
 }
 
 /** Run the real export and parse the DXF bytes it hands to the download. */
-async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimensions2D: Dimension2D[] = [], markups = noMarkups): Promise<DxfEntity[]> {
+async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimensions2D: Dimension2D[] = [], markups = noMarkups) {
   useViewerStore.setState({ models: new Map(), dimensions2D, drawing2DPlane: { axis: 'down', position: 0, flipped: false } });
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -73,7 +73,7 @@ async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimens
       blob = await dxfBlob;
     });
     const bytes = new Uint8Array(await (blob as unknown as Blob).arrayBuffer());
-    return parseDxf(new TextDecoder('windows-1252').decode(bytes)).entities;
+    return parseDxf(new TextDecoder('windows-1252').decode(bytes));
   } finally {
     URL.createObjectURL = originalCreate;
     if (root) await act(async () => { (root as Root).unmount(); });
@@ -82,7 +82,7 @@ async function exportDxf(outline: ScanOutlineLayer | null, show: boolean, dimens
 }
 
 it('the downloaded DXF retains the Distance markup and matching text (#9296)', async () => {
-  const entities = await exportDxf(null, false);
+  const { entities } = await exportDxf(null, false);
   const dimensions = entities.filter(e => e.layer === 'IFC-DIMENSIONS');
   const line = dimensions.find(e => e.kind === 'line' && e.x1 === 1000 && e.x2 === 1005);
   assert.ok(line && line.kind === 'line');
@@ -94,11 +94,19 @@ it('the downloaded DXF retains the Distance markup and matching text (#9296)', a
   assert.equal(label.x, 1002.5);
 });
 
+it('the downloaded DXF uses the 0.13 mm plot pen for dimensions (#12698)', async () => {
+  const { entities, layers } = await exportDxf(null, false);
+  const lines = entities.filter(e => e.layer === 'IFC-DIMENSIONS' && e.kind === 'line');
+  assert.ok(lines.length > 0);
+  assert.equal(layers.get('IFC-DIMENSIONS')?.colorNumber, 8);
+  assert.ok(lines.every(line => line.colorNumber === 256));
+});
+
 it('exports Distance and explicit linear dimensions once each through the same writer (#10020, #10077)', async () => {
   const current: Dimension2D = { id: 'current', a: { x: 0, y: 0 }, b: { x: 2, y: 0 }, offset: 0.5, orientation: 'aligned',
     plane: { axis: 'down', position: 0, flipped: false } };
   const other: Dimension2D = { ...current, id: 'other', text: 'OTHER CUT', plane: { ...current.plane!, position: 10 } };
-  const entities = (await exportDxf(null, false, [current, other])).filter(e => e.layer === 'IFC-DIMENSIONS');
+  const entities = (await exportDxf(null, false, [current, other])).entities.filter(e => e.layer === 'IFC-DIMENSIONS');
   const labels = entities.filter(e => e.kind === 'text');
   assert.equal(labels.length, 2, 'one label per dimension, no duplicate or other-cut writer');
   assert.ok(labels.some(e => e.kind === 'text' && e.text === '2000'));
@@ -108,7 +116,7 @@ it('exports Distance and explicit linear dimensions once each through the same w
 
 it('the downloaded DXF carries text boxes, area labels and revision clouds like the SVG (#12678)', async () => {
   // Drawing (x, y) lands at (1000 + x, 2000 - y): the plan reads north-up, shifted back to model coordinates.
-  const entities = await exportDxf(null, false, [], {
+  const { entities } = await exportDxf(null, false, [], {
     polygonArea2DResults: [{ id: 'area', points: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }], area: 4, perimeter: 8 }],
     textAnnotations2D: [{ id: 'note', position: { x: 1, y: 2 }, text: 'Küche\nTür 12', fontSize: 14,
       color: '#000000', backgroundColor: '#ffffff', borderColor: '#ff0000' }],

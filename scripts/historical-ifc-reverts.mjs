@@ -19,11 +19,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sourcePath = /^rust\/(?:core|geometry)\/src\/[a-zA-Z0-9_/-]+\.rs$/;
-const test = ['ifc-lite-geometry', 'historical_properties'];
-const baselineTests = [
-  ['ifc-lite-core', 'fuzz_regressions'],
-  ['ifc-lite-geometry', 'csg_property_test'],
-];
+const propertyTarget = 'historical_properties';
+const baselineTarget = { core: 'fuzz_regressions', geometry: 'csg_property_test' };
 const sampleSize = 30;
 
 function git(cwd, ...args) {
@@ -96,51 +93,76 @@ function prepare(input, destination) {
   });
 }
 
-function runTests(checkout, [crate, target]) {
-  const run = spawnSync('cargo', ['test', '--locked', '-p', crate, '--test', target], {
-    cwd: checkout, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 600_000,
+function run(command, args, cwd) {
+  return spawnSync(command, args, {
+    cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 600_000,
     env: {
       ...process.env, IFC_PROPERTIES_DEEP: '0', PROPTEST_RNG_SEED: '332983043',
       CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS ?? '4',
     },
   });
-  const output = ((run.stdout ?? '') + '\n' + (run.stderr ?? '')).trim();
-  const summary = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed;/m.exec(output);
-  const verdict = run.status === 0 && summary?.[1] === 'ok' && Number(summary[2]) > 0
-    ? 'passed'
-    : summary?.[1] === 'FAILED' && Number(summary[3]) > 0 && /Test failed:|assertion failed|assertion `left == right` failed/.test(output)
-      ? 'caught'
-      : 'inconclusive';
-  return { verdict, output };
 }
 
-function score(sample, destination, baselineOnly) {
+function runTests(checkout, targets) {
+  const build = run('cargo', [
+    'test', '--locked', '--no-run', '--message-format=json',
+    '-p', 'ifc-lite-core', '-p', 'ifc-lite-geometry', ...targets.flatMap((target) => ['--test', target]),
+  ], checkout);
+  if (build.error && build.error.code !== 'ETIMEDOUT') throw build.error;
+  const artifacts = (build.stdout ?? '').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  if (build.status !== 0) {
+    const diagnostics = artifacts.filter((entry) => entry.reason === 'compiler-message')
+      .map((entry) => entry.message.rendered).join('');
+    return Object.fromEntries(targets.map((target) => [target, {
+      verdict: 'inconclusive', output: (diagnostics + '\n' + (build.stderr ?? '')).trim(),
+    }]));
+  }
+  const results = {};
+  for (const target of targets) {
+    const executable = artifacts.find((entry) => entry.reason === 'compiler-artifact'
+      && entry.target.name === target && entry.executable)?.executable;
+    if (!executable) throw new Error('Cargo did not build ' + target);
+    const test = run(executable, [], checkout);
+    const output = ((test.stdout ?? '') + '\n' + (test.stderr ?? '')).trim();
+    const summary = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed;/m.exec(output);
+    const verdict = test.status === 0 && summary?.[1] === 'ok' && Number(summary[2]) > 0
+      ? 'passed'
+      : summary?.[1] === 'FAILED' && Number(summary[3]) > 0 && /Test failed:|assertion failed|assertion `left == right` failed/.test(output)
+        ? 'caught'
+        : 'inconclusive';
+    results[target] = { verdict, output };
+  }
+  return results;
+}
+
+function score(sample, destination) {
   const { base, records } = JSON.parse(readFileSync(join(sample, 'sample.json'), 'utf8'));
-  const commit = baselineOnly ? base : git(root, 'rev-parse', 'HEAD');
+  const commit = git(root, 'rev-parse', 'HEAD');
+  // Two controls share one source tree and one compilation. Verify that the
+  // branch still has exactly the base's source and pre-existing witnesses.
+  git(root, 'diff', '--exit-code', base, commit, '--', 'Cargo.toml', 'Cargo.lock',
+    'rust/core', 'rust/geometry/src', 'rust/geometry/Cargo.toml', 'rust/geometry/tests/csg_property_test.rs');
   const results = { base, commit, results: [] };
   withCheckout(commit, (checkout) => {
     const selected = records.filter((row) => row.applicable);
     if (selected.length === 0) throw new Error('The sample has no applicable reverts');
-    const suites = baselineOnly ? baselineTests : [test];
-    for (const suite of suites) {
-      const control = runTests(checkout, suite);
-      if (control.verdict !== 'passed') throw new Error('Unmodified control failed:\n' + control.output);
+    const controls = runTests(checkout, [propertyTarget, ...Object.values(baselineTarget)]);
+    for (const [target, control] of Object.entries(controls)) {
+      if (control.verdict !== 'passed') throw new Error('Unmodified control ' + target + ' failed:\n' + control.output);
     }
     for (const record of selected) {
       if (!Number.isSafeInteger(record.pr) || record.pr <= 0) throw new Error('Invalid pull request number');
       if (!record.paths.every((path) => sourcePath.test(path))) throw new Error('Invalid production path');
       const patch = join(sample, record.pr + '.patch');
-      const suite = baselineOnly
-        ? baselineTests[record.paths.some((path) => path.startsWith('rust/core/')) ? 0 : 1]
-        : test;
+      const baseline = record.paths.some((path) => path.startsWith('rust/core/')) ? baselineTarget.core : baselineTarget.geometry;
       // Keep baseline support code and all branch witnesses intact.
       const applied = spawnSync('git', ['apply', '--reverse', patch], { cwd: checkout, encoding: 'utf8' });
       if (applied.error) throw applied.error;
       let result;
       try {
         result = applied.status === 0
-          ? runTests(checkout, suite)
-          : { verdict: 'inconclusive', output: applied.stderr.trim() };
+          ? runTests(checkout, [baseline, propertyTarget])
+          : { [propertyTarget]: { verdict: 'inconclusive', output: applied.stderr.trim() } };
       } finally {
         git(checkout, 'checkout', 'HEAD', '--', ...record.paths);
         if (git(checkout, 'status', '--porcelain', '--untracked-files=no')) {
@@ -149,15 +171,14 @@ function score(sample, destination, baselineOnly) {
       }
       results.results.push({ pr: record.pr, ...result });
       writeFileSync(destination, JSON.stringify(results, null, 2) + '\n');
-      console.error('Scored #' + record.pr, result.verdict);
+      console.error('Scored #' + record.pr, result[baseline]?.verdict ?? 'inconclusive', '->', result[propertyTarget].verdict);
     }
   });
 }
 
-const [command, input, output, option, ...extra] = process.argv.slice(2);
-if (!input || !output || extra.length || !['prepare', 'score'].includes(command)
-  || (option && (command !== 'score' || option !== '--baseline'))) {
-  throw new Error('usage: historical-ifc-reverts.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS [--baseline]');
+const [command, input, output, ...extra] = process.argv.slice(2);
+if (!input || !output || extra.length || !['prepare', 'score'].includes(command)) {
+  throw new Error('usage: historical-ifc-reverts.mjs prepare INVENTORY SAMPLE_DIR | score SAMPLE_DIR RESULTS');
 }
 if (command === 'prepare') prepare(resolve(input), resolve(output));
-else score(resolve(input), resolve(output), option === '--baseline');
+else score(resolve(input), resolve(output));

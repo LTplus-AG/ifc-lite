@@ -14,7 +14,8 @@
     },
     "./render": {
       "types": "./dist/render.d.ts",
-      "import": "./dist/render.js"
+      "import": "./dist/render.js",
+      "default": "./dist/render.js"
     }
   },
   "scripts": {

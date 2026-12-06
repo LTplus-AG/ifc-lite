@@ -406,9 +406,11 @@
     "validateDashboardSpec: function"
   ],
   "@ifc-lite/charts/render": [
+    "BuildOptionArgs: interface",
     "ChartTheme: interface",
     "DEFAULT_THEME: const",
     "EChartsOptionObject: type",
+    "RenderSvgOptions: interface",
     "buildEChartsOption: function",
     "renderChartSvg: function"
   ],

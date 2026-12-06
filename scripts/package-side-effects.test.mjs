@@ -196,7 +196,7 @@ function declaringPackages() {
     .trim().split('\n').filter(Boolean);
   return manifests
     .map((m) => ({ dir: dirname(m), pkg: JSON.parse(readFileSync(join(ROOT, m), 'utf8')) }))
-    .filter(({ pkg }) => pkg.sideEffects !== undefined && !pkg.private);
+    .filter(({ pkg }) => pkg.sideEffects !== undefined);
 }
 
 function sourceModules(dir) {
@@ -318,6 +318,7 @@ const REVIEWED_PURE = new Map([
   ['packages/pointcloud/src/streaming/laz-perf-loader.ts', 'memoizeAsync creates a module-local lazy promise cache without running work'],
   ['packages/pointcloud/src/streaming/ply-source.ts', 'a module-local TextDecoder'],
   ['packages/pointcloud/src/streaming/ply-stream-decode.ts', 'a module-local TextDecoder'],
+  ['packages/provenance/src/node-hash.ts', 'a module-local TextEncoder'],
   ['packages/renderer/src/ao-params.ts', 'spiralKernel computes a module-local AO sampling kernel from literals'],
   ['packages/renderer/src/bvh.ts', 'module-local typed-array scratch buffers'],
   ['packages/renderer/src/compact-groups.ts', 'a module-local Float32Array scratch buffer'],

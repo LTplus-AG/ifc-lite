@@ -88,12 +88,15 @@ describe('@ifc-lite/renderer/core', () => {
     });
 
     let coreRendererBeforeRoot: InstanceType<CoreModule['Renderer']>;
+    let coreRendererInitializedBeforeRoot: InstanceType<CoreModule['Renderer']>;
+    let fakeCanvas: HTMLCanvasElement;
 
     it('rejects point-cloud and deviation calls with a pointer to the root entry', async () => {
         assert.ok(coreLoaded, 'the core entry (./core.js) did not load');
-        const canvas = { width: 8, height: 8, getBoundingClientRect: () => ({ width: 8, height: 8 }) } as unknown as HTMLCanvasElement;
-        const renderer = new core.Renderer(canvas);
+        fakeCanvas = { width: 8, height: 8, getBoundingClientRect: () => ({ width: 8, height: 8 }) } as unknown as HTMLCanvasElement;
+        const renderer = new core.Renderer(fakeCanvas);
         coreRendererBeforeRoot = renderer;
+        coreRendererInitializedBeforeRoot = new core.Renderer(fakeCanvas);
         const unavailable = /not included in @ifc-lite\/renderer\/core/;
         assert.throws(() => renderer.setPointClouds([]), unavailable);
         assert.throws(() => renderer.addPointClouds([]), unavailable);
@@ -113,7 +116,7 @@ describe('@ifc-lite/renderer/core', () => {
         const sources = loadedSources();
         assert.deepStrictEqual(POINT_CLOUD_MODULES.filter((m) => !sources.has(m)), []);
         assert.strictEqual(root.Renderer, core.Renderer, 'both entries publish one Renderer class');
-        const renderer = new root.Renderer({ width: 8, height: 8, getBoundingClientRect: () => ({ width: 8, height: 8 }) } as unknown as HTMLCanvasElement);
+        const renderer = new root.Renderer(fakeCanvas);
         assert.throws(() => renderer.setPointClouds([]), /Renderer not initialized/);
         // A Renderer constructed before the root entry was dynamically imported
         // also picks up point-cloud and deviation support lazily.
@@ -121,5 +124,76 @@ describe('@ifc-lite/renderer/core', () => {
         await assert.rejects(coreRendererBeforeRoot.computeDeviations(), (err: unknown) =>
             err instanceof Error && !/not included in @ifc-lite\/renderer\/core/.test(err.message),
         );
+
+        // Option merging preserves prior keys on explicit undefined, snapshots
+        // mutable caller buffers, and keeps recovery snapshots up to date.
+        const fixedColor: [number, number, number, number] = [0.2, 0.4, 0.6, 1];
+        const classMask = new Uint32Array([0b101]);
+        const deviationRange = { centerOffset: 0.01, halfRange: 0.05 };
+        coreRendererInitializedBeforeRoot.setPointCloudOptions({
+            pointSize: 8,
+            fixedColor,
+            classMask,
+            deviationRange,
+        });
+        fixedColor[0] = 0.99;
+        classMask[0] = 0;
+        deviationRange.halfRange = 99;
+        coreRendererInitializedBeforeRoot.setPointCloudOptions({
+            colorMode: 'height',
+            pointSize: undefined,
+        });
+
+        // A lost core-constructed renderer surfaces the device-lost error rather
+        // than claiming init() was never called.
+        const lostRenderer = new core.Renderer(fakeCanvas);
+        Object.assign(lostRenderer, { deviceLost: true });
+        assert.throws(() => lostRenderer.setPointClouds([]), /device.*lost/i);
+        assert.throws(() => lostRenderer.beginPointCloudStream({ expressId: 1 }), /device.*lost/i);
+
+        // Post-init lazy upgrade: calling computeDeviations() on an initialized
+        // core-constructed renderer materializes both DeviationComputer and
+        // PointCloudRenderer (replaying pending options) instead of throwing
+        // "Renderer not initialised — call init() first.".
+        let appliedOptions: Record<string, unknown> | null = null;
+        let initializedComputer = false;
+        const fakeGpuDevice = {};
+        const supportMod = await import('./point-cloud-support.js');
+        const originalSupport = supportMod.pointCloudSupport();
+        assert.ok(originalSupport);
+        try {
+            supportMod.installPointCloudSupport({
+                ...originalSupport,
+                createPointCloudRenderer: () => ({
+                    setOptions: (opts: Record<string, unknown>) => { appliedOptions = opts; },
+                    hasAssets: () => false,
+                    getAssetCount: () => 0,
+                    getTotalPointCount: () => 0,
+                    clear: () => {},
+                }) as never,
+                createDeviationComputer: () => ({
+                    init: () => { initializedComputer = true; },
+                    compute: async (_opts: unknown, ctx: { pointCloudRenderer: unknown }) => {
+                        assert.ok(ctx.pointCloudRenderer, 'computeDeviations must materialize pointCloudRenderer');
+                        return { chunksProcessed: 0, pointsProcessed: 0, elapsedMs: 0, bvhReused: false };
+                    },
+                }) as never,
+            });
+            Object.assign(coreRendererInitializedBeforeRoot, {
+                pipeline: { getSampleCount: () => 1 },
+                device: { isInitialized: () => true, getDevice: () => fakeGpuDevice, getFormat: () => 'bgra8unorm' },
+            });
+            const res = await coreRendererInitializedBeforeRoot.computeDeviations();
+            assert.strictEqual(initializedComputer, true);
+            assert.strictEqual(res.pointsProcessed, 0);
+            assert.ok(appliedOptions);
+            assert.strictEqual((appliedOptions as Record<string, unknown>).pointSize, 8);
+            assert.strictEqual((appliedOptions as Record<string, unknown>).colorMode, 'height');
+            assert.deepStrictEqual((appliedOptions as Record<string, unknown>).fixedColor, [0.2, 0.4, 0.6, 1]);
+            assert.deepStrictEqual(Array.from((appliedOptions as { classMask: Uint32Array }).classMask), [0b101]);
+            assert.deepStrictEqual((appliedOptions as Record<string, unknown>).deviationRange, { centerOffset: 0.01, halfRange: 0.05 });
+        } finally {
+            supportMod.installPointCloudSupport(originalSupport);
+        }
     });
 });

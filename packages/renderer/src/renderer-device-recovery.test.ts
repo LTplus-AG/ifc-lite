@@ -305,8 +305,7 @@ describe('Renderer.recoverDevice (#4885)', () => {
       assert.strictEqual(renderer['pointCloudRenderer'], null);
       renderer['initOnce'] = async () => {
         renderer['pipeline'] = {} as never;
-        const device = renderer['device'] as unknown as { device: GPUDevice; context: GPUCanvasContext };
-        device.device = {} as GPUDevice; device.context = {} as GPUCanvasContext;
+        Object.assign(renderer['device'], { device: {}, context: {} });
         renderer['pointCloudRenderer'] = {
           hasAssets: () => false,
           getOptions: () => ({}),
@@ -316,6 +315,38 @@ describe('Renderer.recoverDevice (#4885)', () => {
       assert.deepStrictEqual(await renderer.recoverDevice(), { ok: true, omissions: ['point-clouds'] });
       assert.deepStrictEqual(replacementOptions, options);
       assert.strictEqual(renderer['recovery'].pointCloudOptions, null, 'snapshot is released once recovery succeeds');
+    } finally {
+      error.mock.restore();
+    }
+  });
+
+  it('merges setPointCloudOptions updates made between failed and retried recovery attempts', async () => {
+    const renderer = lostRenderer();
+    renderer['pointCloudRenderer'] = {
+      hasAssets: () => true,
+      getOptions: () => ({ colorMode: 'rgb' as const, pointSize: 7, previewStride: 3 }),
+      setOptions: () => {},
+    } as never;
+    renderer['teardown'] = () => { renderer['ready'] = false; renderer['pipeline'] = null; renderer['pointCloudRenderer'] = null; };
+    renderer['initOnce'] = async () => { throw new Error('first replacement failed'); };
+    const error = mock.method(console, 'error', () => undefined);
+    let replacementOptions: Record<string, unknown> | undefined;
+    try {
+      assert.strictEqual((await renderer.recoverDevice()).ok, false);
+      renderer.setPointCloudOptions({ colorMode: 'height', pointSize: undefined });
+      renderer['initOnce'] = async () => {
+        renderer['pipeline'] = {} as never;
+        Object.assign(renderer['device'], { device: {}, context: {} });
+        renderer['pointCloudRenderer'] = {
+          hasAssets: () => false,
+          getOptions: () => ({}),
+          setOptions: (next: Record<string, unknown>) => { replacementOptions = next; },
+        } as never;
+      };
+      assert.deepStrictEqual(await renderer.recoverDevice(), { ok: true, omissions: ['point-clouds'] });
+      assert.strictEqual(replacementOptions?.colorMode, 'height');
+      assert.strictEqual(replacementOptions?.pointSize, 7);
+      assert.strictEqual(replacementOptions?.previewStride, 3);
     } finally {
       error.mock.restore();
     }

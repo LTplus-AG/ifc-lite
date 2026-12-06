@@ -16,7 +16,7 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 /// (worse under the per-element worker pool, where this is nested parallelism).
 /// The serial and parallel paths produce byte-identical output: `collect`
 /// preserves index order and each face's f32 result is computed identically.
-#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads", test))]
 const PAR_FACE_THRESHOLD: usize = 64;
 
 pub(crate) struct FacetedBrepPlan {

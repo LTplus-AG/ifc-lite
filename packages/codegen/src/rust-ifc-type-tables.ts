@@ -19,6 +19,7 @@ export function generateCompactIfcTypeImpl(
   orderedEntities: readonly EntityDefinition[],
   tagByName: ReadonlyMap<string, number>,
   tagByUpper: ReadonlyMap<string, number>,
+  skipCollisionCheck = false,
 ): string {
   const knownCount = orderedEntities.length;
   const offsets: number[] = [0];
@@ -41,11 +42,16 @@ export function generateCompactIfcTypeImpl(
     const id = crc32(entity.name);
     const prev = seenIds.get(id);
     if (prev !== undefined) {
-      throw new Error(`duplicate CRC32 type id ${id} for ${entity.name} and ${prev}`);
+      if (!skipCollisionCheck) {
+        throw new Error(`duplicate CRC32 type id ${id} for ${entity.name} and ${prev}`);
+      }
+      // Honor --skip-collision-check: preserve the first declaration's reverse ID mapping.
+      knownIds.push(id);
+    } else {
+      seenIds.set(id, entity.name);
+      knownIds.push(id);
+      idPairs.push({ id, tag });
     }
-    seenIds.set(id, entity.name);
-    knownIds.push(id);
-    idPairs.push({ id, tag });
     let parentTag = 0xffff;
     if (entity.supertype !== undefined) {
       const resolved = tagByName.get(entity.supertype);

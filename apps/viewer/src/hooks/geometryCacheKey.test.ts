@@ -141,9 +141,9 @@ describe('buildGeometryCacheKey', () => {
   });
 
   it('keys a compact-records load apart (cache v29 compact rows), and leaves every other key as it was', () => {
-    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', false, 29, false, undefined, true), 'ifc-4096-feed-v29-g6-cg');
+    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', false, 29, false, undefined, true), 'ifc-4096-feed-v29-g6-cg2');
     assert.strictEqual(buildGeometryCacheKey(4096, 'feed', false, 29, false, undefined, false), buildGeometryCacheKey(4096, 'feed', false, 29));
-    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', true, 29, true, 'lowest', true), 'ifc-4096-feed-v29-g6-ml-sc-tlowest-cg');
+    assert.strictEqual(buildGeometryCacheKey(4096, 'feed', true, 29, true, 'lowest', true), 'ifc-4096-feed-v29-g6-ml-sc-tlowest-cg2');
   });
 });
 

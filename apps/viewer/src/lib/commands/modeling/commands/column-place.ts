@@ -14,6 +14,7 @@
  * step, so it follows later level edits; a typed height makes it fixed.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { commandGhostId } from '../ghost.js';
 import { centredRectOutline, prismGhostMesh } from '../ghost-shapes.js';
 import type { CommandField, ModelingCommand } from '../types.js';

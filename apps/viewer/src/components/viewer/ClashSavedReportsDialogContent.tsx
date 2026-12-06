@@ -11,6 +11,7 @@
  * backup and import like saved comparisons; charts choose one in the chart editor.
  */
 
+import '@/i18n/catalogues/charts.register';
 import { useEffect, useState } from 'react';
 import { Archive, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';

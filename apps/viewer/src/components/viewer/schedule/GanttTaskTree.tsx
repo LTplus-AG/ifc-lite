@@ -7,6 +7,7 @@
  * expand/collapse chevrons, milestone diamond markers, and duration.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, ChevronDown, Diamond, CircleDot, Flag, GripVertical, CalendarDays } from 'lucide-react';
 import { cn } from '@/lib/utils';

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { captureAppearanceDependencies, planAuthoredResourceCleanup } from '@ifc-lite/export';
 import { StoreEditor } from '@ifc-lite/mutations';
-import { equivalentAppearanceGeometry, federationRegistry, type Renderer } from '@ifc-lite/renderer';
+import { equivalentAppearanceGeometry, federationRegistry, type Renderer } from '@ifc-lite/renderer/core';
 import { useViewerStore } from '@/store';
 import { mutationDenial } from '@/store/mutation-permission';
 import { previewPreparedOverlayGlobalId, publishPreparedOverlayRange } from '@/store/federation-overlay-publication';

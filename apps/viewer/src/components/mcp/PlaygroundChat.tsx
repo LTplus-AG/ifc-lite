@@ -21,6 +21,8 @@
  * reasoning trail is the page's main signal.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
+import '@/i18n/catalogues/mcp.register';
 import {
   type ReactNode,
   useCallback,

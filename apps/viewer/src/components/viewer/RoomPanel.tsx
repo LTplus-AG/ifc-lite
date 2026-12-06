@@ -13,6 +13,7 @@
  * `collabStatus`); presence updates stream in live.
  */
 
+import '@/i18n/catalogues/zones-panel.register';
 import { useCallback, useMemo, useState } from 'react';
 import { Check, Link2, LocateFixed, LogOut, Share2, ShieldOff, UserMinus, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';

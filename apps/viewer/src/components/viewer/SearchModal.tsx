@@ -34,8 +34,11 @@ import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import type { SearchResult } from '@/lib/search/tier0-scan';
 import { collectSearchResults } from '@/lib/search/collect-results';
 import { pushRecentSearch } from '@/lib/search/recent-searches';
-import { SearchModalText } from './SearchModal.text';
-import { SearchModalFilter } from './SearchModal.filter';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+
+const loadSearchFilter = () => import('./SearchModal.filter');
+const SearchModalText = lazyChunk(() => import('./SearchModal.text').then(module => ({ default: module.SearchModalText })));
+const SearchModalFilter = lazyChunk(() => loadSearchFilter().then(module => ({ default: module.SearchModalFilter })));
 const NativeLibrarySearch = lazyChunk(() => import('./libraries/NativeLibrarySearch').then(module => ({ default: module.NativeLibrarySearch })));
 
 const DEBOUNCE_MS = 80;
@@ -136,6 +139,10 @@ export function SearchModal() {
 
   if (!searchModalOpen) return null;
 
+  const loadingResults = <output className="p-4 text-sm text-muted-foreground">
+    {t('shellChrome.statusBar.loadingFallback')}
+  </output>;
+
   return (
     <Dialog open={searchModalOpen} onOpenChange={(open) => setSearchModalOpen(open)}>
       <DialogContent
@@ -155,7 +162,9 @@ export function SearchModal() {
                 <Search className="h-3.5 w-3.5 mr-1.5" />
                 {t('searchModal.shell.searchTab')}
               </TabsTrigger>
-              <TabsTrigger value="filter">
+              <TabsTrigger value="filter" onPointerEnter={() => {
+                void loadSearchFilter().catch(error => console.warn('[search] filter preload failed', error));
+              }}>
                 <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
                 {t('searchModal.shell.filterTab')}
               </TabsTrigger>
@@ -179,14 +188,16 @@ export function SearchModal() {
                 aria-label={t('searchModal.shell.searchAriaLabel')}
               />
             </div>
-            <SearchModalText
-              results={results}
-              availableModelIds={availableModelIds}
-              onClose={close}
-            />
+            <ChunkErrorBoundary label="Search results">
+              <Suspense fallback={loadingResults}>
+                <SearchModalText results={results} availableModelIds={availableModelIds} onClose={close} />
+              </Suspense>
+            </ChunkErrorBoundary>
           </TabsContent>
           <TabsContent value="filter" className="flex-1 min-h-0 mt-0 flex">
-            <SearchModalFilter />
+            <ChunkErrorBoundary label="Search filters">
+              <Suspense fallback={loadingResults}><SearchModalFilter /></Suspense>
+            </ChunkErrorBoundary>
           </TabsContent>
           <TabsContent value="libraries" className="flex-1 min-h-0 mt-0 flex">
             <Suspense fallback={<output className="block">{t('searchModal.library.phase.loading', { count: 0 })}</output>}>

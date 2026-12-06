@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { OPAQUE_ALPHA_CUTOFF } from '@ifc-lite/renderer';
+import { OPAQUE_ALPHA_CUTOFF } from '@ifc-lite/renderer/core';
 
 /**
  * Build a minimal GLB with all geometry merged into a SINGLE mesh, for the

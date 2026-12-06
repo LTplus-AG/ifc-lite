@@ -14,6 +14,7 @@
  * stays under that storey when the level moves (#9296).
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { BeamPlaceProfileBar } from '@/components/viewer/tools/command/ProfileBars';
 import { WallPlaceScene } from '@/components/viewer/tools/command/WallPlaceScene';
 import { dist } from '@/lib/snap/constraints';

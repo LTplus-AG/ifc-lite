@@ -19,6 +19,8 @@
  * action is one transaction, so one undo step, Auto included.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
+import '@/i18n/catalogues/room-layout.register';
 import { RoomPlaceBar } from '@/components/viewer/tools/command/RoomPlaceBar';
 import { RoomPlacePlan, RoomPlaceScene } from '@/components/viewer/tools/command/RoomPlaceLayers';
 import { resolve as translate } from '@/i18n/registry';

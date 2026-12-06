@@ -16,6 +16,8 @@
  * the live report so it only offers rules that actually ran), and which
  * columns print.
  */
+import '@/i18n/catalogues/charts.register';
+import '@/i18n/catalogues/document.register';
 import { BlockTitleEditor } from './BlockTitleEditor';
 import { useEffect, useMemo, useState } from 'react';
 import { groupingColumnIds, type ListDefinition } from '@ifc-lite/lists';

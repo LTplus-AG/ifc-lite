@@ -4,6 +4,7 @@
 
 /** The bSDD card's add control for a Qto_* row: a quantity is added with its value (#8407). */
 
+import '@/i18n/catalogues/properties.register';
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';

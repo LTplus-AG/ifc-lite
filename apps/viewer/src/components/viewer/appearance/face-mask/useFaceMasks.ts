@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
-import { federationRegistry } from '@ifc-lite/renderer';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { useViewerStore } from '@/store';
 import { toPreparedOverlayGlobalId } from '@/store/federation-overlay-publication';
 import { faceMaskRequests, changeNativeFaceMask, reconcileFaceMasks, type FaceMasks } from '@/lib/appearance/face-masks.js';

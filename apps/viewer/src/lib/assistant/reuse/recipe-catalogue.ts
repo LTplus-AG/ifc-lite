@@ -9,6 +9,7 @@
  * steps change, so exported copies can be told apart from the shipped one.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { TranslationKey } from '@/i18n';
 import { RECIPE_VERSION, type AssistantRecipe, type RecipeStep } from './recipe';
 

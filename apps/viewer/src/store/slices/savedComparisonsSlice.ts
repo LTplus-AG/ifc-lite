@@ -3,11 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { StateCreator } from 'zustand';
-import { isSavedComparison, type SavedComparison } from '@/lib/compare/savedComparisons';
+import type { SavedComparison } from '@/lib/compare/savedComparisons';
 import { sameReportEvidence } from '@/lib/flow/report-provenance';
-import { comparisonContent } from '@/lib/compare/savedComparisonPersistence';
-import type { ContentCommitReceipt } from '@/lib/storage/content-library';
-import { createContentLibrary, initialContentStatus, type ContentStatus } from '@/lib/storage/content-library';
+import { initialContentStatus, type ContentCommitReceipt, type ContentStatus } from '@/lib/storage/content-library';
+import { createLazyContentLibrary } from '@/lib/storage/content-library-lazy';
 
 export interface SavedComparisonsSlice {
   savedComparisons: SavedComparison[];
@@ -24,21 +23,26 @@ export interface SavedComparisonsSlice {
 }
 
 export const createSavedComparisonsSlice: StateCreator<SavedComparisonsSlice, [], [], SavedComparisonsSlice> = (set, get) => {
-  const library = createContentLibrary(comparisonContent, () => get().savedComparisons, (entries, status) => set({
-    savedComparisons: entries, savedComparisonsStorage: status,
-  }));
+  const library = createLazyContentLibrary<SavedComparison>(
+    'comparison',
+    'ifc-lite-saved-comparisons',
+    () => import('@/lib/compare/savedComparisonPersistence').then((m) => m.comparisonContent),
+    () => get().savedComparisons,
+    (entries, status) => set({ savedComparisons: entries, savedComparisonsStorage: status }),
+  );
   return {
     savedComparisons: [], savedComparisonsStorage: initialContentStatus(),
     initializeSavedComparisons: library.initialize, refreshSavedComparisons: library.refresh,
     restoreSavedComparisons: library.restore,
     retrySaveComparisons: library.retry,
     cancelSavedComparisonDeletion: library.cancelDeletion,
-    stageComparison: entry => { if (isSavedComparison(entry)) library.stage(entry.id, entry); },
-    saveComparison: comparison => {
-      if (!isSavedComparison(comparison)) { console.warn('[Comparisons] Refusing invalid evidence'); return Promise.resolve(false); }
+    stageComparison: entry => { library.stage(entry.id, entry); },
+    saveComparison: async (comparison) => {
+      const { isSavedComparison } = await import('@/lib/compare/savedComparisons');
+      if (!isSavedComparison(comparison)) { console.warn('[Comparisons] Refusing invalid evidence'); return false; }
       const existing = get().savedComparisons.find(entry => entry.id === comparison.id);
       if (existing && !sameReportEvidence({ ...existing, name: comparison.name }, comparison)) {
-        console.warn('[Comparisons] Refusing conflicting evidence ID', comparison.id); return Promise.resolve(false);
+        console.warn('[Comparisons] Refusing conflicting evidence ID', comparison.id); return false;
       }
       return library.put(comparison.id, comparison);
     },

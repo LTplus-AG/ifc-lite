@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, type ComponentType } from 'react';
-import { advance, cleanup, click, press, render } from '@/test/render.js';
+import { waitFor, advance, cleanup, click, press, render } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { registerLocale, setLocale } from '@/i18n';
 
@@ -37,13 +37,14 @@ afterEach(() => {
   localStorage.removeItem('ifc-lite-navigation-preset');
 });
 
-function mountAndOpen(section?: 'general' | 'display') {
+async function mountAndOpen(section?: 'general' | 'display') {
   assert.ok(SettingsDialogHost && openSettings, 'SettingsDialogHost and openSettings must exist');
   const Host = SettingsDialogHost;
   render(<Host />);
   act(() => openSettings!(section));
   const dialog = document.querySelector('[data-settings-dialog]');
   assert.ok(dialog, 'openSettings() opens the dialog');
+  await waitFor(() => Boolean(dialog.querySelector('[role="tabpanel"][data-state="active"] button')), 'the active Settings section is ready');
   return dialog as HTMLElement;
 }
 
@@ -52,34 +53,34 @@ function activeSection(dialog: HTMLElement): string | null {
 }
 
 describe('Settings dialog (#5857)', () => {
-  it('opens on General by default', () => {
-    const dialog = mountAndOpen();
+  it('opens on General by default', async () => {
+    const dialog = await mountAndOpen();
     assert.equal(activeSection(dialog), settingsEn['settings.sections.general']);
   });
 
-  it('opens on the section it is asked for, with the SpaceMouse controls under Display', () => {
-    const dialog = mountAndOpen('display');
+  it('opens on the section it is asked for, with the SpaceMouse controls under Display', async () => {
+    const dialog = await mountAndOpen('display');
     assert.equal(activeSection(dialog), settingsEn['settings.sections.display']);
     assert.ok((dialog.textContent ?? '').includes(settingsEn['settings.display.spaceMouseTitle']));
   });
 
-  it('General → Theme writes the store theme', () => {
-    const dialog = mountAndOpen('general');
+  it('General → Theme writes the store theme', async () => {
+    const dialog = await mountAndOpen('general');
     const dark = [...dialog.querySelectorAll('label')].find((l) => l.textContent === settingsEn['settings.general.themeDark'])?.querySelector('input[type="radio"]');
     assert.ok(dark, 'a Dark theme radio is rendered');
     click(dark);
     assert.equal(useViewerStore.getState().theme, 'dark');
   });
 
-  it('#5874 keeps General settings while retiring the toolbar-style choice', () => {
-    const dialog = mountAndOpen('general');
+  it('#5874 keeps General settings while retiring the toolbar-style choice', async () => {
+    const dialog = await mountAndOpen('general');
     assert.ok(dialog.querySelector('#settings-theme'), 'General still has its theme control');
     assert.equal(dialog.querySelector('#settings-toolbar'), null);
   });
 
-  it('Display → performance stats defaults off and toggles the persisted setting (#5868)', () => {
+  it('Display → performance stats defaults off and toggles the persisted setting (#5868)', async () => {
     assert.equal(useViewerStore.getState().showPerformanceStats, false);
-    const dialog = mountAndOpen('display');
+    const dialog = await mountAndOpen('display');
     const toggle = dialog.querySelector<HTMLElement>('#settings-performance-stats');
     assert.ok(toggle, 'Display settings show the performance toggle');
     assert.equal(toggle.getAttribute('aria-checked'), 'false');
@@ -90,8 +91,8 @@ describe('Settings dialog (#5857)', () => {
     act(() => useViewerStore.getState().setShowPerformanceStats(false));
   });
 
-  it('Display → Trackpad saves the navigation choice used by the canvas (#5889)', () => {
-    const dialog = mountAndOpen('display');
+  it('Display → Trackpad saves the navigation choice used by the canvas (#5889)', async () => {
+    const dialog = await mountAndOpen('display');
     const trackpad = [...dialog.querySelectorAll('label')]
       .find((label) => label.textContent === settingsEn['settings.display.preset.trackpad'])
       ?.querySelector('input[type="radio"]');
@@ -124,7 +125,7 @@ describe('Settings dialog (#5857)', () => {
         removeEventListener: () => {},
       })) as unknown as typeof window.matchMedia;
       try {
-        const dialog = mountAndOpen('general');
+        const dialog = await mountAndOpen('general');
         const list = dialog.querySelector<HTMLElement>('[role="tablist"]');
         assert.equal(list?.getAttribute('aria-orientation'), orientation);
         const active = dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -141,13 +142,13 @@ describe('Settings dialog (#5857)', () => {
   }
   // #8802: the phone strip fades the edge that hides more tabs, so a strip
   // that ends exactly at a tab boundary still reads as scrollable.
-  it('the section strip fades whichever edge hides tabs (#8802)', () => {
+  it('the section strip fades whichever edge hides tabs (#8802)', async () => {
     const proto = HTMLElement.prototype;
     const saved = ['scrollWidth', 'clientWidth'].map((key) => [key, Object.getOwnPropertyDescriptor(proto, key)] as const);
     Object.defineProperty(proto, 'scrollWidth', { configurable: true, get() { return this.getAttribute('role') === 'tablist' ? 600 : 0; } });
     Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.getAttribute('role') === 'tablist' ? 300 : 0; } });
     try {
-      const dialog = mountAndOpen('general');
+      const dialog = await mountAndOpen('general');
       const list = dialog.querySelector<HTMLElement>('[role="tablist"]');
       assert.ok(list, 'the section tab list');
       assert.equal(list.getAttribute('data-scroll-fade'), 'end', 'at the start, the end edge hides tabs');
@@ -176,7 +177,7 @@ describe('Settings dialog (#5857)', () => {
     Object.defineProperty(proto, 'scrollWidth', { configurable: true, get() { return this.getAttribute('role') === 'tablist' ? Math.max(stripWidth, labelWidth(this)) : 0; } });
     Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.getAttribute('role') === 'tablist' ? stripWidth : 0; } });
     try {
-      const dialog = mountAndOpen('general');
+      const dialog = await mountAndOpen('general');
       const list = dialog.querySelector<HTMLElement>('[role="tablist"]');
       assert.ok(list, 'the section tab list');
       assert.equal(list.getAttribute('data-scroll-fade'), null, 'English labels fit the strip: no fade');

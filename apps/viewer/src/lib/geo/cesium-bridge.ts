@@ -43,7 +43,7 @@ import { shouldApplyGeoidUndulation } from './cesium-placement';
 import { egm96Undulation } from '@ifc-lite/geo';
 import { viewerToEnuRotation, type ViewerToEnuRotation } from './viewer-enu-rotation';
 import { ecefCameraFrame } from './ecef-camera-frame';
-import { viewBasis } from '@ifc-lite/renderer';
+import { viewBasis } from '@ifc-lite/renderer/core';
 import { ifcToViewerAxes } from './coordinate-frame';
 import { resolveMapAxisDirection } from './map-axis-direction';
 import { buildViewerToEcefMatrix } from './cesium-viewer-frame';

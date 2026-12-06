@@ -8,6 +8,7 @@
  * buttons. Split out of `PresentationPanel.tsx` to keep that module under
  * its size budget (#5508).
  */
+import '@/i18n/catalogues/misc-panels-a.register';
 import { Pencil, Timer, Trash2 } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Input } from '@/components/ui/input';

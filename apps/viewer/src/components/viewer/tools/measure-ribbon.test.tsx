@@ -45,10 +45,11 @@
  */
 
 import '@/test/setup-dom.js';
-import { describe, it, beforeEach, after } from 'node:test';
+import { describe, it, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { waitFor } from '@/test/render.js';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store/index.js';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets.js';
@@ -290,6 +291,16 @@ const EMPTY_STORE = {
   quantities: { getForEntity: () => [] },
   relationships: null,
 } as never;
+
+before(async () => {
+  useViewerStore.setState({ activeTool: 'measure' });
+  const warmed = render();
+  await waitFor(
+    () => modeControls(warmed).length === MODES.length && panelTabs(warmed).length === PANEL_TABS.length,
+    'Measure tool and Measurements panel loaded',
+  );
+  unmountAll();
+});
 
 beforeEach(() => {
   unmountAll();

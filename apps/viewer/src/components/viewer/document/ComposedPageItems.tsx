@@ -2,9 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/document.register';
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { BCFTopic } from '@ifc-lite/bcf';
-import { renderChartSvg, type Aggregation } from '@ifc-lite/charts';
+import type { Aggregation } from '@ifc-lite/charts';
+import { renderChartSvg } from '@ifc-lite/charts/render';
 import { REPORT_THEME } from '@/lib/export/report/generate-report-pdf';
 import { chartSourceMessageLines } from '@/lib/export/report/render-source-message';
 import { isRecordedChart } from '@/lib/charts/chart-source';

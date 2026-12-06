@@ -14,6 +14,7 @@
  * - Load into BCF panel after export
  */
 
+import '@/i18n/catalogues/validation.register';
 import { useState, useCallback } from 'react';
 import { FileBox, Camera, Focus, Upload } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

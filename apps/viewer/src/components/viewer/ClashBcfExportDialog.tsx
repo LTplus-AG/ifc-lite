@@ -13,6 +13,7 @@
  * exactly how many topics the current settings will produce *before* exporting.
  */
 
+import '@/i18n/catalogues/clash.register';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { Download, Crosshair, ArrowRight, Camera, Layers } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

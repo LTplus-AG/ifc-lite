@@ -10,6 +10,7 @@
  * `/` can only be set in the rule-set JSON.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';

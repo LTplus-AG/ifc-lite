@@ -7,6 +7,7 @@
  * reads and drives the session `RepositionRuntimeHost` publishes as
  * `runtime.align`; the picking, the maths and the commit live elsewhere.
  */
+import '@/i18n/catalogues/placement-lazy.register';
 import { useState } from 'react';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';

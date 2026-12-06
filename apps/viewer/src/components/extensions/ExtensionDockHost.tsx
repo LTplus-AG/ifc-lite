@@ -17,6 +17,7 @@
  * Spec: docs/architecture/ai-customization/03-ui-surface.md §3.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useEffect, useMemo, useState } from 'react';
 import {
   parseWhen,

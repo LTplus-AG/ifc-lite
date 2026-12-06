@@ -32,12 +32,13 @@
  * `projectToScreen` only).
  */
 
+import '@/i18n/catalogues/cesium-geo.register';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 
 import { useTranslation } from '@/i18n';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useProjectorTick } from '@/components/viewport-ui/scene';
 import {
   closestYOnVerticalLineFromRay,

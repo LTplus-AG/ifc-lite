@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { generateIfcGuid } from '@ifc-lite/encoding';
-import { federationRegistry, type Renderer } from '@ifc-lite/renderer';
+import { federationRegistry, type Renderer } from '@ifc-lite/renderer/core';
 import { useViewerStore } from '@/store';
 import { toPreparedOverlayGlobalId } from '@/store/federation-overlay-publication';
 import { toRenderTranslation } from '@/lib/model-placement/translation';

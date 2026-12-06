@@ -15,6 +15,8 @@
  * same freshness check to it as to the viewer store).
  */
 
+import '@/i18n/catalogues/semantic-assist.register';
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { LiveEntity, Resolution, SemanticDocument, ValidationFinding } from '@ifc-lite/semantic';
 import { evidenceRow, unavailableCapture, type AdapterReadiness, type EvidenceAdapter } from './types';
 import { semanticEvidenceAccess, subscribeSemanticEvidence, type SemanticSessionView } from './semantic-access';

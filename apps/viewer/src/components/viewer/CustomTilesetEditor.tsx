@@ -13,6 +13,7 @@
  * XYZ basemap's CORS problems surface at render time rather than at Save.
  */
 
+import '@/i18n/catalogues/cesium-geo.register';
 import { useState } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';

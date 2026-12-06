@@ -8,6 +8,7 @@
  * has to round-trip through the list settings.
  */
 
+import '@/i18n/catalogues/lists.register';
 import { ArrowUp, ArrowDown, Group, Ungroup, Sigma, Palette, MoreVertical } from 'lucide-react';
 import {
   DropdownMenu,

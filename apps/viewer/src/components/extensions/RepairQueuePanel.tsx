@@ -14,6 +14,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §5.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { isAiChatAvailable } from '@/components/viewer/surface-command-features';
 import { useCallback, useState } from 'react';
 import { CheckCircle2, RefreshCcw, ShieldAlert, Wrench, X } from 'lucide-react';
@@ -26,7 +27,7 @@ import type {
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { useTranslation, type UseTranslationResult } from '@/i18n';

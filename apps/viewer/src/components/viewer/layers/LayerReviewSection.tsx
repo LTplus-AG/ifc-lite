@@ -11,6 +11,8 @@
  * synthetic per parse and never persisted.
  */
 
+import '@/i18n/catalogues/bcf.register';
+import '@/i18n/catalogues/layers.register';
 import { claimLayerAutomationReview, useLayerAutomationReview } from '@/lib/layers/automation-review';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

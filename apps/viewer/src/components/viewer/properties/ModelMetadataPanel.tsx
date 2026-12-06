@@ -7,12 +7,13 @@
  * coordinate system info, and project information.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { isFeatureEnabled } from '@/lib/features';
-import { useMemo } from 'react';
+import { Suspense, useMemo } from 'react';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { FileBox, BookMarked } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { PropertySetCard } from './PropertySetCard';
-import { GeoreferencingPanel } from './GeoreferencingPanel';
 import type { PropertySet } from './encodingUtils';
 import type { FederatedModel } from '@/store/types';
 import { extractGeoreferencingOnDemand, extractProjectUnits, ProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
@@ -26,24 +27,26 @@ import { ACTION_NAME_KEYS } from '@/lib/commands/action-names';
 import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
 import { InspectorHeading, InspectorRow } from './inspector-ui';
 import { EXPRESS_DESCRIPTION_ATTRIBUTE, EXPRESS_GLOBAL_ID_ATTRIBUTE, EXPRESS_NAME_ATTRIBUTE } from './express-labels';
-import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation';
 import { FederationAssumptionsNotice } from './FederationAssumptionsNotice';
-import { TerrainImageryCard } from './TerrainImageryCard';
-import { SiteContextCard } from './SiteContextCard';
 import { effectiveClassificationSystems } from './effective-classification-systems';
 import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
 import { useStreamingThrottled } from '@/hooks/useStreamingThrottled';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { isModelStreaming } from '@/lib/streaming-refresh';
 import { TriangleCountRow } from './TriangleCountRow';
-import { GaussianCaptureMetadataPanel } from './GaussianCaptureMetadataPanel';
 import { modelKindLabelKey, modelSource, modelSourceTag } from '@/lib/model-source-format';
+
+const GeoreferencingPanel = lazyChunk(() => import('./GeoreferencingPanel').then((m) => ({ default: m.GeoreferencingPanel })));
+const LandXmlModelSourceNavigation = lazyChunk(() => import('./LandXmlModelSourceNavigation').then((m) => ({ default: m.LandXmlModelSourceNavigation })));
+const TerrainImageryCard = lazyChunk(() => import('./TerrainImageryCard').then((m) => ({ default: m.TerrainImageryCard })));
+const SiteContextCard = lazyChunk(() => import('./SiteContextCard').then((m) => ({ default: m.SiteContextCard })));
+const GaussianCaptureMetadataPanel = lazyChunk(() => import('./GaussianCaptureMetadataPanel').then((m) => ({ default: m.GaussianCaptureMetadataPanel })));
 
 /** Model metadata. A Gaussian capture is a different component type, so
  * switching between it and an IFC model remounts rather than reorders hooks. */
 export function ModelMetadataPanel({ model }: { model: FederatedModel }) {
   return model.gaussianSplat
-    ? <GaussianCaptureMetadataPanel model={model} capture={model.gaussianSplat} />
+    ? <Suspense fallback={null}><GaussianCaptureMetadataPanel model={model} capture={model.gaussianSplat} /></Suspense>
     : <IfcModelMetadataPanel model={model} />;
 }
 
@@ -290,15 +293,15 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
           {ifc && <InspectorRow label={t('properties.modelMetadata.maxExpressId')} value={formatLocaleNumber(locale, maxExpressId)} copy={false} />}
         </section>
 
-        {model.sourceSchema && model.landXmlDocument && <TerrainImageryCard model={model} />}
-        <SiteContextCard model={model} />
+        {model.sourceSchema && model.landXmlDocument && <Suspense fallback={null}><TerrainImageryCard model={model} /></Suspense>}
+        <Suspense fallback={null}><SiteContextCard model={model} /></Suspense>
 
-        {model.sourceSchema && model.landXmlDocument && <LandXmlModelSourceNavigation
+        {model.sourceSchema && model.landXmlDocument && <Suspense fallback={null}><LandXmlModelSourceNavigation
           modelId={model.id}
           document={model.landXmlDocument}
           selected={selectedLandXmlSource}
           onSelect={setSelectedLandXmlSource}
-        />}
+        /></Suspense>}
 
         {/* Classification Systems — lists every system found in this
             model (not just one), matching the request that a model can
@@ -328,7 +331,7 @@ function IfcModelMetadataPanel({ model }: { model: FederatedModel }) {
         {/* Georeferencing — kept at the bottom because it embeds a
             tall location map; placing it earlier would push the
             statistics + project metadata below the fold. */}
-        <GeoreferencingPanel georef={georef} modelId={model.id} enableEditing={georefEditable} schemaVersion={model.schemaVersion} coordinateInfo={model.geometryResult?.coordinateInfo} geometryResult={model.geometryResult} lengthUnitScale={unitInfo?.scale} />
+        <Suspense fallback={null}><GeoreferencingPanel georef={georef} modelId={model.id} enableEditing={georefEditable} schemaVersion={model.schemaVersion} coordinateInfo={model.geometryResult?.coordinateInfo} geometryResult={model.geometryResult} lengthUnitScale={unitInfo?.scale} /></Suspense>
       </ScrollArea>
     </div>
   );

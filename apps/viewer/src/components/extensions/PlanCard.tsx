@@ -13,6 +13,7 @@
  * Spec: docs/architecture/ai-customization/04-ai-authoring.md §4.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useMemo, useState } from 'react';
 import { Check, ChevronRight, ShieldAlert, Sparkles, X } from 'lucide-react';
 import {

@@ -13,6 +13,7 @@
  * the DXF export on their own layer.
  */
 
+import '@/i18n/catalogues/misc-panels-a.register';
 import React from 'react';
 import { Label } from '@/components/ui/label';
 import { useViewerStore } from '@/store';

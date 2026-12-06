@@ -12,8 +12,9 @@
  * Returns `{ runTests, isRunning }`.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useCallback, useState } from 'react';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

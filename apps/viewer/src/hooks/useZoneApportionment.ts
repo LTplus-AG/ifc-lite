@@ -28,7 +28,7 @@
 
 import { useCallback } from 'react';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import {
   apportionElementVolume,

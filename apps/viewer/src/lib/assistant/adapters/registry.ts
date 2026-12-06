@@ -10,6 +10,7 @@
  * panel is either mapped or an explained boundary).
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { TranslationKey } from '@/i18n';
 import type { ViewerState } from '@/store';
 import type { WorkspacePanelId } from '@/lib/panels/registry';

@@ -12,6 +12,7 @@
  * which were minted in a different parse.
  */
 
+import '@/i18n/catalogues/layers.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useState } from 'react';
 import { Download } from 'lucide-react';

@@ -27,7 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useViewerStore } from '@/store';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
-import { VisibilityEpochTracker } from '@ifc-lite/renderer';
+import { VisibilityEpochTracker } from '@ifc-lite/renderer/core';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
 import { ghostExemptSelection } from '@/lib/ghost-selection';
 import { cesiumPlacementKey } from '@/lib/geo/cesium-model-glb';

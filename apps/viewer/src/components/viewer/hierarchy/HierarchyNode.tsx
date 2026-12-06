@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { useState } from 'react';
 import { Box, ChevronRight, Layers, Eye, EyeOff, FileBox, Layers3 } from 'lucide-react';
 import { isIconFontOffered } from '@/lib/features/icon-font';

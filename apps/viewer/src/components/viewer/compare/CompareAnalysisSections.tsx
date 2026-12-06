@@ -9,6 +9,7 @@
  * they scroll with the list instead of taking height from it.
  */
 
+import '@/i18n/catalogues/compare.register';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';

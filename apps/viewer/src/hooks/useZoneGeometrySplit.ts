@@ -39,7 +39,7 @@ import { recordZoneGeometryExport } from '@/lib/zones/export-activity';
 import * as IfcWasm from '@ifc-lite/wasm';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { type SplitMeshByZonesFn } from '@/lib/zones/split.js';

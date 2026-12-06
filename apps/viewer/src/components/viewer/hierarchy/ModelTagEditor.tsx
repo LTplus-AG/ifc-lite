@@ -16,6 +16,7 @@
  * steals the keystrokes a text input needs.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Check, Pencil, Trash2 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';

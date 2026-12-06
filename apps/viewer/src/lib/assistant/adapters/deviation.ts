@@ -10,6 +10,7 @@
  * per-point readback are never included.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { DeviationStatistics } from '@ifc-lite/renderer';
 import { analysisStampOf } from '@/hooks/useAnalysisStaleness';
 import { deviationAssetIdentities } from '@/lib/point-cloud/deviation-asset-identity';

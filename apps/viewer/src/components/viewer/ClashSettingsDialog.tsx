@@ -14,10 +14,9 @@
  *    localStorage; shareable via export / import.
  */
 
+import '@/i18n/catalogues/clash.register';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Settings2, Plus, Pencil, Trash2, RotateCcw, Upload, Download,
-} from 'lucide-react';
+import { Settings2, Plus, Pencil, Trash2, RotateCcw, Upload, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { Label } from '@/components/ui/label';

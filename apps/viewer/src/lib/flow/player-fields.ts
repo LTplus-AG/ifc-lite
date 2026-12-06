@@ -14,6 +14,8 @@
  * the component looks them up through the viewer's translation catalogue.
  */
 
+import '@/i18n/catalogues/automation-editor.register';
+import '@/i18n/catalogues/flow-panel.register';
 import { validateTable, type FlowDocument, type FlowInput, type InputKind, type NodeRegistry, type ParamKind } from '@ifc-lite/flow';
 import { validateFileSlots } from './file-values';
 import type { TranslatableMessage } from '@/i18n/types';

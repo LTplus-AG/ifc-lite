@@ -8,7 +8,7 @@ import { isAbortError } from '@/lib/runs/abort';
 import { createRunSlot, IDLE_RUN } from '@/lib/runs/run-slot';
 import type { ServerPropertiesOwner, ServerPropertiesRun } from '@/store/slices/serverPropertiesSlice';
 import { watchLoadSupersession } from '../modelLoadCanceller.js';
-import { federationRegistry, ModelRangeExtensionRefusedError } from '@ifc-lite/renderer';
+import { federationRegistry, ModelRangeExtensionRefusedError } from '@ifc-lite/renderer/core';
 import { withDeferredOverlayCapacity } from '@/store/overlay-capacity';
 import { discardOverlappingRetainedEdits } from '@/utils/model-mutation-view';
 import { getMaxExpressId } from './viewerModelIngest.js';

@@ -3,14 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Static workspace, schedule, preference, and help commands (#5870). */
+import '@/i18n/catalogues/storey-manager.register';
 import {
   CalendarPlus, ChevronsRight, Crosshair, Eraser, GraduationCap, Info, LayoutTemplate, Palette,
-  PanelRight, RotateCcw, Settings, SlidersHorizontal, Sparkles, Sun,
+  PanelRight, RotateCcw, SlidersHorizontal, Sparkles, Sun,
 } from 'lucide-react';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
-import { openSettings } from '@/lib/settings/open-settings';
 import { resetLayout } from '@/store/layoutReset';
 import { useViewerStore } from '@/store';
+import { BOOT_PREF_SETTINGS_COMMAND } from './surface-commands-boot';
 import type { SurfaceCommandContext, SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteOnly = ['palette'] as const;
@@ -159,12 +160,7 @@ export const WORKSPACE_SURFACE_COMMANDS = [
     category: 'Preferences', icon: Crosshair, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { useViewerStore.getState().toggleHoverHighlight(); },
   },
-  {
-    id: 'pref:settings', labelKey: 'commandPalette.pref.settings.label', ribbonLabelKey: 'ribbon.view.settings', ribbonTooltipKey: 'ribbon.view.settingsTooltip',
-    keywords: 'settings preferences options configure theme toolbar spacemouse',
-    category: 'Preferences', icon: Settings, surfaces: ['palette', 'ribbon', 'mobile'], enabled: alwaysEnabled,
-    run: () => { openSettings(); },
-  },
+  BOOT_PREF_SETTINGS_COMMAND,
   {
     id: 'learn:hub', labelKey: 'commandPalette.learn.hub.label',
     keywords: 'tour walkthrough learn tutorials help getting started onboarding sample demo project layer stack', detailKey: 'commandPalette.paths.learn', keywordsKey: 'commandPalette.paths.learn',

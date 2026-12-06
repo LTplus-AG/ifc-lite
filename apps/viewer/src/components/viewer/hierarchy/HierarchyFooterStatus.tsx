@@ -12,6 +12,7 @@
  * growing it for the new ARIA tree / keyboard-nav wiring).
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { Button } from '@/components/ui/button';
 import { FilterChip } from '@/components/ui/filter-chip';
 import { useTranslation } from '@/i18n';

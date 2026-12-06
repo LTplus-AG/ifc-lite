@@ -11,6 +11,7 @@
  * the workplane, or that the pointer is doing so (#9201).
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { useViewerStore } from '@/store';

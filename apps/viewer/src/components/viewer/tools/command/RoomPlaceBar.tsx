@@ -12,6 +12,8 @@
  * commits through the running command, so it is one undo step.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
+import '@/i18n/catalogues/room-layout.register';
 import { ArrowUpFromLine, RefreshCw, Wand2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

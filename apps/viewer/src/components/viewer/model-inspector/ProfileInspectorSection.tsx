@@ -16,6 +16,7 @@
  * Dimensions, not here.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { useMemo } from 'react';
 import type { ProfileSection, ProfileSectionType } from '@ifc-lite/create';
 import { profileSectionExtent } from '@ifc-lite/create';

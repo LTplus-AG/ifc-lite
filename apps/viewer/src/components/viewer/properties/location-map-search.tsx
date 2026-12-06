@@ -21,6 +21,7 @@
  * `SearchableSelect`.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useRef } from 'react';
 import { MapPin, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';

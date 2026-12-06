@@ -10,6 +10,7 @@
  * a `Select` via `FieldContext` rather than by cloning props onto it).
  */
 
+import '@/i18n/catalogues/property-editor.register';
 import { useState, useCallback, useMemo } from 'react';
 import { Ruler } from 'lucide-react';
 import { Button } from '@/components/ui/button';

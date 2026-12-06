@@ -2,14 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/properties.register';
 import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
 import { useViewerStore } from '@/store';
 /**
  * Property set display component with edit support.
  */
 
+import { Suspense } from 'react';
 import { Sparkles, PenLine, Building2 } from 'lucide-react';
-import { PropertyEditor, type PropertyEditScope } from '../PropertyEditor';
+import type { PropertyEditScope } from '../PropertyEditor';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Badge } from '@/components/ui/badge';
@@ -23,6 +26,10 @@ import { PropertySearchHighlight } from './PropertySearchHighlight';
 import { propertyDisplayValue } from './propertyDisplayValue';
 import { cn } from '@/lib/utils';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
+
+const PropertyEditor = lazyChunk(() =>
+  import('../PropertyEditor').then((m) => ({ default: m.PropertyEditor })),
+);
 
 export interface PropertySetCardProps {
   pset: PropertySet;
@@ -174,16 +181,18 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
                 {/* Property value - use PropertyEditor if editing enabled */}
                 {/* Search shows the converted display text so a value hit can be highlighted. */}
                 {editing && modelId && entityId ? (
-                  <PropertyEditor
-                    key={JSON.stringify([modelId, entityId, typeEditScope?.occurrenceId])}
-                    modelId={modelId}
-                    entityId={entityId}
-                    psetName={pset.name}
-                    propName={prop.name}
-                    currentValue={prop.value}
-                    currentType={prop.type as PropertyValueType | undefined}
-                    editScope={typeEditScope}
-                  />
+                  <Suspense fallback={<>{display.value}{unit && <span className="ml-1 text-muted-foreground">{unit}</span>}</>}>
+                    <PropertyEditor
+                      key={JSON.stringify([modelId, entityId, typeEditScope?.occurrenceId])}
+                      modelId={modelId}
+                      entityId={entityId}
+                      psetName={pset.name}
+                      propName={prop.name}
+                      currentValue={prop.value}
+                      currentType={prop.type as PropertyValueType | undefined}
+                      editScope={typeEditScope}
+                    />
+                  </Suspense>
                 ) : searchQuery ? <PropertySearchHighlight text={display.full} query={searchQuery} /> : <>
                   {display.value}
                   {unit && <span className="ml-1 text-muted-foreground">{unit}</span>}

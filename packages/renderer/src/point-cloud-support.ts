@@ -14,7 +14,7 @@
  * point-cloud API it always had.
  */
 
-import type { PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
+import type { PointCloudRenderOptions, PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
 import type { DeviationComputer } from './deviation/deviation-computer.js';
 import type { WebGPUDevice } from './device.js';
 import type { EdlPass } from './edl-pass.js';
@@ -52,4 +52,51 @@ export function pointCloudsUnavailableError(): Error {
     'Point clouds and scan deviation are not included in @ifc-lite/renderer/core. '
     + "Import Renderer from '@ifc-lite/renderer' to use them.",
   );
+}
+
+/**
+ * Materialise a `PointCloudRenderer` for a `Renderer` whose `init()` ran
+ * before `@ifc-lite/renderer` was dynamically imported, applying any render
+ * options configured before point-cloud support arrived.
+ */
+export function createLazyPointCloudRenderer(
+  device: WebGPUDevice,
+  pipeline: { getSampleCount(): number } | null,
+  hdrFormat: GPUTextureFormat | null,
+  deviceLost: boolean,
+  nextHandleId: number,
+  pendingOptions: PointCloudRenderOptions | null,
+): PointCloudRenderer {
+  const support = pointCloudSupport();
+  if (!support) throw pointCloudsUnavailableError();
+  if (deviceLost || !pipeline || !device.isInitialized()) {
+    throw new Error('Renderer not initialized. Call init() first.');
+  }
+  const pcr = support.createPointCloudRenderer(
+    device.getDevice(),
+    hdrFormat ?? device.getFormat(),
+    'depth24plus-stencil8',
+    pipeline.getSampleCount(),
+    nextHandleId,
+  );
+  if (pendingOptions) pcr.setOptions(pendingOptions);
+  return pcr;
+}
+
+/**
+ * Materialise and initialize a `DeviationComputer` for a `Renderer` whose
+ * constructor/init ran before `@ifc-lite/renderer` was dynamically imported.
+ */
+export function createLazyDeviationComputer(
+  device: WebGPUDevice,
+  pipeline: unknown,
+  deviceLost: boolean,
+): DeviationComputer {
+  const support = pointCloudSupport();
+  if (!support) throw pointCloudsUnavailableError();
+  const computer = support.createDeviationComputer();
+  if (!deviceLost && pipeline && device.isInitialized()) {
+    computer.init(device.getDevice());
+  }
+  return computer;
 }

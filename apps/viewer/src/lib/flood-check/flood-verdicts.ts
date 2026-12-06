@@ -11,6 +11,7 @@
  * still be affected.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import type { FloodCheckResult, Outcome } from '@ifc-lite/flood-check';
 import type { RGBA } from '@/store/slices/overlaySlice';
 

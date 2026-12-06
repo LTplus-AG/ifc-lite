@@ -14,6 +14,7 @@
  * topic and set `heading`/`submitLabel` to relabel the form (#1461).
  */
 
+import '@/i18n/catalogues/bcf.register';
 import React, { useCallback, useState } from 'react';
 import { X, Camera, RefreshCw, ImageOff } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

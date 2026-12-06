@@ -8,6 +8,8 @@
  * selected element's attributes and properties — and the bindings resolve
  * live in the preview. Image, chart and topic blocks pick their source.
  */
+import '@/i18n/catalogues/document.register';
+import '@/i18n/catalogues/validation.register';
 import { BlockTitleEditor } from './BlockTitleEditor';
 import { isRecordedChart } from '@/lib/charts/chart-source';
 import { SavedReportSource } from './SavedReportSource';

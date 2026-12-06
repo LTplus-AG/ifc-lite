@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/model-inspector.register';
+import '@/i18n/catalogues/property-editor.register';
 import { materialColour } from '@/lib/authoring/material-colour';
 import { readRelatedLists } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';

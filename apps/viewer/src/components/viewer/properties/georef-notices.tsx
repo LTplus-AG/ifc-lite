@@ -7,6 +7,7 @@
  * that file stays within its size budget.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { Globe } from 'lucide-react';
 import type { GeoreferenceInfo } from '@ifc-lite/parser';
 import { useTranslation } from '@/i18n';

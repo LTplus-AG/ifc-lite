@@ -20,6 +20,7 @@
  * there.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import React, { useCallback, useRef } from 'react';
 import { FileText, Layers, Palette, ScanLine } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';

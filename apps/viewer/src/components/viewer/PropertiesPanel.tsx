@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/properties.register';
+import '@/i18n/catalogues/properties-panel.register';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
@@ -10,8 +12,6 @@ import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useTranslation } from '@/i18n';
 import { Building2, Layers, FileText, Calculator, Tag, MousePointer2, PenLine, ChevronDown } from 'lucide-react';
-import { EditToolbar } from './PropertyEditor';
-import { GeometryEditCard } from './GeometryEditCard';
 import { ModelBadge } from './ModelBadge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -31,7 +31,6 @@ import { IfcQuery } from '@ifc-lite/query';
 import { extractClassificationsOnDemand, extractTypeEntityOwnProperties, extractGeoreferencingOnDemand, extractLengthUnitScale, ProjectUnits, taskProductExpressIds, taskProductGlobalIds, type IfcDataStore, type MaterialPsetGroup } from '@ifc-lite/parser';
 import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { EntityRef, FederatedModel } from '@/store/types';
-import { ZoneVolumeBreakdown } from './ZoneVolumeBreakdown';
 import type { ZoneSet } from '@/lib/zones';
 import { effectiveMaterials, effectiveMaterialProperties } from './properties/effectiveMaterials';
 import { useInheritedTypeQuantities } from './properties/useInheritedTypeQuantities';
@@ -42,19 +41,14 @@ import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';
 import { displayStoreyElevationMeters } from '@/lib/geo/storey-elevation';
 import { useRenderFrameOffsets } from '@/hooks/useRenderFrameOffsets';
 import { PropertySetCard } from './properties/PropertySetCard';
-import { FloodExposureCard } from './properties/FloodExposureCard';
 import { EditedQuantitiesSwitch, QuantitySetCard } from './properties/QuantitySetCard';
-import { SweptDiskInspection } from './properties/SweptDiskInspection';
-import { ExtrusionInspection } from './properties/ExtrusionInspection';
 import { ModelMetadataPanel } from './properties/ModelMetadataPanel';
 import { useInspectTiming } from './properties/useInspectTiming';
 import { useLandXmlSourceInspector } from './properties/useLandXmlSourceInspector';
 import { ClassificationCard } from './properties/ClassificationCard';
 import { MaterialCard } from './properties/MaterialCard';
-import { MaterialTotalsPanel } from './properties/MaterialTotalsPanel';
 import { ScheduleCard } from './properties/ScheduleCard';
 import { structuralCardSubject } from './properties/selectedStructuralMember';
-import { TaskEditCard } from './properties/TaskEditCard';
 import { DocumentCard } from './properties/DocumentCard';
 import { effectiveDocuments } from './properties/effectiveDocuments';
 import { RelationshipsCard } from './properties/RelationshipsCard';
@@ -62,9 +56,7 @@ import { SpatialLocationBadge } from './properties/SpatialLocationBadge';
 import { PresentationLayersSection } from './properties/PresentationLayersSection';
 import { AssemblyBadge } from './properties/AssemblyBadge';
 import type { PropertySet, QuantitySet } from './properties/encodingUtils';
-import { BsddCard } from './properties/BsddCard';
 import { isFeatureEnabled } from '@/lib/features';
-import { RawStepCard } from './properties/RawStepCard';
 import { TriangleCountRow } from './properties/TriangleCountRow';
 import { EntityHeader } from './properties/EntityHeader';
 import { UnitDisplayControl } from './properties/UnitDisplayControl';
@@ -91,8 +83,18 @@ import { SelectionSummaryPanel } from './properties/SelectionSummaryPanel';
 import { AssistantAction } from './assistant/AssistantAction';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 
-// Loaded on the first structural selection: it is not entry-chunk weight (#9668).
+// Loaded on demand so specialized inspectors stay off the boot path (#9668).
 const StructuralCard = lazyChunk(() => import('./properties/StructuralCard').then((m) => ({ default: m.StructuralCard })));
+const EditToolbar = lazyChunk(() => import('./PropertyEditor').then((m) => ({ default: m.EditToolbar })));
+const GeometryEditCard = lazyChunk(() => import('./GeometryEditCard').then((m) => ({ default: m.GeometryEditCard })));
+const ZoneVolumeBreakdown = lazyChunk(() => import('./ZoneVolumeBreakdown').then((m) => ({ default: m.ZoneVolumeBreakdown })));
+const FloodExposureCard = lazyChunk(() => import('./properties/FloodExposureCard').then((m) => ({ default: m.FloodExposureCard })));
+const SweptDiskInspection = lazyChunk(() => import('./properties/SweptDiskInspection').then((m) => ({ default: m.SweptDiskInspection })));
+const ExtrusionInspection = lazyChunk(() => import('./properties/ExtrusionInspection').then((m) => ({ default: m.ExtrusionInspection })));
+const MaterialTotalsPanel = lazyChunk(() => import('./properties/MaterialTotalsPanel').then((m) => ({ default: m.MaterialTotalsPanel })));
+const TaskEditCard = lazyChunk(() => import('./properties/TaskEditCard').then((m) => ({ default: m.TaskEditCard })));
+const BsddCard = lazyChunk(() => import('./properties/BsddCard').then((m) => ({ default: m.BsddCard })));
+const RawStepCard = lazyChunk(() => import('./properties/RawStepCard').then((m) => ({ default: m.RawStepCard })));
 
 export function PropertiesPanel() {
   const { t, locale } = useTranslation();
@@ -118,6 +120,7 @@ export function PropertiesPanel() {
   // the user has the merge-layers load setting active so they
   // understand the displayed solid is the aggregated representation.
   const mergeLayersActive = useViewerStore((s) => s.mergeLayers);
+  const hasFloodCheck = useViewerStore((s) => s.floodCheck !== null);
   const { query, ifcDataStore, geometryResult, models } = useIfc();
   const overlayAwareQuery = useMemo(() => createQueryAdapter(useViewerStore), []);
 
@@ -1076,7 +1079,7 @@ export function PropertiesPanel() {
   // Material selected from the "Materials" hierarchy tab — show the material's
   // own property sets plus quantities aggregated across all using elements.
   if (selectedMaterialId !== null && selectedEntity) {
-    return <MaterialTotalsPanel materialId={selectedMaterialId} modelId={selectedEntity.modelId} />;
+    return <Suspense fallback={null}><MaterialTotalsPanel materialId={selectedMaterialId} modelId={selectedEntity.modelId} /></Suspense>;
   }
 
   // Multi-entity selection (unified storeys) - render combined view
@@ -1251,7 +1254,7 @@ export function PropertiesPanel() {
                       element wholly inside one zone contributes its whole
                       volume to that zone and needs no clip to say so. */}
                   {item.straddles && selectedEntityId !== null && (
-                    <ZoneVolumeBreakdown
+                    <Suspense fallback={null}><ZoneVolumeBreakdown
                       zoneSet={item.zoneSet}
                       globalId={selectedEntityId}
                       quantitySets={renderedQuantitiesWithInheritedType}
@@ -1259,7 +1262,7 @@ export function PropertiesPanel() {
                       quantityUnitCoverage={quantityUnitContext}
                       projectUnits={renderedProjectUnits}
                       unitDisplayOverrides={unitDisplayOverrides}
-                    />
+                    /></Suspense>
                   )}
                 </div>
               ))}
@@ -1325,18 +1328,18 @@ export function PropertiesPanel() {
                 3D element. Other tabs (quantities / relationships / bSDD) still show entity content. */}
             {singleSelectedTaskGlobalId && (
               <div className="border-b border-border p-2">
-                <TaskEditCard taskGlobalId={singleSelectedTaskGlobalId} />
+                <Suspense fallback={null}><TaskEditCard taskGlobalId={singleSelectedTaskGlobalId} /></Suspense>
               </div>
             )}
             {/* Edit toolbar - only shown when edit mode is active */}
             {editMode && selectedEntity && (
               <div className="space-y-2 border-b border-border p-2">
-                {geometryEditMode && <GeometryEditCard
+                {geometryEditMode && <Suspense fallback={null}><GeometryEditCard
                   modelId={selectedEntity.modelId}
                   entityId={selectedEntity.expressId}
                   entityLabel={entityType ? `${entityType} #${selectedEntity.expressId}` : `#${selectedEntity.expressId}`}
-                />}
-                <EditToolbar
+                /></Suspense>}
+                <Suspense fallback={null}><EditToolbar
                   modelId={selectedEntity.modelId}
                   entityId={selectedEntity.expressId}
                   entityType={entityType}
@@ -1344,11 +1347,11 @@ export function PropertiesPanel() {
                   existingQtos={renderedQuantities.map(q => q.name)}
                   schemaVersion={activeDataStore?.schemaVersion}
                   inheritedFrom={inheritedFrom}
-                />
+                /></Suspense>
               </div>
             )}
             {/* A flood-check verdict, when this element was checked (a screening result, not in the model). */}
-            {selectedEntity && <FloodExposureCard modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} projectUnits={renderedProjectUnits} projectUnitsAvailable={quantityUnitContext.status !== 'unavailable'} />}
+            {hasFloodCheck && selectedEntity && <Suspense fallback={null}><FloodExposureCard modelId={selectedEntity.modelId} expressId={selectedEntity.expressId} projectUnits={renderedProjectUnits} projectUnitsAvailable={quantityUnitContext.status !== 'unavailable'} /></Suspense>}
             {foundOccurrence.length === 0 && foundInherited.length === 0 && foundMaterialProperties.length === 0
               && (findQuery ? !hasAssociationHits : (renderedClassifications.length === 0 && renderedMaterialInfos.length === 0
                 && renderedMaterialProperties.length === 0 && renderedDocuments.length === 0 && !documentData.membershipUnavailable
@@ -1506,9 +1509,9 @@ export function PropertiesPanel() {
           </TabsContent>
           <TabsContent value="quantities" className="m-0 p-0 overflow-hidden">
             {occurrenceQuantities.status === 'unavailable' ? <output className="block px-3 py-2 text-xs text-muted-foreground">{t('properties.panel.occurrenceUnavailable', { reason: occurrenceQuantities.reason ?? '' })}</output> : null}
-            <div className="p-2 empty:hidden"><SweptDiskInspection enabled={propertiesActiveTab === 'quantities'} /></div>
+            <div className="p-2 empty:hidden">{propertiesActiveTab === 'quantities' && <Suspense fallback={null}><SweptDiskInspection enabled /></Suspense>}</div>
             <EditedQuantitiesSwitch entity={selectedEntity} />
-            <div className="p-2 empty:hidden"><ExtrusionInspection enabled={propertiesActiveTab === 'quantities'} /></div>
+            <div className="p-2 empty:hidden">{propertiesActiveTab === 'quantities' && <Suspense fallback={null}><ExtrusionInspection enabled /></Suspense>}</div>
             {quantityUnitContext.status === 'unavailable' ? (
               <output className="block px-3 py-2 text-xs text-muted-foreground">{t('zonesPanel.volumeBreakdown.quantityUnitsUnavailable', { reason: quantityUnitContext.reason ?? 'unverified current data' })}</output>
             ) : null}
@@ -1532,8 +1535,8 @@ export function PropertiesPanel() {
             )}
           </TabsContent>
           <TabsContent value="bsdd" className="m-0 p-3 overflow-hidden">
-            {selectedEntity && (
-              <BsddCard
+            {propertiesActiveTab === 'bsdd' && selectedEntity && (
+              <Suspense fallback={null}><BsddCard
                 entityType={entityType}
                 modelId={selectedEntity.modelId}
                 entityId={selectedEntity.expressId}
@@ -1543,19 +1546,19 @@ export function PropertiesPanel() {
                 existingQuants={renderedExistingQuants}
                 existingAttributes={renderedExistingAttributeNames}
                 inheritedFrom={inheritedFrom}
-              />
+              /></Suspense>
             )}
           </TabsContent>
 
           <TabsContent value="raw-step" className="m-0 p-3 overflow-hidden">
             {selectedEntity ? (
-              <RawStepCard
+              propertiesActiveTab === 'raw-step' ? <Suspense fallback={null}><RawStepCard
                 modelId={selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId}
                 entityId={selectedEntity.expressId}
                 entityType={entityType}
                 dataStore={activeDataStore ?? null}
                 enableEditing={editMode}
-              />
+              /></Suspense> : null
             ) : (
               <p className="text-sm text-muted-foreground text-center py-8">
                 {t('properties.panel.selectEntityForRawStep')}

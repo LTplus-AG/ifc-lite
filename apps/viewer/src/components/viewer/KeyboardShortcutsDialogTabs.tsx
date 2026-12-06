@@ -10,6 +10,7 @@
  * before the split — this is a pure extraction.
  */
 
+import '@/i18n/catalogues/keyboard-shortcuts.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Package, ShieldCheck, ExternalLink } from 'lucide-react';

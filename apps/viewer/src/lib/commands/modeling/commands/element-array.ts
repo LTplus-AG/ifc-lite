@@ -17,6 +17,7 @@
  * transaction, so one undo step. The copies are selected.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { arrayCopyTransforms, type CopyTransform } from '@ifc-lite/create';
 import { ArrayBar } from '@/components/viewer/tools/command/ArrayBar';
 import type { TranslationKey } from '@/i18n';

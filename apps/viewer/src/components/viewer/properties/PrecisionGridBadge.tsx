@@ -13,6 +13,7 @@
  * re-render.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

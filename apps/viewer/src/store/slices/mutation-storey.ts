@@ -14,6 +14,7 @@
  * refused op never reaches the undo stack.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import {
   addStoreyInStore, applyStoreyDelete, applyStoreyLevelEdit, planStoreyDelete, planStoreyLevelEdit,
   readStoreyInventory, renameStoreyInStore, StoreyEditRefusedError,

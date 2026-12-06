@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup, click, render } from '@/test/render';
+import { waitFor, cleanup, click, render } from '@/test/render';
 import { useViewerStore, type RibbonTabId } from '@/store';
 import { RibbonToolbar } from './RibbonToolbar';
 import { SettingsDialogHost } from '../settings/SettingsDialog';
@@ -19,7 +19,7 @@ afterEach(() => {
 // #5857: the Settings entry must survive tab changes and ribbon collapse.
 for (const tab of ['home', 'view', 'file', 'elements', 'analyze', 'author'] satisfies RibbonTabId[]) {
   for (const collapsed of [false, true]) {
-    it(`opens Settings from ${tab} with the ribbon ${collapsed ? 'collapsed' : 'expanded'}`, () => {
+    it(`opens Settings from ${tab} with the ribbon ${collapsed ? 'collapsed' : 'expanded'}`, async () => {
       useViewerStore.setState({ ribbonTab: tab, ribbonCollapsed: collapsed });
       const toolbar = render(<><RibbonToolbar /><SettingsDialogHost /></>);
       const buttons = toolbar.querySelectorAll('[data-command-id="pref:settings"]');
@@ -29,7 +29,7 @@ for (const tab of ['home', 'view', 'file', 'elements', 'analyze', 'author'] sati
       click(buttons[0]);
       const dialog = document.querySelector('[data-settings-dialog]');
       assert.ok(dialog, 'the shared Settings dialog opens');
-      assert.ok(dialog.querySelector('#settings-theme'));
+      await waitFor(() => !!dialog.querySelector('#settings-theme'), 'General settings are ready');
     });
   }
 }

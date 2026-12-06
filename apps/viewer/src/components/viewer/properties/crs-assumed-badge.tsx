@@ -9,6 +9,7 @@
  * code or a name that does not resolve.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { Info } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';

@@ -5,6 +5,7 @@
 export { reportBlockSourceKind, validateIdsReportBlock } from '@ifc-lite/sdk/review';
 export type { IdsReportCheckSummary, IdsReportRuleSummary, IdsReportCardinality, IdsReportVariant, IdsReportBlock } from '@ifc-lite/sdk/review';
 
+import '@/i18n/catalogues/document.register';
 import { isUnmatchedSpecification } from '../validation/report-summary.js';
 import { reportBlockSourceKind, type IdsReportBlock, type IdsReportCheckSummary } from '@ifc-lite/sdk/review';
 import { boundedPassRate } from '@ifc-lite/ids';

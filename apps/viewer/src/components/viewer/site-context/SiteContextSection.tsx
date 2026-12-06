@@ -10,6 +10,7 @@
  * as its own federated model, toggled from the hierarchy like any model.
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { useEffect, useRef, useState } from 'react';
 import { Mountain, X } from 'lucide-react';
 import type { SiteContextLayerKind } from '@ifc-lite/site-context';

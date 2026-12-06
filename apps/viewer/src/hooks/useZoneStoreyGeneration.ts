@@ -23,7 +23,7 @@
 
 import { useViewerStore } from '@/store';
 import { elevationKey } from '@/components/viewer/hierarchy/treeDataBuilder';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { generateStoreyZones, type Zone, type StoreyInfo } from '../lib/zones/index.js';
 
 export type GenerateStoreyZonesResult =

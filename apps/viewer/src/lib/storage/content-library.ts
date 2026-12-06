@@ -5,6 +5,7 @@
 import { contentFailure, readContentRows, readDocumentRevisions, writeContent, type ContentFailure, type ContentRow } from './content-database.js';
 import { sameReportEvidence } from '../flow/report-provenance.js';
 import { migrateContent, LegacyMigrationFailure, type ContentDefinition } from './content-migration.js';
+import type { ContentKind } from './content-kinds.js';
 
 type ContentSaveState = 'saving' | 'saved' | ContentFailure;
 export interface ContentStatus {
@@ -18,17 +19,69 @@ export interface ContentCommitReceipt extends ContentRow { stagedPayload?: unkno
 const copyItemStatus = (items?: ContentStatus['items']): ContentStatus['items'] => Object.assign(Object.create(null), items);
 export const initialContentStatus = (): ContentStatus => ({ phase: 'loading', recovered: false, items: copyItemStatus() });
 
-const controllers = new Set<{ restore: () => Promise<boolean> }>();
+export interface ContentLibraryOptions {
+  /** Whether `activateContentLibraries()` (and post-boot creation) should initialize automatically. Default true. */
+  autoActivate?: boolean;
+  /** Optional custom activation hook (e.g. BCF outbox interrupted-write recovery). */
+  onActivate?: () => Promise<unknown>;
+  /** Whether to register in the global controller set (false when wrapped by a lazy proxy). Default true. */
+  register?: boolean;
+  /** Starting phase when hydrated lazily after a fast empty-store probe. */
+  initialPhase?: 'loading' | 'ready';
+  /** Starting recovered flag paired with `initialPhase: 'ready'`. */
+  initialRecovered?: boolean;
+}
+
+export interface RegisteredContentController {
+  kind: ContentKind;
+  autoActivate: boolean;
+  activate: () => Promise<unknown>;
+  refresh: () => Promise<unknown>;
+  restore: () => Promise<boolean>;
+}
+
+const controllers = new Set<RegisteredContentController>();
+let contentLibrariesActivated = false;
+
+export function registerContentController(controller: RegisteredContentController): void {
+  controllers.add(controller);
+  if (contentLibrariesActivated && controller.autoActivate) {
+    queueMicrotask(() => { void controller.activate(); });
+  }
+}
+
+export function isContentLibrariesActivated(): boolean {
+  return contentLibrariesActivated;
+}
+
 /** Reread every library controller created so far from IndexedDB, without naming each kind (#7370). */
 export function restoreContentLibraries(): Promise<boolean[]> {
   return Promise.all([...controllers].map(controller => controller.restore()));
 }
 
+/**
+ * Mark user-content boot active: initialize every auto-activating controller
+ * already registered and ensure any lazy feature library created later
+ * initializes as soon as its module loads.
+ */
+export function activateContentLibraries(): Promise<unknown[]> {
+  contentLibrariesActivated = true;
+  return Promise.all([...controllers].filter(c => c.autoActivate).map(c => c.activate()));
+}
+
+/** Refresh loaded library controllers (all kinds, or one specific kind). */
+export function refreshLoadedContentLibraries(kind?: ContentKind): Promise<unknown[]> {
+  const targets = kind ? [...controllers].filter(c => c.kind === kind) : [...controllers];
+  return Promise.all(targets.map(c => c.refresh()));
+}
+
 /** One controller per store slice: edits stay visible before hydration and on refusal.
  * Per-item queues prevent old commits clearing newer drafts; transactions check other tabs. */
 export function createContentLibrary<T extends { id: string }>(definition: ContentDefinition<T>,
-  read: () => T[], publish: (entries: T[], status: ContentStatus) => void) {
-  let status = initialContentStatus();
+  read: () => T[], publish: (entries: T[], status: ContentStatus) => void, options?: ContentLibraryOptions) {
+  let status: ContentStatus = options?.initialPhase === 'ready'
+    ? { phase: 'ready', recovered: options.initialRecovered === true, items: copyItemStatus() }
+    : initialContentStatus();
   let opening: Promise<boolean> | null = null;
   const revisions = new Map<string, number>();
   const dirty = new Map<string, T | null>();
@@ -299,6 +352,10 @@ export function createContentLibrary<T extends { id: string }>(definition: Conte
     } catch (error) { contentFailure(error); return false; }
   };
   const controller = { initialize, put, retry, refresh, stage, restore, cancelDeletion };
-  controllers.add(controller);
+  if (options?.register !== false) {
+    const autoActivate = options?.autoActivate !== false;
+    const activate = () => (options?.onActivate ? options.onActivate() : initialize());
+    registerContentController({ kind: definition.kind, autoActivate, activate, refresh, restore });
+  }
   return controller;
 }

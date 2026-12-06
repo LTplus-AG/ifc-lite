@@ -16,6 +16,7 @@
  * it; the 2D plan paints the same shapes (`SnapHudShapes`). Overlay tokens only.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { useViewerStore } from '@/store';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useTranslation } from '@/i18n';

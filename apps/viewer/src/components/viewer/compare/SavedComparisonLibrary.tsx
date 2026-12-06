@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Completed reports remain reviewable without reattaching historical renderer ids (#6506). */
+import '@/i18n/catalogues/compare.register';
+import '@/i18n/catalogues/document.register';
 import { ReportDeletionPreview } from '../ReportDeletionPreview';
 import { SavedComparisonHistoryNotice } from './SavedComparisonHistoryNotice';
 import { analysisStampOf, useAnalysisStaleness } from '@/hooks/useAnalysisStaleness';

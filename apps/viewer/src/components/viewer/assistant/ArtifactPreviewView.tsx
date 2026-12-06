@@ -4,6 +4,7 @@
 
 /** The native engine's answer to an artifact proposal: population per model, denominators, legend or buckets, sample rows. */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { CapturedScopeSummary } from '../result/CapturedScopeControl';
 import { artifactCapturedScope } from '@/lib/assistant/artifacts/preview-shared';
 

@@ -8,6 +8,7 @@
  * dialog loads on first open (`ClashSavedReportsDialogContent`).
  */
 
+import '@/i18n/catalogues/clash.register';
 import { useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { Save } from 'lucide-react';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';

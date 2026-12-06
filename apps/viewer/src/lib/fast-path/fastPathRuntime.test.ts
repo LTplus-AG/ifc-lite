@@ -13,6 +13,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryMeshingSettings, StreamingGeometryEvent } from '@ifc-lite/geometry';
+import { diffCounters, perfCounters } from '@ifc-lite/load-trace';
 import type { PickStartContext, PickStarter } from '@/hooks/ingest/pickStart';
 import type { FastClaim, FastGeometryRun } from '@/hooks/ingest/fastPath';
 import type { FastPathDeps } from './fastPathRuntime';
@@ -39,14 +40,19 @@ const SETTINGS: GeometryMeshingSettings = {
 const PRIMARY: FastClaim = { target: 'primary', sourceIsFile: true, compactRecords: false };
 
 /** A worker stand-in. Like a real one, it never delivers anything after terminate(). */
-class FakeWorker {
+class FakeWorker extends EventTarget {
   posted: Array<Record<string, unknown>> = [];
   terminated = false;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   postMessage(message: Record<string, unknown>): void { this.posted.push(message); }
   terminate(): void { this.terminated = true; }
-  reply(data: unknown): void { if (!this.terminated) this.onmessage?.({ data } as MessageEvent); }
+  reply(data: unknown): void {
+    if (this.terminated) return;
+    const event = new MessageEvent('message', { data });
+    this.dispatchEvent(event);
+    this.onmessage?.(event);
+  }
 }
 
 /** A controllable host: idle callbacks, timers, visibility, input and loading are all driven by the test. */
@@ -316,6 +322,30 @@ describe('fast path runtime', () => {
     assert.deepEqual((await out).map((e) => e.type), ['start', 'batch', 'unitRefused', 'complete']);
     assert.equal(w.terminated, true, 'one run per worker');
     rt.stop();
+  });
+
+  it('counts the claimed geometry worker messages and excludes prewarm (#12927)', async () => {
+    perfCounters.enable();
+    const h = host();
+    const runtime = createFastPathRuntime(h.deps)!;
+    const before = perfCounters.read();
+    try {
+      await ready(h);
+      const file = ifc();
+      h.pick({ file });
+      const run = h.claim(file);
+      assert.ok(run);
+      const worker = h.workers[0];
+      worker.reply({ type: 'event', event: ev('start') });
+      worker.reply({ type: 'event', event: ev('complete') });
+      worker.reply({ type: 'end' });
+      await collect(run.events);
+      const counts = diffCounters(perfCounters.read(), before);
+      assert.equal(counts['msg.geometry.out.count'], 1, 'one run message');
+      assert.equal(counts['msg.geometry.in.count'], 3, 'two stream events and the terminal message');
+    } finally {
+      runtime.stop();
+    }
   });
 
   it('a run with no first event within the deadline fails (the worker died); once events flow there is no deadline', async () => {

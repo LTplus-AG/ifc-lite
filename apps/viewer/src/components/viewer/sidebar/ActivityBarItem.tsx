@@ -21,6 +21,8 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { getPanelDef, type WorkspacePanelId } from '@/lib/panels/registry';
 import { activityAnchor, tourAnchor } from '@/lib/tours/anchors';
+import { preloadDeferredPanel } from '@/lib/panels/deferred-panel-modules';
+import { captureUnavailableChunk } from '@/lib/lazy-chunk';
 
 type PanelLocation = 'docked' | 'floating' | 'popped' | 'closed';
 
@@ -81,6 +83,10 @@ export function ActivityBarItem({
           onDragEnd={onDragEnd}
           onDragOver={onDragOver}
           onDrop={onDrop}
+          onPointerEnter={() => {
+            if (customizing || quiet || open) return;
+            void preloadDeferredPanel(id).catch((error: unknown) => captureUnavailableChunk(error));
+          }}
           onClick={onActivate}
           className={cn(
             // `shrink-0`: the rail is a `flex flex-col` with more icons than

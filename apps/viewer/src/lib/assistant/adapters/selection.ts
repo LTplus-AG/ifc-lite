@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/i18n/catalogues/assistant-lazy.register';
 import { gatherProvedVolumes, type ProvedVolumes } from '@/hooks/useZoneApportionment';
 import { nativeStructuralTransportEvidence } from '@/lib/actions/structural-graph-evidence';
 import { groupTransportBudget, nativeGroupTransportEvidence } from '@/lib/actions/group-lifecycle-evidence';

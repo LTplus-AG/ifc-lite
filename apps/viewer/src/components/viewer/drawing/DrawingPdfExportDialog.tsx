@@ -19,6 +19,7 @@
  * than offering controls that would do nothing.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { useId, useState } from 'react';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,

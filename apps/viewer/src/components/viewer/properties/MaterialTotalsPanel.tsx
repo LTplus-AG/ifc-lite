@@ -15,6 +15,7 @@
  * material's total can exceed the model volume for such elements.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useMemo } from 'react';
 import { Layers, Calculator, Boxes, Info } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';

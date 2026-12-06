@@ -11,6 +11,7 @@
  * Bottom-strip panel like Schedule and Lists (`lib/panels/bottom-panels`).
  * Dashboards persist in localStorage; the first open seeds "Model overview".
  */
+import '@/i18n/catalogues/charts.register';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Plus } from 'lucide-react';
 import { chartElementFilterKey } from '@/lib/charts/source-filter';

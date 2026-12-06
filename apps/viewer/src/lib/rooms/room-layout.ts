@@ -7,6 +7,7 @@ import { SpacePlateHandle } from '@ifc-lite/wasm';
 import { flattenRoomRects, readFaces, applyLayoutOp, filterRoomFaces, type LayoutOp, type LayoutFace, type RoomPlate } from '../../../../../packages/create/src/in-store/room-layout-core.js';
 import { RoomLayoutCache, roomWallsSignature } from '../../../../../packages/create/src/in-store/room-layout-cache.js';
 import { DEFAULT_ROOM_CREATION } from './room-creation-options';
+import { registerRoomLayoutClearer } from './room-layout-cache-hook';
 import type { ViewerState } from '@/store';
 import type { Pt } from '@/lib/rooms/plate-geometry';
 export { readFaces, applyLayoutOp, type LayoutFace, type LayoutOp } from '../../../../../packages/create/src/in-store/room-layout-core.js';
@@ -37,4 +38,5 @@ export function fileLayout(s: ViewerState, modelId: string, storeyId: number, we
   cache.file(modelId, storeyId, weld, undoHead(s, modelId), walls, plate, faces);
 }
 export const clearModelLayouts = (modelId: string) => cache.clearModel(modelId);
+registerRoomLayoutClearer(clearModelLayouts);
 export const clearRoomLayouts = () => cache.clear();

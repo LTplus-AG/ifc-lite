@@ -13,7 +13,7 @@
 
 import { useCallback } from 'react';
 import { formatBundleForPrompt } from '@ifc-lite/extensions';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import * as toastText from '@/components/extensions/toast-helpers';

@@ -6,6 +6,7 @@
  * Quantity set display component for IFC element quantities.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { QuantitySet } from './encodingUtils';

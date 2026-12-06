@@ -63,7 +63,7 @@ import { SCRIPT_TEMPLATES } from '@/lib/scripts/templates';
 import { CodeEditor } from './CodeEditor';
 import { ChatPanel } from './ChatPanel';
 import { PromoteToolDialog } from '@/components/extensions/PromoteToolDialog';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import type { LogEntry } from '@/store/slices/scriptSlice';
 import { useScriptState, formatLogArgs } from './scriptPanelState';
 import { AssistantAction } from './assistant/AssistantAction';

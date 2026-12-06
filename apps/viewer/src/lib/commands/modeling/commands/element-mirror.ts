@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 
+import '@/i18n/catalogues/modeling-command.register';
 import { commitElementMirror } from '@/lib/element-transform/commit';
 import { MirrorBar } from '@/components/viewer/tools/command/MirrorBar';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';

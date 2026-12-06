@@ -32,6 +32,7 @@
  * controlled variant (#5848), like every other registered export dialog.
  */
 
+import '@/i18n/catalogues/misc-panels-a.register';
 import { useCallback } from 'react';
 import { Download } from 'lucide-react';
 import { useTranslation } from '@/i18n';

@@ -9,6 +9,7 @@
  * and the preview.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { Ruler } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { useTranslation } from '@/i18n';

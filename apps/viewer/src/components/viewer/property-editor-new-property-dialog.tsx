@@ -17,6 +17,7 @@
  * name" toggle button beside the one label used by both branches.
  */
 
+import '@/i18n/catalogues/property-editor.register';
 import { useState, useCallback, useMemo } from 'react';
 import { BookOpen, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';

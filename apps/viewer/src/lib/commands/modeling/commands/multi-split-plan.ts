@@ -16,6 +16,7 @@
  * composed by the command; nothing here writes to the store.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { resolve as translate } from '@/i18n/registry';
 import type { TranslationKey } from '@/i18n';
 import { toGlobalIdFromModels } from '@/store/globalId';

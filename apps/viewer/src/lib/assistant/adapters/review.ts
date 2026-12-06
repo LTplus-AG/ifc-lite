@@ -10,6 +10,7 @@
  * outside the viewer store, so `subscribe` lets an open picker follow it.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useReviewAssistantCard } from '../../review/assistant-state';
 import { unavailableCapture, type EvidenceAdapter } from './types';
 

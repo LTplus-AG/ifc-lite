@@ -20,6 +20,7 @@
  * clickable; the row also never swaps host element type on `editing`.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { useState, useCallback, useMemo, useRef, useEffect, useId } from 'react';
 import { Check, X, PenLine } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';

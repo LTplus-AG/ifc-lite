@@ -5,7 +5,10 @@
 /** Registry-backed ribbon controls. Callers supply host inputs; the table owns execution. */
 import { forwardRef, type MouseEvent } from 'react';
 import { useTranslation } from '@/i18n';
-import { surfaceCommand, type SurfaceCommandContext, type SurfaceCommandDefinition, type SurfaceCommandId } from '../surface-command-registry';
+import '../surface-commands-boot';
+import { lookupSurfaceCommand } from '../surface-command-lookup';
+import type { SurfaceCommandId } from '../surface-command-registry';
+import type { SurfaceCommandContext, SurfaceCommandDefinition } from '../surface-command-types';
 import { runSurfaceCommand } from '../surface-command-run';
 import { isSurfaceCommandAvailable } from '../surface-command-features';
 import { RibbonContentLargeButton, RibbonContentSmallButton, type RibbonContentButtonProps } from './primitives';
@@ -29,7 +32,7 @@ export type RibbonCommandButtonProps = Omit<
 
 function useRibbonCommandPresentation(commandId: SurfaceCommandId) {
   const { t } = useTranslation();
-  const command = surfaceCommand(commandId, 'ribbon');
+  const command = lookupSurfaceCommand(commandId, 'ribbon');
   return {
     command,
     label: t(command.ribbonLabelKey ?? command.labelKey),

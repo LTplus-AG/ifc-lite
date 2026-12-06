@@ -9,6 +9,7 @@
  * for the canvas, but simpler (no code-editor dialog, no lacing).
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import { FlowFilesField } from './FlowFilesField';
 import type { EntityData } from '@ifc-lite/sdk';
 import { useTranslation } from '@/i18n/useTranslation';

@@ -18,6 +18,7 @@
  * (`clearDrawing2D` leaves markup alone), so the per-row section is unknown.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { ViewerState } from '@/store';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 

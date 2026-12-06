@@ -44,16 +44,8 @@ import { BrowserTrackingStore } from '@/lib/flow/persistence.js';
 import { clearPlayerValuesByIdPrefix } from '@/lib/flow/player-values.js';
 import { parseFlowDocument, validateFlowWiring, type FlowDocument, type NodeRegistry } from '@ifc-lite/flow';
 
-/** Prefix that marks a flow document id as extension-owned, read-only. */
-export const CONTRIBUTED_FLOW_PREFIX = 'ext:';
-
-export function contributedFlowId(extensionId: string, graphId: string): string {
-  return `${CONTRIBUTED_FLOW_PREFIX}${extensionId}:${graphId}`;
-}
-
-export function isContributedFlowId(id: string): boolean {
-  return id.startsWith(CONTRIBUTED_FLOW_PREFIX);
-}
+import { contributedFlowId } from './contributed-flow-id.js';
+export { CONTRIBUTED_FLOW_PREFIX, contributedFlowId, isContributedFlowId } from './contributed-flow-id.js';
 
 /** A flow graph resolved from an installed extension's `contributes.flows`. */
 export interface ContributedFlow {

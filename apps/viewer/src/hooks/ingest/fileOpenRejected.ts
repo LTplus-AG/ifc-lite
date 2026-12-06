@@ -4,7 +4,7 @@
 
 import { toast } from '@/components/ui/toast';
 import { trackUiEvent } from '@/lib/analytics';
-import { splitDxfFiles } from './dxfIngest';
+import { splitDxfFiles } from './dxfSniff';
 import { describeUnsupportedFormat } from './unsupportedFormat';
 
 /**

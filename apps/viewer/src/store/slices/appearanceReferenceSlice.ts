@@ -6,7 +6,7 @@ import { transientMutationDenialReason } from '../mutation-permission.js';
 import type { StateCreator } from 'zustand';
 import type { ViewerState } from '../index.js';
 import { defineSliceTeardown } from '../teardown.js';
-import { placementFrameKey } from '@/lib/model-placement/persistence.js';
+import { resolvePlacementFrameKey } from '@/lib/model-placement/frame-key-hook.js';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
 import { createReferenceLeases } from '@/lib/appearance/references/leases.js';
 import { LockedAppearanceReferenceError, parseReferences, serializeReferences } from '@/lib/appearance/references/persistence.js';
@@ -78,7 +78,7 @@ export const createAppearanceReferenceSlice: StateCreator<ViewerState, [], [], A
     selectAppearanceReference(id) { if (id !== null) required(id); set({ selectedAppearanceReferenceId: id }); },
     addAppearanceReference(input) {
       const record = ownReference(input), state = get();
-      if (record.frameKey !== placementFrameKey(state)) throw new Error('The drawing reference coordinate frame differs from this workspace.');
+      if (record.frameKey !== resolvePlacementFrameKey(state)) throw new Error('The drawing reference coordinate frame differs from this workspace.');
       if (!appearanceAssets.get(record.assetId)) throw new Error('The drawing image is unavailable. Relink its original image first.');
       if (state.appearanceReferences.has(record.id)) throw new Error('The drawing reference already exists.');
       if (state.appearanceReferences.size >= MAX_REFERENCES) throw new Error('The workspace drawing reference limit was reached.');
@@ -88,7 +88,7 @@ export const createAppearanceReferenceSlice: StateCreator<ViewerState, [], [], A
       if (required(id).locked) throw new Error('Unlock the drawing reference before replacing it.');
       const record = ownReference(input);
       if (record.id !== id) throw new Error('A replacement must keep the drawing reference identifier.');
-      if (record.frameKey !== placementFrameKey(get())) throw new Error('The drawing reference coordinate frame differs from this workspace.');
+      if (record.frameKey !== resolvePlacementFrameKey(get())) throw new Error('The drawing reference coordinate frame differs from this workspace.');
       if (!appearanceAssets.get(record.assetId)) throw new Error('The replacement drawing image is unavailable.');
       publish(new Map(get().appearanceReferences).set(id, record));
     },
@@ -101,7 +101,7 @@ export const createAppearanceReferenceSlice: StateCreator<ViewerState, [], [], A
       }
       const record = ownReference({ ...before, ...patch, id, sourceId: before.sourceId, assetId: before.assetId, pdf: before.pdf });
       const unlocking = before.locked && patch.locked === false && Object.keys(patch).length === 1;
-      if (record.frameKey !== placementFrameKey(get()) && !unlocking) throw new Error('The drawing reference coordinate frame differs from this workspace.');
+      if (record.frameKey !== resolvePlacementFrameKey(get()) && !unlocking) throw new Error('The drawing reference coordinate frame differs from this workspace.');
       publish(new Map(get().appearanceReferences).set(id, record));
     },
     removeAppearanceReference(id) {
@@ -124,9 +124,9 @@ export const createAppearanceReferenceSlice: StateCreator<ViewerState, [], [], A
           ? state.selectedAppearanceReferenceId : null };
       leases.sync({ ...patch, appearanceSources: get().appearanceSources }); set(patch);
     },
-    exportAppearanceReferences: () => serializeReferences(get().appearanceReferences, placementFrameKey(get())),
+    exportAppearanceReferences: () => serializeReferences(get().appearanceReferences, resolvePlacementFrameKey(get())),
     importAppearanceReferences(text, decode = parseReferences) {
-      const records = decode(text, placementFrameKey(get()));
+      const records = decode(text, resolvePlacementFrameKey(get()));
       // Import replaces registrations atomically, but never silently moves or
       // deletes a locked reference. Missing assets remain in the restored list.
       for (const [id, record] of get().appearanceReferences) if (record.locked

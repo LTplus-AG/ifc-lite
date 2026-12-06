@@ -15,6 +15,7 @@
  * selection kept, ready for the next edit.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { ElementMovePlan, ElementMoveScene } from '@/components/viewer/tools/command/ElementMoveLayers';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { commitElementTransform } from '@/lib/element-transform/commit';

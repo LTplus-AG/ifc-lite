@@ -10,6 +10,7 @@
  * is dispatched automatically.
  */
 
+import '@/i18n/catalogues/semantic-assist.register';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { IFCVersion } from '@ifc-lite/ids';

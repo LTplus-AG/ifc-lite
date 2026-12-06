@@ -19,6 +19,7 @@
  *    listed models, hide the rest, in one store write.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { useMemo } from 'react';
 import { Eye, FileBox, Tag } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';

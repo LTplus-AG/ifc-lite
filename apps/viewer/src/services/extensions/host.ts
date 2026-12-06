@@ -65,7 +65,6 @@ import { FlavorService } from './flavor-service.js';
 import { runExtensionCommand } from './host-commands.js';
 import { runExtensionExporter, type ExporterOutput } from './host-exporters.js';
 import { forgetContributedFlowState, resolveFlowContributions, type ResolveFlowContributionsResult } from './host-flows.js';
-import { flowRegistry } from '@/lib/flow/runner.js';
 import {
   installFromBytes,
   previewBundleBytes,
@@ -363,7 +362,10 @@ export class ExtensionHostService {
    * needs.
    */
   async listContributedFlows(): Promise<ResolveFlowContributionsResult> {
-    const records = await this.storage.listExtensions();
+    const [records, { flowRegistry }] = await Promise.all([
+      this.storage.listExtensions(),
+      import('@/lib/flow/runner.js'),
+    ]);
     return resolveFlowContributions({ loader: this.loader }, records, flowRegistry());
   }
 

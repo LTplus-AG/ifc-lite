@@ -14,7 +14,7 @@ import { usePdfAppearanceSource } from './usePdfAppearanceSource.js';
 import { prepareNativeAppearancePlan, stageNativeAppearancePreview } from '@/lib/appearance/prepare-native-preview';
 import { prepareAppearanceSnapshot, type AppearanceSnapshot } from '@/lib/appearance/snapshot.js';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
 import { appearanceOwners, appearanceScope } from '@/lib/appearance/scope.js';
 import { DEFAULT_APPEARANCE_SETTINGS } from '@/lib/appearance/settings.js';

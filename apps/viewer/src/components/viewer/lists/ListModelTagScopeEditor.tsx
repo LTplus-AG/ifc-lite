@@ -18,6 +18,7 @@
  * locally instead (`RUNS_OVER_KEY`), independent of that helper.
  */
 
+import '@/i18n/catalogues/lists.register';
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { ListModelTagScope } from '@ifc-lite/lists';

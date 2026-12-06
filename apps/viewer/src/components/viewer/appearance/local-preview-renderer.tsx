@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Renderer } from '@ifc-lite/renderer';
+import { Renderer } from '@ifc-lite/renderer/core';
 import { capturePointer } from '@/lib/pointer-capture';
 import { wheelDeltaPx } from '@/lib/navigation/wheel-input.js';
 

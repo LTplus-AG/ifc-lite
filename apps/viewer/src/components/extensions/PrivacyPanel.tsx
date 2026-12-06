@@ -19,6 +19,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §7.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Download, Eraser, ScrollText, Save, Shield } from 'lucide-react';
@@ -33,7 +34,7 @@ import {
 import { useViewerStore } from '@/store';
 import { downloadFile } from '@/lib/export/download';
 import { Button } from '@/components/ui/button';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { toast } from '@/components/ui/toast';
 import { useDialogs } from '@/components/ui/confirm-dialog';
 import { useTranslation } from '@/i18n';

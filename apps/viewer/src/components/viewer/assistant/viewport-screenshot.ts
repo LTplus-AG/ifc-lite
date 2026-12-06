@@ -13,7 +13,7 @@
  * chat's compression and failure policy.
  */
 
-import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalCanvas, getGlobalRenderer } from '@/lib/renderer-ref';
 import { resolveChatViewportScreenshot } from '../chat/chatViewportCapture';
 import { captureCompressedCanvasImage } from '../chat/executableCodeBlockHelpers';
 import { nextFrameOrTimeout } from '@/utils/frameWait';

@@ -25,6 +25,7 @@
  * instead of repeating `stale && 'opacity-60'` next to every one of them.
  */
 
+import '@/i18n/catalogues/analysis-panel.register';
 import { createContext, useContext, type HTMLAttributes, type ReactNode } from 'react';
 import { useAssistantAction } from '../assistant/AssistantAction';
 import { Eraser } from 'lucide-react';

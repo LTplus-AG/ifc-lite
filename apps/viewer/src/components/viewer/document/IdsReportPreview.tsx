@@ -8,6 +8,8 @@
  * (`compose-ids-report.ts`), as HTML — mirrors `ComposedPageItems.tsx`'s split
  * between "nothing to print" and rows.
  */
+import '@/i18n/catalogues/document.register';
+import '@/i18n/catalogues/validation.register';
 import { BlockHeading } from './BlockHeading';
 import { blockTitle } from '@/lib/document/block-title';
 import { idsBlockRequirementCheckRate, idsCheckBar, idsRequirementCheckRate, isUnmatchedIdsCheck, notCheckedIdsSpecifications, reportItemsCountKey, idsRequirementRing } from '@/lib/document/ids-report-types';

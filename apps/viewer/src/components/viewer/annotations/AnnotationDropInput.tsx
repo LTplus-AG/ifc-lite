@@ -19,6 +19,7 @@
  * canvas, not the whole window), all identical here.
  */
 
+import '@/i18n/catalogues/annotations.register';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';

@@ -14,6 +14,8 @@
  * geometry refusal it did not have.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
+import '@/i18n/catalogues/zones-panel.register';
 import type { ViewerState } from '@/store';
 import { nativeZoneEmissionTransport } from '@/lib/actions/zone-emission-evidence';
 import { currentZoneEvaluationIdentity } from '@/lib/zones/evaluation-owner';

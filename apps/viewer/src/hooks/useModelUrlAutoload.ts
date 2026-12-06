@@ -19,8 +19,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { useIfcLoader } from './useIfcLoader.js';
-import { useIfcFederation } from './useIfcFederation.js';
+import { preloadIfcLoaderRuntime, useIfcFederationLazy } from './ifcLoaderBridge.js';
 import { useWebGpuOpenGuard } from './useWebGpuOpenGuard';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
 import { showLoadError } from '@/lib/analytics';
@@ -32,7 +31,7 @@ import { pageUrlModelAllowed } from '@/lib/processed-model';
 export function useModelUrlAutoload(): void {
   // The loader and federation hooks subscribe to actions only; `useIfc()` also
   // subscribes to `models`, which re-rendered the whole viewer shell (#6232).
-  const { addModel } = useIfcFederation(useIfcLoader().loadFile);
+  const { addModel } = useIfcFederationLazy();
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
   const { t } = useTranslation();
   const autoloadDoneRef = useRef(false);
@@ -49,6 +48,7 @@ export function useModelUrlAutoload(): void {
   }
 
   useEffect(() => {
+    if (sourceRef.current?.modelUrl) preloadIfcLoaderRuntime();
     // `useWebGPU`'s adapter probe is async; wait for it to settle so the
     // guard below gets a definitive answer instead of racing it (the effect
     // re-runs once `webgpu.checking` flips).

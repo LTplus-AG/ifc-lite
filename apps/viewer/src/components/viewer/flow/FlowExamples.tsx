@@ -11,6 +11,7 @@
  * user with no saved graph sees.
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import type { FlowDocument } from '@ifc-lite/flow';
 import { useTranslation } from '@/i18n/useTranslation';
 import { flowExamples } from '@/lib/flow/examples';

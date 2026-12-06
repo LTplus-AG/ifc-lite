@@ -11,6 +11,7 @@
  * outgoing actions.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { FilePlus, GitMerge } from 'lucide-react';
 import type { UnpackedFlavor } from '@ifc-lite/extensions';
 import { Button } from '@/components/ui/button';

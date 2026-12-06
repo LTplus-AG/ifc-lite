@@ -9,6 +9,7 @@
  * (`addGeoref`) lands here as well as on the empty state's add row (#10647).
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { useRef } from 'react';
 import { MapPin, Search } from 'lucide-react';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';

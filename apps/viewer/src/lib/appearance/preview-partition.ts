@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
-import { equivalentAppearanceGeometry, invertAppearancePartition, validateAppearancePartition } from '@ifc-lite/renderer';
+import { equivalentAppearanceGeometry, invertAppearancePartition, validateAppearancePartition } from '@ifc-lite/renderer/core';
 import type { AppearanceChange, AppearancePartition } from '@ifc-lite/renderer';
 import type { AppearancePlan } from './planner-types.js';
 import type { AppearancePreviewImage, AppearancePreviewParts } from './preview.js';

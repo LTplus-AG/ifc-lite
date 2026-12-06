@@ -3,24 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { createContext, useContext, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { useValidationSourceChoice } from '@/lib/validation/validation-source-choice';
-import { captureEvidence, type AssistantSource } from '@/lib/assistant/evidence';
-import { adapterFor, panelSource } from '@/lib/assistant/adapters/registry';
-import { replaceEvidence } from '@/lib/assistant/conversation';
-import { openAssistant } from '@/lib/assistant/placement';
-import type { WorkspacePanelId } from '@/lib/panels/registry';
+import type { AssistantSource } from '@/lib/assistant/sources';
+import { launchAssistantForSource, resolvePanelSource } from '@/lib/assistant/panel-source';
+import { useAssistantSourcePanel } from './assistant-source-context';
 
-const PanelContext = createContext<WorkspacePanelId | null>(null);
-/** Supplies the hosting panel id; the adapter register decides which source it discusses. */
-export function AssistantSourceContext({ panel, children }: { panel: WorkspacePanelId; children: ReactNode }) {
-  return <PanelContext.Provider value={panel}>{children}</PanelContext.Provider>;
-}
+export { AssistantSourceContext } from './assistant-source-context';
 
 /**
  * Discuss with AI for the panel's current source, or for an explicit `source`
@@ -34,21 +27,17 @@ export function AssistantAction({ source, labelKey = 'assistant.explain' }: { so
 
 /** The same action as a shared panel header entry (`PanelHeader`); null while the panel has no source to discuss. */
 export function useAssistantAction({ source: explicit, labelKey = 'assistant.explain' }: { source?: AssistantSource; labelKey?: TranslationKey } = {}): PanelHeaderAction | null {
-  const panel = useContext(PanelContext);
+  const panel = useAssistantSourcePanel();
   const { t } = useTranslation();
   // Subscribed so a Data validation side switch re-resolves the panel's subject.
   useValidationSourceChoice(s => s.choice);
-  const source = useViewerStore(s => explicit ?? panelSource(panel, s));
+  const source = useViewerStore(s => explicit ?? resolvePanelSource(panel, s));
   // Every panel's "Discuss with AI" entry comes through here, so this one check hides them all.
   if (!source || !isFeatureEnabled('ai.assistant')) return null;
   return {
     id: 'assistant',
     label: t(labelKey),
     icon: <Sparkles className="h-4 w-4" />,
-    onSelect: () => {
-      replaceEvidence(captureEvidence(source));
-      // The user's placement choice decides the host; the source panel stays visible or becomes the return target.
-      openAssistant(panel ?? adapterFor(source).panelIds[0]);
-    },
+    onSelect: () => launchAssistantForSource(source, panel),
   };
 }

@@ -26,7 +26,7 @@ import { AssistantAction } from './assistant/AssistantAction';
 import { ScanDetectionSection } from './scan-detection/ScanDetectionSection';
 import { applyPointCloudAlignmentToggle } from '@/hooks/ingest/pointCloudAlignment';
 import { syncPointCloudRenderFrame } from '@/hooks/ingest/pointCloudFrameSync';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 
 const COLOR_MODES: Array<{ value: PointColorModeUi; labelKey: TranslationKey; hintKey: TranslationKey }> = [
   { value: 'rgb',            labelKey: 'pointCloudPanel.colorMode.rgb.label',            hintKey: 'pointCloudPanel.colorMode.rgb.hint' },

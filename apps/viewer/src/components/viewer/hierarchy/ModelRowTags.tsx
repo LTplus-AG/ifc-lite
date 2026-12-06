@@ -11,6 +11,7 @@
  * Every click stops propagation: the row's own click toggles expansion.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tag } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';

@@ -7,6 +7,7 @@
  *  item opens a real scale/paper dialog (#5496) instead of exporting at the
  *  on-screen scale directly — everything else in the menu stays one click. */
 
+import '@/i18n/catalogues/section-2d.register';
 import { useState } from 'react';
 import { ChevronDown, Download, FileDown, FileText, Printer } from 'lucide-react';
 import type { DrawingSheet } from '@ifc-lite/drawing-2d';

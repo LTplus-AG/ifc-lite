@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { LayerGroupingControl } from './hierarchy/LayerGroupingControl';
 
 import { useState, useCallback, useRef, useMemo } from 'react';
@@ -19,7 +20,7 @@ import { useEntityListMultiSelect } from '@/hooks/useEntityListMultiSelect';
 import { Rule, activeGroupRules, type FilterRule } from '@ifc-lite/rules';
 import { toast } from '@/components/ui/toast';
 import { EmptyState } from '@/components/ui/empty-state';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { useSourceHost } from '@/services/sources/source-host-context';
 import { syncSourceModel } from '@/lib/sources/syncSourceModel';
 
 import { HIERARCHY_ROW_HEIGHT, type TreeNode } from './hierarchy/types';

@@ -18,6 +18,8 @@
  * quantity set's name.
  */
 
+import '@/i18n/catalogues/properties-panel.register';
+import '@/i18n/catalogues/zones-panel.register';
 import { useId, useMemo, useRef, useState } from 'react';
 import { Box, FileOutput, Sheet, Undo2 } from 'lucide-react';
 import { OccurrenceQuantityReadError } from '@ifc-lite/parser';

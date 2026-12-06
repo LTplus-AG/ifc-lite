@@ -32,9 +32,9 @@ import { headerFilesForNativeViewpoints } from './bcf/header-for-viewpoints';
 import { bcfWorldOffset, renderFrameBounds, topicToRenderFrame } from './bcf/viewpoint-world-frame';
 import { SectionRestoreSession } from './bcf/section-restore';
 import { applyCameraState } from './bcf/apply-camera-state';
-import { getGlobalRenderer, setGlobalRendererRef } from '../lib/renderer-ref.js';
+import { getGlobalCanvas, getGlobalRenderer, setGlobalRendererRef } from '../lib/renderer-ref.js';
 
-export { getGlobalRenderer, setGlobalRendererRef, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
+export { clearGlobalRefs, getGlobalCanvas, getGlobalRenderer, setGlobalCanvasRef, setGlobalRendererRef, subscribeGlobalRenderer } from '../lib/renderer-ref.js';
 
 // ============================================================================
 // Types
@@ -77,42 +77,6 @@ interface UseBCFResult {
 }
 
 // ============================================================================
-// Canvas Reference Store (module-level for cross-component access)
-// ============================================================================
-
-let globalCanvasRef: React.RefObject<HTMLCanvasElement | null> | null = null;
-/**
- * Set the global canvas reference (called by ViewportContainer)
- */
-export function setGlobalCanvasRef(ref: React.RefObject<HTMLCanvasElement | null>): void {
-  globalCanvasRef = ref;
-}
-
-/**
- * Get the live viewport canvas (for anything outside the viewport tree that
- * needs its CSS layout size, e.g. the to-scale PDF export deriving the scale
- * the viewport is currently displaying at, #2042).
- *
- * Read `clientHeight`/`clientWidth`, never `width`/`height`. The attributes are
- * the BACKING STORE size, which is conventionally `css * devicePixelRatio`, and
- * reading them for a physical-size derivation is wrong by exactly that ratio on
- * a Retina display. Since #5383 the renderer does scale this canvas's backing
- * store by the pixel ratio, so a caller that reached for `width` reports a
- * scale off by that ratio, and nothing about the resulting PDF looks wrong.
- */
-export function getGlobalCanvas(): HTMLCanvasElement | null {
-  return globalCanvasRef?.current ?? null;
-}
-
-/**
- * Clear the global references (called on unmount to prevent memory leaks)
- */
-export function clearGlobalRefs(): void {
-  globalCanvasRef = null;
-  setGlobalRendererRef(null);
-}
-
-// ============================================================================
 // Hook
 // ============================================================================
 
@@ -136,7 +100,7 @@ export function useBCF(options: UseBCFOptions = {}): UseBCFResult {
    * Get the canvas element (local ref or global)
    */
   const getCanvas = useCallback((): HTMLCanvasElement | null => {
-    return localCanvasRef.current?.current ?? globalCanvasRef?.current ?? null;
+    return localCanvasRef.current?.current ?? getGlobalCanvas();
   }, []);
 
   /**

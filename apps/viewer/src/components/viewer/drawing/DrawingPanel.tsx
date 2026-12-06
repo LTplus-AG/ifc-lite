@@ -21,6 +21,7 @@
  * without saying so.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, Video } from 'lucide-react';

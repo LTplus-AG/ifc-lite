@@ -43,6 +43,7 @@
  * not a behaviour any test relied on (a failure was, and still is, toasted).
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { useViewPdfSource } from './useViewPdfSource';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { useCallback, useMemo, useState } from 'react';

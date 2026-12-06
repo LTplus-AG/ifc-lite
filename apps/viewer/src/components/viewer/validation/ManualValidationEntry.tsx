@@ -6,6 +6,7 @@
  *  Manual validation tab's body before a checklist is loaded, and the third
  *  card on the Data validation panel's empty state. */
 
+import '@/i18n/catalogues/validation.register';
 import { useRef } from 'react';
 import { ClipboardList, FileJson, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';

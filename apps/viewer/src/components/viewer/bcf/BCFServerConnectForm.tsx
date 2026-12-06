@@ -8,6 +8,7 @@
  * success the parent takes over with the connected view.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import { useCallback, useMemo, useState } from 'react';
 import { XCircle } from 'lucide-react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';

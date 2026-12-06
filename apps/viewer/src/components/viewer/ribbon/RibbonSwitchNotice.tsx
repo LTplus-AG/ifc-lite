@@ -18,8 +18,6 @@
 import { isTourIdAvailable } from '@/lib/tours/tour-availability';
 import { useMemo, useState } from 'react';
 import { PanelTop, X } from 'lucide-react';
-import { startTour } from '@/lib/tours/controller';
-import { getTour } from '@/lib/tours/registry';
 import { dismissNotice, isNoticeDismissed, isTourCompleted } from '@/lib/tours/storage';
 import { trackUiEvent } from '@/lib/analytics';
 import type { OnboardingAction } from '@/lib/analytics-ui-events';
@@ -29,6 +27,8 @@ import { getRecentFiles } from '@/lib/recent-files';
 import { useTranslation } from '@/i18n';
 
 const NOTICE_ID = 'ribbon-default';
+/** Matches `RIBBON_TOUR.version` (`lib/tours/tours/ribbon.ts`) without pulling the tour registry into boot. */
+const RIBBON_TOUR_VERSION = 1;
 
 /** Whether this browser was already using the viewer when it first rendered
  *  the ribbon: `returning` or `new`, decided once and then remembered. */
@@ -68,10 +68,7 @@ export function RibbonSwitchNotice() {
   );
   // Re-read only when a tour ends, so finishing the ribbon tour retires the
   // notice without re-reading localStorage on every ribbon render.
-  const tourDone = useMemo(() => {
-    const tour = getTour('ribbon');
-    return tour ? isTourCompleted(tour.id, tour.version) : false;
-  }, [tourStatus]);
+  const tourDone = useMemo(() => isTourCompleted('ribbon', RIBBON_TOUR_VERSION), [tourStatus]);
 
   if (dismissed || tourDone || tourStatus !== 'idle') return null;
 
@@ -93,7 +90,9 @@ export function RibbonSwitchNotice() {
             className="shrink-0 font-medium text-primary underline-offset-2 hover:underline"
             onClick={() => {
               close('start_tour');
-              startTour('ribbon', 'invite');
+              void import('@/lib/tours/controller')
+                .then(({ startTour }) => startTour('ribbon', 'invite'))
+                .catch((err: unknown) => console.warn('[ribbon-notice] failed to start tour:', err));
             }}
           >
             {t('ribbon.notice.showTour')}

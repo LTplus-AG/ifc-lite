@@ -9,6 +9,7 @@
  * three times (keeps the panel under its module-size allowlist row).
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { useCallback, useMemo, type RefObject } from 'react';
 import { useTranslation } from '@/i18n';
 import type { TreeNode } from './types';

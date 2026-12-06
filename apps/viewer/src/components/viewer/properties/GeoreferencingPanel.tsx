@@ -10,8 +10,10 @@
  * (`./georef-diagnosis-gate`, #10608, #10659) live in their own modules so this file, over the ~400-line guideline, does not grow.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
-import { useState, useCallback, useMemo } from 'react';
+import { Suspense, useState, useCallback, useMemo } from 'react';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { Globe, MapPin, Search, ChevronRight, AlertTriangle, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
@@ -44,12 +46,12 @@ import { GeorefRow, AngleRow } from './georef-rows';
 import { TerrainHeightButton } from './georef-terrain-height-button';
 import { GeorefReadOnlyNotices, WellKnownTextRow, isReadOnlyCoordinateOperation } from './georef-notices';
 import { WorldViewSettings } from './world-view-settings';
-import { SiteContextSection } from '../site-context/SiteContextSection';
-import { FloodCheckSection } from '../site-context/FloodCheckSection';
 import { CrsAssumedBadge } from './crs-assumed-badge';
 import { GeorefEmptyState } from './georef-empty-state';
 import { GeorefCompleteRow } from './georef-complete-row';
 import { GeorefDiagnosis, GeorefSiteLocation } from './georef-diagnosis-gate';
+const SiteContextSection = lazyChunk(() => import('../site-context/SiteContextSection').then((m) => ({ default: m.SiteContextSection })));
+const FloodCheckSection = lazyChunk(() => import('../site-context/FloodCheckSection').then((m) => ({ default: m.FloodCheckSection })));
 
 // ── Main Panel ─────────────────────────────────────────────────────────
 
@@ -499,8 +501,8 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         instancedModelRange={instancedModelRange}
         modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
         onApplyPosition={editable ? handleApplyPosition : undefined} />
-      {modelId && <SiteContextSection modelId={modelId} editable={editable === true} />}
-      {modelId && <FloodCheckSection key={modelId} modelId={modelId} />}
+      {modelId && <Suspense fallback={null}><SiteContextSection modelId={modelId} editable={editable === true} /></Suspense>}
+      {modelId && <Suspense fallback={null}><FloodCheckSection key={modelId} modelId={modelId} /></Suspense>}
     </div>
   );
 }

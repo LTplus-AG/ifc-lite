@@ -39,6 +39,10 @@ interface SpatialGrid {
 const CUT_EPS = 1e-5;
 const EPS_T = 1e-9;
 const GRID_THRESHOLD = 64;
+// Upper bound on IEEE-754 float32 ULP / |x| (2^-23 ~= 1.192e-7). Used only as
+// a fallback band when Float32 contour rounding shifts an intersection edge
+// slightly outside its source triangle at large coordinates.
+const F32_EPS = 2 ** -23;
 
 function clipPolygonHalfPlane(poly: PolyVertex[], evalFn: (v: PolyVertex) => number): PolyVertex[] {
   const n = poly.length;
@@ -104,7 +108,8 @@ export class OutlineDepthIndex {
     private readonly triIdx: Uint32Array,
     private readonly triBounds: Float64Array,
     private readonly triCount: number,
-    private readonly tol: number,
+    private readonly baseTol: number,
+    private readonly quantizeF32: boolean,
     private readonly grid: SpatialGrid | null,
   ) {}
 
@@ -142,7 +147,6 @@ export class OutlineDepthIndex {
     const triIdx = new Uint32Array(rawTriCount * 3);
     const triBounds = new Float64Array(rawTriCount * 4);
     let kept = 0;
-    let localMaxCoord = 0;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 
     for (let t = 0; t < rawTriCount; t++) {
@@ -155,13 +159,6 @@ export class OutlineDepthIndex {
       const x0 = vx[i0], y0 = vy[i0], x1 = vx[i1], y1 = vy[i1], x2 = vx[i2], y2 = vy[i2];
       if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1)
         || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
-
-      // Only vertices referenced by accepted triangles contribute to local scale.
-      for (const idx of [i0, i1, i2]) {
-        const b = idx * 3;
-        const absLocal = Math.max(Math.abs(positions[b]), Math.abs(positions[b + 1]), Math.abs(positions[b + 2]));
-        if (absLocal > localMaxCoord) localMaxCoord = absLocal;
-      }
 
       const bMinX = Math.min(x0, x1, x2), bMinY = Math.min(y0, y1, y2);
       const bMaxX = Math.max(x0, x1, x2), bMaxY = Math.max(y0, y1, y2);
@@ -179,11 +176,11 @@ export class OutlineDepthIndex {
 
     if (kept === 0) return null;
     const meshSpan = Math.max(maxX - minX, maxY - minY);
-    // Scale tolerance to local float32 positions and mesh span (never world
-    // origin offset) so a large origin cannot widen the band onto off-edge faces.
-    const tol = Math.max(1e-5, localMaxCoord * 1e-5, meshSpan * 1e-5);
+    // Bounded geometric tolerance for 2D overlay snapping; per-segment ULP
+    // rounding along the edge normal is added in sampleSegment().
+    const baseTol = Math.max(1e-5, Math.min(1e-3, meshSpan * 1e-5));
     const grid = buildSpatialGrid(triBounds, kept, minX, minY, maxX, maxY);
-    return new OutlineDepthIndex(vx, vy, vd, triIdx, triBounds, kept, tol, grid);
+    return new OutlineDepthIndex(vx, vy, vd, triIdx, triBounds, kept, baseTol, quantizeF32, grid);
   }
 
   sampleSegment(sx: number, sy: number, ex: number, ey: number, fallbackDepth: number): DepthSpan[] {
@@ -193,7 +190,25 @@ export class OutlineDepthIndex {
 
     const ux = dx / len, uy = dy / len;
     const nx = -uy, ny = ux;
-    const tol = this.tol;
+    let tol = this.baseTol;
+    let env = this.collectEnvelope(sx, sy, ex, ey, ux, uy, nx, ny, len, tol);
+    if (env.length === 0 && this.quantizeF32) {
+      const roundTol = Math.abs(nx) * Math.max(Math.abs(sx), Math.abs(ex)) * F32_EPS
+        + Math.abs(ny) * Math.max(Math.abs(sy), Math.abs(ey)) * F32_EPS;
+      if (roundTol > 0) {
+        tol = this.baseTol + roundTol;
+        env = this.collectEnvelope(sx, sy, ex, ey, ux, uy, nx, ny, len, tol);
+      }
+    }
+
+    if (env.length === 0) return [{ t0: 0, t1: 1, d0: fallbackDepth, d1: fallbackDepth }];
+    return fillEnvelopeGaps(env, Math.min(0.05, Math.max(1e-4, (2 * tol) / len)), fallbackDepth);
+  }
+
+  private collectEnvelope(
+    sx: number, sy: number, ex: number, ey: number,
+    ux: number, uy: number, nx: number, ny: number, len: number, tol: number,
+  ): DepthSpan[] {
     const segMinX = Math.min(sx, ex) - tol, segMinY = Math.min(sy, ey) - tol;
     const segMaxX = Math.max(sx, ex) + tol, segMaxY = Math.max(sy, ey) + tol;
 
@@ -230,9 +245,7 @@ export class OutlineDepthIndex {
     } else {
       for (let t = 0; t < this.triCount; t++) visit(t);
     }
-
-    if (env.length === 0) return [{ t0: 0, t1: 1, d0: fallbackDepth, d1: fallbackDepth }];
-    return fillEnvelopeGaps(env, Math.min(0.05, Math.max(1e-4, (2 * tol) / len)), fallbackDepth);
+    return env;
   }
 
   private accumulateTriangle(

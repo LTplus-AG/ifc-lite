@@ -480,6 +480,65 @@ describe('outline per-segment depth (#12702)', () => {
     expect(lines.every((l) => l.visibility === 'hidden')).toBe(true);
   });
 
+  it('keeps depth-8 outline edges hidden behind a depth-5 occluder when local x is ~1,000,000 and a depth-1 face is 2 m away', async () => {
+    // Regression for large referenced local coordinates (without origin):
+    // scaling edge-band tolerance by 1e-5 * localMaxCoord inflated tol to ~10 m,
+    // pulling the depth-1 face 2 m away onto the depth-8 outline edges so they
+    // stayed solid behind a depth-5 occluder.
+    const mesh: MeshData = {
+      expressId: 26,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      positions: new Float32Array([
+        // Depth-8 back panel: x in [1_000_000, 1_000_010], y in [0, 4], z = -8
+        1_000_000, 0, -8, 1_000_010, 0, -8, 1_000_010, 4, -8, 1_000_000, 4, -8,
+        // Depth-1 front boss 2 m away from BOTH x=1_000_000 and y=0 edges:
+        // x in [1_000_002, 1_000_010], y in [2, 4], z = -1
+        1_000_002, 2, -1, 1_000_010, 2, -1, 1_000_010, 4, -1, 1_000_002, 4, -1,
+      ]),
+      normals: new Float32Array(24),
+      indices: new Uint32Array([
+        0, 1, 2, 0, 2, 3,
+        4, 5, 6, 4, 6, 7,
+      ]),
+      color: [1, 1, 1, 1],
+    };
+    // Depth-5 occluder covering the entire footprint (z = -5):
+    // in front of the depth-8 edges, behind the depth-1 boss.
+    const occluder = hexMesh(27, 'IfcWall', [
+      [999_999, -1, -5], [1_000_011, -1, -5], [1_000_011, -1, -5.2], [999_999, -1, -5.2],
+      [999_999, 5, -5], [1_000_011, 5, -5], [1_000_011, 5, -5.2], [999_999, 5, -5.2],
+    ]);
+
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const drawing = await generator.generate([mesh, occluder], elevationConfig(0, false), {
+      useGPU: false,
+      includeHiddenLines: true,
+      includeProjection: true,
+      includeEdges: true,
+      mergeLines: false,
+      outlineProvider: rectOutlineProvider,
+    });
+
+    const bottomEdge = drawing.lines.filter(
+      (l) => l.entityId === 26
+        && l.category === 'projection'
+        && Math.abs(l.line.start.y) < 1e-5
+        && Math.abs(l.line.end.y) < 1e-5,
+    );
+    const leftEdge = drawing.lines.filter(
+      (l) => l.entityId === 26
+        && l.category === 'projection'
+        && Math.abs(l.line.start.x - 1_000_000) < 1e-5
+        && Math.abs(l.line.end.x - 1_000_000) < 1e-5,
+    );
+    expect(bottomEdge.length).toBeGreaterThan(0);
+    expect(leftEdge.length).toBeGreaterThan(0);
+    expect(bottomEdge.every((l) => l.visibility === 'hidden')).toBe(true);
+    expect(leftEdge.every((l) => l.visibility === 'hidden')).toBe(true);
+  });
+
   it('hides a subdivided sloped rafter (>64 triangles, spatial grid path) behind a roof slab', async () => {
     const slope = 5.5 / 4;
     const roof = slopedSlabMesh(1, 'IfcRoof', 0, 6, 2.8, 7.2, -9.42 + 0.2 * slope, -14.92 - 0.2 * slope, 0.06);

@@ -15,7 +15,7 @@
  * can resolve textures without re-opening the archive.
  */
 
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 
 /** Little-endian `PK\x03\x04` — the local-file-header signature every
  *  standard zip archive starts with (including .ifcZIP/.bcfzip/.docx/...). */
@@ -267,6 +267,7 @@ async function openZipModelEntry(
   // (the browser streaming path) hand us a SharedArrayBuffer-backed view for
   // large files, which JSZip doesn't declare support for but a Uint8Array
   // over it reads identically to one over a plain ArrayBuffer.
+  const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(new Uint8Array(buffer));
   const candidates = Object.values(zip.files).filter(
     (entry) => !entry.dir && isModelEntry(entry.name),

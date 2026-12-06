@@ -19,9 +19,8 @@ import { useViewerStore } from '@/store';
 import { IfcQuery } from '@ifc-lite/query';
 import type { IfcDataStore } from '@ifc-lite/parser';
 
-// Sub-hooks
-import { useIfcLoader } from './useIfcLoader.js';
-import { useIfcFederation } from './useIfcFederation.js';
+// Sub-hooks (deferred via lazy runtime host so cold empty boot stays free of parser/WASM/proj4)
+import { useIfcLoaderLazy, useIfcFederationLazy } from './ifcLoaderBridge.js';
 
 export function useIfc() {
   const {
@@ -70,7 +69,7 @@ export function useIfc() {
   const lastLoggedDataStoreRef = useRef<typeof ifcDataStore>(null);
 
   // File loading (single-model path)
-  const { loadFile } = useIfcLoader();
+  const { loadFile } = useIfcLoaderLazy();
 
   // Multi-model federation
   const {
@@ -83,7 +82,7 @@ export function useIfc() {
     findModelForEntity,
     resolveGlobalId,
     realignFederation,
-  } = useIfcFederation(loadFile);
+  } = useIfcFederationLazy();
   useEffect(() => attachCoordinationModelAdder(addModel), [addModel]);
   useEffect(() => attachCoordinationComposition({ addIfcxOverlays, loadFederatedIfcx }), [addIfcxOverlays, loadFederatedIfcx]);
 

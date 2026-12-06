@@ -48,6 +48,7 @@ import { hasInstancedShards } from '@/store/instancedShardModels';
 import { isVisibleResultEmpty } from '@/lib/visibility/effective-empty';
 import { useVisibilityIsolation } from '@/hooks/useVisibilityIsolation';
 import { EmptyVisibilityNotice } from './EmptyVisibilityNotice';
+import { IfcLoaderRuntimeHost } from '@/hooks/ifcLoaderBridge';
 import { useIfc } from '@/hooks/useIfc';
 import { useWebGpuOpenGuard } from '@/hooks/useWebGpuOpenGuard';
 import { getRecentFiles, type RecentFileEntry } from '@/lib/recent-files';
@@ -97,7 +98,7 @@ const CesiumOverlay = lazyChunk(() => import('./CesiumOverlay').then(({ CesiumOv
 
 /** The viewport takes an edit's geometry in the edit's own task, so it reads live state (#10535). */
 export function ViewportContainer() {
-  return <LiveViewerScope><ViewportContainerLive /></LiveViewerScope>;
+  return <LiveViewerScope><IfcLoaderRuntimeHost /><ViewportContainerLive /></LiveViewerScope>;
 }
 
 function ViewportContainerLive() {

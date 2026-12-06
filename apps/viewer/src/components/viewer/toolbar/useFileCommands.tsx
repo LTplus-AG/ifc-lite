@@ -11,8 +11,7 @@
 import { isFeatureEnabled } from '@/lib/features';
 import React, { Suspense, useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { useViewerStore, isIfcxDataStore, type FederatedModel } from '@/store';
-import { useIfcLoader } from '@/hooks/useIfcLoader';
-import { useIfcFederation } from '@/hooks/useIfcFederation';
+import { useIfcLoaderLazy, useIfcFederationLazy } from '@/hooks/ifcLoaderBridge';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
 import { recordRecentFiles, cacheFileBlobs } from '@/lib/recent-files';
 import {
@@ -87,8 +86,8 @@ export function useFileCommands(): FileCommands {
   const addModelInputRef = useRef<HTMLInputElement>(null);
   // Narrow selectors (#6232 perf): `useIfc()` subscribes to `models` and
   // `geometryResult`, re-rendering the toolbar on every geometry update.
-  const { loadFile } = useIfcLoader();
-  const { loadFilesSequentially, loadFederatedIfcx, addIfcxOverlays, addModel } = useIfcFederation(loadFile);
+  const { loadFile } = useIfcLoaderLazy();
+  const { loadFilesSequentially, loadFederatedIfcx, addIfcxOverlays, addModel } = useIfcFederationLazy();
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const clearAllModels = useViewerStore((s) => s.clearAllModels);
   const resetViewerState = useViewerStore((state) => state.resetViewerState);

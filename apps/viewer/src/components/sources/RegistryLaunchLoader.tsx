@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
-import { useIfcLoader } from '@/hooks/useIfcLoader';
+import { useIfcLoaderLazy } from '@/hooks/ifcLoaderBridge';
 import { useViewerStore } from '@/store';
 import { sanitizeFilename } from '@/lib/export/download';
 import { RegistryError } from '@/lib/registry/protocol';
@@ -13,7 +13,7 @@ import { useTranslation } from '@/i18n';
 import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 /** Digest-verified IFC data enters the same load path as every other model. */
 export function RegistryLaunchLoader() {
-  const { t } = useTranslation(), { loadFile } = useIfcLoader();
+  const { t } = useTranslation(), { loadFile } = useIfcLoaderLazy();
   const loader = useRef(loadFile);
   useEffect(() => { loader.current = loadFile; }, [loadFile]);
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true), [error, setError] = useState('');

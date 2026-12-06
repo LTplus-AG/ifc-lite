@@ -22,6 +22,7 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { SettingsDialogHost } from './settings/SettingsDialog';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { IfcLoaderRuntimeHost } from '@/hooks/ifcLoaderBridge';
 import { ShellStoreEffects } from './ShellStoreEffects';
 import { useActionLogger } from '@/hooks/useActionLogger';
 import { usePrivacyDisclosure } from '@/hooks/usePrivacyDisclosure';
@@ -230,6 +231,7 @@ export function ViewerLayout() {
     <TooltipProvider delayDuration={300}><PersistentToolHosts>
       <div className="flex flex-col h-screen h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
         <DeferredExtensionKeyboardBindings />
+        <IfcLoaderRuntimeHost />
         <ShellStoreEffects />
         {safeMode && (
           <div className="flex items-center gap-2 border-b border-warn-border bg-warn-surface px-3 py-1 text-2xs text-warn">

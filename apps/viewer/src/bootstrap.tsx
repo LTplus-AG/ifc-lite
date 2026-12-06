@@ -43,10 +43,6 @@ import { App } from './App';
 import { useViewerStore } from './store';
 import './index.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
-// Wire the placement-edit helpers' parser-backed source reader. Pure
-// side-effect import; keeps `@ifc-lite/parser` out of placement-edit
-// itself so its overlay-path logic stays unit-testable.
-import './lib/placement-edit.boot';
 // Discover contributed `i18n/locales/<tag>.ts` catalogues; `startLocales` activates the
 // negotiated one at mount (Settings choice, host locale, browser languages; English default).
 import { startLocales } from './i18n/locales.boot';

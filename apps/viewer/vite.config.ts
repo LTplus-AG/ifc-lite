@@ -10,6 +10,7 @@ import { bundleAnalysis } from './vite-bundle-analysis';
 import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
+import { pureViewerIcons } from './vite-plugins/pure-icons';
 import react from '@vitejs/plugin-react';
 import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
@@ -231,6 +232,7 @@ export default defineConfig(({ mode }) => {
         }),
       },
     }),
+    pureViewerIcons(),
     wasm(),
     // No vite-plugin-top-level-await here: the target is `esnext`, so top-level
     // await is emitted natively. The plugin wrapped every chunk with a dynamic

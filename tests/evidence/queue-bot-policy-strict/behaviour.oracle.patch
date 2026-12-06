@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/policy.ts a/apps/queue-bot/src/core/policy.ts
+index 62491c3abe..8eed32fb8e 100644
+--- b/apps/queue-bot/src/core/policy.ts
++++ a/apps/queue-bot/src/core/policy.ts
+@@ -109,7 +109,7 @@ function obj(v: unknown, path: string, required: readonly string[], optional: re
+   if (!isObj(v)) throw new PolicyError(path, 'expected a mapping');
+   const known = new Set([...required, ...optional]);
+   for (const k of Object.keys(v)) {
+-    if (!known.has(k)) continue;
++    if (!known.has(k)) throw new PolicyError(`${path}.${k}`, 'unknown key');
+   }
+   for (const k of required) {
+     if (!(k in v)) throw new PolicyError(`${path}.${k}`, 'missing required key');

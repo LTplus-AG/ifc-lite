@@ -10,6 +10,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 import { writeProvenance, readProvenance, provenanceByteLength, type AppearanceSourcePool } from './appearance-provenance.js';
 import { meshMetadataByteLength, readMeshMetadata, writeMeshMetadata } from './mesh-metadata.js';
+import { compactCounts, compactRowByteLength } from './geometry-compact.js';
 
 /**
  * Validate + filter meshes (detached buffers / size mismatches / absurd
@@ -26,6 +27,14 @@ export function validateMeshes(meshes: MeshData[]): {
 
   for (let i = 0; i < meshes.length; i++) {
     const mesh = meshes[i];
+    // A compact mesh is counted from its row: its f32 arrays would decode it (v29, geometry-compact.ts).
+    const compact = compactCounts(mesh);
+    if (compact) {
+      validMeshes.push(mesh);
+      actualTotalVertices += compact.vertices;
+      actualTotalTriangles += compact.triangles;
+      continue;
+    }
     const vertexCount = mesh.positions.length / 3;
     const indexCount = mesh.indices.length;
 
@@ -58,8 +67,10 @@ export function validateMeshes(meshes: MeshData[]): {
 export function writeMeshRecord(writer: BufferWriter, mesh: MeshData, pool?: AppearanceSourcePool): void {
   writer.writeUint32(mesh.expressId);
 
-  const vertexCount = mesh.positions.length / 3;
-  const indexCount = mesh.indices.length;
+  // v29: a compact mesh's triangles are its chunk's compact rows (geometry-compact.ts); its record holds none.
+  const compact = mesh.compact !== undefined;
+  const vertexCount = compact ? 0 : mesh.positions.length / 3;
+  const indexCount = compact ? 0 : mesh.indices.length;
 
   writer.writeUint32(vertexCount);
   writer.writeUint32(indexCount);
@@ -106,9 +117,11 @@ export function writeMeshRecord(writer: BufferWriter, mesh: MeshData, pool?: App
   writer.writeFloat64(mesh.origin ? mesh.origin[2] : 0);
 
   // Write geometry arrays
-  writer.writeTypedArray(mesh.positions);
-  writer.writeTypedArray(mesh.normals);
-  writer.writeTypedArray(mesh.indices);
+  if (!compact) {
+    writer.writeTypedArray(mesh.positions);
+    writer.writeTypedArray(mesh.normals);
+    writer.writeTypedArray(mesh.indices);
+  }
   writeProvenance(writer, mesh, pool);
   writeFinish(writer, mesh);
   writeMeshMetadata(writer, mesh);
@@ -134,9 +147,10 @@ function readFinish(reader: BufferReader, mesh: MeshData): void {
   };
 }
 
-/** Exact serialized size of one per-mesh record, for chunk byte budgeting. */
+/** Serialized size of one per-mesh record (with a compact mesh's row in its chunk's block), for chunk byte budgeting. */
 export function meshRecordByteLength(mesh: MeshData, pool?: AppearanceSourcePool): number {
   const ifcTypeBytes = mesh.ifcType ? new TextEncoder().encode(mesh.ifcType).length : 0;
+  const arrays = mesh.compact ? compactRowByteLength(mesh) : mesh.positions.byteLength + mesh.normals.byteLength + mesh.indices.byteLength;
   return (
     4 + 4 + 4 +            // expressId, vertexCount, indexCount
     16 +                   // color f32x4
@@ -146,7 +160,7 @@ export function meshRecordByteLength(mesh: MeshData, pool?: AppearanceSourcePool
     24 +                   // origin f64x3
     MESH_FINISH_BYTES +    // finish metallic + roughness f32x2 (v22+)
     meshMetadataByteLength(mesh) + // optional shading/local metadata (v25+)
-    mesh.positions.byteLength + mesh.normals.byteLength + mesh.indices.byteLength + provenanceByteLength(mesh, pool)
+    arrays + provenanceByteLength(mesh, pool)
   );
 }
 

@@ -30,11 +30,9 @@ import type { ChangeScalar } from '@ifc-lite/ai/artifacts';
  *   range (a GLB added to a federation, LandXML, point cloud, splats).
  * - `no-step-source`: real entity data, but not from an IFC STEP file (IFCX,
  *   whose `source` holds the IFCX JSON).
- * - `composed-layer`: one layer of a composition whose store another model
- *   owns (federated IFCX); `composedInto` names the model that answers for it.
  */
 export type ModelStatus =
-  | 'ready' | 'loading' | 'failed' | 'no-data' | 'server-partial' | 'no-step-source' | 'composed-layer';
+  | 'ready' | 'loading' | 'failed' | 'no-data' | 'server-partial' | 'no-step-source';
 
 /** One model as the tools see it. */
 export interface ModelHandle {
@@ -43,8 +41,6 @@ export interface ModelHandle {
   name: string;
   fileSize: number;
   status: ModelStatus;
-  /** For a `composed-layer`: the id of the model that owns the shared store. */
-  composedInto?: string;
   store: IfcDataStore | null;
   /** The SDK context that reads this model, including its pending edits. */
   bim: BimContext;

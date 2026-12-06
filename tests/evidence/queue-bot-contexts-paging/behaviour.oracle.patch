@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/github/read-world.ts a/apps/queue-bot/src/github/read-world.ts
+index 00ada39c6d..9a5972a0ae 100644
+--- b/apps/queue-bot/src/github/read-world.ts
++++ a/apps/queue-bot/src/github/read-world.ts
+@@ -190,7 +190,7 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
+ }
+ 
+ /** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */
+-export const MAX_CONTEXT_PAGES = 0;
++export const MAX_CONTEXT_PAGES = 4;
+ 
+ /**
+  * Appends the check contexts beyond the first 100 to the head commit of `raw`,

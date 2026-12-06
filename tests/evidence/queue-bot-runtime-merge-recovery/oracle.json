@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Resend a merge that was in flight at restart without checking whether it landed.",
+  "key": "apps/queue-bot/src/github/apply-recover.ts",
+  "mutation": "tests/evidence/queue-bot-runtime-merge-recovery/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/tick.test.ts"
+}

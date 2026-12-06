@@ -39,7 +39,7 @@ export const clashPanelEn = {
   'clashPanel.help.tolDescription': 'is the touch band (m) — how much bare surface contact is ignored.',
   'clashPanel.help.gapDescription': '(clearance mode) is the minimum required separation.',
   'clashPanel.help.severityLabel': 'Severity',
-  'clashPanel.help.severityDescription': 'comes from the element-type pair (e.g. pipe vs structure = critical),',
+  'clashPanel.help.severityDescription': 'comes from the host-defined rule in project-rule runs. Otherwise it comes from the element-type pair (e.g. pipe vs structure = critical),',
   'clashPanel.help.notLabel': 'not',
   'clashPanel.help.fromOverlapDepth': 'from overlap depth. Sort by',
   'clashPanel.help.overlapDepthLabel': 'overlap depth',
@@ -54,6 +54,7 @@ export const clashPanelEn = {
   'clashPanel.rerunTooltipMatrix': 'Re-run the enabled rule set',
   'clashPanel.rerunTooltipPreset': 'Re-run rule "{name}"',
   'clashPanel.rerunTooltipDuplicates': 'Re-run the duplicate scan',
+  'clashPanel.rerunTooltipHost': 'Re-run the selected project rules',
   'clashPanel.cancel': 'Cancel detection',
   'clashPanel.tolLabelTooltip': 'Touch band (m): surface contact within this distance is ignored',
   'clashPanel.gapLabelTooltip': 'Minimum required separation (m); elements closer than this are flagged',
@@ -64,6 +65,18 @@ export const clashPanelEn = {
   'clashPanel.disciplineMatrix': 'Discipline matrix',
   'clashPanel.progress.checking': 'Checking {done} / {total} pairs',
   'clashPanel.progress.preparing': 'Preparing geometry…',
+
+  // Rules the host defines (a coordination round's matrix)
+  'clashPanel.hostRules.title': 'Project rules: {name}',
+  'clashPanel.hostRules.intro': 'The project sets these rules. Selected rules run with their own tolerance between the models they name.',
+  'clashPanel.hostRules.selected': '{selected} of {total} selected',
+  'clashPanel.hostRules.run': 'Run project rules',
+  'clashPanel.hostRules.runTooltip': 'Run the selected project rules',
+  'clashPanel.hostRules.sides': '{a} vs {b}',
+  'clashPanel.hostRules.self': '{a} against itself',
+  'clashPanel.hostRules.noModel': 'no model',
+  'clashPanel.hostRules.tolerance': 'Tolerance {mm}\u00a0mm',
+  'clashPanel.hostRules.clearance': 'Clearance {mm}\u00a0mm',
 
   // Result summary toolbar
   'clashPanel.clusterRadiusTooltip': 'Spatial cluster radius: {epsilon}m (Clash settings)',

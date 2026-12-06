@@ -341,7 +341,7 @@ ifc-lite query model.ifc --type IfcWall --limit 10 --offset 20
 | Flag | Description |
 |------|-------------|
 | `--type <T>` | Filter by IFC type (comma-separated) |
-| `--where <filter>` | Property filter: `PsetName.PropName=Value` |
+| `--where <filter>` | Property filter: `PsetName.PropName=Value`; a value defined on the element's type counts, the element's own value winning |
 | `--select <selector>` | IfcOpenShell-style selector (classes union with `--type`; properties AND with `--where`) |
 | `--storey <name>` | Filter to elements in a storey |
 | `--props` | Include property sets in output |
@@ -384,11 +384,11 @@ ifc-lite props model.ifc --id 42
 Returns a complete JSON object with:
 
 - `attributes` — IFC schema attributes (Name, Description, ObjectType, etc.)
-- `properties` — All IfcPropertySet data
-- `quantities` — All IfcElementQuantity data
+- `properties` — All IfcPropertySet data, with the values the entity's type supplies (the entity's own value wins)
+- `quantities` — All IfcElementQuantity data, merged with the type's the same way
 - `classifications` — Classification references
 - `materials` — Material assignments (layers, profiles, constituents)
-- `typeProperties` — Properties from the entity's type object
+- `typeProperties` — Property and quantity sets of the entity's type object, as defined on the type
 - `relationships` — Voids, fills, groups, connections
 
 ---
@@ -459,7 +459,8 @@ The CityJSON mapping, LoD claims and georeferencing rules are in the
 [exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
 handling in [GeoParquet footprints](exporting.md#geoparquet-footprints-native-export).
 The GeoParquet export prints the CRS (or a warning when the model is not
-georeferenced) on stderr; the file's `geo.columns.Footprint.crs` stays `null`.
+georeferenced) on stderr and writes it as PROJJSON in the file's
+`geo.columns.Footprint.crs`, or `null` with a warning when it has no definition for it.
 
 #### Rhino export options
 
@@ -1408,6 +1409,10 @@ ifc-lite layer log main --json
 All subcommands honour `--store <dir>` (default `<cwd>/.ifc-lite`). Exit codes:
 0 clean, 2 conflicts, 3 policy failure, 4 scope violation (with `--strict-scope`),
 5 unrelated merge base (override with `--allow-unrelated`), and 1 generic errors.
+
+On a local ref protected by `--require-human-approval`, merges of agent-authored
+layers and layers with an unreadable author kind or a missing or blank author
+principal require `--approved-by <principal>`.
 
 ---
 

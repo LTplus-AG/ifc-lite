@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/runtime/status-page.ts a/apps/queue-bot/src/runtime/status-page.ts
+index a6df333a1a..b323727b29 100644
+--- b/apps/queue-bot/src/runtime/status-page.ts
++++ a/apps/queue-bot/src/runtime/status-page.ts
+@@ -54,7 +54,7 @@ export function statusBody(input: StatusInput): StatusBody {
+     if (!s.ok) reasons.push('last tick failed');
+     if (now - s.at > STATUS_FRESH_MS) reasons.push('last tick is stale');
+     const kill = s.switches?.grokKill ?? 'unknown';
+-    if (kill === 'on') reasons.push(`GROK_BOT_KILL_SWITCH / grok-bot:halt reads ${kill}`);
++    if (kill !== 'off') reasons.push(`GROK_BOT_KILL_SWITCH / grok-bot:halt reads ${kill}`);
+   }
+   return {
+     grokManagerEnabled: reasons.length === 0,

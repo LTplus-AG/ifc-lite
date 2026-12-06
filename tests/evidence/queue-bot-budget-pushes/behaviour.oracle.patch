@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/budgets.ts a/apps/queue-bot/src/core/budgets.ts
+index c7868fea01..0e8983a6d0 100644
+--- b/apps/queue-bot/src/core/budgets.ts
++++ a/apps/queue-bot/src/core/budgets.ts
+@@ -67,7 +67,7 @@ export function evaluateBudgets(
+     if (commits.length === 0) continue;
+ 
+     const today = commits.filter((c) => now - c.at < DAY_MS);
+-    if (false) {
++    if (today.length > limits.maxPushesPerPrPerDay) {
+       out.set(pr.number, {
+         pr: pr.number,
+         rule: 'pushes_per_day',

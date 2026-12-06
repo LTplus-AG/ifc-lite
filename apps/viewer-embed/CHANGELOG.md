@@ -1,5 +1,68 @@
 # @ifc-lite/viewer-embed
 
+## 1.15.38
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102), [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e), [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02), [`f14a399`](https://github.com/LTplus-AG/ifc-lite/commit/f14a3996597def47398118fdef20ba749a8ab162), [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d), [`5944243`](https://github.com/LTplus-AG/ifc-lite/commit/5944243d8e416e524aa12a58d8502471824e8ed5), [`01dbe3e`](https://github.com/LTplus-AG/ifc-lite/commit/01dbe3ee74725692a129913ae30be62013ed31ea), [`69ff56a`](https://github.com/LTplus-AG/ifc-lite/commit/69ff56a752561400395e9c5a1734511b6ba3df4f), [`676905f`](https://github.com/LTplus-AG/ifc-lite/commit/676905fd9a217a1490781674d21820ac946caca0), [`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac), [`c49ed65`](https://github.com/LTplus-AG/ifc-lite/commit/c49ed65ce055038f6af92dd4f7333965bdb83a0d), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`3872aa8`](https://github.com/LTplus-AG/ifc-lite/commit/3872aa824d54837cc19c20181ccbb5203aa67074), [`ca9ba3a`](https://github.com/LTplus-AG/ifc-lite/commit/ca9ba3ad41aeafb7b2e0a94e2de9f8b91d4d5ffc), [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c), [`0fd9dc4`](https://github.com/LTplus-AG/ifc-lite/commit/0fd9dc43e7be1bc0c9f1cbbf99d105b1e7bef543), [`55b2b1a`](https://github.com/LTplus-AG/ifc-lite/commit/55b2b1ae180aaaa55e5675deacf3291c351841c9), [`42990b9`](https://github.com/LTplus-AG/ifc-lite/commit/42990b9d626dac88a31e50422190f04358681b17), [`63b0cef`](https://github.com/LTplus-AG/ifc-lite/commit/63b0cef669d38ea692e49db9d21bd16734caa2c3), [`dedf490`](https://github.com/LTplus-AG/ifc-lite/commit/dedf4905b4f52a63271c25e7f821363cd00e8f95), [`4af85d0`](https://github.com/LTplus-AG/ifc-lite/commit/4af85d056317dadf2b0195efc1a8423299b16747), [`be72065`](https://github.com/LTplus-AG/ifc-lite/commit/be72065182ad4e5845a0ab421a92a3ece0a89986), [`391fa4c`](https://github.com/LTplus-AG/ifc-lite/commit/391fa4ca0a835e069a31873c7895ce98a7a6279a), [`eb2d009`](https://github.com/LTplus-AG/ifc-lite/commit/eb2d0097de9069e2707271655540fa9a3fb144c2), [`e6cc118`](https://github.com/LTplus-AG/ifc-lite/commit/e6cc11838c97d853929ff8ef6e2fd445efb03da7), [`1c7b954`](https://github.com/LTplus-AG/ifc-lite/commit/1c7b95444303cbab253d893201c8d0420d9effa0), [`a7c1c79`](https://github.com/LTplus-AG/ifc-lite/commit/a7c1c79ee59a957da38b45bc53e8269a6ee46f69), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`12ede56`](https://github.com/LTplus-AG/ifc-lite/commit/12ede56f30911bc6400fa1d4e74416b2217f04be), [`6a05149`](https://github.com/LTplus-AG/ifc-lite/commit/6a05149fb003b5aeafaef6817ac0cfb4ee2b07bb), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632), [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515), [`fa1fd8a`](https://github.com/LTplus-AG/ifc-lite/commit/fa1fd8ab4678ee426fecb15ee6ec151e810cebee)]:
+  - @ifc-lite/extensions@0.13.0
+  - @ifc-lite/ids@4.0.8
+  - @ifc-lite/sandbox@4.1.0
+  - @ifc-lite/sdk@11.1.0
+  - @ifc-lite/export@7.1.2
+  - @ifc-lite/wasm@15.0.0
+  - @ifc-lite/server-client@6.2.2
+  - @ifc-lite/create@6.3.0
+  - @ifc-lite/mcp@0.37.0
+  - @ifc-lite/drawing-2d@5.4.0
+  - @ifc-lite/renderer@8.1.0
+  - @ifc-lite/parser@11.4.1
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/lists@3.3.11
+  - @ifc-lite/query@2.5.8
+  - @ifc-lite/ifcx@4.8.0
+  - @ifc-lite/merge@0.5.2
+  - @ifc-lite/mutations@4.2.2
+  - @ifc-lite/flow-nodes@0.14.2
+  - @ifc-lite/semantic@0.2.6
+  - @ifc-lite/ids-agent@0.3.11
+  - @ifc-lite/ids-authoring@0.3.16
+  - @ifc-lite/rules@0.8.12
+  - @ifc-lite/clash@3.2.3
+  - @ifc-lite/diff@0.13.11
+  - @ifc-lite/cache@3.8.4
+  - @ifc-lite/spatial@1.16.2
+
+## 1.15.37
+
+### Patch Changes
+
+- [#12040](https://github.com/LTplus-AG/ifc-lite/pull/12040) [`20b5b7f`](https://github.com/LTplus-AG/ifc-lite/commit/20b5b7f37115f3ad6cff6c4f142721034584f088) Thanks [@louistrue](https://github.com/louistrue)! - The embed's pre-render theme script sets `data-theme` as well as the theme class, and the static page starts with `data-theme="light"`, so the IFClite design tokens and the viewer's own rules agree from the first paint instead of painting in mixed themes until the app mounts.
+- Updated dependencies [[`501e0b5`](https://github.com/LTplus-AG/ifc-lite/commit/501e0b5589a73a4959063da2fabc1fedbb0a44e8), [`e6d073b`](https://github.com/LTplus-AG/ifc-lite/commit/e6d073bb4ba6130bba0d0475ba4f1284506cf314), [`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`f961878`](https://github.com/LTplus-AG/ifc-lite/commit/f96187893032cea9f8dd5ff9e4d05d64f742dae8), [`8fc9e9f`](https://github.com/LTplus-AG/ifc-lite/commit/8fc9e9ff3efeb1a5aa2f4929211afadeeaa9ba71), [`587149c`](https://github.com/LTplus-AG/ifc-lite/commit/587149c4c155dfdad56a14fa4798e2a001bf0b41), [`dc1dafb`](https://github.com/LTplus-AG/ifc-lite/commit/dc1dafbba863b4f4894645741c4e78b44a6b7baf), [`1080897`](https://github.com/LTplus-AG/ifc-lite/commit/10808974b893aa570c5934b9fb445ac279a8eb0c), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1), [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44), [`8dc74db`](https://github.com/LTplus-AG/ifc-lite/commit/8dc74db949f8f0f499a5624caa7104e856daa763), [`1f1c5fe`](https://github.com/LTplus-AG/ifc-lite/commit/1f1c5fe54cb1456d2c82e221185182ad2bb353ea), [`049e59f`](https://github.com/LTplus-AG/ifc-lite/commit/049e59f01dfbba85e56e0f52dcc9ae009e4ad6c6), [`f87680d`](https://github.com/LTplus-AG/ifc-lite/commit/f87680dd8d2b8784811bdf532a525232d8de9895), [`8a195ae`](https://github.com/LTplus-AG/ifc-lite/commit/8a195ae3c5839a8ed7aec300fe168032c8088488)]:
+  - @ifc-lite/export@7.1.0
+  - @ifc-lite/bcf@6.2.0
+  - @ifc-lite/ifcx@4.7.2
+  - @ifc-lite/mcp@0.36.0
+  - @ifc-lite/collab@0.11.1
+  - @ifc-lite/merge@0.5.1
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/wasm@14.2.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/parser@11.3.0
+  - @ifc-lite/rules@0.8.10
+  - @ifc-lite/ids@4.0.6
+  - @ifc-lite/clash@3.2.2
+  - @ifc-lite/renderer@8.0.1
+  - @ifc-lite/spatial@1.16.1
+  - @ifc-lite/drawing-2d@5.3.1
+  - @ifc-lite/cache@3.8.3
+  - @ifc-lite/mutations@4.2.1
+  - @ifc-lite/sdk@11.0.1
+  - @ifc-lite/diff@0.13.9
+  - @ifc-lite/ids-agent@0.3.9
+  - @ifc-lite/ids-authoring@0.3.14
+  - @ifc-lite/lists@3.3.9
+
 ## 1.15.36
 
 ### Patch Changes

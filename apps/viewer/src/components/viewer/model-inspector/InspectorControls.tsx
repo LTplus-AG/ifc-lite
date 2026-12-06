@@ -8,7 +8,8 @@
  * the text-xs / text-2xs scale of the side panels.
  */
 
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
@@ -59,7 +60,7 @@ interface CommitFieldProps {
  */
 export function CommitField({ id, value, onCommit, ariaLabel, placeholder, suffix, readOnly, className }: CommitFieldProps) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  if (useChanged([value])) setDraft(value);
   const commit = () => {
     if (draft === value) return;
     if (onCommit(draft) === false) setDraft(value);

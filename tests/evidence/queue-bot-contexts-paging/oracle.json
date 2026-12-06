@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Read only the first 100 check contexts of a PR head (ifc-lite heads carry 120-180).",
+  "key": "apps/queue-bot/src/github/read-world.ts",
+  "mutation": "tests/evidence/queue-bot-contexts-paging/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/read-world.test.ts"
+}

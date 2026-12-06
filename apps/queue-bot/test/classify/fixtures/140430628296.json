@@ -1,0 +1,17 @@
+{
+  "id": "140430628296",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 8)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "TAP version 13\n# Subtest: frames a flat element beyond the source-coordinate corruption threshold (\\#4226)\nnot ok 1 - frames a flat element beyond the source-coordinate corruption threshold (\\#4226)\n  ---\n  duration_ms: 10.147484\n  type: 'test'\n  location: '<repo>/apps/viewer/src/lib/model-placement/selection-bounds.test.ts:1:339'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly deep-equal:\n    + actual - expected\n      {\n        max: {\n    +     x: 3,\n    +     y: 4,\n    +     z: 3\n    -     x: 10000003,\n    -     y: 34,\n    -     z: -17\n…\n1..2\n# tests 2\n# suites 0\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 3103.376243\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 8\nThe first attempt failed. Retried once: **failed** (src/lib/model-placement/selection-bounds.test.ts: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| frames a flat element beyond the source-coordinate corruption threshold (#4226) | `src/lib/model-placement/selection-bounds.test.ts` |\n| frames the placed building shell while excluding the site extent (#4226) | `src/lib/model-placement/selection-bounds.test.ts` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

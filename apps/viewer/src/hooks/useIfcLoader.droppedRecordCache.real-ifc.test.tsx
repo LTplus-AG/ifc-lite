@@ -16,6 +16,7 @@ import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { toast } from '@/components/ui/toast';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import * as harness from '@/test/blank-ifc-loader-harness.js';
 import { installRealCacheCompressionTransport } from '@/test/cache-compression-transport.js';
 
@@ -40,7 +41,7 @@ it('a model with a dropped record warns and is not cached, so a reopen warns aga
   const state = useViewerStore.getState();
   const key = buildGeometryCacheKey(bytes.length, computeSourceFingerprint(bytes).hex,
     state.mergeLayers, undefined, state.geometryMode === 'fast',
-    resolveLoadTessellationTier(bytes.length / (1024 * 1024), state.geometryMode));
+    resolveLoadTessellationTier(bytes.length / (1024 * 1024), state.geometryMode), compactGeometryExpected('primary', bytes.length));
   const notices: string[] = [];
   mock.method(toast, 'info', (message: string) => { notices.push(message); });
   // A settled scene, so a cache write would start straight after finalize.

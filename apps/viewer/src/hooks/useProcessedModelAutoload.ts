@@ -80,12 +80,22 @@ export function useProcessedModelAutoload(): void {
         // Refused (no WebGPU): no load starts, so the start view ends here, as refused.
         if (!guardWebGpu(attempt, { replay: 'free' })) { startView.refused(); return; }
         // A stable id, like a federation's slot ids: a saved view names the model by it and finds it again on reopen.
-        if (!isFederationRequest(request)) { void loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) }).then(() => {
-          // The loader records a failed load on the model and resolves: that is a failed start view, never a complete one.
-          const record = useViewerStore.getState().models.get(processedModelId(request.sha256));
-          if (taken === requestsTaken && record?.loadState === 'error') startView.failed(new Error(record.loadError ?? 'the model did not load'));
-          else startView.loaded();
-        }, startView.failed); return; }
+        if (!isFederationRequest(request)) {
+          const loading = loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) });
+          // Watched from just after this load installed its canceller, so only a newer primary aborts it.
+          const newer = watchLoadSupersession('primary');
+          void loading.then(() => {
+            newer.stop();
+            // A file the user opened meanwhile replaced it: dropped, as the federation branch reports it.
+            if (newer.signal.aborted) { startView.dropped(); return; }
+            // The loader resolves on failure, and a failed primary may reopen the scene it replaced (#12218), so
+            // only a complete record of this request is a loaded start view.
+            const record = useViewerStore.getState().models.get(processedModelId(request.sha256));
+            if (taken === requestsTaken && record?.loadState !== 'complete') startView.failed(new Error(record?.loadError ?? 'the model did not load'));
+            else startView.loaded();
+          }, (error: unknown) => { newer.stop(); startView.failed(error); });
+          return;
+        }
         // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
         // (a file the user opens) that started while it loads wins: the federation then never starts.
         const newer = watchLoadSupersession('primary');

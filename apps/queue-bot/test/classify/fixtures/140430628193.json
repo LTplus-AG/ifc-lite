@@ -1,0 +1,17 @@
+{
+  "id": "140430628193",
+  "runId": 45974515938,
+  "date": "2026-11-27",
+  "queuePr": 11640,
+  "job": "Viewer tests (shard 14)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "      ...\n    # Subtest: \\#62 changes.select refuses an entity no current change touched\n    not ok 15 - \\#62 changes.select refuses an entity no current change touched\n      ---\n      duration_ms: 51.081463\n      type: 'test'\n      location: '<repo>/apps/viewer/src/lib/agent-tools/operations/authoring-writes.test.ts:1:15234'\n      failureType: 'testCodeFailure'\n      error: |-\n        Expected values to be strictly deep-equal:\n        + actual - expected\n          {\n        +   selected: false\n        -   selected: true\n          }\n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n        selected: true\n…\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 4749.777637\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 14\nThe first attempt failed. Retried once: **failed** (src/lib/agent-tools/operations/authoring-writes.test.ts: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| #62 changes.select refuses an entity no current change touched | `src/lib/agent-tools/operations/authoring-writes.test.ts` |\n| HoverTooltip world-coordinate readout clears AA in light | `src/test/contrast/panel-text-measure.contrast.test.tsx` |\n| non-vacuousness: text-[11px] text-muted-foreground/80 on HoverTooltip world-coordinate readout reddens in light | `src/test/contrast/panel-text-measure.contrast.test.tsx` |\n| HoverTooltip world-coordinate readout clears AA in dark | `src/test/contrast/panel-text-measure.contrast.test.tsx` |\n| non-vacuousness: text-[11px] text-muted-foreground/80 on HoverTooltip world-coordinate readout reddens in dark | `src/test/contrast/panel-text-measure.contrast.test.tsx` |\n| HoverTooltip world-coordinate readout clears AA in colorful | `src/test/contrast/panel-text-measure.contrast.test.tsx` |\n| non-vacuousness: text-[11px] text-muted-foreground/80 on HoverTooltip world-coordinate readout reddens in colorful | `src/test/contrast/panel-text-measure.contrast.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

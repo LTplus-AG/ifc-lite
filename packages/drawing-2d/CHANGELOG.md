@@ -1,5 +1,56 @@
 # @ifc-lite/drawing-2d
 
+## 5.4.0
+
+### Minor Changes
+
+- [#12589](https://github.com/LTplus-AG/ifc-lite/pull/12589) [`dedf490`](https://github.com/LTplus-AG/ifc-lite/commit/dedf4905b4f52a63271c25e7f821363cd00e8f95) Thanks [@petruconduraru](https://github.com/petruconduraru)! - `exportToSVG` and `exportToDXF` draw cardinal `x` sections as seen from the +X side, the side the kept half faces. Both put render Z on the sheet X axis unflipped, and render +Z is IFC south, so north came out on the left, a left-right mirror image. Both now share one rule (`sheetFlipsX`). `z` sections, plans and custom-plane cuts are unchanged. The viewer's SVG export draws its own sheet and already flipped X for `side`; its DXF export passes the identity `coordinateTransform` for sections, so it now gets the flip once, from `exportToDXF`. A headless plan from `exportToDXF` was also mirrored north to south: a plan's drawing Y is render Z, which is IFC south, but DXF is Y-up, so north landed at the bottom. `exportToDXF` now negates a plan's Y (`dxfSheetFlips`, the Y-up counterpart of the SVG rule) before `coordinateTransform`, which therefore receives Y-up points. The viewer's `buildDxfExportTransform` no longer negates Y itself, so a plan DXF is flipped once; its output coordinates are unchanged. A reference underlay passed to `exportToDXF` is placed in drawing space and then takes the drawing's own flips and `coordinateTransform`, as `exportToSVG` places it, so it stays on the geometry it was traced from; it used to skip the plan flip and came out mirrored against the plan.
+  
+  This is a minor bump because `coordinateTransform` now receives the flipped point: a caller that compensated for the old mirrored output (negating Y itself, for a plan) must stop, or it flips twice.
+
+- [#12660](https://github.com/LTplus-AG/ifc-lite/pull/12660) [`be72065`](https://github.com/LTplus-AG/ifc-lite/commit/be72065182ad4e5845a0ab421a92a3ece0a89986) Thanks [@louistrue](https://github.com/louistrue)! - A mesh that crosses the plan cut, such as a stair or ramp flight, is now split at the cut when its footprint is outlined: the part below the cut is drawn solid and the part above it dashed, as the bounded projection depth already did. Previously the whole footprint of a crossing mesh was drawn solid unless `clipProjectionBands` was set. With `clipProjectionBands`, an outlined part above the cut was still drawn solid at cut heights with no exact float32 value, such as 1.3 m; that is fixed too. `outlineToProjectionLines` takes an optional `side` for a mesh already clipped to one side of the cut. ([#12652](https://github.com/LTplus-AG/ifc-lite/issues/12652))
+
+- [#12716](https://github.com/LTplus-AG/ifc-lite/pull/12716) [`391fa4c`](https://github.com/LTplus-AG/ifc-lite/commit/391fa4ca0a835e069a31873c7895ce98a7a6279a) Thanks [@louistrue](https://github.com/louistrue)! - With `stairArrows: true`, `generateFloorPlan` draws a walking-line UP arrow on every `IfcStairFlight` and `IfcStair` that has treads below the cut and visible linework in the plan. The direction is the rise of the flight's own geometry: the arrow runs up the flight's centre line from the lowest drawn tread and stops at the cut for a flight that crosses it. A flight entirely above the cut, a landing, and a mesh that does not rise along one run (a spiral) get no arrow, and an `IfcStair` whose body covers a drawn flight adds none of its own. The arrows come back in `Drawing2D.planSymbols` with `kind: 'stair-arrow'`, so `exportToSVG` and `exportToDXF` draw them with the door and window symbols. Off by default.
+
+### Patch Changes
+
+- [#12683](https://github.com/LTplus-AG/ifc-lite/pull/12683) [`5944243`](https://github.com/LTplus-AG/ifc-lite/commit/5944243d8e416e524aa12a58d8502471824e8ed5) Thanks [@louistrue](https://github.com/louistrue)! - DXF export writes entities BYLAYER (no group 62) when their colour equals their layer's colour, so layer colours in the LAYER table apply in CAD; an explicit colour is kept only where it differs.
+
+- [#12637](https://github.com/LTplus-AG/ifc-lite/pull/12637) [`01dbe3e`](https://github.com/LTplus-AG/ifc-lite/commit/01dbe3ee74725692a129913ae30be62013ed31ea) Thanks [@louistrue](https://github.com/louistrue)! - Hatch spacing is now paper millimetres in both hatch paths. `HatchGenerator` used to treat `HatchPattern.spacing * (scale / 100)` as model metres, which puts hatch lines about 30 mm apart on the sheet at every scale (a 4 m wall cut at 1:100 got two lines) instead of the documented 3 mm, while the SVG pattern-fill tiles used `3 * (scale / 100)` sheet millimetres and so disagreed with the line hatch at every scale but 1:100. Both now use the documented spacing on paper: the line hatch converts once through `paperMmToModelMetres` (spacing_mm x scale denominator / 1000), and the pattern tiles are a fixed 3 mm in sheet space.
+  
+  The exported line hatch is denser than before at every scale (about 10x). The pattern-fill tiles are unchanged at 1:100, sparser below it (1.5 mm to 3 mm at 1:50) and denser above it. `HATCH_PATTERNS` and `ObjectStyleHatch` spacings are documented as paper millimetres.
+
+- [#12636](https://github.com/LTplus-AG/ifc-lite/pull/12636) [`a7c1c79`](https://github.com/LTplus-AG/ifc-lite/commit/a7c1c79ee59a957da38b45bc53e8269a6ee46f69) Thanks [@louistrue](https://github.com/louistrue)! - The SVG export now draws a line with `visibility: 'hidden'` in the dashed grey hidden style, whatever its category, as the DXF export already did. Overhead edges of a floor plan, which the projection bands emit as `projection` lines with hidden visibility, were drawn solid at the projection weight.
+- Updated dependencies [[`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632)]:
+  - @ifc-lite/geometry@10.0.0
+
+## 5.3.1
+
+### Patch Changes
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+- Updated dependencies [[`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/data@7.2.0
+
 ## 5.3.0
 
 ### Minor Changes

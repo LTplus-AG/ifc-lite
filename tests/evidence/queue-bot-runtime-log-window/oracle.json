@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Classify from the log tail instead of the window around the first failure marker.",
+  "key": "apps/queue-bot/src/github/job-logs.ts",
+  "mutation": "tests/evidence/queue-bot-runtime-log-window/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/runtime/job-logs.test.ts"
+}

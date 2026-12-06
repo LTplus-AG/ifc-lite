@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Run marker-carrying /queue commands while the Grok Bot kill switch is on.",
+  "key": "apps/queue-bot/src/core/commands.ts",
+  "mutation": "tests/evidence/queue-bot-command-kill-switch/behaviour.oracle.patch",
+  "test": "apps/queue-bot/test/commands.test.ts"
+}

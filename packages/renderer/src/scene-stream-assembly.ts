@@ -114,6 +114,11 @@ export class StreamAssembly {
 
   keepBytes(fragment: BatchedMesh, bytes: ArrayBuffer | Float32Array): void { this.kept.set(fragment, bytes); }
 
+  /** Origins moved (a model placement): fragments move whole, but no verdict can be trusted. */
+  forgetVerdicts(): void {
+    this.topology = null;
+  }
+
   /** Positions changed in place: no fragment's bytes, nor any verdict, can be trusted. */
   invalidate(): void {
     this.runs.clear();

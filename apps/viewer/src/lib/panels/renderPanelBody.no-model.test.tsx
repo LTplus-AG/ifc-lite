@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { posthog } from '@/lib/analytics';
-import { cleanup, click, render, waitFor } from '@/test/render.js';
+import { cleanup, click, press, render, waitFor } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { EVENT_LOAD_FILE } from '@/lib/tours/events';
 import { anchorSelector, TOUR_ANCHORS } from '@/lib/tours/anchors';
@@ -106,6 +106,28 @@ describe('renderPanelBody on an empty viewer (#6720)', () => {
     const lens = render(renderPanelBody('lens', () => {}));
     assert.match(lens.textContent ?? '', /Load a model to apply a lens/);
     assert.doesNotMatch(lens.textContent ?? '', /works on a model/);
+  });
+
+  it('offers a model on an empty view and supports keyboard quality selection after load (#12386)', async () => {
+    empty();
+    const root = render(renderPanelBody('render', () => {}));
+    assert.ok(button(root, OPEN));
+    assert.equal(button(root, 'Render'), undefined);
+
+    act(() => { useViewerStore.setState(fixtureModels(fixtureModel('render-test'))); });
+    await waitFor(() => button(root, 'Render') !== undefined, 'Render settings mounted');
+    const reset = button(root, 'Reset all settings');
+    assert.ok(reset);
+    click(reset);
+    const standard = root.querySelector<HTMLInputElement>('input[type="radio"][value="standard"]');
+    const high = root.querySelector<HTMLInputElement>('input[type="radio"][value="high"]');
+    assert.ok(standard?.checked);
+    assert.ok(high);
+    press(standard, 'ArrowRight');
+    assert.equal(high.checked, true);
+    assert.equal(document.activeElement, high);
+    assert.match(root.textContent ?? '', /256 samples per pixel/);
+    click(reset);
   });
 
   it('a banner panel keeps its model-independent content under the offer', async () => {

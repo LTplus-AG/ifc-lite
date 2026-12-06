@@ -35,6 +35,25 @@ describe('LandXML provisional publication transaction (#5050)', () => {
     assert.equal(registry.fromGlobalId(transaction.idOffset + 1), null);
   });
 
+  it('publishes mesh references in the reserved model while retaining local input for finalization', () => {
+    const registry = new FederationRegistry();
+    registry.registerModel('primary', 20);
+    const source = { ...mesh(1), geometryItemId: 1, materialId: 1 };
+    const transaction = new LandXmlProvisionalTransaction('second', 1, {
+      originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false,
+    }, registry, {
+      publish: (entry) => {
+        assert.equal(entry.geometryItemId, transaction.idOffset + 1);
+        assert.equal(entry.materialId, transaction.idOffset + 1);
+      },
+      remove: () => {},
+    });
+    assert.ok(transaction.idOffset > 0);
+    transaction.publish(source);
+    transaction.commit();
+    assert.deepEqual([source.expressId, source.geometryItemId, source.materialId], [1, 1, 1]);
+  });
+
   it('rejects a short second pass rather than committing a partial model', () => {
     const registry = new FederationRegistry();
     let removed = 0;

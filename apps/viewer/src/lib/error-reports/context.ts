@@ -43,6 +43,10 @@ export function dismissErrorReport(): void {
   }
   prompt = null; emit();
 }
+/** Withdraw this exact offer; any other offer stays, including this one once opened (opening replaces the object). */
+export function withdrawErrorReport(offer: ReportPrompt): void {
+  if (prompt === offer) { prompt = null; emit(); }
+}
 export function clearLoadReport(): void {
   if (prompt && !prompt.open && !prompt.context.resumeReportId && (prompt.context.sourceFile || prompt.context.errorCode === 'load_failed')) { prompt = null; emit(); }
 }

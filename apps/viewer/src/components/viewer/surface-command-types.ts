@@ -49,6 +49,7 @@ export interface SurfaceCommandContext {
 export interface SurfaceCommandState {
   canEditInSession: boolean;
   cesiumAvailable?: boolean;
+  renderActive?: boolean;
   collabEnabled?: boolean;
   projectionMode?: ProjectionMode;
   theme?: ThemeMode;

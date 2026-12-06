@@ -88,6 +88,20 @@ test('a sign comment on an issue, or from a bot, records nothing', () => {
   );
 });
 
+test('a comment with the sign phrase plus other text signs nothing and gets a hint instead', () => {
+  const on = (body, user = alice, extra = {}) => decideEvent('issue_comment', { action: 'created', issue: { number: 9, state: 'open', user: alice, pull_request: {}, ...extra.issue }, comment: { id: 5, body, user } });
+  assert.deepEqual(on(`Thanks!\n\n${SIGN_PHRASE}\n\nCheers`), { action: 'hint', number: 9, user: { id: 101, login: 'alice' } });
+  assert.equal(on(`@alice please post: ${SIGN_PHRASE}`, bob).reason, 'OTHER_COMMENT', 'someone else explaining is not hinted');
+  assert.equal(on(`Thanks! ${SIGN_PHRASE}`, louis, { issue: { user: louis } }).reason, 'OTHER_COMMENT', 'LTplus never signs');
+  assert.equal(on(`Thanks! ${SIGN_PHRASE}`, alice, { issue: { state: 'closed' } }).reason, 'OTHER_COMMENT', 'no hint on a closed pull request');
+  assert.equal(on(`${SIGN_PHRASE}, on behalf of my employer`).action, 'hint');
+  assert.equal(on(`Glad to help! I have read the CLA Document and\nI hereby sign the CLA and good luck`).action, 'hint');
+  assert.equal(on(`Do I post this?\n\`\`\`\n${SIGN_PHRASE}\n\`\`\``).action, 'hint');
+  assert.equal(on(`Quoting: ${SIGN_PHRASE}`, { id: 1, login: 'x[bot]', type: 'Bot' }).reason, 'OTHER_COMMENT');
+  assert.equal(on('Nice work').reason, 'OTHER_COMMENT');
+  assert.equal(on(SIGN_PHRASE).action, 'sign', 'the exact phrase signs, it is not a hint');
+});
+
 test('the PR author and every linked commit author must sign; LTplus never does', () => {
   const { signers, unlinked } = requiredSigners({ user: louis }, [commit(alice), commit(louis), commit(null, 'ghost@example.com')]);
   assert.deepEqual(signers.map((u) => u.login), ['alice']);
@@ -204,6 +218,55 @@ test('an unsigned contributor gets a failing status and one instruction comment'
   assert.equal(state.status.state, 'failure');
   assert.equal(state.status.context, 'CLA');
   assert.equal(state.comments.length, 1, 'the instruction comment is updated, not repeated');
+});
+
+test('a hint posts one reply, records nothing and sets no status', () => {
+  const { state, spawn } = fakeGh({ pr: prOf(alice), commits: [commit(alice)] });
+  const out = run({
+    eventName: 'issue_comment',
+    payload: { action: 'created', issue: { number: 4, state: 'open', user: alice, pull_request: {} }, comment: { id: 8, body: `Happy to!\n\n${SIGN_PHRASE}`, user: alice } },
+    repo: REPO, claText, claCommit: 'e'.repeat(40), spawn,
+  });
+  assert.equal(out.decision.action, 'hint');
+  assert.equal(out.hinted, true);
+  assert.equal(state.comments.length, 1);
+  assert.match(state.comments[0].body, /^@alice, /);
+  assert.ok(state.comments[0].body.includes(SIGN_PHRASE));
+  assert.equal(state.status, undefined);
+  assert.equal(state.record ?? null, null);
+});
+
+test('someone who already signed gets no hint', () => {
+  const { state, spawn } = fakeGh({ record: signedBy(alice), pr: prOf(alice), commits: [commit(alice)] });
+  const out = run({
+    eventName: 'issue_comment',
+    payload: { action: 'created', issue: { number: 4, state: 'open', user: alice, pull_request: {} }, comment: { id: 8, body: `As I said: ${SIGN_PHRASE}`, user: alice } },
+    repo: REPO, claText, claCommit: 'e'.repeat(40), spawn,
+  });
+  assert.equal(out.decision.reason, 'ALREADY_SIGNED');
+  assert.equal(state.comments.length, 0);
+});
+
+test('a hint that cannot read the record or post its reply warns and does not fail the run (#12524)', (t) => {
+  const hintRun = (failWhen) => {
+    const { state, spawn } = fakeGh({ pr: prOf(alice), commits: [commit(alice)] });
+    const failing = (cmd, args, opts) => (failWhen(args) ? { status: 1, stdout: '', stderr: 'gh: HTTP 502' } : spawn(cmd, args, opts));
+    const out = run({
+      eventName: 'issue_comment',
+      payload: { action: 'created', issue: { number: 4, state: 'open', user: alice, pull_request: {} }, comment: { id: 8, body: `Happy to!\n\n${SIGN_PHRASE}`, user: alice } },
+      repo: REPO, claText, claCommit: 'e'.repeat(40), spawn: failing,
+    });
+    return { out, state };
+  };
+  const warn = t.mock.method(console, 'warn', () => {});
+  const readFails = hintRun((args) => args.some((x) => x.endsWith('/git/ref/heads/cla-signatures')));
+  assert.equal(readFails.out.hinted, false);
+  assert.ok(!readFails.state.calls.some(([call]) => call.includes('POST')), 'nothing is posted when the record cannot be read');
+  assert.match(warn.mock.calls.at(-1).arguments[0], /could not send the CLA hint on #4: Could not read cla-signatures/);
+  const postFails = hintRun((args) => args.includes('POST'));
+  assert.equal(postFails.out.hinted, false);
+  assert.ok(postFails.state.calls.some(([call]) => call.includes('git/ref/heads/cla-signatures')), 'the record was read before the post failed');
+  assert.match(warn.mock.calls.at(-1).arguments[0], /could not send the CLA hint on #4: .*issues\/4\/comments/);
 });
 
 test('the first signature creates the orphan signatures branch, then the PR goes green', () => {

@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { type SparqlResults, type BindingMapping, type EntityAddress, type Resolution } from '@ifc-lite/semantic';
 import { useViewerStore } from '@/store';
 import { createSelectionAdapter } from '@/sdk/adapters/selection-adapter';
@@ -22,7 +23,7 @@ export function SemanticResults({ results, mapping, revisions, scope, onError }:
   const statusKeys = { resolved: 'semantic.resultsResolved', ambiguous: 'semantic.resultsAmbiguous', unmatched: 'semantic.resultsUnmatched', unscoped: 'semantic.resultsUnscoped', external: 'semantic.resultsExternal', invalid: 'semantic.resultsInvalid' } as const;
   const [page, setPage] = useState(0);
   const [choices, setChoices] = useState<{ row: number; refs: EntityAddress[]; additive: boolean }>();
-  useEffect(() => { setPage(0); setChoices(undefined); }, [results]);
+  if (useChanged([results])) { setPage(0); setChoices(undefined); }
   // Selection and mutation revisions make diagnostics responsive to deleted/edited models.
   const models = useViewerStore(state => state.models);
   const mutationViews = useViewerStore(state => state.mutationViews);

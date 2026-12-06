@@ -1,0 +1,12 @@
+diff --git a/rust/geometry/src/space_portal.rs b/rust/geometry/src/space_portal.rs
+--- a/rust/geometry/src/space_portal.rs
++++ b/rust/geometry/src/space_portal.rs
+@@ -87,6 +87,6 @@
+         // Probes stay just past the faces. Searching farther can jump another
+         // partition or a gap and pick a different room.
+-        let negative = self.probe_segments(across, low - (SPATIAL_PROBE_FACE_OFFSET_M + 0.25));
+-        let positive = self.probe_segments(across, high + (SPATIAL_PROBE_FACE_OFFSET_M + 0.25));
++        let negative = self.probe_segments(across, low - SPATIAL_PROBE_FACE_OFFSET_M);
++        let positive = self.probe_segments(across, high + SPATIAL_PROBE_FACE_OFFSET_M);
+         let segments = [-0.25, 0.0, 0.25].into_iter().flat_map(|level| {
+             negative.iter().chain(&positive).map(move |segment| {

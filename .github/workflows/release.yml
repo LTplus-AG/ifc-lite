@@ -332,6 +332,7 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Cache + fetch fixtures so cross-package tests that load
       # tests/models/ifc5/*.ifcx (pointcloud, export, ifcx) can run.
@@ -429,26 +430,6 @@ jobs:
       - name: Install cargo-semver-checks
         if: steps.changesets-read.outputs.publish == 'true'
         uses: taiki-e/install-action@4f5ee4a4759116abc6b10af05f20374e179d8ca3 # cargo-semver-checks (snapshot pinned 2026-08)
-
-      # PRE-PUSH HOLD (CI_RELEASE_CADENCE=on). changesets/action below
-      # force-pushes the regenerated head of `changeset-release/main`. If the
-      # open release PR still carries `mergify-trial` at that moment, Mergify
-      # can queue the new head once before the post-push hold further down
-      # takes the label off. Taking it off HERE, before the push, closes that
-      # window. There is no pr-number yet, so ci-release-cadence.mjs finds the
-      # open PR by its head ref; no open PR, or the label already gone (404),
-      # is a no-op. Only on the version path (`publish != 'true'`): the publish
-      # path pushes no release-PR head. continue-on-error: a hold failure only
-      # reopens the window, and the post-push hold stays as the backstop.
-      - name: Hold the release PR before regenerating it (CI_RELEASE_CADENCE=on)
-        if: steps.superseded.outputs.skip != 'true' && steps.changesets-read.outputs.publish != 'true' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE == 'on'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          CI_RELEASE_LANE: ${{ vars.CI_RELEASE_LANE }}
-          CI_RELEASE_CADENCE: ${{ vars.CI_RELEASE_CADENCE }}
-        run: node scripts/ci-release-cadence.mjs --regenerated
 
       - name: Create Release Pull Request or Publish
         if: steps.superseded.outputs.skip != 'true'
@@ -552,9 +533,11 @@ jobs:
       # every label is a queue entry, and the `release` queue interrupts the
       # checks running for everything queued, so labelling on every
       # regeneration interrupted the queue five times on 2026-11-29. With the
-      # cadence on, a regeneration takes the label OFF instead (leaving the queue),
-      # and release-pr-cadence.yml queues the PR at 09:00 and 17:00 UTC. Unset
-      # or any other value: this labelling step, exactly as before.
+      # cadence on, a regeneration neither adds nor removes the label:
+      # release-pr-cadence.yml adds it once per 09:00 / 17:00 UTC window, and it
+      # then stays on through every regeneration until that release lands (a
+      # stripped label could never land: main moves faster than the queue).
+      # Unset or any other value: this labelling step, exactly as before.
       # ROLLBACK: set CI_RELEASE_CADENCE to `off` or delete it.
       - name: Queue the release PR (CI_RELEASE_LANE=on)
         if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
@@ -564,17 +547,6 @@ jobs:
           PR: ${{ steps.changesets.outputs.pr-number }}
           REPO: ${{ github.repository }}
         run: gh pr edit "$PR" --repo "$REPO" --add-label mergify-trial
-
-      - name: Hold the release PR for the cadence (CI_RELEASE_CADENCE=on)
-        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE == 'on'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ steps.changesets.outputs.pr-number }}
-          REPO: ${{ github.repository }}
-          CI_RELEASE_LANE: ${{ vars.CI_RELEASE_LANE }}
-          CI_RELEASE_CADENCE: ${{ vars.CI_RELEASE_CADENCE }}
-        run: node scripts/ci-release-cadence.mjs --regenerated
 
       # Whether to create this version's release artifacts.
       #

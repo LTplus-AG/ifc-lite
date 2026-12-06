@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/runtime/control.ts a/apps/queue-bot/src/runtime/control.ts
+index c6bffa2bd8..a9244cad8b 100644
+--- b/apps/queue-bot/src/runtime/control.ts
++++ a/apps/queue-bot/src/runtime/control.ts
+@@ -122,7 +122,7 @@ export interface ControlResult {
+ export async function executeControl(cmd: ControlCommand, d: ControlDeps): Promise<ControlResult> {
+   const by = d.identity.name;
+   if (d.identity.isGrok) {
+-    if (false) return { status: 403, body: { error: `"${cmd.verb}" is a maintainer command` } };
++    if (!GROK_VERBS.has(cmd.verb)) return { status: 403, body: { error: `"${cmd.verb}" is a maintainer command` } };
+     if (!d.grokManagerEnabled && cmd.verb !== 'status') return { status: 403, body: { error: 'Grok manager is halted (kill switch); command dropped' } };
+   }
+   const api = `/repos/${d.repo.owner}/${d.repo.repo}`;

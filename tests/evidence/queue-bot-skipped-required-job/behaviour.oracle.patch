@@ -1,0 +1,14 @@
+diff --git b/apps/queue-bot/src/core/plan-batches.ts a/apps/queue-bot/src/core/plan-batches.ts
+index c013e8962e..aaa6726cdd 100644
+--- b/apps/queue-bot/src/core/plan-batches.ts
++++ a/apps/queue-bot/src/core/plan-batches.ts
+@@ -30,8 +30,7 @@ const PASSING = new Set(['success', 'neutral']);
+  * which rebuilds and skips again), so it fails the batch. `classify.ts` makes
+  * it `unknown`, so the `classify_unknown` decision (default `pr`) decides.
+  */
+-const FAILING = new Set(['failure', 'timed_out', 'cancelled']);
+-PASSING.add('skipped');
++const FAILING = new Set(['failure', 'timed_out', 'cancelled', 'skipped']);
+ 
+ /**
+  * A job as the planner judges it. GitHub's jobs API can report a job as

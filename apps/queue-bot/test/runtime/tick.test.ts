@@ -1,0 +1,389 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * The tick journal: a Worker restarted at any point resumes without repeating
+ * a side effect. "Redeploy" here is a fresh `runTick` over the same storage
+ * after the previous one died on a storage write.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import type { DoMemory, World } from '../../src/core/world.js';
+import { readWorld, type ReadWorldOptions, type ReadWorldResult } from '../../src/github/read-world.js';
+import type { Journal, LedgerEntry, StatusSnapshot } from '../../src/runtime/state.js';
+import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
+import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
+import { failFastPolicy } from '../fixtures/fail-fast-jobs.js';
+import { MAIN, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
+import { MemoryStorage } from './doubles.js';
+import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
+
+const P = pr(42);
+const MERGED = 'merged'.padEnd(40, '0');
+
+/** A `readWorld` stub: the scenario's World with the memory the tick passed in. */
+function stubRead(make: (opts: ReadWorldOptions) => Partial<World>) {
+  return async (opts: ReadWorldOptions): Promise<ReadWorldResult> => ({
+    world: world({ ...make(opts), memory: opts.memory, now: opts.now }),
+    meta: new Map([[42, { title: 'feat: forty-two', body: '', author: 'dev' }]]),
+    grokCommits: [],
+    requests: 0,
+  });
+}
+
+/** Batch b-0001 holding #42 is green on main: the planner emits mergeEntry. */
+function greenBatchMemory(): DoMemory {
+  return memory((m) => {
+    admitted(m, P);
+    m.batches.push(batch('b-0001', P));
+  });
+}
+
+function seed(storage: MemoryStorage, m: DoMemory) {
+  storage.data.set('memory', m);
+  storage.data.set('cursor', { since: T0 - 1, seen: [] });
+}
+
+function scriptMerge(gh: FakeGitHub, opts: { merged?: boolean; mergeStatus?: number; tree?: string } = {}) {
+  gh.on('GET', `${API}/git/ref/heads/main`, { status: 200, body: { object: { sha: opts.merged ? MERGED : MAIN } } });
+  gh.on('GET', `${API}/pulls/42`, {
+    status: 200,
+    body: { number: 42, state: opts.merged ? 'closed' : 'open', merged: !!opts.merged, merge_commit_sha: opts.merged ? MERGED : null, title: 't', body: '', user: { login: 'dev' }, head: { sha: P.headSha }, base: { ref: 'main' } },
+  });
+  gh.on('GET', `${API}/pulls/42/commits`, { status: 200, body: [] });
+  gh.on('PUT', `${API}/pulls/42/merge`, opts.mergeStatus ? { status: opts.mergeStatus, body: { message: 'not mergeable' } } : { status: 200, body: { sha: MERGED, merged: true } });
+  gh.on('GET', `${API}/git/commits/${MERGED}`, { status: 200, body: { sha: MERGED, tree: { sha: opts.tree ?? 'tree-b-0001' }, parents: [{ sha: MAIN }] } });
+  gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+  gh.on('POST', /\/issues\/\d+\/comments$/, { status: 201, body: {} });
+  gh.on('DELETE', /\/git\/refs\/heads\//, { status: 204 });
+}
+
+function deps(storage: MemoryStorage, h: ReturnType<typeof harness>, read: TickDeps['readWorld'], reports: TickReport[] = []): TickDeps {
+  let n = 0;
+  return {
+    storage,
+    client: h.client,
+    repo: REPO,
+    now: () => T0,
+    grokManagerEnabled: true,
+    budget: 100,
+    readWorld: read,
+    newId: () => `t-${++n}`,
+    telemetry: { write: async (r) => void reports.push(r) },
+  };
+}
+
+const merges = (gh: FakeGitHub) => gh.calls('PUT', `${API}/pulls/42/merge`).length;
+
+describe('runTick', () => {
+  it('fails fast on an early real failure: ejects, deletes the ref and cancels its runs; a refused cancel does not fail the tick', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    scriptMerge(h.gh);
+    const tip = batch('b-0001', P).refSha ?? '';
+    h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 77, head_sha: tip, head_branch: 'queue/main/b-0001', status: 'in_progress' }] } });
+    h.gh.on('POST', `${API}/actions/runs/77/cancel`, { status: 403, body: { message: 'Resource not accessible by integration' } });
+    const early = job('Perf ratchet ceilings', 'failure', { failedStep: 'Check ceilings', logExcerpt: 'ceiling exceeded' });
+    const runs = [run(tip, [job(REQUIRED[0], null), job(REQUIRED[1], 'success'), job(REQUIRED[2], null), early], { runId: 77, status: 'in_progress' })];
+    // Fail fast on (whatever the committed policy says) and the kill switch on: classify_unknown's default (pr) applies at once.
+    const { report } = await runTick({ ...deps(storage, h, stubRead(() => ({ policy: failFastPolicy(), prs: [P], runs }))), grokManagerEnabled: false });
+    expect(report.ok).toBe(true);
+    const kinds = report.actions.map((a) => `${a.kind}:${a.status}`);
+    expect(kinds).toEqual(expect.arrayContaining(['eject:done', 'deleteRef:done', 'cancelRuns:failed']));
+    expect(h.gh.calls('POST', `${API}/actions/runs/77/cancel`)).toHaveLength(1);
+    const ledger = storage.data.get('ledger') as Record<string, LedgerEntry>;
+    expect(ledger[`b-0001|-|${tip}|cancelRuns`]).toMatchObject({ status: 'failed' });
+    expect((storage.data.get('memory') as DoMemory).batches).toEqual([]);
+  });
+
+  it('merges a green batch and records it', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    scriptMerge(h.gh);
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    const { report } = await runTick(deps(storage, h, read));
+    expect(report.ok).toBe(true);
+    expect(merges(h.gh)).toBe(1);
+    const m = storage.data.get('memory') as DoMemory;
+    expect(m.baseSha).toBe(MERGED);
+    expect(m.batches).toEqual([]);
+    expect(storage.data.get('journal')).toBeNull();
+    expect((storage.data.get('ledger') as Record<string, LedgerEntry>)[`b-0001|42|${P.headSha}|mergeEntry`]).toMatchObject({ status: 'done' });
+    expect(report.facts).toContainEqual(expect.objectContaining({ kind: 'merge', outcome: 'merged', mergeSha: MERGED }));
+  });
+
+  it('survives a redeploy right after the merge landed: recovered, not resent, no base-moved pause', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const first = harness();
+    scriptMerge(first.gh);
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    // Puts: 1 journal written, 2 mergeEntry started, 3 mergeEntry done <- dies here.
+    storage.crashOnPut(3);
+    const dead = await runTick(deps(storage, first, read));
+    expect(dead.report.ok).toBe(false);
+    expect(merges(first.gh)).toBe(1);
+    const journal = storage.data.get('journal') as Journal;
+    expect(journal.items.find((i) => i.prepared.action.kind === 'mergeEntry')?.state).toBe('started');
+
+    // New instance: GitHub now shows the PR merged and main at the merge commit.
+    const second = harness();
+    scriptMerge(second.gh, { merged: true });
+    const afterMerge = stubRead(() => ({ base: { ref: 'main', sha: MERGED, tree: 'tree-b-0001' }, prs: [] }));
+    const { report } = await runTick(deps(storage, second, afterMerge));
+    expect(report.recovered).toBe(true);
+    expect(report.ok).toBe(true);
+    expect(merges(second.gh)).toBe(0);
+    const m = storage.data.get('memory') as DoMemory;
+    expect(m.baseSha).toBe(MERGED);
+    expect(m.pause).toEqual({ manual: null, safety: null });
+    expect(m.batches).toEqual([]);
+  });
+
+  it('resends a merge that was in flight but never landed, once, through the checked path', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const first = harness();
+    scriptMerge(first.gh, { mergeStatus: 502 }); // ambiguous answer, then the Worker dies
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    storage.crashOnPut(3);
+    await runTick(deps(storage, first, read));
+
+    const second = harness();
+    scriptMerge(second.gh); // PR still open at the tested head, main unmoved
+    const { report } = await runTick(deps(storage, second, stubRead(() => ({ base: { ref: 'main', sha: MERGED, tree: 'x' }, prs: [] }))));
+    expect(report.recovered).toBe(true);
+    expect(merges(second.gh)).toBe(1);
+    expect((storage.data.get('memory') as DoMemory).baseSha).toBe(MERGED);
+  });
+
+  it('resumes a journal after the last finished action without repeating earlier ones', async () => {
+    const storage = new MemoryStorage();
+    // Two stray queue refs: the planner deletes both.
+    seed(storage, memory());
+    const first = harness();
+    first.gh.on('DELETE', /\/git\/refs\/heads\//, { status: 204 });
+    const read = stubRead(() => ({ queueRefs: [{ name: 'queue/main/b-0007', sha: 'a' }, { name: 'queue/main/b-0008', sha: 'b' }] }));
+    // Puts: 1 journal, 2 started(b-0007), 3 done(b-0007), 4 started(b-0008) <- dies.
+    storage.crashOnPut(4);
+    await runTick(deps(storage, first, read));
+    expect(first.gh.calls('DELETE', /b-0007$/)).toHaveLength(1);
+    expect(first.gh.calls('DELETE', /b-0008$/)).toHaveLength(0);
+
+    const second = harness();
+    second.gh.on('DELETE', /\/git\/refs\/heads\//, { status: 204 });
+    await runTick(deps(storage, second, stubRead(() => ({}))));
+    expect(second.gh.calls('DELETE', /b-0007$/)).toHaveLength(0);
+    expect(second.gh.calls('DELETE', /b-0008$/)).toHaveLength(1);
+  });
+
+  it('never repeats a finished mergeEntry key on a later tick (refused merge stays refused)', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    scriptMerge(h.gh, { mergeStatus: 405 });
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    const reports: TickReport[] = [];
+    await runTick(deps(storage, h, read, reports));
+    await runTick(deps(storage, h, read, reports));
+    expect(merges(h.gh)).toBe(1);
+    expect(reports[1].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'skipped' });
+    // The refusal raised an info alert on the first tick.
+    expect(reports[0].actions.filter((a) => a.kind === 'alert')).toHaveLength(1);
+  });
+
+  it('a rate-limited merge is asked again on the next tick, not left finished in the ledger', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    h.gh.on('PUT', `${API}/pulls/42/merge`, { status: 429, body: { message: 'rate limited' }, headers: { 'retry-after': '30' } }, { status: 200, body: { sha: MERGED, merged: true } });
+    scriptMerge(h.gh);
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    const reports: TickReport[] = [];
+    await runTick(deps(storage, h, read, reports));
+    expect(reports[0].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'failed' });
+    // Asked again next tick, so no "GitHub refused to merge" alert for each rate-limited attempt.
+    expect(reports[0].actions.filter((a) => a.kind === 'alert')).toEqual([]);
+    await runTick(deps(storage, h, read, reports));
+    expect(merges(h.gh)).toBe(2);
+    expect(reports[1].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'done' });
+  });
+
+  it('pauses, pages and merges nothing more on a tree mismatch', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    scriptMerge(h.gh, { tree: 'tree-poisoned' });
+    const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
+    const reports: TickReport[] = [];
+    await runTick(deps(storage, h, read, reports));
+    const m = storage.data.get('memory') as DoMemory;
+    expect(m.pause.safety?.cause).toBe('tree-mismatch');
+    expect(reports[0].actions).toContainEqual(expect.objectContaining({ kind: 'alert', status: 'done' }));
+    await runTick(deps(storage, h, read, reports));
+    expect(merges(h.gh)).toBe(1);
+  });
+
+  it('a restart after a halting merge outcome runs no later merge from the same journal', async () => {
+    const storage = new MemoryStorage();
+    const p2 = pr(43);
+    // The first merge of this journal hit a tree mismatch: failed, safety pause written; then the Worker died.
+    const halted = memory((m) => {
+      m.pause.safety = { kind: 'safety', cause: 'tree-mismatch', reason: 'tree mismatch after merging #42', since: T0 };
+    });
+    const mergeItem = (batchId: string, p: typeof P, state: Journal['items'][number]['state']): Journal['items'][number] => ({
+      prepared: { key: `${batchId}|${p.number}|${p.headSha}|mergeEntry`, action: { kind: 'mergeEntry', batchId, pr: p.number, headSha: p.headSha, expectTree: `tree-${batchId}` }, expectedBaseSha: MAIN, ref: `queue/main/${batchId}` },
+      state,
+    });
+    seed(storage, halted);
+    storage.data.set('journal', { tickId: 't-0', startedAt: T0, controlIssue: 0, memory: halted, items: [mergeItem('b-0001', P, 'failed'), mergeItem('b-0002', p2, 'pending')] } satisfies Journal);
+    const h = harness();
+    scriptMerge(h.gh);
+    const { report } = await runTick(deps(storage, h, stubRead(() => ({ prs: [] }))));
+    expect(report.recovered).toBe(true);
+    expect(h.gh.calls('PUT', `${API}/pulls/43/merge`)).toHaveLength(0);
+    expect(report.actions.find((a) => a.pr === 43)).toMatchObject({ kind: 'mergeEntry', status: 'skipped' });
+  });
+
+  it('report-only mode writes nothing but Queue checks', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const h = harness();
+    h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const read = stubRead(() => ({ prs: [P], switches: { queueEnabled: false, grokKill: 'off' } }));
+    const reports: TickReport[] = [];
+    // Admission defaults at once with the kill switch on, so the shadow build happens on tick one.
+    const d = { ...deps(storage, h, read, reports), grokManagerEnabled: false };
+    await runTick(d);
+    const kinds = reports[0].actions.map((a) => `${a.kind}:${a.status}`);
+    expect(kinds).toContain('shadow:skipped');
+    const writes = h.gh.apiRequests.filter((r) => r.method !== 'GET');
+    expect(writes.every((r) => r.path === `${API}/check-runs`)).toBe(true);
+    expect(writes.length).toBeGreaterThan(0);
+  });
+
+  it('forces the kill switch on when the Worker flag is off', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const h = harness();
+    h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+    const reports: TickReport[] = [];
+    await runTick({ ...deps(storage, h, stubRead(() => ({ prs: [P] })), reports), grokManagerEnabled: false });
+    expect(reports[0].grokKill).toBe('on');
+    expect(reports[0].actions.some((a) => a.kind === 'emitEvent' || a.kind === 'requestDecision')).toBe(false);
+  });
+
+  it('records a failed read in the status snapshot and keeps memory', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    const { report, pendingWork } = await runTick(deps(storage, h, async () => Promise.reject(new Error('policy missing'))));
+    expect(report.ok).toBe(false);
+    expect(pendingWork).toBe(false);
+    expect(storage.data.get('status')).toMatchObject({ ok: false, error: 'policy missing' });
+    expect((storage.data.get('memory') as DoMemory).batches).toHaveLength(1);
+  });
+
+  it('fails the tick cleanly when QUEUE_ENABLED returns 500 without flapping into report-only checks or shadows', async () => {
+    const storage = new MemoryStorage();
+    const pr42 = rawPr(42);
+    const pr43 = rawPr(43);
+    const tip = sha('tip-b1');
+    const priorMemory = memory((m) => {
+      m.baseSha = MAIN_SHA;
+      m.entries['42'] = { readySince: T0 - 60_000, headSha: pr42.headRefOid, admitted: true, admitDecisionId: null, ejectedHead: null };
+      m.batches.push({
+        id: 'b-0001',
+        ref: 'queue/main/b-0001',
+        baseSha: MAIN_SHA,
+        status: 'testing',
+        entries: [{ pr: 42, headSha: pr42.headRefOid, tree: sha('tree-b1'), merged: false }],
+        refSha: tip,
+        createdAt: T0 - 60_000,
+        testingSince: T0 - 60_000,
+        singleton: false,
+        conflict: null,
+      });
+      m.lastCheck['42'] = { headSha: pr42.headRefOid, status: 'testing', title: 'Testing in queue/main/b-0001' };
+    });
+    seed(storage, priorMemory);
+    const priorStatus: StatusSnapshot = {
+      at: T0 - 5_000,
+      ok: true,
+      error: null,
+      requests: 9,
+      switches: { queueEnabled: true, grokKill: 'off' },
+      baseSha: MAIN_SHA,
+      pause: { manual: null, safety: null },
+      batches: [{ id: 'b-0001', ref: 'queue/main/b-0001', status: 'testing', prs: [42], testingSince: T0 - 60_000 }],
+      checks: { '42': { status: 'testing', title: 'Testing in queue/main/b-0001' } },
+      actions: 0,
+      shadowed: 0,
+      holdLabel: 'queue:hold',
+    };
+    storage.data.set('status', priorStatus);
+
+    const h = harness();
+    scriptRepo(h.gh, {
+      main: MAIN_SHA,
+      prs: [pr42, pr43],
+      queueRefs: [{ name: 'queue/main/b-0001', sha: tip }],
+      queueEnabled: { status: 500, body: { message: 'Internal Server Error' } },
+    });
+    h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [] } });
+    h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+
+    const { report, pendingWork } = await runTick(deps(storage, h, readWorld));
+
+    expect(report.ok).toBe(false);
+    expect(report.error).toContain('QUEUE_ENABLED');
+    expect(report.queueEnabled).toBeNull();
+    expect(report.actions).toEqual([]);
+    expect(pendingWork).toBe(false);
+    expect(h.gh.calls('POST', `${API}/check-runs`)).toHaveLength(0);
+    const status = storage.data.get('status') as StatusSnapshot;
+    expect(status).toMatchObject({
+      ok: false,
+      switches: null,
+      baseSha: MAIN_SHA,
+      batches: priorStatus.batches,
+      checks: priorStatus.checks,
+      actions: 0,
+      shadowed: 0,
+      holdLabel: 'queue:hold',
+    });
+    expect(JSON.stringify(status)).not.toContain('report-only');
+    expect(JSON.stringify(status)).not.toContain('merges suspended (queue disabled)');
+    expect((storage.data.get('memory') as DoMemory).lastCheck['42']).toEqual(priorMemory.lastCheck['42']);
+  });
+
+  it('advances the command cursor so a comment is handed over once', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, memory());
+    const h = harness();
+    const command = { commentId: 99, target: 42 as const, author: 'm', authorCanWrite: true, body: '/queue hold', grokRun: null, createdAt: T0 };
+    await runTick(deps(storage, h, stubRead(() => ({ commands: [command] }))));
+    expect(storage.data.get('cursor')).toEqual({ since: T0 - 1, seen: [99] });
+  });
+  it('a pause accepted mid-tick stops new batches but lets a green batch merge (manual pause semantics)', async () => {
+    const storage = new MemoryStorage();
+    const h = harness();
+    scriptMerge(h.gh);
+    const p2 = pr(43);
+    seed(storage, admitted(greenBatchMemory(), p2));
+    const reports: TickReport[] = [];
+    const d = { ...deps(storage, h, stubRead(() => ({ prs: [P, p2], runs: [greenRun(batch('b-0001', P).refSha ?? '')] })), reports), pauseRequested: () => true };
+    await runTick(d);
+    expect(merges(h.gh)).toBe(1);
+    const build = reports[0].actions.find((a) => a.kind === 'buildBatch');
+    expect(build).toMatchObject({ status: 'skipped', detail: 'queue paused after this tick was planned: not started' });
+    expect(h.gh.calls('POST', /\/git\/refs$/)).toHaveLength(0);
+    const m = storage.data.get('memory') as DoMemory;
+    expect(m.batches.some((b) => b.entries.some((e) => e.pr === 43))).toBe(false);
+    expect(m.entries['43']).toMatchObject({ admitted: true });
+  });
+});

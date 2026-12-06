@@ -1,0 +1,22 @@
+{
+  "id": "141553983643",
+  "runId": 46328918205,
+  "date": "2026-11-30",
+  "queuePr": 11940,
+  "job": "Detect changes",
+  "failedStep": "Refuse a release commit that still carries changesets",
+  "conclusion": "failure",
+  "logExcerpt": "[command]/usr/bin/git config --local --get-all includeif.gitdir:<repo>/.git/worktrees/*.path\n<runner>\n[command]/usr/bin/git config --local --unset includeif.gitdir:<repo>/.git/worktrees/*.path \\/home\\/runner\\/work\\/_temp\\/git\\-credentials\\-4a22c4ab\\-be01\\-47d3\\-824a\\-25c89aa6e226\\.config\n[command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path\n/github/runner_temp/git-credentials-4a22c4ab-be01-47d3-824a-25c89aa6e226.config\n[command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \\/github\\/runner_temp\\/git\\-credentials\\-4a22c4ab\\-be01\\-47d3\\-824a\\-25c89aa6e226\\.config\n[command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path\n/github/runner_temp/git-credentials-4a22c4ab-be01-47d3-824a-25c89aa6e226.config\n[command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \\/github\\/runner_temp\\/git\\-credentials\\-4a22c4ab\\-be01\\-47d3\\-824a\\-25c89aa6e226\\.config\n[command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url\nRemoving credentials config '<runner>'\n##[group]Run case \"${EVENT}\" in\ncase \"${EVENT}\" in\n  merge_group)\n    git fetch --no-tags --depth=1 origin refs/heads/main\n    BASE=$(git rev-parse FETCH_HEAD); CONTEXT=merge ;;\n  push)\n    git fetch --no-tags --depth=1 origin \"${BEFORE}\"\n    BASE=\"${BEFORE}\"; CONTEXT=push ;;\n  *)\n    BASE=HEAD~1; CONTEXT=merge ;;\nesac\nif [ \"${EVENT}\" = push ]; then\n  node scripts/check-release-late-changesets.mjs --context \"${CONTEXT}\" --base \"${BASE}\" \\\n    || echo \"Late-changeset gate reported on push (annotation above); not failing 'changes' so the lanes still run.\"\nelse\n  node scripts/check-release-late-changesets.mjs --context \"${CONTEXT}\" --base \"${BASE}\"\nfi\nshell: /usr/bin/bash -e {0}\n##[error]Landing this queue entry would put a Version Packages commit and pending changesets into one push to main, which publishes nothing (changesets/action only publishes a tree with no pending cha\nSince HEAD~1, 6 workspace version(s) moved:\n  package.json: 14.0.0 -> 14.0.1\n  packages/diff/package.json: 0.13.5 -> 0.13.6\n  packages/geometry/package.json: 9.0.0 -> 9.0.1\n  packages/renderer/package.json: 7.5.0 -> 7.5.1\n  packages/wasm/package.json: 14.0.0 -> 14.0.1\n  apps/viewer/package.json: 7.2.0 -> 7.2.1\nand the tree still carries 1 pending changeset(s):\n  .changeset/host-saved-views-clash-decisions.md\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pipeline-false-positive",
+  "reason": "Late-changeset gate based on HEAD~1 = main while the queue PR stacks entries ahead (Version Packages merge + the PR); the named changeset belongs to the PR under test. Proven false positive in PR 12251 (51/51).",
+  "evidence": "pr 12251 replay of 27 queue heads",
+  "expectNow": {
+    "class": "pr",
+    "since": "#12251",
+    "why": "Since #12251 the late-changeset gate reads the queue ref's own base, so this signature left the infra list: the same failure on a queue ref today means the entry really lands a Version Packages commit with pending changesets, which is the PR's to fix. The hand label records what happened at the time."
+  }
+}

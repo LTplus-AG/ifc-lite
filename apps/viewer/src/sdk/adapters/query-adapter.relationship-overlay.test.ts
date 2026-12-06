@@ -48,9 +48,13 @@ function makeStore(dataStore: IfcDataStore): StoreApi {
     mirrorEntityCreate: () => {},
     mirrorEntityRemove: () => {},
     mirrorAttributeEdit: () => {},
+    recordMutationBatch: () => null,
+    recordEntityRemoval: () => {},
+    removedNewEntities: new Map(),
   };
   return {
     getState: () => state,
+    setState: (partial: unknown) => Object.assign(state, typeof partial === 'function' ? partial(state) : partial),
     subscribe: () => () => {},
   } as unknown as StoreApi;
 }

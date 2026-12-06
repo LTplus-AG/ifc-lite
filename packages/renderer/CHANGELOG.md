@@ -1,5 +1,67 @@
 # @ifc-lite/renderer
 
+## 8.1.0
+
+### Minor Changes
+
+- [#12400](https://github.com/LTplus-AG/ifc-lite/pull/12400) [`69ff56a`](https://github.com/LTplus-AG/ifc-lite/commit/69ff56a752561400395e9c5a1734511b6ba3df4f) Thanks [@louistrue](https://github.com/louistrue)! - Expose a lazy CPU mesh iterator so viewer consumers can schedule geometry collection and instanced mesh materialization across multiple main-thread tasks.
+
+- [#12446](https://github.com/LTplus-AG/ifc-lite/pull/12446) [`55b2b1a`](https://github.com/LTplus-AG/ifc-lite/commit/55b2b1ae180aaaa55e5675deacf3291c351841c9) Thanks [@louistrue](https://github.com/louistrue)! - Add an opt-in floating-point raster scene target and SDR resolve via the `rasterHdr` constructor option.
+
+### Patch Changes
+
+- [#12492](https://github.com/LTplus-AG/ifc-lite/pull/12492) [`c49ed65`](https://github.com/LTplus-AG/ifc-lite/commit/c49ed65ce055038f6af92dd4f7333965bdb83a0d) Thanks [@louistrue](https://github.com/louistrue)! - Keep click and marquee picking available when an instanced occurrence lies outside the renderer's supported source-coordinate range.
+
+- [#12388](https://github.com/LTplus-AG/ifc-lite/pull/12388) [`42990b9`](https://github.com/LTplus-AG/ifc-lite/commit/42990b9d626dac88a31e50422190f04358681b17) Thanks [@louistrue](https://github.com/louistrue)! - `Scene.isGeometryDataReleased()` stays true while a released scene waits for
+  its device-recovery rebuild, as long as the scene holds no CPU geometry.
+  Queued CPU geometry can make it return false. A failed attempt's reset, or a
+  reshape between attempts, cleared the flag, so the scene read as holding CPU
+  geometry it did not have.
+
+- [#12713](https://github.com/LTplus-AG/ifc-lite/pull/12713) [`12ede56`](https://github.com/LTplus-AG/ifc-lite/commit/12ede56f30911bc6400fa1d4e74416b2217f04be) Thanks [@louistrue](https://github.com/louistrue)! - Moving geometry no longer leaves a bucket that cannot be rebuilt. An element move or rotation now routes the moved mesh again when its bucket's f32 frame no longer holds it, and a model placement moves its buckets' routing frames with it. Before, the next rebuild could find no frame holding every member and threw "Unable to resolve a topology-safe GPU frame for mesh geometry".
+- Updated dependencies [[`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632)]:
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/spatial@1.16.2
+
+## 8.0.1
+
+### Patch Changes
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+
+- [#12210](https://github.com/LTplus-AG/ifc-lite/pull/12210) [`8dc74db`](https://github.com/LTplus-AG/ifc-lite/commit/8dc74db949f8f0f499a5624caa7104e856daa763) Thanks [@louistrue](https://github.com/louistrue)! - Released-scene device recovery now reads the instanced membership to restore after the replacement GPU device initializes, so a template removal or reshape in that window is applied and a removed model is no longer restaged. A `clear()` in that window fails the attempt. A `clear()` while the recovery module loads now re-checks whether the scene is still released, so the backing is no longer replayed onto the new content.
+
+- [#12259](https://github.com/LTplus-AG/ifc-lite/pull/12259) [`1f1c5fe`](https://github.com/LTplus-AG/ifc-lite/commit/1f1c5fe54cb1456d2c82e221185182ad2bb353ea) Thanks [@louistrue](https://github.com/louistrue)! - Released-scene device recovery ([#10264](https://github.com/LTplus-AG/ifc-lite/issues/10264)) fixes, deferred from [#12210](https://github.com/LTplus-AG/ifc-lite/issues/12210):
+  
+  - A retry after a failed attempt no longer reports `ok` with nothing drawn. The failed attempt's reset left the scene with no CPU geometry, so the retry took the ordinary restore on an empty scene. Until a recovery succeeds or `clear()` brings new content, the scene now reports `cpu-geometry-released`: the retry rebuilds through the registered `ReleasedSceneRebuild`, or is refused without one.
+  - A successful released recovery whose rebuild replayed no flat geometry (instancing only) leaves the scene released. It used to be marked as holding CPU geometry, so the next loss took the ordinary restore of vertex-less templates.
+  - Instanced templates added while the replacement device initializes are passed to the rebuild in `instancedModelIndices` instead of being dropped by the reset.
+  - With GPU-driven instancing, a released recovery now frees the restaged templates' CPU arrays in the instance pool too, as `releaseGeometryData()` does.
+
+- [#12188](https://github.com/LTplus-AG/ifc-lite/pull/12188) [`049e59f`](https://github.com/LTplus-AG/ifc-lite/commit/049e59f01dfbba85e56e0f52dcc9ae009e4ad6c6) Thanks [@louistrue](https://github.com/louistrue)! - Gaussian splats are now sorted back to front by distance from the camera, as KHR_gaussian_splatting's `cameraDistance` sorting method specifies. They were sorted by projected depth, which orders splats near the edge of a wide field of view differently.
+- Updated dependencies [[`1266f4d`](https://github.com/LTplus-AG/ifc-lite/commit/1266f4dbd392ba7a5f374d3ae6d2c82497fe37a6), [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/geometry@9.1.0
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/spatial@1.16.1
+
 ## 8.0.0
 
 ### Major Changes

@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +41,7 @@ test('only the exact strings `shadow` and `on` leave the cache off', () => {
   }
 });
 
-test('plan: only an `on` ordinary PR run may skip the build; only main saves', () => {
+test('plan: only an `on` ordinary PR run or queue bot run may skip the build; only main saves', () => {
   const main = 'refs/heads/main';
   const pr = 'refs/pull/7/merge';
   const queue = 'refs/heads/gh-readonly-queue/main/pr-7-abc';
@@ -55,6 +55,14 @@ test('plan: only an `on` ordinary PR run may skip the build; only main saves', (
     ['on', 'pull_request', 'true', pr, true, true, false],
     ['on', 'push', 'false', main, true, true, true],
     ['on', 'merge_group', 'false', queue, true, true, false],
+    // The queue bot's batch refs reuse main's verified entries; nothing else under queue/ does.
+    ['on', 'push', 'true', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['shadow', 'push', 'true', 'refs/heads/queue/main/b-0042', true, true, false],
+    ['off', 'push', 'true', 'refs/heads/queue/main/b-0042', false, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/canary/exact-tree', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/queue-build/main/x', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', main, true, true, true],
     ['on', undefined, undefined, undefined, true, true, false],
@@ -464,6 +472,39 @@ test('every entry of the shipped input list names something tracked in this repo
   for (const entry of readInputList(repoRoot)) {
     const listed = execFileSync('git', ['ls-tree', '-r', '--name-only', 'HEAD', '--', entry], { cwd: repoRoot, encoding: 'utf-8' });
     assert.ok(listed.trim().length > 0, `${INPUTS_FILE} entry '${entry}' matches no tracked file`);
+  }
+});
+
+// A cached build is only worth comparing if a rebuild gives the same bytes.
+// const-random (ahash's `compile-time-rng`, which arrow/parquet turn on for
+// wasm32) draws its constants from the OS RNG unless CONST_RANDOM_SEED is set,
+// so without a pinned seed every GeoParquet build differed and main's strict
+// compare failed on every push. Runs the real build-wasm.sh against a stub
+// toolchain and reads the seed its cargo child would see.
+test('build-wasm.sh hands its cargo build a fixed CONST_RANDOM_SEED, whatever the caller set', () => {
+  const root = mkdtempSync(join(tmpdir(), 'build-wasm-seed-'));
+  try {
+    mkdirSync(join(root, 'scripts'));
+    copyFileSync(join(HERE, 'build-wasm.sh'), join(root, 'scripts/build-wasm.sh'));
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const log = join(root, 'seed.log');
+    // The first toolchain call records the env it got and fails, which ends the run under CI.
+    writeFileSync(join(bin, 'rustup'), `#!/bin/sh\nprintf '%s\\n' "\${CONST_RANDOM_SEED-<unset>}" >> "${log}"\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(join(bin, 'wasm-pack'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const run = (extra) => spawnSync('bash', [join(root, 'scripts/build-wasm.sh')], {
+      cwd: root,
+      encoding: 'utf-8',
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, CI: '1', ...extra },
+    });
+    for (const extra of [{}, { CONST_RANDOM_SEED: 'caller-seed' }]) assert.equal(run(extra).status, 1);
+    const seeds = readFileSync(log, 'utf-8').trim().split('\n');
+    assert.equal(seeds.length, 2, 'the stub toolchain ran once per build');
+    assert.notEqual(seeds[0], '<unset>', 'the cargo build must see CONST_RANDOM_SEED');
+    assert.notEqual(seeds[0], '', 'the cargo build must see a non-empty CONST_RANDOM_SEED');
+    assert.equal(seeds[1], seeds[0], 'a caller-supplied seed must not change the bytes');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

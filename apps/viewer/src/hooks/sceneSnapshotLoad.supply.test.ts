@@ -103,7 +103,7 @@ for (const discard of [false, true]) {
     writeInstancedShards(writer, [shardBytes(77)]);
     const entry = new Blob([writer.build()]);
     const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
-    const snapshot = await encodeSceneSnapshot({ policy: 'p', pieceCount: 0, nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [],
+    const snapshot = await encodeSceneSnapshot({ policy: 'p', pieceCount: 0, paged: new Uint32Array(0), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [],
       // A snapshot stores its type index (#10867); without one it is never adopted.
       hostData: { fitBounds: bounds, sceneBounds: bounds, shards: { offset: 0, size: entry.size }, typeIndex: TypeHiddenIndex.metadataOf([]) } }).arrayBuffer();
     let resume!: () => void;

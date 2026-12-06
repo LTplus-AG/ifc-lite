@@ -18,7 +18,10 @@ import { GeorefRow } from './georef-rows';
  * the same context, and a renamed CRS would keep its IfcWellKnownText.
  */
 export function isReadOnlyCoordinateOperation(georef: GeoreferenceInfo | null | undefined): boolean {
-  return georef?.source === 'rigidOperation' || Boolean(georef?.projectedCRS?.wellKnownText);
+  return georef?.source === 'rigidOperation'
+    // An ePSet_RigidOperation reports the ePSet source; its operation says what it is.
+    || georef?.mapConversion?.operation === 'rigidOperation'
+    || Boolean(georef?.projectedCRS?.wellKnownText);
 }
 
 function Notice({ children }: { children: React.ReactNode }) {

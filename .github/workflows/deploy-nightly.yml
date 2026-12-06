@@ -63,6 +63,10 @@ concurrency:
 jobs:
   advance-production:
     runs-on: ubuntu-latest
+    # DEPLOY_PAT and VERCEL_TOKEN live in the `nightly-deploy` environment, which only `main` may
+    # deploy to, so a PR branch that edits this workflow cannot read them
+    # (docs/contributing/grok-bot-secrets-migration.md).
+    environment: nightly-deploy
     timeout-minutes: 30
     steps:
       # No checkout. The job moves one ref, and every question it needs

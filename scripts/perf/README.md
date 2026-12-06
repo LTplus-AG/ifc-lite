@@ -8,6 +8,51 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Cross-engine parse, geometry, and WASM speedups (PR #12960)
+
+**Shipped, output-identical.** Across the full in-tree model corpus, native and
+WASM parse/geometry throughput improved substantially with identical product and
+triangle counts on every model and bit-identical `mesh_determinism` and
+`ifcopenshell-parity` outputs.
+
+- **Exact kernel & arrangement (`rust/geometry/src/kernel/`):** Fast-path
+  point-interval multiplication, unit-denominator `orient2d_from_lam_iv`, lazy
+  `OnceCell` fixed-point promotion and `Explicit` fast-hit interning (skipping
+  hash-map allocation on tiny cuts), stack-array `plane_interval` and early
+  `PI::None` rejection in `tritri`, interval `coord2d_approx` and incremental
+  `EarState` earcut in `retriangulate`, centroid classification hoisting, AABB
+  skip + lazy BVH reuse in `arrange_many`, and vertex promotion caching in
+  `plane_weld`.
+- **CDT, consolidation, orientation, placement, hashing (`rust/geometry`):**
+  Generation-stamped reusable CDT scratch buffers, `FxHashMap` edge linking,
+  shared plane bucketing and lazily-snapshotted baseline CDT plan caching across
+  recursive consolidation passes, bucketed dense adjacency in `mesh_orient`,
+  linear-placement fast path, and SIMD `memchr2` signature scanning in
+  `content_hash`.
+- **Core indexing, native parallel scan, and WASM prepass (`rust/core`,
+  `rust/processing`, `rust/wasm-bindings`, `scripts/build-wasm.sh`):** O(1)
+  contiguous `ColumnarEntityIndex::lookup`, direct sorted-row `DenseEntityIndex`
+  construction, parallel shard scan with handoff stitching and small-file rayon
+  avoidance, single-pass `buildPrePassOnce` with bulk `TypedArray::from`
+  transfers and cached batch lookups, plus size-optimizing cold non-IFC-hot
+  crates in `scripts/build-wasm.sh` to keep the main WASM bundle well under the
+  raw-bytes ratchet ceiling while keeping all hot IFC parsing and geometry
+  crates at `-O3`.
+
+Lessons:
+- Eagerly snapshotting consolidation baseline plans before checking whether a
+  host recurses regresses single-pass hosts (such as `ISSUE_098`); lazy
+  snapshotting right before `SubResults::run` recovers both paths.
+- Parallelizing WASM pre-pass shards below the worker-pool IPC break-even
+  threshold (`8 MiB`) hurts medium models like `AC20-FZK-Haus`; matching the
+  existing `8 MiB` threshold wins on large models without penalizing small ones.
+- Allocating an `FxHashMap` inside `Interner` on tiny single-opening cuts costs
+  more than binary search; gating map population on `points.len() >= 16` keeps
+  large cuts fast and tiny cuts allocation-free.
+- Do not replace `Mesh2d.coords` (`BTreeMap`) with a hash map or alter
+  `SerialIndex`'s `Arc<EntityIndex>` ownership (determinism and prepass tests
+  rely on both).
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

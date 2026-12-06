@@ -187,16 +187,31 @@ export class KeyedInstancing {
     if (!codec?.encodeExpandInstanceRecords(device, chunk.instanceBuffer, n, template.instanceBuffer, count, batch)) {
       device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, bytes);
     }
+    const prevAnchorsView = template.canonicalAnchors;
+    const prevMatTransView = cpu.canonicalMatrixTranslations;
     slot.anchors.set(chunk.canonicalAnchors, count * 3);
     slot.matrixTranslations.set(chunk.canonicalMatrixTranslations, count * 3);
     template.instanceCount = count + n;
-    template.canonicalAnchors = cpu.canonicalAnchors = slot.anchors.subarray(0, (count + n) * 3);
+    const nextAnchorsView = slot.anchors.subarray(0, (count + n) * 3);
+    template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
     cpu.canonicalMatrixTranslations = slot.matrixTranslations.subarray(0, (count + n) * 3);
-    // Pack only the appended tail for the camera the stream holds (a grown,
-    // fresh stream holds none and repacks once): invalidating here would
-    // repack every occurrence of the template on every streaming frame.
-    extendInstancedRteDeltas(device, template.rteDeltas, template.canonicalAnchors, count, n);
-    registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
+    const commitAppend = (): void => {
+      // Pack only the appended tail for the camera the stream holds (a grown,
+      // fresh stream holds none and repacks once): invalidating here would
+      // repack every occurrence of the template on every streaming frame.
+      extendInstancedRteDeltas(device, template.rteDeltas, nextAnchorsView, count, n);
+      registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
+    };
+    if (batch) {
+      batch.onCommitted.push(commitAppend);
+      batch.onSubmitFailed.push(() => {
+        template.instanceCount = count;
+        template.canonicalAnchors = cpu.canonicalAnchors = prevAnchorsView;
+        cpu.canonicalMatrixTranslations = prevMatTransView;
+      });
+    } else {
+      commitAppend();
+    }
   }
 
   private open(host: InstanceUploadHost, device: GPUDevice, slotKey: string, def: InstancedRenderTemplate, modelIndex: number, capacity: number, batch?: InstancedUploadBatch): KeyedSlot {
@@ -234,6 +249,23 @@ export class KeyedInstancing {
     };
     const slot: KeyedSlot = { templateIndex, def: { positions: def.positions, normals: def.normals, indices: def.indices }, capacity, anchors, matrixTranslations };
     this.slots.set(slotKey, slot);
+    if (batch) {
+      const openedIndex = indexBuffer!;
+      batch.onSubmitFailed.push(() => {
+        this.slots.delete(slotKey);
+        if (host.instancedTemplates.length === templateIndex + 1) {
+          host.instancedTemplates.pop();
+          host.instancedTemplateCpu.pop();
+        } else {
+          host.instancedTemplates[templateIndex] = undefined;
+          host.instancedTemplateCpu[templateIndex] = undefined;
+        }
+        vertexBuffer.destroy();
+        openedIndex.destroy();
+        instanceBuffer.destroy();
+        destroyInstancedRteDeltaStream(rteDeltas);
+      });
+    }
     return slot;
   }
 

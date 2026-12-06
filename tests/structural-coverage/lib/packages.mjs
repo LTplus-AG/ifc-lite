@@ -17,20 +17,36 @@ import { boundedSpawnSync } from '../../../scripts/lib/bounded-process.mjs';
 const PACKAGES = ['parser', 'mutations', 'create', 'export', 'geometry'];
 const BUILD = ['turbo', 'build', '--filter=@ifc-lite/parser...', '--filter=@ifc-lite/create...', '--filter=@ifc-lite/export...', '--filter=@ifc-lite/viewer^...'];
 
-export async function loadPackages(root) {
-  // Let turbo validate source/dependency hashes and rebuild or restore current
-  // output. Merely finding dist/ can silently score an earlier checkout. The
-  // wasm runtime is the exception: build-wasm.sh keeps the pkg/ on disk when
-  // wasm-pack is absent, so a Rust edit needs a wasm toolchain to be scored.
-  const build = boundedSpawnSync('pnpm', BUILD, {
-    cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20 * 60 * 1000,
-  });
-  if (build.status !== 0 || build.error) {
-    throw new Error(`structural coverage package build failed${build.error ? ` (${build.error.message})` : ''}:\n${build.stdout ?? ''}\n${build.stderr ?? ''}`);
+/**
+ * `STRUCTURAL_COVERAGE_PREBUILT=1` skips the Turbo build and scores the dist/
+ * already on disk. Only for CI's `build-checks` job, whose dist/ is the
+ * `build-output` artifact `build` produced for this same commit in this same
+ * run; there the build would only reproduce it, from scratch, with no Turbo
+ * cache on the runner. Anywhere else, leave it unset.
+ */
+export const PREBUILT_ENV = 'STRUCTURAL_COVERAGE_PREBUILT';
+
+/** Whether this run scores the dist/ on disk instead of building it (see PREBUILT_ENV). */
+export const usePrebuilt = (env = process.env) => env[PREBUILT_ENV] === '1';
+
+export async function loadPackages(root, env = process.env) {
+  const prebuilt = usePrebuilt(env);
+  if (!prebuilt) {
+    // Let turbo validate source/dependency hashes and rebuild or restore current
+    // output. Merely finding dist/ can silently score an earlier checkout. The
+    // wasm runtime is the exception: build-wasm.sh keeps the pkg/ on disk when
+    // wasm-pack is absent, so a Rust edit needs a wasm toolchain to be scored.
+    const build = boundedSpawnSync('pnpm', BUILD, {
+      cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20 * 60 * 1000,
+    });
+    if (build.status !== 0 || build.error) {
+      throw new Error(`structural coverage package build failed${build.error ? ` (${build.error.message})` : ''}:\n${build.stdout ?? ''}\n${build.stderr ?? ''}`);
+    }
   }
   const missing = PACKAGES.filter((p) => !existsSync(join(root, `packages/${p}/dist/index.js`)));
   if (missing.length) {
-    throw new Error(`pnpm ${BUILD.join(' ')} produced no dist/index.js for ${missing.map((p) => `@ifc-lite/${p}`).join(', ')}`);
+    const source = prebuilt ? `${PREBUILT_ENV}=1 found` : `pnpm ${BUILD.join(' ')} produced`;
+    throw new Error(`${source} no dist/index.js for ${missing.map((p) => `@ifc-lite/${p}`).join(', ')}`);
   }
   const load = (p) => import(pathToFileURL(join(root, `packages/${p}/dist/index.js`)).href);
   const [parser, mutations, create, exporter, geometry] = await Promise.all(PACKAGES.map(load));

@@ -117,7 +117,9 @@ describe('tool catalog', () => {
     const healthBytes = wireBytes(['model_stats', 'model_diagnose_geometry', 'model_delivery']);
     expect(scriptingBytes).toBeLessThanOrEqual(8_200);
     expect(healthBytes).toBeLessThanOrEqual(2_500);
-    const addedBytes = scriptingBytes + healthBytes;
+    const topologyBytes = wireBytes(['model_door_topology']);
+    expect(topologyBytes).toBeLessThanOrEqual(1_500);
+    const addedBytes = scriptingBytes + healthBytes + topologyBytes;
     expect(bytes - addedBytes - transformBytes).toBeLessThanOrEqual(135_000);
     expect(bytes - addedBytes).toBeLessThanOrEqual(TOOLS_LIST_BUDGET);
   });

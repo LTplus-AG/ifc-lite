@@ -1,14 +1,17 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useViewerStore } from '@/store';
-import { getBrowserLayerStore, DEFAULT_LOCAL_REF } from './browser-store';
+import { useViewerStore, type ViewerState } from '@/store';
+import type { Mutation } from '@ifc-lite/mutations';
+import { getBrowserLayerStore, DEFAULT_LOCAL_REF, type BrowserLayerStore } from './browser-store';
 import { publishCollabDraft, publishViewerDraft } from './publish';
 import { pendingCompositionMutations } from './pending';
 import type { NativeCompositionHost } from '@/services/coordination-loader';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
+import { whileLayerPublishes } from '@/lib/layers/publish-lock';
+type Host = Pick<NativeCompositionHost, 'addIfcxOverlays'>;
 /** Native local draft publication and re-composition, shared by the panel and operation. */
-export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent: string, author: string, host: Pick<NativeCompositionHost, 'addIfcxOverlays'>) {
+export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent: string, author: string, host: Host) {
   // The recomposition below refuses while a workflow runs (#12217); refuse before any edits are cleared.
   assertWorkflowOwner();
   const state = useViewerStore.getState(), trimmedIntent = intent.trim(), principal = author.trim() || 'viewer-user';
@@ -17,6 +20,12 @@ export async function publishLocalLayerDraft(mode: 'viewer' | 'session', intent:
   const live = useViewerStore.getState(); if (live.models !== state.models || live.layerStack !== state.layerStack || live.mutationVersion !== state.mutationVersion) throw new Error('Composition changed during native draft preparation.');
   assertWorkflowOwner(); // again before the layer is written: a workflow may have started during the await
   window.localStorage.setItem('ifc-lite:layer-author', principal);
+  // An edit made while the layer recomposes would be in no layer and lost with the scene reset, so edits wait (#12340).
+  return whileLayerPublishes(useViewerStore, () => publishCaptured({ mode, host, state, mutations, store, trimmedIntent, principal }));
+}
+
+type Captured = { mode: 'viewer' | 'session'; host: Host; state: ViewerState; mutations: Mutation[]; store: BrowserLayerStore; trimmedIntent: string; principal: string };
+async function publishCaptured({ mode, host, state, mutations, store, trimmedIntent, principal }: Captured) {
   if (mode === 'viewer') {
     const idToPath = new Map<number, string>(); for (const [path, id] of state.layerStackPathToId ?? []) idToPath.set(id, path);
     const result = publishViewerDraft({ store, stackFiles: state.layerStack.map(entry => entry.file), mutations, pathOf: id => idToPath.get(id), intent: trimmedIntent, authorPrincipal: principal, refName: DEFAULT_LOCAL_REF });

@@ -351,7 +351,7 @@ ct('workflow #11350: in-run evidence uses each measurement producer’s current 
   };
   const verdict = (bundleAttempt, nativeAttempt) => {
     const runnerTemp = mkdtempSync(join(temp, 'consumer-'));
-    stage(jobs.build, fam(400, mergeSha), 'perf-ratchet-measured', bundleAttempt, runnerTemp);
+    stage(jobs['build-checks'], fam(400, mergeSha), 'perf-ratchet-measured', bundleAttempt, runnerTemp);
     stage(jobs['native-instructions'], native, 'perf-ratchet-measured-native', nativeAttempt, runnerTemp);
     const actionsEnv = { ...producerEnv(2), GITHUB_ACTIONS: 'true' };
     const args = execFileSync('bash', ['-ec', `node() { printf '%s\\n' "$@"; }\n${advisory.run}`], {

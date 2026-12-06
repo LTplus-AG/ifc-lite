@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 
 use crate::schema_ifc2x3_placements::{place_found, users, Users};
-use crate::schema_ifc2x3_records::{scanner_for, text_of};
+use crate::schema_ifc2x3_records::text_of;
+use crate::step_text::data_scanner;
 use crate::schema_unrooted_upgrade::Upgrade;
-use ifc_lite_core::parser::header::MAX_HEADER_BYTES;
 
 /// Holds DATA for IFC2X3 placements or a conversion that rewrites the emitted records. Other exports stream directly.
 pub(crate) struct Body<'w> {
@@ -23,9 +23,8 @@ pub(crate) struct Body<'w> {
 pub(crate) type DeferredBody<'a> = dyn FnMut(&str) -> io::Result<Option<(String, isize)>> + 'a;
 type BodyHeader<'a> = dyn FnMut(&mut dyn Write, &HashSet<u32>) -> io::Result<()> + 'a;
 
-/// The size a held chunk reaches before it is cut after its last record; the
-/// first is cut no earlier than [`MAX_HEADER_BYTES`]. Tests cut every few
-/// records after that.
+/// The size a held chunk reaches before it is cut after its last record.
+/// Tests cut every few records.
 #[cfg(not(test))]
 const CHUNK: usize = 64 << 20;
 #[cfg(test)]
@@ -43,8 +42,9 @@ const STUCK: usize = if CHUNK > 4096 { CHUNK } else { 4096 };
 /// rest, and the scan of the whole section is at that point where the next
 /// chunk's starts. A section with a malformed record, a record longer than a
 /// chunk, or a run the scanner reads no record in, is held whole from there
-/// on; one with a `DATA` marker the scanner skips to in its header window is
-/// not cut at all. A rewrite of the whole section joins the chunks first.
+/// on. Nothing written here carries a HEADER (each writer writes it to `out`
+/// first), so every chunk is read from its first byte. A rewrite of the whole
+/// section joins the chunks first.
 struct Held {
     cut: Vec<Vec<u8>>,
     open: Vec<u8>,
@@ -55,7 +55,7 @@ struct Held {
 
 impl Held {
     fn new(cuts: bool) -> Self {
-        Held { cut: Vec::new(), open: Vec::new(), threshold: if cuts { CHUNK.max(MAX_HEADER_BYTES) } else { usize::MAX } }
+        Held { cut: Vec::new(), open: Vec::new(), threshold: if cuts { CHUNK } else { usize::MAX } }
     }
 
     fn push(&mut self, buf: &[u8]) {
@@ -66,17 +66,7 @@ impl Held {
     }
 
     fn cut_after_last_record(&mut self) {
-        let first = self.cut.is_empty();
-        // A `DATA` marker in the header window starts the first scan past it,
-        // and how far depends on whether the whole section is read one char
-        // per byte, which the bytes still to come decide. With none, the scan
-        // starts at 0 either way: the window read one char per byte is a
-        // prefix of this one. With one, the section stays in `open`.
-        let mut scanner = scanner_for(&self.open, first);
-        if first && scanner.position() > 0 {
-            self.threshold = usize::MAX;
-            return;
-        }
+        let mut scanner = data_scanner(&self.open);
         let mut end = 0;
         while let Some((_, _, _, record_end)) = scanner.next_entity() {
             // The record `open` ends inside reads as malformed, and the scanner
@@ -88,9 +78,7 @@ impl Held {
             }
             end = record_end;
         }
-        // The first chunk keeps the whole section's header window, so its
-        // scan starts where the whole section's does.
-        if end == 0 || (first && end < MAX_HEADER_BYTES) {
+        if end == 0 {
             // No cut yet. A record still open at the end is short: look again
             // a chunk further on. A run of [`STUCK`] past the last record read
             // holds a malformed record, one longer than any cut is worth, or

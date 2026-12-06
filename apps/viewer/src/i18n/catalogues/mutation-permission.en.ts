@@ -4,6 +4,7 @@
 
 export const mutationPermissionEn = {
   'mutationPermission.workflowRunning': 'Wait for the workflow check or PDF capture to finish, or cancel the workflow',
+  'mutationPermission.layerPublishing': 'Wait for the layer to finish publishing',
   'mutationPermission.editModeRequired': 'Turn on Edit mode to change this model',
   'mutationPermission.roleRequired': 'Editing requires editor access in this shared session',
   'mutationPermission.switchedOff': 'Editing is not available in this viewer',

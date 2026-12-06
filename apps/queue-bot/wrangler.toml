@@ -2,14 +2,14 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 #
-# Queue-bot Worker (build plan D-9). Nothing is deployed from this file yet.
+# Queue-bot Worker (build plan D-9).
 #
 # Account: wrangler reads CLOUDFLARE_ACCOUNT_ID from the environment (the
 # deploy workflow takes it from the `queue-bot-*` GitHub environment), so no
 # account id is committed here.
 #
-# Placeholders to replace before the first deploy of an environment:
-#   database_id (sandbox)           from `wrangler d1 create <name>`
+# Each environment has a real D1 database_id (`wrangler d1 create <name>`,
+# then `wrangler d1 migrations apply <name> --env <env> --remote`).
 # Until GITHUB_APP_ID / GITHUB_INSTALLATION_ID are numbers the Worker idles
 # and /status reports "Worker not configured".
 #
@@ -56,7 +56,7 @@ class_name = "QueueDurableObject"
 [[env.sandbox.d1_databases]]
 binding = "TELEMETRY_DB"
 database_name = "queue-bot-sandbox"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "37fd2599-85d2-4e5a-88d2-038636264dbb"
 migrations_dir = "migrations"
 
 # --------------------------------------------------------------------------

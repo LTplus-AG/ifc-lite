@@ -421,6 +421,9 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
+Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check whether the current
+environment can use the adaptive worker pool.
+
 The worker count is chosen by a cores/memory heuristic; geometry output is
 identical regardless of the count (workers process deterministic, disjoint
 slices).

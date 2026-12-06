@@ -53,6 +53,9 @@ patchedDependencies:
   '@luma.gl/splats@9.4.2':
     hash: 62063d8da0f897f01d71589c2e5bab67e35eb0a4a096313aa2ca4a6c28883ea2
     path: patches/@luma.gl__splats@9.4.2.patch
+  '@meimu/mutracer@0.4.0':
+    hash: 8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f
+    path: patches/@meimu__mutracer@0.4.0.patch
   '@radix-ui/react-popover@1.1.23':
     hash: fe213643c8f6f0681916d1b1e8e6853f5c4f70f0b6b2b9a8f27de5eb8a3a2506
     path: patches/@radix-ui__react-popover@1.1.23.patch
@@ -465,6 +468,9 @@ importers:
       '@ifc-lite/wasm':
         specifier: workspace:^
         version: link:../../packages/wasm
+      '@meimu/mutracer':
+        specifier: 0.4.0
+        version: 0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)
       '@playcanvas/splat-transform':
         specifier: 3.12.0
         version: 3.12.0(playcanvas@2.24.3)
@@ -921,14 +927,14 @@ importers:
         specifier: ^9.36.0
         version: 9.38.0
       '@ifc-lite/data':
-        specifier: ^6.4.0
-        version: 6.4.0
+        specifier: ^7.1.0
+        version: 7.1.0
       '@ifc-lite/geometry':
-        specifier: ^8.1.0
-        version: 8.1.0
+        specifier: ^9.0.1
+        version: 9.0.1
       '@ifc-lite/parser':
-        specifier: ^10.0.0 || ^9.9.0
-        version: 9.9.0
+        specifier: ^11.2.0
+        version: 11.2.0
     devDependencies:
       typescript:
         specifier: ^6.0.3
@@ -1049,14 +1055,14 @@ importers:
   examples/threejs-viewer:
     dependencies:
       '@ifc-lite/data':
-        specifier: ^6.4.0
-        version: 6.4.0
+        specifier: ^7.1.0
+        version: 7.1.0
       '@ifc-lite/geometry':
-        specifier: ^8.1.0
-        version: 8.1.0
+        specifier: ^9.0.1
+        version: 9.0.1
       '@ifc-lite/parser':
-        specifier: ^10.0.0 || ^9.9.0
-        version: 9.9.0
+        specifier: ^11.2.0
+        version: 11.2.0
       three:
         specifier: ^0.187.0
         version: 0.187.0
@@ -2306,7 +2312,7 @@ importers:
         version: 2.4.0
       cross-spawn:
         specifier: ^7.0.6
-        version: 7.1.0
+        version: 7.1.1
       ws:
         specifier: ^8.23.0
         version: 8.23.1
@@ -2737,6 +2743,9 @@ importers:
       '@ifc-lite/geo':
         specifier: workspace:^
         version: link:../geo
+      '@ifc-lite/geometry':
+        specifier: workspace:^
+        version: link:../geometry
       '@ifc-lite/georef-check':
         specifier: workspace:^
         version: link:../georef-check
@@ -3793,38 +3802,45 @@ packages:
   '@iconify/utils@3.1.7':
     resolution: {integrity: sha512-JZHlwdID+dy+lTgbYC8NEC4zeugqeYsc6jewvzb4c58kHauJn+X7rNwQjxz5p2qSjqaEeQoLkCIQ9v/H4PK0/w==}
 
-  '@ifc-lite/data@6.4.0':
-    resolution: {integrity: sha512-TaWu3ZCza02xmufl/KUq2ppp7z805NkW4a3ggGhf6lLebN7BqInZaJEF77S/kDwu1G4Xv5imrusJEShj6gGSJg==}
+  '@ifc-lite/data@7.1.0':
+    resolution: {integrity: sha512-K1f86EJwrModY9fyUv6txTy86HswnrCrREtRsC/Wc93aKxbO3jtDxOocfX4uH/ikAVlF/Q8N1b/pxo9JESWirw==}
 
   '@ifc-lite/encoding@2.4.0':
     resolution: {integrity: sha512-nrwbL4rvjKH7MR+YWVuV+rYj2oGbzW3QM5UfHYPgZWpA1koBDU1kH3mqTeaL//yxYV7cQmx2eKDEP66IyAzjbQ==}
 
-  '@ifc-lite/geometry@8.1.0':
-    resolution: {integrity: sha512-sYlg1yVB/vxVYijuANwllQfibzSrIZV7gVKTRYpcL9YRMlhXSsUhFSDF79vs2uXSeE6Ipx25vEoLNl1J5ijp+A==}
+  '@ifc-lite/encoding@2.5.0':
+    resolution: {integrity: sha512-waKUExOp0bfrWi5sFCFfFxiQR3FqMC0MrFpfOYrj04XKImZ00FyIU4m24TeTjSEEaurlI4m57ylq8utCfZ7qmw==}
 
-  '@ifc-lite/ifcx@4.6.0':
-    resolution: {integrity: sha512-hYBuNph+hgTWfhZ5HAJ9mD20/Yh7hf6wEUT6UIZwjZ02aP4Vok+tFjVEWmdSlAZ+87k+EQOS6eEiVQjrHz7D/w==}
+  '@ifc-lite/geo@0.2.0':
+    resolution: {integrity: sha512-SYAueXITWIXcJLqAfeYXvJ+A6HMPgByZt7y/DpZRw1lgOETUfkLFbaYa99vOLLO3VXK2lr31U4RH4ID+SoiiCg==}
+    engines: {node: '>=18.0.0'}
 
-  '@ifc-lite/load-trace@0.3.0':
-    resolution: {integrity: sha512-PJhQ/W13JeZaNubVIZeX7hqnSDbt7DKzB2P7NFR15vI22qmvTaL7dqAljcpBeAfEqI67C1kMrjyxuc8frHi15A==}
+  '@ifc-lite/geometry@9.0.1':
+    resolution: {integrity: sha512-oPtYSMeqXcLaZhwvT1F98kPmCjNvGfu/LRYaE83gAFTC4mQNkjbNzJ+NL8UC7ufaGDTQ+/LYjngAdExtcge4nA==}
 
-  '@ifc-lite/mutations@3.2.0':
-    resolution: {integrity: sha512-3wdkLGuFOTLZ38SvxEQ7rwr4jVe1rbha+eyHxW3fPCEWZjNMN6zNnpEwm6HmnKr8mvwRbd8G36qzcgVuqL/HNQ==}
+  '@ifc-lite/ifcx@4.7.1':
+    resolution: {integrity: sha512-Y8qTn7CeY/6WXrfwGljFZOftieAyRROgdLmXuQB0ouBGq3LyMaGiSC9wYJ5ZzGiSYcLoAP5fhxmlVRRVy8RQ6A==}
 
-  '@ifc-lite/parser@9.9.0':
-    resolution: {integrity: sha512-350wC9sSa89EBlK+TUsGWJh4wq4M1dRpuUykc+PszPJqmlRM1/zRerLWimTN1p9E8bKP+qUCutQfPqyBv9TzRA==}
+  '@ifc-lite/load-trace@0.4.0':
+    resolution: {integrity: sha512-Y5THw7nMWTzpb/VwDgtYqg4VaR78fvd5qr6UurAEh+PkFgtH4C/KLHyMlRZ5lyrTMLC7X7VYyDhOeva6CO+K/A==}
 
-  '@ifc-lite/pointcloud@0.14.0':
-    resolution: {integrity: sha512-vdzCgSJbzmTBKo4MXbOTnDBrkM99FAzZ/tzk2a1+K555DRpiCL8chYudnO+hFJ6PMN22dtGVMinwtzXd/W90mg==}
+  '@ifc-lite/mutations@4.2.0':
+    resolution: {integrity: sha512-CUNWCIZz5B6JYCe9oqDF0wkYfv9+hyx64246h8OjCYjeY4E4N67KNWTspBS1QIG2wtN+qoCbNdPU8Sc/e9Wjlg==}
+
+  '@ifc-lite/parser@11.2.0':
+    resolution: {integrity: sha512-povRPvnCxJWzWypYc3r7cichD6oWls88NkcyOm4FZsQsgvVEaD94ayzPux4xWEU4TmqvBX7GMKrjO2BU5yX5MQ==}
+
+  '@ifc-lite/pointcloud@0.16.0':
+    resolution: {integrity: sha512-fkOQ2YJWqbb71XHe2/hYeNNfQx6rzwlHn6323j9nCTpjqHcWPNCK5ZzVWRlKvS4cBFM0Lb/DPUoeUcoZXaoSVQ==}
 
   '@ifc-lite/regex-guard@0.3.0':
     resolution: {integrity: sha512-YbnbFjWfLzorpSJ071uwpOidCjshiKzPmT5ATKI48tpxcOffiX0mUOTHOMx+EktIG3ELxGh7VD5qZJPpAFoiGQ==}
 
-  '@ifc-lite/wasm-lifecycle@0.2.0':
-    resolution: {integrity: sha512-PEmr5+DfXMnjZLzeupQtiW2b7RcxjmpgLvE73lqnzeq+DUQg9dOrfkyatOQOoLW+1r3gMD3CaOFJBIB7N6L5Kg==}
+  '@ifc-lite/wasm-lifecycle@0.3.0':
+    resolution: {integrity: sha512-+ct/FwFMwdDqB/AU5xZ3xxqkpApBEcpzrltqF6PgNvUgf1mdNHqdhhByJ5/5lj73HaO9Tug/fUMeAFNp6XHu+g==}
 
-  '@ifc-lite/wasm@12.2.0':
-    resolution: {integrity: sha512-REOyQ/iQGQEh4aV8aPYJudiT147+Kr93z9il2OTYYJuAVZH8RRb6BfZ8p1yLFXen/9U6qlAloB0I+/jtMAdaSw==}
+  '@ifc-lite/wasm@14.1.1':
+    resolution: {integrity: sha512-a4dkG0LyBC4wFAbL3T3H9pF3OoL+RNluXBRyJYihvrYxskFL3Pz95E5sEYrHEvvI7Cs15w5aNoPgAPsnNKz9kQ==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -4127,6 +4143,17 @@ packages:
 
   '@math.gl/types@4.1.0':
     resolution: {integrity: sha512-clYZdHcmRvMzVK5fjeDkQlHUzXQSNdZ7s4xOqC3nJPgz4C/TZkUecTo9YS4PruZqtDda/ag4erndP0MIn40dGA==}
+
+  '@meimu/mutracer@0.4.0':
+    resolution: {integrity: sha512-V8x7vfjfpHljQ3BuD1AL4uCAnIaSADZDH2YJ7tKGKO7/bwWRggobkvsVRapcTiZXWVhkQgY8U1+RuuLE/H8BgQ==}
+    peerDependencies:
+      '@types/three': '>=0.150.0'
+      three: '>=0.150.0'
+    peerDependenciesMeta:
+      '@types/three':
+        optional: true
+      three:
+        optional: true
 
   '@mergifyio/ci-core@2026.11.26':
     resolution: {integrity: sha512-2Zt/y5yF/T0Q6QhFkkuzi44nGUrXQbWAtoh11qyJggzs48hRTbaLjD7CF4/WqLPU5RreI5oU+HV3Nx2RhsBYPQ==}
@@ -5682,9 +5709,6 @@ packages:
   '@tanstack/virtual-core@3.19.13':
     resolution: {integrity: sha512-CyCvMm7m5JuvPW6eMPZkZBZk6diySrlUQNNRpQPiEnh2vakyghx82Hw3wW2THFUsl6xJ6uM4lSUaiA2T0oYW8w==}
 
-  '@tauri-apps/api@2.12.4':
-    resolution: {integrity: sha512-pVmfis+4zT8H0Qhp3xPZx9Ju7kpzvA6rr/PSJPyuwfvucTQ8sVt61NYU9KMkK703UFlYadFmjKA4HhybOtN0gg==}
-
   '@tauri-apps/api@2.12.5':
     resolution: {integrity: sha512-G9QIMt5fzED+aS4QhVK3w1HWLKpLIwH/MnpCr9z1ugGEHnS2ORmqrLkc0uALOjRK4qXJy+4Yiw8LDl/KicC1Hg==}
 
@@ -6460,8 +6484,8 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
-  cross-spawn@7.1.0:
-    resolution: {integrity: sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   cross-spawn@7.1.2:
@@ -7566,6 +7590,9 @@ packages:
   obug@3.0.0:
     resolution: {integrity: sha512-5vvB5+W7ePv+p3uqxi+RcW1XAzLW0/hxt3/4X4Lc4qHudzOhmBiBwOY6DRob4WnanAEGvNcLjF+KNOufrUoEQw==}
     engines: {node: '>=12.20.0'}
+
+  oidn-webgpu@0.6.1:
+    resolution: {integrity: sha512-lb9ro4PUbJrzWc0CB0WUGfz4tR8StM+FIo6+/1xS+tHgRshucegU3YHlsmOLDbRmNXVMlahYz6ZUyuguQs4m0Q==}
 
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
@@ -9569,57 +9596,68 @@ snapshots:
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
 
-  '@ifc-lite/data@6.4.0':
+  '@ifc-lite/data@7.1.0':
     dependencies:
       '@ifc-lite/encoding': 2.4.0
 
   '@ifc-lite/encoding@2.4.0': {}
 
-  '@ifc-lite/geometry@8.1.0':
-    dependencies:
-      '@ifc-lite/data': 6.4.0
-      '@ifc-lite/load-trace': 0.3.0
-      '@ifc-lite/wasm': 12.2.0
-      '@ifc-lite/wasm-lifecycle': 0.2.0
-    optionalDependencies:
-      '@tauri-apps/api': 2.12.4
+  '@ifc-lite/encoding@2.5.0': {}
 
-  '@ifc-lite/ifcx@4.6.0':
+  '@ifc-lite/geo@0.2.0':
     dependencies:
-      '@ifc-lite/data': 6.4.0
-      '@ifc-lite/mutations': 3.2.0
-      '@ifc-lite/pointcloud': 0.14.0
+      '@ifc-lite/data': 7.1.0
+      geotiff: 3.0.5
+      proj4: 2.23.0(geotiff@3.0.5)
+      wkt-parser: 1.9.0
+
+  '@ifc-lite/geometry@9.0.1':
+    dependencies:
+      '@ifc-lite/data': 7.1.0
+      '@ifc-lite/load-trace': 0.4.0
+      '@ifc-lite/wasm': 14.1.1
+      '@ifc-lite/wasm-lifecycle': 0.3.0
+    optionalDependencies:
+      '@tauri-apps/api': 2.12.5
+
+  '@ifc-lite/ifcx@4.7.1':
+    dependencies:
+      '@ifc-lite/data': 7.1.0
+      '@ifc-lite/mutations': 4.2.0
+      '@ifc-lite/pointcloud': 0.16.0
       '@noble/hashes': 2.4.0
 
-  '@ifc-lite/load-trace@0.3.0': {}
+  '@ifc-lite/load-trace@0.4.0': {}
 
-  '@ifc-lite/mutations@3.2.0':
+  '@ifc-lite/mutations@4.2.0':
     dependencies:
-      '@ifc-lite/data': 6.4.0
+      '@ifc-lite/data': 7.1.0
       '@ifc-lite/regex-guard': 0.3.0
       '@noble/hashes': 2.4.0
 
-  '@ifc-lite/parser@9.9.0':
+  '@ifc-lite/parser@11.2.0':
     dependencies:
-      '@ifc-lite/data': 6.4.0
-      '@ifc-lite/encoding': 2.4.0
-      '@ifc-lite/ifcx': 4.6.0
-      '@ifc-lite/load-trace': 0.3.0
-      '@ifc-lite/wasm': 12.2.0
-      '@ifc-lite/wasm-lifecycle': 0.2.0
+      '@ifc-lite/data': 7.1.0
+      '@ifc-lite/encoding': 2.5.0
+      '@ifc-lite/ifcx': 4.7.1
+      '@ifc-lite/load-trace': 0.4.0
+      '@ifc-lite/wasm': 14.1.1
+      '@ifc-lite/wasm-lifecycle': 0.3.0
       decimal.js: 10.6.0
       fflate: 0.8.3
       jszip: 3.10.2
 
-  '@ifc-lite/pointcloud@0.14.0':
+  '@ifc-lite/pointcloud@0.16.0':
     dependencies:
+      '@ifc-lite/geo': 0.2.0
+      '@ifc-lite/wasm-lifecycle': 0.3.0
       laz-perf: 0.0.7
 
   '@ifc-lite/regex-guard@0.3.0': {}
 
-  '@ifc-lite/wasm-lifecycle@0.2.0': {}
+  '@ifc-lite/wasm-lifecycle@0.3.0': {}
 
-  '@ifc-lite/wasm@12.2.0': {}
+  '@ifc-lite/wasm@14.1.1': {}
 
   '@img/colour@1.1.0': {}
 
@@ -9926,6 +9964,14 @@ snapshots:
       '@math.gl/types': 4.1.0
 
   '@math.gl/types@4.1.0': {}
+
+  '@meimu/mutracer@0.4.0(patch_hash=8ce1b034bc660246ce7c09e89e245db1375e6b658cc5781a209f2febe4e4299f)(@types/three@0.187.0)(three@0.187.0)':
+    dependencies:
+      '@webgpu/types': 0.1.74
+      oidn-webgpu: 0.6.1
+    optionalDependencies:
+      '@types/three': 0.187.0
+      three: 0.187.0
 
   '@mergifyio/ci-core@2026.11.26':
     dependencies:
@@ -11172,9 +11218,6 @@ snapshots:
 
   '@tanstack/virtual-core@3.19.13': {}
 
-  '@tauri-apps/api@2.12.4':
-    optional: true
-
   '@tauri-apps/api@2.12.5':
     optional: true
 
@@ -11880,7 +11923,7 @@ snapshots:
 
   crelt@1.0.7: {}
 
-  cross-spawn@7.1.0:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -13189,6 +13232,10 @@ snapshots:
   obug@2.2.1: {}
 
   obug@3.0.0: {}
+
+  oidn-webgpu@0.6.1:
+    dependencies:
+      '@petamoriken/float16': 3.9.3
 
   once@1.4.0:
     dependencies:

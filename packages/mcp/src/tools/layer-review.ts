@@ -9,7 +9,7 @@
 
 import { initDiff } from '@ifc-lite/diff';
 import { randomUUID } from 'node:crypto';
-import { computeStackHash, getProvenance, type IfcxFile } from '@ifc-lite/ifcx';
+import { computeStackHash, readProvenance, type IfcxFile } from '@ifc-lite/ifcx';
 import { parseScopeClaims } from '@ifc-lite/extensions';
 import { diffStackStates, extractStackState, planThreeWayMerge } from '@ifc-lite/merge';
 import type { MergePlan } from '@ifc-lite/merge';
@@ -61,7 +61,7 @@ function resolveCandidate(ws: LayerWorkspace, id: string, ctx: ToolContext, into
   }
   const layer = ws.layers.get(id);
   if (layer) {
-    const base = getProvenance(layer)?.base ?? null;
+    const base = readProvenance(layer)?.base ?? null;
     // With an explicit ref, resolve against it; otherwise search every
     // ref — an empty ref list could never reconstruct a stack-hash base
     // and the diff would misreport the whole layer as newly added.
@@ -302,7 +302,7 @@ const addReviewFeedback: Tool = {
       // No self-approval — mirrors the registry route: the layer's
       // manifest author cannot satisfy the approval their own merge needs.
       const layer = ws.layers.get(review.layerId);
-      const author = layer ? getProvenance(layer)?.author.principal : undefined;
+      const author = layer ? readProvenance(layer)?.author.principal : undefined;
       if (author !== undefined && ctx.session?.principal !== undefined && author === ctx.session.principal) {
         throw new ToolExecutionError({
           code: ToolErrorCode.INVALID_INPUT,
@@ -429,7 +429,7 @@ const respondToReview: Tool = {
         message: `Review ${review.id} references unknown layer ${review.layerId}.`,
       });
     }
-    const manifest = getProvenance(layer);
+    const manifest = readProvenance(layer);
     const base = manifest?.base ?? null;
     const baseFiles = resolveAncestorFiles(ws, base, ws.refs.get(review.into) ?? []);
     const rawClaims = manifest?.scope_claim ?? [];

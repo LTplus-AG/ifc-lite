@@ -69,7 +69,7 @@ it('#9990 viewport teardown drops old taps without letting pending hashes settle
   const host = globalThis as Record<string, unknown>;
   const saved = host.location;
   host.location = { search: '?perf.sceneIdentity=1', href: 'http://x/?perf.sceneIdentity=1' };
-  const snapshot: SceneSnapshot = { policy: 'p', pieceCount: 0, nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [] };
+  const snapshot: SceneSnapshot = { policy: 'p', pieceCount: 0, paged: new Uint32Array(0), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [], batches: [] };
   try {
     tapSceneSnapshot('written', snapshot);
     assert.equal(tappedSceneSnapshots().pending, 1);

@@ -72,6 +72,7 @@ import { filterOperatorsFr } from './fr/filter-operators';
 import { flowAssistantFr } from './fr/flow-assistant';
 import { flowPanelFr } from './fr/flow-panel';
 import { flowReviewFr } from './fr/flow-review';
+import { renderPanelFr } from './fr/render-panel';
 import { flowStartupFr } from './fr/flow-startup';
 import { ganttWorkCalendarFr } from './fr/gantt-work-calendar';
 import { gaussianCaptureFr } from './fr/gaussian-capture';
@@ -238,6 +239,7 @@ export default {
   ...flowAssistantFr,
   ...flowPanelFr,
   ...flowReviewFr,
+  ...renderPanelFr,
   ...flowStartupFr,
   ...ganttWorkCalendarFr,
   ...gaussianCaptureFr,

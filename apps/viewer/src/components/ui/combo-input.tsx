@@ -14,7 +14,8 @@
  * follows the input on scroll / resize.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { createPortal } from 'react-dom';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -62,7 +63,7 @@ export function ComboInput({
     return matches.slice(0, maxRendered);
   }, [options, value, maxRendered]);
 
-  useEffect(() => { setHighlight(0); }, [filtered]);
+  if (useChanged([filtered])) setHighlight(0);
 
   const reposition = useCallback(() => {
     const el = inputRef.current;

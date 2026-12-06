@@ -129,9 +129,9 @@ fn name_placements(found: &mut Users, placements: &HashSet<u32>, rec: &Rec<'_>) 
 /// Each record of the section `chunks` make up, every chunk read as
 /// [`text_of`] would read it, widened when the whole section is.
 fn each_rec<T: AsRef<[u8]>>(chunks: &[T], widen: bool, mut visit: impl FnMut(Rec<'_>)) {
-    for (i, chunk) in chunks.iter().enumerate() {
+    for chunk in chunks {
         let bytes = chunk.as_ref();
         let text = if widen { Cow::Owned(widened(bytes)) } else { text_of(bytes) };
-        each_record(&text, i == 0).flatten().for_each(&mut visit);
+        each_record(&text).flatten().for_each(&mut visit);
     }
 }

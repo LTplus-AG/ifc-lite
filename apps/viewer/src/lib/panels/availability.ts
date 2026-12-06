@@ -26,6 +26,7 @@ export const PANEL_FEATURE: Readonly<Record<Exclude<WorkspacePanelId, 'hierarchy
   measurements: 'tools.measure',
   lens: 'view.lens',
   environment: 'view.environment',
+  render: 'view.render',
   appearance: 'view.appearance',
   drawing: 'view.drawings',
   presentation: 'view.presentation',

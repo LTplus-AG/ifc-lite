@@ -1113,7 +1113,9 @@ context, and are written as northing, easting, elevation in the chosen unit (US 
 heights in international feet; both units are declared). The header `date` and `time` are the
 export time in UTC; pass `now` in the options to fix them. Missing or ambiguous
 georeferencing refuses the export with a `TERRAIN_REFUSED:` error instead of guessing a CRS, unit
-or scale. The mapping table and the full list of refusals are in the
+or scale. Terrains whose `IfcProjectedCRS` declarations differ (for example in
+`MapZone`) are refused rather than merged under one `CoordinateSystem`; export them separately.
+The mapping table and the full list of refusals are in the
 [LandXML guide](landxml.md#ifc-terrain-landxml). The map conversion is interpreted the same way
 as in [map units](#map-units-for-interoperability) and
 [map rotation and scale](#map-rotation-and-scale-for-interoperability).

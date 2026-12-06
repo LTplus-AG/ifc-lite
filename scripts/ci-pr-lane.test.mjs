@@ -250,8 +250,10 @@ test('WIRING: the aggregate verifies the lane before judging, and needs every li
 
 test('WIRING: viewer-e2e moves to the merge queue in fast mode, so it runs somewhere', () => {
   assert.match(jobs['viewer-e2e'].if, /github\.event_name == 'merge_group' && vars\.CI_PR_LANE == 'fast'/); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  // Uploaded on every run (build-checks reads it too), so every viewer-e2e trigger has it.
   const upload = jobs.build.steps.find((s) => s.name === 'Upload viewer app build');
-  assert.match(upload.if, /github\.event_name == 'merge_group' && vars\.CI_PR_LANE == 'fast'/); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  assert.ok(upload, 'build uploads the viewer app build');
+  assert.equal(upload.if, undefined);
 });
 
 // ---------------------------------------------------------------- PR review signal

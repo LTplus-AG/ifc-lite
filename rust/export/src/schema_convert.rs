@@ -160,17 +160,8 @@ pub(crate) fn schema_attribute_names(schema: &str, entity_type: &str) -> Option<
     }
 }
 
-/// Convert an entity type name between schemas (with multi-step chaining).
-/// This owned test helper uses the same [`rename_type`] as the schema plan.
 #[cfg(test)]
-pub(crate) fn convert_entity_type(entity_type: &str, from: &str, to: &str) -> String {
-    let (from, to) = (canon(from), canon(to));
-    if from == to {
-        return entity_type.to_string();
-    }
-    let u = entity_type.to_uppercase();
-    rename_type(&u, from, to).map_or(u, str::to_string)
-}
+pub(crate) use tests::convert_entity_type;
 
 /// The replacement for an uppercase type name when it changes between schemas.
 pub(crate) fn rename_type(u: &str, from: &str, to: &str) -> Option<&'static str> {
@@ -229,6 +220,14 @@ pub fn convert_step_line(
         return Ok(line.to_string());
     }
     if !(match checks.as_deref_mut() { Some(c) => c.boundaries.apply(express_id, line, cfrom, cto, &mut c.attribute_values_dropped), None => crate::schema_space_boundary::SpaceBoundaryElements::default().apply(express_id, line, cfrom, cto, &mut 0) }) { return Ok(String::new()); }
+    // #12611: an indexed poly curve written as a polyline, or its point list omitted.
+    match checks.as_deref().and_then(|c| c.indexed_curves.apply(express_id)) {
+        Some(crate::schema_indexed_curves::Applied::Done(done)) => return Ok(done),
+        Some(crate::schema_indexed_curves::Applied::Refused(curve)) => {
+            return Err(UnrepresentedEntityError { express_id: curve, entity_type: "IfcIndexedPolyCurve".into(), to_schema: to.to_string(), reason: Some(crate::schema_indexed_curves::ARC_REASON) });
+        }
+        None => {}
+    }
     let Some(line) = (match checks.as_deref_mut() { Some(c) => c.materials.apply(express_id, line, cfrom, &mut c.attribute_values_dropped), None => crate::schema_material_referent::MaterialReferents::for_target(cto).apply(express_id, line, cfrom, &mut 0) }) else { return Ok(String::new()) };
     let mut converted = convert_record(&line, cfrom, cto, express_id, checks.as_deref_mut())?;
     converted = crate::schema_retyped::apply(converted, cfrom, cto, checks.as_deref_mut().map(|c| &mut c.attribute_values_dropped)); // #10778
@@ -358,7 +357,7 @@ fn convert_record(
                     Cow::Owned(args[..keep].join(","))
                 }
                 Adjust::Pad(n) if !args.is_empty() && n > args.len() => {
-                    Cow::Owned(format!("{attrs}{}", ",$".repeat(n - args.len())))
+                    Cow::Owned(format!("{attrs}{}", crate::schema_ifc4_slots::padded_slots(cto, new_type, args.len(), n)))
                 }
                 // `GridFrames` already wrote this one in the target's layout.
                 Adjust::ByName(_, tgt) if &*entity_type == crate::schema_grid_frames::GRID_PLACEMENT && args.len() == tgt.len() => Cow::Borrowed(attrs),

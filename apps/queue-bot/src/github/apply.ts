@@ -74,6 +74,8 @@ export function prepareActions(actions: readonly Action[], world: World, meta: R
         return { key: keyOf(null, null, action.name, 'deleteRef'), action };
       case 'rerunFailed':
         return { key: keyOf(null, null, String(action.runId), 'rerunFailed'), action };
+      case 'cancelRuns':
+        return { key: keyOf(action.batchId, null, action.sha, 'cancelRuns'), action };
       case 'requestDecision':
         return { key: keyOf(action.decisionId, String(action.subject), null, 'requestDecision'), action };
       case 'comment':
@@ -108,6 +110,8 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
     }
     case 'rerunFailed':
       return rerunFailed(ctx, api, a.runId);
+    case 'cancelRuns':
+      return cancelRuns(ctx, api, a);
     case 'queueCheck':
       await postQueueCheck(ctx, a.headSha, a.title, a.summary);
       return { status: 'done', detail: `#${a.pr}: ${a.title}` };
@@ -171,6 +175,8 @@ export function describe(a: Action): string {
       return `delete ${a.name}`;
     case 'rerunFailed':
       return `rerun failed jobs of run ${a.runId}`;
+    case 'cancelRuns':
+      return `cancel the CI of ${a.ref} at ${a.sha.slice(0, 7)}`;
     case 'pause':
     case 'resume':
       return `${a.kind} ${a.scope} (${a.reason})`;
@@ -305,4 +311,61 @@ async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Pro
     const detail = `rerun of run ${runId} ${verdict}: ${message}`.slice(0, 300);
     return { status: 'failed', detail, retryable: true, effects: [{ kind: 'rerunRefused', runId, wait, detail }] };
   }
+}
+
+interface RawRunForCancel {
+  id: number;
+  head_sha: string;
+  head_branch: string | null;
+  status: string | null;
+}
+
+/**
+ * Cancels the runs a discarded batch left going: every run whose head is the
+ * batch tip AND whose branch is the batch's own ref (the planner only names
+ * refs under the queue prefix), so a run on `main` or a PR branch is never
+ * touched. Needs the App's `actions: write`, which `rerun-failed-jobs` needs
+ * too. Best-effort: never throws, never retried across ticks (the batch is
+ * already gone from memory); a refusal is logged and reported as `failed`.
+ */
+async function cancelRuns(ctx: ExecuteContext, api: string, a: Extract<Action, { kind: 'cancelRuns' }>): Promise<ApplyOutcome> {
+  const fail = (detail: string): ApplyOutcome => {
+    console.warn(`queue-bot: ${detail}`);
+    return { status: 'failed', detail: detail.slice(0, 300) };
+  };
+  let runs: RawRunForCancel[];
+  try {
+    const pages = await ctx.client.paginatePages<{ workflow_runs: RawRunForCancel[] }>(
+      `${api}/actions/runs`,
+      { query: { head_sha: a.sha, per_page: 50 }, cache: false },
+      10,
+    );
+    runs = pages.flatMap((p) => p.workflow_runs);
+  } catch (error) {
+    return fail(`cancel of ${a.ref} CI not done: listing its runs failed: ${errorText(error)}`);
+  }
+  // GitHub can report `head_branch: null` for a run once its ref is deleted (discard deletes the
+  // ref first; readRuns handles the same case). The tip sha is a commit only the batch ref
+  // ever carried, so a null branch with that sha is still this batch's run.
+  const live = runs.filter((r) => (r.head_branch === a.ref || r.head_branch === null) && r.head_sha === a.sha && r.status !== 'completed');
+  const done: number[] = [];
+  const refused: string[] = [];
+  for (const r of live) {
+    try {
+      await ctx.client.post(`${api}/actions/runs/${r.id}/cancel`, {});
+      done.push(r.id);
+    } catch (error) {
+      // 409: the run finished meanwhile; nothing left to cancel.
+      if (error instanceof GitHubApiError && error.status === 409) continue;
+      const hint = error instanceof GitHubApiError && error.status === 403 ? ' (does the App have actions: write?)' : '';
+      refused.push(`run ${r.id}: ${errorText(error)}${hint}`);
+    }
+  }
+  const summary = `${a.ref}: cancelled ${done.length} of ${live.length} unfinished run(s)${done.length ? ` (${done.join(', ')})` : ''}`;
+  if (refused.length > 0) return fail(`${summary}; refused ${refused.join('; ')}`);
+  return { status: 'done', detail: summary };
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

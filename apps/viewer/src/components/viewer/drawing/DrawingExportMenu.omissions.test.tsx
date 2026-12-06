@@ -95,7 +95,7 @@ describe('drawing export notices (#5850)', () => {
     selectItem('Download DXF');
     const first = document.body.querySelector('[role="alertdialog"]');
     assert.ok(first, 'DXF notice is shown before download');
-    assert.match(first.textContent ?? '', /drawing markups/);
+    assert.doesNotMatch(first.textContent ?? '', /drawing markups/);
     assert.match(first.textContent ?? '', /visible PDF\/image reference underlays/);
     assert.equal(exports, 0);
     const cancel = [...first.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Cancel');

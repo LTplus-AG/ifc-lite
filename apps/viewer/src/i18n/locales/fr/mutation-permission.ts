@@ -6,6 +6,7 @@ import type { Catalogue } from '../../registry';
 
 export const mutationPermissionFr = {
   "mutationPermission.workflowRunning": "Attendez la fin du contrôle du workflow ou de la capture PDF, ou annulez le workflow",
+  "mutationPermission.layerPublishing": "Attendez la fin de la publication du calque",
   "mutationPermission.editModeRequired": "Activez le mode Édition pour modifier ce modèle",
   "mutationPermission.roleRequired": "La modification nécessite un accès éditeur dans cette session partagée",
   "mutationPermission.switchedOff": "La modification n'est pas disponible dans cette visionneuse",

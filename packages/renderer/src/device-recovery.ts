@@ -225,7 +225,7 @@ async function recoverRendererDeviceOnce(
     perfCount('gpu.deviceReplacements');
     phase = 'device';
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
+    if (host.recovery.pointCloudOptions) host.pointCloudRenderer?.setOptions(host.recovery.pointCloudOptions);
     if (generation !== host.initGeneration || host.destroyed) {
       // A newer public init/destroy owns the next lifecycle. Recovery already
       // discarded the old scene's GPU handles, and teardown(false) would also

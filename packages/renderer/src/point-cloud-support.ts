@@ -96,8 +96,9 @@ export function createLazyDeviationComputer(
 ): DeviationComputer {
   const support = pointCloudSupport();
   if (!support) throw pointCloudsUnavailableError();
+  if (deviceLost) throw rendererDeviceLostError();
   const computer = support.createDeviationComputer();
-  if (!deviceLost && pipeline && device.isInitialized()) {
+  if (pipeline && device.isInitialized()) {
     computer.init(device.getDevice());
   }
   return computer;
@@ -124,7 +125,7 @@ export function mergePendingPointCloudOptions(
   if (opts.classMask !== undefined) {
     merged.classMask = typeof opts.classMask === 'number'
       ? opts.classMask
-      : Uint32Array.from(opts.classMask);
+      : Array.from(opts.classMask);
   }
   if (opts.previewStride !== undefined) merged.previewStride = opts.previewStride;
   if (opts.deviationRange !== undefined) {

@@ -98,7 +98,7 @@ export async function recoverReleasedScene(
     host.teardown(false);
     host.device = new WebGPUDevice();
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
+    if (host.recovery.pointCloudOptions) host.pointCloudRenderer?.setOptions(host.recovery.pointCloudOptions);
     if (superseded()) return invalidated();
     if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during initialization'));
     let pipeline = host.pipeline;

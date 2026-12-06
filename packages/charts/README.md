@@ -43,8 +43,11 @@ const compactSvg = renderChartSvg({ aggregation: agg, width: 640, height: 400, p
 
 ## Features
 
-Import the option builder, theme and SVG renderer from `@ifc-lite/charts/render`
-to load rendering on demand alongside the data utilities.
+Import the option builder, theme and SVG renderer from `@ifc-lite/charts/render`.
+A static import loads them when the importing module loads; for on-demand loading,
+use a dynamic `import('@ifc-lite/charts/render')`. Importing the root entry also
+re-exports these modules, so keeping ECharts out of a root-only import requires a
+bundler that tree-shakes unused re-exports (enabled via `"sideEffects": false`).
 
 - `aggregate(spec, dataset, { slice, palette })`: count / sum by one dimension, optionally stacked by a second; `topN` + `Other`; histogram bins (Sturges default); ISO-week `timeline` for date columns; a `slice` of ids to cross-filter one chart by another; colours assigned by label and kept across re-aggregations
 - `elementsDataset(models, fields?)`: the elements source without a query engine — one typed-array pass over the entity table and spatial hierarchy, optionally materializing requested IFC fields and live storey labels through host readers

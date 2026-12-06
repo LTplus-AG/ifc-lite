@@ -77,16 +77,19 @@ const LEXICON: ReadonlyArray<{
   unless?: readonly string[];
 }> = [
   { target: 'wool', exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'], heads: ['wolle', 'schaumglas'] },
-  // Not English "isolation" (valves, joints, bearings) and not a Dammbalken (stop log).
+  // German Dämm- words are found before folding (see `DAEMM`). Isolation can also be a valve or a mount.
   {
     target: 'insulation',
-    exact: ['insulation', 'insulating', 'isolant'],
-    heads: ['dammung', 'dammstoff', 'dammplatte', 'dammplatten', 'dammschicht', 'dammschichten', 'dammmatte',
-      'dammmatten', 'dammelement', 'isolatie'],
-    stems: ['damm', 'isolier', 'isolatie'],
-    unless: ['dammbalken'],
+    exact: ['insulation', 'insulating', 'isolation', 'isolant'],
+    heads: ['isolatie', 'isolierung'],
+    stems: ['isolier', 'isolatie'],
+    unless: ['valve', 'joint', 'bearing', 'vibration', 'seismic', 'schwingungsisolierung'],
   },
-  { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'] },
+  {
+    target: 'composite',
+    exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'],
+    heads: ['faser'],
+  },
   {
     target: 'glass',
     exact: ['glazing', 'beglazing', 'verre', 'vitrage', 'vetro', 'vidrio'],
@@ -149,6 +152,9 @@ const byName = new Map<string, readonly Target[]>();
 /** Bounds the memo across a long session of loaded and unloaded models. */
 const MAX_MEMOISED_NAMES = 4096;
 
+/** German Dämm- (insulation), told apart from Damm- (dam, embankment) before umlauts fold away. */
+const DAEMM = /d(?:\u00e4|ae)mm/iu;
+
 /** A name's targets in token order, without those its `unless` words cancel. */
 function targetsOf(name: string): readonly Target[] {
   const known = byName.get(name);
@@ -156,7 +162,9 @@ function targetsOf(name: string): readonly Target[] {
   if (byName.size >= MAX_MEMOISED_NAMES) byName.clear();
   const words = tokens(name);
   const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));
-  const targets = words.map(tokenTarget).filter((target): target is Target => !!target && !cancelled.has(target));
+  const found = words.map(tokenTarget);
+  if (DAEMM.test(name.normalize('NFC'))) found.push('insulation');
+  const targets = found.filter((target): target is Target => !!target && !cancelled.has(target));
   byName.set(name, targets);
   return targets;
 }

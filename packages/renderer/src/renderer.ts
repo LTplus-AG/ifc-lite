@@ -1654,8 +1654,6 @@ export class Renderer {
         // Only the edge pass reads the object-id attachment after the pass.
         const needsObjectIdPass = livePostEffects(visualEnhancement, effectsLive).edges;
 
-        const gpuHidden = this.scene.mergeDeletedGpuEntityIds(options.hiddenIds);
-        if (gpuHidden !== options.hiddenIds) options = { ...options, hiddenIds: gpuHidden };
         const hasHiddenFilter = options.hiddenIds && options.hiddenIds.size > 0;
         const hasIsolatedFilter = options.isolatedIds !== null && options.isolatedIds !== undefined;
         const hasVisibilityFiltering = hasHiddenFilter || hasIsolatedFilter;

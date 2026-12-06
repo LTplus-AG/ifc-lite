@@ -157,7 +157,7 @@ export class PickingManager {
             meshes: laneRouteMeshes(this.scene, options),
             lanes: {
                 draws,
-                hiddenIds: this.scene.mergeDeletedGpuEntityIds?.(options?.hiddenIds),
+                hiddenIds: options?.hiddenIds,
                 isolatedIds: options?.isolatedIds,
                 ...(ray ? { refine: (hit: PickResult) => refineLaneHit(this.scene, hit, ray, options, clip) } : {}),
             },

@@ -5,7 +5,8 @@
 /**
  * WebGPU compute tessellation engine (`GpuTessellator`) and shared compute
  * dispatch helpers. Output buffers carry `STORAGE | VERTEX | COPY_SRC` and
- * `STORAGE | INDEX | COPY_SRC` for zero-readback rendering.
+ * `STORAGE | INDEX | COPY_SRC | COPY_DST` for zero-readback rendering and
+ * in-place per-entity index retirement.
  */
 
 import { extrusionFastWgsl } from './extrusion-fast.wgsl.js';
@@ -149,7 +150,7 @@ export class GpuTessellator {
         let ts: ReturnType<typeof createGpuTimestampPair> = null;
         try {
           vertexBuffer = this.device.createBuffer({ label: 'gpu-tess-vertices', size: vBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
-          indexBuffer = this.device.createBuffer({ label: 'gpu-tess-indices', size: iBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC });
+          indexBuffer = this.device.createBuffer({ label: 'gpu-tess-indices', size: iBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
           fallbackBuffer = this.device.createBuffer({ label: 'gpu-tess-fallback', size: fBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
 
           dBuf = createGpuDataBuffer(this.device, batch.descriptors, GPUBufferUsage.STORAGE, 'gpu-tess-param-in');

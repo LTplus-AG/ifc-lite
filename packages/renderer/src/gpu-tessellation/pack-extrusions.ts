@@ -16,31 +16,43 @@ import {
 
 /**
  * Transform local AABB using packed f32 affine coefficients + double-single `tLo`,
- * rounding non-exact endpoints outward by 2 f32 ULPs so span bounds conservatively
- * enclose GPU shader vertices while staying exact when endpoints are exact.
+ * enclosing any WGSL `dot(m.r.xyz, p) + tLo + tHi` rounding or reassociation error
+ * (scaled by the sum of absolute intermediate terms so cancellation is covered)
+ * while staying exact when at most two terms are non-zero and every operation is exact in f32.
  */
 export function transformAabb(
   m: Affine3x4, minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number,
 ): [[number, number, number], [number, number, number]] {
   const m32 = m.map(Math.fround);
   const tLoX = Math.fround(m[3] - m32[3]!), tLoY = Math.fround(m[7] - m32[7]!), tLoZ = Math.fround(m[11] - m32[11]!);
-  const f32Axis = (r: number, x32: number, y32: number, z32: number, tLo: number) =>
-    Math.fround(Math.fround(Math.fround(Math.fround(Math.fround(m32[r]! * x32) + Math.fround(m32[r + 1]! * y32)) + Math.fround(m32[r + 2]! * z32)) + tLo) + m32[r + 3]!);
-  const pad = (v: number) => Math.max(Math.abs(v), 1e-30) * 1.1920929e-7; // 2 f32 ULPs
+  // 8 * 2^-24 (~4.77e-7): forward error bound for 3-term WGSL dot (any order / FMA) + tLo + tHi.
+  const ERR_SCALE = 8 * 5.960464477539063e-8;
+  const axisRange = (
+    r: number, x: number, y: number, z: number, x32: number, y32: number, z32: number, exactIn: boolean, tLo: number,
+  ): [number, number] => {
+    const a0 = m32[r]!, a1 = m32[r + 1]!, a2 = m32[r + 2]!, tHi = m32[r + 3]!;
+    const w64 = m[r]! * x + m[r + 1]! * y + m[r + 2]! * z + m[r + 3]!;
+    const p0 = a0 * x32, p1 = a1 * y32, p2 = a2 * z32; // exact in f64 (24+24 <= 53 bits)
+    const exactSum = p0 + p1 + p2 + tLo + tHi;
+    const nz = (p0 !== 0 ? 1 : 0) + (p1 !== 0 ? 1 : 0) + (p2 !== 0 ? 1 : 0) + (tLo !== 0 ? 1 : 0) + (tHi !== 0 ? 1 : 0);
+    const rowExact = a0 === m[r] && a1 === m[r + 1] && a2 === m[r + 2] && tHi === m[r + 3];
+    if (exactIn && rowExact && nz <= 2
+      && Math.fround(p0) === p0 && Math.fround(p1) === p1 && Math.fround(p2) === p2
+      && Math.fround(w64) === w64 && w64 === exactSum) {
+      return [w64, w64];
+    }
+    const absSum = Math.abs(p0) + Math.abs(p1) + Math.abs(p2) + Math.abs(tLo) + Math.abs(tHi);
+    const err = absSum * ERR_SCALE + 1e-37;
+    return [Math.min(w64, exactSum - err), Math.max(w64, exactSum + err)];
+  };
   let bx0 = Infinity, by0 = Infinity, bz0 = Infinity, bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
   for (let c = 0; c < 8; c++) {
     const x = (c & 1) ? maxX : minX, y = (c & 2) ? maxY : minY, z = (c & 4) ? maxZ : minZ;
     const x32 = Math.fround(x), y32 = Math.fround(y), z32 = Math.fround(z);
     const exactIn = x32 === x && y32 === y && z32 === z;
-    const wx = m[0] * x + m[1] * y + m[2] * z + m[3], wx32 = f32Axis(0, x32, y32, z32, tLoX);
-    const wy = m[4] * x + m[5] * y + m[6] * z + m[7], wy32 = f32Axis(4, x32, y32, z32, tLoY);
-    const wz = m[8] * x + m[9] * y + m[10] * z + m[11], wz32 = f32Axis(8, x32, y32, z32, tLoZ);
-    const xLo = exactIn && wx32 === wx ? wx : Math.min(wx, Math.fround(wx32 - pad(wx32)));
-    const xHi = exactIn && wx32 === wx ? wx : Math.max(wx, Math.fround(wx32 + pad(wx32)));
-    const yLo = exactIn && wy32 === wy ? wy : Math.min(wy, Math.fround(wy32 - pad(wy32)));
-    const yHi = exactIn && wy32 === wy ? wy : Math.max(wy, Math.fround(wy32 + pad(wy32)));
-    const zLo = exactIn && wz32 === wz ? wz : Math.min(wz, Math.fround(wz32 - pad(wz32)));
-    const zHi = exactIn && wz32 === wz ? wz : Math.max(wz, Math.fround(wz32 + pad(wz32)));
+    const [xLo, xHi] = axisRange(0, x, y, z, x32, y32, z32, exactIn, tLoX);
+    const [yLo, yHi] = axisRange(4, x, y, z, x32, y32, z32, exactIn, tLoY);
+    const [zLo, zHi] = axisRange(8, x, y, z, x32, y32, z32, exactIn, tLoZ);
     if (xLo < bx0) bx0 = xLo; if (xHi > bx1) bx1 = xHi;
     if (yLo < by0) by0 = yLo; if (yHi > by1) by1 = yHi;
     if (zLo < bz0) bz0 = zLo; if (zHi > bz1) bz1 = zHi;

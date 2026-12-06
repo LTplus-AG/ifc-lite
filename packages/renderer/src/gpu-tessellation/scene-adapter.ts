@@ -16,6 +16,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { entityIdAnchor } from '../entity-color-table.js';
 import { meshUniformArena } from '../mesh-uniform-arena.js';
 import type { RenderPipeline } from '../pipeline.js';
+import { registerGpuBatchSpanMeta } from '../scene-gpu-batches.js';
 import type { BatchedMesh } from '../types.js';
 import { classifyGpuEquivalence, measurePackedGpuMesh } from './equivalence.js';
 import {
@@ -69,16 +70,29 @@ export function createGpuTessellatedBatchedMesh(
     dispatchHandle?: { fallbackBuffer: GPUBuffer | null } | null;
   },
 ): BatchedMesh {
-  if (result.spans.length === 0 || result.indexCount === 0) throw new RangeError('Cannot create a GPU BatchedMesh from an empty GpuTessellationResult');
+  if (result.spans.length === 0 || result.indexCount === 0 || !Number.isInteger(result.indexCount) || result.indexCount % 3 !== 0) {
+    throw new RangeError('Cannot create a GPU BatchedMesh from an empty or non-triangle GpuTessellationResult');
+  }
   const ox = options.origin ? options.origin[0] : 0, oy = options.origin ? options.origin[1] : 0, oz = options.origin ? options.origin[2] : 0;
   let mnX = Infinity, mnY = Infinity, mnZ = Infinity, mxX = -Infinity, mxY = -Infinity, mxZ = -Infinity;
   const expressIds: number[] = [], modelIndices: (number | undefined)[] = [];
+  const spanMap = new Map<number, { indexOffset: number; indexCount: number }[]>();
   for (const sp of result.spans) {
+    if (!Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
+      || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > result.indexCount) {
+      throw new RangeError('GPU tessellation span index range is invalid or exceeds result.indexCount');
+    }
     expressIds.push(sp.entityId); modelIndices.push(options.modelIndex);
+    const list = spanMap.get(sp.entityId);
+    if (list) list.push({ indexOffset: sp.indexOffset, indexCount: sp.indexCount });
+    else spanMap.set(sp.entityId, [{ indexOffset: sp.indexOffset, indexCount: sp.indexCount }]);
     const x0 = sp.boundsMin[0] + ox, y0 = sp.boundsMin[1] + oy, z0 = sp.boundsMin[2] + oz;
     const x1 = sp.boundsMax[0] + ox, y1 = sp.boundsMax[1] + oy, z1 = sp.boundsMax[2] + oz;
     if (x0 < mnX) mnX = x0; if (y0 < mnY) mnY = y0; if (z0 < mnZ) mnZ = z0;
     if (x1 > mxX) mxX = x1; if (y1 > mxY) mxY = y1; if (z1 > mxZ) mxZ = z1;
+  }
+  if (spanMap.size > 1 && typeof result.indexBuffer.usage === 'number' && (result.indexBuffer.usage & 0x08) === 0) {
+    throw new RangeError('Multi-entity GPU BatchedMesh indexBuffer must include GPUBufferUsage.COPY_DST');
   }
   if (entityIdAnchor(expressIds) === null) throw new RangeError('GPU BatchedMesh entity IDs must stay within a single 2^24 lane page');
   const uniformSlot = meshUniformArena(options.device, options.pipeline.getUniformBufferSize()).allocate();
@@ -92,7 +106,9 @@ export function createGpuTessellatedBatchedMesh(
   const dh = options.dispatchHandle;
   if (dh?.fallbackBuffer) { dh.fallbackBuffer.destroy(); dh.fallbackBuffer = null; }
   const bounds = Number.isFinite(mnX) ? { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] } : undefined;
-  return { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
+  const batch: BatchedMesh = { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
+  registerGpuBatchSpanMeta(batch, options.device, spanMap);
+  return batch;
 }
 
 /** Materialize GPU-tessellated spans back into CPU `MeshData[]` on demand (source-free export or opt-in equivalence verification). */
@@ -126,7 +142,7 @@ export async function readbackBatchAsMeshData(
     const sp = handle.result.spans[s]!;
     if (rb.fallbackFlags[s] !== 0 || !Number.isInteger(sp.vertexOffset) || !Number.isInteger(sp.vertexCount)
       || sp.vertexOffset < 0 || sp.vertexCount < 0 || sp.vertexOffset + sp.vertexCount > totalVerts
-      || !Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount)
+      || !Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
       || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > rb.indices.length) { fallbackInputIndices.push(sp.inputIndex); continue; }
     if (options?.cpuReferences) {
       const cpuRef = options.cpuReferences[sp.inputIndex];
@@ -168,11 +184,11 @@ export function packMeshPlacements(instances: readonly MeshPlacementInstance[]):
   const isU32 = (n: number) => Number.isInteger(n) && n >= 0 && n <= 0xFFFFFFFF;
   for (let i = 0; i < instances.length; i++) {
     const inst = instances[i]!, m = inst.transform;
-    const triCount = Math.floor(inst.srcIndexCount / 3);
+    const triCount = inst.srcIndexCount / 3;
     if (!isU32(inst.srcVertexOffset) || !isU32(inst.srcVertexCount)
-      || !isU32(inst.srcIndexOffset) || !isU32(inst.srcIndexCount)
+      || !isU32(inst.srcIndexOffset) || !isU32(inst.srcIndexCount) || inst.srcIndexCount % 3 !== 0
       || !isU32(inst.srcVertexOffset + inst.srcVertexCount)
-      || !isU32(inst.srcIndexOffset + triCount * 3)
+      || !isU32(inst.srcIndexOffset + inst.srcIndexCount)
       || !isU32(totalVertices + inst.srcVertexCount)
       || !isU32((totalTris + triCount) * 3)
       || (triCount > 0 && inst.srcVertexCount === 0) || !m.every(isF32Finite)) {
@@ -276,7 +292,7 @@ export function dispatchGpuMeshPlacement(
         nBuf = createGpuDataBuffer(device, srcNormals, GPUBufferUsage.STORAGE, 'place-n');
         iBuf = createGpuDataBuffer(device, srcIndices, GPUBufferUsage.STORAGE, 'place-i');
         vertexBuffer = device.createBuffer({ label: 'place-out-v', size: vOutBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
-        indexBuffer = device.createBuffer({ label: 'place-out-i', size: iOutBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC });
+        indexBuffer = device.createBuffer({ label: 'place-out-i', size: iOutBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
 
         const bgV = device.createBindGroup({ layout: vPipe.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: uVBuf } }, { binding: 1, resource: { buffer: dBuf } },

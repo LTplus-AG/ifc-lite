@@ -45,7 +45,7 @@ export function measurePackedGpuMesh(
   const activeTris: [number, number, number][] = [];
   let invalidVertices = 0, invalidIndices = 0;
 
-  if (!Number.isInteger(indexOffset) || !Number.isInteger(indexCount) || indexOffset < 0 || indexCount < 0
+  if (!Number.isInteger(indexOffset) || !Number.isInteger(indexCount) || indexOffset < 0 || indexCount < 0 || indexCount % 3 !== 0
     || (vertexRange && (!Number.isInteger(vertexRange.offset) || !Number.isInteger(vertexRange.count)
       || vertexRange.offset < 0 || vertexRange.count < 0 || vertexRange.offset + vertexRange.count > totalVerts))) {
     return { bboxMin: [0, 0, 0], bboxMax: [0, 0, 0], signedVolume: 0, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 0, nonDegenerateTris: 0, invalidVertices: 0, invalidIndices: 1 };

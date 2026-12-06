@@ -3,9 +3,36 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ModelTranslations } from './model-translation.js';
-import type { BoundingBox } from './scene-raycaster.js';
+import { raycastBoundingBoxes, type BoundingBox, type RaycastHit } from './scene-raycaster.js';
 import { destroyGpuResources, unionOfBoxes } from './scene-geometry.js';
-import type { BatchedMesh } from './types.js';
+import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
+
+interface GpuBatchSpanMeta {
+  device: GPUDevice;
+  spans: Map<number, { indexOffset: number; indexCount: number }[]>;
+}
+
+const ZERO_INDICES = new Uint32Array(16384);
+const batchSpanMeta = new WeakMap<BatchedMesh, GpuBatchSpanMeta>();
+
+/** Internal hook called by `createGpuTessellatedBatchedMesh` to register per-entity GPU index spans. */
+export function registerGpuBatchSpanMeta(
+  batch: BatchedMesh,
+  device: GPUDevice,
+  spans: Map<number, { indexOffset: number; indexCount: number }[]>,
+): void {
+  batchSpanMeta.set(batch, { device, spans });
+}
+
+function zeroIndexSpan(device: GPUDevice, buffer: GPUBuffer, indexOffset: number, indexCount: number): void {
+  let pos = indexOffset, rem = indexCount;
+  while (rem > 0) {
+    const chunk = Math.min(rem, ZERO_INDICES.length);
+    const view = chunk === ZERO_INDICES.length ? ZERO_INDICES : ZERO_INDICES.subarray(0, chunk);
+    device.queue.writeBuffer(buffer, pos * 4, view);
+    pos += chunk; rem -= chunk;
+  }
+}
 
 function mergeBox(a: BoundingBox, b: BoundingBox): BoundingBox {
   return {
@@ -22,16 +49,15 @@ function cloneBox(b: BoundingBox, dx = 0, dy = 0, dz = 0): BoundingBox {
 }
 
 /**
- * Owns opt-in GPU-tessellated batches, their dedicated per-entity bounds (isolated
- * from CPU `boundingBoxes` invalidations), model translation updates, entity deletion
- * tombstones, and a zero-allocation cached combined batch view.
+ * Owns opt-in GPU-tessellated batches, their per-model entity bounds (isolated
+ * from CPU `boundingBoxes` invalidations), model translation updates, batch-scoped
+ * GPU index retirement on entity deletion, and a zero-allocation cached batch view.
  */
 export class SceneGpuBatches {
   private batches: BatchedMesh[] = [];
   private readonly batchSet = new Set<BatchedMesh>();
-  private readonly entityBounds = new Map<number, BoundingBox>();
-  private readonly entityModels = new Map<number, number>();
-  private readonly tombstonedIds = new Set<number>();
+  private readonly entityBoundsByScope = new Map<number | undefined, Map<number, BoundingBox>>();
+  private cachedUnionBounds: Map<number, BoundingBox> | null = null;
   private cachedBase: BatchedMesh[] | null = null;
   private cachedBaseLen = -1;
   private cachedCombined: BatchedMesh[] | null = null;
@@ -45,11 +71,27 @@ export class SceneGpuBatches {
     bounds?: ReadonlyMap<number, BoundingBox>,
     translations?: ModelTranslations,
   ): boolean {
-    if (batch.indexCount === 0 || batch.expressIds.length === 0) return false;
+    if (batch.indexCount === 0 || batch.expressIds.length === 0 || this.batchSet.has(batch)) return false;
+    if (batch.modelIndices && batch.modelIndices.length !== batch.expressIds.length) {
+      throw new RangeError('GPU BatchedMesh modelIndices length must match expressIds length');
+    }
+    if (batch.modelIndices && new Set(batch.modelIndices).size > 1) {
+      throw new RangeError('GPU BatchedMesh cannot mix multiple models in a single batch');
+    }
+    const distinctIds = new Set(batch.expressIds);
+    if (distinctIds.size > 1) {
+      const meta = batchSpanMeta.get(batch);
+      if (!meta) throw new RangeError('Multi-entity GPU BatchedMesh requires registered per-entity index spans (use createGpuTessellatedBatchedMesh)');
+      for (const id of distinctIds) {
+        if (!meta.spans.has(id)) {
+          throw new RangeError('Multi-entity GPU BatchedMesh requires registered per-entity index spans for every entity');
+        }
+      }
+    }
     batch.id = assignId();
-    const modelIndex = batch.modelIndices?.[0] ?? 0;
-    const delta = translations ? translations.get(modelIndex) : ([0, 0, 0] as const);
-    const [dx, dy, dz] = delta;
+    const rawModel = batch.modelIndices?.[0];
+    const translationModel = rawModel ?? 0;
+    const [dx, dy, dz] = translations ? translations.get(translationModel) : ([0, 0, 0] as const);
     if (dx !== 0 || dy !== 0 || dz !== 0) {
       batch.origin = batch.origin ? [batch.origin[0] + dx, batch.origin[1] + dy, batch.origin[2] + dz] : [dx, dy, dz];
       if (batch.bounds) {
@@ -59,88 +101,135 @@ export class SceneGpuBatches {
         };
       }
     }
-    translations?.registerDrawable(batch, modelIndex);
+    translations?.registerDrawable(batch, translationModel);
     this.batches.push(batch);
     this.batchSet.add(batch);
-    for (const eid of batch.expressIds) {
-      this.tombstonedIds.delete(eid);
-      this.entityModels.set(eid, modelIndex);
-    }
-    this.invalidateCache();
-    if (bounds) {
+    let scopeMap = this.entityBoundsByScope.get(rawModel);
+    if (bounds && bounds.size > 0) {
       for (const [id, box] of bounds) {
+        if (!distinctIds.has(id)) continue;
+        if (!scopeMap) { scopeMap = new Map(); this.entityBoundsByScope.set(rawModel, scopeMap); }
         const shifted = cloneBox(box, dx, dy, dz);
-        const prev = this.entityBounds.get(id);
-        this.entityBounds.set(id, prev ? mergeBox(prev, shifted) : shifted);
-        this.entityModels.set(id, modelIndex);
+        const prev = scopeMap.get(id);
+        scopeMap.set(id, prev ? mergeBox(prev, shifted) : shifted);
       }
-    } else if (batch.bounds && new Set(batch.expressIds).size === 1) {
+    } else if (batch.bounds && distinctIds.size === 1) {
+      if (!scopeMap) { scopeMap = new Map(); this.entityBoundsByScope.set(rawModel, scopeMap); }
       const id = batch.expressIds[0]!;
       const box: BoundingBox = {
         min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },
         max: { x: batch.bounds.max[0], y: batch.bounds.max[1], z: batch.bounds.max[2] },
       };
-      const prev = this.entityBounds.get(id);
-      this.entityBounds.set(id, prev ? mergeBox(prev, box) : box);
-    }
-    return true;
-  }
-
-  translateModelBounds(modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
-    if (this.entityBounds.size === 0) return;
-    const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
-    if (dx === 0 && dy === 0 && dz === 0) return;
-    for (const [id, box] of this.entityBounds) {
-      if ((this.entityModels.get(id) ?? 0) !== modelIndex) continue;
-      this.entityBounds.set(id, cloneBox(box, dx, dy, dz));
-    }
-  }
-
-  removeEntity(expressId: number, translations?: ModelTranslations): boolean {
-    if (this.batches.length === 0 && !this.entityBounds.has(expressId)) return false;
-    let touched = this.entityBounds.delete(expressId);
-    this.entityModels.delete(expressId);
-    let sharedSurvives = false;
-    for (let i = this.batches.length - 1; i >= 0; i--) {
-      const b = this.batches[i]!;
-      if (!b.expressIds.includes(expressId)) continue;
-      touched = true;
-      this.tombstonedIds.add(expressId);
-      const remaining = b.expressIds.filter((id) => !this.tombstonedIds.has(id));
-      if (remaining.length === 0) {
-        destroyGpuResources(b);
-        this.batches.splice(i, 1);
-        this.batchSet.delete(b);
-      } else {
-        sharedSurvives = true;
-        const boxes: BoundingBox[] = [];
-        for (const id of remaining) {
-          const box = this.entityBounds.get(id);
-          if (box) boxes.push(box);
-        }
-        const u = unionOfBoxes(boxes);
-        if (u) {
-          b.bounds = { min: [u.min.x, u.min.y, u.min.z], max: [u.max.x, u.max.y, u.max.z] };
-          translations?.registerDrawable(b, b.modelIndices?.[0] ?? 0);
-        }
-      }
-    }
-    if (!touched) return false;
-    if (!sharedSurvives) {
-      // Prune tombstones no longer referenced by any surviving GPU batch.
-      for (const tid of this.tombstonedIds) {
-        if (!this.batches.some((b) => b.expressIds.includes(tid))) this.tombstonedIds.delete(tid);
-      }
+      const prev = scopeMap.get(id);
+      scopeMap.set(id, prev ? mergeBox(prev, box) : box);
     }
     this.invalidateCache();
     return true;
   }
 
-  mergeDeletedEntityIds(hiddenIds?: Set<number>): Set<number> | undefined {
-    if (this.tombstonedIds.size === 0) return hiddenIds;
-    if (!hiddenIds || hiddenIds.size === 0) return this.tombstonedIds;
-    const out = new Set<number>(hiddenIds);
-    for (const id of this.tombstonedIds) out.add(id);
+  translateModelBounds(modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
+    const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+    if (dx === 0 && dy === 0 && dz === 0) return;
+    let moved = false;
+    const shiftScope = (scope: number | undefined) => {
+      const map = this.entityBoundsByScope.get(scope);
+      if (!map) return;
+      for (const [id, box] of map) map.set(id, cloneBox(box, dx, dy, dz));
+      moved = true;
+    };
+    shiftScope(modelIndex);
+    if (modelIndex === 0) shiftScope(undefined);
+    if (moved) this.cachedUnionBounds = null;
+  }
+
+  removeEntity(expressId: number, translations?: ModelTranslations): boolean {
+    if (this.batches.length === 0 && this.entityBoundsByScope.size === 0) return false;
+    let touched = false;
+    for (const [scope, map] of this.entityBoundsByScope) {
+      if (map.delete(expressId)) {
+        touched = true;
+        if (map.size === 0) this.entityBoundsByScope.delete(scope);
+      }
+    }
+    for (let i = this.batches.length - 1; i >= 0; i--) {
+      const b = this.batches[i]!;
+      if (!b.expressIds.includes(expressId)) continue;
+      touched = true;
+      const nextIds: number[] = [];
+      const nextModels = b.modelIndices ? ([] as (number | undefined)[]) : undefined;
+      for (let j = 0; j < b.expressIds.length; j++) {
+        if (b.expressIds[j] === expressId) continue;
+        nextIds.push(b.expressIds[j]!);
+        if (nextModels) nextModels.push(b.modelIndices![j]);
+      }
+      if (nextIds.length === 0) {
+        destroyGpuResources(b);
+        batchSpanMeta.delete(b);
+        this.batches.splice(i, 1);
+        this.batchSet.delete(b);
+      } else {
+        const meta = batchSpanMeta.get(b);
+        if (meta) {
+          const spans = meta.spans.get(expressId);
+          if (spans) {
+            for (const sp of spans) zeroIndexSpan(meta.device, b.indexBuffer, sp.indexOffset, sp.indexCount);
+            meta.spans.delete(expressId);
+          }
+        }
+        b.expressIds = nextIds;
+        if (nextModels) b.modelIndices = nextModels;
+        b.entryRevision = (b.entryRevision ?? 0) + 1;
+        const rawModel = b.modelIndices?.[0];
+        const scopeMap = this.entityBoundsByScope.get(rawModel);
+        const boxes: BoundingBox[] = [];
+        let complete = true;
+        for (const id of nextIds) {
+          const box = scopeMap?.get(id);
+          if (box) boxes.push(box); else complete = false;
+        }
+        const u = complete ? unionOfBoxes(boxes) : null;
+        if (u) {
+          b.bounds = { min: [u.min.x, u.min.y, u.min.z], max: [u.max.x, u.max.y, u.max.z] };
+          translations?.registerDrawable(b, rawModel ?? 0);
+        }
+      }
+    }
+    if (!touched) return false;
+    this.invalidateCache();
+    return true;
+  }
+
+  raycast(
+    rayOrigin: Vec3, rayDir: Vec3, rayDirInv: Vec3, rayDirSign: [number, number, number],
+    hiddenIds?: Set<number>, isolatedIds?: Set<number> | null, clip?: PickClipState | null,
+  ): RaycastHit | null {
+    let best: RaycastHit | null = null;
+    for (const [scope, boxes] of this.entityBoundsByScope) {
+      const hit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, boxes, hiddenIds, isolatedIds, clip);
+      if (!hit) continue;
+      if (!best || hit.distance < best.distance) {
+        best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
+      } else if (hit.distance === best.distance && hit.expressId === best.expressId && best.modelIndex !== scope) {
+        best = { expressId: best.expressId, distance: best.distance };
+      }
+    }
+    return best;
+  }
+
+  matchingModelIndices(
+    expressId: number,
+    matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean,
+  ): (number | undefined)[] {
+    const out: (number | undefined)[] = [];
+    for (const b of this.batches) {
+      if (!b.expressIds.includes(expressId)) continue;
+      const scope = b.modelIndices?.[0];
+      const eBox = this.entityBoundsByScope.get(scope)?.get(expressId);
+      const box = eBox
+        ? { min: [eBox.min.x, eBox.min.y, eBox.min.z], max: [eBox.max.x, eBox.max.y, eBox.max.z] }
+        : b.bounds;
+      if (!box || matchBox(box)) out.push(scope);
+    }
     return out;
   }
 
@@ -159,20 +248,32 @@ export class SceneGpuBatches {
     return this.cachedCombined;
   }
 
-  getEntityBoundsMap(): Map<number, BoundingBox> | null {
-    return this.entityBounds.size > 0 ? this.entityBounds : null;
+  private getUnionEntityBounds(): Map<number, BoundingBox> | null {
+    if (this.entityBoundsByScope.size === 0) return null;
+    if (!this.cachedUnionBounds) {
+      const union = new Map<number, BoundingBox>();
+      for (const map of this.entityBoundsByScope.values()) {
+        for (const [id, box] of map) {
+          const prev = union.get(id);
+          union.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
+        }
+      }
+      this.cachedUnionBounds = union;
+    }
+    return this.cachedUnionBounds;
   }
 
   mergeEntityBounds(expressId: number, base: BoundingBox | null): BoundingBox | null {
-    const gpu = this.entityBounds.get(expressId);
+    const gpu = this.getUnionEntityBounds()?.get(expressId);
     if (!gpu) return base;
     return base ? mergeBox(base, gpu) : cloneBox(gpu);
   }
 
   mergedEntityBounds(base: Map<number, BoundingBox>): Map<number, BoundingBox> {
-    if (this.entityBounds.size === 0) return base;
+    const union = this.getUnionEntityBounds();
+    if (!union) return base;
     const merged = new Map<number, BoundingBox>(base);
-    for (const [id, box] of this.entityBounds) {
+    for (const [id, box] of union) {
       const prev = merged.get(id);
       merged.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
     }
@@ -190,27 +291,31 @@ export class SceneGpuBatches {
         });
       }
     }
-    for (const box of this.entityBounds.values()) boxes.push(box);
+    for (const map of this.entityBoundsByScope.values()) {
+      for (const box of map.values()) boxes.push(box);
+    }
     return unionOfBoxes(boxes);
   }
 
   appendExpressIds(ids: Set<number>): void {
     for (const b of this.batches) {
-      for (const eid of b.expressIds) if (!this.tombstonedIds.has(eid)) ids.add(eid);
+      for (const eid of b.expressIds) ids.add(eid);
     }
   }
 
   clear(): void {
-    for (const b of this.batches) destroyGpuResources(b);
+    for (const b of this.batches) {
+      destroyGpuResources(b);
+      batchSpanMeta.delete(b);
+    }
     this.batches = [];
     this.batchSet.clear();
-    this.entityBounds.clear();
-    this.entityModels.clear();
-    this.tombstonedIds.clear();
+    this.entityBoundsByScope.clear();
     this.invalidateCache();
   }
 
   private invalidateCache(): void {
+    this.cachedUnionBounds = null;
     this.cachedBase = null;
     this.cachedBaseLen = -1;
     this.cachedCombined = null;

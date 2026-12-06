@@ -431,7 +431,7 @@ export class Scene {
   addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { if (this.gpuBatches.add(batch, () => this.nextBatchId++, entityBounds, this.modelTranslations)) this.bumpPickGeometryRevision(); }
   hasGpuTessellatedBatches(): boolean { return this.gpuBatches.hasBatches(); }
   isGpuTessellatedBatch(batch: BatchedMesh): boolean { return this.gpuBatches.contains(batch); }
-  mergeDeletedGpuEntityIds(hiddenIds?: Set<number>): Set<number> | undefined { return this.gpuBatches.mergeDeletedEntityIds(hiddenIds); }
+  getGpuEntityModelMatches(expressId: number, matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean): (number | undefined)[] { return this.gpuBatches.matchingModelIndices(expressId, matchBox); }
   private removeGpuEntity(expressId: number): boolean { if (!this.gpuBatches.removeEntity(expressId, this.modelTranslations)) return false; this.bumpPickGeometryRevision(); return true; }
 
   /** The shared local-frame origin all batches relativize against (null until
@@ -3867,7 +3867,9 @@ export class Scene {
 
     // When geometry data has been released, use bounding-box-only raycast.
     if (this.geometryReleased) {
-      return raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, this.gpuBatches.mergedEntityBounds(this.boundingBoxes), hiddenIds, isolatedIds, clip);
+      const cpu = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, this.boundingBoxes, hiddenIds, isolatedIds, clip);
+      const gpu = this.gpuBatches.raycast(rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
+      return gpu && (!cpu || gpu.distance < cpu.distance) ? gpu : cpu;
     }
 
     // Full triangle-level raycast with bounding-box pre-filter
@@ -3912,8 +3914,7 @@ export class Scene {
       }
     }
 
-    const gpuBounds = this.gpuBatches.getEntityBoundsMap();
-    const gpuHit = gpuBounds ? raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, gpuBounds, hiddenIds, isolatedIds, clip) : null;
+    const gpuHit = this.gpuBatches.raycast(rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
     const cpuHit = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : (flatHit ?? instancedHit);
     return gpuHit && (!cpuHit || gpuHit.distance < cpuHit.distance) ? gpuHit : cpuHit;
   }

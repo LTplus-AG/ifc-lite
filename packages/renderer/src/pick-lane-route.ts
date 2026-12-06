@@ -30,7 +30,8 @@ const LANE_PAGE_SPAN = 0x01000000;
 export type LaneRouteScene = Pick<Scene,
   | 'getBatchedMeshes' | 'getTexturedMeshes' | 'getMeshes' | 'hasPendingBatches' | 'isFinalizeInProgress'
   | 'getMeshDataPieceList' | 'isInstancedEntity' | 'getInstancedMeshDataPieces'
-  | 'getEntityBoundingBox' | 'getInstancedEntityBounds'>;
+  | 'getEntityBoundingBox' | 'getInstancedEntityBounds'>
+  & Partial<Pick<Scene, 'getGpuEntityModelMatches' | 'isGpuTessellatedBatch'>>;
 
 export interface Ray { origin: Vec3; direction: Vec3 }
 
@@ -162,6 +163,34 @@ function batchModelIndex(batches: readonly BatchedMesh[], id: number): number | 
  * agree, the item. A scene whose CPU geometry was released reports the entity
  * and its model only: the item needs the pieces.
  */
+function pointNearBox(p: Vec3, box: { min: readonly number[]; max: readonly number[] }): boolean {
+  const c = [p.x, p.y, p.z];
+  for (let a = 0; a < 3; a++) {
+    const min = box.min[a]!, max = box.max[a]!;
+    const pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
+    if (c[a]! < min - pad || c[a]! > max + pad) return false;
+  }
+  return true;
+}
+
+function pieceMatchesBox(
+  piece: { positions: Float32Array; entityIds?: Uint32Array; origin?: readonly [number, number, number] },
+  id: number,
+  matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean,
+): boolean {
+  const pos = piece.positions, eids = piece.entityIds;
+  const ox = piece.origin ? piece.origin[0] : 0, oy = piece.origin ? piece.origin[1] : 0, oz = piece.origin ? piece.origin[2] : 0;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let v = 0, i = 0; i + 2 < pos.length; v++, i += 3) {
+    if (eids && eids[v] !== id) continue;
+    const x = pos[i]! + ox, y = pos[i + 1]! + oy, z = pos[i + 2]! + oz;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  return Number.isFinite(x0) && matchBox({ min: [x0, y0, z0], max: [x1, y1, z1] });
+}
+
 export function refineLaneHit(
   scene: LaneRouteScene,
   hit: PickResult,
@@ -170,10 +199,19 @@ export function refineLaneHit(
   clip: PickClipState | null | undefined,
 ): PickResult {
   const id = hit.expressId;
+  const matchBox = (box: { min: readonly number[]; max: readonly number[] }) =>
+    hit.worldXYZ ? pointNearBox(hit.worldXYZ, box) : lineMeetsBox(ray, box);
   const flat = scene.getMeshDataPieceList(id) ?? [];
   const instanced = scene.isInstancedEntity(id) ? scene.getInstancedMeshDataPieces(id) ?? [] : [];
   if (flat.length === 0 && instanced.length === 0) {
-    const modelIndex = batchModelIndex(scene.getBatchedMeshes(), id)
+    const matchedModels: (number | undefined)[] = [...(scene.getGpuEntityModelMatches?.(id, matchBox) ?? [])];
+    for (const batch of scene.getBatchedMeshes()) {
+      if (scene.isGpuTessellatedBatch?.(batch)) continue;
+      if (batch.bounds && !matchBox(batch.bounds)) continue;
+      batch.expressIds.forEach((entry, i) => { if (entry === id) matchedModels.push(batch.modelIndices?.[i]); });
+      if (batch.laneIds?.includes(id)) matchedModels.push(soleModelIndex(batch.modelIndices ?? []));
+    }
+    const modelIndex = (matchedModels.length > 0 ? soleModelIndex(matchedModels) : batchModelIndex(scene.getBatchedMeshes(), id))
       ?? soleModelIndex(scene.getTexturedMeshes().filter((mesh) => mesh.expressId === id).map((mesh) => mesh.modelIndex));
     return modelIndex === undefined ? hit : { ...hit, modelIndex };
   }
@@ -195,6 +233,16 @@ export function refineLaneHit(
     };
   }
   const pieces = [...flat, ...instanced];
+  const gpuModels = scene.getGpuEntityModelMatches?.(id, matchBox) ?? [];
+  if (gpuModels.length > 0) {
+    const matchingPieces = pieces.filter((piece) => pieceMatchesBox(piece, id, matchBox));
+    const modelIndex = soleModelIndex([...gpuModels, ...matchingPieces.map((piece) => piece.modelIndex)]);
+    return {
+      expressId: id,
+      ...(modelIndex !== undefined ? { modelIndex } : {}),
+      ...(hit.worldXYZ ? { worldXYZ: hit.worldXYZ } : {}),
+    };
+  }
   const modelIndex = soleModelIndex(pieces.map((piece) => piece.modelIndex));
   const items = new Set(pieces.map((piece) => reportableItemId(piece, id)));
   const item = items.size === 1 ? reportableItemId(pieces[0]!, id) : undefined;

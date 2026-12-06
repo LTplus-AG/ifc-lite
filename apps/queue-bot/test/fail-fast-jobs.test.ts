@@ -45,6 +45,7 @@ function workflow(file: string): { jobs: Record<string, WfJob> } {
 }
 
 const MATRIX_EXPR = /\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/;
+const UNRESOLVED_EXPR = /\$\{\{/;
 
 /** The name Actions gives a job, matrix values as `*`. A matrix job whose name has no matrix expression gets ` (values)` appended. */
 function displayPattern(id: string, j: WfJob): string {
@@ -100,18 +101,24 @@ function expandMatrix(id: string, raw: unknown): Array<Record<string, unknown>> 
 /** Every concrete display name Actions emits for `j`, substituting real matrix values. */
 function sampleNames(id: string, j: WfJob): string[] {
   const base = j.name ?? id;
-  if (j.strategy?.matrix === undefined) return [base];
+  if (j.strategy?.matrix === undefined) {
+    if (UNRESOLVED_EXPR.test(base)) throw new Error(`${id}: unresolved expression in job name (${base})`);
+    return [base];
+  }
   const rows = expandMatrix(id, j.strategy.matrix);
   const re = new RegExp(MATRIX_EXPR.source, 'g');
   if (!MATRIX_EXPR.test(base)) {
+    if (UNRESOLVED_EXPR.test(base)) throw new Error(`${id}: unresolved expression in job name (${base})`);
     return rows.map((row) => `${base} (${Object.values(row).map(String).join(', ')})`);
   }
-  return rows.map((row) =>
-    base.replace(re, (_, key: string) => {
+  return rows.map((row) => {
+    const rendered = base.replace(re, (_, key: string) => {
       if (!(key in row)) throw new Error(`${id}: matrix key "${key}" absent from expanded row`);
       return String(row[key]);
-    }),
-  );
+    });
+    if (UNRESOLVED_EXPR.test(rendered)) throw new Error(`${id}: unresolved expression in job name (${rendered})`);
+    return rendered;
+  });
 }
 
 type Tri = boolean | 'unknown';
@@ -451,6 +458,12 @@ describe('expandMatrix / sampleNames', () => {
       { os: 'ubuntu' },
       { os: 'macos' },
     ]);
+    expect(() =>
+      sampleNames('advisory', {
+        name: 'Node tests (shard $' + '{{ matrix.shard }}/$' + '{{ matrix.total || 4 }})',
+        strategy: { matrix: { shard: [1], total: [4] } },
+      }),
+    ).toThrow(/unresolved expression/);
   });
 });
 

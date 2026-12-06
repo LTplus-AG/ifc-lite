@@ -12,7 +12,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { createPortal } from 'react-dom';
 import { useLevelDisplayEffect } from '@/hooks/useLevelDisplayEffect';
 import { useAuthoredGridOverlay } from './useAuthoredGridOverlay';
-import { ingestDxfFiles, splitDxfFiles } from '@/hooks/ingest/dxfIngest';
+import { splitDxfFiles } from '@/hooks/ingest/dxfSniff';
 import { Viewport } from './Viewport';
 import { useWindowFileDrop } from './useWindowFileDrop';
 import { ViewportOverlays } from './ViewportOverlays';
@@ -462,7 +462,7 @@ function ViewportContainerLive() {
     const attempt = () => {
       if (!guardWebGpu(attempt, { replay: 'free' })) return;
       const { dxfFiles, modelFiles: allDropped } = splitDxfFiles(droppedFiles);
-      if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+      if (dxfFiles.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfFiles));
       if (allDropped.length === 0) return;
 
       // Keep glTF sidecars beside the document until they are packed into GLB.
@@ -502,7 +502,7 @@ function ViewportContainerLive() {
 
       // DXF reference underlays split off before model routing (issue #1782).
       const { dxfFiles, modelFiles } = splitDxfFiles(files);
-      if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+      if (dxfFiles.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfFiles));
 
       // Filter to supported files (IFC, IFCX, GLB). The <input> path yields no
       // live handle, so these models are not refreshable.
@@ -528,7 +528,7 @@ function ViewportContainerLive() {
     if (!opened) return;
     // DXF reference underlays split off before model routing (issue #1782).
     const dxfPicked = opened.filter((o) => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map((o) => o.file));
+    if (dxfPicked.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfPicked.map((o) => o.file)));
     const supported = opened.filter((o) => isSupportedFile(o.file) || isModelSidecarFile(o.file));
     if (supported.length === 0) {
       reportFileOpenRejected(opened.map((o) => o.file));

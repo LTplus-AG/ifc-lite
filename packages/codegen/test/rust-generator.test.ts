@@ -116,8 +116,15 @@ describe('generateRust — schema.rs IfcType enum', () => {
 
   it('emits one perfect-hash slot per uppercase schema name', () => {
     const { slots } = buildNameTable(['IFCRELAGGREGATES', 'IFCROOT', 'IFCWALL']);
-    expect(rust.schema).toContain('const SLOT_TAGS: [u16; 3] = [');
-    expect(slots).toContain('IFCWALL');
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^\s+(Ifc[A-Za-z0-9]+),$/gm)].map((m) => m[1]);
+    const slotTagsRaw = rust.schema.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(slotTagsRaw).toBeDefined();
+    const slotTags = slotTagsRaw!.split(',').map((s) => Number(s.trim()));
+    expect(slotTags).toHaveLength(3);
+    for (const [tag, variant] of variants.entries()) {
+      expect(slotTags[slots.indexOf(variant.toUpperCase())]).toBe(tag);
+    }
     // The slot's own UPPERCASE spelling, not the hash, decides a hit.
     expect(rust.schema).toContain('(Self::known_upper_by_tag(tag) == s).then(|| unsafe { Self::from_known_tag(tag) })');
     expect(rust.schema).toContain('if !(7..=16).contains(&s.len()) {');

@@ -2,4 +2,4 @@
 "@ifc-lite/charts": minor
 ---
 
-Expose a chart rendering subpath so applications can load ECharts only when rendering a chart.
+Expose `@ifc-lite/charts/render` for chart rendering (`buildEChartsOption`, `DEFAULT_THEME`, `renderChartSvg`), allowing bundlers that tree-shake unused root re-exports (via `"sideEffects": false`) or consumers importing only `/render` dynamically to defer loading ECharts until chart rendering is needed.

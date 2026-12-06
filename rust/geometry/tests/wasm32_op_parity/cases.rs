@@ -18,7 +18,7 @@ use ifc_lite_geometry::{
     extrude_profile, BoolFailureReason, ClippingProcessor, GeometryRouter, GroupCut, Matrix4, Mesh, Plane, Point2,
     Point3, Profile2D, Vector3,
 };
-use std::fmt::{Display, Write as _};
+use std::fmt::Write as _;
 
 /// Every target asserts this one pin; a wasm32 line that differs fails.
 const EXPECTED: &str = include_str!("../wasm32_op_parity.expected");
@@ -46,8 +46,9 @@ fn mesh_fields(m: &Mesh) -> String {
     )
 }
 
-fn outcome<E: Display>(r: Result<Mesh, E>) -> String {
-    r.map_or_else(|e| format!("Err({e})"), |m| format!("Ok {}", mesh_fields(&m)))
+/// `Err` without its message: like `failures`, the text is a diagnostic.
+fn outcome<E>(r: Result<Mesh, E>) -> String {
+    r.map_or_else(|_| "Err".to_owned(), |m| format!("Ok {}", mesh_fields(&m)))
 }
 
 /// Axis-aligned box `[o, o + size]`, 12 outward-wound triangles.
@@ -223,6 +224,8 @@ fn union_cases(out: &mut String) {
         let m = mesh_bridge::union(&a, b);
         writeln!(out, "kernel_union/{name} {} tripped={}", mesh_fields(&m), budget::tripped()).unwrap();
     }
+    let m = mesh_bridge::union(&Mesh::new(), &Mesh::new());
+    writeln!(out, "kernel_union/both_empty {} tripped={}", mesh_fields(&m), budget::tripped()).unwrap();
     for (name, cap) in BUDGET_CASES {
         let (m, escalations, tripped) =
             with_cap(cap, || (mesh_bridge::union(&host, &cutter), budget::count(), budget::tripped()));
@@ -240,7 +243,7 @@ fn union_cases(out: &mut String) {
     for (name, cap) in BUDGET_CASES {
         let p = ClippingProcessor::new();
         let line = with_cap(cap, || p.union_mesh(&host, &cutter)).map_or_else(
-            |e| format!("Err({e})"),
+            |_| "Err".to_owned(),
             |m| {
                 let fields = mesh_fields(&m);
                 let equal = fields == merged;

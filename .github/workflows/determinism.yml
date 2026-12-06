@@ -22,7 +22,7 @@
 # The geometry op parity pin (rust/geometry/tests/wasm32_op_parity.expected,
 # docs/architecture/wasm32-op-parity.md) was generated on aarch64 macOS and
 # is ONE file for every target: the arm64 job and the wasm32 job both assert
-# it, and CI's x86_64 workspace run asserts it per PR.
+# it, and CI's x86_64 workspace run asserts it on non-fast PR lanes.
 #
 # Cost: deliberately NOT a per-PR job. `ubuntu-24.04-arm` GitHub-hosted
 # runners are free for public repos, so a weekly schedule costs wall-clock

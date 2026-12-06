@@ -11,6 +11,11 @@
 //! runs the same cases from `rust/wasm-bindings`. Report and commands:
 //! `docs/architecture/wasm32-op-parity.md`.
 //!
+//! The pin is absolute exact-bit output on purpose: cross-target bit
+//! identity is the contract under test, and no single run sees both
+//! targets, so each leg compares itself with the recorded native value. An
+//! intended change to these ops re-pins it.
+//!
 //! One `#[test]` on purpose: the budget cases change the process-global cap,
 //! and wasm32 cannot spawn the child process other budget tests use to
 //! isolate that.

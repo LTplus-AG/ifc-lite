@@ -38,7 +38,8 @@ rejected, so the native test is compiled out in those builds.
 | wasm32-wasip1 | `CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test -p ifc-lite-geometry --target wasm32-wasip1 --test wasm32_op_parity` |
 | wasm32-unknown-unknown | `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity` |
 
-The native leg runs in CI's workspace test run on x86_64 Linux and in the
+The native leg runs in CI's workspace test run on x86_64 Linux (every PR
+lane except `fast`) and in the
 weekly arm64 job of `.github/workflows/determinism.yml`. The
 wasm32-unknown-unknown leg is the shipping browser target; it reuses the case
 module by path and runs weekly in `.github/workflows/determinism.yml` beside
@@ -52,10 +53,10 @@ host, 2026-12-07.
 | Leg | Build | Result |
 |---|---|---|
 | aarch64-apple-darwin | debug, release | matches pin (source of the pin) |
-| wasm32-wasip1, wasmtime 47.0.3 | debug, release | matches pin, 34 of 34 lines |
-| wasm32-unknown-unknown, wasm-pack 0.14 in Node 22 | debug, release | matches pin, 34 of 34 lines; a corrupted pin line makes it fail |
-| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | matches pin |
-| x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin. Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
+| wasm32-wasip1, wasmtime 47.0.3 | debug, release | matches pin, 35 of 35 lines |
+| wasm32-unknown-unknown, wasm-pack 0.14 in Node 22 | debug, release | matches pin, 35 of 35 lines; a corrupted pin line makes it fail |
+| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | matches pin (run before `kernel_union/both_empty` was added and error text dropped from the lines; every other line is unchanged) |
+| x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin (same 34-line run as aarch64 Linux). Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
 | x86_64-apple-darwin under Rosetta | debug | not run: the test process hung uninterruptibly at start. |
 
 ## Per-op table
@@ -69,7 +70,7 @@ through the Rust crate API. None of these calls is exported through
 | extrude | `extrude_profile` | yes | yes | 5 |
 | subtract | `ClippingProcessor::subtract_operand` | yes | yes | 7 |
 | clip | `ClippingProcessor::clip_mesh` | yes | yes | 5 |
-| union (kernel) | `kernel::mesh_bridge::union` | yes | yes | 7 |
+| union (kernel) | `kernel::mesh_bridge::union` | yes | yes | 8 |
 | union (processor) | `ClippingProcessor::union_mesh` | yes | yes | 7 |
 | revolve | production `IfcRevolvedAreaSolid` processor, through `GeometryRouter::process_representation_item` | yes | yes | 3 |
 
@@ -95,7 +96,8 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
 - Disjoint operands: returns both operands as one mesh (72 vertices, 24
   triangles, unwelded).
 - An empty operand returns the other operand's triangles (36 unwelded
-  vertices). No flag distinguishes these from a real union.
+  vertices); two empty operands return an empty mesh without a trip. No flag
+  distinguishes these from a real union.
 
 ### `ClippingProcessor::union_mesh`
 
@@ -131,9 +133,10 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
    run here, including where the budget trips. A policy that keys on the
    degraded result would see the same result on both.
 2. The kernel entry signals a trip only through `budget::tripped()` and an
-   empty mesh. Whether any input other than two empty operands yields an
-   empty mesh without a trip (degenerate or zero-volume operands) was not
-   tested, so the empty mesh alone is not shown to identify a trip.
+   empty mesh. Two empty operands also give an empty mesh, with
+   `tripped() = false` (`kernel_union/both_empty`). Degenerate or zero-volume
+   operands were not tested, so the empty mesh alone does not identify a
+   trip.
 3. The processor entry returns `Ok` with a merge that still contains the
    overlap. Only `take_failures()` shows it degraded, and the reason is
    `KernelOutputInvalid`, not a budget reason.
@@ -144,8 +147,8 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
    different shape from either union entry. The doc comment on
    `BoolFailureReason::OperandTooLarge` (`diagnostics.rs`) calls it historical
    and no longer emitted by the boolean ops; this case shows it is emitted.
-6. Failure messages are not pinned: the test records `KernelError(..)` by
-   variant, because the message text is a diagnostic.
+6. Message text is not pinned: the test records `KernelError(..)` and `Err`
+   without their messages, because the text is a diagnostic.
 
 ## Re-pinning
 

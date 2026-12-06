@@ -1,7 +1,7 @@
 extrude_profile/rect Ok v=24 t=12 pos=635161a9f90ab0a5 nrm=250f7e17b8b53865 idx=b200fa335e1dfc85
 extrude_profile/l_shape_hole_transformed Ok v=60 t=40 pos=a3cfbccdf313ff0d nrm=54fabfc992dbf595 idx=a4ac585b6de657f5
 extrude_profile/circle32_sincos Ok v=192 t=124 pos=0e721e12ddcd57f9 nrm=67dec5d965aac00d idx=0e31dbee2857d965
-extrude_profile/rect_negative_depth Err(Invalid extrusion parameters: Depth must be positive)
+extrude_profile/rect_negative_depth Err
 extrude_profile/collinear_degenerate Ok v=18 t=6 pos=42e386b29e24fef8 nrm=f0b7e884b4c94a15 idx=5d648e6330090373
 subtract_operand/overlap_box Cut v=42 t=24 pos=d3ea07b3ca09d615 nrm=566daa7583a0dcd5 idx=d88c3233b21be707 failures=[]
 subtract_operand/through_slot Cut v=48 t=32 pos=8549716028687abd nrm=02952ae3a62b37a5 idx=4800d4f1e33f2885 failures=[]
@@ -20,6 +20,7 @@ kernel_union/rotated v=144 t=48 pos=175355a72390c91f nrm=eed289481b1bb8b5 idx=0a
 kernel_union/face_touching v=60 t=20 pos=2856b4550c78c745 nrm=c4f0e309d169ca45 idx=4912f1e2ae5a8045 tripped=false
 kernel_union/disjoint v=72 t=24 pos=1bb3cd6ed1b52635 nrm=f7cb1f89e2d7cee5 idx=46edf10679a98025 tripped=false
 kernel_union/empty_operand v=36 t=12 pos=5779dc26f364e7b5 nrm=e45d49c03eae8205 idx=2599706ba8b4f7a5 tripped=false
+kernel_union/both_empty v=0 t=0 pos=cbf29ce484222325 nrm=cbf29ce484222325 idx=cbf29ce484222325 tripped=false
 kernel_union/near_coplanar_unbounded v=996 t=332 pos=d2f290e9548a55ec nrm=a60af226f3e65585 idx=1e1f90ddb05e5c39 tripped=false escalations_gt0=true
 kernel_union/near_coplanar_cap1 v=0 t=0 pos=cbf29ce484222325 nrm=cbf29ce484222325 idx=cbf29ce484222325 tripped=true escalations_gt0=true
 union_mesh/overlap Ok v=60 t=36 pos=5965dfe0d240ae05 nrm=51f7253143d2f745 idx=56dbca49735eb81f failures=[]

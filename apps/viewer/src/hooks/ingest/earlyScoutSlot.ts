@@ -102,6 +102,7 @@ export function hasGpuScoutOwner(): boolean { return gpuScoutOwner !== null; }
 export function clearGpuScoutOwnership(owner?: object): boolean {
   if (gpuScoutOwner === null) return false;
   if (owner !== undefined && gpuScoutOwner !== owner) return false;
+  if (owner === undefined) directUploadedScout = null;
   gpuScoutOwner = null;
   return true;
 }

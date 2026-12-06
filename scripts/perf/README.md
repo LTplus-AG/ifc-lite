@@ -8,6 +8,47 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Click-to-first-visible-geometry on cold, warm, and large IFC loads (#12962)
+
+**Shipped win, exact output identity.** Interleaved base-vs-branch browser runs on
+FZK-Haus (`3ec162733d0ae915`), Snowdon Towers (`0ff4ce64d6c75240`), and Holter Tower
+(`3fa071fb673b9d83`) produced identical mesh counts and output fingerprints while
+cutting click-to-first-visible-geometry and first-presented-GPU-frame latency across
+cold small, cold medium, cold large, and cached reopen loads.
+
+What won:
+- **Boot overlap:** an inline HTML boot script (`wasm-boot-prewarm.ts`) begins
+  `WebAssembly.compileStreaming` during HTML parse (subject to the existing SIMD,
+  `saveData`, `2g`/`slow-2g`, and route gates), `prewarmAdapterWithTimeout` overlaps
+  WebGPU adapter/device acquisition with boot, and `prewarmGeometryWorkers` keeps a
+  lightweight standby worker ready for `t=0` dispatch.
+- **Bounded STEP prefix scout with direct GPU upload:** a lazy `@ifc-lite/geometry/scout`
+  worker meshes an early bounded prefix slice on primary local `.ifc` opens and uploads
+  provisional batches directly to WebGPU ahead of React state commit, then hands off
+  atomically to authoritative Batch #1 or cache restore while preserving instanced
+  templates and cancel cleanup.
+- **Load-time GPU pipeline deferral:** non-critical overlays, post passes, draw-stream
+  engagement, and the initial quantized pipeline probe defer until after the first
+  geometry frame presents; `StreamPipelines` hoist across model reloads and
+  `OpaqueDrawVariants` serialize async compiles one at a time.
+
+Dead ends and lessons:
+- **Never gate `enableQuantizedBatches` until post-finalize settle:** delaying the
+  quantized probe until after finalize caused compact-page models (Holter) to decode
+  into f32 buckets during finalize and caused non-compact cold loads to abort W2 cold
+  scene snapshot capture with `policy-changed`. Holding compact pages in probe-wait
+  from tick 0 and flushing immediately after frame 1 (or from the hidden-tab queue pump)
+  keeps first-pixel latency free of shader compiles without breaking compact pages or
+  W2 snapshot capture.
+- **Never eagerly trigger the full fast-path spare suite inside `boot.promise`:**
+  spawning a warmed spare parser worker and fast-geometry worker ahead of idle added
+  boot contention and memory pressure on large cold loads; limit boot prewarm to one
+  lightweight standby geometry worker and let `scheduleFastPath` own the idle spares.
+- **Watch Vite `__vite__mapDeps` tables:** every dynamic `import(...)` call site into
+  `@/*` store-transitive modules duplicates a multi-kilobyte dependency array in eager
+  chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
+  imports kept `viewer-eager-js-bytes` below the bundle ceiling.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

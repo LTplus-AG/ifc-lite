@@ -113,14 +113,16 @@ export class OpaqueDrawVariants {
 
   private build(key: string, kind: OpaqueDrawKind, mode: OpaqueDrawMode): void {
     let descriptor: GPURenderPipelineDescriptor;
+    let pending: Promise<GPURenderPipeline>;
     try {
       descriptor = opaqueVariantDescriptor(this.bases[kind], mode, () =>
         (this.fastModule ??= this.device.createShaderModule({ label: 'main-opaque-discard-free', code: this.fastSource })));
+      pending = this.device.createRenderPipelineAsync(descriptor);
     } catch (err) {
       this.building = false;
       throw err;
     }
-    this.device.createRenderPipelineAsync(descriptor).then(
+    pending.then(
       (pipeline) => { this.building = false; if (!this.destroyed) this.built.set(key, pipeline); },
       (err) => { this.building = false; console.warn(`[Pipeline] ${descriptor.label} unavailable; drawing with the base pipeline:`, err); },
     );

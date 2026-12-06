@@ -165,7 +165,7 @@ export function startEarlyGeometryScout(
     attach(ctx) { if (!superseded) { attached = ctx; tryPublish(); } },
     supersede(setGeometryResult) {
       const wasProvisional = provisionalActive || uploadedToGpu || mirroredToStore;
-      superseded = true; pendingResult = null; provisionalActive = false;
+      superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false;
       clearScoutSlotsForOwner(owner);
       if (wasProvisional) setAuthoritativeScoutReplacement(true);
       // Clear mirrored store meshes so cache restore or corrupt-cache fallback

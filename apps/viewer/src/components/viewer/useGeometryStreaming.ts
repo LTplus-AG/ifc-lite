@@ -153,7 +153,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   // (rAF stops firing). In the foreground, the animation loop already drains the
   // queue every frame — a parallel setTimeout(0) pump doubles the GPU work and
   // hurts Chrome (Dawn) where each buffer op is an IPC round-trip.
-  const ensureQueuePump = () => {
+  const ensureQueuePump = (delayMs = 0) => {
     if (queuePumpTimerRef.current !== null) return;
     if (!globalThis.document?.hidden) return; // rAF is active — let the animation loop drain
     queuePumpTimerRef.current = globalThis.setTimeout(() => {
@@ -164,6 +164,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       const pipeline = renderer.getPipeline();
       const scene = renderer.getScene();
       if (!device || !pipeline || !scene.hasQueuedMeshes()) return;
+      const waitingOnQuantized = scene.hasCompactQueued?.() === true && scene.quantizedBatchesPending;
+      if (waitingOnQuantized) void renderer.enableQuantizedBatches();
       // Hidden tab: nobody can be navigating. If the tab turned visible before this
       // timer fired, keep the short slice as if the user were (#6436).
       const flushed = runGpuUpload('flushPending:pump', () => flushPlacementGeometry(scene, device, pipeline, !globalThis.document?.hidden)) ?? false;
@@ -173,9 +175,9 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         renderer.requestRender();
       }
       if (scene.hasQueuedMeshes()) {
-        ensureQueuePump();
+        ensureQueuePump(waitingOnQuantized ? 16 : 0);
       }
-    }, 0);
+    }, delayMs);
   };
 
   // Declared BEFORE the main effect: it swaps edited meshes in the scene and

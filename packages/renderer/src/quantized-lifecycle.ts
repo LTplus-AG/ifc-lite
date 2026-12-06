@@ -10,10 +10,19 @@ interface DeferredQuantizedProbe {
   resolve: (ok: boolean) => void;
 }
 
+interface ActiveQuantizedProbe {
+  pipeline: NonNullable<RendererRecoveryHost['pipeline']>;
+  generation: number;
+  lossSequence: number;
+  promise: Promise<boolean>;
+}
+
 const deferredProbes = new WeakMap<RendererRecoveryHost, DeferredQuantizedProbe>();
+const activeProbes = new WeakMap<RendererRecoveryHost, ActiveQuantizedProbe>();
 
 /** Release any pre-frame quantized hold (on teardown or direct probe takeover). */
 export function cancelDeferredQuantizedProbe(host: RendererRecoveryHost): void {
+  activeProbes.delete(host);
   const entry = deferredProbes.get(host);
   if (!entry) return;
   deferredProbes.delete(host);
@@ -52,14 +61,18 @@ export function flushDeferredQuantizedProbe(host: RendererRecoveryHost): void {
 /** Requested policy survives replacement; successful device admission does not.
  * #7655: the pipeline can finish before teardown but publish after a new init or
  * loss has already revoked its ownership. Keep that fence at the caller too. */
-export async function enableRendererQuantizedBatches(host: RendererRecoveryHost): Promise<boolean> {
+export function enableRendererQuantizedBatches(host: RendererRecoveryHost): Promise<boolean> {
   host.recovery.quantizedBatchesRequested = true;
   const pipeline = host.pipeline;
   const generation = host.initGeneration;
   const lossSequence = host.deviceLossSequence;
   if (!pipeline || host.destroyed || host.deviceLost) {
     cancelDeferredQuantizedProbe(host);
-    return false;
+    return Promise.resolve(false);
+  }
+  const existing = activeProbes.get(host);
+  if (existing && existing.pipeline === pipeline && existing.generation === generation && existing.lossSequence === lossSequence) {
+    return existing.promise;
   }
   // Compact meshes wait for the outcome, applied before the hold is released (scene-compact.ts).
   const settle = host.scene.beginQuantizedProbe();
@@ -68,22 +81,27 @@ export async function enableRendererQuantizedBatches(host: RendererRecoveryHost)
   if (deferred) { deferredProbes.delete(host); deferred.release(); }
   let settled = false;
   const finishDeferred = (ok: boolean) => { if (!settled) { settled = true; deferred?.resolve(ok); } };
-  try {
-    const ok = await pipeline.ensureQuantizedPipelines();
-    if (host.pipeline !== pipeline || host.initGeneration !== generation
-      || host.deviceLossSequence !== lossSequence || host.destroyed || host.deviceLost) {
+  const promise = (async (): Promise<boolean> => {
+    try {
+      const ok = await pipeline.ensureQuantizedPipelines();
+      if (host.pipeline !== pipeline || host.initGeneration !== generation
+        || host.deviceLossSequence !== lossSequence || host.destroyed || host.deviceLost) {
+        finishDeferred(false);
+        return false;
+      }
+      if (ok) {
+        host.scene.setQuantizedBatches(true);
+        requantizeEarlyBatches(host.scene, () => host.device.getDevice(), pipeline,
+          () => host.pipeline === pipeline && host.initGeneration === generation && !host.destroyed && !host.deviceLost);
+      }
+      finishDeferred(ok);
+      return ok;
+    } finally {
+      if (activeProbes.get(host)?.promise === promise) activeProbes.delete(host);
       finishDeferred(false);
-      return false;
+      settle();
     }
-    if (ok) {
-      host.scene.setQuantizedBatches(true);
-      requantizeEarlyBatches(host.scene, () => host.device.getDevice(), pipeline,
-        () => host.pipeline === pipeline && host.initGeneration === generation && !host.destroyed && !host.deviceLost);
-    }
-    finishDeferred(ok);
-    return ok;
-  } finally {
-    finishDeferred(false);
-    settle();
-  }
+  })();
+  activeProbes.set(host, { pipeline, generation, lossSequence, promise });
+  return promise;
 }

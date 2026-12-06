@@ -6,6 +6,8 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import type { Renderer } from '@ifc-lite/renderer';
+import { setGlobalRendererRef } from '../useBCF.js';
 import {
   beginEarlyGeometryScout,
   clearDirectScoutOnCancel,
@@ -18,7 +20,7 @@ import {
   setDirectUploadedScout,
   takeAuthoritativeScoutReplacement,
 } from './earlyScoutSlot.js';
-import { installEarlyGeometryScout } from './earlyGeometryScout.js';
+import { installEarlyGeometryScout, startEarlyGeometryScout } from './earlyGeometryScout.js';
 
 function makeMesh(expressId: number): MeshData {
   return {
@@ -110,6 +112,7 @@ describe('beginEarlyGeometryScout', () => {
       assert.equal(cleared, 1);
     } finally {
       unregister();
+      registerEarlyScoutStarter(startEarlyGeometryScout);
     }
   });
 
@@ -161,6 +164,50 @@ describe('beginEarlyGeometryScout', () => {
       scout2.clearProvisionalIfActive((r) => { calls2.push(r); }, true);
       assert.equal(calls2.length, 1);
       assert.ok(calls2[0] !== null && calls2[0].meshes.length === 0, 'instanced-only completion replaces provisional store with empty-meshes result');
+
+      // 3. Corrupt-cache fallback after direct GPU upload (directOk=true): supersede() clears
+      // uploadedToGpu so later WASM batches never re-arm replacement and complete never wipes flat geometry.
+      let flatClears = 0;
+      const fakeScene = {
+        clearFlatGeometry: () => { flatClears += 1; },
+        getInstancedModelIndices: () => [] as number[],
+        removeInstancedTemplatesForModel: () => {},
+        appendToBatches: () => {},
+        getBatchedMeshes: () => [],
+        getMeshes: () => [],
+      };
+      const fakeRenderer = {
+        isReady: () => true,
+        getGPUDevice: () => ({}),
+        getPipeline: () => ({}),
+        getScene: () => fakeScene,
+        getCanvas: () => null,
+        clearCaches: () => {},
+        requestRender: () => {},
+        getFrameStats: () => null,
+      } as unknown as Renderer;
+      setGlobalRendererRef({ current: fakeRenderer });
+      try {
+        const scout3 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+        assert.ok(scout3);
+        scout3.attach({ modelId: 'm3', fileName: 'corrupt-cache.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+        await new Promise((r) => setTimeout(r, 10));
+        assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout');
+        const clearsBefore = flatClears;
+        // Cache hit supersedes once: arms one-shot replacement, keeps GPU scout owner until replaced.
+        scout3.supersede(() => {});
+        assert.equal(takeAuthoritativeScoutReplacement(), true, 'first supersede arms one-shot replacement');
+        // Corrupt cache falls back to WASM: subsequent batch supersede() calls must NOT re-arm replacement.
+        scout3.supersede();
+        assert.equal(takeAuthoritativeScoutReplacement(), false, 'subsequent supersede() must not re-arm replacement');
+        // Authoritative Batch #1 takes over GPU and clears GPU scout ownership.
+        assert.equal(clearGpuScoutOwnership(), true);
+        // At stream complete, clearProvisionalIfActive must NOT wipe the completed model flat geometry.
+        scout3.clearProvisionalIfActive(() => {}, true);
+        assert.equal(flatClears, clearsBefore, 'completed authoritative model flat geometry is preserved');
+      } finally {
+        setGlobalRendererRef(null);
+      }
     } finally {
       Object.defineProperty(globalThis, 'requestAnimationFrame', { value: origRaf, configurable: true, writable: true });
     }

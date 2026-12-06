@@ -93,6 +93,9 @@ const exitCode = await runBinary([], { env: { ...process.env, PORT: '3001' } });
 | Linux | x64 glibc ✅ &nbsp; arm64 glibc ✅ &nbsp; x64 musl (Alpine) ✅ |
 | Windows | x64 ✅ |
 
+The Linux glibc builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
+`node:*-bookworm-slim`). CI fails a release whose binary needs more.
+
 ## Skip auto-download
 
 Useful for hermetic CI builds:

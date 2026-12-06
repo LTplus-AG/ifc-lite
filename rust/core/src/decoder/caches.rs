@@ -204,9 +204,7 @@ impl EntityDecoder<'_> {
     pub fn take_linear_basis_cache(
         &mut self,
     ) -> Option<Box<FxHashMap<u32, Arc<dyn std::any::Any + Send + Sync>>>> {
-        if self.linear_basis_cache.is_none() {
-            return None;
-        }
+        self.linear_basis_cache.as_ref()?;
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.linear_basis_cache.take()

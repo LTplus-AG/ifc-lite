@@ -307,9 +307,7 @@ impl ColumnarEntityIndex {
             return None;
         }
         let offset = (id - first) as usize;
-        let idx = if (last - first) as usize == n - 1 {
-            offset
-        } else if offset < n && self.ids[offset] == id {
+        let idx = if (last - first) as usize == n - 1 || (offset < n && self.ids[offset] == id) {
             offset
         } else {
             // Strictly ascending ids imply:

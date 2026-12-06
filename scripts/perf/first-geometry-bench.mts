@@ -96,6 +96,8 @@ interface ScenarioSpec {
   id: string;
   targetPath: string;
   warmupPath?: string;
+  /** Reload page in same context after warmup cache write finishes, then reopen `targetPath`. */
+  reloadAfterCacheWrite?: boolean;
 }
 
 const SCENARIO_MAP: Record<string, ScenarioSpec> = {
@@ -103,6 +105,7 @@ const SCENARIO_MAP: Record<string, ScenarioSpec> = {
   'warm-fzk': { id: 'warm-fzk', warmupPath: SNOWDON_PATH, targetPath: FZK_PATH },
   'cold-snowdon': { id: 'cold-snowdon', targetPath: SNOWDON_PATH },
   'cold-holter': { id: 'cold-holter', targetPath: HOLTER_PATH },
+  'cached-holter': { id: 'cached-holter', warmupPath: HOLTER_PATH, targetPath: HOLTER_PATH, reloadAfterCacheWrite: true },
 };
 
 for (const id of SCENARIO_LIST) {
@@ -179,9 +182,22 @@ async function runScenarioSample(origin: string, spec: ScenarioSpec) {
     }
 
     if (spec.warmupPath) {
-      await runLoadOnPage(page, bp, spec.warmupPath, TIMEOUT_MS);
+      const warmSizeMB = statSync(spec.warmupPath).size / (1024 * 1024);
+      const warmTimeoutMs = Math.max(TIMEOUT_MS, warmSizeMB > 100 ? 360_000 : TIMEOUT_MS);
+      await runLoadOnPage(page, bp, spec.warmupPath, warmTimeoutMs);
       await bp.settleLoadCounters({ pollMs: 150, quietPolls: 3, maxMs: 10_000 });
-      await page.waitForTimeout(250);
+      if (spec.reloadAfterCacheWrite) {
+        // Wait for background cache write to complete before reloading the page.
+        const deadline = Date.now() + 60_000;
+        while (Date.now() < deadline) {
+          if (bp.getConsoleLogs().some((l) => /\[useIfcCache\].*(?:Cached|Saved|cache write complete|wrote)/i.test(l))) break;
+          await page.waitForTimeout(200);
+        }
+        await page.waitForTimeout(300);
+        await bp.setup({ query: `?perfTrace=1&geomWorkers=${GEOM_WORKERS}${extra}` });
+      } else {
+        await page.waitForTimeout(250);
+      }
     }
 
     const sizeMB = statSync(spec.targetPath).size / (1024 * 1024);

@@ -240,6 +240,9 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const dupId = JSON.parse(preserved.content) as IfcxFile;
     dupId.data.push({ path: 'dup', attributes: { [IFCX_STEP_RECORDS]: ["#17=IFCWALL('a',#6,'X',$,$,#16,$,'W',.STANDARD.);"] } });
     expect(() => exportApi.exportIfcxToStep(dupId)).toThrow(/Duplicate STEP entity id #17/);
+    const dupChunk = JSON.parse(preserved.content) as IfcxFile;
+    dupChunk.data.push({ path: 'c1', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCGROUP('1234567890123456789012',#6,'G',$,$);"] } }, { path: 'c2', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCGROUP('1234567890123456789012',#6,'G',$,$);"] } });
+    expect(() => exportApi.exportIfcxToStep(dupChunk)).toThrow(/Duplicate STEP entity id #99/);
 
     // Malformed IFCX structures, primitive/array attributes, non-string ifcxVersion, invalid schema version
     expect(() => exportApi.exportIfcxToStep('{"header":{"ifcxVersion":123},"data":[]}')).toThrow(/ifcxVersion/);

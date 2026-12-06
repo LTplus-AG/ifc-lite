@@ -268,7 +268,7 @@ export function exportIfcxToStep(
   const rootedTypes = composed ? getIfcRootTypes() : null;
   let reconciledEditCount = 0;
   const deletedIds = new Set<number>();
-  const instanceIds = new Set<number>();
+  const seenIds = new Set<number>();
 
   interface IndexedRecord {
     id: number;
@@ -279,10 +279,10 @@ export function exportIfcxToStep(
   let order = 0;
 
   for (const [path, instance] of instanceByPath) {
-    if (instanceIds.has(instance.id)) {
+    if (seenIds.has(instance.id)) {
       throw new Error(`Duplicate STEP entity id #${instance.id} across ${IFCX_STEP_INSTANCE} nodes.`);
     }
-    instanceIds.add(instance.id);
+    seenIds.add(instance.id);
     let line = `#${instance.id}=${instance.record}`;
     if (composed) {
       const compNode = composed.get(path);
@@ -336,9 +336,10 @@ export function exportIfcxToStep(
     if (deletedFlagByPath.get(path) === true) continue;
     for (const rawLine of lines) {
       const { id, line } = parseStepChunkLine(rawLine);
-      if (instanceIds.has(id)) {
-        throw new Error(`Duplicate STEP entity id #${id} across ${IFCX_STEP_INSTANCE} and ${IFCX_STEP_RECORDS}.`);
+      if (seenIds.has(id)) {
+        throw new Error(`Duplicate STEP entity id #${id} across preserved STEP records.`);
       }
+      seenIds.add(id);
       records.push({ id, order: order++, line });
     }
   }

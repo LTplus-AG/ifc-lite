@@ -61,8 +61,7 @@ import { TourHostLazy } from '@/components/tours/TourHostLazy';
 import { SidebarDock } from './sidebar/SidebarDock';
 import { useEmptyStartFold, useIsEmptyStart } from './welcome/useEmptyStartFold';
 import { WorkspaceMigrationNotice } from './WorkspaceMigrationNotice';
-import { FloatingPanelHost } from './dock/FloatingPanelHost';
-import { PanelWindowHost } from './dock/PanelWindowHost';
+import { FloatingPanelHostLazy, PanelWindowHostLazy } from './dock/DockLazyHosts';
 import {
   getAnalysisExtensionById,
   getAnalysisExtensionsSnapshot,
@@ -364,7 +363,7 @@ export function ViewerLayout() {
             />
 
             {/* Floating / docked workspace-panel windows (#1201) */}
-            <FloatingPanelHost />
+            <FloatingPanelHostLazy />
           </div>
         )}
 
@@ -384,7 +383,7 @@ export function ViewerLayout() {
 
         {/* Panels popped out into OS / PiP windows (#1208) — portalled into the
             child documents; live-synced via the shared store. */}
-        <PanelWindowHost />
+        <PanelWindowHostLazy />
       </div>
     </PersistentToolHosts></TooltipProvider>
   );

@@ -12,22 +12,20 @@
  */
 
 import { queryTerrainElevation } from './reproject';
+import {
+  clearTerrainElevationCache,
+  terrainElevationCache,
+  type TerrainElevationSample,
+  type TerrainElevationSource,
+  type TerrainHeightReference,
+} from './terrain-elevation-cache';
 
-export type TerrainElevationSource =
-  | 'globe.getHeight'
-  | 'scene.sampleHeight'
-  | 'scene.sampleHeightMostDetailed'
-  | 'open-meteo';
-
-export type TerrainHeightReference = 'ellipsoidal' | 'visual-surface' | 'orthometric';
-
-export interface TerrainElevationSample {
-  height: number;
-  source: TerrainElevationSource;
-  reference: TerrainHeightReference;
-  cacheNamespace: string;
-  fromCache: boolean;
-}
+export {
+  clearTerrainElevationCache,
+  type TerrainElevationSample,
+  type TerrainElevationSource,
+  type TerrainHeightReference,
+};
 
 export interface ResolveTerrainElevationOptions {
   cacheNamespace?: string;
@@ -40,10 +38,6 @@ export interface TerrainElevationCancellation {
   isCancelled(): boolean;
   onCancel(listener: () => void): () => void;
 }
-
-// Module-level cache so bridge rebuilds (georef edits, clamp toggles)
-// re-use values within the session instead of re-hitting the network.
-const terrainElevationCache = new Map<string, TerrainElevationSample>();
 
 function terrainCacheKey(lat: number, lon: number, cacheNamespace: string): string {
   // 5 decimal places ≈ 1.1m precision — plenty for site-level elevation.
@@ -58,14 +52,6 @@ const ELEV_MAX = 9000;
 
 function isPlausibleElevation(h: number): boolean {
   return Number.isFinite(h) && h > ELEV_MIN && h < ELEV_MAX;
-}
-
-/**
- * Clear the session terrain cache. Call when switching terrain providers,
- * data sources, or whenever a stale cached value would be misleading.
- */
-export function clearTerrainElevationCache(): void {
-  terrainElevationCache.clear();
 }
 
 /**

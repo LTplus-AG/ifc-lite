@@ -44,12 +44,7 @@ import {
   type AlignableGeometry,
 } from './federationPreAlignment.js';
 import { canonicalRendererPlacement } from './federationCanonicalReference.js';
-import {
-  applyLandXmlRenderedLineUpdates,
-  buildLandXmlRenderedLineUpdates,
-  clearLandXmlRenderedLineUpdates,
-  type LandXmlRenderedLineUpdate,
-} from './landXmlSpatialLines.js';
+import type { LandXmlRenderedLineUpdate } from './landXmlSpatialLines.js';
 import type { LandXmlTinDocument } from './landXmlSemantics.js';
 
 export { capturePreAlignment, restorePreAlignment } from './federationPreAlignment.js';
@@ -261,6 +256,9 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
   };
 
   try {
+    const landXmlLines = models.some(([, model]) => Boolean(model.landXmlDocument))
+      ? await import('./landXmlSpatialLines.js')
+      : null;
     // The anchor FIRST, and restored rather than skipped (#2007).
     const anchorModel = models.find(([modelId]) => modelId === anchorModelId)?.[1];
     // `models` is intentionally read only after this pass owns the queue, so
@@ -290,7 +288,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
       alignmentReference: undefined,
       ifcSharedVerticalDatumAssumed: undefined,
     })) return stale();
-    if (anchorModel.landXmlDocument) landXmlUpdates.push(clearLandXmlRenderedLineUpdates(anchorModel.landXmlDocument));
+    if (anchorModel.landXmlDocument && landXmlLines) landXmlUpdates.push(landXmlLines.clearLandXmlRenderedLineUpdates(anchorModel.landXmlDocument));
 
     // Re-extract AFTER restoring the anchor. This is not equivalent to replacing
     // just `coordinateInfo`: the IFC adapter's map-absolute guard derives its
@@ -341,7 +339,7 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
       // the previous anchor's frame.
         if (restoredFromSnapshot) movedModelIds.push(modelId);
         counts.skipped += 1;
-        if (model.landXmlDocument) landXmlUpdates.push(clearLandXmlRenderedLineUpdates(model.landXmlDocument));
+        if (model.landXmlDocument && landXmlLines) landXmlUpdates.push(landXmlLines.clearLandXmlRenderedLineUpdates(model.landXmlDocument));
         if (!transactionIsLive()) return stale();
         continue;
       }
@@ -369,20 +367,22 @@ async function realignFederationModelsTransaction<M extends RealignableModel>(
       if (status === 'reprojected') counts.reprojected += 1;
       else if (status === 'failed') counts.failed += 1;
       else counts.aligned += 1;
-      if (model.landXmlDocument && (status === 'same-crs' || status === 'reprojected' || status === 'identity')) {
+      if (model.landXmlDocument && landXmlLines && (status === 'same-crs' || status === 'reprojected' || status === 'identity')) {
         const source = model.spatialReference ?? georef.spatialReference;
-        landXmlUpdates.push(await buildLandXmlRenderedLineUpdates(
+        landXmlUpdates.push(await landXmlLines.buildLandXmlRenderedLineUpdates(
           model.landXmlDocument, source, anchorGeoref.spatialReference, anchorGeoref.coordinateInfo, unknownVertical,
         ));
         if (!transactionIsLive()) return stale();
-      } else if (model.landXmlDocument) {
-        landXmlUpdates.push(clearLandXmlRenderedLineUpdates(model.landXmlDocument));
+      } else if (model.landXmlDocument && landXmlLines) {
+        landXmlUpdates.push(landXmlLines.clearLandXmlRenderedLineUpdates(model.landXmlDocument));
       }
       if (!transactionIsLive()) return stale();
     }
 
     if (!transactionIsLive()) return stale();
-    for (const updates of landXmlUpdates) applyLandXmlRenderedLineUpdates(updates);
+    if (landXmlLines) {
+      for (const updates of landXmlUpdates) landXmlLines.applyLandXmlRenderedLineUpdates(updates);
+    }
     return { counts, anchorGeoref, movedModelIds, stale: false };
   } catch (error) {
     rollback();

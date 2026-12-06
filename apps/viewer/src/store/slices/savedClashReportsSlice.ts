@@ -32,7 +32,7 @@ export interface SavedClashReportsSlice {
 export const savedClashReportsSlice = (load: typeof loadClashReportLibrary = loadClashReportLibrary): StateCreator<SavedClashReportsSlice, [], [], SavedClashReportsSlice> => (set, get) => {
   const library = createContentLibrary(clashReportsContent, () => get().savedClashReports, (entries, status) => set({
     savedClashReports: entries, savedClashReportsStorage: status,
-  }));
+  }), { autoActivate: false });
   // The rules are a chunk fetched on demand, and a fetch can fail. Then there are no rules (null): an edit is refused
   // like a failed write instead of rejecting, and opening still runs, so the library ends unreadable (its rows cannot
   // be validated) or empty, a state the next open can leave. Left "loading", it would disable every library's backup.

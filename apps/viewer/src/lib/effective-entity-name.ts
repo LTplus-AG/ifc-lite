@@ -17,10 +17,14 @@ import {
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 
-function normalizeScalarText(raw: unknown): string {
-  const value = Array.isArray(raw) && raw.length === 2 && typeof raw[0] === 'string' && raw[0].toUpperCase().startsWith('IFC')
+function unwrapTypedScalar(raw: unknown): unknown {
+  return Array.isArray(raw) && raw.length === 2 && typeof raw[0] === 'string' && raw[0].toUpperCase().startsWith('IFC')
     ? raw[1]
     : raw;
+}
+
+function normalizeScalarText(raw: unknown): string {
+  const value = unwrapTypedScalar(raw);
   if (value === null || value === undefined || Array.isArray(value) || typeof value === 'object') return '';
   if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
   if (typeof value === 'boolean') return String(value);
@@ -30,12 +34,12 @@ function normalizeScalarText(raw: unknown): string {
   return trimmed.startsWith('.') && trimmed.endsWith('.') ? trimmed.slice(1, -1) : trimmed;
 }
 
-/** Resolve an entity's effective `Name` (store + overlay), or `null` when absent. */
-export function effectiveEntityName(
+function effectiveRawAttribute(
   store: IfcDataStore,
   mutationView: MutablePropertyView | null | undefined,
   expressId: number,
-): string | null {
+  attributeName: string,
+): unknown {
   let raw: unknown;
   const created = mutationView?.getNewEntity(expressId);
   if (created) {
@@ -44,20 +48,22 @@ export function effectiveEntityName(
       named: (mutationView?.getAttributeMutationsForEntity(expressId) ?? []).map(({ name, value }) => [name, value] as const),
       positional: mutationView?.getPositionalMutationsForEntity(expressId) ?? [],
     }, store.schemaVersion);
-    const index = record.names.indexOf('Name');
+    const index = record.names.indexOf(attributeName);
     if (index >= 0) raw = record.attributes[index];
   } else {
     const registeredVersion = store.schemaVersion === 'IFC5' ? undefined : store.schemaVersion;
     const entity = store.getEntity?.(expressId);
     if (entity) {
       for (const entry of getRawNamedAttributes(entity, registeredVersion)) {
-        if (entry.name === 'Name') raw = entry.raw;
+        if (entry.name === attributeName) raw = entry.raw;
       }
     }
-    const tableName = store.entities.getName(expressId);
-    if (tableName !== undefined && tableName !== '') raw = tableName;
+    if (attributeName === 'Name') {
+      const tableName = store.entities.getName(expressId);
+      if (tableName !== undefined && tableName !== '') raw = tableName;
+    }
     for (const mutation of mutationView?.getAttributeMutationsForEntity(expressId) ?? []) {
-      if (mutation.name === 'Name') raw = mutation.value;
+      if (mutation.name === attributeName) raw = mutation.value;
     }
     const positional = mutationView?.getPositionalMutationsForEntity(expressId) ?? [];
     if (positional.length > 0) {
@@ -65,10 +71,30 @@ export function effectiveEntityName(
       const typeName = editedType ? normalizeIfcTypeName(editedType) : store.entities.getTypeName(expressId);
       const names = getAttributeNamesForSchema(typeName, store.schemaVersion);
       for (const [index, value] of positional) {
-        if (names[index] === 'Name') raw = value;
+        if (names[index] === attributeName) raw = value;
       }
     }
   }
-  const normalized = normalizeScalarText(raw);
+  return raw;
+}
+
+/** Resolve an entity's effective `Name` (store + overlay), or `null` when absent. */
+export function effectiveEntityName(
+  store: IfcDataStore,
+  mutationView: MutablePropertyView | null | undefined,
+  expressId: number,
+): string | null {
+  const normalized = normalizeScalarText(effectiveRawAttribute(store, mutationView, expressId, 'Name'));
   return normalized || null;
+}
+
+/** Resolve an entity's effective numeric attribute (store + overlay), or `null` when absent/non-numeric. */
+export function effectiveNumericAttribute(
+  store: IfcDataStore,
+  mutationView: MutablePropertyView | null | undefined,
+  expressId: number,
+  attributeName: string,
+): number | null {
+  const value = unwrapTypedScalar(effectiveRawAttribute(store, mutationView, expressId, attributeName));
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }

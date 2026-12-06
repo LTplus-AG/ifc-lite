@@ -153,6 +153,7 @@ describe('renderPanelBody on an empty viewer (#6720)', () => {
     // ... and through to the model landing (Zones mounts over the fixture store).
     empty();
     const zones = render(renderPanelBody('zones', () => {}));
+    await waitFor(() => zones.querySelector('button[aria-label="Import zone sets from JSON"]') !== null, 'Zones feature mounted');
     const importButton = zones.querySelector('button[aria-label="Import zone sets from JSON"]');
     assert.ok(importButton);
     act(() => { useViewerStore.setState({ loading: true }); });
@@ -169,6 +170,7 @@ describe('renderPanelBody on an empty viewer (#6720)', () => {
     assert.doesNotMatch(gantt.textContent ?? '', new RegExp(NO_MODEL));
     cleanup();
     const zones = render(renderPanelBody('zones', () => {}));
+    await waitFor(() => zones.querySelector('button[aria-label="Import zone sets from JSON"]') !== null, 'Zones feature mounted');
     assert.match(zones.textContent ?? '', /import zone sets from JSON now/);
     assert.ok(zones.querySelector('button[aria-label="Import zone sets from JSON"]'), 'zone import stays reachable');
   });

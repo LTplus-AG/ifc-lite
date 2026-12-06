@@ -119,6 +119,8 @@ export const en = {
   'extensionsFlavors.flavorIndicator.inactiveTitle':
     'Profiles bundle your extensions, lenses, and settings.\nClick to manage.',
   'extensionsFlavors.flavorIndicator.defaultLabel': 'Default',
+  'extensionsFlavors.flavorIndicator.defaultDescription':
+    'Baseline profile — no extensions, no overrides.',
   'assistant.title': 'Assistant',
   'assistant.explain': 'Discuss with AI',
   'assistant.evidence': 'Inspect evidence sent to the model',
@@ -127,6 +129,7 @@ export const en = {
   'zonesPanel.volumeBreakdown.quantityUnitsUnavailable': 'Current quantity units are unavailable ({reason}).',
   'flowPanel.title': 'Flow',
   'flowPanel.status.restored': 'restored',
+  'flowAssistant.preflightRunningWorkflow': 'A workflow is running; wait or cancel it first',
   'zonesPanel.writeBack.emitZonesLabel': 'Write zones to IFC',
   'zonesPanel.writeBack.emitZonesTitle': 'Emit the zones themselves as IfcSpatialZone entities, each referencing the elements it contains',
   'modelingCommand.closeAria': 'Leave the command',

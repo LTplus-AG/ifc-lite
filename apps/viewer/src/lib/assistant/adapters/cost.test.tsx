@@ -14,7 +14,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { render, click, cleanup } from '@/test/render';
+import { render, click, cleanup, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -84,6 +84,7 @@ test('#6833 cost: the Cost panel action cites items, per-currency root totals an
   const plain = await parse(null);
   useViewerStore.setState(fixtureModels(model('budget', costed), model('plain', plain, 1_000_000), fixtureModel('glb', { idOffset: 2_000_000 })));
   const ui = render(renderPanelBody('cost', () => undefined));
+  await waitFor(() => ui.querySelector('button[aria-label="Discuss with AI"]') !== null, 'Cost panel mounted');
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');
   assert.ok(button, 'the Cost header offers Discuss with AI');
   click(button);

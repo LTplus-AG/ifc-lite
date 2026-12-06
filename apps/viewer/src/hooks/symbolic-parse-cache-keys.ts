@@ -4,7 +4,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { createElementFieldReader } from '@/lib/charts/element-field-reader';
+import { effectiveNumericAttribute } from '@/lib/effective-entity-name';
 import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
 import type { OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 
@@ -92,12 +92,11 @@ export function spatialBucketSnapshotFor(
     const groups = effectiveScheduleGroups(store, view, 'IfcBuildingStorey', { includeSpatialNodes: true });
     elementToStorey = new Map();
     storeyElevations = new Map();
-    const reader = createElementFieldReader(store, view);
     const scale = store.lengthUnitScale ?? 1;
     for (const [storeyId, owners] of groups) {
       for (const ownerId of owners) elementToStorey.set(ownerId, storeyId);
-      const value = reader.read(storeyId, { kind: 'attribute', attributeName: 'Elevation', valueKind: 'number' });
-      const elevation = typeof value === 'number' ? value * scale : store.spatialHierarchy?.storeyElevations.get(storeyId);
+      const value = effectiveNumericAttribute(store, view, storeyId, 'Elevation');
+      const elevation = value !== null ? value * scale : store.spatialHierarchy?.storeyElevations.get(storeyId);
       if (elevation !== undefined && Number.isFinite(elevation)) storeyElevations.set(storeyId, elevation);
     }
   }

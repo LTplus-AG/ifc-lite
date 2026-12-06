@@ -10,7 +10,7 @@ import { useViewerStore } from '@/store';
 import { entityRefToString } from '@/store/types';
 import { seedZoneExport } from '@/test/zone-export-fixture';
 import { ensureWasm } from '@/test/scan-slab-fixture';
-import { cleanup, render } from '@/test/render';
+import { cleanup, render, waitFor } from '@/test/render';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { MeasureQuantities } from './MeasureQuantities';
@@ -41,6 +41,7 @@ it('#7184 native Measurements Qty tab shows authored model source and actual ker
   if (!ensureWasm(t)) return;
   const native = await nativeSelection();
   const ui = render(<TooltipProvider>{renderPanelBody('measurements', () => {})}</TooltipProvider>);
+  await waitFor(() => [...ui.querySelectorAll('[role="tab"]')].some(node => node.textContent?.trim() === 'Qty'), 'Measurements panel mounted');
   const tab = [...ui.querySelectorAll('[role="tab"]')].find(node => node.textContent?.trim() === 'Qty'); assert.ok(tab);
   act(() => { tab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })); });
   assert.match(region(ui).textContent ?? '', /Bonsai wall.ifc/);

@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup, click, render } from '@/test/render';
+import { cleanup, click, render, waitFor } from '@/test/render';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { useViewerStore } from '@/store';
 import type { MeasurePoint } from '@/store/types';
@@ -124,9 +124,10 @@ test('#6833 measurements: a new or deleted measurement, a placement move or an e
   assert.equal(evidenceIsCurrent(snapshot), false, 'a model edit');
 });
 
-test('#6833 measurements: the Measurements panel header attaches this source', () => {
+test('#6833 measurements: the Measurements panel header attaches this source', async () => {
   seedAllKinds();
   const ui = render(renderPanelBody('measurements', () => undefined));
+  await waitFor(() => ui.querySelector('button[aria-label="Discuss with AI"]') !== null, 'Measurements panel mounted');
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');
   assert.ok(button, 'Discuss with AI in the Measurements header');
   click(button);

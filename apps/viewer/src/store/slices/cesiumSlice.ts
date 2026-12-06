@@ -17,7 +17,7 @@
 import type { StateCreator } from 'zustand';
 import type { MapConversion } from '@ifc-lite/parser';
 
-import { clearTerrainElevationCache } from '@/lib/geo/terrain-elevation';
+import { clearTerrainElevationCache } from '@/lib/geo/terrain-elevation-cache';
 import { isFeatureEnabled } from '@/lib/features';
 import {
   decodeCustomBasemap,

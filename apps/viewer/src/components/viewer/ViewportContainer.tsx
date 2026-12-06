@@ -23,20 +23,23 @@ import { ViewportLoadErrorCard } from './ViewportLoadErrorCard';
 import { useTranslation } from '@/i18n';
 import { MergeLayersBanner } from './MergeLayersBanner';
 import { GeometryModeBanner } from './GeometryModeBanner';
-import { LandXmlUnitsRefusalPrompt } from './LandXmlUnitsRefusalPrompt';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
 import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
-import { ZoneOverlay, ZoneAssignmentSyncMount } from './tools/ZoneOverlay';
-import { AnnotationLayer } from './annotations/AnnotationLayer';
-import { CollabPresenceLayer } from './CollabPresenceLayer';
-import { MeasurementSceneLayer } from './scene/MeasurementSceneLayer';
 import { BasepointOverlayHost } from './BasepointOverlayHost';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
-import { CesiumPlacementGizmo } from './placement/CesiumPlacementGizmo';
+import {
+  AnnotationLayerHost,
+  CesiumPlacementGizmoHost,
+  CollabPresenceLayerHost,
+  LandXmlUnitsRefusalPromptHost,
+  MeasurementSceneLayerHost,
+  ZoneAssignmentSyncHost,
+  ZoneOverlayHost,
+} from './ViewportLazyHosts';
 import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
 import { useSolarSweep } from '@/hooks/useSolarSweep';
 import { getViewerStoreApi, useViewerStore, LiveViewerScope } from '@/store';
@@ -760,7 +763,7 @@ function ViewportContainerLive() {
         </Suspense>
       )}
       {georef?.mapConversion && georef.baseMapConversion && (
-        <CesiumPlacementGizmo
+        <CesiumPlacementGizmoHost
           modelId={georef.sourceModelId}
           mapConversion={georef.mapConversion}
           baseMapConversion={georef.baseMapConversion}
@@ -788,13 +791,13 @@ function ViewportContainerLive() {
       {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
           two roots until `ToolOverlays` (#5502) consolidated here). */}
       <SceneOverlayRoot>
-        <AnnotationLayer />
-        <CollabPresenceLayer />
+        <AnnotationLayerHost />
+        <CollabPresenceLayerHost />
         {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}
         <BasepointOverlayHost />
         <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
-        <ZoneOverlay />
-        <MeasurementSceneLayer />
+        <ZoneOverlayHost />
+        <MeasurementSceneLayerHost />
         <ToolOverlays />
       </SceneOverlayRoot>
       <ViewportOverlays />
@@ -808,12 +811,12 @@ function ViewportContainerLive() {
       {retainedKernel && <retainedKernel.Chip reload={loadFile} />}
       {/* #5175: offers a retry with a user-chosen linear unit when a LandXML
           load refuses because the source declares no <Units>. */}
-      <LandXmlUnitsRefusalPrompt />
+      <LandXmlUnitsRefusalPromptHost />
       {/* A federated LandXML that would align under an assumption the user can choose. */}
       <LandXmlAssumptionRefusalPromptSlot />
       <VisibilityChips />
       <EmptyVisibilityNotice visible={visibleResultEmpty} />
-      <ZoneAssignmentSyncMount />
+      <ZoneAssignmentSyncHost />
       <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
       <Toaster variant="absolute" />
     </div>

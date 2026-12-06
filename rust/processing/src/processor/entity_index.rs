@@ -131,7 +131,9 @@ impl IndexBuilder {
                 // Scanner spans increase in file order. Sorting ties by start
                 // retains the last authored occurrence without a permutation
                 // array or a stable-sort scratch allocation.
-                rows.sort_unstable_by_key(|row| (row.0, row.1));
+                if !rows.is_sorted_by_key(|row| (row.0, row.1)) {
+                    rows.sort_unstable_by_key(|row| (row.0, row.1));
+                }
                 rows.dedup_by(|later, earlier| {
                     if later.0 != earlier.0 { return false; }
                     *earlier = *later;

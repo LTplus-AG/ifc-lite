@@ -8,4 +8,4 @@
 +  return HEADS.find(([head]) => token.length > head.length && token.endsWith(head))?.[1];
  }
  
- /** What one name says: an insulation opt-out, a composite, and its presets in token order. */
+ /** Material names repeat across thousands of elements; classify each string once. */

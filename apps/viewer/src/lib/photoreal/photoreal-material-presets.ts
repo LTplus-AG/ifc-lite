@@ -126,33 +126,21 @@ function tokenTarget(token: string): Target | undefined {
   return HEADS.find(([head]) => token.length > head.length && token.endsWith(head))?.[1];
 }
 
-/** What one name says: an insulation opt-out, a composite, and its presets in token order. */
-interface NameClass {
-  insulation: boolean;
-  composite: boolean;
-  presets: readonly PhotorealPresetId[];
-}
-
 /** Material names repeat across thousands of elements; classify each string once. */
-const byName = new Map<string, NameClass>();
+const byName = new Map<string, readonly Target[]>();
 /** Bounds the memo across a long session of loaded and unloaded models. */
 const MAX_MEMOISED_NAMES = 4096;
 
-function classify(name: string): NameClass {
+/** A name's targets in token order, without those its `unless` words cancel. */
+function targetsOf(name: string): readonly Target[] {
   const known = byName.get(name);
   if (known) return known;
   if (byName.size >= MAX_MEMOISED_NAMES) byName.clear();
   const words = tokens(name);
-  const targets = words.map(tokenTarget);
   const cancelled = new Set(UNLESS.filter(([word]) => words.includes(word)).map(([, target]) => target));
-  const named: NameClass = {
-    insulation: targets.includes('insulation'),
-    composite: targets.includes('composite'),
-    presets: targets.filter((target): target is PhotorealPresetId =>
-      !!target && target !== 'insulation' && target !== 'composite' && !cancelled.has(target)),
-  };
-  byName.set(name, named);
-  return named;
+  const targets = words.map(tokenTarget).filter((target): target is Target => !!target && !cancelled.has(target));
+  byName.set(name, targets);
+  return targets;
 }
 
 /**
@@ -163,12 +151,9 @@ function classify(name: string): NameClass {
  * a `Glass` category does not make `Glass fibre board` glazing.
  */
 export function photorealPresetForNames(names: Iterable<string | undefined>): PhotorealPresetId | undefined {
-  const classes = Array.from(names, (name) => (name ? classify(name) : undefined));
-  if (classes.some((named) => named?.insulation)) return undefined;
-  const composite = classes.some((named) => named?.composite);
-  for (const named of classes) {
-    const preset = named?.presets.find((target) => !(composite && REINFORCEMENT.has(target)));
-    if (preset) return preset;
-  }
-  return undefined;
+  const targets = Array.from(names, (name) => (name ? targetsOf(name) : [])).flat();
+  if (targets.includes('insulation')) return undefined;
+  const composite = targets.includes('composite');
+  return targets.find((target): target is PhotorealPresetId =>
+    target !== 'insulation' && target !== 'composite' && !(composite && REINFORCEMENT.has(target)));
 }

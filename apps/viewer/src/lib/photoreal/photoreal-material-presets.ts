@@ -15,7 +15,8 @@
  * lower case and split into letter tokens. A token matches a keyword exactly,
  * ends with a compound head (`Stahlbeton` ends with `beton`, `Isolierglas`
  * with `glas`), or else starts with a stem (`Isolierplatte`), which covers
- * German and Dutch compounds. Short keywords never
+ * German and Dutch compounds. Dämm- is matched on the unfolded name, where
+ * it differs from Damm- (dam). Short keywords never
  * match as suffixes (`clamp` is not a lamp). Opt-out words rule presets
  * out for the whole element: mineral wool or cellular glass rules out all, so
  * `Glaswolle` is not glazing; any other insulation word rules out all but
@@ -48,7 +49,7 @@ export const PHOTOREAL_PRESETS: Readonly<Record<PhotorealPresetId, PhotorealPres
   emissive: { metalness: 0, roughness: 0.9, emissive: true },
 };
 
-type OptOut = 'wool' | 'insulation' | 'composite';
+type OptOut = 'wool' | 'insulation' | 'isolation' | 'composite';
 type Target = PhotorealPresetId | OptOut;
 
 const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
@@ -59,6 +60,7 @@ const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
   wool: new Set(ALL_PRESETS),
   // An insulation word also names insulating glazing ("Isolatie glas"), so only glass is kept.
   insulation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
+  isolation: new Set(ALL_PRESETS.filter((preset) => preset !== 'glass')),
   // The opaque matrix shows, not the glass or steel fibres (a GRP water tank is not water).
   composite: new Set(['glass', 'water', 'metal']),
 };
@@ -77,18 +79,25 @@ const LEXICON: ReadonlyArray<{
   unless?: readonly string[];
 }> = [
   { target: 'wool', exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'], heads: ['wolle', 'schaumglas'] },
-  // German Dämm- words are found before folding (see `DAEMM`). Isolation can also be a valve or a mount.
+  // German Dämm- words are also found before folding (see `DAEMM`); these heads catch dropped umlauts.
   {
     target: 'insulation',
-    exact: ['insulation', 'insulating', 'isolation', 'isolant'],
-    heads: ['isolatie', 'isolierung'],
+    exact: ['insulation', 'insulating', 'isolant'],
+    heads: ['dammung', 'dammstoff', 'isolatie'],
     stems: ['isolier', 'isolatie'],
-    unless: ['valve', 'joint', 'bearing', 'vibration', 'seismic', 'schwingungsisolierung'],
+  },
+  // "Isolation" and "Isolierung" can also be a valve, a joint or a vibration mount.
+  {
+    target: 'isolation',
+    exact: ['isolation'],
+    heads: ['isolierung'],
+    unless: ['valve', 'valves', 'joint', 'joints', 'bearing', 'bearings', 'mount', 'mounts', 'isolator', 'vibration',
+      'seismic', 'schwingungs', 'schwingungsisolierung'],
   },
   {
     target: 'composite',
-    exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'],
-    heads: ['faser'],
+    exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'faser', 'grp'],
+    heads: ['glasfaser', 'stahlfaser'],
   },
   {
     target: 'glass',
@@ -152,10 +161,13 @@ const byName = new Map<string, readonly Target[]>();
 /** Bounds the memo across a long session of loaded and unloaded models. */
 const MAX_MEMOISED_NAMES = 4096;
 
-/** German Dämm- (insulation), told apart from Damm- (dam, embankment) before umlauts fold away. */
-const DAEMM = /d(?:\u00e4|ae)mm/iu;
+/**
+ * German Dämm- (insulation), told apart from Damm- (dam, embankment) and
+ * Dämmer- (twilight) before umlauts fold away.
+ */
+const DAEMM = /d(?:\u00e4|ae)mm(?!er)/iu;
 
-/** A name's targets in token order, without those its `unless` words cancel. */
+/** A name's targets in token order, then a Dämm- insulation target, without those its `unless` words cancel. */
 function targetsOf(name: string): readonly Target[] {
   const known = byName.get(name);
   if (known) return known;

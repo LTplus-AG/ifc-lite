@@ -1550,9 +1550,9 @@ jobs:
     name: Typecheck
     needs: [changes, build]
     if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true'
-    # TypeScript 7 (scripts/tsc7.mjs) on every program. A TS7 shadow of this
-    # lane matched TS6's diagnostics in 166 runs (2026-11-30 to 2026-12-06).
-    # Builds and declaration emit stay on TS6.
+    # TypeScript 7 (scripts/tsc7.mjs) on every program. A TS7 shadow of the
+    # apps, package test programs and typecheck:tail matched TS6's diagnostics
+    # in 166 runs (2026-11-30 to 2026-12-06). Builds and emit stay on TS6.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 12
     steps:

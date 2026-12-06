@@ -14,7 +14,7 @@
  * Memory, measured on apps/viewer 2026-12-06 (TS6 peaks at 6.2 GB RSS, 89 s):
  * TS7 defaults reach 10.0 GB in 15 s; `--checkers 2` with GOMEMLIMIT=6GiB holds
  * 6.3 GB in 21 s. Two such programs run side by side under turbo, so the
- * defaults would not fit a 16 GB runner. A GOMEMLIMIT already set wins.
+ * defaults would not fit a 16 GB runner. A non-empty GOMEMLIMIT wins.
  *
  * Usage: node scripts/tsc7.mjs -p <tsconfig> [tsc options]
  */
@@ -45,9 +45,10 @@ if (isMainEntry(import.meta.url)) {
   try {
     const result = spawnSync(ts7Executable(), ['--checkers', '2', ...process.argv.slice(2)], {
       stdio: 'inherit',
-      env: { GOMEMLIMIT: '6GiB', ...process.env },
+      env: { ...process.env, GOMEMLIMIT: process.env.GOMEMLIMIT || '6GiB' },
     });
     if (result.error) throw result.error;
+    if (result.signal) console.error(`tsc7: TypeScript 7 was killed by ${result.signal}`);
     process.exit(result.status ?? 1);
   } catch (err) {
     console.error(`tsc7: ${err.message}`);

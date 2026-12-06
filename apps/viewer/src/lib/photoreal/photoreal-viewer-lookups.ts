@@ -134,7 +134,7 @@ function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyV
   const memo = () => collectMaterialLeaves(dataStore, defId).map(leafNames);
   if (edits === 'none' || !view) return memo();
   if (dataStore.source?.length) return collectMaterialLeaves(dataStore, defId, view).map(leafNames);
-  return view.hasChanges(defId) || view.isDeleted(defId) ? [] : memo();
+  return view.hasChanges(defId) ? [] : memo();
 }
 
 /**

@@ -96,3 +96,9 @@ fn a_converted_host_keeps_its_door_connected_12540() {
     let rendered = crate::process_geometry(after.as_bytes()).meshes;
     assert!(!rendered.iter().any(|mesh| mesh.express_id == 20), "rendering still draws no Reference opening");
 }
+
+#[test]
+fn a_reference_shape_does_not_open_an_uncut_host_12540() {
+    let model = DOOR_IFC.replace("#22=IFCSHAPEREPRESENTATION(#2,'Body'", "#22=IFCSHAPEREPRESENTATION(#2,'Reference'");
+    assert_eq!(door(&model), (DoorStatus::BlockedAperture, None));
+}

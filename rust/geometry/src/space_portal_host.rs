@@ -16,7 +16,7 @@ pub(super) fn aperture_faces(
     portal: &SpacePortal,
     [x, y]: [f64; 2],
     budget: &mut usize,
-) -> Result<[f64; 2], PortalRefusal> {
+) -> Result<Option<[f64; 2]>, PortalRefusal> {
     // Only the jamb bands carry the cut host faces. Anything else inside the
     // opening's width (an inboard return, say) is not a doorway face.
     let jamb = portal.width / 2.0;
@@ -79,11 +79,7 @@ pub(super) fn aperture_faces(
     // The faces need not straddle the cutter's centre: an opening can
     // straddle a host face (as in the Archicad fixture) or lie mostly
     // outside the host. The caller clears from between the faces.
-    if high - low > SPATIAL_PROBE_SURFACE_EPS_M {
-        Ok([low, high])
-    } else {
-        Err(PortalRefusal::UnavailableHostGeometry)
-    }
+    Ok((high - low > SPATIAL_PROBE_SURFACE_EPS_M).then_some([low, high]))
 }
 
 /// Project all contacts through the aperture onto the width axis at the

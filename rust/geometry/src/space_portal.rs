@@ -124,7 +124,14 @@ impl SpacePortal {
             let reach = [-self.depth / 2.0, self.depth / 2.0];
             return self.probe_rooms(across, ROOM_LANES, reach, budget, probe);
         };
-        let [low, high] = host::aperture_faces(host, self, across, budget)?;
+        let Some([low, high]) = host::aperture_faces(host, self, across, budget)? else {
+            // The aperture can be a Reference shape authored against an
+            // uncut wall. A blocked interval can rule out the opening even
+            // when there are no jambs to locate the room samples.
+            let reach = self.depth / 2.0 + SPATIAL_PROBE_FACE_OFFSET_M;
+            host::clear_lanes(host, self, across, [-reach, reach], budget)?;
+            return Err(PortalRefusal::UnavailableHostGeometry);
+        };
         // Clear from the middle of the measured faces, since the cutter's own
         // centre can lie outside the host.
         let middle = (low + high) / 2.0;

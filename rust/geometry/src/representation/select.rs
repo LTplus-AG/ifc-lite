@@ -344,6 +344,20 @@ pub(crate) fn is_drawing_camera_annotation(element: &DecodedEntity) -> bool {
             .is_some_and(|t| t.trim().eq_ignore_ascii_case("DRAWING"))
 }
 
+/// Whether `rep` is admitted by the mesher on the annotation path (fill-only
+/// `Annotation2D` / `Surface2D` or tessellated annotation panel), using the
+/// same [`effective_element_rep_type`] fallback that `Select::Meshed` uses.
+pub fn is_annotation_meshed_representation(element: &DecodedEntity, rep: &DecodedEntity) -> bool {
+    if rep.ifc_type != IfcType::IfcShapeRepresentation {
+        return false;
+    }
+    let Some(rep_type) = effective_element_rep_type(element, rep) else {
+        return false;
+    };
+    crate::router::annotation::accepts(element, rep_type)
+        || crate::router::annotation::accepts_tessellated_panel(element, rep, rep_type)
+}
+
 /// Select product representations by their attributes when only the decoded
 /// representations are available. File-backed callers also resolve contexts
 /// through [`meshed_representations_with_context`] or `ProductShape::select`.

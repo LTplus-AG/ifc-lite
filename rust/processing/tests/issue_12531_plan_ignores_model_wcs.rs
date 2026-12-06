@@ -138,6 +138,40 @@ fn standalone_annotation_on_rotated_model_context_keeps_wcs() {
 }
 
 #[test]
+fn annotation_with_surface2d_identifier_and_null_type_fill_keeps_wcs() {
+    // An IfcAnnotation carrying a fill representation whose identifier is
+    // 'Surface2D' and RepresentationType is $ (null) is admitted by the mesher
+    // as an annotation fill (effective_rep_type -> "Surface2D"), not a 3D
+    // product body. Its sibling symbolic representation on a rotated context
+    // must therefore keep the context WCS.
+    let source = MODEL.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#29=IFCANNOTATIONFILLAREA(#12,$);\n\
+         #30=IFCSHAPEREPRESENTATION(#5,'Surface2D',$,(#29));\n\
+         #31=IFCSHAPEREPRESENTATION(#5,'Annotation','Annotation2D',(#12));\n\
+         #32=IFCPRODUCTDEFINITIONSHAPE($,$,(#30,#31));\n\
+         #33=IFCANNOTATION('46FTsOKg956eWgO6DwnT8U',$,'filled-note',$,$,#22,#32);\n\
+         ENDSEC;\nEND-ISO-10303-21;",
+    );
+    let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
+    let note = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 33 && p.representation == "Annotation")
+        .expect("annotation #33 must emit its Annotation polyline");
+    assert!(
+        (note.points[0] - 10.0).abs() < EPS && note.points[1].abs() < EPS,
+        "annotation with Surface2D fill (null type) must keep context WCS at origin: {:?}",
+        note.points
+    );
+    assert!(
+        (note.points[4] - 9.0).abs() < EPS && (note.points[5] - -4.0).abs() < EPS,
+        "annotation with Surface2D fill (null type) must keep rotated context WCS: {:?}",
+        note.points
+    );
+}
+
+#[test]
 fn malformed_wcs_stays_unresolved_for_body_and_type_map_symbols() {
     // Occurrence path: product with selected Body whose FootPrint context WCS
     // has an absent Location (#9997) must still report non-finite elevation.

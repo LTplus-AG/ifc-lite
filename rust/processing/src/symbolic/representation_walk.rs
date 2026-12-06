@@ -10,7 +10,9 @@ use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
 use super::transform::{self, compose_transforms, resolve_object_placement, ContextWcsPolicy};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
-use ifc_lite_geometry::representation::{meshed_representations_with_context, product_shape, Select};
+use ifc_lite_geometry::representation::{
+    is_annotation_meshed_representation, meshed_representations_with_context, product_shape, Select,
+};
 
 /// Emit the symbols of one plan-symbol `IfcShapeRepresentation`
 /// (see [`is_symbolic_representation`]) whose items sit in the frame `base`.
@@ -177,14 +179,8 @@ fn is_selected_product_body(entity: &DecodedEntity, rep: &DecodedEntity) -> bool
         {
             return false;
         }
-        if entity.ifc_type == IfcType::IfcAnnotation {
-            let rep_type = rep
-                .string_at(slot::IfcShapeRepresentation::REPRESENTATION_TYPE)
-                .unwrap_or("")
-                .trim();
-            if matches!(rep_type, "Annotation2D" | "Surface2D") {
-                return false;
-            }
+        if is_annotation_meshed_representation(entity, rep) {
+            return false;
         }
     }
     true

@@ -36,7 +36,8 @@ import {
   createBCFTopic,
   createBCFComment,
 } from '@ifc-lite/bcf';
-import { getGlobalRenderer, useBCF } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
+import { useBCF } from '@/hooks/useBCF';
 import { BCFAuthorDialog } from './bcf/BCFAuthorDialog';
 import { BcfAutosaveNotice } from './bcf/BcfAutosaveNotice';
 import { BCFTopicList } from './bcf/BCFTopicList';

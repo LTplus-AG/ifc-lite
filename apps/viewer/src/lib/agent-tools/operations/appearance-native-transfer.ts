@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { operation } from './contract';
 import { assertToolActive } from '../cancellation';
 import { resolveRef } from '../refs';

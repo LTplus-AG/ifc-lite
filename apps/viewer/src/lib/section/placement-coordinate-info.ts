@@ -7,7 +7,7 @@ import type { PlacementState } from '@/lib/model-placement/state';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 
 
 /** Canonical live placed section extent shared by scene hooks and alignment cuts. */

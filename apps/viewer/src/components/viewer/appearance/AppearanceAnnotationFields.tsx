@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
 import { mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
 import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { createAnnotationFromReference } from '@/lib/appearance/create-annotation';
 import { appearanceSelectClass } from './AppearanceSourceFields';
 import { PdfAnnotationFields } from './PdfAnnotationFields';

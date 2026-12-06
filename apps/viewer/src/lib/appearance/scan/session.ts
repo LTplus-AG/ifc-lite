@@ -4,7 +4,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { computeFullSourceHash, computeFullSourceHashFromBlob } from '@/utils/sourceContentHash';
 import { placementFrameKey } from '@/lib/model-placement/persistence';

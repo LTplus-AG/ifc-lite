@@ -4,7 +4,7 @@
 import { useViewerStore } from '@/store';
 import { isTouching, penetrationDepth, DUPLICATES_RULE, type Clash } from '@ifc-lite/clash';
 import { createBCFProject, createBCFTopic } from '@ifc-lite/bcf';
-import { getGlobalRenderer, getGlobalCanvas } from '@/hooks/useBCF';
+import { getGlobalRenderer, getGlobalCanvas } from '@/lib/renderer-ref';
 import { captureNativeBcfViewpoint } from '@/hooks/bcf/capture-viewpoint';
 import { headerFilesForNativeViewpoints } from '@/hooks/bcf/header-for-viewpoints';
 import { captureViewpointForCreate } from '@/hooks/bcf/capture-viewpoint-for-create';

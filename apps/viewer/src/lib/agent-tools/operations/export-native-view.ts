@@ -4,7 +4,7 @@
 import { withReleasedExportGeometry } from '@/utils/instancedExport';
 import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { modelExportFilename, activeModelName, dataUrlToBytes } from '@/lib/export/download';
 import { readViewPdfSource, readViewZoom, readCameraSnapshot } from '@/lib/export/view-pdf/view-pdf-export-source';
 import { deriveDisplayedScaleFactor, describePage } from '@/lib/export/view-pdf/view-pdf-scale';

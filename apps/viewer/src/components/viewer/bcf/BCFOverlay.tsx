@@ -31,7 +31,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { globalIdToExpressId as globalIdToExpressIdLookup } from '@/hooks/bcfIdLookup';
 import { bcfWorldOffset, renderFrameBounds, topicToRenderFrame } from '@/hooks/bcf/viewpoint-world-frame';
 import { computeMarkerPositions, type BCFMarker3D, type OverlayBBox, type EntityBoundsLookup } from '@ifc-lite/bcf';

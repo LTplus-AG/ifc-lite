@@ -11,7 +11,7 @@ import { resolveKeptHalfSpace } from '@/lib/export/view-pdf/view-section-plane';
 import { resolveClippingSectionInputs } from './section-plane-inputs';
 import { clipBoundsByPlanes, type Aabb } from './cut-region';
 import { zoomPadding, type SectionZoomSpec, type SectionZoomTarget } from './section-zoom-spec';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { useViewerStore } from '@/store';
 
 type ViewerState = ReturnType<typeof useViewerStore.getState>;

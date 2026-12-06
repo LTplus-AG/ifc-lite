@@ -51,6 +51,8 @@ for (const [label, values] of [['Package', totals], ['Module', modules]]) {
 if (args.includes('--expect-lazy')) {
   for (const suffix of [
     '/components/viewer/BCFPanel.tsx',
+    '/components/viewer/bcf/BCFOverlay.tsx',
+    '/hooks/useBCF.ts',
     '/components/viewer/validation/ValidationPanel.tsx',
     '/components/viewer/LensPanel.tsx',
     '/components/viewer/bcf/BCFDraftsDialog.tsx',
@@ -62,6 +64,7 @@ if (args.includes('--expect-lazy')) {
     '/components/viewer/change-sets/ChangeSetPanel.tsx',
     '/components/viewer/placement/PlacementPanel.tsx',
     '/components/viewer/model-inspector/ModelInspectorPanel.tsx',
+    '/components/viewer/settings/SettingsSectionBodies.ts',
     '/node_modules/echarts/lib/core/echarts.js',
     // Pin panel-only subtrees too: a root can stay lazy while an inner UI leaks.
     '/components/viewer/lists/ListBuilder.tsx',

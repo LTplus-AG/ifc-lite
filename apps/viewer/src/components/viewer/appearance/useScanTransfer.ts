@@ -7,7 +7,7 @@ import { compareNativeAppearancePreview } from '@/lib/appearance/appearance-nati
 import { useEffect, useRef, useState } from 'react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { appearanceOwners } from '@/lib/appearance/scope';
 import { appearanceAssets } from '@/lib/appearance/model-assets';
 import type { AppearanceAssetOwner } from '@/lib/appearance/assets';

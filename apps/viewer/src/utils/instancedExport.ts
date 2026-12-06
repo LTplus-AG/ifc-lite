@@ -35,7 +35,7 @@
  * view) or when there is provably only one model loaded, so there is nothing else to
  * wrongly include.
  */
-import { getGlobalRenderer } from '../hooks/useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { placedViewGeometry } from '@/lib/model-placement/view-geometry';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import type { GeometryResult } from '@ifc-lite/geometry';

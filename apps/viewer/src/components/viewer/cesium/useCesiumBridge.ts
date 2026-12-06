@@ -31,7 +31,7 @@ import {
 import { egm96Undulation } from '@ifc-lite/geo';
 import { bendsAwayFromAnchorPlane } from '@/lib/geo/globe-placement';
 import { holdCameraY, type ViewerHeightFrame } from '@/lib/geo/viewer-up-scale';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getCesiumModule } from './cesium-module';
 import type { CesiumViewerLifetime } from './cesium-viewer-lifetime';
 

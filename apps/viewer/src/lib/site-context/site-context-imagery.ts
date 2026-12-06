@@ -37,7 +37,7 @@ import { createSwissGeodata, type MapLayerDescriptor } from '@ifc-lite/geodata-c
 import { useViewerStore } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { borderedGpuUvs, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { createSiteContextResponseCache } from './response-cache';
 import { assertHazardShowsSomething, composeLayers } from './site-context-layer-compose';
 import { swisstopoFetch } from './swisstopo-fetch';

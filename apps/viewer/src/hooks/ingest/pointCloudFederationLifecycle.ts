@@ -4,7 +4,7 @@
 
 import type { ModelSpatialPlacement } from './federationAlign.js';
 import { useViewerStore } from '../../store/index.js';
-import { getGlobalRenderer } from '../useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { hasRegisteredPointCloudAlignment } from './pointCloudAlignment.js';
 import { realignPointCloudsToAnchor } from './pointCloudAlignmentRealign.js';
 

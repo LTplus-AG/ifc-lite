@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence';
 import { useChangedModels } from '@/hooks/useUnexportedChanges';

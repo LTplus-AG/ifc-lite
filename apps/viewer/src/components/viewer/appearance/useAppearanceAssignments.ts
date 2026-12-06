@@ -7,7 +7,7 @@ import { canResumeAssignmentReview, rememberAssignmentReview, forgetAssignmentRe
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { downloadBlob, sanitizeFilename } from '@/lib/export/download.js';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
 import { createAppearancePlanner } from '@/lib/appearance/planner-worker-client.js';
 import { captureAppearanceAssignment, type CapturedAssignment } from '@/lib/appearance/assignments/capture.js';

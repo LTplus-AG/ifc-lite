@@ -10,7 +10,7 @@
  */
 
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { activeSectionPlane } from '@/store/section-active';
 import { boxHoldingPlane } from './section-render-clip';
 import type { SectionPlane } from '@/store/types';

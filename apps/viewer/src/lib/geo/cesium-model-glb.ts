@@ -4,7 +4,7 @@
 
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { isEntityVisible, DEFAULT_GHOST_ALPHA, DEFAULT_MIN_CAST_ALPHA } from '@ifc-lite/renderer';
-import { getGlobalRenderer } from '../../hooks/useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '../../utils/instancedExport.js';
 import { useViewerStore } from '@/store';
 import { modelIndices } from '../model-placement/model-indices';

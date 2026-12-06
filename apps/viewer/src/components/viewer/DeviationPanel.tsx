@@ -23,7 +23,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeviationDistances } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { computeNativeDeviation, NativeDeviationError, NativeDeviationReadError } from '@/lib/point-cloud/compute-native-deviation';
 import { DEVIATION_RAMP_CSS_GRADIENT } from '@/lib/point-cloud/deviation-ramp';
 import { countDeviationWithinTolerance, withToleranceShare } from '@/lib/point-cloud/deviation-run-statistics';

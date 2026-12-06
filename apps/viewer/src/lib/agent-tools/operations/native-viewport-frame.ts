@@ -9,7 +9,7 @@
  * it; they differ only in how `read` serialises the canvas.
  */
 
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { unavailable } from './refusals';
 

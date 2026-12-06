@@ -22,7 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { resolveChatViewportScreenshot } from './chatViewportCapture.js';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { formatArg, levelPrefix, captureCompressedCanvasImage } from './executableCodeBlockHelpers';
 import { ScriptSurfaces } from '../script-surfaces/ScriptSurfaces';

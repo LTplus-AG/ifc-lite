@@ -6,7 +6,7 @@ import { prepareNativeAppearanceReference, placeNativeAppearanceReference, Refer
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useEffect, useRef, useState } from 'react';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { appearanceAssets } from '@/lib/appearance/model-assets.js';
 import { placementFrameKey } from '@/lib/model-placement/persistence.js';
 import type { RegisteredAppearanceReference } from '@/lib/appearance/references/types.js';

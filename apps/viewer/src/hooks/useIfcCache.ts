@@ -25,7 +25,7 @@ import { decodeCachedMetadata, loadFederatedCacheHit, readCachedInstancedShards,
 import { adoptCachedSceneSnapshot, captureSceneSnapshotOfHit, publishAdoptedSceneMeshes, abandonAdoptedSceneSnapshot, type AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
 import { makeColdGeometryProvider } from '../utils/coldGeometryProvider.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE, type LoadTrace } from '@ifc-lite/load-trace';
 

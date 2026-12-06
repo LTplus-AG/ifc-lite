@@ -9,7 +9,7 @@ import type { LandXmlDeclaredCrs } from './landXmlRenderFrame.js';
 import type { LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions.js';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '../useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { LandXmlGeometryPreflight } from './landXmlIngest.js';
 import { FederatedLandXmlStreamingPlan } from './federatedLandXmlStreaming.js';
 import { LandXmlProvisionalTransaction, type LandXmlFederationReservation } from './landXmlProvisionalTransaction.js';

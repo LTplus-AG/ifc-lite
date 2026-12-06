@@ -7,7 +7,7 @@ import { appendNativeScanPair, registerNativeScanSession, refreshNativeScanBindi
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { createAppearancePlanner } from '@/lib/appearance/planner-worker-client';
 import { prepareScanSession, type ScanSession, type ScanSourceSelector } from '@/lib/appearance/scan/session';
 import { targetLandmark } from '@/lib/appearance/scan/landmarks';

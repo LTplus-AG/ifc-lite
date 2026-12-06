@@ -26,7 +26,7 @@ import { createRunSlot } from '@/lib/runs/run-slot';
 import { federationIsCurrent, recordGatheredModel } from '@/lib/federation/federation-identity';
 import { getPointCloudScanSample } from '@/hooks/ingest/pointCloudScanCache';
 import { activeSectionPlane } from '@/store/section-active';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { scanToModelMatrix, sectionBoxToScanRegion } from './scan-model-frame';
 import { createScanDetector, type ScanDetector } from './scan-detector';
 import { assertNever } from '@/lib/assert-never';

@@ -11,7 +11,7 @@
  * are never touched; camera restoration belongs to each owned capture, so a
  * capture that throws cannot strand the view.
  */
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureEntityViewportFrame } from '@/lib/export/entity-viewport-capture';
 import { useViewerStore } from '@/store';
 import { dataUrlToBytes } from '@/lib/export/download';

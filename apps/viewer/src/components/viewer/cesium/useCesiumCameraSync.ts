@@ -13,7 +13,7 @@
 
 import { useEffect, type RefObject } from 'react';
 import type { CesiumBridge } from '@/lib/geo/cesium-bridge';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { getCesiumModule } from './cesium-module';
 
 export interface UseCesiumCameraSyncParams {

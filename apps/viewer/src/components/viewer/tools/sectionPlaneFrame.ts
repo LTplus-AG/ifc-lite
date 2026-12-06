@@ -13,7 +13,7 @@
  */
 
 import type { SectionPlaneFrame } from '@ifc-lite/renderer';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
 import { rendererSectionPlane } from '@/lib/section/section-render-clip';
 import { visibleCoordinateInfo } from '@/lib/section/section-plane-inputs';

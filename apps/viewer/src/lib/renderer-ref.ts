@@ -44,3 +44,35 @@ export function readInstancedMembershipRevision(): string {
   const revision = scene?.getInstancedEntityRevision?.() ?? renderer?.getPickGeometryRevision?.() ?? count;
   return `${objectIdentity(renderer)}:${revision}`;
 }
+
+let globalCanvasRef: RefObject<HTMLCanvasElement | null> | null = null;
+/**
+ * Set the global canvas reference (called by ViewportContainer)
+ */
+export function setGlobalCanvasRef(ref: RefObject<HTMLCanvasElement | null>): void {
+  globalCanvasRef = ref;
+}
+
+/**
+ * Get the live viewport canvas (for anything outside the viewport tree that
+ * needs its CSS layout size, e.g. the to-scale PDF export deriving the scale
+ * the viewport is currently displaying at, #2042).
+ *
+ * Read `clientHeight`/`clientWidth`, never `width`/`height`. The attributes are
+ * the BACKING STORE size, which is conventionally `css * devicePixelRatio`, and
+ * reading them for a physical-size derivation is wrong by exactly that ratio on
+ * a Retina display. Since #5383 the renderer does scale this canvas's backing
+ * store by the pixel ratio, so a caller that reached for `width` reports a
+ * scale off by that ratio, and nothing about the resulting PDF looks wrong.
+ */
+export function getGlobalCanvas(): HTMLCanvasElement | null {
+  return globalCanvasRef?.current ?? null;
+}
+
+/**
+ * Clear the global references (called on unmount to prevent memory leaks)
+ */
+export function clearGlobalRefs(): void {
+  globalCanvasRef = null;
+  setGlobalRendererRef(null);
+}

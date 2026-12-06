@@ -26,7 +26,7 @@
  * reader.
  */
 
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { CanvasSize, ProjectorCamera, ProjectorSource } from './types';
 
 interface CameraSnapshot {

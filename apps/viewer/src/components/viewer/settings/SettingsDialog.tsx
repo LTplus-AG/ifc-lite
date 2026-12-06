@@ -8,7 +8,7 @@
  * `openSettings(section?)` (see `lib/settings/open-settings.ts`).
  */
 
-import { Suspense, use, useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -45,9 +45,23 @@ export function preloadSettingsSections(): void {
   void loadSections().catch((error: unknown) => captureUnavailableChunk(error));
 }
 
+type SectionsLoad = { sections: Sections } | { error: unknown };
+
 function SettingsSectionBody({ id }: { id: SettingsSection }) {
-  const sections = loadedSections ?? use(loadSections());
-  const Body = sections[id];
+  const { t } = useTranslation();
+  const [load, setLoad] = useState<SectionsLoad | null>(() => loadedSections ? { sections: loadedSections } : null);
+  useEffect(() => {
+    if (load) return;
+    let mounted = true;
+    void loadSections().then(
+      sections => { if (mounted) setLoad({ sections }); },
+      error => { if (mounted) setLoad({ error }); },
+    );
+    return () => { mounted = false; };
+  }, [load]);
+  if (!load) return <output className="text-sm text-muted-foreground">{t('shellChrome.statusBar.loadingFallback')}</output>;
+  if ('error' in load) throw load.error;
+  const Body = load.sections[id];
   return <Body />;
 }
 
@@ -129,9 +143,7 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
               <DialogBody key={id} asChild>
                 <TabsContent value={id} className="mt-0 min-w-0 px-5 pb-5 pt-3 sm:max-h-[60vh] sm:p-0">
                   <ChunkErrorBoundary label="Settings">
-                    <Suspense fallback={<output className="text-sm text-muted-foreground">{t('shellChrome.statusBar.loadingFallback')}</output>}>
-                      <SettingsSectionBody id={id} />
-                    </Suspense>
+                    <SettingsSectionBody id={id} />
                   </ChunkErrorBoundary>
                 </TabsContent>
               </DialogBody>

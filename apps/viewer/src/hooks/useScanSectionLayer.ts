@@ -26,7 +26,7 @@ import type { GeometryResult, PointCloudAsset } from '@ifc-lite/geometry';
 import type { FederatedModel, SectionPlane } from '@/store/types';
 import { customPlaneCenter, useViewerStore } from '@/store';
 import { getPointCloudScanSample } from './ingest/pointCloudScanCache.js';
-import { getGlobalRenderer } from './useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
 import type { ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';

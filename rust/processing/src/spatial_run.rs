@@ -225,6 +225,8 @@ fn walking_surface_is_continuous(
         }
         let mut before = f64::NEG_INFINITY;
         let mut after = f64::NEG_INFINITY;
+        let mut near_before = f64::NEG_INFINITY;
+        let mut near_after = f64::NEG_INFINITY;
         *budget = budget.checked_sub(active.len()).ok_or(PortalRefusal::WorkLimit)?;
         active.retain(|&[[start, low], [end, high]]| {
             if end < x - SEAM_TOLERANCE {
@@ -233,13 +235,29 @@ fn walking_surface_is_continuous(
             let position = x.clamp(start, end);
             let z = low + (high - low) * (position - start) / (end - start);
             if start < x {
-                before = before.max(z);
+                if end >= x {
+                    before = before.max(z);
+                } else {
+                    near_before = near_before.max(z);
+                }
             }
             if end > x {
-                after = after.max(z);
+                if start <= x {
+                    after = after.max(z);
+                } else {
+                    near_after = near_after.max(z);
+                }
             }
             true
         });
+        // A nearby endpoint fills a mesh seam. When the surface reaches the
+        // transition, use its height there, even at a rounded tread edge.
+        if !before.is_finite() {
+            before = near_before;
+        }
+        if !after.is_finite() {
+            after = near_after;
+        }
         let rise = if reversed { before - after } else { after - before };
         if before.is_finite() && after.is_finite() && rise > MAX_RISER + SEAM_TOLERANCE {
             return Ok(false);

@@ -26,7 +26,9 @@ import { WasmKernel } from './wasm-kernel.js';
 const wasmModule = createLifetime<void, [input?: InitInput, extrasInput?: InitInput]>({
   start: async (_attempt, input, extrasInput) => {
     await (input === undefined ? initWasm() : initWasm({ module_or_path: input }));
-    const initExtras = (wasmNs as { initExtras?: (arg?: unknown) => Promise<void> }).initExtras;
+    const initExtras = 'initExtras' in wasmNs
+      ? (wasmNs as { initExtras?: (arg?: unknown) => Promise<void> }).initExtras
+      : undefined;
     if (typeof initExtras === 'function') {
       await (extrasInput === undefined ? initExtras() : initExtras({ module_or_path: extrasInput }));
     }

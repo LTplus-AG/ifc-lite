@@ -69,6 +69,11 @@ test('CLI stitches core + extras with full export parity and rejects double-stit
     const js = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
     const parity = compareWasmExports(dts, js);
     assert.deepEqual(parity, { missing: [], extra: [] });
+    assert.equal(
+      js.includes('ifc-lite-extras_bg'),
+      false,
+      'stitched pkg/ifc-lite.js must not embed the forbidden startup signature ifc-lite-extras_bg',
+    );
     assert.throws(() => runStitchCli(pkgDir, extrasDir), /already stitched/);
   } finally {
     rmSync(root, { recursive: true, force: true });

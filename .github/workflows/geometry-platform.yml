@@ -182,6 +182,10 @@ on:
       # The actual-Worker contract serves the geometry fixture directory to the browser.
       - 'rust/geometry/tests/fixtures/**'
       - 'scripts/build-wasm.sh'
+      - 'scripts/lib/stitch-wasm-extras.mjs'
+      - 'scripts/lib/wasm-dts-scanner.mjs'
+      - 'scripts/lib/wasm-export-parity.mjs'
+      - 'scripts/lib/is-main-entry.mjs'
       - 'packages/wasm/retained.*'
       - 'packages/wasm/pkg-retained/**'
       - 'packages/wasm/test/retained-browser.test.mjs'

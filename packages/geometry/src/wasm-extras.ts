@@ -17,7 +17,9 @@ import { initWasmWithRetry } from './wasm-init-retry.js';
  * post-deploy hashed WASM assets.
  */
 export async function ensureWasmExtras(input?: unknown): Promise<void> {
-  const initExtras = (wasmNs as { initExtras?: (arg?: unknown) => Promise<void> }).initExtras;
+  const initExtras = 'initExtras' in wasmNs
+    ? (wasmNs as { initExtras?: (arg?: unknown) => Promise<void> }).initExtras
+    : undefined;
   if (typeof initExtras !== 'function') return;
   const initArg = input !== undefined ? input : await readNodeWasmBytes('@ifc-lite/wasm/extras_bg.wasm');
   const arg =

@@ -74,7 +74,9 @@ async function __readNodeExtrasBytesAsync() {
     import(/* @vite-ignore */ pathMod),
     import(/* @vite-ignore */ urlMod),
   ]);
-  return readFile(join(dirname(fileURLToPath(import.meta.url)), '..', 'pkg-extras', 'ifc-lite-extras_bg.wasm'));
+  return readFile(
+    join(dirname(fileURLToPath(import.meta.url)), '..', 'pkg-extras', 'ifc-lite-extras.js').replace(/\\.js$/, '_bg.wasm'),
+  );
 }
 function __resolveNodeExtras() {
   const ctx = __resolveNodeExtrasPaths();
@@ -244,7 +246,14 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
 
   // Insert extras IfcAPI methods directly before the closing `}` of core's IfcAPI.
   const closeIdx = coreInfo.ifcApi.closeBrace;
-  const methodBlock = extrasApiMembers.map((m) => `  ${m.text.replace(/\n/g, '\n  ')}`).join('\n');
+  const methodBlock = extrasApiMembers
+    .map((m) =>
+      m.text
+        .split('\n')
+        .map((line) => (line.trim() ? `    ${line.trimStart()}` : ''))
+        .join('\n'),
+    )
+    .join('\n');
   let mergedDts = `${coreDts.slice(0, closeIdx)}\n${methodBlock}\n${coreDts.slice(closeIdx)}`;
 
   const appendedDts = [

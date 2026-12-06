@@ -161,7 +161,8 @@ export function generateTypeNameParser(
         let mixed = (hash as u32).wrapping_add(displacement.wrapping_mul(high | 1));
         let slot = ((u64::from(mixed) * ${slots.length}) >> 32) as usize;
         let tag = SLOT_TAGS[slot];
-        (Self::known_upper_by_tag(tag) == s).then(|| Self::from_known_tag(tag))
+        // SAFETY: Every tag in SLOT_TAGS is emitted in 0..KNOWN_COUNT.
+        (Self::known_upper_by_tag(tag) == s).then(|| unsafe { Self::from_known_tag(tag) })
     }
 
     /// Slots in \`from_canonical_name\`, one per schema name. The registry

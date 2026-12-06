@@ -121,10 +121,9 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # engine crates (`ifc-lite-*`) and exact-CSG deps at `-O3` with full Fat LTO,
 # keeps `ifc-lite-export`/`ifc-lite-landxml` at `-Os` and cold external leaf
 # crates at `-Oz`, keeps `panic = "abort"` (`#1196/#2527` panic-location
-# telemetry intact), and enables `strip = true` plus `build-std`
-# `optimize_for_size`. Native builds keep their existing profiles.
-if ! CARGO_UNSTABLE_BUILD_STD_FEATURES="optimize_for_size" \
-  CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
+# telemetry intact), and keeps default std sort algorithms (avoiding
+# `optimize_for_size` heapsort divergence). Native builds keep their existing profiles.
+if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
@@ -229,7 +228,6 @@ if [ "${BUILD_CORE:-}" = "1" ]; then
   if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_FEATURES="$CORE_FEATURES,debug_geometry"; fi
   echo ""
   echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features)"
-  CARGO_UNSTABLE_BUILD_STD_FEATURES="optimize_for_size" \
   CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
     --target web \

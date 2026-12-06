@@ -131,7 +131,22 @@ ${formatCRC32TableLiteral('        ')}
     }
     crc ^ 0xffffffff
 }
-${generateCanonicalNameHash()}`;
+${generateCanonicalNameHash()}
+const _: () = assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+
+#[cfg(test)]
+mod ifc_type_table_tests {
+    use super::{IfcType, UnknownIfcType};
+
+    #[test]
+    fn unknown_discriminant_equals_known_count_and_enum_stays_compact() {
+        let unknown = IfcType::Unknown(UnknownIfcType::new("IFC_NONEXISTENT_TEST".to_owned()));
+        assert_eq!(unknown.known_tag_unchecked(), IfcType::KNOWN_COUNT);
+        assert_eq!(unknown.known_tag(), None);
+        assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+    }
+}
+`;
 
   return code;
 }

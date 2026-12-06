@@ -12,27 +12,50 @@
 
 use std::fmt;
 
-/// A normalized IFC keyword not declared by the supported schema universe.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct UnknownIfcType {
-    name: String,
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct UnknownIfcTypeInner {
+    name: Box<str>,
     id: u32,
+}
+
+/// A normalized IFC keyword not declared by the supported schema universe.
+///
+/// Boxed behind a thin pointer so `#[repr(C, u16)] enum IfcType` stays two
+/// pointer words (16 B on 64-bit, 8 B on wasm32) instead of paying inline
+/// `String` storage on every known variant.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct UnknownIfcType {
+    inner: Box<UnknownIfcTypeInner>,
+}
+
+impl fmt::Debug for UnknownIfcType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnknownIfcType")
+            .field("name", &self.inner.name)
+            .field("id", &self.inner.id)
+            .finish()
+    }
 }
 
 impl UnknownIfcType {
     fn new(name: String) -> Self {
         let id = crc32_hash(&name);
-        Self { name, id }
+        Self {
+            inner: Box::new(UnknownIfcTypeInner {
+                name: name.into_boxed_str(),
+                id,
+            }),
+        }
     }
 
     /// Normalized uppercase STEP keyword.
     pub(crate) fn as_str(&self) -> &str {
-        &self.name
+        &self.inner.name
     }
 
     /// CRC32 identifier of the normalized keyword.
     pub(crate) fn id(&self) -> u32 {
-        self.id
+        self.inner.id
     }
 }
 
@@ -981,7 +1004,8 @@ impl Clone for IfcType {
     fn clone(&self) -> Self {
         match self {
             Self::Unknown(keyword) => Self::Unknown(keyword.clone()),
-            known => Self::from_known_tag(known.known_tag_unchecked()),
+            // SAFETY: Non-Unknown variants always carry a tag in 0..KNOWN_COUNT.
+            known => unsafe { Self::from_known_tag(known.known_tag_unchecked()) },
         }
     }
 }
@@ -1018,8 +1042,10 @@ impl IfcType {
         (tag < Self::KNOWN_COUNT).then_some(tag)
     }
 
+    /// # Safety
+    /// `tag` must be strictly less than `Self::KNOWN_COUNT`.
     #[inline]
-    fn from_known_tag(tag: u16) -> Self {
+    unsafe fn from_known_tag(tag: u16) -> Self {
         debug_assert!(tag < Self::KNOWN_COUNT);
         // SAFETY: `IfcType` is `#[repr(C, u16)]` and every discriminant in
         // `0..KNOWN_COUNT` is a fieldless unit variant whose representation is
@@ -1078,7 +1104,8 @@ impl IfcType {
         let mixed = (hash as u32).wrapping_add(displacement.wrapping_mul(high | 1));
         let slot = ((u64::from(mixed) * 776) >> 32) as usize;
         let tag = SLOT_TAGS[slot];
-        (Self::known_upper_by_tag(tag) == s).then(|| Self::from_known_tag(tag))
+        // SAFETY: Every tag in SLOT_TAGS is emitted in 0..KNOWN_COUNT.
+        (Self::known_upper_by_tag(tag) == s).then(|| unsafe { Self::from_known_tag(tag) })
     }
 
     /// Slots in `from_canonical_name`, one per schema name. The registry
@@ -1093,7 +1120,10 @@ impl IfcType {
         Self::KNOWN_ID_KEYS
             .binary_search(&id)
             .ok()
-            .map(|i| Self::from_known_tag(Self::KNOWN_ID_TAGS[i]))
+            .map(|i| {
+                // SAFETY: Every tag in KNOWN_ID_TAGS is emitted in 0..KNOWN_COUNT.
+                unsafe { Self::from_known_tag(Self::KNOWN_ID_TAGS[i]) }
+            })
     }
 
     /// Get CRC32 type ID
@@ -1128,7 +1158,8 @@ impl IfcType {
     /// Get parent type (if any)
     pub fn parent(&self) -> Option<Self> {
         let parent = Self::KNOWN_PARENTS[self.known_tag()? as usize];
-        (parent < Self::KNOWN_COUNT).then(|| Self::from_known_tag(parent))
+        // SAFETY: Guarded by `parent < Self::KNOWN_COUNT`.
+        (parent < Self::KNOWN_COUNT).then(|| unsafe { Self::from_known_tag(parent) })
     }
 
     /// Check if this type is a subtype of another
@@ -3754,4 +3785,19 @@ fn canonical_name_hash(bytes: &[u8]) -> u64 {
         hash = (hash ^ word(n - 8)).wrapping_mul(K);
     }
     hash ^ (hash >> 32)
+}
+
+const _: () = assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+
+#[cfg(test)]
+mod ifc_type_table_tests {
+    use super::{IfcType, UnknownIfcType};
+
+    #[test]
+    fn unknown_discriminant_equals_known_count_and_enum_stays_compact() {
+        let unknown = IfcType::Unknown(UnknownIfcType::new("IFC_NONEXISTENT_TEST".to_owned()));
+        assert_eq!(unknown.known_tag_unchecked(), IfcType::KNOWN_COUNT);
+        assert_eq!(unknown.known_tag(), None);
+        assert!(core::mem::size_of::<IfcType>() <= 2 * core::mem::size_of::<usize>());
+    }
 }

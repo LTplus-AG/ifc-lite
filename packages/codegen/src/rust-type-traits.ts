@@ -9,7 +9,8 @@ export function generateTypeTraits(): string {
     fn clone(&self) -> Self {
         match self {
             Self::Unknown(keyword) => Self::Unknown(keyword.clone()),
-            known => Self::from_known_tag(known.known_tag_unchecked()),
+            // SAFETY: Non-Unknown variants always carry a tag in 0..KNOWN_COUNT.
+            known => unsafe { Self::from_known_tag(known.known_tag_unchecked()) },
         }
     }
 }

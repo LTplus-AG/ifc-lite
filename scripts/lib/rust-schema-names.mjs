@@ -12,11 +12,40 @@ function fnBody(source, marker, from = 0) {
 
 /**
  * Uppercase name -> variant for every slot of `IfcType::from_canonical_name`.
- * The slots name only variants; the accepted spelling is the variant's
- * `as_str()` arm, which the lookup compares against (#7914).
+ * Supports both the compact tag-table layout (`SLOT_TAGS` + `KNOWN_UPPER_BLOB`
+ * + `KNOWN_NAME_OFFSETS`) and the legacy `match` layout (`from_canonical_name`
+ * + `as_str()` arms) used by older fixtures (#7914).
  */
+function compactCanonicalNameSlots(schemaSource, lookup) {
+  const slotTagsMatch = lookup.match(/const SLOT_TAGS:\s*\[u16;\s*\d+\]\s*=\s*\[([^\]]+)\];/);
+  if (!slotTagsMatch) return null;
+  const blobMatch = schemaSource.match(/const KNOWN_UPPER_BLOB:\s*&'static str\s*=\s*"([^"]+)";/);
+  const offsetsMatch = schemaSource.match(/const KNOWN_NAME_OFFSETS:\s*\[u(?:16|32);\s*\d+\]\s*=\s*\[([^\]]+)\];/);
+  const enumMatch = schemaSource.match(/\benum IfcType\s*\{([\s\S]*?)\n\}/);
+  if (!blobMatch || !offsetsMatch || !enumMatch) {
+    throw new Error('rust-schema-names: compact SLOT_TAGS found without matching IfcType table constants');
+  }
+  const blob = blobMatch[1];
+  const offsets = offsetsMatch[1].split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+  const variants = [...enumMatch[1].matchAll(/^\s+(Ifc[A-Za-z0-9]+),$/gm)].map((match) => match[1]);
+  const slotTags = slotTagsMatch[1].split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n));
+  const slots = new Map();
+  for (const tag of slotTags) {
+    const variant = variants[tag];
+    const start = offsets[tag];
+    const end = offsets[tag + 1];
+    if (variant === undefined || start === undefined || end === undefined) {
+      throw new Error(`rust-schema-names: SLOT_TAGS entry ${tag} is out of bounds`);
+    }
+    slots.set(blob.slice(start, end), variant);
+  }
+  return slots;
+}
+
 function canonicalNameSlots(schemaSource) {
   const lookup = fnBody(schemaSource, 'fn from_canonical_name');
+  const compact = compactCanonicalNameSlots(schemaSource, lookup);
+  if (compact !== null) return compact;
   const variants = [...lookup.matchAll(/^\s+\d+\s*=>\s*Self::(Ifc[A-Za-z0-9]+),/gm)].map(
     (match) => match[1],
   );

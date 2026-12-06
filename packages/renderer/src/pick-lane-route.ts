@@ -224,7 +224,16 @@ export function refineLaneHit(
   const flatHit = cast(flat, (key) => scene.getEntityBoundingBox(key));
   const instancedHit = cast(instanced, (key) => scene.getInstancedEntityBounds(key));
   const cpu = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : flatHit ?? instancedHit;
-  if (cpu) {
+  const gpuModels = scene.getGpuEntityModelMatches?.(id, matchBox) ?? [];
+  const cpuMatchesSurface = (hitPoint: Vec3, cpuHit: RaycastHit): boolean => {
+    const cx = ray.origin.x + cpuHit.distance * ray.direction.x;
+    const cy = ray.origin.y + cpuHit.distance * ray.direction.y;
+    const cz = ray.origin.z + cpuHit.distance * ray.direction.z;
+    const coordScale = Math.max(Math.abs(hitPoint.x), Math.abs(hitPoint.y), Math.abs(hitPoint.z));
+    const tol = 1e-3 + 1e-4 * Math.abs(cpuHit.distance) + 1e-6 * coordScale;
+    return Math.hypot(cx - hitPoint.x, cy - hitPoint.y, cz - hitPoint.z) <= tol;
+  };
+  if (cpu && (gpuModels.length === 0 || !hit.worldXYZ || cpuMatchesSurface(hit.worldXYZ, cpu))) {
     return {
       expressId: id,
       ...(cpu.modelIndex !== undefined ? { modelIndex: cpu.modelIndex } : {}),
@@ -233,7 +242,6 @@ export function refineLaneHit(
     };
   }
   const pieces = [...flat, ...instanced];
-  const gpuModels = scene.getGpuEntityModelMatches?.(id, matchBox) ?? [];
   if (gpuModels.length > 0) {
     const matchingPieces = pieces.filter((piece) => pieceMatchesBox(piece, id, matchBox));
     const modelIndex = soleModelIndex([...gpuModels, ...matchingPieces.map((piece) => piece.modelIndex)]);

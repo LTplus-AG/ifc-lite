@@ -206,15 +206,18 @@ export function packMeshPlacements(instances: readonly MeshPlacementInstance[]):
     const o = i * MESH_PLACEMENT_STRIDE_WORDS;
     u[o] = inst.entityId >>> 0; u[o + 1] = inst.srcVertexOffset; u[o + 2] = inst.srcIndexOffset;
     u[o + 3] = inst.srcVertexCount; u[o + 4] = totalVertices; u[o + 5] = triCount; u[o + 6] = totalTris;
-    // Hoisted signed-cofactor 3x3 normal matrix & determinant flip flag once per occurrence.
-    const c00 = m[5] * m[10] - m[6] * m[9], c01 = m[6] * m[8] - m[4] * m[10], c02 = m[4] * m[9] - m[5] * m[8];
-    const c10 = m[2] * m[9] - m[1] * m[10], c11 = m[0] * m[10] - m[2] * m[8], c12 = m[1] * m[8] - m[0] * m[9];
-    const c20 = m[1] * m[6] - m[2] * m[5],  c21 = m[2] * m[4] - m[0] * m[6],  c22 = m[0] * m[5] - m[1] * m[4];
-    const det = m[0] * c00 + m[1] * c01 + m[2] * c02;
-    if (!isF32Finite(det) || ![c00, c01, c02, c10, c11, c12, c20, c21, c22].every(isF32Finite)) {
-      throw new RangeError(`MeshPlacementInstance ${i} transform cofactors exceed f32 range`);
+    // Hoisted signed-cofactor 3x3 normal matrix & determinant flip flag from the packed f32 linear part.
+    const m0 = Math.fround(m[0]), m1 = Math.fround(m[1]), m2 = Math.fround(m[2]);
+    const m4 = Math.fround(m[4]), m5 = Math.fround(m[5]), m6 = Math.fround(m[6]);
+    const m8 = Math.fround(m[8]), m9 = Math.fround(m[9]), m10 = Math.fround(m[10]);
+    const c00 = m5 * m10 - m6 * m9, c01 = m6 * m8 - m4 * m10, c02 = m4 * m9 - m5 * m8;
+    const c10 = m2 * m9 - m1 * m10, c11 = m0 * m10 - m2 * m8, c12 = m1 * m8 - m0 * m9;
+    const c20 = m1 * m6 - m2 * m5,  c21 = m2 * m4 - m0 * m6,  c22 = m0 * m5 - m1 * m4;
+    const det = m0 * c00 + m1 * c01 + m2 * c02;
+    if (!(Math.abs(det) > 1e-24) || !isF32Finite(det) || ![c00, c01, c02, c10, c11, c12, c20, c21, c22].every(isF32Finite)) {
+      throw new RangeError(`MeshPlacementInstance ${i} transform is singular in f32 or cofactors exceed f32 range`);
     }
-    const s = Math.abs(det) > 1e-24 ? (det < 0 ? -1 : 1) : 0;
+    const s = det < 0 ? -1 : 1;
     u[o + 7] = det < 0 ? 1 : 0;
     writeAffine(f, o + 8, m);
     f[o + 24] = c00 * s; f[o + 25] = c01 * s; f[o + 26] = c02 * s; f[o + 27] = 0;

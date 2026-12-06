@@ -223,9 +223,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 100, srcVertexOffset: 0, srcVertexCount: 24, srcIndexOffset: 0, srcIndexCount: 36, transform: [2, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30] },
       { entityId: 101, srcVertexOffset: 0, srcVertexCount: 24, srcIndexOffset: 0, srcIndexCount: 36, transform: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
       { entityId: 102, srcVertexOffset: 0, srcVertexCount: 12, srcIndexOffset: 0, srcIndexCount: 18, transform: ifcZUpToViewerYUp(IDENTITY_3X4) },
-      { entityId: 103, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
     ]);
-    assert.equal(pl.count, 4); assert.equal(pl.totalVertices, 63); assert.equal(pl.totalIndices, 93);
+    assert.equal(pl.count, 3); assert.equal(pl.totalVertices, 60); assert.equal(pl.totalIndices, 90);
     const u = new Uint32Array(pl.descriptors), f = new Float32Array(pl.descriptors);
     const mulNorm = (i: number, n: [number, number, number]): [number, number, number] => {
       const b = i * MESH_PLACEMENT_STRIDE_WORDS + 24;
@@ -237,7 +236,9 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(u[7], 0);
     assert.ok(Math.abs(n0[0] - 1 / Math.sqrt(5)) < 1e-6 && Math.abs(n0[1] - 2 / Math.sqrt(5)) < 1e-6 && Math.abs(n0[2]) < 1e-6);
     assert.equal(u[MESH_PLACEMENT_STRIDE_WORDS + 7], 1); assert.deepEqual(mulNorm(1, [1, 0, 0]), [-1, 0, 0]);
-    assert.equal(u[2 * MESH_PLACEMENT_STRIDE_WORDS + 7], 0); assert.deepEqual(mulNorm(2, [0, 0, 1]), [0, 1, 0]); assert.deepEqual(mulNorm(3, [1, 1, 1]), [0, 0, 0]);
+    assert.equal(u[2 * MESH_PLACEMENT_STRIDE_WORDS + 7], 0); assert.deepEqual(mulNorm(2, [0, 0, 1]), [0, 1, 0]);
+    assert.throws(() => packMeshPlacements([{ entityId: 103, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] }]), RangeError);
+    assert.throws(() => packMeshPlacements([{ entityId: 104, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: [1, 1, 0, 0, 1, 1 + 2 ** -25, 0, 0, 0, 0, 1, 0] }]), RangeError);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: -1, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0x100000000, srcVertexCount: 3, srcIndexOffset: 0, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
     assert.throws(() => packMeshPlacements([{ entityId: 1, srcVertexOffset: 0, srcVertexCount: 3, srcIndexOffset: 0x100000000, srcIndexCount: 3, transform: IDENTITY_3X4 }]), RangeError);
@@ -447,13 +448,20 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.deepEqual(scene.getEntityBoundingBox(4200), { min: { x: 0, y: 0, z: 0 }, max: { x: 11, y: 1, z: 1 } });
     assert.equal(scene.setModelTranslation(0, [100, 0, 0]), true);
     assert.deepEqual(scene.getEntityBoundingBox(4200), { min: { x: 10, y: 0, z: 0 }, max: { x: 101, y: 1, z: 1 } });
-    // refineLaneHit resolves GPU batch modelIndex when CPU piece shares expressId in another model and misses.
+    // refineLaneHit resolves GPU batch modelIndex when CPU piece shares expressId in another model and misses OR lies behind the sampled GPU surface.
     scene.addMeshData({ expressId: 4321, modelIndex: 0, geometryItemId: 910, positions: new Float32Array([100, 0, 0, 101, 0, 0, 101, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
     scene.addGpuTessellatedBatch(makeBatch(0, [4321], 9), collectSpanEntityBounds([{ entityId: 4321, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     const gpuLaneRefined = refineLaneHit(scene, { expressId: 4321, worldXYZ: { x: 0.5, y: 0.5, z: 0.5 } }, { origin: { x: 0.5, y: 0.5, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(gpuLaneRefined.modelIndex, 9); assert.equal('geometryItemId' in gpuLaneRefined, false);
     const cpuLaneRefined = refineLaneHit(scene, { expressId: 4321, worldXYZ: { x: 200.5, y: 0.5, z: 0 } }, { origin: { x: 200.5, y: 0.5, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
     assert.equal(cpuLaneRefined.modelIndex, 0); assert.equal(cpuLaneRefined.geometryItemId, 910);
+    // CPU square at z=0 behind GPU surface at z=2 along the same ray: sampled z=2 must resolve GPU model 7 without CPU item.
+    scene.addMeshData({ expressId: 4322, modelIndex: 0, geometryItemId: 911, positions: new Float32Array([-100, 0, 0, -99, 0, 0, -99, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
+    scene.addGpuTessellatedBatch(makeBatch(0, [4322], 11), collectSpanEntityBounds([{ entityId: 4322, boundsMin: [0, 0, 1.5], boundsMax: [1, 1, 2.5] }]));
+    const frontGpuRefined = refineLaneHit(scene, { expressId: 4322, worldXYZ: { x: 0.8, y: 0.2, z: 2 } }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(frontGpuRefined.modelIndex, 11); assert.equal('geometryItemId' in frontGpuRefined, false);
+    const backCpuRefined = refineLaneHit(scene, { expressId: 4322, worldXYZ: { x: 0.8, y: 0.2, z: 0 } }, { origin: { x: 0.8, y: 0.2, z: 5 }, direction: { x: 0, y: 0, z: -1 } }, undefined, null);
+    assert.equal(backCpuRefined.modelIndex, 0); assert.equal(backCpuRefined.geometryItemId, 911);
     const bModel7Late = makeBatch(0, [7002], 7);
     scene.addGpuTessellatedBatch(bModel7Late, collectSpanEntityBounds([{ entityId: 7002, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     assert.deepEqual(bModel7Late.origin, [100, 0, 0]);
@@ -487,7 +495,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const rec = await r.recoverDevice();
     assert.equal(rec.ok, true); if (rec.ok) assert.ok(rec.omissions.includes('gpu-tessellated-batches'));
     assert.equal(scene.hasGpuTessellatedBatches(), false); assert.equal(scene.getEntityBoundingBox(9999), null);
-    assert.equal(vDestroyed, 15); assert.equal(iDestroyed, 15);
+    assert.equal(vDestroyed, 16); assert.equal(iDestroyed, 16);
     // Released-scene recovery also reports `'gpu-tessellated-batches'` omission and clears GPU bounds, preserving modelIndex on released GPU raycast.
     const r2 = makeLostRenderer(), s2 = r2['scene'];
     s2.addGpuTessellatedBatch(makeBatch(0, [7777], 5), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));

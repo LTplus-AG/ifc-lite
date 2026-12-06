@@ -58,7 +58,8 @@ export class PhotorealSession {
   private signature = ''; // fingerprint of the traced scene (photoreal-signature.ts)
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
   private lastCameraKey = '';
-  private lastMoveAt = 0;
+  /** When the traced view last changed: camera, light, quality, geometry or size. */
+  private traceChangedAt = 0;
   private readonly stats = initialPhotorealStats();
 
   constructor(private readonly options: PhotorealSessionOptions) {}
@@ -172,20 +173,17 @@ export class PhotorealSession {
             && this.readContentKey() === this.content.key) {
           this.showOverlay();
         }
-        if (event.status === 'finished') this.stats.settleToSmoothMs = performance.now() - this.lastMoveAt;
+        if (event.status === 'finished') this.stats.settleToSmoothMs = performance.now() - this.traceChangedAt;
       }
     }
     this.emit();
   }
 
   private watchCamera(): void {
-    const tick = (now: number) => {
+    const tick = () => {
       if (this.disposed || !this.worker || this.checkInvalidated()) return;
       const camera = readViewerCamera(this.options.renderer);
-      if (camera.key !== this.lastCameraKey) {
-        this.lastCameraKey = camera.key;
-        this.lastMoveAt = now;
-      }
+      if (camera.key !== this.lastCameraKey) this.lastCameraKey = camera.key;
       // Every camera change goes to the worker at once: its preview follows
       // the navigation and the final image refines as soon as it stops.
       this.syncTracing(camera);
@@ -210,6 +208,7 @@ export class PhotorealSession {
     }
     if (key !== this.traceKey) {
       this.traceKey = key;
+      this.traceChangedAt = performance.now();
       this.traceRevision++;
       this.traceEpoch = this.epochKey();
       this.stats.samples = 0;

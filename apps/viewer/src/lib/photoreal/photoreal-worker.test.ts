@@ -14,6 +14,7 @@ import type { PhotorealWorkerCommand, PhotorealWorkerEvent } from './photoreal-w
 import { resetPhotorealSettings, setPhotorealHdri, updatePhotorealSettings } from './photoreal-settings-store.js';
 
 it('Render follows the camera live, keeps its image through light edits and never shows stale geometry (#12386)', async (t) => {
+  const testStartedAt = performance.now();
   let animation: FrameRequestCallback | undefined;
   t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => {
     animation = callback;
@@ -112,6 +113,9 @@ it('Render follows the camera live, keeps its image through light edits and neve
   assert.equal(overlay.style.opacity, '1');
   assert.equal(raster.style.opacity, '0');
   assert.equal(photorealStats()?.presentedSceneRevision, 1);
+  const settle = photorealStats()?.settleToSmoothMs ?? -1;
+  assert.ok(settle >= 0 && settle <= performance.now() - testStartedAt,
+    'a first trace with a still camera times from that trace, not from page load');
 
   // Navigation streams the camera to a running loop: same epoch, no pause,
   // and the path-traced view stays up while its preview follows.

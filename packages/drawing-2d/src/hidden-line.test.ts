@@ -5,7 +5,6 @@
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { HiddenLineClassifier } from './hidden-line.js';
-import { depthRasterSize } from './hidden-line-raster.js';
 import { mergeDrawingLines } from './line-merger.js';
 import type { DrawingLine } from './types.js';
 
@@ -573,22 +572,35 @@ describe('HiddenLineClassifier raster pixel size on a long drawing (issue #12711
   });
 });
 
-describe('depthRasterSize (issue #12711)', () => {
+describe('depth raster size (issue #12711)', () => {
   const sizing = { resolution: 1024, maxPixelSize: 0.03, maxPixels: 2 * 1024 * 1024 };
+  // The raster is the classifier's own state: read it through the classifier,
+  // which exists on main, not through a helper this change introduces.
+  const rasterSize = (w: number, h: number, options: object = sizing) => {
+    const classifier = new HiddenLineClassifier(options);
+    classifier.beginDepthBuffer({ min: { x: 0, y: 0 }, max: { x: w, y: h } });
+    const { width, height } = (classifier as unknown as { raster: { width: number; height: number } }).raster;
+    return { width, height };
+  };
 
   it('keeps 1024 px on a drawing whose pixels are already under the size', () => {
-    expect(depthRasterSize(18, 7.3, sizing)).toEqual({ width: 1024, height: 415 });
-    expect(depthRasterSize(7.3, 18, sizing)).toEqual({ width: 415, height: 1024 });
+    expect(rasterSize(18, 7.3)).toEqual({ width: 1024, height: 415 });
+    expect(rasterSize(7.3, 18)).toEqual({ width: 415, height: 1024 });
   });
 
   it('adds pixels so none is larger than maxPixelSize', () => {
-    expect(depthRasterSize(75, 15.6, sizing)).toEqual({ width: 2500, height: 520 });
+    expect(rasterSize(75, 15.6)).toEqual({ width: 2500, height: 520 });
   });
 
   it('caps the total at maxPixels, never below resolution', () => {
-    const { width, height } = depthRasterSize(300, 100, sizing);
+    const { width, height } = rasterSize(300, 100);
     expect(width * height).toBeLessThanOrEqual(sizing.maxPixels);
     expect(width).toBe(Math.floor(Math.sqrt(sizing.maxPixels * 3)));
-    expect(depthRasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
+    expect(rasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
+  });
+
+  it('caps the total when the short axis rounds to one pixel', () => {
+    const options = { resolution: 16, maxPixelSize: 0.03, maxPixels: 1000 };
+    expect(rasterSize(1000, 0.1, options)).toEqual({ width: 1000, height: 1 });
   });
 });

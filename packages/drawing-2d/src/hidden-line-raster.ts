@@ -106,7 +106,11 @@ export function depthRasterSize(
   if (maxPixelSize > 0) pixels = Math.max(pixels, Math.ceil(Math.max(boundsWidth, boundsHeight) / maxPixelSize));
   // The short axis gets about pixels / elongation, so the total is about
   // pixels^2 / elongation.
-  if (maxPixels > 0) pixels = Math.max(resolution, Math.min(pixels, Math.floor(Math.sqrt(maxPixels * elongation))));
+  // A sliver whose short axis would round below one pixel still gets a one
+  // pixel short axis, so there the total is `pixels` itself: bound that too.
+  if (maxPixels > 0) {
+    pixels = Math.max(resolution, Math.min(pixels, maxPixels, Math.floor(Math.sqrt(maxPixels * elongation))));
+  }
   // Same split as the fixed-resolution raster had, so a compact drawing's
   // raster is unchanged.
   return aspect > 1

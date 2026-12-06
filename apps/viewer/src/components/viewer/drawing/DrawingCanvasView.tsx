@@ -25,7 +25,7 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
   // still show dimmed, and one being placed shows its points and preview.
   const dimensionScene = vm.dimensionTool.scene;
   const hasDimensions = !!dimensionScene && (dimensionScene.dimensions.length > 0 || (dimensionScene.placedPoints?.length ?? 0) > 0);
-  const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
+  const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || (drawing.planSymbols?.length ?? 0) > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
   const editingAnnotation = vm.textAnnotation2DEditing
     ? vm.textAnnotations2D.find((a) => a.id === vm.textAnnotation2DEditing) ?? null
     : null;

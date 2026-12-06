@@ -13,7 +13,7 @@ import { installLayout } from '@/test/dom-layout.js';
 import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRef } from 'react';
-import { GraphicOverrideEngine, type Drawing2D } from '@ifc-lite/drawing-2d';
+import { GraphicOverrideEngine, type Drawing2D, type PlanSymbol } from '@ifc-lite/drawing-2d';
 import { render, cleanup } from '@/test/render';
 import type { DimensionScene } from './drawDimensions2D';
 import { drawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
@@ -32,11 +32,11 @@ const empty: Drawing2D = {
 const plane = { axis: 'down' as const, position: 1, flipped: false };
 const layout = { mapping: drawingViewMapping({ x: 0, y: 0, scale: 100 }, 'down'), paperScale: 100, format: (m: number) => String(m) };
 
-function view(scene: DimensionScene | null): HTMLElement {
+function view(scene: DimensionScene | null, drawing: Drawing2D = empty): HTMLElement {
   const ctx = new Proxy({}, { get: (_t, key) => (key === 'measureText' ? () => ({ width: 0 }) : key === 'canvas' ? { width: 800, height: 600 } : () => undefined), set: () => true });
   mock.method(HTMLCanvasElement.prototype, 'getContext', () => ctx);
   const vm = {
-    drawing: empty, status: 'ready', drawnPlane: plane, viewTransform: { x: 0, y: 0, scale: 100 },
+    drawing, status: 'ready', drawnPlane: plane, viewTransform: { x: 0, y: 0, scale: 100 },
     displayOptions: { showHiddenLines: false, showScanSection: false, scanSectionOpacity: 1 },
     containerRef: createRef<HTMLDivElement>(), cursorClass: '', canvasMouseHandlers: {}, hasReferences: false,
     textAnnotation2DEditing: null, textAnnotations2D: [], tagTexts: [], cloudAnnotation2DPoints: [], cloudAnnotations2D: [],
@@ -72,4 +72,15 @@ it('an empty cut mounts the canvas once the first dimension point is placed', ()
   cleanup();
   const placed = view({ ...tool, placedPoints: [{ x: 1, y: 1 }] });
   assert.equal(mounted(placed), true, 'the placed point and rubber band are drawn');
+});
+
+it('counts nonempty planSymbols as canvas content even when cutPolygons and lines are empty (#12672)', () => {
+  const symbol: PlanSymbol = {
+    kind: 'door', entityId: 10, ifcType: 'IfcDoor', modelIndex: 0,
+    lines: [{ start: { x: 0, y: 0 }, end: { x: 0.9, y: 0 } }],
+    symbol: { type: 'door-swing', position: { x: 0, y: 0 }, rotation: 0, scale: 1, parameters: {} },
+  };
+  const root = view(null, { ...empty, planSymbols: [symbol] });
+  assert.equal(mounted(root), true, 'a door symbol alone keeps the canvas mounted');
+  assert.equal(emptyNote(root), false, 'the empty-state note does not hide the symbol');
 });

@@ -12,6 +12,7 @@ import { beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSectionConfig, withoutSymbolizedBodies, type Drawing2D, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import type { MeshData } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { planOpeningSymbols } from './plan-opening-symbols';
@@ -24,8 +25,22 @@ FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCCARTESIANPOINT((0.,0.,0.));
+#3=IFCDIRECTION((0.,0.,1.));
+#4=IFCDIRECTION((0.,1.,0.));
+#5=IFCAXIS2PLACEMENT3D(#2,#3,#4);
+#6=IFCLOCALPLACEMENT($,#5);
+#7=IFCDIRECTION((0.,-1.,0.));
+#8=IFCAXIS2PLACEMENT3D(#2,#3,#7);
+#9=IFCLOCALPLACEMENT($,#8);
 #10=IFCDOOR('0Door00000000000000010',$,'Right',$,$,$,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
 #11=IFCWINDOW('0Window000000000000011',$,'Unstated',$,$,$,$,$,2.1,0.9,.WINDOW.,$,$);
+#12=IFCDOOR('0Door00000000000000012',$,'InstancedRotPlus90',$,$,#6,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
+#13=IFCDOOR('0Door00000000000000013',$,'InstancedRotMinus90',$,$,#9,$,$,2.1,0.9,.DOOR.,.SINGLE_SWING_RIGHT.,$);
+#14=IFCDOOR('0Door00000000000000014',$,'TypedDoor',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);
+#20=IFCDOORTYPE('0DoorType0000000000020',$,'RightType',$,$,$,$,$,$,.DOOR.,.SINGLE_SWING_RIGHT.,$,$);
+#21=IFCDOORTYPE('0DoorType0000000000021',$,'LeftType',$,$,$,$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#30=IFCRELDEFINESBYTYPE('0RelType00000000000030',$,$,$,(#14),#20);
 ENDSEC;
 END-ISO-10303-21;`;
 
@@ -90,4 +105,74 @@ it('frames a window that states no partitioning, as the headless plan does (#126
   const { plan } = await cut(config, door(11, 'IfcWindow'));
   const drawing = plan.attach(cutPlan(config), none);
   assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[11, 'window']]);
+});
+
+it('resolves authored IfcLocalPlacement in Y-up for instanced doors lacking mesh.localToWorld (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  // Two vertical door meshes running along world Z (0.1 m thick in X, 0.9 m wide in Z) with NO mesh.localToWorld:
+  // #12 has IFC +X along +Y (Y-up -Z), #13 has IFC +X along -Y (Y-up +Z), so their swings must open on opposite sides in X.
+  const rotatedInstanced = (expressId: number): MeshData => {
+    const [x0, y0, z0, x1, y1, z1] = [-0.05, 0, -0.45, 0.05, 2.1, 0.45];
+    const positions = new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]);
+    const indices = new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]);
+    return { expressId, ifcType: 'IfcDoor', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [0.5, 0.5, 0.5, 1],
+      origin: [2_600_000.1, 0, -1_200_000.3] } as MeshData;
+  };
+  const swingSideX = async (expressId: number): Promise<number> => {
+    const { plan } = await cut(config, rotatedInstanced(expressId));
+    const drawing = plan.attach(cutPlan(config), none);
+    const sym = drawing.planSymbols?.find((s) => s.entityId === expressId);
+    assert.ok(sym, `instanced door #${expressId} must produce a door symbol`);
+    const xs = sym.lines.flatMap((l) => [l.start.x, l.end.x]);
+    const mid = (Math.min(...xs) + Math.max(...xs)) / 2;
+    return Math.sign(mid - 2_600_000.1);
+  };
+  const sidePlus90 = await swingSideX(12);
+  const sideMinus90 = await swingSideX(13);
+  assert.notEqual(sidePlus90, 0, 'swing protrudes along X from the Z-aligned wall');
+  assert.equal(sidePlus90, -sideMinus90, 'opposite IfcLocalPlacement orientations swing to opposite sides');
+});
+
+it('resolves IfcRelDefinesByType through the mutation overlay on reassignment and detach (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const hingeSide = async (): Promise<number | null> => {
+    const { plan } = await cut(config, door(14, 'IfcDoor'));
+    const drawing = plan.attach(cutPlan(config), none);
+    const sym = drawing.planSymbols?.find((s) => s.entityId === 14);
+    if (!sym) return null;
+    const xs = sym.lines.flatMap((l) => [l.start.x, l.end.x]);
+    const params = sym.symbol.parameters as { hingePoint: { x: number } };
+    return Math.sign(params.hingePoint.x - (Math.min(...xs) + Math.max(...xs)) / 2);
+  };
+  const before = await hingeSide();
+  assert.ok(before === 1 || before === -1, 'initial right-swing type produces a swing');
+
+  const store = useViewerStore.getState().ifcDataStore!;
+  const view = new MutablePropertyView(store.properties, '__legacy__');
+  // Reassign #14 from right-swing type #20 to left-swing type #21 via overlay (as setElementType does).
+  view.deleteEntity(30);
+  const reassigned = view.createEntity('IfcRelDefinesByType', ['0RelType00000000000099', null, null, null, ['#14'], '#21']);
+  useViewerStore.setState({ mutationViews: new Map([['__legacy__', view]]) });
+  assert.equal(await hingeSide(), -before, 'reassigned type flips the hinge side');
+
+  // Detach type completely: door has no stated operation and keeps its body.
+  view.deleteEntity(reassigned.expressId);
+  assert.equal(await hingeSide(), null, 'detached type removes the generated swing');
+});
+
+it('releases opening mesh buffers during tee instead of retaining them until attach (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const doorMesh = door(10, 'IfcDoor');
+  const winMesh = door(11, 'IfcWindow');
+  const plan = planOpeningSymbols(config);
+  const source: DrawingMeshSource = { async *pass() { yield [doorMesh, winMesh]; } };
+  for await (const batch of plan.tee(source).pass('geometry')) {
+    // Clobber input buffers immediately after the batch yields: a retained MeshData reference would fail attach().
+    for (const m of batch) {
+      m.positions.fill(0);
+      m.indices.fill(0);
+    }
+  }
+  const drawing = plan.attach(cutPlan(config), none);
+  assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[10, 'door'], [11, 'window']]);
 });

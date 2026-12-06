@@ -8,7 +8,7 @@
  * `withoutSymbolizedBodies` and these lines in their place.
  */
 
-import { entityIdAttr, svgNum, type Drawing2D } from '@ifc-lite/drawing-2d';
+import { entityIdAttr, escapeXml, svgNum, type Drawing2D, type PlanSymbol } from '@ifc-lite/drawing-2d';
 import type { jsPDF } from 'jspdf';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
 import { isPagePoint } from '@/lib/export/section-pdf-cut-polygons';
@@ -18,15 +18,22 @@ type MapPoint = (x: number, y: number) => { x: number; y: number };
 const finite = (p: { x: number; y: number }) => Number.isFinite(p.x) && Number.isFinite(p.y);
 
 /** One `<g>` of symbol lines in the frame `map` gives, stroked at `strokeWidth` in that frame; '' when there are none. */
-export function planSymbolsSvg(drawing: Drawing2D, map: MapPoint, strokeWidth: number): string {
+export function planSymbolsSvg(
+  drawing: Drawing2D,
+  map: MapPoint,
+  strokeWidth: number,
+  colorFor?: (symbol: PlanSymbol) => string,
+): string {
   if (!drawing.planSymbols?.length) return '';
   let svg = `  <g id="plan-symbols" fill="none" stroke="#000000" stroke-width="${svgNum(strokeWidth, 4)}" stroke-linecap="round">\n`;
   for (const symbol of drawing.planSymbols) {
+    const stroke = colorFor?.(symbol);
+    const strokeAttr = stroke && stroke !== '#000000' ? ` stroke="${escapeXml(stroke)}"` : '';
     for (const { start, end } of symbol.lines) {
       const a = map(start.x, start.y);
       const b = map(end.x, end.y);
       if (!finite(a) || !finite(b)) continue;
-      svg += `    <line${entityIdAttr(symbol.entityId)} data-symbol="${symbol.kind}" x1="${svgNum(a.x, 4)}" y1="${svgNum(a.y, 4)}" x2="${svgNum(b.x, 4)}" y2="${svgNum(b.y, 4)}"/>\n`;
+      svg += `    <line${entityIdAttr(symbol.entityId)} data-symbol="${symbol.kind}"${strokeAttr} x1="${svgNum(a.x, 4)}" y1="${svgNum(a.y, 4)}" x2="${svgNum(b.x, 4)}" y2="${svgNum(b.y, 4)}"/>\n`;
     }
   }
   return svg + '  </g>\n';

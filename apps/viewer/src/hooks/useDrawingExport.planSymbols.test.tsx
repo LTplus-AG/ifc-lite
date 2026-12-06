@@ -56,14 +56,20 @@ function sheet(): DrawingSheet {
     northArrow: { ...DEFAULT_NORTH_ARROW }, viewportBounds: calculateViewportBounds(paper, frame, titleBlock), revisions: [] };
 }
 
-async function exporter(source: Drawing2D, sheetEnabled = false): Promise<UseDrawingExportResult> {
+async function exporter(
+  source: Drawing2D,
+  sheetEnabled = false,
+  overrides?: { enabled: boolean; engine: GraphicOverrideEngine },
+): Promise<UseDrawingExportResult> {
   let result: UseDrawingExportResult | null = null;
   function Harness(): null {
     result = useDrawingExport({
       drawing: source,
       displayOptions: { showHiddenLines: true, scale: 50, showScanSection: false, scanSectionOpacity: 0, scanSectionIncludeInExport: false },
       sectionPlane: { axis: 'down', position: 50, flipped: false },
-      activePresetId: null, entityColorMap: new Map(), overridesEnabled: false, overrideEngine: new GraphicOverrideEngine(),
+      activePresetId: null, entityColorMap: new Map(),
+      overridesEnabled: overrides?.enabled ?? false,
+      overrideEngine: overrides?.engine ?? new GraphicOverrideEngine(),
       measure2DResults: [], polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [],
       sheetEnabled, activeSheet: sheetEnabled ? sheet() : null, dxfUnderlays: [], ifcDataStore: null, coordinateInfo: undefined,
       scanSection: { points: [] },
@@ -78,7 +84,11 @@ async function exporter(source: Drawing2D, sheetEnabled = false): Promise<UseDra
   return result;
 }
 
-const svgOf = async (source: Drawing2D, sheetEnabled = false) => (await exporter(source, sheetEnabled)).createSvgArtifact().blob.text();
+const svgOf = async (
+  source: Drawing2D,
+  sheetEnabled = false,
+  overrides?: { enabled: boolean; engine: GraphicOverrideEngine },
+) => (await exporter(source, sheetEnabled, overrides)).createSvgArtifact().blob.text();
 /** `data-entity-id` marks outside the plan-symbol group. */
 const bodyMarks = (svg: string, id: number) => svg.replace(/<g id="plan-symbols"[\s\S]*?<\/g>/, '').split(`data-entity-id="${id}"`).length - 1;
 
@@ -103,4 +113,16 @@ it('the PDF strokes the swing lines and not the body line (#12672)', async () =>
     return (pdf.match(/ l\r?\nS/g) ?? []).length;
   };
   assert.equal(await strokes(drawing(true)) - await strokes(drawing(false)), symbol.lines.length - 1, 'two swing lines in, one body line out');
+});
+
+it('applies graphic override stroke colour to plan symbols in SVG and sheet SVG (#12672)', async () => {
+  const engine = new GraphicOverrideEngine([{
+    id: 'red-doors', name: 'Red doors', enabled: true, priority: 10,
+    criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
+    style: { strokeColor: '#cc0000' },
+  }]);
+  const direct = await svgOf(drawing(true), false, { enabled: true, engine });
+  const onSheet = await svgOf(drawing(true), true, { enabled: true, engine });
+  assert.match(direct, /data-symbol="door" stroke="#cc0000"/);
+  assert.match(onSheet, /data-symbol="door" stroke="#cc0000"/);
 });

@@ -1,0 +1,145 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Graphic overrides apply to plan symbols (door swings and window frames) in
+ * both sheet mode and direct mode of `Drawing2DCanvas` (#12672), while
+ * unmatched symbols keep the mode's default ink colour.
+ */
+
+import '@/test/setup-dom.js';
+import { installLayout } from '@/test/dom-layout.js';
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import {
+  GraphicOverrideEngine,
+  PAPER_SIZE_REGISTRY,
+  FRAME_PRESETS,
+  TITLE_BLOCK_PRESETS,
+  DEFAULT_TITLE_BLOCK_FIELDS,
+  DEFAULT_SCALE_BAR,
+  DEFAULT_NORTH_ARROW,
+  calculateViewportBounds,
+  type Drawing2D,
+  type DrawingSheet,
+  type PlanSymbol,
+} from '@ifc-lite/drawing-2d';
+import { Drawing2DCanvas } from './Drawing2DCanvas.js';
+import { resolveDrawingPaperTheme } from './drawing/paper-theme.js';
+
+installLayout();
+
+function sheetFixture(): DrawingSheet {
+  const paper = PAPER_SIZE_REGISTRY.A3_LANDSCAPE;
+  const frame = { style: 'professional' as const, ...FRAME_PRESETS.professional };
+  const titleBlock = { ...TITLE_BLOCK_PRESETS.standard, fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => ({ ...f })), logo: null };
+  return {
+    id: 'fixture', name: 'fixture', paper, frame, titleBlock,
+    scaleBar: { ...DEFAULT_SCALE_BAR, visible: false },
+    scale: { name: '1:100', factor: 100, useCase: '' },
+    northArrow: { ...DEFAULT_NORTH_ARROW, style: 'none' },
+    viewportBounds: calculateViewportBounds(paper, frame, titleBlock),
+    revisions: [],
+  };
+}
+
+const DOOR_SYMBOL: PlanSymbol = {
+  kind: 'door', entityId: 10, ifcType: 'IfcDoor', modelIndex: 0,
+  lines: [{ start: { x: 0, y: 0 }, end: { x: 0.9, y: 0 } }],
+  symbol: { type: 'door-swing', position: { x: 0, y: 0 }, rotation: 0, scale: 1, parameters: {} },
+};
+
+const WINDOW_SYMBOL: PlanSymbol = {
+  kind: 'window', entityId: 11, ifcType: 'IfcWindow', modelIndex: 0,
+  lines: [{ start: { x: 2, y: 0 }, end: { x: 3, y: 0 } }],
+  symbol: { type: 'window-frame', position: { x: 2.5, y: 0 }, rotation: 0, scale: 1, parameters: {} },
+};
+
+const DRAWING: Drawing2D = {
+  config: { plane: { axis: 'y', position: 1.2, flipped: false }, projectionDepth: 10, includeHiddenLines: false, creaseAngle: 30, scale: 100 },
+  lines: [],
+  cutPolygons: [],
+  projectionPolygons: [],
+  planSymbols: [DOOR_SYMBOL, WINDOW_SYMBOL],
+  bounds: { min: { x: 0, y: 0 }, max: { x: 4, y: 2 } },
+  stats: { cutLineCount: 0, projectionLineCount: 0, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 0, totalTriangles: 0, processingTimeMs: 0 },
+};
+
+const RED_DOORS = new GraphicOverrideEngine([{
+  id: 'red-doors', name: 'Red doors', enabled: true, priority: 10,
+  criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
+  style: { strokeColor: '#cc0000' },
+}]);
+
+const mounted: Array<{ root: Root; container: HTMLElement }> = [];
+
+function strokedColors(options: { sheetEnabled: boolean; dark?: boolean }): string[] {
+  const colors: string[] = [];
+  let current = '';
+  const ctx = new Proxy({}, {
+    get(_t, prop) {
+      if (prop === 'canvas') return { width: 800, height: 600 };
+      if (prop === 'measureText') return () => ({ width: 0 });
+      if (prop === 'stroke') return () => { colors.push(current); };
+      return () => undefined;
+    },
+    set(_t, prop, value) {
+      if (prop === 'strokeStyle') current = String(value);
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+
+  const original = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = ((kind: string) =>
+    kind === '2d' ? ctx : null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  mounted.push({ root, container });
+  try {
+    act(() => {
+      root.render(
+        <Drawing2DCanvas
+          drawing={DRAWING}
+          transform={{ x: 0, y: 0, scale: 10 }}
+          showHiddenLines={false}
+          overrideEngine={RED_DOORS}
+          overridesEnabled={true}
+          entityColorMap={new Map()}
+          useIfcMaterials={false}
+          sectionAxis="down"
+          sheetEnabled={options.sheetEnabled}
+          activeSheet={options.sheetEnabled ? sheetFixture() : null}
+          paperTheme={resolveDrawingPaperTheme(options.dark ? 'dark' : 'light', false)}
+        />,
+      );
+    });
+    return colors;
+  } finally {
+    HTMLCanvasElement.prototype.getContext = original;
+  }
+}
+
+afterEach(() => {
+  for (const { root, container } of mounted.splice(0)) {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+describe('Drawing2DCanvas plan symbol graphic overrides (#12672)', () => {
+  it('applies override stroke colour in direct mode and preserves dark-theme ink for unmatched symbols', () => {
+    const strokes = strokedColors({ sheetEnabled: false, dark: true });
+    assert.deepEqual(strokes, ['#cc0000', '#c0caf5']);
+  });
+
+  it('applies override stroke colour in sheet mode and preserves black ink for unmatched symbols', () => {
+    const strokes = strokedColors({ sheetEnabled: true });
+    const tail = strokes.slice(-2);
+    assert.deepEqual(tail, ['#cc0000', '#000000']);
+  });
+});

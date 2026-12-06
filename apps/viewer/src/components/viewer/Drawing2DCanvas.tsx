@@ -11,6 +11,7 @@ import {
   GraphicOverrideEngine,
   type Drawing2D,
   type ElementData,
+  type PlanSymbol,
   isPolygonCutLine,
 } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
@@ -280,6 +281,14 @@ export function Drawing2DCanvas({
     // print preview always white).
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
+
+    const planSymbolColor = (fallback: string): string | ((symbol: PlanSymbol) => string) =>
+      overridesEnabled
+        ? (symbol) => overrideEngine.applyOverrides(
+            { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
+            { strokeColor: fallback },
+          ).style.strokeColor
+        : fallback;
 
     // ═══════════════════════════════════════════════════════════════════════
     // SHEET MODE: Render paper, frame, title block, then drawing in viewport
@@ -753,7 +762,7 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
-        drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), '#000000');
+        drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), planSymbolColor('#000000'));
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
           ctx,
@@ -1138,7 +1147,7 @@ export function Drawing2DCanvas({
 
         ctx.setLineDash([]);
       }
-      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, paperTheme.ink);
+      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolColor(paperTheme.ink));
 
       ctx.restore();
 

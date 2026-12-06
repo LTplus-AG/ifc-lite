@@ -191,6 +191,14 @@ export function createDrawingExport({
     };
   };
 
+  const planSymbolColorFor = (styleContext: CutPolygonStyleContext) =>
+    styleContext.overridesEnabled
+      ? (symbol: { entityId: number; ifcType: string }) => styleContext.overrideEngine.applyOverrides(
+          { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: styleContext.getElementProperties(symbol.entityId) },
+          { strokeColor: '#000000' },
+        ).style.strokeColor
+      : undefined;
+
   // A nonempty outer ring produces no path when a mapped vertex is non-finite.
   const cutPolygonWarnings = (styled: ReadonlyArray<{ polygon: { polygon: { outer: readonly unknown[] } }; geometry: string }>): string[] => {
     const count = styled.filter((p) => !p.geometry && p.polygon.polygon.outer.length > 0).length;
@@ -346,7 +354,7 @@ export function createDrawingExport({
       svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '  </g>\n';
-    svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25));
+    svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25), planSymbolColorFor(styleContext));
 
     // 5. DRAW POLYGON AREA MEASUREMENTS
     if (polygonArea2DResults.length > 0) {
@@ -587,7 +595,7 @@ export function createDrawingExport({
       svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '    </g>\n';
-    svg += planSymbolsSvg(drawing, modelToPaper, 0.25 * 0.3); // as projection lines
+    svg += planSymbolsSvg(drawing, modelToPaper, 0.25 * 0.3, planSymbolColorFor(styleContext)); // as projection lines
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, inside the clipped
     // drawing-content group like everything else. `modelToPaper` already
     // applies the same flip + scale/translate the rest of the sheet uses.

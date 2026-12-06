@@ -5,12 +5,13 @@
 import type { Catalogue } from '../../registry';
 
 export const renderPanelDe = {
-  "renderPanel.toggle": "Render-Modus",
+  "renderPanel.start": "Rendern",
+  "renderPanel.stop": "Stopp",
   "renderPanel.close": "Rendering-Bereich schließen",
-  "renderPanel.status.off": "Der Render-Modus ist aus. Schalten Sie ihn ein, um die aktuelle Ansicht zu berechnen.",
+  "renderPanel.status.off": "Das Rendering ist gestoppt. Drücken Sie Rendern, um die aktuelle Ansicht zu berechnen.",
   "renderPanel.status.unavailable": "Der Render-Modus braucht die 3D-Ansicht. Öffnen Sie ein Modell, um ihn zu nutzen.",
   "renderPanel.status.preparing": "Szene wird vorbereitet …",
-  "renderPanel.status.paused": "Pausiert, während Sie die Ansicht bewegen.",
+  "renderPanel.status.previewing": "Live-Vorschau: wird verfeinert, sobald Sie anhalten.",
   "renderPanel.status.rendering": "Berechnung: {samples} von {total} Samples",
   "renderPanel.status.denoising": "Bild wird geglättet …",
   "renderPanel.status.ready": "Fertig.",

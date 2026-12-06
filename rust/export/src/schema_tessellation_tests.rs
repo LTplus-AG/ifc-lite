@@ -604,3 +604,19 @@ fn a_closed_set_that_loses_a_face_whose_hole_had_area_is_a_surface_model() {
         .join("\n")
         .contains("1 closed face set(s) lost a face or hole that may have had area"));
 }
+
+#[test]
+fn shared_point_list_between_face_set_and_indexed_polycurve_is_omitted_until_a_third_consumer_keeps_it() {
+    let shared = format!(
+        "{}\n#20=IFCINDEXEDPOLYCURVE(#10,(IFCLINEINDEX((1,2,3))),$);\n#21=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#20));",
+        cube(".T.", "$")
+    );
+    let (out, _) = convert("IFC4", &shared).unwrap();
+    assert!(!out.contains("IFCCARTESIANPOINTLIST3D"), "{out}");
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
+    assert!(record(&out, 20).starts_with("#20=IFCPOLYLINE("), "{out}");
+
+    // A third unconverted consumer (an arc-indexed curve) keeps #10 and refuses the export.
+    let extra = format!("{shared}\n#22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);");
+    assert!(convert("IFC4", &extra).is_err());
+}

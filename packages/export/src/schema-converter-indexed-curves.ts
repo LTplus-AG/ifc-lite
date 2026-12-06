@@ -99,6 +99,7 @@ export class IndexedCurveConversion {
   private readonly curves = new Map<number, Curve>();
   private readonly refused = new Map<number, string>();
   private readonly omitted = new Set<number>();
+  private readonly claims = new Map<number, number>();
   /** Omitted point lists that carried a `TagList`, which IfcCartesianPoint has no slot for. */
   private readonly tagged = new Set<number>();
   /** Point lists read, null for one this pre-pass cannot read, so it is read once. */
@@ -113,10 +114,12 @@ export class IndexedCurveConversion {
 
   get armed(): boolean { return this.curves.size > 0 || this.refused.size > 0; }
 
+  /** Per point list, how many converted curves reference it (for shared-list omission with tessellation). */
+  listClaims(): ReadonlyMap<number, number> { return this.claims; }
+
   /** Reads the source; arms nothing unless it is an IFC4 or IFC4X3 source going to IFC2X3. */
   fromSource(source: SourceRecords, from: string, to: string): void {
     if (to !== 'IFC2X3' || (from !== 'IFC4' && from !== 'IFC4X3')) return;
-    const naming = new Map<number, number>();
     for (const id of source.ids(CURVE)) {
       const slots = source.slots(id);
       const list = slotRef(slots?.[0]);
@@ -137,11 +140,11 @@ export class IndexedCurveConversion {
       const through = segments.through ?? points.map((_, i) => i + 1);
       if (through.length < 2 || through.some((i) => i < 1 || i > points.length)) continue;
       this.curves.set(id, { list, through, flagged: !slotUnset(slots[2]) });
-      naming.set(list, (naming.get(list) ?? 0) + 1);
+      this.claims.set(list, (this.claims.get(list) ?? 0) + 1);
     }
-    if (naming.size === 0) return;
-    const uses = source.referrers(new Set(naming.keys()));
-    for (const [list, n] of naming) {
+    if (this.claims.size === 0) return;
+    const uses = source.referrers(new Set(this.claims.keys()));
+    for (const [list, n] of this.claims) {
       if (uses.get(list) !== n) continue;
       this.omitted.add(list);
       if (populated(source, list, 1)) this.tagged.add(list);
@@ -192,7 +195,7 @@ export class IndexedCurveConversion {
    * curve written is in `converted`. Refused curves are left to the preview's own
    * `blocked` entry.
    */
-  preview(source: SourceRecords): { entries: ConversionLossEntry[]; converted: ConversionLossEntry[]; handled: ReadonlySet<number> } {
+  preview(source: SourceRecords): { entries: ConversionLossEntry[]; converted: ConversionLossEntry[]; handled: ReadonlySet<number>; listClaims: ReadonlyMap<number, number> } {
     const handled = new Set<number>();
     const entries: ConversionLossEntry[] = [];
     const lost = (sourceType: string, targetType: string, ids: Iterable<number>, slot: number, attribute: string): number[] => {
@@ -208,7 +211,7 @@ export class IndexedCurveConversion {
     for (const type of Object.keys(POINT_LISTS)) lost(type, 'IFCCARTESIANPOINT', [...this.omitted].filter((id) => source.type(id) === type), 1, 'TagList');
     const curves = [...this.curves.keys()].filter((id) => !flagged.has(id));
     const converted: ConversionLossEntry[] = curves.length ? [{ sourceType: CURVE, targetType: 'IFCPOLYLINE', kind: 'renamed', droppedAttributes: [], count: curves.length, expressIds: curves }] : [];
-    return { entries, converted, handled };
+    return { entries, converted, handled, listClaims: this.claims };
   }
 }
 

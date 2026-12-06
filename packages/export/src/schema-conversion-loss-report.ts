@@ -240,7 +240,7 @@ export function analyzeConversionLoss(
     const prePasses = options.sourcePrePasses !== false;
     const curves = inventory && prePasses ? previewIndexedCurves(inventory, fromSchema, toSchema) : undefined; // #12611: as the export reads them
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
-    try { if (inventory && prePasses) tessellated = previewTessellation(inventory, fromSchema, toSchema, curves?.handled); } catch (error) {
+    try { if (inventory && prePasses) tessellated = previewTessellation(inventory, fromSchema, toSchema, curves?.handled, curves?.listClaims); } catch (error) {
       console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
       inventory = undefined; // the other record readers would fail the same way
     }

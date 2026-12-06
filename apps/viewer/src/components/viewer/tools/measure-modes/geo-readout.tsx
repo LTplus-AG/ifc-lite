@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { AnchorGeoreference } from '@/lib/geo/useAnchorGeoreference';
 import { viewerPointToProjected } from '@/lib/geo/pick-to-geo';
 import { mapUnitsToMeters } from '@/lib/geo/cesium-placement';
@@ -103,16 +104,10 @@ export function useProjectedLatLon(
   [frameKey]);
   const key = point && anchor ? JSON.stringify([frameKey, point, anchor.originViewer]) : '';
 
+  // Never show the previous point's coordinates under the current label.
+  if (useChanged([key])) setLatLon(null);
   useEffect(() => {
-    if (!point || !anchor || !frame) {
-      setLatLon(null);
-      return;
-    }
-    // Drop the PREVIOUS point's lat/lon before the async hop. Without this the
-    // readout keeps showing the last resolved coordinates while the new ones
-    // are in flight — a stale position under a fresh label, which is worse
-    // than a momentarily absent row.
-    setLatLon(null);
+    if (!point || !anchor || !frame) return;
     let cancelled = false;
     void frame.then(async (resolved) => {
       if (!resolved) return null;

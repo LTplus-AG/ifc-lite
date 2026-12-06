@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { sunPosition, sunTimes, azimuthAltitudeToEnu } from '@ifc-lite/solar';
@@ -71,11 +72,9 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
   }, [mapConversion, projectedCRS?.mapUnitScale, coordinateInfo, lengthUnitScale]);
 
   // Resolve the site's lat/lon once per georeference (proj4 lookup is async).
+  if (useChanged([solarEnabled, mapConversion, projectedCRS, coordinateInfo, lengthUnitScale])) setOrigin(null);
   useEffect(() => {
-    if (!solarEnabled || !mapConversion || !projectedCRS) {
-      setOrigin(null);
-      return;
-    }
+    if (!solarEnabled || !mapConversion || !projectedCRS) return;
     let cancelled = false;
     (async () => {
       try {

@@ -1,7 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
@@ -32,22 +33,37 @@ export function PdfAnnotationFields({ referenceId, modelId, containerId, Name, d
   const [busy, setBusy] = useState(false), [ready, setReady] = useState(false);
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
   const [message, setMessage] = useState<PdfMessage>(null), [error, setError] = useState(false);
-  const models = useViewerStore(state => state.models), references = useViewerStore(state => state.appearanceReferences);
-  const version = useViewerStore(state => state.mutationVersion), placement = useViewerStore(state => state.modelPlacement);
   const room = useViewerStore(state => state.collabRoomId);
-  const cancel = () => { operation.current?.abort(); operation.current = null; setBusy(false); };
+  const clearOperation = () => { operation.current?.abort(); operation.current = null; };
+  const releaseCheck = () => { check.current?.dispose(); check.current = null; };
+  const cancel = () => { clearOperation(); setBusy(false); };
   const dropPrepared = () => { retained.current = null; setPrepared(null); setReady(false); };
-  const dropAll = () => { dropPrepared(); check.current?.dispose(); check.current = null; setReport(null); setAccepted(false); };
-  // The report binds the original page and metric tolerance; the IFC target and Name bind only the prepared plan.
-  useEffect(() => { cancel(); dropAll(); setError(false); setMessage(null); }, [referenceId, tolerance]);
-  useEffect(() => { cancel(); dropPrepared(); setError(false); setMessage(null); }, [modelId, containerId, Name]);
-  useEffect(() => () => { cancel(); dropAll(); }, []);
+  const dropAll = () => { dropPrepared(); releaseCheck(); setReport(null); setAccepted(false); };
+
+  // The report binds the page and tolerance; only the prepared plan binds the IFC target.
+  const pageChanged = useChanged([referenceId, tolerance, disabled, room]);
+  const targetChanged = useChanged([modelId, containerId, Name]);
+  if (pageChanged || targetChanged) {
+    setPrepared(null); setReady(false); setBusy(false); setError(false); setMessage(null);
+    if (pageChanged) { setReport(null); setAccepted(false); }
+  }
+  useLayoutEffect(() => () => {
+    clearOperation();
+    retained.current = null;
+  }, [referenceId, tolerance, disabled, room, modelId, containerId, Name]);
+  useLayoutEffect(() => releaseCheck, [referenceId, tolerance, disabled, room]);
+
   useEffect(() => {
-    if (disabled || room) { cancel(); dropAll(); return; }
-    if (operation.current) return; // The command validates its own asynchronous publication fence.
-    try { retained.current?.validate(); check.current?.validate(); }
-    catch (failure) { dropAll(); setError(true); setMessage({ text: failure instanceof Error ? failure.message : String(failure) }); }
-  }, [disabled, room, models, references, version, placement]);
+    if (disabled || room) return;
+    return useViewerStore.subscribe((state, previous) => {
+      if (operation.current || (state.models === previous.models
+        && state.appearanceReferences === previous.appearanceReferences
+        && state.mutationVersion === previous.mutationVersion
+        && state.modelPlacement === previous.modelPlacement)) return;
+      try { retained.current?.validate(); check.current?.validate(); }
+      catch (failure) { dropAll(); setError(true); setMessage({ text: failure instanceof Error ? failure.message : String(failure) }); }
+    });
+  }, [disabled, room]);
   const triangles = useMemo(() => prepared ? Array.from({ length: prepared.meshes[0].indices.length / 3 }, (_, i) => i) : [], [prepared]);
   const additionalMeshes = useMemo(() => prepared?.meshes.slice(1) ?? [], [prepared]);
   const metricTolerance = Number(tolerance);
@@ -85,7 +101,14 @@ export function PdfAnnotationFields({ referenceId, modelId, containerId, Name, d
         params: { count: result.regions },
       });
     } catch (failure) {
-      if (!controller.signal.aborted && operation.current === controller) { setError(true); setMessage({ text: failure instanceof Error ? failure.message : String(failure) }); }
+      if (!controller.signal.aborted && operation.current === controller) {
+        // The store subscription skips changes during preparation. Drop a check
+        // invalidated by one of those changes so Prepare can check the new page.
+        try { check.current?.validate(); }
+        catch { dropAll(); }
+        setError(true);
+        setMessage({ text: failure instanceof Error ? failure.message : String(failure) });
+      }
     } finally { if (operation.current === controller) { operation.current = null; setBusy(false); } }
   }
   async function create() {

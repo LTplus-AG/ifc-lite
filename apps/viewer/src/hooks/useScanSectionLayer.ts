@@ -241,19 +241,13 @@ export function useScanSectionLayer(params: UseScanSectionLayerParams): UseScanS
     [modelsKey, legacyPointClouds, alignmentEnabled],
   );
 
+  if (!enabled && selection !== EMPTY_SELECTION) setSelection(EMPTY_SELECTION);
+  if ((!enabled || !outlineEnabled) && outline !== null) setOutline(null);
+  if (!outlineEnabled && outlineFailed) setOutlineFailed(false);
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
     const generation = ++generationRef.current;
-
-    if (!enabled) {
-      setSelection(EMPTY_SELECTION);
-      setOutline(null);
-      return;
-    }
-    if (!outlineEnabled) {
-      setOutline(null);
-      setOutlineFailed(false);
-    }
+    if (!enabled) return;
 
     timerRef.current = setTimeout(() => {
       const { sources, plane, merged } = prepareNativeScanBand({ ...params, maxRendered });

@@ -38,11 +38,9 @@ export function FloatingPanelHost() {
   // over the rail (#1245).
   const hasSnapped = floatingPanels.some((p) => p.snap !== 'free');
   const [snapBounds, setSnapBounds] = useState<SnapBounds | null>(null);
+  if (!hasSnapped && snapBounds !== null) setSnapBounds(null);
   useLayoutEffect(() => {
-    if (!hasSnapped) {
-      setSnapBounds(null);
-      return;
-    }
+    if (!hasSnapped) return;
     const el = document.querySelector(SNAP_BOUNDS_SELECTOR) as HTMLElement | null;
     if (!el) return;
     const measure = () => {

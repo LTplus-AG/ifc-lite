@@ -23,7 +23,7 @@
 import '@/test/setup-dom.js';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getWebGPUStatus, retryWebGPU, useWebGPU, type WebGPUStatus } from './useWebGPU.js';
 import { useWebGpuOpenGuard, type WebGpuOpenGuard } from './useWebGpuOpenGuard.js';
@@ -80,6 +80,26 @@ afterEach(() => {
 });
 
 describe('useWebGPU category detection', () => {
+  it('#12305 exposes a settled probe on the first consumer commit', async () => {
+    setSecureContext(true);
+    let calls = 0;
+    setNavigatorGpu({ requestAdapter: async () => { calls++; return {}; } });
+    await retryWebGPU();
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const commits: boolean[] = [];
+    let supported = false;
+    try {
+      act(() => root.render(
+        <Profiler id="gpu" onRender={() => { commits.push(supported); }}>
+          <Probe onStatus={status => { supported = status.supported; }} />
+        </Profiler>,
+      ));
+      assert.equal(commits[0], true);
+      assert.equal(calls, 1, 'the consumer reuses the settled browser probe');
+    } finally { act(() => root.unmount()); }
+  });
+
   it('starts a probe when navigator.gpu is absent without dereferencing an empty cache (#5851)', async () => {
     setSecureContext(false);
     setNavigatorGpu(undefined);

@@ -7,7 +7,7 @@ import '@/test/setup-dom.js';
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { cleanup, click, render, type as typeInto, advance, waitFor, press } from '@/test/render.js';
+import { cleanup, click, render, renderCommits, type as typeInto, advance, waitFor, press } from '@/test/render.js';
 import { renderViewerLayout } from '@/test/viewer-layout-harness.js';
 import { setLocale } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -96,4 +96,22 @@ test('Cost and AI Chat palette rows open their panels (#5862)', async () => {
   const state = useViewerStore.getState();
   assert.equal(state.scriptPanelVisible, true);
   assert.equal(state.chatPanelVisible, true);
+});
+
+test('#12305 the command search commits a changed initial query immediately', () => {
+  const palette = (query: string) => (
+    <BimReactContext.Provider value={{} as BimContext}>
+      <CommandPalette open initialQuery={query} onOpenChange={() => {}} />
+    </BimReactContext.Provider>
+  );
+  const search = () => document.body.querySelector<HTMLInputElement>('input[role="combobox"]')?.value;
+  const view = renderCommits(palette('chat'), search);
+  assert.equal(search(), 'chat');
+  assert.equal(view.rerender(palette('cost'))[0], 'cost');
+
+  view.rerender(palette(''));
+  const input = document.body.querySelector('input[role="combobox"]');
+  const first = document.body.querySelector('[role="option"]');
+  assert.ok(first?.id, 'the browse list has a first option');
+  assert.equal(input?.getAttribute('aria-activedescendant'), first.id, 'the old Cost match does not retain selection');
 });

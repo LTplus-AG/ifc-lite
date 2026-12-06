@@ -352,6 +352,30 @@ describe('Renderer.recoverDevice (#4885)', () => {
     }
   });
 
+  it('replays setPointCloudOptions updates made while replacement initOnce is pending', async () => {
+    const renderer = lostRenderer();
+    renderer['pointCloudRenderer'] = {
+      hasAssets: () => true,
+      getOptions: () => ({ colorMode: 'rgb' as const, pointSize: 5 }),
+      setOptions: () => {},
+    } as never;
+    renderer['teardown'] = () => { renderer['ready'] = false; renderer['pipeline'] = null; renderer['pointCloudRenderer'] = null; };
+    let replacementOptions: Record<string, unknown> | undefined;
+    renderer['initOnce'] = async () => {
+      renderer.setPointCloudOptions({ colorMode: 'classification', pointSize: 9 });
+      renderer['pipeline'] = {} as never;
+      Object.assign(renderer['device'], { device: {}, context: {} });
+      renderer['pointCloudRenderer'] = {
+        hasAssets: () => false,
+        getOptions: () => ({}),
+        setOptions: (next: Record<string, unknown>) => { replacementOptions = next; },
+      } as never;
+    };
+    assert.deepStrictEqual(await renderer.recoverDevice(), { ok: true, omissions: ['point-clouds'] });
+    assert.strictEqual(replacementOptions?.colorMode, 'classification');
+    assert.strictEqual(replacementOptions?.pointSize, 9);
+  });
+
   it('preserves omissions when a failed replacement is retried (#4885)', async () => {
     const renderer = lostRenderer();
     let assetsPresent = true;

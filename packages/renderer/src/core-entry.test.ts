@@ -89,6 +89,7 @@ describe('@ifc-lite/renderer/core', () => {
 
     let coreRendererBeforeRoot: InstanceType<CoreModule['Renderer']>;
     let coreRendererInitializedBeforeRoot: InstanceType<CoreModule['Renderer']>;
+    let lostCoreRendererBeforeRoot: InstanceType<CoreModule['Renderer']>;
     let fakeCanvas: HTMLCanvasElement;
 
     it('rejects point-cloud and deviation calls with a pointer to the root entry', async () => {
@@ -97,6 +98,7 @@ describe('@ifc-lite/renderer/core', () => {
         const renderer = new core.Renderer(fakeCanvas);
         coreRendererBeforeRoot = renderer;
         coreRendererInitializedBeforeRoot = new core.Renderer(fakeCanvas);
+        lostCoreRendererBeforeRoot = new core.Renderer(fakeCanvas);
         const unavailable = /not included in @ifc-lite\/renderer\/core/;
         assert.throws(() => renderer.setPointClouds([]), unavailable);
         assert.throws(() => renderer.addPointClouds([]), unavailable);
@@ -126,9 +128,10 @@ describe('@ifc-lite/renderer/core', () => {
         );
 
         // Option merging preserves prior keys on explicit undefined, snapshots
-        // mutable caller buffers, and keeps recovery snapshots up to date.
+        // mutable caller buffers, preserves non-finite classMask words for
+        // normalizeClassMask, and keeps recovery snapshots up to date.
         const fixedColor: [number, number, number, number] = [0.2, 0.4, 0.6, 1];
-        const classMask = new Uint32Array([0b101]);
+        const classMask = [0b101, Number.NaN];
         const deviationRange = { centerOffset: 0.01, halfRange: 0.05 };
         coreRendererInitializedBeforeRoot.setPointCloudOptions({
             pointSize: 8,
@@ -145,11 +148,13 @@ describe('@ifc-lite/renderer/core', () => {
         });
 
         // A lost core-constructed renderer surfaces the device-lost error rather
-        // than claiming init() was never called.
-        const lostRenderer = new core.Renderer(fakeCanvas);
-        Object.assign(lostRenderer, { deviceLost: true });
-        assert.throws(() => lostRenderer.setPointClouds([]), /device.*lost/i);
-        assert.throws(() => lostRenderer.beginPointCloudStream({ expressId: 1 }), /device.*lost/i);
+        // than claiming init() was never called or caching an uninitialized
+        // DeviationComputer during recovery.
+        Object.assign(lostCoreRendererBeforeRoot, { deviceLost: true });
+        assert.throws(() => lostCoreRendererBeforeRoot.setPointClouds([]), /device.*lost/i);
+        assert.throws(() => lostCoreRendererBeforeRoot.beginPointCloudStream({ expressId: 1 }), /device.*lost/i);
+        await assert.rejects(lostCoreRendererBeforeRoot.computeDeviations(), /device.*lost/i);
+        assert.strictEqual(lostCoreRendererBeforeRoot['deviationComputer'], null);
 
         // Post-init lazy upgrade: calling computeDeviations() on an initialized
         // core-constructed renderer materializes both DeviationComputer and
@@ -190,7 +195,9 @@ describe('@ifc-lite/renderer/core', () => {
             assert.strictEqual((appliedOptions as Record<string, unknown>).pointSize, 8);
             assert.strictEqual((appliedOptions as Record<string, unknown>).colorMode, 'height');
             assert.deepStrictEqual((appliedOptions as Record<string, unknown>).fixedColor, [0.2, 0.4, 0.6, 1]);
-            assert.deepStrictEqual(Array.from((appliedOptions as { classMask: Uint32Array }).classMask), [0b101]);
+            const appliedMask = Array.from((appliedOptions as { classMask: ArrayLike<number> }).classMask);
+            assert.strictEqual(appliedMask[0], 0b101);
+            assert.ok(Number.isNaN(appliedMask[1]), 'non-finite classMask word must survive until normalizeClassMask');
             assert.deepStrictEqual((appliedOptions as Record<string, unknown>).deviationRange, { centerOffset: 0.01, halfRange: 0.05 });
         } finally {
             supportMod.installPointCloudSupport(originalSupport);

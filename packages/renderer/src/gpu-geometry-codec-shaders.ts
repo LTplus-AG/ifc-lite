@@ -1,0 +1,263 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * WGSL compute shaders and compact packing helpers for GPU-side geometry
+ * expansion (u16 topology dictionary, flat vertex dictionary / entity-lane
+ * stamping, and instanced template / record expansion).
+ */
+
+export const CODEC_WORKGROUP_SIZE = 64;
+export const CODEC_MAX_WORKGROUPS_X = 65535;
+
+/** Compute 2D dispatch dimensions `(wx, wy)` and linear X stride for `count` invocations. */
+export function computeDispatch2D(count: number): { wx: number; wy: number; strideX: number } {
+  const workgroups = Math.ceil(count / CODEC_WORKGROUP_SIZE);
+  const wx = Math.min(CODEC_MAX_WORKGROUPS_X, workgroups);
+  const wy = Math.ceil(workgroups / CODEC_MAX_WORKGROUPS_X);
+  return { wx, wy, strideX: wx * CODEC_WORKGROUP_SIZE };
+}
+
+/** Pack a unit normal into 2×u16 octahedral coordinates (~0.004° max error). */
+export function packOct16x2(nx: number, ny: number, nz: number): number {
+  const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+  let ox = 0;
+  let oy = 0;
+  if (l1 >= 1e-12) {
+    ox = nx / l1;
+    oy = ny / l1;
+    if (nz < 0) {
+      const tx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
+      const ty = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
+      ox = tx;
+      oy = ty;
+    }
+  }
+  const ux = Math.max(0, Math.min(65535, Math.round((ox * 0.5 + 0.5) * 65535)));
+  const uy = Math.max(0, Math.min(65535, Math.round((oy * 0.5 + 0.5) * 65535)));
+  return ((ux << 16) | uy) >>> 0;
+}
+
+export const TOPO_EXPAND_WGSL = /* wgsl */ `
+struct Params {
+  totalIndices: u32,
+  descCount: u32,
+  strideX: u32,
+  _pad: u32,
+}
+// Descriptor: x = srcWordOff, y = dstEnd, z = dstOff, w = baseVertex
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> descs: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> u16Pool: array<u32>;
+@group(0) @binding(3) var<storage, read_write> dst: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.totalIndices) { return; }
+  var lo: u32 = 0u;
+  var hi: u32 = params.descCount - 1u;
+  while (lo < hi) {
+    let mid = (lo + hi) >> 1u;
+    if (i < descs[mid].y) { hi = mid; } else { lo = mid + 1u; }
+  }
+  let d = descs[lo];
+  let local = i - d.z;
+  let word = u16Pool[d.x + (local >> 1u)];
+  let idx16 = select(word & 0xffffu, word >> 16u, (local & 1u) != 0u);
+  dst[i] = idx16 + d.w;
+}
+`;
+
+export const VERTEX_EXPAND_WGSL = /* wgsl */ `
+struct Params {
+  totalVerts: u32,
+  descCount: u32,
+  strideX: u32,
+  _pad: u32,
+}
+struct Desc {
+  srcVertOff: u32,
+  dstEnd: u32,
+  dstOff: u32,
+  entityLane: u32,
+  offX: f32,
+  offY: f32,
+  offZ: f32,
+  mode: u32,
+}
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> descs: array<Desc>;
+@group(0) @binding(2) var<storage, read> dictVerts: array<u32>;
+@group(0) @binding(3) var<storage, read> rawVerts: array<u32>;
+@group(0) @binding(4) var<storage, read_write> dst: array<u32>;
+
+fn findDesc(i: u32) -> Desc {
+  var lo: u32 = 0u;
+  var hi: u32 = params.descCount - 1u;
+  while (lo < hi) {
+    let mid = (lo + hi) >> 1u;
+    if (i < descs[mid].dstEnd) { hi = mid; } else { lo = mid + 1u; }
+  }
+  return descs[lo];
+}
+
+fn unpackOct16ToVec3(packed: u32) -> vec3<f32> {
+  let ox = (f32(packed >> 16u) / 65535.0) * 2.0 - 1.0;
+  let oy = (f32(packed & 65535u) / 65535.0) * 2.0 - 1.0;
+  var n = vec3<f32>(ox, oy, 1.0 - abs(ox) - abs(oy));
+  if (n.z < 0.0) {
+    let tx = (1.0 - abs(oy)) * select(-1.0, 1.0, ox >= 0.0);
+    let ty = (1.0 - abs(ox)) * select(-1.0, 1.0, oy >= 0.0);
+    n = vec3<f32>(tx, ty, n.z);
+  }
+  return normalize(n);
+}
+
+fn oct16ToOct8(packed: u32) -> u32 {
+  let ux = f32(packed >> 16u) / 65535.0;
+  let uy = f32(packed & 65535u) / 65535.0;
+  let bx = u32(clamp(floor(ux * 255.0 + 0.5), 0.0, 255.0));
+  let by = u32(clamp(floor(uy * 255.0 + 0.5), 0.0, 255.0));
+  return (bx << 8u) | by;
+}
+
+@compute @workgroup_size(64)
+fn expand_quantized(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.totalVerts) { return; }
+  let d = findDesc(i);
+  let local = i - d.dstOff;
+  let outBase = i * 3u;
+  if (d.mode == 1u) {
+    let r = (d.srcVertOff + local) * 2u;
+    dst[outBase] = rawVerts[r];
+    dst[outBase + 1u] = rawVerts[r + 1u];
+    dst[outBase + 2u] = d.entityLane;
+    return;
+  }
+  let s = (d.srcVertOff + local) * 4u;
+  let px = bitcast<f32>(dictVerts[s]) + d.offX;
+  let py = bitcast<f32>(dictVerts[s + 1u]) + d.offY;
+  let pz = bitcast<f32>(dictVerts[s + 2u]) + d.offZ;
+  let qx = u32(clamp(floor(px * 1024.0 + 0.5), 0.0, 65535.0));
+  let qy = u32(clamp(floor(py * 1024.0 + 0.5), 0.0, 65535.0));
+  let qz = u32(clamp(floor(pz * 1024.0 + 0.5), 0.0, 65535.0));
+  let oct8 = oct16ToOct8(dictVerts[s + 3u]);
+  dst[outBase] = (qy << 16u) | qx;
+  dst[outBase + 1u] = (oct8 << 16u) | qz;
+  dst[outBase + 2u] = d.entityLane;
+}
+
+@compute @workgroup_size(64)
+fn expand_f32(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.totalVerts) { return; }
+  let d = findDesc(i);
+  let local = i - d.dstOff;
+  let outBase = i * 7u;
+  if (d.mode == 1u) {
+    let r = (d.srcVertOff + local) * 4u;
+    let n = unpackOct16ToVec3(rawVerts[r + 3u]);
+    dst[outBase] = rawVerts[r];
+    dst[outBase + 1u] = rawVerts[r + 1u];
+    dst[outBase + 2u] = rawVerts[r + 2u];
+    dst[outBase + 3u] = bitcast<u32>(n.x);
+    dst[outBase + 4u] = bitcast<u32>(n.y);
+    dst[outBase + 5u] = bitcast<u32>(n.z);
+    dst[outBase + 6u] = d.entityLane;
+    return;
+  }
+  let s = (d.srcVertOff + local) * 4u;
+  let px = bitcast<f32>(dictVerts[s]) + d.offX;
+  let py = bitcast<f32>(dictVerts[s + 1u]) + d.offY;
+  let pz = bitcast<f32>(dictVerts[s + 2u]) + d.offZ;
+  let n = unpackOct16ToVec3(dictVerts[s + 3u]);
+  dst[outBase] = bitcast<u32>(px);
+  dst[outBase + 1u] = bitcast<u32>(py);
+  dst[outBase + 2u] = bitcast<u32>(pz);
+  dst[outBase + 3u] = bitcast<u32>(n.x);
+  dst[outBase + 4u] = bitcast<u32>(n.y);
+  dst[outBase + 5u] = bitcast<u32>(n.z);
+  dst[outBase + 6u] = d.entityLane;
+}
+`;
+
+export const INSTANCED_EXPAND_WGSL = /* wgsl */ `
+struct Params {
+  count: u32,
+  dstOffset: u32,
+  strideX: u32,
+  _pad: u32,
+}
+@group(0) @binding(0) var<uniform> params: Params;
+@group(0) @binding(1) var<storage, read> src: array<u32>;
+@group(0) @binding(2) var<storage, read_write> dst: array<u32>;
+
+fn unpackOct16ToVec3(packed: u32) -> vec3<f32> {
+  let ox = (f32(packed >> 16u) / 65535.0) * 2.0 - 1.0;
+  let oy = (f32(packed & 65535u) / 65535.0) * 2.0 - 1.0;
+  var n = vec3<f32>(ox, oy, 1.0 - abs(ox) - abs(oy));
+  if (n.z < 0.0) {
+    let tx = (1.0 - abs(oy)) * select(-1.0, 1.0, ox >= 0.0);
+    let ty = (1.0 - abs(ox)) * select(-1.0, 1.0, oy >= 0.0);
+    n = vec3<f32>(tx, ty, n.z);
+  }
+  return normalize(n);
+}
+
+@compute @workgroup_size(64)
+fn expand_tpl_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.count) { return; }
+  let s = i * 4u;
+  let o = i * 7u;
+  let n = unpackOct16ToVec3(src[s + 3u]);
+  dst[o] = src[s]; dst[o + 1u] = src[s + 1u]; dst[o + 2u] = src[s + 2u];
+  dst[o + 3u] = bitcast<u32>(n.x); dst[o + 4u] = bitcast<u32>(n.y); dst[o + 5u] = bitcast<u32>(n.z);
+  dst[o + 6u] = 0u;
+}
+
+fn writeRgba16(o: u32, rg: u32, ba: u32) {
+  dst[o] = bitcast<u32>(f32(rg & 65535u) / 65535.0);
+  dst[o + 1u] = bitcast<u32>(f32(rg >> 16u) / 65535.0);
+  dst[o + 2u] = bitcast<u32>(f32(ba & 65535u) / 65535.0);
+  dst[o + 3u] = bitcast<u32>(f32(ba >> 16u) / 65535.0);
+}
+
+@compute @workgroup_size(64)
+fn expand_inst_rigid(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.count) { return; }
+  let s = i * 11u;
+  let o = (params.dstOffset + i) * 22u;
+  let x = bitcast<f32>(src[s]); let y = bitcast<f32>(src[s + 1u]);
+  let z = bitcast<f32>(src[s + 2u]); let w = bitcast<f32>(src[s + 3u]);
+  let xx = x * x; let yy = y * y; let zz = z * z;
+  let xy = x * y; let xz = x * z; let yz = y * z;
+  let wx = w * x; let wy = w * y; let wz = w * z;
+  dst[o] = bitcast<u32>(1.0 - 2.0 * (yy + zz)); dst[o + 1u] = bitcast<u32>(2.0 * (xy + wz)); dst[o + 2u] = bitcast<u32>(2.0 * (xz - wy)); dst[o + 3u] = 0u;
+  dst[o + 4u] = bitcast<u32>(2.0 * (xy - wz)); dst[o + 5u] = bitcast<u32>(1.0 - 2.0 * (xx + zz)); dst[o + 6u] = bitcast<u32>(2.0 * (yz + wx)); dst[o + 7u] = 0u;
+  dst[o + 8u] = bitcast<u32>(2.0 * (xz + wy)); dst[o + 9u] = bitcast<u32>(2.0 * (yz - wx)); dst[o + 10u] = bitcast<u32>(1.0 - 2.0 * (xx + yy)); dst[o + 11u] = 0u;
+  dst[o + 12u] = src[s + 4u]; dst[o + 13u] = src[s + 5u]; dst[o + 14u] = src[s + 6u]; dst[o + 15u] = 0x3f800000u;
+  dst[o + 16u] = src[s + 7u];
+  writeRgba16(o + 17u, src[s + 8u], src[s + 9u]);
+  dst[o + 21u] = src[s + 10u];
+}
+
+@compute @workgroup_size(64)
+fn expand_inst_affine(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * params.strideX + gid.x;
+  if (i >= params.count) { return; }
+  let s = i * 16u;
+  let o = (params.dstOffset + i) * 22u;
+  dst[o] = src[s]; dst[o + 1u] = src[s + 1u]; dst[o + 2u] = src[s + 2u]; dst[o + 3u] = 0u;
+  dst[o + 4u] = src[s + 3u]; dst[o + 5u] = src[s + 4u]; dst[o + 6u] = src[s + 5u]; dst[o + 7u] = 0u;
+  dst[o + 8u] = src[s + 6u]; dst[o + 9u] = src[s + 7u]; dst[o + 10u] = src[s + 8u]; dst[o + 11u] = 0u;
+  dst[o + 12u] = src[s + 9u]; dst[o + 13u] = src[s + 10u]; dst[o + 14u] = src[s + 11u]; dst[o + 15u] = 0x3f800000u;
+  dst[o + 16u] = src[s + 12u];
+  writeRgba16(o + 17u, src[s + 13u], src[s + 14u]);
+  dst[o + 21u] = src[s + 15u];
+}
+`;

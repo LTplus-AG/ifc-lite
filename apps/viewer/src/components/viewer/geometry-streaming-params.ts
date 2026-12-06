@@ -113,4 +113,6 @@ export interface UseGeometryStreamingParams {
   clearColorRef: MutableRefObject<[number, number, number, number]>;
   releaseGeometryAfterFinalize?: boolean;
   onGeometryReleased?: () => void;
+  /** In-flight quantized pipeline probe promise; finalize waits so batches quantize on first upload. */
+  quantizedReadyRef?: MutableRefObject<Promise<unknown> | null>;
 }

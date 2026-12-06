@@ -14,14 +14,14 @@ import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedO
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch } from './scene-batch-upload.js';
+import { createSceneBatch, releaseGpuGeometryDictionaries } from './scene-batch-upload.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact, SceneCompactHost } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
 import { copyMeshShell, materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import { flushQueuedMeshes } from './scene-flush.js';
-import { uploadInstancedTemplate, type InstanceUploadHost } from './scene-instance-upload.js';
+import { beginInstancedUploadBatch, uploadInstancedTemplate, type InstanceUploadHost } from './scene-instance-upload.js';
 import { KeyedInstancing } from './scene-keyed-instancing.js';
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
 import { AppearanceBuckets } from './scene-appearance-buckets.js';
@@ -1191,7 +1191,7 @@ export class Scene {
       // `renderable` excludes textured meshes (drawn via the textured pipeline).
       // Past the fragment budget a retained mesh only joins its bucket and is
       // first drawn by finalize; ephemeral mode keeps no bucket, so it always draws.
-      if (!retainStreamingGeometry || this.streamingFragmentIndexBudget > 0) {
+      if (!retainStreamingGeometry || (this.streamingFragmentIndexBudget > 0 && !this.quantizedBatchesPending)) {
         this.createStreamingFragments(renderable, device, pipeline);
         for (const mesh of renderable) this.streamingFragmentIndexBudget -= mesh.indices.length;
       }
@@ -1954,14 +1954,14 @@ export class Scene {
    */
   finalizeStreaming(device: GPUDevice, pipeline: RenderPipeline): void {
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) return;
+    if (!this.hasStreamingFragments()) { this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; releaseGpuGeometryDictionaries(device); return; }
     this.finalizeInProgress = true;
     try {
       this.finalizeStreamingInner(device, pipeline);
     } finally {
       this.finalizeInProgress = false;
       this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
-      this.streamWork.endFinalize(); // the latest begun: finalizeStreamingInner's, as nothing else begins within this call
+      this.streamWork.endFinalize(); releaseGpuGeometryDictionaries(device);
     }
   }
 
@@ -2068,7 +2068,7 @@ export class Scene {
     }
     this.compact?.settle(device, pipeline);
     // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
-    if (!this.hasStreamingFragments()) { if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
+    if (!this.hasStreamingFragments()) { this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; releaseGpuGeometryDictionaries(device); if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.
@@ -2181,7 +2181,7 @@ export class Scene {
           perfCount('render.finalize.batches', createdOwned.length);
           scene.finalizeInProgress = false;
           scene.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
-          scene.streamWork.endFinalize(assembling);
+          scene.streamWork.endFinalize(assembling); releaseGpuGeometryDictionaries(device);
           scene.snapshots.completeCapture(claimed, trace, span);
           trace?.end(span, { batches: createdOwned.length, chunks });
           resolve();
@@ -3041,12 +3041,12 @@ export class Scene {
     const keyedEligible = !!shard.templateKeys && !this.instancePool.enabled && this.modelTranslations.get(modelIndex).every((v) => v === 0) && !this.modelTranslations.getYaw(modelIndex);
     const routed = this.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
     const previousSize = this.instancedEntityMap.size;
+    const batch = beginInstancedUploadBatch(device);
     try {
-      for (const keyed of routed.keyed) this.keyedInstancing.append(host, device, keyed, modelIndex, late);
-      for (const t of routed.plain) uploadInstancedTemplate(host, device, t, modelIndex, late);
-    } finally {
-      if (this.instancedEntityMap.size !== previousSize) this.instancedEntityRevision++;
-    }
+      for (const keyed of routed.keyed) this.keyedInstancing.append(host, device, keyed, modelIndex, late, batch);
+      for (const t of routed.plain) uploadInstancedTemplate(host, device, t, modelIndex, late, batch);
+      batch?.finish();
+    } catch (err) { batch?.abort(); throw err; } finally { if (this.instancedEntityMap.size !== previousSize) this.instancedEntityRevision++; }
     this.refreshLiveInstancedTemplates();
     // Write the selected flag for ids whose occurrences arrived after the
     // selection was recorded (idempotent for their pre-existing occurrences),

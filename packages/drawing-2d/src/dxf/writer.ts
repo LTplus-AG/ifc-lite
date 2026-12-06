@@ -248,17 +248,19 @@ export class DxfWriter {
 
   /** A straight segment (`colorOverride`: see {@link addPolyline}); a repeat on its layer and colour, either way round, is skipped. */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
-    this.extend(start); // before the dedupe, so a skipped non-finite duplicate still warns
-    this.extend(end);
+    const startPoint = { x: start.x, y: start.y };
+    const endPoint = { x: end.x, y: end.y };
+    this.extend(startPoint); // before the dedupe, so a skipped non-finite duplicate still warns
+    this.extend(endPoint);
     const colorGroup = this.colorOverrideGroup(layer, colorOverride);
-    const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(start, end);
+    const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(startPoint, endPoint);
     if (this.lineKeys.has(key)) return;
     this.lineKeys.add(key);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +
-        '10\n' + fmt(start.x) + '\n20\n' + fmt(start.y) + '\n30\n0.0\n' +
-        '11\n' + fmt(end.x) + '\n21\n' + fmt(end.y) + '\n31\n0.0\n',
+        '10\n' + fmt(startPoint.x) + '\n20\n' + fmt(startPoint.y) + '\n30\n0.0\n' +
+        '11\n' + fmt(endPoint.x) + '\n21\n' + fmt(endPoint.y) + '\n31\n0.0\n',
     );
   }
 

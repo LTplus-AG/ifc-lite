@@ -367,6 +367,20 @@ describe('DxfWriter coincident lines (#12666)', () => {
     expect(count(w)).toBe(1);
   });
 
+  it('keeps the queued coordinates and dedupe key in agreement after endpoint mutation', () => {
+    const w = new DxfWriter();
+    const layer = w.layer('L', '#000000');
+    const start = { x: 0, y: 0 };
+    const end = { x: 1, y: 0 };
+    w.addLine(start, end, layer);
+    start.y = 2;
+    end.y = 2;
+    w.addLine(start, end, layer);
+    w.addLine({ x: 0, y: 0 }, { x: 1, y: 0 }, layer);
+    const lines = parseDxf(w.toString()).entities.filter((e): e is DxfLineEntity => e.kind === 'line');
+    expect(lines.map(({ y1, y2 }) => [y1, y2])).toEqual([[0, 0], [2, 2]]);
+  });
+
   it('warns once for a skipped non-finite duplicate and once for truncated TEXT (#12704)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -387,7 +401,6 @@ describe('DxfWriter coincident lines (#12666)', () => {
       warn.mockRestore();
     }
   });
-
 });
 
 describe('DxfWriter %% control codes (#12704)', () => {

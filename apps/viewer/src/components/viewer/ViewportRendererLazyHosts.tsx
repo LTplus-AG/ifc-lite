@@ -153,7 +153,7 @@ export function ViewportModelAssetsHost({
 }: {
   rendererRef: MutableRefObject<Renderer | null>;
   isInitialized: boolean;
-  pointClouds?: PointCloudAsset[];
+  pointClouds: ReadonlyArray<PointCloudAsset> | null | undefined;
   geometry: unknown;
   modelIdToIndex?: ReadonlyMap<string, number>;
   hasMeshes: boolean;
@@ -185,7 +185,7 @@ export function ViewportAppearanceHost({
   isInitialized: boolean;
 }) {
   const activated = useLatch(
-    useViewerStore((s) => s.appearanceReferences.size > 0 || s.appearanceSources.size > 0),
+    useViewerStore((s) => s.appearanceReferences.size > 0 || s.appearanceSources.length > 0),
   );
   if (!activated) return null;
   return (

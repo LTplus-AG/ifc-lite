@@ -12,7 +12,8 @@
  */
 
 import type { EntityRef } from './types.js';
-import type { IfcDataStore, MetadataReadView } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import type { ViewerState } from './index.js';
 import { getViewerState } from './viewerStoreHandle.js';
@@ -20,7 +21,7 @@ import { getViewerState } from './viewerStoreHandle.js';
 type EffectiveMetadataReader = (
   store: IfcDataStore,
   expressId: number,
-  view?: MetadataReadView,
+  view?: MutablePropertyView,
 ) => { names: readonly string[]; attributes: readonly unknown[] } | null;
 
 let registeredEffectiveMetadataReader: EffectiveMetadataReader | null = null;

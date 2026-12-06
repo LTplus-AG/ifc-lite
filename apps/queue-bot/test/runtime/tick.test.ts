@@ -386,4 +386,45 @@ describe('runTick', () => {
     expect(m.batches.some((b) => b.entries.some((e) => e.pr === 43))).toBe(false);
     expect(m.entries['43']).toMatchObject({ admitted: true });
   });
+
+  it('anchors a stacked batch onto real main when the bottom batch survived via baseEquivalent', async () => {
+    const storage = new MemoryStorage();
+    const p2 = pr(43);
+    const prevTip = sha('tip-b-0001');
+    const bottomTip = sha('tip-b-0002');
+    const anchorSha = sha('anchor-commit');
+    const squashSha = sha('squash-43');
+    const initial = memory((x) => {
+      x.baseSha = MAIN;
+      x.baseEquivalent = prevTip;
+      x.counters.batchSeq = 2;
+      x.batches.push(batch('b-0002', P, { baseSha: prevTip, refSha: bottomTip }));
+      admitted(x, p2);
+    });
+    seed(storage, initial);
+
+    const h = harness();
+    let commitN = 0;
+    h.gh.on('GET', `${API}/git/commits/${bottomTip}`, { status: 200, body: { sha: bottomTip, tree: { sha: sha('tree-b2') } } });
+    h.gh.on('POST', `${API}/git/refs`, { status: 201, body: {} });
+    h.gh.on('POST', `${API}/merges`, { status: 201, body: { sha: sha('merge43'), commit: { tree: { sha: sha('tree-b2-43') } } } });
+    h.gh.on('POST', `${API}/git/commits`, (req) => {
+      const { tree } = req.body as { tree: string };
+      commitN += 1;
+      return { status: 201, body: { sha: commitN === 1 ? anchorSha : squashSha, tree: { sha: tree } } };
+    });
+    h.gh.on('PATCH', /\/git\/refs\/heads\//, { status: 200, body: {} });
+    h.gh.on('DELETE', /\/git\/refs\/heads\//, { status: 204 });
+    h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+
+    const { report } = await runTick(deps(storage, h, stubRead(() => ({ prs: [P, p2] }))));
+
+    expect(report.ok).toBe(true);
+    const commits = h.gh.calls('POST', `${API}/git/commits`).map((c) => c.body as { tree: string; parents: string[] });
+    expect(commits).toHaveLength(2);
+    expect(commits[0]).toMatchObject({ tree: sha('tree-b2'), parents: [MAIN] });
+    expect(commits[1]).toMatchObject({ tree: sha('tree-b2-43'), parents: [anchorSha] });
+    const after = storage.data.get('memory') as DoMemory;
+    expect(after.batches.find((b) => b.id === 'b-0003')).toMatchObject({ baseSha: bottomTip, refSha: squashSha, status: 'testing' });
+  });
 });

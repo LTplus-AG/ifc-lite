@@ -49,12 +49,17 @@ export interface BuildBatchInput {
   entries: readonly BatchEntryInput[];
   /** Prefix of the published test ref CI runs on (default `queue/main/`). */
   refPrefix?: string;
-  /**
-   * Prefix of the staging ref the commits are built on (default
+  /** Prefix of the staging ref the commits are built on (default
    * `queue-build/main/`). Must not overlap `refPrefix`, and must be as
    * write-protected as it.
    */
   stagingPrefix?: string;
+  /**
+   * Real `main` sha to anchor `stagingRef` on when `baseSha` is a stacked tip
+   * whose bottom batch survived via `baseEquivalent`: creates one anchor commit
+   * (`tree` of `baseSha`, `parent` `anchorBaseSha`) so 3-way merges see `main`.
+   */
+  anchorBaseSha?: string;
 }
 
 export type EntryResult =
@@ -160,8 +165,21 @@ export async function buildBatch(client: GitHubClient, input: BuildBatchInput): 
   };
   const refsCreated: string[] = [];
 
+  if (input.anchorBaseSha && input.anchorBaseSha !== input.baseSha) {
+    try {
+      const anchor = await client.post<GitCommit>(`${base}/git/commits`, {
+        message: `queue-bot: anchor ${input.batchId} on ${input.anchorBaseSha.slice(0, 7)} (tree of ${input.baseSha.slice(0, 7)})`,
+        tree: baseCommit.data.tree.sha,
+        parents: [input.anchorBaseSha],
+      });
+      record.tipSha = anchor.data.sha;
+    } catch (error) {
+      throw new TreeBuildError(`could not anchor ${stagingRef} on ${input.anchorBaseSha.slice(0, 7)}`, record, refsCreated, error);
+    }
+  }
+
   try {
-    await client.post(`${base}/git/refs`, { ref: `refs/heads/${stagingRef}`, sha: input.baseSha });
+    await client.post(`${base}/git/refs`, { ref: `refs/heads/${stagingRef}`, sha: record.tipSha });
     refsCreated.push(stagingRef);
   } catch (error) {
     throw new TreeBuildError(`could not create ${stagingRef}`, record, refsCreated, error);

@@ -59,7 +59,10 @@ export function prepareActions(actions: readonly Action[], world: World, meta: R
           body: meta.get(pr)?.body ?? null,
         }));
         const key = keyOf(action.batchId, action.prs.join('+'), entries.map((e) => e.headSha).join('+'), 'buildBatch');
-        return { key, action, entries };
+        const mainSha = stepped.baseSha ?? world.base.sha;
+        const bottom = stepped.batches[0];
+        const anchorBaseSha = action.base !== mainSha && bottom && bottom.baseSha !== mainSha ? mainSha : undefined;
+        return { key, action, entries, ...(anchorBaseSha ? { anchorBaseSha } : {}) };
       }
       case 'mergeEntry': {
         const ref = stepped.batches.find((b) => b.id === action.batchId)?.ref ?? action.batchId;
@@ -94,7 +97,7 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
     case 'shadow':
       return { status: 'skipped', detail: `shadow: would ${describe(a.would)}` };
     case 'buildBatch':
-      return 'entries' in p ? build(ctx, a, p.entries) : bug(a.kind);
+      return 'entries' in p ? build(ctx, a, p.entries, p.anchorBaseSha) : bug(a.kind);
     case 'mergeEntry':
       return 'expectedBaseSha' in p ? merge(ctx, a, p.expectedBaseSha, p.ref) : bug(a.kind);
     case 'eject': {
@@ -201,7 +204,12 @@ async function postQueueCheck(ctx: ExecuteContext, headSha: string, title: strin
 
 type BuildAction = Extract<Action, { kind: 'buildBatch' }>;
 
-async function build(ctx: ExecuteContext, a: BuildAction, entries: Extract<PreparedAction, { entries: unknown }>['entries']): Promise<ApplyOutcome> {
+async function build(
+  ctx: ExecuteContext,
+  a: BuildAction,
+  entries: Extract<PreparedAction, { entries: unknown }>['entries'],
+  anchorBaseSha?: string,
+): Promise<ApplyOutcome> {
   const missing = entries.find((e) => e.headSha === '');
   if (missing) return { status: 'failed', detail: `#${missing.pr} has no head`, effects: [{ kind: 'abandonBatch', batchId: a.batchId }] };
   const prefix = a.ref.slice(0, a.ref.length - a.batchId.length);
@@ -211,6 +219,7 @@ async function build(ctx: ExecuteContext, a: BuildAction, entries: Extract<Prepa
       repo: ctx.repo,
       batchId: a.batchId,
       baseSha: a.base,
+      ...(anchorBaseSha ? { anchorBaseSha } : {}),
       entries: entries.map((e) => ({ pr: e.pr, headSha: e.headSha, title: e.title, body: e.body })),
       refPrefix: prefix,
       ...(ctx.stagingPrefix ? { stagingPrefix: ctx.stagingPrefix } : {}),

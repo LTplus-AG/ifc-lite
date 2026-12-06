@@ -15,7 +15,8 @@ import { readWorld, type ReadWorldOptions, type ReadWorldResult } from '../../sr
 import type { Journal, LedgerEntry, StatusSnapshot } from '../../src/runtime/state.js';
 import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
 import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
-import { MAIN, T0, admitted, batch, greenRun, memory, pr, world } from '../helpers.js';
+import { failFastPolicy } from '../fixtures/fail-fast-jobs.js';
+import { MAIN, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
 import { MemoryStorage } from './doubles.js';
 import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
@@ -77,6 +78,27 @@ function deps(storage: MemoryStorage, h: ReturnType<typeof harness>, read: TickD
 const merges = (gh: FakeGitHub) => gh.calls('PUT', `${API}/pulls/42/merge`).length;
 
 describe('runTick', () => {
+  it('fails fast on an early real failure: ejects, deletes the ref and cancels its runs; a refused cancel does not fail the tick', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, greenBatchMemory());
+    const h = harness();
+    scriptMerge(h.gh);
+    const tip = batch('b-0001', P).refSha ?? '';
+    h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 77, head_sha: tip, head_branch: 'queue/main/b-0001', status: 'in_progress' }] } });
+    h.gh.on('POST', `${API}/actions/runs/77/cancel`, { status: 403, body: { message: 'Resource not accessible by integration' } });
+    const early = job('Perf ratchet ceilings', 'failure', { failedStep: 'Check ceilings', logExcerpt: 'ceiling exceeded' });
+    const runs = [run(tip, [job(REQUIRED[0], null), job(REQUIRED[1], 'success'), job(REQUIRED[2], null), early], { runId: 77, status: 'in_progress' })];
+    // Fail fast on (whatever the committed policy says) and the kill switch on: classify_unknown's default (pr) applies at once.
+    const { report } = await runTick({ ...deps(storage, h, stubRead(() => ({ policy: failFastPolicy(), prs: [P], runs }))), grokManagerEnabled: false });
+    expect(report.ok).toBe(true);
+    const kinds = report.actions.map((a) => `${a.kind}:${a.status}`);
+    expect(kinds).toEqual(expect.arrayContaining(['eject:done', 'deleteRef:done', 'cancelRuns:failed']));
+    expect(h.gh.calls('POST', `${API}/actions/runs/77/cancel`)).toHaveLength(1);
+    const ledger = storage.data.get('ledger') as Record<string, LedgerEntry>;
+    expect(ledger[`b-0001|-|${tip}|cancelRuns`]).toMatchObject({ status: 'failed' });
+    expect((storage.data.get('memory') as DoMemory).batches).toEqual([]);
+  });
+
   it('merges a green batch and records it', async () => {
     const storage = new MemoryStorage();
     seed(storage, greenBatchMemory());

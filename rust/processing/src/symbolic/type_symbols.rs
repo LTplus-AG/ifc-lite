@@ -5,7 +5,7 @@
 //! Plan symbols held only on a type's `RepresentationMaps` (#8233).
 //!
 //! A product with no symbolic representation of its own inherits the
-//! Plan / Annotation / FootPrint / Axis maps of the `IfcTypeProduct` that
+//! plan-symbol maps (`is_symbolic_representation`) of the `IfcTypeProduct` that
 //! `IfcRelDefinesByType` assigns it. The occurrence's `ObjectPlacement`
 //! composed with the map's `MappingOrigin` places the symbol, in the frame of
 //! the representation's context, the same as an `IfcMappedItem` with an
@@ -15,7 +15,7 @@ use super::items::resolve_mapping_origin;
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
 use super::transform::{compose_transforms, resolve_context_transform, resolve_object_placement};
-use super::representation_walk::{emit_shape_representation, is_symbolic_identifier};
+use super::representation_walk::{emit_shape_representation, is_symbolic_representation};
 use ifc_lite_core::{keyword_eq, slot, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
@@ -79,10 +79,7 @@ pub(super) fn walk_type_representation_maps(
         if shape_rep.ifc_type != IfcType::IfcShapeRepresentation {
             continue;
         }
-        let rep_identifier = shape_rep
-            .string_at(slot::IfcShapeRepresentation::REPRESENTATION_IDENTIFIER)
-            .unwrap_or("");
-        if !is_symbolic_identifier(rep_identifier) {
+        if !is_symbolic_representation(&shape_rep, decoder) {
             continue;
         }
         // As if wrapped in an occurrence representation of the same context
@@ -96,7 +93,6 @@ pub(super) fn walk_type_representation_maps(
         let base = compose_transforms(&compose_transforms(&context, &placement), &origin);
         emit_shape_representation(
             &shape_rep,
-            rep_identifier,
             &base,
             // Fill provenance binds a direct fill to a sole representation.
             true,

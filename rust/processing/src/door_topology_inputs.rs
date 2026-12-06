@@ -123,6 +123,7 @@ impl DoorTopologyInputs {
             }
         }
         self.host_mesh_ids.extend(self.hosts.values().filter_map(unique_id));
+        self.separators.retain(|&id| !declares_wall_finish(id, decoder));
     }
 
     pub(crate) fn collect_curtain_panels(
@@ -212,4 +213,31 @@ pub(super) fn unique_id(ids: &BTreeSet<u32>) -> Option<u32> {
     } else {
         None
     }
+}
+
+/// A separate wall can be explicitly classified as an applied finish.
+/// Unclassified walls and walls designated as partitions still obstruct probes.
+fn declares_wall_finish(id: u32, decoder: &mut EntityDecoder<'_>) -> bool {
+    let Ok(wall) = decoder.decode_by_id(id) else {
+        return false;
+    };
+    if !wall.ifc_type.is_subtype_of(IfcType::IfcWall) {
+        return false;
+    }
+    let Some(object_type) = wall.string_at(ifc_lite_core::slot::IfcObject::OBJECT_TYPE) else {
+        return false;
+    };
+    if !["finish", "lining", "cladding"]
+        .iter()
+        .any(|kind| object_type.trim().eq_ignore_ascii_case(kind))
+    {
+        return false;
+    }
+    // IFC2X3 walls have no PredefinedType. Their ObjectType is the
+    // occurrence-level designation.
+    decoder.attribute_index(wall.ifc_type.as_str(), "PredefinedType")
+        .is_none_or(|index| {
+            wall.get(index).and_then(AttributeValue::as_enum)
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("USERDEFINED"))
+        })
 }

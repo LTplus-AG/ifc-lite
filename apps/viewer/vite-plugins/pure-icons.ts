@@ -19,7 +19,7 @@ export function pureViewerIcons(): Plugin {
       }
       if (!id.includes('~icons/')) return null;
       return {
-        code: code.replace(/\bforwardRef\(/g, '/*@__PURE__*/ forwardRef('),
+        code: code.replace(/(?<!\.)\bforwardRef\(/g, '/*@__PURE__*/ forwardRef('),
         map: null,
         moduleSideEffects: false,
       };

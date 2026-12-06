@@ -22,12 +22,11 @@ export function vendorChunk(id: string): string | undefined {
 
 /**
  * tslib's helpers are shared by eager code (Radix's scroll lock) and by lazy
- * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, the
- * recursive `legacyManualChunk` group puts tslib in whichever vendor chunk
- * reaches it first, and that whole chunk becomes eager: a react bump that
- * re-resolved Radix onto cesium's tslib copy put all of cesium (~4.9 MB) on the
- * eager path. A higher-priority, non-recursive group claims tslib first, so no
- * vendor rides along with it.
+ * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, a vendor
+ * group puts tslib in whichever vendor chunk reaches it first, and that whole
+ * chunk becomes eager: a react bump that re-resolved Radix onto cesium's tslib
+ * copy put all of cesium (~4.9 MB) on the eager path. A higher-priority,
+ * non-recursive group claims tslib first, so no vendor rides along with it.
  */
 export const tslibChunkGroup = {
   name: 'tslib',
@@ -131,7 +130,7 @@ function allowlistGroup(name: string, modules: readonly string[]) {
  * A group claims a module however it is imported, so every member must contain
  * no `import()`, `?worker`/`?url` import or `new URL(...)`: otherwise the group
  * would merge a deferred boundary into every chunk that shares it.
- * src/test/vite-chunks.test.ts checks that each member still exists.
+ * src/test/vite-chunk-allowlists.test.ts checks that each member still exists.
  */
 export const drawingSharedModules = [
   // Eager: tiny runtime helpers shared between boot and lazy drawing/operation chunks.

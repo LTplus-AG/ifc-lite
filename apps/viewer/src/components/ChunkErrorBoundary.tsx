@@ -89,16 +89,7 @@ const CHUNK_LABEL_KEYS = {
   'Structural derivation': 'commandPalette.tool.deriveStructural.label',
   'Viewer help': 'keyboardShortcuts.header.title',
   "What's New tab": 'keyboardShortcuts.tabs.whatsNew',
-  'Room panel': 'workspacePanels.panel.collab',
-  'Changes panel': 'changesPanel.title',
-  'Change sets panel': 'changeSets.panel.title',
-  'Placement panel': 'placementPanel.title',
-  'Model panel': 'modelInspector.panel.title',
   'Hierarchy panel': 'hierarchy.panel.title',
-  'Properties panel': 'properties.panel.title',
-  'Zones panel': 'zonesPanel.header.title',
-  'Cost panel': 'costPanel.title',
-  'Measurements panel': 'measure.panel.title',
   'Settings': 'settings.title',
 } as const satisfies Record<string, TranslationKey>;
 

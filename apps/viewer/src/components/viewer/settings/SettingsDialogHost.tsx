@@ -4,6 +4,8 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { useTranslation } from '@/i18n';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
 import { ensureViewerRuntime } from '@/sdk/extension-host-context';
@@ -22,6 +24,7 @@ const SettingsDialog = lazyChunk(() =>
 
 /** The mounted instance: opens on `openSettings()`, loading the dialog lazily. */
 export function SettingsDialogHost() {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<SettingsSection>(SETTINGS_SECTIONS[0]);
   const mounted = useLatch(open);
@@ -36,7 +39,17 @@ export function SettingsDialogHost() {
   }, []);
   if (!mounted) return null;
   return (
-    <ChunkErrorBoundary label="Settings">
+    <ChunkErrorBoundary
+      label="Settings"
+      renderFallback={(fallback) => (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent aria-describedby={undefined}>
+            <DialogTitle>{t('settings.title')}</DialogTitle>
+            {fallback}
+          </DialogContent>
+        </Dialog>
+      )}
+    >
       <Suspense fallback={null}>
         <SettingsDialog open={open} section={section} onSectionChange={setSection} onOpenChange={setOpen} />
       </Suspense>

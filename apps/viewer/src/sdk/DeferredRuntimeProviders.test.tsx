@@ -10,7 +10,8 @@ import type { BimContext } from '@ifc-lite/sdk';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
 import { cleanup, render, waitFor } from '@/test/render.js';
 
-type LoaderMod = { ViewerRuntimeBoot: (props: { onUpdate: (h: unknown) => void; onBroadcastReady?: () => void }) => null };
+type BroadcastReplay = (data: unknown) => void;
+type LoaderMod = { ViewerRuntimeBoot: (props: { onUpdate: (h: unknown) => void; onBroadcastReady?: (replay: BroadcastReplay) => void }) => null };
 type DeferredProvidersType = ComponentType<{ children: ReactNode; loadRuntime?: () => Promise<LoaderMod> }>;
 
 let DeferredRuntimeProviders: DeferredProvidersType | undefined;
@@ -44,15 +45,19 @@ function fakeHandles(): { bim: BimContext; extensions: ExtensionHostService; rev
 }
 
 function makeFakeBoot(handles = fakeHandles(), onHostBroadcast?: (data: unknown) => void) {
-  return function FakeRuntimeBoot({ onUpdate, onBroadcastReady }: { onUpdate: (h: unknown) => void; onBroadcastReady?: () => void }): null {
+  return function FakeRuntimeBoot({ onUpdate, onBroadcastReady }: { onUpdate: (h: unknown) => void; onBroadcastReady?: (replay: BroadcastReplay) => void }): null {
     useLayoutEffect(() => { onUpdate(handles); }, [onUpdate]);
     useLayoutEffect(() => () => onUpdate(null), [onUpdate]);
     useEffect(() => {
-      if (!onHostBroadcast) { onBroadcastReady?.(); return; }
-      const ch = new BroadcastChannel('ifc-lite');
-      ch.onmessage = (event) => onHostBroadcast(event.data);
-      onBroadcastReady?.();
-      return () => ch.close();
+      let cancelled = false;
+      const ch = onHostBroadcast ? new BroadcastChannel('ifc-lite') : null;
+      if (ch && onHostBroadcast) ch.onmessage = (event) => onHostBroadcast(event.data);
+      if (onBroadcastReady) {
+        queueMicrotask(() => {
+          if (!cancelled) onBroadcastReady((payload) => onHostBroadcast?.(payload));
+        });
+      }
+      return () => { cancelled = true; ch?.close(); };
     }, [onBroadcastReady]);
     return null;
   };
@@ -116,21 +121,35 @@ describe('DeferredRuntimeProviders', () => {
     await waitFor(() => ui.querySelector('[data-mounted="ok"]') !== null, 'lazy child mounts with populated contexts');
   });
 
-  it('buffers multiple BroadcastChannel messages during load and replays them after host listener attaches', async () => {
+  it('ignores non-request BroadcastChannel events and locally replays multiple SdkRequests under StrictMode', async () => {
     assert.ok(DeferredRuntimeProviders);
     const gate = deferred<LoaderMod>();
+    let loads = 0;
     const received: unknown[] = [];
-    render(<DeferredRuntimeProviders loadRuntime={() => gate.promise}><span /></DeferredRuntimeProviders>);
+    render(
+      <StrictMode>
+        <DeferredRuntimeProviders loadRuntime={() => { loads += 1; return gate.promise; }}>
+          <span />
+        </DeferredRuntimeProviders>
+      </StrictMode>,
+    );
 
     const sender = new BroadcastChannel('ifc-lite');
     try {
-      sender.postMessage({ seq: 1 });
-      sender.postMessage({ seq: 2 });
+      sender.postMessage({ type: 'selection:changed', data: [1] });
       await new Promise((r) => setTimeout(r, 20));
+      assert.equal(loads, 0, 'SdkEvent notifications from other tabs must not wake the deferred runtime');
+
+      const req1 = { id: 'r1', namespace: 'viewer', method: 'getSelection', args: [] };
+      const req2 = { id: 'r2', namespace: 'viewer', method: 'getSelection', args: [] };
+      sender.postMessage(req1);
+      sender.postMessage(req2);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(loads, 1);
       assert.deepEqual(received, [], 'host not listening before chunk resolves');
       gate.resolve({ ViewerRuntimeBoot: makeFakeBoot(fakeHandles(), (msg) => received.push(msg)) });
-      await waitFor(() => received.length === 2, 'both buffered messages replayed to ViewerBimHost');
-      assert.deepEqual(received, [{ seq: 1 }, { seq: 2 }]);
+      await waitFor(() => received.length === 2, 'both buffered SdkRequests replayed locally under StrictMode');
+      assert.deepEqual(received, [req1, req2]);
     } finally {
       sender.close();
     }

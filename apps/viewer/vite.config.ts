@@ -196,7 +196,6 @@ const appVersion = viewerPkg.version || rootPkg.version;
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
 
 export default defineConfig(({ mode }) => {
-  const assetsDir = deploymentAssetsDir(process.env.VERCEL_DEPLOYMENT_ID, process.env.VERCEL_SKEW_PROTECTION_ENABLED);
   const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };
   // #7955: `on` (retained preview: the retained module is eager), `lazy`
   // (production opt-in: only a choice and dynamic imports are eager) or off.
@@ -302,7 +301,7 @@ export default defineConfig(({ mode }) => {
   },
   build: {
     target: 'esnext',
-    assetsDir, // #4886
+    assetsDir: deploymentAssetsDir(process.env.VERCEL_DEPLOYMENT_ID, process.env.VERCEL_SKEW_PROTECTION_ENABLED), // #4886
     chunkSizeWarningLimit: 6000,
     // Opt-in production source maps for PostHog error tracking: without them every
     // captured stack frame is minified soup ("Could not find sourcemap for source url").

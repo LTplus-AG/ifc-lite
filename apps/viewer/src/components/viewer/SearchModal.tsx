@@ -31,12 +31,16 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 import type { SearchResult } from '@/lib/search/tier0-scan';
 import { collectSearchResults } from '@/lib/search/collect-results';
 import { pushRecentSearch } from '@/lib/search/recent-searches';
 import { SearchModalText } from './SearchModal.text';
 import { SearchModalFilter } from './SearchModal.filter';
-const NativeLibrarySearch = lazyChunk(() => import('./libraries/NativeLibrarySearch').then(module => ({ default: module.NativeLibrarySearch })));
+const NativeLibrarySearch = lazyChunk(() => Promise.all([
+  import('./libraries/NativeLibrarySearch'),
+  ensureViewerRuntime(),
+]).then(([module]) => ({ default: module.NativeLibrarySearch })));
 
 const DEBOUNCE_MS = 80;
 

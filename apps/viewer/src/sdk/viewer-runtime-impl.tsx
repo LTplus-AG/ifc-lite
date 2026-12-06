@@ -21,7 +21,7 @@ import {
   HAS_CUSTOM_FLAVOR_KEY,
   HAS_INSTALLED_EXTENSIONS_KEY,
 } from './extension-host-context.js';
-import { useBimHost } from './useBimHost.js';
+import { useBimHost, type BroadcastRequestReplay } from './useBimHost.js';
 
 export interface ViewerRuntimeHandles {
   readonly bim: BimContext;
@@ -32,7 +32,7 @@ export interface ViewerRuntimeHandles {
 
 export interface ViewerRuntimeBootProps {
   onUpdate: (handles: ViewerRuntimeHandles | null) => void;
-  onBroadcastReady?: () => void;
+  onBroadcastReady?: (replay: BroadcastRequestReplay) => void;
 }
 
 function recordStorageHint(key: string, active: boolean): void {
@@ -69,6 +69,7 @@ export function useExtensionHostLifecycle(
       setRevision((n) => n + 1);
     });
     const unsubscribeFlavors = trackStorageHints ? service.flavors.onChange(syncFlavorFlag) : () => {};
+    syncFlag();
     syncFlavorFlag();
 
     if (isSafeMode()) {

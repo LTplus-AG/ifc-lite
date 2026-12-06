@@ -37,9 +37,10 @@ export function usePrivacyDisclosure(options: { standalone?: boolean } = {}): vo
   const standalone = options.standalone === true;
   const host = useOptionalExtensionHost();
   const runtimePresent = useViewerRuntimePresent();
+  const ready = Boolean(host) || runtimePresent || standalone;
   const { t } = useTranslation();
   useEffect(() => {
-    if (!isFeatureEnabled('privacy.notice') || (!host && !runtimePresent && !standalone)) return;
+    if (!isFeatureEnabled('privacy.notice') || !ready) return;
     if (typeof window === 'undefined') return;
     if (isPrivacyNoticeShown()) return;
     // Defer slightly so the toast doesn't fight with the splash UI.
@@ -61,5 +62,5 @@ export function usePrivacyDisclosure(options: { standalone?: boolean } = {}): vo
       window.clearTimeout(handle);
       if (marking !== undefined) window.clearTimeout(marking);
     };
-  }, [host, runtimePresent, t, standalone]);
+  }, [ready, t, standalone]);
 }

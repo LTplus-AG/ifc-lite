@@ -26,10 +26,15 @@ import {
   ViewerRuntimePresentContext,
   registerViewerRuntimeActivator,
 } from './extension-host-context.js';
+import type { BroadcastRequestReplay } from './useBimHost.js';
 import type { ViewerRuntimeBootProps, ViewerRuntimeHandles } from './viewer-runtime-impl.js';
 
 const BROADCAST_CHANNEL = 'ifc-lite';
 const EXTENSION_IDB_NAMES = new Set(['ifc-lite-extensions', 'ifc-lite-flavors']);
+
+function isSdkRequest(data: unknown): boolean {
+  return Boolean(data && typeof data === 'object' && 'id' in data && 'namespace' in data && 'method' in data);
+}
 
 type ViewerRuntimeBootComponent = (props: ViewerRuntimeBootProps) => null;
 export type ViewerRuntimeLoader = () => Promise<{ ViewerRuntimeBoot: ViewerRuntimeBootComponent }>;
@@ -65,7 +70,7 @@ function browserNeedsExtensionRuntime(): boolean {
 
 function storageHintsUnset(): boolean {
   return readStorageHint(HAS_INSTALLED_EXTENSIONS_KEY) === null
-    && readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === null;
+    || readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === null;
 }
 
 export function DeferredRuntimeProviders({
@@ -89,19 +94,12 @@ export function DeferredRuntimeProviders({
     setHandles(next);
   }, []);
 
-  const handleBroadcastReady = useCallback(() => {
+  const handleBroadcastReady = useCallback((replay: BroadcastRequestReplay) => {
     broadcastReadyRef.current = true;
     probeChannelRef.current?.close();
     probeChannelRef.current = null;
     const queued = queuedMessagesRef.current.splice(0);
-    if (queued.length === 0 || typeof BroadcastChannel === 'undefined') return;
-    try {
-      const relay = new BroadcastChannel(BROADCAST_CHANNEL);
-      for (const payload of queued) relay.postMessage(payload);
-      relay.close();
-    } catch (error) {
-      console.warn('[DeferredRuntimeProviders] Failed to forward queued BroadcastChannel messages:', error);
-    }
+    for (const payload of queued) replay(payload);
   }, []);
 
   const startLoad = useCallback(() => {
@@ -180,8 +178,12 @@ export function DeferredRuntimeProviders({
         if (dbs.some((db) => db.name && EXTENSION_IDB_NAMES.has(db.name))) {
           startLoad();
         } else {
-          writeStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, '0');
-          writeStorageHint(HAS_CUSTOM_FLAVOR_KEY, '0');
+          if (readStorageHint(HAS_INSTALLED_EXTENSIONS_KEY) === null) {
+            writeStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, '0');
+          }
+          if (readStorageHint(HAS_CUSTOM_FLAVOR_KEY) === null) {
+            writeStorageHint(HAS_CUSTOM_FLAVOR_KEY, '0');
+          }
         }
       }).catch((error: unknown) => {
         console.warn('[DeferredRuntimeProviders] Could not inspect IndexedDB extension stores:', error);
@@ -192,6 +194,7 @@ export function DeferredRuntimeProviders({
       try {
         const channel = new BroadcastChannel(BROADCAST_CHANNEL);
         channel.onmessage = (event) => {
+          if (!isSdkRequest(event.data)) return;
           queuedMessagesRef.current.push(event.data);
           startLoad();
         };

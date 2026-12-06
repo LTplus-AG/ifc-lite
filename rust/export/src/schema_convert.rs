@@ -219,6 +219,8 @@ pub fn convert_step_line(
     if cfrom == cto {
         return Ok(line.to_string());
     }
+    let tessellated = checks.as_deref().and_then(|c| c.tessellation.apply(express_id, line)); // #12565: a face set, a resource it consumed, or the representation naming it
+    let line = match &tessellated { Some(crate::schema_tessellation::Applied::Done(done)) => return Ok(done.clone()), Some(crate::schema_tessellation::Applied::Retyped(text)) => text.as_str(), None => line };
     if !(match checks.as_deref_mut() { Some(c) => c.boundaries.apply(express_id, line, cfrom, cto, &mut c.attribute_values_dropped), None => crate::schema_space_boundary::SpaceBoundaryElements::default().apply(express_id, line, cfrom, cto, &mut 0) }) { return Ok(String::new()); }
     // #12611: an indexed poly curve written as a polyline, or its point list omitted.
     match checks.as_deref().and_then(|c| c.indexed_curves.apply(express_id)) {
@@ -393,7 +395,6 @@ pub fn needs_conversion(from: &str, to: &str) -> bool {
 #[cfg(test)]
 #[path = "schema_convert_tests.rs"]
 mod tests;
-
 #[cfg(test)]
 #[path = "schema_registry_tests.rs"]
 mod registry_tests;

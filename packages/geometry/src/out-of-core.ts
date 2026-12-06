@@ -272,6 +272,9 @@ export function installSparseIds(
       if (len > maxChunk) {
         flush();
         const big = source.read(start, len);
+        if (big.byteLength !== len) {
+          throw new RangeError(`Sparse record #${id} at ${start}+${len} out of bounds (read ${big.byteLength} bytes)`);
+        }
         const ft0 = performance.now();
         installChunk(api, Uint32Array.of(id, 0, big.byteLength), big);
         flushMs += performance.now() - ft0;
@@ -288,6 +291,9 @@ export function installSparseIds(
         const bytes = source.read(start, len);
         buf.chunk.set(bytes, chunkPos);
         actualLen = bytes.byteLength;
+      }
+      if (actualLen !== len) {
+        throw new RangeError(`Sparse record #${id} at ${start}+${len} out of bounds (read ${actualLen} bytes)`);
       }
       const o = spanCount * 3;
       buf.spans[o] = id;

@@ -19,7 +19,7 @@
  */
 
 import type { GeometryWorkerSetSparseSourceMessage, WorkerSparseStats } from './geometry-worker-sparse.js';
-import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlag } from './perf-flags.js';
+import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlagForSize } from './perf-flags.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 
 interface SparseFacts { preamble: Uint8Array; inverseTargets: Uint32Array; inverseReferrers: Uint32Array }
@@ -69,7 +69,7 @@ export class SparsePool {
   constructor(
     private readonly sharedBuffer: SharedArrayBuffer,
     private readonly host: SparsePoolHost,
-    private readonly budgetBytes = readOutOfCoreBudgetBytes(),
+    private readonly budgetBytes = readOutOfCoreBudgetBytes(sharedBuffer.byteLength),
   ) {}
 
   /** The shared index columns: the workers look ids up in them from JS and never build an index inside wasm. */
@@ -162,7 +162,7 @@ export class SparsePool {
  */
 export function sparsePoolFor(sharedBuffer: SharedArrayBuffer, host: SparsePoolHost, options?: Pick<ProcessParallelOptions, 'mergeLayers' | 'globalInstancing' | 'outOfCore'>): SparsePool | null {
   delete (globalThis as { __IFC_LITE_OOC_STATS__?: OutOfCoreStats }).__IFC_LITE_OOC_STATS__; // never an earlier load's
-  if (!(options?.outOfCore ?? readOutOfCoreFlag()) || inSmallFileTier(sharedBuffer.byteLength)) return null;
+  if (!(options?.outOfCore ?? readOutOfCoreFlagForSize(sharedBuffer.byteLength)) || inSmallFileTier(sharedBuffer.byteLength)) return null;
   const blocker = options?.mergeLayers === true ? 'merged material layers' : (options?.globalInstancing ?? globalInstancingApplies(sharedBuffer.byteLength)) ? 'the global instance plan' : null;
   if (blocker !== null) {
     console.warn(`[stream][ooc] whole-file path: out-of-core ingest does not support ${blocker}`);

@@ -111,6 +111,12 @@ pub mod document;
 /// Measurement-only CSG corpus capture (off-by-default `csg_capture` feature).
 #[cfg(feature = "csg_capture")]
 pub mod csg_capture;
+/// Measurement-only per-geometry-class CPU timing telemetry (off-by-default `class_timings` feature).
+#[cfg(feature = "class_timings")]
+pub mod class_timings;
+/// Measurement-only compact GPU parametric descriptor + CPU oracle capture.
+#[cfg(feature = "gpu_parametric_capture")]
+pub mod gpu_parametric;
 /// Deterministic near-coplanar facet weld for faceted-BREP host meshes.
 /// Corrects f32 import jitter (~0.09°) so authored-coplanar roof slope facets
 /// are EXACTLY coplanar before the exact-kernel opening cut (issue #1007).

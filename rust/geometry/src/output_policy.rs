@@ -42,6 +42,8 @@ pub const BUILD_FEATURES: &[(&str, bool)] = &[
     ("test-support", cfg!(feature = "test-support")),
     ("csg_topology_gate", cfg!(feature = "csg_topology_gate")),
     ("csg_manifold_gate", cfg!(feature = "csg_manifold_gate")),
+    ("class_timings", cfg!(feature = "class_timings")),
+    ("gpu_parametric_capture", cfg!(feature = "gpu_parametric_capture")),
 ];
 
 /// The effective value of every process-global geometry output knob.

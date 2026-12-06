@@ -75,7 +75,11 @@ pub(super) fn emit_body(
     }
     let mut normals = body.normals;
     if body.mesh.normals.len() != body.mesh.positions.len() {
+        #[cfg(feature = "class-timings")]
+        let t_n = std::time::Instant::now();
         calculate_normals(&mut body.mesh);
+        #[cfg(feature = "class-timings")]
+        ifc_lite_geometry::class_timings::record_normals(t_n.elapsed().as_nanos() as u64);
         normals = NormalProvenance::RecomputedMissing;
     }
     if let HashPolicy::Fallback(verdict) = body.hash {

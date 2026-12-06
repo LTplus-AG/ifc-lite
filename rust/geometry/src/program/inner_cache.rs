@@ -80,7 +80,12 @@ impl CacheControl {
         decoder: &mut EntityDecoder) -> std::result::Result<CacheReply, ProgramError> {
         match &mut self.state {
             State::Begin => {
-                return Ok(CacheReply::Begin(router.admit_item_cache(item, decoder, self.offset)));
+                #[cfg(feature = "class_timings")]
+                let t_c = std::time::Instant::now();
+                let res = router.admit_item_cache(item, decoder, self.offset);
+                #[cfg(feature = "class_timings")]
+                crate::class_timings::record_cache_admit(matches!(res, Ok(CacheAdmission::Hit(_))), t_c.elapsed().as_nanos() as u64);
+                return Ok(CacheReply::Begin(res));
             }
             State::Child(_, control) => {
                 return control.execute(item, router, decoder).map(CacheReply::Item);
@@ -90,7 +95,11 @@ impl CacheControl {
         match std::mem::replace(&mut self.state, State::Taken) {
             State::Hash(context, mesh) => {
                 self.state = State::Publishing(context);
+                #[cfg(feature = "class_timings")]
+                let t_h = std::time::Instant::now();
                 let rep = direct_rep_identity(&mesh);
+                #[cfg(feature = "class_timings")]
+                crate::class_timings::record_cache_hash(t_h.elapsed().as_nanos() as u64);
                 Ok(CacheReply::Hash(mesh, rep))
             }
             other => {

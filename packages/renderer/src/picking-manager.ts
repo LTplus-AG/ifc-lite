@@ -126,8 +126,8 @@ export class PickingManager {
     private pickRoute(options?: PickOptions): PickRoute {
         // Textured draws also keep separate GPU buffers and need pick-mesh hydration.
         if (this.scene.getBatchedMeshes().length === 0 && this.scene.getTexturedMeshes().length === 0) return 'gpu';
-        // No CPU pieces to hydrate from: only the batches themselves can answer.
-        if (this.scene.isGeometryDataReleased()) return 'lanes';
+        // No CPU pieces to hydrate from (or GPU-tessellated batches present): only the batches themselves can answer.
+        if (this.scene.isGeometryDataReleased() || this.scene.hasGpuTessellatedBatches?.()) return 'lanes';
         const plan = planPickMeshHydration(this.scene, options);
         if (plan.overBudget) return 'lanes';
         return hydratePickMeshes(this.scene, plan, this.createMeshFromDataFn) ? 'gpu' : 'cpu';

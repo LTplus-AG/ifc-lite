@@ -32,3 +32,31 @@ pub(crate) enum Constructor {
     FaceSurface(StructuralFacePlan),
     LinearExtrusionSurface(LinearExtrusionSurfacePlan),
 }
+
+#[cfg(feature = "class_timings")]
+impl Constructor {
+    pub(crate) fn geom_class(&self) -> crate::class_timings::GeomClass {
+        use crate::class_timings::GeomClass;
+        match self {
+            Self::Empty => GeomClass::Empty,
+            Self::Extrusion(_) => GeomClass::Extrusion,
+            Self::TaperedExtrusion(_) => GeomClass::TaperedExtrusion,
+            Self::Revolved(_) => GeomClass::Revolved,
+            Self::SweptDisk(_) => GeomClass::SweptDisk,
+            Self::SweptArea(_) => GeomClass::SweptArea,
+            Self::Block(_) => GeomClass::Block,
+            Self::Sphere(_) => GeomClass::Sphere,
+            Self::Triangles(_) => GeomClass::Triangles,
+            Self::Polygons(_) => GeomClass::Polygons,
+            Self::FacetedBrep(_) => GeomClass::FacetedBrep,
+            Self::SectionedSolid(_) => GeomClass::SectionedSolid,
+            Self::AdvancedBrep(_) => GeomClass::AdvancedBrep,
+            Self::BSplineSurface(_) => GeomClass::BSplineSurface,
+            Self::SurfaceModel(_) => GeomClass::SurfaceModel,
+            Self::Alignment(_) => GeomClass::Alignment,
+            Self::Edge(_) => GeomClass::Edge,
+            Self::FaceSurface(_) => GeomClass::FaceSurface,
+            Self::LinearExtrusionSurface(_) => GeomClass::LinearExtrusionSurface,
+        }
+    }
+}

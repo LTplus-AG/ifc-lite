@@ -45,4 +45,21 @@ describe('runOrDeferWebglRelease', () => {
     await new Promise((r) => setTimeout(r, 90));
     assert.equal(calls, 1);
   });
+
+  it('stays deferred across long loads (> 3 s) and releases once loading settles', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    useViewerStore.getState().setLoading(true);
+    let calls = 0;
+    runOrDeferWebglRelease(() => { calls++; });
+
+    t.mock.timers.tick(10_000);
+    assert.equal(calls, 0, 'must not force WebGL context loss mid-load on models taking > 3 s');
+
+    useViewerStore.getState().setLoading(false);
+    t.mock.timers.tick(49);
+    assert.equal(calls, 0, 'must wait for the settle window after loading clears');
+
+    t.mock.timers.tick(1);
+    assert.equal(calls, 1, 'must release once loading finishes and settles');
+  });
 });

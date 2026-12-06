@@ -265,8 +265,18 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(classifyGpuEquivalence(mTinyClosed, tinyRef, 1).route, 'gpu');
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(tinyOpen.vf, tinyOpen.idx, 0, tinyOpen.idx.length), tinyRef, 1).route, 'cpu-fallback');
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(tinyInv.vf, tinyInv.idx, 0, tinyInv.idx.length), tinyRef, 1).report.normalOrientationOk, false);
-    const nm = makeBoxPackedMesh(1, 2, 3, 42, { addNonManifoldTri: true });
-    assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(nm.vf, nm.idx, 0, nm.idx.length), { ...BOX_CPU_REF, openEdges: 10 }, 10).report.watertightOk, false);
+    // 1e-7-unit rectangle extruded 1e-7 units has |u x v|^2 ~ 1e-28: scale-relative degeneracy check must keep all 12 triangles and accept matching mesh.
+    const nanoPack = packParametricExtrusions([{ entityId: 42, kind: ParametricProfileKind.Rectangle, params: [1e-7, 1e-7], depth: 1e-7, transform: IDENTITY_3X4 }]);
+    assert.equal(nanoPack.count, 1);
+    const nanoEval = evalPackedFastExtrusionsOnCpu(nanoPack);
+    const mNano = measurePackedGpuMesh(nanoEval.vf, nanoEval.idx, 0, nanoEval.idx.length);
+    assert.equal(mNano.nonDegenerateTris, 12); assert.equal(mNano.openEdges, 0); assert.equal(mNano.nonManifoldEdges, 0);
+    const nanoRef: CpuReferenceMetrics = { bboxMin: [-5e-8, -5e-8, 0], bboxMax: [5e-8, 5e-8, 1e-7], signedVolume: 1e-21, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 24, triangleCount: 12 };
+    assert.equal(classifyGpuEquivalence(mNano, nanoRef, 1e-7).route, 'gpu');
+    assert.equal(classifyGpuEquivalence({ ...mNano, signedVolume: -mNano.signedVolume }, nanoRef, 1e-7).report.normalOrientationOk, false);
+    const nm = makeBoxPackedMesh(1, 2, 3, 42, { addNonManifoldTri: true }), nmM = measurePackedGpuMesh(nm.vf, nm.idx, 0, nm.idx.length);
+    assert.ok(nmM.nonManifoldEdges > 0);
+    assert.equal(classifyGpuEquivalence(nmM, { ...BOX_CPU_REF, openEdges: nmM.openEdges }, 10).report.watertightOk, false);
     const flippedN = makeBoxPackedMesh(1, 2, 3, 42, { flipNormals: true });
     assert.equal(classifyGpuEquivalence(measurePackedGpuMesh(flippedN.vf, flippedN.idx, 0, flippedN.idx.length), BOX_CPU_REF, 10).report.normalOrientationOk, false);
     const invWind = makeBoxPackedMesh(1, 2, 3, 42, { flipWinding: true, flipNormals: true }), mInv = measurePackedGpuMesh(invWind.vf, invWind.idx, 0, invWind.idx.length);
@@ -304,6 +314,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const halfSquareM = measurePackedGpuMesh(halfSquareV, new Uint32Array([0, 1, 2]), 0, 3);
     const fullSquareRef: CpuReferenceMetrics = { bboxMin: [0, 0, 0], bboxMax: [1, 1, 0], signedVolume: 0, openEdges: 4, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 4, triangleCount: 2 };
     assert.equal(classifyGpuEquivalence(halfSquareM, fullSquareRef, 10).report.watertightOk, false);
+    // Closed GPU box (openEdges=0, 12 tris) against closed box + distinct planar triangle (openEdges=3, 13 tris, same volume/bbox) must fail watertightOk.
+    assert.equal(classifyGpuEquivalence(mOk, { ...BOX_CPU_REF, openEdges: 3, triangleCount: 13 }, 10).report.watertightOk, false);
   });
 
   it('handles origin passthrough, required modelSize, async/readback failures, and corrupt spans in readbackBatchAsMeshData', async () => {

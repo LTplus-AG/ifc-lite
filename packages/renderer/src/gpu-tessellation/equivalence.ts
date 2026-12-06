@@ -66,7 +66,9 @@ export function measurePackedGpuMesh(
     const cx = vertexFloats[o2]!, cy = vertexFloats[o2 + 1]!, cz = vertexFloats[o2 + 2]!;
     const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    if (nx * nx + ny * ny + nz * nz <= 1e-24) continue;
+    const uSq = ux * ux + uy * uy + uz * uz, vSq = vx * vx + vy * vy + vz * vz;
+    const nSq = nx * nx + ny * ny + nz * nz;
+    if (!(nSq > uSq * vSq * 1e-24) || !Number.isFinite(nSq)) continue;
     activeTris.push([i0, i1, i2]);
     for (const [px, py, pz] of [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] as const) {
       if (px < mnX) mnX = px; if (px > mxX) mxX = px;
@@ -80,7 +82,7 @@ export function measurePackedGpuMesh(
 
   const rx = (mnX + mxX) * 0.5, ry = (mnY + mxY) * 0.5, rz = (mnZ + mxZ) * 0.5;
   const diag = Math.hypot(mxX - mnX, mxY - mnY, mxZ - mnZ);
-  const weldTol = Math.min(WELD_TOL, Math.max(diag * 1e-4, 1e-9));
+  const weldTol = diag > 0 ? Math.min(WELD_TOL, Math.max(diag * 1e-4, Number.MIN_VALUE)) : WELD_TOL;
   let sixVol = 0, alignedArea = 0, totalArea = 0, collapsedWeldedTris = 0;
   const vertKeyMap = new Map<string, number>();
   const vertIdOf = (vIdx: number): number => {
@@ -104,7 +106,7 @@ export function measurePackedGpuMesh(
     const fy = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
     const fz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     const area2 = Math.hypot(fx, fy, fz);
-    if (area2 > 1e-18) {
+    if (area2 > 0) {
       totalArea += area2;
       const avgNx = vertexFloats[o0 + 3]! + vertexFloats[o1 + 3]! + vertexFloats[o2 + 3]!;
       const avgNy = vertexFloats[o0 + 4]! + vertexFloats[o1 + 4]! + vertexFloats[o2 + 4]!;
@@ -164,7 +166,8 @@ export function checkMeshEquivalence(
   }
 
   const watertightOk = gpu.nonManifoldEdges <= cpu.nonManifoldEdges
-    && (cpu.openEdges === 0 ? gpu.openEdges === 0 : (Math.abs(cpu.signedVolume) > 0 ? gpu.openEdges <= cpu.openEdges : gpu.openEdges === cpu.openEdges && gpu.nonDegenerateTris >= cpu.triangleCount));
+    && gpu.openEdges === cpu.openEdges
+    && (cpu.openEdges === 0 || gpu.nonDegenerateTris >= cpu.triangleCount);
   if (!watertightOk) reasons.push(`watertightness mismatch: gpu(${gpu.openEdges}/${gpu.nonManifoldEdges}) vs cpu(${cpu.openEdges}/${cpu.nonManifoldEdges})`);
 
   const signOk = Number.isFinite(gpu.signedVolume) && Number.isFinite(cpu.signedVolume)

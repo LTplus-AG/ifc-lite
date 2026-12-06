@@ -576,3 +576,75 @@ describe('HiddenLineClassifier transition point (bisected, not half a sample)', 
     },
   );
 });
+
+describe('HiddenLineClassifier raster pixel size on a long drawing (issue #12711)', () => {
+  /**
+   * A 100 m x 3 m elevation: a near wall (view depth 5) covers x in [0, 50];
+   * a far edge (view depth 7) runs up at x = 50.04, 4 cm clear of the wall's
+   * end, so nothing hides it. A raster of 1024 px on the longest axis makes a
+   * pixel about 98 mm here, and the edge samples the pixel whose centre lies
+   * inside the wall. A pixel bounded in model units resolves the gap.
+   */
+  const bounds = { min: { x: 0, y: 0 }, max: { x: 100, y: 3 } };
+  const wall: MeshData = {
+    expressId: 1,
+    positions: new Float32Array([0, 0, -5, 50, 0, -5, 50, 3, -5, 0, 3, -5]),
+    normals: new Float32Array(12),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    color: [1, 1, 1, 1],
+  };
+  const edge = (x: number): DrawingLine => ({
+    line: { start: { x, y: 0.5 }, end: { x, y: 2.5 } },
+    category: 'projection',
+    visibility: 'visible',
+    entityId: 2,
+    ifcType: 'IfcWindow',
+    modelIndex: 0,
+    depth: 7,
+  });
+
+  it('keeps an edge 4 cm clear of a near wall visible', () => {
+    const classifier = new HiddenLineClassifier();
+    classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    expect(classifier.classifyLines([edge(50.04)])[0].overallVisibility).toBe('visible');
+  });
+
+  it('still hides an edge 4 cm inside the wall', () => {
+    const classifier = new HiddenLineClassifier();
+    classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    expect(classifier.classifyLines([edge(49.96)])[0].overallVisibility).toBe('hidden');
+  });
+});
+
+describe('depth raster size (issue #12711)', () => {
+  const sizing = { resolution: 1024, maxPixelSize: 0.03, maxPixels: 2 * 1024 * 1024 };
+  // The raster is the classifier's own state: read it through the classifier,
+  // which exists on main, not through a helper this change introduces.
+  const rasterSize = (w: number, h: number, options: object = sizing) => {
+    const classifier = new HiddenLineClassifier(options);
+    classifier.beginDepthBuffer({ min: { x: 0, y: 0 }, max: { x: w, y: h } });
+    const { width, height } = (classifier as unknown as { raster: { width: number; height: number } }).raster;
+    return { width, height };
+  };
+
+  it('keeps 1024 px on a drawing whose pixels are already under the size', () => {
+    expect(rasterSize(18, 7.3)).toEqual({ width: 1024, height: 415 });
+    expect(rasterSize(7.3, 18)).toEqual({ width: 415, height: 1024 });
+  });
+
+  it('adds pixels so none is larger than maxPixelSize', () => {
+    expect(rasterSize(75, 15.6)).toEqual({ width: 2500, height: 520 });
+  });
+
+  it('caps the total at maxPixels, never below resolution', () => {
+    const { width, height } = rasterSize(300, 100);
+    expect(width * height).toBeLessThanOrEqual(sizing.maxPixels);
+    expect(width).toBe(Math.floor(Math.sqrt(sizing.maxPixels * 3)));
+    expect(rasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
+  });
+
+  it('caps the total when the short axis rounds to one pixel', () => {
+    const options = { resolution: 16, maxPixelSize: 0.03, maxPixels: 1000 };
+    expect(rasterSize(1000, 0.1, options)).toEqual({ width: 1000, height: 1 });
+  });
+});

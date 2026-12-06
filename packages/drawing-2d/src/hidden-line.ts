@@ -47,16 +47,29 @@ export interface VisibilityResult {
 }
 
 export interface HiddenLineOptions {
-  /** Resolution of depth buffer (pixels on longest axis) */
+  /** Minimum depth-buffer pixels on the longest axis */
   resolution: number;
+  /**
+   * Largest depth-buffer pixel, in model units (metres for ifc-lite meshes).
+   * A drawing longer than `resolution * maxPixelSize` gets more pixels than
+   * `resolution`, up to `maxPixels`. 0 disables it.
+   */
+  maxPixelSize?: number;
+  /** Cap on depth-buffer pixels (width x height) that `maxPixelSize` may add. 0 disables it. */
+  maxPixels?: number;
   /** Number of samples along each line for visibility testing */
   samplesPerLine: number;
   /** Depth bias to avoid z-fighting */
   depthBias: number;
 }
 
-const DEFAULT_OPTIONS: HiddenLineOptions = {
+const DEFAULT_OPTIONS: Required<HiddenLineOptions> = {
   resolution: 1024,
+  // 30 mm (0.3 mm on paper at 1:100) and twice the pixels of a square
+  // 1024 x 1024 buffer: measured on the duplex, FZK-Haus and BIMcollab ARC
+  // elevations in issue #12711. A drawing up to 30.72 m long keeps 1024 px.
+  maxPixelSize: 0.03,
+  maxPixels: 2 * 1024 * 1024,
   samplesPerLine: 10,
   depthBias: 0.001,
 };
@@ -90,7 +103,7 @@ function lineDepthAt(line: DrawingLine): (t: number) => number {
 // ═══════════════════════════════════════════════════════════════════════════
 
 export class HiddenLineClassifier {
-  private options: HiddenLineOptions;
+  private options: Required<HiddenLineOptions>;
 
   /** Null after build when no occluder rasterized: everything is visible. */
   private raster: DepthRaster | null = null;
@@ -125,7 +138,7 @@ export class HiddenLineClassifier {
       meshes,
       plane,
       occluderDepth,
-      this.options.resolution,
+      this.options,
       this.options.depthBias,
       bounds,
     );
@@ -138,7 +151,7 @@ export class HiddenLineClassifier {
    * {@link buildDepthBuffer} over the concatenated batches.
    */
   beginDepthBuffer(bounds: Bounds2D): void {
-    this.raster = createDepthRaster(bounds, this.options.resolution);
+    this.raster = createDepthRaster(bounds, this.options);
     this.built = true;
   }
 

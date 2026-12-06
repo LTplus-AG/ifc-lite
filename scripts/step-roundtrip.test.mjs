@@ -68,9 +68,12 @@ test('opaque extra sections, malformed framing and duplicate IDs cannot disappea
   for (const bad of [
     step('#1=A($);#1=A($);'),
     step('#1=A($)'),
+    Buffer.from('not STEP'),
     Buffer.from(valid.toString().replace('END-ISO', 'DATA;#2=A(*);ENDSEC;END-ISO')),
   ]) {
     assert.notEqual(compareStep(bad, valid).status, 'pass');
+    // Identical malformed or duplicate-ID inputs must not short-circuit to pass.
+    assert.equal(compareStep(bad, Buffer.from(bad)).status, 'inconclusive');
   }
 });
 

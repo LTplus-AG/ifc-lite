@@ -45,7 +45,8 @@ export async function exportChangedModelToStep(
   const serialized = prepareAppearanceSerialization(modelId, dataStore, view);
   const exporter = new StepExporter(dataStore, viewerDrawingAnnotations(modelId, dataStore, serialized.view));
   const preserveSource = invocation.schema === dataStore.schemaVersion
-    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState));
+    && !(invocation.scheduleState && hasScheduleChangesForModel(modelId, invocation.scheduleState))
+    ? 'prefer' : false;
   const result = await exporter.exportAsync({
     schema: invocation.schema,
     includeGeometry: true,
@@ -53,8 +54,8 @@ export async function exportChangedModelToStep(
     visibleOnly: false,
     georefMutations: invocation.georefMutations,
     preserveSource,
-    description: preserveSource ? undefined : invocation.description,
-    application: preserveSource ? undefined : 'ifc-lite',
+    description: invocation.description,
+    application: 'ifc-lite',
   });
 
   let content: string | Uint8Array = result.content;

@@ -36,9 +36,13 @@ export async function exportModelStep(input: {
   const view = portable ? portable.mutationView : input.mutationView;
   const serialized = prepareAppearanceSerialization(modelId, dataStore, options.applyMutations !== false ? view : undefined);
   const toSourceId = (id: number) => portable ? portable.toSourceIds(new Set([id]))?.values().next().value : id;
-  const result = await new StepExporter(dataStore, options.applyMutations === false ? serialized.view : viewerDrawingAnnotations(modelId, dataStore, serialized.view, toSourceId)).exportAsync({
+  const effectiveView = options.applyMutations === false
+    ? serialized.view
+    : viewerDrawingAnnotations(modelId, dataStore, serialized.view, toSourceId);
+  const preserveSource = options.preserveSource && !spliceSchedule && !input.section ? options.preserveSource : false;
+  const result = await new StepExporter(dataStore, effectiveView).exportAsync({
     ...options,
-    preserveSource: options.preserveSource && !spliceSchedule && !input.section,
+    preserveSource,
     hiddenEntityIds: portable ? portable.toSourceIds(options.hiddenEntityIds) ?? undefined : options.hiddenEntityIds,
     isolatedEntityIds: portable ? portable.toSourceIds(options.isolatedEntityIds) : options.isolatedEntityIds,
   });

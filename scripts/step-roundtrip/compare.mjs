@@ -52,11 +52,15 @@ function compareRecords(left, right, allowRenumbering) {
  * This conservative rule catches order churn and avoids guessing slot types.
  */
 export function compareStep(before, after, { allowRenumbering = true } = {}) {
-  if (before.byteLength === after.byteLength && Buffer.compare(before, after) === 0) {
-    return { status: 'pass', bytesIdentical: true, headerEqual: true, correspondence: 'identical bytes' };
-  }
   try {
     const left = indexStep(byteView(before));
+    const bytesIdentical = before.byteLength === after.byteLength && Buffer.compare(before, after) === 0;
+    if (bytesIdentical) {
+      if (left.duplicateIds.size) {
+        return { status: 'inconclusive', cause: 'duplicate instance IDs', bytesIdentical: true, headerEqual: true };
+      }
+      return { status: 'pass', bytesIdentical: true, headerEqual: true, correspondence: 'identical bytes' };
+    }
     const right = indexStep(byteView(after));
     const headerEqual = equal(left.headers, right.headers);
     const result = left.schema === right.schema

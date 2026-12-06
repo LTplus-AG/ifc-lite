@@ -362,4 +362,23 @@ describe('whole-source STEP saves', () => {
     expect(readLabel(20)).toBe('After');
     expect(readLabel(21)).toBe('Before');
   });
+
+  it('preserveSource: prefer keeps source bytes when eligible and applies fallback header on rewrite', async () => {
+    const original = source('#20');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(original)), { deferPropertyAtomIndex: true });
+    const text = (r: { content: Uint8Array }) => Buffer.from(r.content).toString('utf8');
+    expect(text(new StepExporter(store).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback', application: 'ifc-lite' }))).toBe(original);
+    expect(text(new StepExporter(store).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback', author: 'Explicit Author' }))).toContain('Explicit Author');
+
+    const sharedStore = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(source('#20,#21'))), { deferPropertyAtomIndex: true });
+    const sharedView = new MutablePropertyView(null, 'prefer-shared');
+    sharedView.setOnDemandExtractor((id) => extractPropertiesOnDemand(sharedStore, id));
+    sharedView.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
+    expect(text(new StepExporter(sharedStore, sharedView).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback on shared pset', application: 'ifc-lite' }))).toContain('Fallback on shared pset');
+
+    const newPropView = new MutablePropertyView(null, 'prefer-new');
+    newPropView.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    newPropView.setProperty(20, 'Pset_New', 'Added', '1', PropertyValueType.Label);
+    expect(text(new StepExporter(store, newPropView).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback on new property', application: 'ifc-lite' }))).toContain('Fallback on new property');
+  });
 });

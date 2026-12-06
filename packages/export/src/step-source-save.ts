@@ -21,14 +21,16 @@ export function trySourceSave(
   view: MutablePropertyView | null,
   options: StepExportOptions,
 ): StepExportResult | undefined {
+  const prefer = options.preserveSource === 'prefer';
   if (!options.preserveSource || options.schema !== store.schemaVersion || options.schema === 'IFC5'
     || options.visibleOnly || options.subsetEntityIds || options.deltaOnly
     || options.includeGeometry === false || options.includeProperties === false
     || options.includeQuantities === false || options.includeRelationships === false
     || options.normalizeMapGeometry || options.normalizeMapUnitsToMetres || options.normalizeVerticalDatumToEgm2008
-    || options.description !== undefined || options.author !== undefined || options.organization !== undefined
+    || (!prefer && (options.description !== undefined || options.application !== undefined))
+    || options.author !== undefined || options.organization !== undefined
     || options.authorization !== undefined || options.originatingSystem !== undefined
-    || options.application !== undefined || options.filename !== undefined) {
+    || options.filename !== undefined) {
     return undefined;
   }
   const applyMutations = options.applyMutations !== false;

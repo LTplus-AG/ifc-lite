@@ -42,8 +42,8 @@ import type { TypeQuantitySource } from './step-type-owned-quantities.js';
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
   schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
-  /** Keep source bytes for an unchanged whole-file save or a private single-value property edit. */
-  preserveSource?: boolean;
+  /** Keep source bytes when unchanged or editing one private property (`'prefer'` keeps `description`/`application` only on fallback). */
+  preserveSource?: boolean | 'prefer';
   description?: string;
   author?: string;
   /** Organization name */

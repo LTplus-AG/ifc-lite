@@ -246,6 +246,15 @@ SELECT $this WHERE { $this <urn:p> ?v }""" ] .
     expect(propPathSparql.checks[0].query).not.toContain('$PATH');
     expect(propPathSparql.checks[0].query).toMatch(/WHERE \{ \{ SELECT DISTINCT \?this/);
 
+    // Relative IRIs containing `$this` (e.g., `<items$this>`) must be preserved unchanged.
+    const relIriSparql = compileShaclShapes(`${PREFIXES}
+      ex:RelIri a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "BASE <https://example.invalid/> SELECT $this WHERE { $this <items$this> ?v }" ] .
+    `);
+    expect(relIriSparql.checks[0].query).toContain('<items$this>');
+    expect(relIriSparql.checks[0].query).not.toContain('<items?this>');
+
     expect(() => compileShaclShapes(`${PREFIXES}
       ex:NodePathSparql a sh:NodeShape ;
         sh:targetNode ex:w1 ;

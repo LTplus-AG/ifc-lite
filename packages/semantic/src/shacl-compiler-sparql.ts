@@ -32,7 +32,7 @@ function matchIriRefEnd(source: string, start: number): number {
       if (source[j + 1] === '=') return -1;
       const inner = source.slice(start + 1, j);
       if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(inner)) return j;
-      if (!/[?$=()&|!,;]/.test(inner)) return j;
+      if (!/^[?$]|&&|\|\||[(),;]|!=|<=|>=/.test(inner)) return j;
       return -1;
     }
     if (code <= 0x20 || c === '<' || c === '"' || c === '{' || c === '}' || c === '|' || c === '^' || c === '`' || c === '\\') {
@@ -74,10 +74,10 @@ function rewriteSparqlVars(source: string, pathIri?: string): string {
       if (nl === -1) { out += source.slice(i); break; }
       out += source.slice(i, nl + 1);
       i = nl + 1;
-    } else if (ch === '$' && source.startsWith('$this', i) && !isIdentChar(source[i + 5])) {
+    } else if (ch === '$' && !isIdentChar(source[i - 1]) && source.startsWith('$this', i) && !isIdentChar(source[i + 5])) {
       out += '?this';
       i += 5;
-    } else if (pathIri && (ch === '$' || ch === '?') && source.startsWith('PATH', i + 1) && !isIdentChar(source[i + 5])) {
+    } else if (pathIri && (ch === '$' || ch === '?') && !isIdentChar(source[i - 1]) && source.startsWith('PATH', i + 1) && !isIdentChar(source[i + 5])) {
       out += `<${pathIri}>`;
       i += 5;
     } else {

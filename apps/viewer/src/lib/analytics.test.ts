@@ -527,7 +527,7 @@ describe('scrubEvent — noise filter + PII guard (regression)', () => {
 // message; "verbatim" is only pinned by comparing the message to the input.
 // Three findings in this PR's reviews were all this same substitution — the
 // assertion checked that something was present rather than what it was.
-const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string }> = [
+const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?: string }> = [
   {
     label: 'cesium request error (#1175)',
     value: "'D_' captured as exception with keys: response, responseHeaders, statusCode",
@@ -556,6 +556,16 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string }> = [
     label: 'resizeobserver loop (#2120, PR #2124)',
     value: 'ResizeObserver loop completed with undelivered notifications.',
   },
+  {
+    label: 'posthog sdk request timeout with duration (#12971)',
+    type: 'AbortError',
+    value: 'PostHog request timed out after 3000ms',
+  },
+  {
+    label: 'posthog sdk request timeout without duration (#12971)',
+    type: 'AbortError',
+    value: 'PostHog request timed out',
+  },
 ];
 
 // The mirror of the list above: values that LOOK like registered noise and must
@@ -567,7 +577,7 @@ const DROPPED_NOISE_SAMPLES: ReadonlyArray<{ label: string; value: string }> = [
 // about shape and vague about identity: "carries these three key names among
 // its keys" is a generic HTTP-ish shape, so a throwable of ours with those
 // fields plus its own was deleted as Cesium noise (#2402 review).
-const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string }> = [
+const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string; type?: string }> = [
   {
     // Cesium's three own properties AND one of ours. Not Cesium's object, so
     // not ours to delete — the arm now requires the own-property set EXACTLY.
@@ -603,6 +613,27 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<{ label: string; value: string }> = 
     value: "'D_' captured as exception with keys: response, responseHeaders, statusCode\n"
       + 'raised while our uploader was writing chunk 3 of 9',
   },
+  {
+    // Bare PostHog timeout wording without `AbortError` identity on type or prefix.
+    label: 'bare posthog timeout message on plain Error (#12971)',
+    type: 'Error',
+    value: 'PostHog request timed out after 3000ms',
+  },
+  {
+    label: 'bare posthog timeout message on TypeError (#12971)',
+    type: 'TypeError',
+    value: 'PostHog request timed out after 3000ms',
+  },
+  {
+    label: 'posthog timeout wording with our own second line (#12971)',
+    type: 'AbortError',
+    value: 'PostHog request timed out after 3000ms\nraised while uploading chunk 3',
+  },
+  {
+    label: 'non-posthog AbortError timeout (#12971)',
+    type: 'AbortError',
+    value: 'Request timed out after 3000ms',
+  },
 ];
 
 // THREE carriers, because one is blind. Each catches a different half-anchored
@@ -635,10 +666,10 @@ const CARRIERS: ReadonlyArray<{ label: string; wrap: (value: string) => string }
 
 describe('scrubEvent — the noise filter never drops on a substring', () => {
   /** An autocaptured (uncaught) exception, error-level, with no frames. */
-  const autocaptured = (value: string): CaptureEvent => ({
+  const autocaptured = (value: string, type = 'Error'): CaptureEvent => ({
     event: '$exception',
     properties: {
-      $exception_list: [{ type: 'Error', value, mechanism: { handled: false, synthetic: false, type: 'generic' } }],
+      $exception_list: [{ type, value, mechanism: { handled: false, synthetic: false, type: 'generic' } }],
       $exception_level: 'error',
     },
   });
@@ -646,8 +677,8 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
   it('drops every genuine noise sample (the control for the test below)', () => {
     // Runs first on purpose: without it, the quoted-in-context test could pass
     // vacuously against a matcher that had stopped matching anything at all.
-    for (const { label, value } of DROPPED_NOISE_SAMPLES) {
-      assert.equal(scrubEvent(autocaptured(value)), null, label);
+    for (const { label, value, type } of DROPPED_NOISE_SAMPLES) {
+      assert.equal(scrubEvent(autocaptured(value, type)), null, label);
     }
   });
 
@@ -662,10 +693,10 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // can survive and still be relabelled benign, fingerprinted into someone
     // else's issue and downgraded off the error list, which buries it just as
     // effectively. Assert the classification, not just the survival.
-    for (const { label, value } of DROPPED_NOISE_SAMPLES) {
+    for (const { label, value, type } of DROPPED_NOISE_SAMPLES) {
       for (const carrier of CARRIERS) {
         const where = `${label} / ${carrier.label}`;
-        const out = scrubEvent(autocaptured(carrier.wrap(value)));
+        const out = scrubEvent(autocaptured(carrier.wrap(value), type));
         assert.notEqual(out, null, where);
         assert.equal(out?.properties?.error_kind, undefined, where);
         assert.equal(out?.properties?.$exception_fingerprint, undefined, where);
@@ -694,8 +725,8 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // Same assertions as the carrier loop, different axis: these are not the
     // registered noise wrapped in text, they are values whose SHAPE resembles
     // it closely enough that a matcher vague about identity would delete them.
-    for (const { label, value } of KEPT_LOOKALIKE_SAMPLES) {
-      const out = scrubEvent(autocaptured(value));
+    for (const { label, value, type } of KEPT_LOOKALIKE_SAMPLES) {
+      const out = scrubEvent(autocaptured(value, type));
       assert.notEqual(out, null, label);
       assert.equal(out?.properties?.error_kind, undefined, label);
       assert.equal(out?.properties?.$exception_fingerprint, undefined, label);
@@ -827,6 +858,141 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     });
     assert.notEqual(scrubEvent(autocaptured(wrongType)), null);
     assert.notEqual(scrubEvent(autocaptured(wrongMessage)), null);
+  });
+});
+
+describe('scrubEvent & beforeSend — PostHog SDK request timeout noise (#12971)', () => {
+  const bundleFrames = [
+    { filename: 'https://www.ifclite.com/assets/index-abc123.js', function: 'timeoutAbortReason' },
+  ];
+
+  const posthogTimeoutEvent = (
+    entry: Record<string, unknown>,
+    extraProps: Record<string, unknown> = {},
+  ): CaptureEvent => ({
+    event: '$exception',
+    properties: {
+      $exception_list: [entry],
+      $exception_level: 'error',
+      ...extraProps,
+    },
+  });
+
+  it('drops unhandled AbortError timeouts (with and without duration, frameless and with bundle frames)', () => {
+    for (const value of ['PostHog request timed out after 3000ms', 'PostHog request timed out']) {
+      for (const stacktrace of [undefined, { frames: bundleFrames }]) {
+        const event = () => posthogTimeoutEvent({
+          type: 'AbortError',
+          value,
+          mechanism: { handled: false, synthetic: false, type: 'generic' },
+          ...(stacktrace ? { stacktrace } : {}),
+        });
+        assert.equal(scrubEvent(event()), null, `scrubEvent: ${value}`);
+        assert.equal(beforeSend(event()), null, `beforeSend: ${value}`);
+      }
+    }
+  });
+
+  it('drops unhandled stringified AbortError timeout forms across SDK coercer types, but not wrapped carriers or wrong types', () => {
+    for (const value of [
+      'AbortError: PostHog request timed out after 3000ms',
+      'AbortError: PostHog request timed out',
+    ]) {
+      for (const type of ['AbortError', 'Error', 'DOMException', undefined] as const) {
+        const entry: Record<string, unknown> = {
+          value,
+          mechanism: { handled: false, synthetic: true, type: 'generic' },
+          ...(type !== undefined ? { type } : {}),
+        };
+        assert.equal(scrubEvent(posthogTimeoutEvent(entry)), null, `scrubEvent (${String(type)}): ${value}`);
+        assert.equal(beforeSend(posthogTimeoutEvent(entry)), null, `beforeSend (${String(type)}): ${value}`);
+      }
+      // Wrong error type keeps the event even with the prefix.
+      assert.notEqual(
+        scrubEvent(posthogTimeoutEvent({
+          type: 'TypeError',
+          value,
+          mechanism: { handled: false },
+        })),
+        null,
+      );
+      // Carrier-wrapped stringified forms must never be dropped.
+      for (const carrier of CARRIERS) {
+        const wrapped = carrier.wrap(value);
+        const out = scrubEvent(posthogTimeoutEvent({
+          type: 'Error',
+          value: wrapped,
+          mechanism: { handled: false },
+        }));
+        assert.notEqual(out, null, `${carrier.label}: ${wrapped}`);
+        if (!wrapped.startsWith('AbortError:')) {
+          assert.equal(out?.properties?.error_kind, undefined, carrier.label);
+          assert.equal(out?.properties?.$exception_fingerprint, undefined, carrier.label);
+          assert.equal(out?.properties?.$exception_level, 'error', carrier.label);
+        }
+      }
+    }
+  });
+
+  it('KEEPS handled AbortError timeouts (and entries without unhandled mechanism)', () => {
+    const handled = scrubEvent(posthogTimeoutEvent({
+      type: 'AbortError',
+      value: 'PostHog request timed out after 3000ms',
+      mechanism: { handled: true, type: 'generic' },
+      stacktrace: { frames: bundleFrames },
+    }));
+    assert.notEqual(handled, null);
+    assert.equal(handled?.properties?.error_kind, undefined);
+    assert.equal(handled?.properties?.$exception_fingerprint, undefined);
+    assert.equal(handled?.properties?.$exception_level, 'error');
+
+    const handledBeforeSend = beforeSend(posthogTimeoutEvent({
+      type: 'AbortError',
+      value: 'PostHog request timed out',
+      mechanism: { handled: true, type: 'generic' },
+    }));
+    assert.notEqual(handledBeforeSend, null);
+
+    const noMechanism = scrubEvent(posthogTimeoutEvent({
+      type: 'AbortError',
+      value: 'PostHog request timed out after 3000ms',
+    }));
+    assert.notEqual(noMechanism, null);
+  });
+
+  it('KEEPS non-AbortError types carrying the bare timeout wording', () => {
+    for (const type of ['Error', 'TypeError']) {
+      const out = beforeSend(posthogTimeoutEvent({
+        type,
+        value: 'PostHog request timed out after 3000ms',
+        mechanism: { handled: false, type: 'generic' },
+      }));
+      assert.notEqual(out, null, type);
+      assert.equal(out?.properties?.error_kind, undefined, type);
+      assert.equal(out?.properties?.$exception_fingerprint, undefined, type);
+      assert.equal(out?.properties?.$exception_level, 'error', type);
+    }
+  });
+
+  it('KEEPS an app error that merely quotes the PostHog timeout wording, with its own fingerprint and severity', () => {
+    const quoted = 'Telemetry flush failed: PostHog request timed out after 3000ms while exporting report';
+    for (const type of ['Error', 'AbortError']) {
+      const out = beforeSend(posthogTimeoutEvent(
+        {
+          type,
+          value: quoted,
+          mechanism: { handled: false, type: 'generic' },
+          stacktrace: { frames: bundleFrames },
+        },
+        { $exception_fingerprint: 'app:telemetry-flush' },
+      ));
+      assert.notEqual(out, null, type);
+      const list = out?.properties?.$exception_list as Array<{ value?: unknown }> | undefined;
+      assert.equal(list?.[0]?.value, quoted);
+      assert.equal(out?.properties?.error_kind, undefined, type);
+      assert.equal(out?.properties?.$exception_fingerprint, 'app:telemetry-flush', type);
+      assert.equal(out?.properties?.$exception_level, 'error', type);
+    }
   });
 });
 

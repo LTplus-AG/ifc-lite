@@ -153,6 +153,106 @@ function buildPrepared(base: string): PreparedAction {
   };
 }
 
+describe('cancelRuns', () => {
+  const REF = 'queue/main/b-0007';
+  const TIP = sha('tip7');
+  const cancel: PreparedAction = { key: `b-0007|-|${TIP}|cancelRuns`, action: { kind: 'cancelRuns', batchId: 'b-0007', ref: REF, sha: TIP } };
+  const runsAt = (runs: Array<{ id: number; head_branch: string | null; status: string; head_sha?: string }>) => ({
+    status: 200,
+    body: { workflow_runs: runs.map((r) => ({ head_sha: TIP, ...r })) },
+  });
+
+  it('is keyed per batch tip, so a restart or a later tick never repeats it', () => {
+    const [p] = prepareActions([cancel.action], world(), new Map(), memory());
+    expect(p.key).toBe(cancel.key);
+  });
+
+  it('cancels only the unfinished runs on the discarded ref at its tip', async () => {
+    const h = harness();
+    h.gh.on(
+      'GET',
+      `${API}/actions/runs`,
+      runsAt([
+        { id: 1, head_branch: REF, status: 'in_progress' },
+        { id: 2, head_branch: REF, status: 'queued' },
+        { id: 3, head_branch: REF, status: 'completed' },
+        { id: 4, head_branch: 'main', status: 'in_progress' },
+        { id: 5, head_branch: 'feat/pr-7', status: 'in_progress' },
+        { id: 6, head_branch: REF, status: 'in_progress', head_sha: sha('other') },
+      ]),
+    );
+    h.gh.on('POST', /\/actions\/runs\/\d+\/cancel$/, { status: 202, body: {} });
+    const out = await executeAction(cancel, ctx(h));
+    expect(h.gh.calls('GET', `${API}/actions/runs`)[0].url).toContain(`head_sha=${TIP}`);
+    expect(writes(h.gh).map((r) => r.path)).toEqual([`${API}/actions/runs/1/cancel`, `${API}/actions/runs/2/cancel`]);
+    expect(out).toMatchObject({ status: 'done', detail: `${REF}: cancelled 2 of 2 unfinished run(s) (1, 2)` });
+  });
+
+  it('treats a run that finished meanwhile (409) as nothing left to cancel', async () => {
+    const h = harness();
+    h.gh.on('GET', `${API}/actions/runs`, runsAt([{ id: 1, head_branch: REF, status: 'in_progress' }]));
+    h.gh.on('POST', `${API}/actions/runs/1/cancel`, { status: 409, body: { message: 'Cannot cancel a workflow run that is completed.' } });
+    expect(await executeAction(cancel, ctx(h))).toMatchObject({ status: 'done' });
+  });
+
+  it('is best-effort without actions: write: a 403 is reported as failed, never thrown, never retried', async () => {
+    const h = harness();
+    h.gh.on('GET', `${API}/actions/runs`, runsAt([{ id: 1, head_branch: REF, status: 'in_progress' }, { id: 2, head_branch: REF, status: 'queued' }]));
+    h.gh.on('POST', `${API}/actions/runs/1/cancel`, { status: 403, body: { message: 'Resource not accessible by integration' } });
+    h.gh.on('POST', `${API}/actions/runs/2/cancel`, { status: 202, body: {} });
+    const out = await executeAction(cancel, ctx(h));
+    expect(out.status).toBe('failed');
+    expect(out.retryable).toBeUndefined();
+    expect(out.effects).toBeUndefined();
+    expect(out.detail).toContain('actions: write');
+    expect(h.gh.calls('POST', `${API}/actions/runs/2/cancel`)).toHaveLength(1);
+  });
+
+  it('reports a failed run listing as failed without throwing', async () => {
+    const h = harness({ maxRetries: 0 });
+    h.gh.on('GET', `${API}/actions/runs`, { status: 404, body: { message: 'Not Found' } });
+    expect(await executeAction(cancel, ctx(h))).toMatchObject({ status: 'failed' });
+    expect(writes(h.gh)).toEqual([]);
+  });
+
+  it('also cancels a run GitHub reports with no branch once the ref is gone, when it carries the tip sha', async () => {
+    const h = harness();
+    h.gh.on('GET', `${API}/actions/runs`, runsAt([{ id: 7, head_branch: null, status: 'in_progress' }, { id: 8, head_branch: null, status: 'queued', head_sha: sha('other') }]));
+    h.gh.on('POST', /\/actions\/runs\/\d+\/cancel$/, { status: 202, body: {} });
+    await executeAction(cancel, ctx(h));
+    expect(writes(h.gh).map((r) => r.path)).toEqual([`${API}/actions/runs/7/cancel`]);
+  });
+
+  it('pages past the first 50 runs via Link rel="next" so later-page unfinished runs are cancelled too', async () => {
+    const h = harness();
+    h.gh.on(
+      'GET',
+      `${API}/actions/runs`,
+      {
+        status: 200,
+        headers: { link: `<https://api.github.com${API}/actions/runs?head_sha=${TIP}&per_page=50&page=2>; rel="next"` },
+        body: { workflow_runs: [{ id: 1, head_sha: TIP, head_branch: REF, status: 'completed' }] },
+      },
+      {
+        status: 200,
+        body: { workflow_runs: [{ id: 2, head_sha: TIP, head_branch: REF, status: 'in_progress' }] },
+      },
+    );
+    h.gh.on('POST', `${API}/actions/runs/2/cancel`, { status: 202, body: {} });
+    const out = await executeAction(cancel, ctx(h));
+    expect(h.gh.calls('GET', `${API}/actions/runs`)).toHaveLength(2);
+    expect(writes(h.gh).map((r) => r.path)).toEqual([`${API}/actions/runs/2/cancel`]);
+    expect(out).toMatchObject({ status: 'done', detail: `${REF}: cancelled 1 of 1 unfinished run(s) (2)` });
+  });
+
+  it('is never executed in report-only mode', async () => {
+    const h = harness();
+    const out = await executeAction({ key: null, action: { kind: 'shadow', would: cancel.action as Extract<Action, { kind: 'cancelRuns' }> } }, ctx(h));
+    expect(out.detail).toBe(`shadow: would cancel the CI of ${REF} at ${TIP.slice(0, 7)}`);
+    expect(h.gh.requests).toHaveLength(0);
+  });
+});
+
 describe('buildBatch', () => {
   it('builds on queue-build/, publishes queue/ once and records the trees', async () => {
     const h = harness();

@@ -124,12 +124,18 @@ export class GitHubClient {
 
   /** GET every page of a list endpoint, following `Link: rel="next"`. */
   async paginate<T>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<T[]> {
-    const out: T[] = [];
+    const pages = await this.paginatePages<T[]>(path, options, maxPages);
+    return pages.flat();
+  }
+
+  /** GET every page of a response-wrapped endpoint (e.g. `{ workflow_runs }`), following `Link: rel="next"`. */
+  async paginatePages<P>(path: string, options: Omit<RequestOptions, 'body'> = {}, maxPages = 10): Promise<P[]> {
+    const out: P[] = [];
     let next: string | undefined = path;
     let query: RequestOptions['query'] = { per_page: 100, ...options.query };
     for (let page = 0; next && page < maxPages; page++) {
-      const res: GitHubResponse<T[]> = await this.request<T[]>('GET', next, { ...options, query });
-      out.push(...res.data);
+      const res: GitHubResponse<P> = await this.request<P>('GET', next, { ...options, query });
+      out.push(res.data);
       next = nextLink(res.headers.get('link'), this.apiBase);
       query = undefined; // the next link carries its own query
     }

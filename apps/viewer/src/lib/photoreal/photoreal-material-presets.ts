@@ -15,10 +15,12 @@
  * lower case and split into letter tokens. A token matches a keyword exactly,
  * or ends with a compound head (`Stahlbeton` ends with `beton`, `Isolierglas`
  * with `glas`), which covers German and Dutch compounds. Short keywords never
- * match as suffixes (`clamp` is not a lamp). Insulation opts the whole
- * element out, so `Glaswolle` and `Glass wool` are not glazing. A glass-fibre
- * composite rules out only the look of its fibres, so `Glass fibre reinforced
- * concrete` is concrete.
+ * match as suffixes (`clamp` is not a lamp). Opt-out words rule presets
+ * out for the whole element: mineral wool rules out all of them, so
+ * `Glaswolle` is not glazing; a generic insulation word rules out the opaque
+ * ones, so a foil-faced board is not metal but `Insulation glass` is glazing;
+ * a glass- or steel-fibre composite rules out the look of its fibres, so
+ * `Glass fibre reinforced concrete` is concrete.
  */
 
 export type PhotorealPresetId = 'glass' | 'metal' | 'concrete' | 'timber' | 'brick' | 'water' | 'emissive';
@@ -45,15 +47,22 @@ export const PHOTOREAL_PRESETS: Readonly<Record<PhotorealPresetId, PhotorealPres
   emissive: { metalness: 0, roughness: 0.9, emissive: true },
 };
 
-/**
- * A preset, or an opt-out: `insulation` cancels every preset of the element
- * ("Glass wool" is not glazing, "Steinwolle" is not metal), and `composite`
- * cancels the looks its fibres would give it (see `REINFORCEMENT`).
- */
-type Target = PhotorealPresetId | 'insulation' | 'composite';
+type OptOut = 'wool' | 'insulation' | 'composite';
+type Target = PhotorealPresetId | OptOut;
 
-/** Presets a fibre composite cannot take from its fibres: the matrix is what shows. */
-const REINFORCEMENT: ReadonlySet<PhotorealPresetId> = new Set(['glass', 'water', 'metal']);
+const ALL_PRESETS = Object.keys(PHOTOREAL_PRESETS) as PhotorealPresetId[];
+
+const isOptOut = (target: Target): target is OptOut => target in RULES_OUT;
+
+/** The presets each opt-out rules out for every name of the element. */
+const RULES_OUT: Readonly<Record<OptOut, ReadonlySet<PhotorealPresetId>>> = {
+  // Mineral wool and cellular glass are never glazing, metal or anything else here.
+  wool: new Set(ALL_PRESETS),
+  // "Insulation" also names insulating glazing ("Isolatie glas"), so only the opaque looks go.
+  insulation: new Set(ALL_PRESETS.filter((preset) => !PHOTOREAL_PRESETS[preset].transmissive)),
+  // The matrix shows, not the glass or steel fibres.
+  composite: new Set(['glass', 'metal']),
+};
 
 /**
  * `exact` keywords match a whole token. `heads` also match the end of a
@@ -63,14 +72,13 @@ const REINFORCEMENT: ReadonlySet<PhotorealPresetId> = new Set(['glass', 'water',
 const LEXICON: ReadonlyArray<{
   target: Target; exact: readonly string[]; heads?: readonly string[]; unless?: readonly string[];
 }> = [
-  // Mineral wool and cellular glass. Not "insulation" on its own: "Isolatie glas" is insulating glazing.
   {
-    target: 'insulation',
+    target: 'wool',
     exact: ['wool', 'glaswol', 'steenwol', 'mineralwol', 'foamglas', 'foamglass'],
-    heads: ['wolle', 'dammung', 'dammstoff'],
+    heads: ['wolle', 'dammung', 'dammstoff', 'dammplatte'],
   },
-  // Glass- and steel-fibre composites (GRP, fibre reinforced concrete).
-  { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fibre', 'fiber', 'grp'] },
+  { target: 'insulation', exact: ['insulation', 'insulating', 'isolation', 'isolatie', 'isolant', 'isolierung'] },
+  { target: 'composite', exact: ['fiberglass', 'fibreglass', 'fiberglas', 'fibreglas', 'fibre', 'fiber', 'grp'] },
   {
     target: 'glass',
     exact: ['glazing', 'beglazing', 'verre', 'vitrage', 'vetro', 'vidrio'],
@@ -146,14 +154,12 @@ function targetsOf(name: string): readonly Target[] {
 /**
  * The preset implied by an element's material names, in the caller's order
  * (`IfcMaterial.Category`, a classifying term, before the free-text `Name`).
- * The first preset named wins. Insulation in any name cancels them all; a
- * composite in any name rules out the looks of its fibres for every name, so
- * a `Glass` category does not make `Glass fibre board` glazing.
+ * The first preset named wins, unless an opt-out in any name rules it out
+ * (`RULES_OUT`): a `Glass` category does not make `Glass wool` or `Glass
+ * fibre board` glazing.
  */
 export function photorealPresetForNames(names: Iterable<string | undefined>): PhotorealPresetId | undefined {
   const targets = Array.from(names, (name) => (name ? targetsOf(name) : [])).flat();
-  if (targets.includes('insulation')) return undefined;
-  const composite = targets.includes('composite');
-  return targets.find((target): target is PhotorealPresetId =>
-    target !== 'insulation' && target !== 'composite' && !(composite && REINFORCEMENT.has(target)));
+  const ruledOut = new Set(targets.filter(isOptOut).flatMap((optOut) => [...RULES_OUT[optOut]]));
+  return targets.find((target): target is PhotorealPresetId => !isOptOut(target) && !ruledOut.has(target));
 }

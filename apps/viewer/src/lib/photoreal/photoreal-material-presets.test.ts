@@ -49,6 +49,10 @@ describe('photorealPresetForNames (#12436)', () => {
     ['Steel fibre reinforced concrete', 'concrete'],
     ['FOAMGLAS T4+', undefined],
     ['Fiberglass door', undefined],
+    ['Fiberglas Tür', undefined],
+    ['Wood fibre insulation board', undefined],
+    ['Alu-kaschierte Dämmplatte', undefined],
+    ['Aluminium faced PIR insulation', undefined],
     ['Clamp', undefined],
     ['Plasterboard', undefined],
     ['Standard, extra solar gain (--50)', undefined],
@@ -76,6 +80,7 @@ describe('photorealPresetForNames (#12436)', () => {
     assert.equal(photorealPresetForNames(['Concrete', 'Fibre reinforced concrete C30/37']), 'concrete');
     assert.equal(photorealPresetForNames(['Fibre reinforced concrete C30/37']), 'concrete');
     assert.equal(photorealPresetForNames(['Wood fibre board']), 'timber');
+    assert.equal(photorealPresetForNames(['Pool water', 'Fibre liner']), 'water');
   });
 });
 

@@ -96,10 +96,13 @@ function discard(ctx: PlanContext, b: BatchMemory): void {
   const landed = b.entries.filter((e) => e.merged);
   if (landed.length > 0) {
     const rest = b.entries.filter((e) => !e.merged).map((e) => `#${e.pr}`);
+    const lastMerged = landed[landed.length - 1];
+    const onIntermediate = lastMerged?.mergeSha !== undefined && lastMerged.mergeSha === ctx.world.base.sha;
+    const where = onIntermediate ? 'main holds an exact but untested intermediate tree' : `main moved to ${ctx.world.base.sha.slice(0, 7)}`;
     ctx.emit({
       kind: 'alert',
       severity: 'info',
-      text: `${b.ref} dropped after #${landed.map((e) => e.pr).join(', #')} merged: main holds an exact but untested intermediate tree; ${rest.join(', ')} requeued`,
+      text: `${b.ref} dropped after #${landed.map((e) => e.pr).join(', #')} merged: ${where}; ${rest.join(', ')} requeued`,
     });
   }
 }
@@ -181,6 +184,9 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
  */
 export const MAX_MERGE_REFUSALS = 3;
 
+/** Maximum time a partly merged batch may wait between entries (e.g. pending PR signal) before dropping. */
+export const LANDING_TIMEOUT_MS = 15 * 60_000;
+
 /** Spacing after a refused merge: 30 s, 60 s, then 120 s. */
 export function mergeRetryMs(refused: number): number {
   return 30_000 * 2 ** Math.min(Math.max(refused - 1, 0), 2);
@@ -252,9 +258,9 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     const timeoutMs = policy.queueRef.batchTimeoutMin * 60_000;
     // A batch stuck in `building` (the runtime never recorded the build) times out from creation.
     const since = b.testingSince ?? b.createdAt;
-    // A batch that has started landing is never timed out between two entries:
-    // that would leave main on an intermediate tree. Its merges are bounded by
-    // MAX_MERGE_REFUSALS instead (mergeNext).
+    // A batch that has started landing gets a dedicated landing timeout (`LANDING_TIMEOUT_MS`)
+    // instead of the 90-min test timeout: a merge past minute 89 still finishes, while an
+    // entry stuck indefinitely on a pending PR check cannot stall the queue forever.
     const landing = b.entries.some((e) => e.merged);
     if (!landing && world.now - since > timeoutMs) {
       ctx.emit({
@@ -265,6 +271,19 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       discard(ctx, b);
       broken = true;
       continue;
+    }
+    if (landing) {
+      const landingSince = b.lastMergedAt ?? since + timeoutMs;
+      if (world.now - landingSince > LANDING_TIMEOUT_MS) {
+        ctx.emit({
+          kind: 'alert',
+          severity: 'info',
+          text: `${b.ref} timed out while landing remaining entries after ${Math.round(LANDING_TIMEOUT_MS / 60_000)} min; dropping and requeuing`,
+        });
+        discard(ctx, b);
+        broken = true;
+        continue;
+      }
     }
 
     if (b.status === 'testing' && b.refSha !== null) {

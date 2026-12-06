@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { recordBuild, recordMerge, resumeQueue } from '../src/core/memory.js';
+import { LANDING_TIMEOUT_MS } from '../src/core/plan-batches.js';
 import { plan, step } from '../src/core/plan.js';
 import type { Action, World } from '../src/core/world.js';
 import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
@@ -244,6 +245,66 @@ describe('plan scenarios across ticks', () => {
       // One failure for the culprit, one merge per innocent PR.
       expect(w.memory.recentOutcomes?.slice(-3)).toEqual(['failed', 'merged', 'merged']);
       expect(w.memory.entries['2'].ejectedHead).toBe(ps[1].headSha);
+    });
+
+    it('drops a partly merged batch after safety resume without claiming main holds the intermediate tree', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      const rogue = mainAt(sha('rogue'), 'tree-rogue');
+      t = tick({ ...w, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: rogue });
+      const m1 = t.next({}).memory;
+      expect(m1.pause.safety?.cause).toBe('base-moved');
+      const resumed = tick(t.next({ memory: resumeQueue(m1, { scope: 'safety', baseSha: rogue.sha }), base: rogue, runs: [] }));
+      const alert = resumed.actions.find((a) => a.kind === 'alert');
+      expect(alert && alert.kind === 'alert' ? alert.text : '').toContain(`main moved to ${rogue.sha.slice(0, 7)}`);
+      expect(alert && alert.kind === 'alert' ? alert.text : '').not.toContain('intermediate tree');
+      expect(resumed.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: rogue.sha, prs: [2] }));
+    });
+
+    it('does not eject remaining PRs when a batch tip fails CI after partial landing', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      t = tick({ ...w, prs: [two[1]], runs: [red(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'eject')).toEqual([]);
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [2] }));
+      expect(t.next({}).memory.entries['2'].ejectedHead).toBeNull();
+    });
+
+    it('drops a partly merged batch whose next entry stays pending past LANDING_TIMEOUT_MS', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      const pendingTwo = pr(2, { checks: { CLA: 'success', 'PR review signal': 'pending', 'PR viewer selection': 'success' } });
+
+      t = tick({ ...w, now: T0 + 5 * 60_000, prs: [pendingTwo], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.next({}).memory.batches).toHaveLength(1);
+
+      t = tick({ ...w, now: T0 + LANDING_TIMEOUT_MS + 1000, prs: [pendingTwo], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'alert', severity: 'info', text: expect.stringContaining('timed out while landing') }));
+      expect(t.next({}).memory.batches).toEqual([]);
     });
   });
 

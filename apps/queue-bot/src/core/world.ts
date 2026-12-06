@@ -80,14 +80,7 @@ export interface WorkflowApproval {
 }
 
 export type RunStatus = 'queued' | 'in_progress' | 'completed';
-export type JobConclusion =
-  | 'success'
-  | 'failure'
-  | 'cancelled'
-  | 'timed_out'
-  | 'skipped'
-  | 'neutral'
-  | null;
+export type JobConclusion = 'success' | 'failure' | 'cancelled' | 'timed_out' | 'skipped' | 'neutral' | null;
 
 export interface JobState extends JobLogFields {
   /** Check / job name, e.g. `Viewer tests (shard 0)`. */
@@ -246,6 +239,8 @@ export interface BatchMemory {
   createdAt: Millis;
   /** When the tip was pushed and testing started. */
   testingSince: Millis | null;
+  /** When the most recent entry in a partly merged batch landed (`recordMerge`), to bound landing waits. */
+  lastMergedAt?: Millis;
   /** Contains a singleton (ceilings) PR: nothing runs beside it. */
   singleton: boolean;
   /** Set by `recordBuild` when an entry did not apply onto the batch base. */

@@ -91,7 +91,7 @@ export function recordMergeRefused(memory: DoMemory, batchId: string, pr: number
   return m;
 }
 
-export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string): DoMemory {
+export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string, now?: Millis): DoMemory {
   const m = cloneMemory(memory);
   const idx = m.batches.findIndex((x) => x.id === batchId);
   if (idx < 0) return m;
@@ -113,6 +113,7 @@ export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBa
     // Partly merged batch: main equals this entry's tree, not the tip's. The
     // batch stays valid while main is still `entry.mergeSha` (plan-batches.ts).
     m.baseEquivalent = null;
+    if (now !== undefined) b.lastMergedAt = now;
   }
   return m;
 }

@@ -226,8 +226,21 @@ function breaker(ctx: PlanContext, b: BatchMemory, n: number, rule: string): voi
 
 function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
   ctx.mem.counters.consecutiveInfra = 0;
+  const landed = b.entries.filter((e) => e.merged);
   const unmerged = b.entries.filter((e) => !e.merged);
   const evidence = failureEvidence(result.failed);
+  // After partial landing, a batch-wide tip failure may come from an already-merged
+  // entry rather than the remaining PRs: drop and requeue without ejecting anyone.
+  if (landed.length > 0) {
+    (b.failures ??= {})[key] = { class: 'pr', action: 'rebuild', rule: cls.rule };
+    ctx.emit({
+      kind: 'alert',
+      severity: 'info',
+      text: `${b.ref} failed after #${landed.map((e) => e.pr).join(', #')} already merged (${evidence}); not blaming remaining ${unmerged.map((e) => `#${e.pr}`).join(', ')}, requeuing on main`,
+    });
+    for (const e of unmerged) ctx.notes.set(e.pr, `${b.ref} failed after partial merge; requeuing on main`);
+    return 'discard';
+  }
   // More than one PR: the culprit is unknown, so nobody is ejected; the PRs are retested in smaller groups (C-8).
   if (unmerged.length > 1) {
     (b.failures ??= {})[key] = { class: 'pr', action: 'bisect', rule: cls.rule };

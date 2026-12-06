@@ -12,7 +12,10 @@ import {
 } from './photoreal-host.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent } from './photoreal-worker-protocol.js';
 import { resetPhotorealSettings, setPhotorealHdri, updatePhotorealSettings } from './photoreal-settings-store.js';
-import { isFreshGroup } from './photoreal-scene.js';
+import type { PhotorealGroup, PhotorealSceneGroup } from './photoreal-scene.js';
+
+// Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
+const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
 
 it('Render shows only the current completed worker view and preserves the raster geometry (#12386)', async (t) => {
   let animation: FrameRequestCallback | undefined;

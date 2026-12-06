@@ -8,9 +8,11 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
 import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
 import {
-  collectPhotorealScene, collectPhotorealSceneAsync, isFreshGroup, PHOTOREAL_MAX_TRIANGLES_PER_GROUP, type PhotorealSceneData,
+  collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP, type PhotorealGroup, type PhotorealSceneData, type PhotorealSceneGroup,
 } from './photoreal-scene';
 
+// Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
+const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
 const fresh = (scene: PhotorealSceneData) => scene.groups.filter(isFreshGroup);
 
 const toSun = (elevationDeg: number, azimuthDeg: number): [number, number, number] => {

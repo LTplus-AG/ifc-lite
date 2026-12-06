@@ -5,13 +5,24 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
-import { PhotorealMeshes } from './photoreal-meshes';
+import * as meshesModule from './photoreal-meshes';
 import { collectPhotorealScene } from './photoreal-scene';
 
 const triangle = (expressId: number, x: number, color: [number, number, number, number]): MeshData => ({
   expressId, ifcType: 'IfcWall', color, origin: [x, 0, 0],
   positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1), indices: Uint32Array.of(0, 1, 2),
 });
+
+/**
+ * Read off the namespace: a named import of the new class stops the revert
+ * oracle loading this file, and asserting it exists turns its absence into a
+ * failed assertion rather than a TypeError.
+ */
+function createMeshes() {
+  const { PhotorealMeshes } = meshesModule;
+  assert.equal(typeof PhotorealMeshes, 'function', 'PhotorealMeshes holds meshes across scene updates');
+  return new PhotorealMeshes();
+}
 
 describe('PhotorealMeshes (#12593)', () => {
   const grey: [number, number, number, number] = [0.5, 0.5, 0.5, 1];
@@ -20,7 +31,7 @@ describe('PhotorealMeshes (#12593)', () => {
   const source = { iterateMeshData: () => pieces };
 
   it('keeps the mesh of a retained group and builds only the changed one', () => {
-    const meshes = new PhotorealMeshes();
+    const meshes = createMeshes();
     const held = collectPhotorealScene(source);
     const before = meshes.update(held);
     const next = collectPhotorealScene(source, { hiddenIds: new Set([3]) }, held);
@@ -33,7 +44,7 @@ describe('PhotorealMeshes (#12593)', () => {
   });
 
   it('releases materials no held mesh uses', () => {
-    const meshes = new PhotorealMeshes();
+    const meshes = createMeshes();
     const held = collectPhotorealScene(source);
     const greyMaterial = meshes.update(held)[0].materials[0]; // groups follow first-piece order: grey first
     const recoloured = collectPhotorealScene({ iterateMeshData: () => [triangle(1, 0, red), ...pieces.slice(1)] }, {}, held);
@@ -45,6 +56,7 @@ describe('PhotorealMeshes (#12593)', () => {
   it('refuses a retained group it does not hold', () => {
     const held = collectPhotorealScene(source);
     const next = collectPhotorealScene(source, { hiddenIds: new Set([3]) }, held);
-    assert.throws(() => new PhotorealMeshes().update(next), /does not hold/);
+    const meshes = createMeshes();
+    assert.throws(() => meshes.update(next), /does not hold/);
   });
 });

@@ -239,8 +239,8 @@ export function claimInverses(
   extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null,
 ): void {
   const { dataStore, sharedRemap, idOffset, skipEntityIds, relMemberStrip, isEmitted, isIncluded, dedupe } = input;
-  for (const id of input.keptApart ?? []) claims.separateIds.add(id + idOffset);
   const finalId = (ref: number) => sharedRemap.get(ref) ?? ref + idOffset;
+  for (const id of input.keptApart ?? []) claims.separateIds.add(finalId(id));
   for (const [relType, rules] of claims.rules) {
     const indices = [...new Set(rules.flatMap(rule => [rule.claimed, rule.partner]))];
     for (const relId of findEntitiesByType(dataStore, relType)) {

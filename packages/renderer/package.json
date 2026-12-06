@@ -15,6 +15,11 @@
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js",
       "default": "./dist/core.js"
+    },
+    "./gpu-tessellation": {
+      "types": "./dist/gpu-tessellation/index.d.ts",
+      "import": "./dist/gpu-tessellation/index.js",
+      "default": "./dist/gpu-tessellation/index.js"
     }
   },
   "scripts": {

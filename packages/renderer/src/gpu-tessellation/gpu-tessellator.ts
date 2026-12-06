@@ -1,0 +1,144 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * WebGPU compute tessellation engine (`GpuTessellator`) and shared compute
+ * dispatch helpers. Output buffers carry `STORAGE | VERTEX | COPY_SRC` and
+ * `STORAGE | INDEX | COPY_SRC` for zero-readback rendering.
+ */
+
+import { extrusionFastWgsl } from './extrusion-fast.wgsl.js';
+import {
+  GPU_TESS_WORKGROUP,
+  GPU_VERTEX_BYTES,
+  MAX_WG_X,
+  type GpuTessellationResult,
+  type PackedParametricExtrusionBatch,
+} from './types.js';
+
+export function dispatchGrid(items: number): [number, number] {
+  const groups = Math.ceil(Math.max(items, 1) / GPU_TESS_WORKGROUP);
+  const wx = Math.min(groups, MAX_WG_X);
+  return [wx, Math.ceil(groups / wx)];
+}
+
+export function createGpuDataBuffer(device: GPUDevice, data: ArrayBufferView | ArrayBuffer, usage: GPUBufferUsageFlags, label: string): GPUBuffer {
+  const size = Math.max(16, Math.ceil(data.byteLength / 4) * 4);
+  const buf = device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
+  if (data.byteLength > 0) {
+    device.queue.writeBuffer(buf, 0, data instanceof ArrayBuffer ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  }
+  return buf;
+}
+
+export function createGpuTimestampPair(device: GPUDevice, enabled?: boolean): { querySet: GPUQuerySet; resolveBuf: GPUBuffer; readBuf: GPUBuffer } | null {
+  if (!enabled || !device.features?.has('timestamp-query')) return null;
+  return {
+    querySet: device.createQuerySet({ type: 'timestamp', count: 2 }),
+    resolveBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+    readBuf: device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }),
+  };
+}
+
+export async function readGpuTimestampMs(ts: { querySet: GPUQuerySet; resolveBuf: GPUBuffer; readBuf: GPUBuffer } | null): Promise<number | null> {
+  if (!ts) return null;
+  try {
+    await ts.readBuf.mapAsync(GPUMapMode.READ);
+    const big = new BigUint64Array(ts.readBuf.getMappedRange().slice(0));
+    ts.readBuf.unmap();
+    return big[1]! >= big[0]! ? Number(big[1]! - big[0]!) / 1e6 : 0;
+  } finally {
+    ts.querySet.destroy(); ts.resolveBuf.destroy(); ts.readBuf.destroy();
+  }
+}
+
+export interface GpuReadbackBuffers {
+  vertexBytes: ArrayBuffer;
+  indices: Uint32Array;
+  fallbackFlags: Uint32Array;
+  gpuTimeMs: number | null;
+}
+
+export interface GpuDispatchHandle {
+  result: GpuTessellationResult;
+  fallbackBuffer: GPUBuffer;
+  gpuTimePromise: Promise<number | null>;
+}
+
+export class GpuTessellator {
+  private readonly device: GPUDevice;
+  private fastPipe: GPUComputePipeline | null = null;
+
+  constructor(device: GPUDevice) { this.device = device; }
+
+  private getFastPipe(): GPUComputePipeline {
+    if (!this.fastPipe) {
+      const module = this.device.createShaderModule({ label: 'gpu-tess-param-fast', code: extrusionFastWgsl });
+      this.fastPipe = this.device.createComputePipeline({ label: 'gpu-tess-param-fast', layout: 'auto', compute: { module, entryPoint: 'main' } });
+    }
+    return this.fastPipe;
+  }
+
+  dispatchParametricExtrusions(batch: PackedParametricExtrusionBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
+    const vertexBuffer = this.device.createBuffer({ label: 'gpu-tess-vertices', size: Math.max(GPU_VERTEX_BYTES, batch.totalVertices * GPU_VERTEX_BYTES), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
+    const indexBuffer = this.device.createBuffer({ label: 'gpu-tess-indices', size: Math.max(16, batch.totalIndices * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC });
+    const fallbackBuffer = this.device.createBuffer({ label: 'gpu-tess-fallback', size: Math.max(16, Math.max(batch.count, 1) * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+
+    const dBuf = createGpuDataBuffer(this.device, batch.descriptors, GPUBufferUsage.STORAGE, 'gpu-tess-param-in');
+    const [wx, wy] = dispatchGrid(batch.count);
+    const uBuf = createGpuDataBuffer(this.device, new Uint32Array([batch.count, wx, 0, 0]), GPUBufferUsage.UNIFORM, 'gpu-tess-param-u');
+    const ts = createGpuTimestampPair(this.device, options?.measureGpuTime);
+    const enc = this.device.createCommandEncoder({ label: 'gpu-tess-param' });
+    const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
+
+    if (batch.count > 0) {
+      const pipe = this.getFastPipe();
+      const bg = this.device.createBindGroup({
+        layout: pipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uBuf } }, { binding: 1, resource: { buffer: dBuf } },
+          { binding: 2, resource: { buffer: vertexBuffer } }, { binding: 3, resource: { buffer: indexBuffer } },
+          { binding: 4, resource: { buffer: fallbackBuffer } },
+        ],
+      });
+      pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wx, wy);
+    }
+    pass.end();
+    if (ts) { enc.resolveQuerySet(ts.querySet, 0, 2, ts.resolveBuf, 0); enc.copyBufferToBuffer(ts.resolveBuf, 0, ts.readBuf, 0, 16); }
+    this.device.queue.submit([enc.finish()]);
+    uBuf.destroy(); dBuf.destroy();
+
+    const result: GpuTessellationResult = {
+      vertexBuffer, indexBuffer, vertexCount: batch.totalVertices, indexCount: batch.totalIndices,
+      spans: batch.spans, fallbackIndices: [...batch.fallbackIndices], gpuTimeMs: null,
+      destroy: () => { vertexBuffer.destroy(); indexBuffer.destroy(); fallbackBuffer.destroy(); },
+    };
+    const gpuTimePromise = readGpuTimestampMs(ts).then((ms) => { result.gpuTimeMs = ms; return ms; });
+    return { result, fallbackBuffer, gpuTimePromise };
+  }
+
+  async readback(result: GpuTessellationResult, fallbackBuffer: GPUBuffer, gpuTimePromise?: Promise<number | null>): Promise<GpuReadbackBuffers> {
+    const vBytes = Math.max(GPU_VERTEX_BYTES, result.vertexCount * GPU_VERTEX_BYTES);
+    const iBytes = Math.max(16, result.indexCount * 4);
+    const fBytes = Math.max(16, Math.max(result.spans.length, 1) * 4);
+    const vRead = this.device.createBuffer({ size: vBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const iRead = this.device.createBuffer({ size: iBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const fRead = this.device.createBuffer({ size: fBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const enc = this.device.createCommandEncoder({ label: 'gpu-tess-readback' });
+      enc.copyBufferToBuffer(result.vertexBuffer, 0, vRead, 0, vBytes);
+      enc.copyBufferToBuffer(result.indexBuffer, 0, iRead, 0, iBytes);
+      enc.copyBufferToBuffer(fallbackBuffer, 0, fRead, 0, fBytes);
+      this.device.queue.submit([enc.finish()]);
+      await Promise.all([vRead.mapAsync(GPUMapMode.READ), iRead.mapAsync(GPUMapMode.READ), fRead.mapAsync(GPUMapMode.READ)]);
+      const vertexBytes = vRead.getMappedRange().slice(0, result.vertexCount * GPU_VERTEX_BYTES);
+      const indices = new Uint32Array(iRead.getMappedRange().slice(0, result.indexCount * 4));
+      const fallbackFlags = new Uint32Array(fRead.getMappedRange().slice(0, result.spans.length * 4));
+      vRead.unmap(); iRead.unmap(); fRead.unmap();
+      return { vertexBytes, indices, fallbackFlags, gpuTimeMs: gpuTimePromise ? await gpuTimePromise : result.gpuTimeMs };
+    } finally {
+      vRead.destroy(); iRead.destroy(); fRead.destroy();
+    }
+  }
+}

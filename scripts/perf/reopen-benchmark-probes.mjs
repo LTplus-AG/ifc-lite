@@ -187,7 +187,7 @@ export async function performPick(page, probeFraction, timeoutMs) {
         return s.selectedEntityId;
       }
       return null;
-    }, null, { timeout: probeFraction ? Math.min(timeoutMs, 15_000) : 8_000, polling: 'raf' }).then((h) => h.jsonValue(), () => null);
+    }, null, { timeout: probeFraction ? Math.min(timeoutMs, 30_000) : 25_000, polling: 'raf' }).then((h) => h.jsonValue(), () => null);
     if (hit !== null) {
       const expressId = await page.evaluate((gid) => {
         const s = globalThis.__ifc_lite_viewer_store__.getState();

@@ -12,7 +12,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { compactRow } from '@ifc-lite/geometry/compact';
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
-import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot, SceneSnapshotBatch } from './scene-snapshot.js';
+import { pinBatchEntityIdAnchor } from './entity-color-table.js';
+import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot, SceneSnapshotBatch, SceneSnapshotCompactPage } from './scene-snapshot.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
 import { destroyGpuResources } from './scene-geometry.js';
@@ -104,39 +105,84 @@ export class FinishedBatchCapture {
   }
 }
 
-/** Create every batch's GPU resources; on a throw, free what was created. */
+/** Create GPU buffers for snapshot batches and optional compact pages; atomic rollback on throw. */
 export function stageSnapshotBatches(snapshot: SceneSnapshot, device: GPUDevice, pipeline: RenderPipeline, firstBatchId: number, arenaCopySource = false): BatchedMesh[] {
+  return stageBatchesCore(snapshot.batches, undefined, device, pipeline, firstBatchId, arenaCopySource);
+}
+
+/** Create GPU buffers for compact snapshot pages; atomic rollback on throw. */
+export function stageSnapshotCompactPages(pages: readonly SceneSnapshotCompactPage[], device: GPUDevice, pipeline: RenderPipeline, firstBatchId: number, arenaCopySource = false): BatchedMesh[] {
+  return stageBatchesCore(undefined, pages, device, pipeline, firstBatchId, arenaCopySource);
+}
+
+function stageBatchesCore(
+  flat: readonly SceneSnapshotBatch[] | undefined,
+  compact: readonly SceneSnapshotCompactPage[] | undefined,
+  device: GPUDevice,
+  pipeline: RenderPipeline,
+  firstBatchId: number,
+  arenaCopySource: boolean,
+): BatchedMesh[] {
   const copy = arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
   const staged: BatchedMesh[] = [];
   let loose: GPUBuffer[] = [];
   let looseSlot: MeshUniformSlot | undefined;
   const track = (buffer: GPUBuffer): GPUBuffer => { loose.push(buffer); return buffer; };
+  const allocUniform = () => {
+    const uniformSlot = looseSlot = meshUniformArena(device, pipeline.getUniformBufferSize()).allocate();
+    const bindGroup = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(),
+      entries: [{ binding: 0, resource: { buffer: uniformSlot.buffer, offset: uniformSlot.offset, size: uniformSlot.size } }],
+    });
+    return { uniformSlot, bindGroup };
+  };
   try {
-    for (const source of snapshot.batches) {
-      loose = [];
-      looseSlot = undefined;
-      const vertexBuffer = track(createStaticGpuBuffer(device, source.vertexData, GPUBufferUsage.VERTEX | copy));
-      const indexBuffer = track(createStaticGpuBuffer(device, source.indices, GPUBufferUsage.INDEX | copy));
-      const lod1IndexBuffer = source.lod1Indices ? track(createStaticGpuBuffer(device, source.lod1Indices, GPUBufferUsage.INDEX | copy)) : undefined;
-      const uniformSlot = looseSlot = meshUniformArena(device, pipeline.getUniformBufferSize()).allocate();
-      const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(), entries: [
-        { binding: 0, resource: { buffer: uniformSlot.buffer, offset: uniformSlot.offset, size: uniformSlot.size } },
-      ] });
-      const expressIds = Array.from(source.expressIds);
-      staged.push({
-        id: firstBatchId + staged.length, colorKey: source.key, vertexBuffer, indexBuffer,
-        indexCount: source.indices.length, color: source.color,
-        ...(source.finish ? { finish: source.finish } : {}),
-        expressIds, bindGroup, uniformSlot,
-        ...(source.bounds ? { bounds: source.bounds } : {}),
-        modelIndices: expressIds.map(() => source.modelIndex),
-        ...(source.laneIds ? { laneIds: Array.from(source.laneIds) } : {}),
-        ...(source.origin ? { origin: source.origin } : {}),
-        ...(lod1IndexBuffer ? { lod1IndexBuffer, lod1IndexCount: source.lod1Indices!.length } : {}),
-        ...(source.quantized ? { quantized: source.quantized } : {}),
-      });
-      loose = [];
-      looseSlot = undefined;
+    if (flat) {
+      for (const source of flat) {
+        loose = []; looseSlot = undefined;
+        const vertexBuffer = track(createStaticGpuBuffer(device, source.vertexData, GPUBufferUsage.VERTEX | copy));
+        const indexBuffer = track(createStaticGpuBuffer(device, source.indices, GPUBufferUsage.INDEX | copy));
+        const lod1IndexBuffer = source.lod1Indices ? track(createStaticGpuBuffer(device, source.lod1Indices, GPUBufferUsage.INDEX | copy)) : undefined;
+        const { uniformSlot, bindGroup } = allocUniform();
+        const expressIds = Array.from(source.expressIds);
+        staged.push({
+          id: firstBatchId + staged.length, colorKey: source.key, vertexBuffer, indexBuffer,
+          indexCount: source.indices.length, color: source.color,
+          ...(source.finish ? { finish: source.finish } : {}),
+          expressIds, bindGroup, uniformSlot,
+          ...(source.bounds ? { bounds: source.bounds } : {}),
+          modelIndices: expressIds.map(() => source.modelIndex),
+          ...(source.laneIds ? { laneIds: Array.from(source.laneIds) } : {}),
+          ...(source.origin ? { origin: source.origin } : {}),
+          ...(lod1IndexBuffer ? { lod1IndexBuffer, lod1IndexCount: source.lod1Indices!.length } : {}),
+          ...(source.quantized ? { quantized: source.quantized } : {}),
+        });
+        loose = []; looseSlot = undefined;
+      }
+    }
+    if (compact) {
+      for (const page of compact) {
+        loose = []; looseSlot = undefined;
+        const vertexBuffer = track(createStaticGpuBuffer(device, page.vertexData, GPUBufferUsage.VERTEX | copy));
+        const indexBuffer = track(createStaticGpuBuffer(device, page.indices, GPUBufferUsage.INDEX | copy));
+        const lod1IndexBuffer = page.lod1Indices?.length ? track(createStaticGpuBuffer(device, page.lod1Indices, GPUBufferUsage.INDEX)) : undefined;
+        const lod1VertexBuffer = page.lod1VertexData?.byteLength ? track(createStaticGpuBuffer(device, page.lod1VertexData, GPUBufferUsage.VERTEX)) : undefined;
+        const { uniformSlot, bindGroup } = allocUniform();
+        const expressIds = Array.from(page.expressIds);
+        const batch: BatchedMesh = {
+          id: firstBatchId + staged.length, colorKey: page.colorKey, vertexBuffer, indexBuffer,
+          indexCount: page.indices.length, indexFormat: 'uint16', color: page.color,
+          ...(page.finish ? { finish: page.finish } : {}),
+          expressIds, entryRevision: 0, modelIndices: expressIds.map(() => page.modelIndex),
+          bindGroup, uniformSlot, bounds: page.bounds, origin: page.origin, quantized: page.quantized,
+          ...(page.normalModes ? { normalModes: true as const } : {}),
+          ...(page.lodParts ? { lodParts: page.lodParts } : {}),
+          ...(lod1IndexBuffer && lod1VertexBuffer ? { lod1IndexBuffer, lod1VertexBuffer, lod1IndexCount: page.lod1Indices!.length } : {}),
+        };
+        pinBatchEntityIdAnchor(batch, 0);
+        staged.push(batch);
+        loose = []; looseSlot = undefined;
+      }
     }
     return staged;
   } catch (error) {

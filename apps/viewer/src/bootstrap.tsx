@@ -232,5 +232,8 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
   void import('./lib/schema-tables/warm-schema-tables').then(({ startSchemaTableWarm }) => { startSchemaTableWarm(); })
     .catch((err: unknown) => { console.warn('[schema-table warm] not started:', err); });
 
+  void import('./services/opfs-cache/opfs-store').then(({ warmOpfsCache }) => { warmOpfsCache(); })
+    .catch((err: unknown) => { console.warn('[OPFS cache] prewarm skipped:', err); });
+
   return handle;
 }

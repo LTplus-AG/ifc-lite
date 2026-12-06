@@ -70,7 +70,7 @@ async function readSnapshotShards(entry: Blob, shards: SnapshotHostData['shards'
 }
 
 /** A load mounts the viewport, so a first file can reach its hit while the renderer is still starting. */
-async function rendererReady(isStale: (() => boolean) | undefined, timeoutMs = 3000): Promise<Renderer | null> {
+export async function waitRendererReady(isStale: (() => boolean) | undefined, timeoutMs = 3000): Promise<Renderer | null> {
   if (!(globalThis.navigator as { gpu?: unknown } | undefined)?.gpu) return null; // no WebGPU: no renderer is coming
   const deadline = performance.now() + timeoutMs;
   for (;;) {
@@ -80,6 +80,8 @@ async function rendererReady(isStale: (() => boolean) | undefined, timeoutMs = 3
     await new Promise((resolve) => setTimeout(resolve, 16));
   }
 }
+
+const rendererReady = waitRendererReady;
 
 /** Direct, unlike a stream's queued shards (`instancedShardQueue`): the first frame is complete, and an abandoned adoption can remove them. */
 export function uploadSnapshotShards(scene: Pick<SceneContents, 'addInstancedShard'>, device: GPUDevice, modelId: string, shards: ArrayBuffer[]): boolean {
@@ -351,7 +353,12 @@ export function coldCaptureEligible(load: { primary: boolean; shouldCache: boole
  * this load's geometry, before any piece is queued (sceneSnapshotOwnership.ts).
  * A load that fails releases it: `modelId`'s `loadState` turning `error`.
  */
-export function armColdSceneCapture(isStale: () => boolean, trace: LoadTrace, modelId: string): ColdSceneCapture {
+export function armColdSceneCapture(
+  isStale: () => boolean,
+  trace: LoadTrace,
+  modelId: string,
+  opfs?: { onCaptured: (captured: CapturedScene) => void; skipLegacyWrite?: boolean },
+): ColdSceneCapture {
   let settleEntry!: (entry: SnapshotEntry | null) => void;
   const entry = new Promise<SnapshotEntry | null>((resolve) => { settleEntry = resolve; });
   if (!snapshotsEnabled() || !sceneMatchesCachedGeometry()) {
@@ -360,13 +367,15 @@ export function armColdSceneCapture(isStale: () => boolean, trace: LoadTrace, mo
   }
   const loadFailed = () => useViewerStore.getState().models.get(modelId)?.loadState === 'error';
   let stopWatching = () => {};
-  // Every way the registration ends records exactly one outcome and stops the failure watch.
   const end = (outcome: 'not-armed', reason: string) => { stopWatching(); noteSnapshotSkip(trace, outcome, reason); };
   const pending = {
     arm: (renderer: Renderer) => {
       stopWatching();
       if (isStale()) return noteSnapshotSkip(trace, 'not-armed', 'superseded');
-      armSceneCapture(renderer, isStale, trace, (captured) => writeWhenSettled(captured, entry, isStale, trace, modelId), loadFailed);
+      armSceneCapture(renderer, isStale, trace, (captured) => {
+        opfs?.onCaptured(captured);
+        if (!opfs?.skipLegacyWrite) writeWhenSettled(captured, entry, isStale, trace, modelId);
+      }, loadFailed);
     },
     replaced: () => end('not-armed', 'superseded'),
     notStreamed: () => end('not-armed', 'not-streamed'),

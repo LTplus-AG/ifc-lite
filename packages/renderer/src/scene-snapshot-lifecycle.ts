@@ -20,8 +20,11 @@ import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { ModelTranslations } from './model-translation.js';
-import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
-import { sceneSnapshotPolicy, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
+import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, stageSnapshotCompactPages, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
+import { requantizedFromBatchId } from './quantized-requantize.js';
+import { destroyGpuResources } from './scene-geometry.js';
+import { sceneSnapshotPolicy, sceneSnapshotPolicyCompatible, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
+import type { CompactSceneStats } from './scene-compact-host.js';
 
 interface SnapshotBucket {
   key: string;
@@ -64,10 +67,45 @@ export interface SceneSnapshotHost {
 export class SceneSnapshotLifecycle {
   private capture: FinishedBatchCapture | null = null;
   private hydration: { snapshot: SceneSnapshot } | null = null;
+  private adoptedCompact: BatchedMesh[] = [];
+  private combinedCache: { base: BatchedMesh[]; list: BatchedMesh[] } | null = null;
 
   constructor(private readonly scene: SceneSnapshotHost) {}
 
   get hydrating(): boolean { return this.hydration !== null; }
+
+  /** Append GPU-staged compact snapshot pages until live CompactGeometryStore replaces them. */
+  withAdoptedCompact(base: BatchedMesh[]): BatchedMesh[] {
+    if (this.adoptedCompact.length === 0) return base;
+    if (this.combinedCache && this.combinedCache.base === base) return this.combinedCache.list;
+    const list = base.concat(this.adoptedCompact);
+    this.combinedCache = { base, list };
+    return list;
+  }
+
+  /** Free adopted compact snapshot pages once live CompactGeometryStore has drained its own. */
+  clearAdoptedCompactBatches(release = true): void {
+    if (this.adoptedCompact.length === 0) return;
+    if (release) for (const batch of this.adoptedCompact) destroyGpuResources(batch);
+    this.adoptedCompact = [];
+    this.combinedCache = null;
+  }
+
+  /** Compact page stats while drawing from snapshot-adopted compact pages. */
+  adoptedCompactStats(): CompactSceneStats | null {
+    if (this.adoptedCompact.length === 0) return null;
+    let meshes = 0, triangles = 0, usedBytes = 0, lod1Bytes = 0;
+    for (const b of this.adoptedCompact) {
+      meshes += b.expressIds.length;
+      triangles += b.indexCount / 3;
+      usedBytes += b.vertexBuffer.size + b.indexCount * 2;
+      lod1Bytes += (b.lod1IndexBuffer?.size ?? 0) + (b.lod1VertexBuffer?.size ?? 0);
+    }
+    return {
+      paged: meshes, decodes: {},
+      pages: { meshes, pages: this.adoptedCompact.length, vertices: 0, triangles, usedBytes, allocatedBytes: usedBytes, vertexWrites: 0, indexWrites: 0, grows: 0, appendMs: 0, trimMs: 0, lod1Bytes, settleMs: 0 },
+    };
+  }
 
   policy(): string {
     const { quantizedBatchesEnabled, lodBuildsEnabled, spatialChunking } = this.scene;
@@ -159,7 +197,10 @@ export class SceneSnapshotLifecycle {
     // The same meshes on pages, by identity: one that left is in a bucket the snapshot lacks, one that arrived is in no record.
     const paged = new Set(scene.compact?.paged ?? []);
     const samePaged = (): boolean => { let n = 0; for (const mesh of scene.compact?.paged ?? []) if (++n > paged.size || !paged.has(mesh)) return false; return n === paged.size; };
-    return () => scene.dirtyBuckets.size === 0 && samePaged() && batchIds.every(([key, id]) => scene.buckets.get(key)?.batchedMesh?.id === id);
+    return () => scene.dirtyBuckets.size === 0 && samePaged() && batchIds.every(([key, id]) => {
+      const current = scene.buckets.get(key)?.batchedMesh;
+      return current?.id === id || (id !== undefined && requantizedFromBatchId(current) === id);
+    });
   }
 
   /**
@@ -171,26 +212,33 @@ export class SceneSnapshotLifecycle {
   onFlatCleared(): void {
     if (this.hydration) this.scene.removeInstancedTemplatesForModel(0);
     this.hydration = null;
+    this.clearAdoptedCompactBatches(true);
     if (this.capture?.hasPieces) this.drop('cleared');
   }
 
   /** Recovery rebuilds batches from pieces; pieceless ones cannot follow, so hydration reports failure. */
-  onDeviceLost(): void { this.hydration = null; }
+  onDeviceLost(): void { this.hydration = null; this.clearAdoptedCompactBatches(false); }
 
   adopt(snapshot: SceneSnapshot, device: GPUDevice, pipeline: RenderPipeline): object | null {
     const scene = this.scene;
-    if (snapshot.policy !== this.policy()) return null;
+    if (!sceneSnapshotPolicyCompatible(snapshot.policy, this.policy())) return null;
     const maxBuffer = scene.getMaxBufferSize(device);
     if (snapshot.batches.some((b) => b.vertexData.byteLength > maxBuffer || b.indices.byteLength > maxBuffer)) return null;
-    let staged: BatchedMesh[];
+    if (snapshot.compactPages?.some((p) => p.vertexData.byteLength > maxBuffer || p.indices.byteLength > maxBuffer)) return null;
+    let staged: BatchedMesh[] = [];
+    let stagedCompact: BatchedMesh[] = [];
     try {
       staged = stageSnapshotBatches(snapshot, device, pipeline, scene.nextBatchId, scene.arenaCopySource);
+      if (snapshot.compactPages && snapshot.compactPages.length > 0) {
+        stagedCompact = stageSnapshotCompactPages(snapshot.compactPages, device, pipeline, scene.nextBatchId + staged.length, scene.arenaCopySource);
+      }
     } catch (err) {
+      for (const batch of staged) destroyGpuResources(batch);
       console.warn('[Scene] snapshot batches could not be staged', err);
       return null;
     }
     scene.clearFlatGeometry();
-    scene.nextBatchId += staged.length;
+    scene.nextBatchId += staged.length + stagedCompact.length;
     scene.cachedMaxBufferSize = maxBuffer;
     scene.nextSplitId = Math.max(scene.nextSplitId, snapshot.nextSplitId);
     for (const [model, origin] of snapshot.sharedFrameOrigins) scene.sharedFrameOrigins.set(model, origin);
@@ -199,7 +247,12 @@ export class SceneSnapshotLifecycle {
       scene.buckets.set(batch.colorKey, { key: batch.colorKey, meshData: [], batchedMesh: batch, vertexBytes: snapshot.batches[i].vertexBytes, frameOrigin: batch.origin });
       scene.modelTranslations.registerDrawable(batch, snapshot.batches[i].modelIndex ?? 0);
     });
+    stagedCompact.forEach((batch, i) => {
+      scene.modelTranslations.registerDrawable(batch, snapshot.compactPages![i].modelIndex ?? 0);
+    });
     scene.batchedMeshes = staged;
+    this.adoptedCompact = stagedCompact;
+    this.combinedCache = null;
     this.hydration = { snapshot };
     return this.hydration;
   }

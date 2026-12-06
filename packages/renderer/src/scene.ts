@@ -415,12 +415,10 @@ export class Scene {
   demoteCompact(): boolean { return this.compact?.demote() ?? false; }
   /** Compact meshes drawn from pages, those a load decoded to buckets by reason, and the pages' counters (scene-compact.ts); null before the page code loaded. */
   getCompactStats(): CompactSceneStats | null {
-    return this.compact && { paged: this.compact.meshCount, decodes: { ...this.compact.decodes }, pages: { ...this.compact.stats } };
+    return this.compact ? { paged: this.compact.meshCount, decodes: { ...this.compact.decodes }, pages: { ...this.compact.stats } } : this.snapshots.adoptedCompactStats();
   }
-
-  /** Every batch the frame draws: the buckets' and streaming fragments', then the compact pages. */
   getBatchedMeshes(): BatchedMesh[] {
-    return this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
+    return this.snapshots.withAdoptedCompact(this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes);
   }
 
   /** The shared local-frame origin all batches relativize against (null until
@@ -1895,6 +1893,7 @@ export class Scene {
    */
   flushPending(device: GPUDevice, pipeline: RenderPipeline, budgetMs = 12, trace?: LoadTrace, deterministicUploads = false): boolean {
     const compacted = this.compact?.drain(device, pipeline, budgetMs) ?? false;
+    if (compacted && this.compact?.size) this.snapshots.clearAdoptedCompactBatches();
     const result = flushQueuedMeshes(this.meshQueue, this.meshQueueReadIndex, (chunk, nextReadIndex) => {
       this.meshQueueReadIndex = nextReadIndex;
       this.appendToBatches(chunk, device, pipeline, true, true);
@@ -2711,6 +2710,7 @@ export class Scene {
   // Finished-scene snapshot (scene-snapshot-lifecycle.ts).
   sceneSnapshotPolicy(): string { return this.snapshots.policy(); }
   isSceneSnapshotHydrating(): boolean { return this.snapshots.hydrating; }
+  compactSnapshotSource() { return this.compact?.snapshotSource() ?? null; }
   captureNextFinalize(onCaptured: SceneCaptureCallback, onDropped?: (reason: SceneCaptureDrop) => void): void { this.snapshots.captureNextFinalize(onCaptured, onDropped); }
   adoptSceneSnapshot(snapshot: SceneSnapshot, device: GPUDevice, pipeline: RenderPipeline): object | null { return this.snapshots.adopt(snapshot, device, pipeline); }
   hydrateSceneSnapshot(adoption: object, meshes: readonly MeshData[]): boolean {

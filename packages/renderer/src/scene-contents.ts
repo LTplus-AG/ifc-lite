@@ -45,7 +45,7 @@
 
 import type { Mesh, BatchedMesh } from './types.js';
 import type { MeshData, DecodedInstancedShard } from '@ifc-lite/geometry';
-import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
+import type { CompactSnapshotSource, SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import type { ResidentGpuBytes } from './render-stats.js';
@@ -87,6 +87,8 @@ export interface SceneContents {
   /** Everything outside the source geometry that decides a snapshot's bytes. */
   sceneSnapshotPolicy(): string;
   isSceneSnapshotHydrating(): boolean;
+  /** Live compact pages + slot lookup for off-path snapshot packing (null when none). */
+  compactSnapshotSource(): CompactSnapshotSource | null;
   /** Report the next finalized scene as a snapshot, when it is exactly the pieces queued from now on. */
   /** `sources[ordinal]` is the mesh queued as that piece: a reopen that decodes the meshes in another order maps it with `reorderSnapshotPieces`. */
   captureNextFinalize(onCaptured: SceneCaptureCallback, onDropped?: (reason: SceneCaptureDrop) => void): void;

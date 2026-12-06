@@ -47,7 +47,7 @@
 import type { useViewerStore } from '../../store/index.js';
 import type { AfterLoadJob, AfterLoadOptions } from './afterLoad.js';
 
-const ORDER: Record<AfterLoadJob, number> = { 'snapshot-write': 0, 'overlay-parse': 1, 'source-compaction': 2, 'search-index': 3 };
+const ORDER: Record<AfterLoadJob, number> = { 'snapshot-write': 0, 'overlay-parse': 1, 'source-compaction': 2, 'search-index': 3, 'opfs-revalidate': 4 };
 const IDLE_TIMEOUT_MS = 1000;
 let holdLimitMs = 15_000;
 

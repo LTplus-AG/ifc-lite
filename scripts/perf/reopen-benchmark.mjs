@@ -173,6 +173,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
     const coldPick = await performPick(page, null, timeoutMs);
     const cold = await readTimingsAndTrace(page);
     const coldDigest = await collectCorrectnessDigest(page);
+    const coldProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
     const coldPng = await captureCanvasPng(page);
     const cacheTail = await waitForBackgroundCacheWrites(page, timeoutMs);
     if (!cacheTail.settled) {
@@ -201,6 +202,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
     const reopenPick = await performPick(page, coldPick.fraction, timeoutMs);
     const reopen = await readTimingsAndTrace(page);
     const reopenDigest = await collectCorrectnessDigest(page, coldDigest.sampledGuids);
+    const reopenProjection = await page.evaluate(() => globalThis.__ifc_lite_view_projection__());
     const reopenPng = await captureCanvasPng(page);
     const pixelCompare = await comparePngsInPage(page, coldPng, reopenPng);
 
@@ -214,6 +216,7 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
       pickMatch: coldPick.expressId === reopenPick.expressId,
       coldPickExpressId: coldPick.expressId,
       reopenPickExpressId: reopenPick.expressId,
+      projectionMaxAbsDiff: Math.max(...coldProjection.map((value, i) => Math.abs(value - reopenProjection[i]))),
       pixelDiffPct: pixelCompare.diffPct,
       pixelMeanAbsDiff: pixelCompare.meanAbsDiff,
     };
@@ -258,6 +261,7 @@ async function main() {
   let activeRoot = sides[0].dist;
   const { server, baseUrl } = await startServer(() => activeRoot, opts.port);
   const report = { startedAt: new Date().toISOString(), opts, results: {} };
+  let failed = false;
 
   try {
     for (const side of sides) report.results[side.id] = {};
@@ -276,10 +280,23 @@ async function main() {
         for (const side of sideOrder) {
           activeRoot = side.dist;
           process.stdout.write(`[iter ${iter + 1}/${opts.iters}] ${side.id} ${label} ... `);
-          const sample = await runSinglePair({ baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, timeoutMs: opts.timeoutMs });
-          report.results[side.id][fix].push(sample);
+          let sample;
+          try {
+            sample = await runSinglePair({ baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, timeoutMs: opts.timeoutMs });
+          } catch (error) {
+            failed = true;
+            report.results[side.id][fix].push({ ok: false, error: String(error) });
+            console.error(error);
+            continue;
+          } finally {
+            if (sample) report.results[side.id][fix].push(sample);
+            if (opts.out) writeFileSync(opts.out, JSON.stringify(report, null, 2));
+          }
           const c = sample.cold, w = sample.reopen, eq = sample.correctness;
-          console.log(`cold=${c.interactiveMs}ms (1st=${c.firstFrameMs}, store=${c.storeReadyMs}, prop=${c.propertyQueryMs}, pick=${c.pickDoneMs}) | reopen=${w.interactiveMs}ms (path=${w.loadPath}, snap=${w.snapshotAdopted}, 1st=${w.firstFrameMs}, store=${w.storeReadyMs}, prop=${w.propertyQueryMs}, pick=${w.pickDoneMs}) | parity: ent=${eq.entityCountMatch} propDiff=${eq.propMismatches} pick=${eq.pickMatch} pxDiff=${eq.pixelDiffPct}%`);
+          failed ||= !eq.entityCountMatch || !eq.spatialNodeCountMatch || !eq.storeysMatch || !eq.pickMatch
+            || eq.propMismatches !== 0 || eq.pixelDiffPct !== 0 || eq.projectionMaxAbsDiff > 1e-6
+            || c.interactiveMs === null || w.interactiveMs === null;
+          console.log(`cold=${c.interactiveMs}ms (1st=${c.firstFrameMs}, store=${c.storeReadyMs}, prop=${c.propertyQueryMs}, pick=${c.pickDoneMs}) | reopen=${w.interactiveMs}ms (path=${w.loadPath}, tier=${w.cacheTier}, snap=${w.snapshotAdopted}, 1st=${w.firstFrameMs}, store=${w.storeReadyMs}, prop=${w.propertyQueryMs}, pick=${w.pickDoneMs}) | write=${sample.cacheTail.snapshotOutcome ?? 'none'} (${sample.cacheTail.snapshotReason ?? 'none'}) | parity: ent=${eq.entityCountMatch} propDiff=${eq.propMismatches} pick=${eq.pickMatch} pxDiff=${eq.pixelDiffPct}% projectionDiff=${eq.projectionMaxAbsDiff}`);
         }
       }
     }
@@ -288,9 +305,10 @@ async function main() {
     for (const fix of opts.fixtures) {
       const label = fix.split('/').pop();
       for (const side of sides) {
-        const samples = report.results[side.id][fix];
+        const results = report.results[side.id][fix];
+        const samples = results.filter((sample) => sample.ok);
         const med = (fn) => median(samples.map(fn));
-        console.log(`\n${label} [${side.id}] (n=${samples.length}):`);
+        console.log(`\n${label} [${side.id}] (${samples.length}/${results.length} completed):`);
         console.log(`  Cold   interactive=${med((s) => s.cold.interactiveMs)}ms | firstFrame=${med((s) => s.cold.firstFrameMs)}ms | store=${med((s) => s.cold.storeReadyMs)}ms | prop=${med((s) => s.cold.propertyQueryMs)}ms | pickUnblock=${med((s) => s.cold.pickUnblockedMs)}ms | pickDone=${med((s) => s.cold.pickDoneMs)}ms | cacheWrite=${med((s) => s.cacheTail.writeMs)}ms | snapOut=${samples.map((s) => s.cacheTail.snapshotOutcome ?? 'none').join(',')}`);
         console.log(`  Reopen interactive=${med((s) => s.reopen.interactiveMs)}ms | firstFrame=${med((s) => s.reopen.firstFrameMs)}ms | store=${med((s) => s.reopen.storeReadyMs)}ms | prop=${med((s) => s.reopen.propertyQueryMs)}ms | pickUnblock=${med((s) => s.reopen.pickUnblockedMs)}ms | pickDone=${med((s) => s.reopen.pickDoneMs)}ms | reload=${med((s) => s.reloadMs)}ms`);
         console.log(`  Reopen top spans: ${summarizeSpans(samples.map((s) => s.reopen)).slice(0, 15).map((x) => `${x.name}=${x.medianMs}ms`).join(', ')}`);
@@ -298,9 +316,9 @@ async function main() {
     }
 
     if (opts.out) {
-      writeFileSync(opts.out, JSON.stringify(report, null, 2));
       console.log(`\nWrote JSON report to ${opts.out}`);
     }
+    if (failed) process.exitCode = 1;
   } finally {
     server.close();
   }

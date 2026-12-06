@@ -28,6 +28,7 @@ export interface SnapshotCameraFit {
 let pending: { adoption: object; fit: SnapshotCameraFit | null; requeueShards: () => void; trace: LoadTrace; committedShards: () => void } | null = null;
 let finalFitBounds: Bounds | null = null;
 let modelArrivalPending = false;
+let directSnapshotFit: SnapshotCameraFit | null = null;
 
 /**
  * What a snapshot's bytes depend on: the renderer's policy. Its batches hold
@@ -97,11 +98,29 @@ function settlePendingSnapshot(scene: SnapshotScene, geometry: readonly MeshData
  * scene because their meshes are still decoding. Once they are published, empty
  * means every type is now hidden, so the batches must go: nothing else ends them.
  */
-export function adoptedSceneOutlivesEmptyGeometry(scene: SnapshotScene): boolean {
+export function adoptedSceneOutlivesEmptyGeometry(scene: SnapshotScene, refs?: { geometryBoundsRef: MutableRefObject<Bounds>; cameraFittedRef: MutableRefObject<boolean>; finalBoundsRefittedRef: MutableRefObject<boolean> }): boolean {
   if (!scene.isSceneSnapshotHydrating()) return false;
-  if (!pending) return true;
+  if (!pending) {
+    if (directSnapshotFit && refs) {
+      refs.geometryBoundsRef.current = directSnapshotFit.fitBounds;
+      refs.cameraFittedRef.current = true;
+      refs.finalBoundsRefittedRef.current = true;
+    }
+    return true;
+  }
   settlePendingSnapshot(scene, []);
   return false;
+}
+
+/** Record a GPU-only OPFS snapshot adoption so model registration keeps its camera fit and Home bounds. */
+export function noteDirectSnapshotModelArrival(fit: SnapshotCameraFit): void {
+  modelArrivalPending = true;
+  directSnapshotFit = fit;
+  finalFitBounds = fit.fitBounds;
+}
+
+export function clearDirectSnapshotFit(): void {
+  directSnapshotFit = null;
 }
 
 /**

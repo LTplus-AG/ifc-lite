@@ -54,6 +54,8 @@ export interface PageLod {
   /** Entity id -> its [start, count] ranges in the page's LOD1 index buffer (one per part it is in). */
   ranges: Map<number, Array<[number, number]>>;
   bytes: number;
+  /** Retained LOD1 buffers for off-path finished-scene snapshot packing (cleared on drop). */
+  lod1?: { indices: Uint16Array; records: Uint8Array };
 }
 
 /**
@@ -328,6 +330,7 @@ function setPageLod(
     page.batch.lod1IndexCount = lod1.indices.length;
     page.batch.lod1VertexBuffer = vertices;
     lod.bytes = indices.size + vertices.size;
+    lod.lod1 = lod1;
     store.stats.lod1Bytes += lod.bytes;
   }
   page.batch.lodParts = parts;
@@ -364,6 +367,7 @@ export function retirePageLod(store: CompactGeometryStore, page: CompactPage, re
     for (const [start, count] of lod.ranges.get(id) ?? []) {
       if (zeros.length < count) zeros = new Uint16Array(count);
       device.queue.writeBuffer(buffer, start * 2, zeros, 0, count);
+      lod.lod1?.indices.fill(0, start, start + count);
     }
     lod.ranges.delete(id);
   }

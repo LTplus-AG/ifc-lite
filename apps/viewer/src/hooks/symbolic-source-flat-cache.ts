@@ -34,6 +34,20 @@ export function __sourceFlatCacheSizeForTests(): number {
   return SOURCE_FLAT_CACHE.size;
 }
 
+export function peekSourceFlat(key: string): FlatSymbolic | undefined {
+  return SOURCE_FLAT_CACHE.get(key);
+}
+
+export function seedSourceFlat(key: string, flat: FlatSymbolic): void {
+  SOURCE_FLAT_CACHE.delete(key);
+  SOURCE_FLAT_CACHE.set(key, flat);
+  while (SOURCE_FLAT_CACHE.size > MAX_PARSE_RESULTS) {
+    const oldest = SOURCE_FLAT_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    SOURCE_FLAT_CACHE.delete(oldest);
+  }
+}
+
 export function clearSourceFlatCache(): void {
   SOURCE_FLAT_CACHE.clear();
   SOURCE_FLAT_INFLIGHT.clear();

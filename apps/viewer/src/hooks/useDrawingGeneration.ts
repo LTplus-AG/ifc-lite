@@ -577,7 +577,7 @@ export function useDrawingGeneration({
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); // a shard during the cut: wait for its drain
 
-      let completedDrawing = result;
+      let completedDrawing = result, authoredSymbols: ReadonlySet<number> = new Set();
       // If we have symbolic representations, create a hybrid drawing
       if (symbolicLines.length > 0 && entitiesWithSymbols.size > 0) {
         // Get entity IDs that actually appear in the section cut (these are being cut by the plane)
@@ -830,9 +830,9 @@ export function useDrawingGeneration({
           },
         };
 
-        completedDrawing = hybridDrawing;
+        completedDrawing = hybridDrawing; authoredSymbols = entitiesWithRelevantSymbols;
       }
-      completedDrawing = planSymbols.attach(completedDrawing, { store: ifcDataStore, entities: entitiesWithSymbols }); // an authored symbol wins
+      completedDrawing = planSymbols.attach(completedDrawing, { store: ifcDataStore, entities: authoredSymbols }); // an authored symbol wins
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

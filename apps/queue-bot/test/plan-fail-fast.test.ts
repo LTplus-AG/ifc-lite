@@ -1,0 +1,133 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Fail fast (`src/core/plan-fail-fast.ts`) across ticks: an early `unknown`
+ * decision followed to its answer, the run's own result still judged by the
+ * C-5 failure policy afterwards, and the cases that must never act early.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { jobNameMatches } from '../src/core/glob.js';
+import { step } from '../src/core/plan.js';
+import type { Action, DoMemory, JobState, RunState, Verdict } from '../src/core/world.js';
+import { REQUIRED, T0, admitted, batch, job, memory, policy, pr, run, world } from './helpers.js';
+
+const p1 = pr(1);
+const b1 = batch('b-0001', p1);
+const TIP = b1.refSha ?? '';
+
+const testing = (extra: (m: DoMemory) => void = () => {}): DoMemory =>
+  memory((m) => {
+    admitted(m, p1);
+    m.batches = [structuredClone(b1)];
+    m.counters.batchSeq = 1;
+    extra(m);
+  });
+
+/** The tip's run still going, required checks unreported, plus `jobs`. */
+function running(jobs: JobState[], over: Partial<RunState> = {}): RunState {
+  return run(TIP, [job(REQUIRED[0], null), job(REQUIRED[1], 'success'), job(REQUIRED[2], null), ...jobs], { runId: 100, status: 'in_progress', ...over });
+}
+
+const unknownJob = job('Docs site build (mkdocs --strict)', 'timed_out', { failedStep: 'mkdocs build', logExcerpt: 'building' });
+const realJob = job('Node guards', 'failure', { failedStep: 'Guards', logExcerpt: 'AssertionError: expected 3 to be 4' });
+const kinds = (actions: Action[]) => actions.map((a) => a.kind);
+
+/** Ticks once to open the early decision, then once more with it answered (or not). */
+function answered(answer: Verdict | null, now = T0 + 60_000) {
+  const first = step(world({ prs: [p1], runs: [running([unknownJob])], memory: testing() }));
+  const m = structuredClone(first.memory);
+  m.decisions[0].answer = answer;
+  return { first, second: step(world({ now, prs: [p1], runs: [running([unknownJob])], memory: m })) };
+}
+
+describe('fail fast: an early unknown failure', () => {
+  it('opens one decision under an early: key and keeps the batch testing', () => {
+    const { first } = answered(null);
+    expect(first.actions.filter((a) => a.kind === 'requestDecision')).toHaveLength(1);
+    expect(first.memory.batches[0].failures?.['early:100#1']).toMatchObject({ class: 'unknown', action: 'decide', decisionId: 'd-0001' });
+  });
+
+  it('is ejected and its CI cancelled as soon as the decision answers pr', () => {
+    const { second } = answered('pr');
+    expect(kinds(second.actions)).toEqual(expect.arrayContaining(['eject', 'deleteRef', 'cancelRuns']));
+    expect(second.memory.batches).toEqual([]);
+  });
+
+  it('is ejected once the decision deadline passes with the default pr', () => {
+    const { second } = answered(null, T0 + 301_000);
+    expect(kinds(second.actions)).toContain('eject');
+  });
+
+  it('waits, asking nothing more, while the decision is open', () => {
+    const { second } = answered(null);
+    expect(kinds(second.actions)).not.toContain('requestDecision');
+    expect(kinds(second.actions)).not.toContain('eject');
+  });
+
+  it('waits for the run when the decision answers flake; the finished run then goes through the failure policy unchanged', () => {
+    const { second } = answered('flake');
+    expect(kinds(second.actions)).not.toContain('eject');
+    expect(second.memory.batches.map((b) => b.id)).toEqual(['b-0001']);
+    // The run finishes and the aggregate fails because of the gated job: C-5 judges the aggregate under its own key.
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
+    const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ class: 'unknown', action: 'decide', decisionId: 'd-0002' });
+    expect(third.memory.batches[0].failures?.['early:100#1']).toMatchObject({ decisionId: 'd-0001' });
+  });
+});
+
+describe('fail fast: never early', () => {
+  it('does nothing when the policy lists no fail-fast jobs', () => {
+    const off = policy((p) => (p.queueRef.failFastJobs = []));
+    const r = step(world({ policy: off, prs: [p1], runs: [running([realJob])], memory: testing() }));
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(kinds(r.actions)).not.toContain('cancelRuns');
+  });
+
+  it('leaves a completed run to the aggregate: a gated failure there is not acted on early', () => {
+    // The aggregate is absent from the finished run (so the required checks read pending): not fail-fast's call.
+    const done = run(TIP, [job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), realJob], { runId: 100, status: 'completed' });
+    const r = step(world({ prs: [p1], runs: [done], memory: testing() }));
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.batches[0].failures).toBeUndefined();
+  });
+
+  it('waits for a failed job whose log excerpt was not read this tick instead of opening a decision on no evidence', () => {
+    const notRead = job('Docs site build (mkdocs --strict)', 'failure', { failedStep: 'mkdocs build', logError: { stage: 'not-read', status: null } });
+    const r = step(world({ prs: [p1], runs: [running([notRead])], memory: testing() }));
+    expect(kinds(r.actions)).not.toContain('requestDecision');
+    expect(kinds(r.actions)).not.toContain('eject');
+  });
+
+  it('ignores a failed attempt superseded by a rerun still going', () => {
+    const r = step(
+      world({
+        prs: [p1],
+        runs: [running([realJob], { attempt: 1, status: 'completed' }), running([job('Node guards', null)], { attempt: 2 })],
+        memory: testing(),
+      }),
+    );
+    expect(kinds(r.actions)).not.toContain('eject');
+  });
+
+  it('acts on a real failure even when an unread one sits beside it (pr outranks)', () => {
+    const notRead = job('Lint', 'failure', { failedStep: 'oxlint', logError: { stage: 'not-read', status: null } });
+    const r = step(world({ prs: [p1], runs: [running([notRead, realJob])], memory: testing() }));
+    expect(kinds(r.actions)).toContain('eject');
+  });
+});
+
+describe('jobNameMatches', () => {
+  it('lets * span any characters, slashes included, and keeps the rest literal', () => {
+    expect(jobNameMatches('Node tests (shard 3/4)', ['Node tests (shard */4)'])).toBe(true);
+    expect(jobNameMatches('Native adapter (merge-queue batch) / native-adapter', ['Native adapter (merge-queue batch) / native-adapter'])).toBe(true);
+    expect(jobNameMatches('Viewer tests, advisory (selected for this PR)', ['Viewer tests (shard *)'])).toBe(false);
+    expect(jobNameMatches('Rust tests', ['Rust tests (*)'])).toBe(false);
+    expect(jobNameMatches('Lint.x', ['Lint'])).toBe(false);
+    expect(jobNameMatches('Docs site build (mkdocs --strict)', ['Docs site build (mkdocs --strict)'])).toBe(true);
+  });
+});

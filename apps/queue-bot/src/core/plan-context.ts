@@ -17,6 +17,7 @@ export class PlanContext {
   /** Per-PR note for this tick's `Queue` check (ejections, removals). */
   readonly notes = new Map<number, string>();
   private readonly deletedRefs = new Set<string>();
+  private readonly cancelledRuns = new Set<string>();
 
   constructor(
     readonly world: World,
@@ -50,6 +51,19 @@ export class PlanContext {
     if (this.deletedRefs.has(name)) return;
     this.deletedRefs.add(name);
     this.mutate({ kind: 'deleteRef', name });
+  }
+
+  /**
+   * Cancels the CI of a discarded batch tip. Only a ref under the policy's
+   * queue prefix is ever named: runs on any other ref are never cancelled.
+   */
+  cancelRuns(batchId: string, ref: string, sha: string): void {
+    const prefix = this.policy.queueRef.prefix;
+    if (!ref.startsWith(prefix) || ref.length === prefix.length) return;
+    const key = `${ref}@${sha}`;
+    if (this.cancelledRuns.has(key)) return;
+    this.cancelledRuns.add(key);
+    this.mutate({ kind: 'cancelRuns', batchId, ref, sha });
   }
 
   /** Relays a Grok event if the kill switch allows it and the policy subscribes to its kind. */

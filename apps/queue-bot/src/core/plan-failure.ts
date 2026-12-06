@@ -221,14 +221,15 @@ function breaker(ctx: PlanContext, b: BatchMemory, n: number, rule: string): voi
   });
 }
 
-function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
+/** Ejects the batch's culprit for a real failure; `note` is appended to the evidence. Also used by fail-fast (plan-fail-fast.ts). */
+export function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: Pick<FailedResult, 'failed'>, key: string, cls: Classification, note = ''): FailureOutcome {
   ctx.mem.counters.consecutiveInfra = 0;
   (b.failures ??= {})[key] = { class: 'pr', action: 'eject', rule: cls.rule };
   // Batch size 1: the only unmerged entry is the culprit. Bisect (C-8) replaces this.
   const culprit = b.entries.find((e) => !e.merged);
   const evidence = failureEvidence(result.failed);
   const again = cls.rule.startsWith('failed again') ? ' (failed again after one rerun)' : '';
-  if (culprit) eject(ctx, culprit.pr, culprit.headSha, 'ci-failure', `${evidence}${again}`);
+  if (culprit) eject(ctx, culprit.pr, culprit.headSha, 'ci-failure', `${evidence}${again}${note}`);
   return 'discard';
 }
 
@@ -239,6 +240,13 @@ function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key:
   if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
     return act(ctx, b, result, key, { class: verdictClass(hp.default), rule: `unknown (${cls.rule}); classify_unknown default ${hp.default}` });
   }
+  openUnknownDecision(ctx, b, key, cls.rule, culprit);
+  return 'keep';
+}
+
+/** Asks `classify_unknown` about `culprit` and records the open decision under `key`. */
+export function openUnknownDecision(ctx: PlanContext, b: BatchMemory, key: string, rule: string, culprit: { pr: number; headSha: string }): void {
+  const hp = ctx.policy.hooks.classifyUnknown;
   const { mem, world } = ctx;
   mem.counters.decisionSeq += 1;
   const id = `d-${String(mem.counters.decisionSeq).padStart(4, '0')}`;
@@ -253,13 +261,12 @@ function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key:
     default: hp.default,
     answer: null,
   });
-  (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: cls.rule, decisionId: id };
+  (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule, decisionId: id };
   ctx.emit({ kind: 'requestDecision', decisionId: id, hook: 'classify_unknown', subject: culprit.pr, deadline, default: hp.default });
-  return 'keep';
 }
 
 /** The answer to a `classify_unknown` decision, its default once due, or null while it is open. */
-function decisionVerdict(ctx: PlanContext, id: string): Verdict | null {
+export function decisionVerdict(ctx: PlanContext, id: string): Verdict | null {
   const d = ctx.mem.decisions.find((x) => x.id === id);
   if (!d) return ctx.policy.hooks.classifyUnknown.default;
   if (d.answer !== null) return d.answer;

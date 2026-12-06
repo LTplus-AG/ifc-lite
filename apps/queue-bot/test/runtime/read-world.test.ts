@@ -526,4 +526,26 @@ describe('readWorld', () => {
     // Unread for lack of allowance is recorded, so classify() never blames the PR on it.
     expect(jobs.find((j) => j.name === 'Docs 3')?.logError).toEqual({ stage: 'not-read', status: null });
   });
+
+  it('spends the next excerpts on failed fail-fast jobs (queue_ref.fail_fast_jobs), before any other failed job', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
+    gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, 'Docs 1'), failed(2, 'Docs 2'), failed(3, 'Docs 3'), failed(905, 'Perf ratchet ceilings'), failed(906, 'Node tests (shard 2/4)')] },
+    });
+    for (const id of [1, 2, 3, 905, 906]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const read = r.world.runs[0].jobs.filter((j) => j.logExcerpt !== undefined).map((j) => j.name);
+    expect(read).toEqual(['Docs 1', 'Perf ratchet ceilings', 'Node tests (shard 2/4)']);
+  });
 });

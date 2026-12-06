@@ -4,6 +4,7 @@
 
 /** Actions runs and jobs for each batch tip under test (`readWorld`, request plan step 3). */
 
+import { jobNameMatches } from '../core/glob.js';
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import { readJobLog, type JobLogResult } from './job-logs.js';
@@ -49,11 +50,19 @@ const FAILED = new Set(['failure', 'timed_out']);
 
 /**
  * Runs and jobs for each batch tip under test, with a log excerpt for the
- * first few failed jobs. Failed jobs the queue requires get excerpts first:
- * `classify()` decides the failure policy (rerun, breaker, eject) from them,
- * and a non-required job's log is only context.
+ * first few failed jobs. Failed jobs the queue requires get excerpts first,
+ * then those a required aggregate gates (`failFast`, policy
+ * `queue_ref.fail_fast_jobs`): `classify()` decides the failure policy
+ * (rerun, breaker, eject) from them, and any other job's log is only context.
  */
-export async function readRuns(client: GitHubClient, api: string, memory: DoMemory, required: readonly string[]): Promise<RunState[]> {
+export async function readRuns(
+  client: GitHubClient,
+  api: string,
+  memory: DoMemory,
+  required: readonly string[],
+  failFast: readonly string[] = [],
+): Promise<RunState[]> {
+  const rank = (name: string): number => (required.includes(name) ? 0 : jobNameMatches(name, failFast) ? 1 : 2);
   const out: RunState[] = [];
   let excerpts = 0;
   for (const b of memory.batches) {
@@ -70,7 +79,7 @@ export async function readRuns(client: GitHubClient, api: string, memory: DoMemo
         attempt,
         // A run whose job list could not be read in full is not evaluated: still running, no jobs.
         status: jobs === null ? 'in_progress' : runStatus(run.status),
-        jobs: await withExcerpts(jobs ?? [], required, () => excerpts < MAX_EXCERPTS, async (id) => {
+        jobs: await withExcerpts(jobs ?? [], rank, () => excerpts < MAX_EXCERPTS, async (id) => {
           excerpts++;
           return readJobLog(client, api, id);
         }),
@@ -105,12 +114,12 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
 
 /**
  * Maps raw jobs in order; failed jobs get an excerpt while `canRead()` allows,
- * required ones first. A failed job without one records why (`logError`), so
+ * lowest `rank` first. A failed job without one records why (`logError`), so
  * the classifier and the audit trail can tell "no log" from "log said nothing".
  */
 async function withExcerpts(
   raws: readonly RawJob[],
-  required: readonly string[],
+  rank: (name: string) => number,
   canRead: () => boolean,
   read: (jobId: number) => Promise<JobLogResult>,
 ): Promise<JobState[]> {
@@ -118,7 +127,7 @@ async function withExcerpts(
   const failed = raws
     .map((raw, i) => ({ raw, i }))
     .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion));
-  failed.sort((a, b) => Number(!required.includes(a.raw.name)) - Number(!required.includes(b.raw.name)) || a.i - b.i);
+  failed.sort((a, b) => rank(a.raw.name) - rank(b.raw.name) || a.i - b.i);
   for (const { raw, i } of failed) {
     if (!canRead() || raw.id === undefined) {
       jobs[i].logError = { stage: 'not-read', status: null };

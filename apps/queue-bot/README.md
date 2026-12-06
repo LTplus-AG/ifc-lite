@@ -145,6 +145,18 @@ Each failed run attempt is acted on once: `BatchMemory.failures` records the act
 
 **Job-log download.** `GET /repos/{o}/{r}/actions/jobs/{id}/logs` needs the App's `actions: read` (the App has `actions: write`, which includes it), takes `Accept: application/vnd.github+json` (GitHub answers `text/plain` with 415, which is how every excerpt was lost on the sandbox) and answers 302 to a signed blob URL valid for one minute. The reader asks with `redirect: 'manual'`, then fetches the `Location` with no `Authorization` and no GitHub headers; a direct 200 body is read too. It keeps the first 1 MiB and the last 64 KiB, stops reading after 8 MiB and then fetches the real end with a `Range` request. A failure is kept with its stage (`logs-request`, `redirect`, `blob-fetch`, `parse`) and HTTP status in the job's `logError`; that and the first marker line (`logMarker`, trimmed and scrubbed of tokens, signed-URL signatures and emails) are written to `ci_runs.jobs_json`, and the stage appears in the classification rule recorded with the decision.
 
+**Fail fast (`queue_ref.fail_fast_jobs`, `src/core/plan-fail-fast.ts`).** `Build + WASM + Rust + Node` reports only after every job it `needs` has finished, so a job that failed in minute 10 used to hold the batch, and every batch stacked on it, until the slowest lane finished (observed 2026-12-06: a job failed at 09:02, the run concluded at 09:35). The policy lists the jobs that aggregate gates, as Actions names them (`*` matches a matrix value). `test/fail-fast-jobs.test.ts` derives that list from test.yml's `needs:`, leaving out the two jobs the gate excuses and any continue-on-error job, and fails on any drift. When one of them ends `failure` or `timed_out` in a run that is still going, while the required checks still read pending, its failed jobs are classified like any failure. Then:
+
+| Class | What happens early |
+|---|---|
+| `pr` | Eject now (evidence names the job, marked "failed before the run finished"), discard the batch, rebuild the ones above. |
+| `unknown` | `classify_unknown` is asked now. An answer or default of `pr` ejects at once; any other answer waits for the run. |
+| `flake-suspect`, `infra` | Nothing early. GitHub reruns failed jobs only once a run has completed, so the run finishes and C-5 judges the aggregate as before: one rerun, breaker. Cancelling and rerunning would restart every long job still going, so the slowest lane saves nothing, and it adds a cancelled attempt the failure policy was never built to judge. |
+
+Only a job's own conclusion counts. A viewer shard retrying inside its job (`CI_SHARD_RETRY`) has none until the retry ends, and `cancelled` or `skipped` never count. A job whose excerpt the tick could not read waits a tick rather than opening a decision on no evidence. Early records go under `early:<runId>#<attempt>`, apart from C-5's keys, so the aggregate's own result is still judged unchanged when the run ends. Failed fail-fast jobs get log excerpts right after failed required jobs. An empty or absent list turns this off.
+
+**CI of a discarded batch is cancelled (`cancelRuns`).** Deleting a queue ref does not stop its runs, and a discarded run kept about 60 jobs on the Team plan's 60 runners. Every batch discard (ejection, hold, new head, broken stack, timeout, breaker) with a tip emits `cancelRuns {batchId, ref, sha}`. The planner only names refs under `queue_ref.prefix`. The executor lists `actions/runs?head_sha=<tip>` and cancels only unfinished runs whose `head_branch` is that exact ref. It needs the App's `actions: write`, the same permission `rerun-failed-jobs` needs. It is best-effort: a 409 (already finished) counts as done, and any other refusal is logged and recorded as `failed`. It never throws and is never retried; the batch is already gone, and the tick goes on. Stray refs that no batch owns are only deleted.
+
 **`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
 
 ## Replay (C-10)
@@ -249,7 +261,7 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 ### Data model additions
 
 - `Command.prHeadSha?` (head when the comment was made), `PrState.grokCommits?` (`GrokCommit[]`) and `DoMemory.grok?` (`GrokMemory`: budget holds, acks, retries) are optional, so worlds and stored memory without them still load.
-- New actions: `label` (mutating) and `comment` (not mutating).
+- New actions: `label` and `cancelRuns` (mutating) and `comment` (not mutating).
 
 ## Not yet covered
 

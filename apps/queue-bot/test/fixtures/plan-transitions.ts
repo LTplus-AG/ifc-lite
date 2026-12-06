@@ -13,7 +13,7 @@ import { expect } from 'vitest';
 
 import { pauseQueue, resumeQueue } from '../../src/core/memory.js';
 import { WORKFLOW_HOLD_REASON } from '../../src/core/readiness.js';
-import type { ActionKind, DoMemory, ManualPause, SafetyPause, World } from '../../src/core/world.js';
+import type { ActionKind, DoMemory, JobState, ManualPause, RunState, SafetyPause, World } from '../../src/core/world.js';
 import {
   MAIN,
   REQUIRED,
@@ -43,6 +43,11 @@ const p2 = pr(2);
 const p3 = pr(3);
 const b1 = batch('b-0001', p1);
 const b2 = batch('b-0002', p2, { baseSha: b1.refSha ?? '' });
+
+/** A run still going on a batch tip: the required checks have not reported yet. */
+const running = (refSha: string, jobs: JobState[]): RunState =>
+  run(refSha, [job(REQUIRED[0], null), job(REQUIRED[1], 'success'), job(REQUIRED[2], null), ...jobs], { status: 'in_progress' });
+const NATIVE = 'Native adapter (merge-queue batch) / native-adapter';
 
 const queuedTwo = (): DoMemory =>
   memory((m) => {
@@ -625,6 +630,181 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       { kind: 'emitEvent', event: { kind: 'pr.conflict', pr: 1 } },
       { kind: 'deleteRef', name: 'queue/main/b-0001' },
     ],
+  },
+  // --- fail fast (queue_ref.fail_fast_jobs) ------------------------------
+  {
+    name: 'fail fast: a gated job failing for real ejects, drops the batch and cancels its CI before the aggregate reports',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [
+          running(b1.refSha ?? '', [
+            job('Perf ratchet ceilings', 'failure', { failedStep: 'Check ceilings', url: 'https://example.invalid/job/9', logExcerpt: 'ceiling exceeded: parse_ms 812 > 800' }),
+            job(NATIVE, null),
+          ]),
+        ],
+        memory: testing(),
+      }),
+    includes: [
+      {
+        kind: 'eject',
+        pr: 1,
+        reason: 'ci-failure',
+        evidence: 'Perf ratchet ceilings (step: Check ceilings) https://example.invalid/job/9 (failed before the run finished; the required aggregate gates it)',
+      },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'cancelRuns', batchId: 'b-0001', ref: 'queue/main/b-0001', sha: b1.refSha },
+      { kind: 'emitEvent', event: { kind: 'pr.ejected', pr: 1, reason: 'ci-failure' } },
+    ],
+    excludes: ['mergeEntry', 'rerunFailed', 'requestDecision'],
+    memory: (m) => {
+      expect(m.batches).toEqual([]);
+      expect(m.entries['1'].ejectedHead).toBe(p1.headSha);
+    },
+  },
+  {
+    name: 'fail fast under a stacked batch: both tips lose their CI and the one above rebuilds on main',
+    world: () =>
+      world({
+        prs: [p1, p2],
+        runs: [running(b1.refSha ?? '', [job('Lint', 'failure', { failedStep: 'oxlint', logExcerpt: 'error: no-unused-vars' })]), running(b2.refSha ?? '', [])],
+        memory: testing((m) => {
+          admitted(m, p2);
+          m.batches.push(structuredClone(b2));
+          m.counters.batchSeq = 2;
+        }),
+      }),
+    includes: [
+      { kind: 'eject', pr: 1, reason: 'ci-failure' },
+      { kind: 'cancelRuns', batchId: 'b-0001', ref: 'queue/main/b-0001', sha: b1.refSha },
+      { kind: 'cancelRuns', batchId: 'b-0002', ref: 'queue/main/b-0002', sha: b2.refSha },
+      { kind: 'buildBatch', batchId: 'b-0003', base: MAIN, prs: [2] },
+    ],
+  },
+  {
+    name: 'fail fast: a flake suspect is not ejected early; the run finishes for its single rerun',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [running(b1.refSha ?? '', [job('Node tests (shard 2/4)', 'failure', { failedStep: 'Package tests (shard 2/4)', logExcerpt: 'Error: Test timed out in 5000ms' })])],
+        memory: testing(),
+      }),
+    excludes: ['eject', 'deleteRef', 'cancelRuns', 'rerunFailed', 'requestDecision'],
+    memory: (m) => expect(m.batches.map((b) => b.id)).toEqual(['b-0001']),
+  },
+  {
+    name: 'fail fast: an infra failure waits for the run, keeping the breaker semantics',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [running(b1.refSha ?? '', [job('Rust tests', 'failure', { failedStep: 'cargo test', logExcerpt: 'Process completed with exit code 137.' })])],
+        memory: testing(),
+      }),
+    excludes: ['eject', 'deleteRef', 'cancelRuns', 'rerunFailed', 'pause'],
+    memory: (m) => expect(m.counters.consecutiveInfra).toBe(0),
+  },
+  {
+    name: 'fail fast: advisory and continue-on-error jobs failing are ignored',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [
+          running(b1.refSha ?? '', [
+            job('Viewer tests, advisory (selected for this PR)', 'failure', { failedStep: 'Run selected', logExcerpt: 'not ok 3' }),
+            job('Typecheck (TS7 shadow)', 'failure', { failedStep: 'tsgo', logExcerpt: 'error TS2322' }),
+            job('Native adapter reuse', 'failure', { failedStep: 'Wait', logExcerpt: 'gave up' }),
+          ]),
+        ],
+        memory: testing(),
+      }),
+    excludes: ['eject', 'deleteRef', 'cancelRuns', 'requestDecision'],
+  },
+  {
+    name: 'fail fast: a viewer shard retrying inside its job (CI_SHARD_RETRY) does not count until it concludes',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [running(b1.refSha ?? '', [job('Viewer tests (shard 3)', null, { failedStep: 'Run viewer tests', logExcerpt: 'not ok 7' })])],
+        memory: testing(),
+      }),
+    excludes: ['eject', 'deleteRef', 'cancelRuns', 'requestDecision'],
+  },
+  {
+    name: 'fail fast: a cancelled gated job is not a real failure',
+    world: () => world({ prs: [p1], runs: [running(b1.refSha ?? '', [job('Rust tests', 'cancelled')])], memory: testing() }),
+    excludes: ['eject', 'deleteRef', 'cancelRuns', 'requestDecision'],
+  },
+  {
+    name: 'fail fast: an unknown failure asks classify_unknown now instead of at the end of the run',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [running(b1.refSha ?? '', [job('Docs site build (mkdocs --strict)', 'timed_out', { failedStep: 'mkdocs build', logExcerpt: 'building' })])],
+        memory: testing(),
+      }),
+    includes: [{ kind: 'requestDecision', hook: 'classify_unknown', subject: 1, default: 'pr' }],
+    excludes: ['eject', 'deleteRef', 'cancelRuns'],
+    memory: (m) => expect(Object.keys(m.batches[0].failures ?? {})).toEqual(['early:100#1']),
+  },
+  {
+    name: 'fail fast: with the kill switch on, an unknown failure takes the classify_unknown default (pr) now',
+    world: () =>
+      world({
+        prs: [p1],
+        switches: { queueEnabled: true, grokKill: 'on' },
+        runs: [running(b1.refSha ?? '', [job('Docs site build (mkdocs --strict)', 'timed_out', { failedStep: 'mkdocs build', logExcerpt: 'building' })])],
+        memory: testing(),
+      }),
+    includes: [
+      { kind: 'eject', pr: 1, reason: 'ci-failure' },
+      { kind: 'cancelRuns', ref: 'queue/main/b-0001' },
+    ],
+    excludes: ['requestDecision'],
+  },
+  {
+    name: 'fail fast: a red required check is still judged by the failure policy, not here',
+    world: () =>
+      world({
+        prs: [p1],
+        runs: [running(b1.refSha ?? '', [job(REQUIRED[1], 'failure', { failedStep: 'Run viewer tests', logExcerpt: 'Error: Test timed out in 5000ms' })])],
+        memory: testing(),
+      }),
+    excludes: ['eject', 'deleteRef', 'cancelRuns', 'rerunFailed'],
+  },
+  // --- discarded batches lose their CI -----------------------------------
+  {
+    name: 'a discarded batch (new head pushed) has its queue-ref CI cancelled',
+    world: () => world({ prs: [pr(1, { headSha: sha('new1') })], runs: [running(b1.refSha ?? '', [])], memory: testing() }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'cancelRuns', batchId: 'b-0001', ref: 'queue/main/b-0001', sha: b1.refSha },
+    ],
+  },
+  {
+    name: 'a timed-out batch has its CI cancelled before it is rebuilt',
+    world: () => world({ prs: [p1], runs: [running(b1.refSha ?? '', [])], memory: testing((m) => (m.batches[0].testingSince = T0 - 91 * 60_000)) }),
+    includes: [
+      { kind: 'cancelRuns', batchId: 'b-0001', ref: 'queue/main/b-0001', sha: b1.refSha },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [1] },
+    ],
+  },
+  {
+    name: 'a batch dropped before its tip existed has no CI to cancel',
+    world: () =>
+      world({
+        prs: [p1],
+        memory: testing((m) => {
+          Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, conflict: { pr: 1, detail: '409 merge conflict' } });
+        }),
+      }),
+    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }],
+    excludes: ['cancelRuns'],
+  },
+  {
+    name: 'a stray queue ref is deleted, but no run is cancelled for it (not a batch)',
+    world: () => world({ queueRefs: [{ name: 'queue/main/b-0099', sha: sha('stray') }] }),
+    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0099' }],
+    excludes: ['cancelRuns'],
   },
   // --- mid-test changes --------------------------------------------------
   {

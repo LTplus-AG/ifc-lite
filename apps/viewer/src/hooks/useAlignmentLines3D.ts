@@ -26,7 +26,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { sourceKey } from './source-key.js';
 import { hasEntityType } from './has-entity-type.js';
-import { getWholeSourceForWorker, parseOverlayLines } from '@/lib/overlay-parse';
+import { getOverlaySourceForWorker, parseOverlayLines } from '@/lib/overlay-parse';
 import { overlayRtcContextFor } from '@/lib/overlay-parse/rtc-context';
 import type { RtcFrame } from '@ifc-lite/geometry';
 import { anchorWorldLineVertices, type RendererLineVertices } from '@/lib/renderer/line-overlay-rte';
@@ -60,7 +60,11 @@ async function parseAlignmentLinesFor(
   if (!hasEntityType(store, 'IfcAlignment', 'IfcAlignmentCurve')) return EMPTY_F32;
   // Off the main thread (#2183): this decodes the whole source and grows a
   // WASM heap that never shrinks. See lib/overlay-parse.
-  const verts = await parseOverlayLines('alignment-lines', getWholeSourceForWorker(store), frame);
+  // Include IFCGRID so IFC2x3/IFC4 IfcGridPlacement alignments resolve their owning grid frame.
+  const workerSource = getOverlaySourceForWorker(store, source, frame !== undefined, {
+    rootTypes: ['IFCALIGNMENT', 'IFCALIGNMENTCURVE', 'IFCGRID'],
+  });
+  const verts = await parseOverlayLines('alignment-lines', workerSource, frame);
   return verts.length > 0 ? verts : EMPTY_F32;
 }
 

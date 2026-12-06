@@ -91,6 +91,24 @@ export function firstReferenceIn(bytes: Uint8Array): number | undefined {
   return digits > 0 && i < bytes.length && n > 0 ? n : undefined;
 }
 
+interface ByteRangeIndexLike {
+  getByteRange(id: number): { byteOffset: number; byteLength: number } | undefined;
+}
+interface LazyByTypeLike {
+  forEachId(type: string, fn: (id: number) => void): void;
+  getCount(type: string): number;
+  sampleIds(type: string, max: number, exclude?: ReadonlyMap<number, unknown>): number[];
+}
+
+function hasGetByteRange(index: unknown): index is ByteRangeIndexLike {
+  return typeof index === 'object' && index !== null && typeof (index as Partial<ByteRangeIndexLike>).getByteRange === 'function';
+}
+function hasLazyByType(map: unknown): map is LazyByTypeLike {
+  if (typeof map !== 'object' || map === null) return false;
+  const m = map as Partial<LazyByTypeLike>;
+  return typeof m.forEachId === 'function' && typeof m.getCount === 'function' && typeof m.sampleIds === 'function';
+}
+
 /** A cached {@link EntityReader} over the store's STEP source. */
 export function storeEntityReader(store: IfcDataStore): EntityReader | null {
   const index = store.entityIndex;
@@ -99,7 +117,16 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
   const extractor = new EntityExtractor(source);
   const cache = new Map<number, { type: string; attributes: unknown[] } | null>();
   // @raw-entity-enumeration-ok diagnoses the file as authored; a caller with georeference edits patches the facts instead
-  const refOf = (id: number) => index.byId.get(id) ?? store.deferredEntityIndex?.get(id);
+  const byId = index.byId;
+  const compactById = hasGetByteRange(byId) ? byId : null;
+  const deferredCompact = hasGetByteRange(store.deferredEntityIndex) ? store.deferredEntityIndex : null;
+  const refOf = (id: number) => byId.get(id) ?? store.deferredEntityIndex?.get(id);
+  const rangeOf = (id: number) =>
+    (compactById ? compactById.getByteRange(id) : byId.get(id))
+    ?? (deferredCompact ? deferredCompact.getByteRange(id) : store.deferredEntityIndex?.get(id));
+  // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
+  const byType = index.byType;
+  const lazyByType = hasLazyByType(byType) ? byType : null;
   return {
     get(id) {
       let entity = cache.get(id);
@@ -110,17 +137,21 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
       }
       return entity ?? undefined;
     },
-    // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
-    idsOfType: (type) => index.byType.get(type) ?? [],
+    idsOfType: (type) => byType.get(type) ?? [],
+    ...(lazyByType ? {
+      forEachIdOfType: (type: string, fn: (id: number) => void) => lazyByType.forEachId(type, fn),
+      countOfType: (type: string) => lazyByType.getCount(type),
+      sampleIdsOfType: (type: string, max: number, exclude?: ReadonlyMap<number, unknown>) => lazyByType.sampleIds(type, max, exclude),
+    } : {}),
     firstReference(id) {
-      const ref = refOf(id);
-      if (!ref) return undefined;
-      return firstReferenceIn(source.slice(ref.byteOffset, ref.byteOffset + Math.min(ref.byteLength, FIRST_REFERENCE_SCAN_BYTES)));
+      const range = rangeOf(id);
+      if (!range) return undefined;
+      return firstReferenceIn(source.slice(range.byteOffset, range.byteOffset + Math.min(range.byteLength, FIRST_REFERENCE_SCAN_BYTES)));
     },
     recordPrefix(id, maxBytes) {
-      const ref = refOf(id);
-      if (!ref) return undefined;
-      return source.decodeUtf8(ref.byteOffset, ref.byteOffset + Math.min(ref.byteLength, maxBytes));
+      const range = rangeOf(id);
+      if (!range) return undefined;
+      return source.decodeUtf8(range.byteOffset, range.byteOffset + Math.min(range.byteLength, maxBytes));
     },
   };
 }

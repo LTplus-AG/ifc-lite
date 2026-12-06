@@ -23,104 +23,30 @@ import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
-import { WorkerIndexPublisher, type WorkerStorePayload } from './worker-index-publication.js';
+import { sourceBytesFromTransferable } from './source-bytes.js';
+import { WorkerIndexPublisher } from './worker-index-publication.js';
+import type {
+  ParserWorkerEntityIndexMessage,
+  ParserWorkerInputMessage,
+  ParserWorkerOutputMessage,
+} from './parser-worker-messages.js';
+export type {
+  ParserWorkerCompleteMessage,
+  ParserWorkerDiagnosticMessage,
+  ParserWorkerEntityIndexMessage,
+  ParserWorkerErrorMessage,
+  ParserWorkerInputMessage,
+  ParserWorkerOutputMessage,
+  ParserWorkerPartialStoreMessage,
+  ParserWorkerProgressMessage,
+} from './parser-worker-messages.js';
 import { takeWasmPanicStash } from './wasm-panic-forward.js';
 import { createLogger } from '@ifc-lite/data';
 import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
 import { columnarPhaseSpan, createParserWorkerTrace, finishParseTrace } from './parser-worker-trace.js';
 
-/** Input message: pass the SAB-backed source bytes and an opaque request id. */
-export interface ParserWorkerInputMessage {
-  type: 'parse';
-  sourceFingerprint?: SharedArrayBuffer;
-  indexTransport?: 'packed-index-v1';
-  id: string;
-  source: SharedArrayBuffer;
-  /** Optional yieldIntervalMs override (forwarded to parseColumnar). */
-  yieldIntervalMs?: number;
-  /** Defer indexing of property atoms (huge-file mode). */
-  deferPropertyAtomIndex?: boolean;
-  /**
-   * If set, the worker holds the parse before the WASM scan until a
-   * `set-entity-index` message arrives. The streaming geometry pre-pass
-   * already builds the same index in another worker — handing it across
-   * via SAB lets us skip a second 6–10 s file scan.
-   */
-  waitForEntityIndex?: boolean;
-}
-
-/** Hand the worker a pre-built entity index (typically from the geometry pre-pass). */
-export interface ParserWorkerEntityIndexMessage {
-  type: 'set-entity-index';
-  ids: Uint32Array;
-  starts: Uint32Array;
-  lengths: Uint32Array;
-  /**
-   * Records the pre-pass refused for an express id above the u32 storage
-   * bound (#3395). Absent from `ids` by construction, so the count has to be
-   * handed over with the columns or the parse reports a clean load that is
-   * quietly short. Optional: an older host sends the three columns only.
-   */
-  oversizedIdCount?: number;
-  /**
-   * Whether the pre-pass stopped early at a record whose quoted string or
-   * block comment never closed (#3790). 0 or 1. Everything after that byte is
-   * missing from the columns, so this is the only evidence the parse gets.
-   * Optional: an older host sends the three columns only.
-   */
-  malformedRecordCount?: number;
-}
-
-/** Progress update from the worker. */
-export interface ParserWorkerProgressMessage {
-  type: 'progress';
-  id: string;
-  progress: { phase: string; percent: number };
-}
-
 const parseLiteLog = createLogger('parseLite');
 const trace = createParserWorkerTrace(); // #6979 load-trace spans, off until enabled
-
-/** Optional structured diagnostic line (mirrors parseColumnar `onDiagnostic`). */
-export interface ParserWorkerDiagnosticMessage {
-  type: 'diagnostic';
-  id: string;
-  message: string;
-}
-
-/** Hierarchy is ready — UI can render the spatial panel before full parse completes. */
-export interface ParserWorkerPartialStoreMessage {
-  type: 'partial-store';
-  id: string;
-  payload: WorkerStorePayload;
-}
-
-/** Full data store is ready. */
-export interface ParserWorkerCompleteMessage {
-  type: 'complete';
-  id: string;
-  payload: WorkerStorePayload;
-  memory: ParserMemorySnapshot;
-}
-
-export interface ParserWorkerErrorMessage {
-  type: 'error';
-  id: string;
-  message: string;
-  /** This worker realm's wasm panic-location stash (#2527 follow-up), forwarded
-   *  so the main thread can re-plant it on ITS global for the existing
-   *  `attachWasmPanicLocation` gate. Location only, never the panic message.
-   *  Absent when there was no stash. See `wasm-panic-forward.ts`. */
-  wasmPanicLocation?: string;
-  wasmPanicAt?: number;
-}
-
-export type ParserWorkerOutputMessage =
-  | ParserWorkerProgressMessage
-  | ParserWorkerDiagnosticMessage
-  | ParserWorkerPartialStoreMessage
-  | ParserWorkerCompleteMessage
-  | ParserWorkerErrorMessage;
 
 interface JsHeapPerf {
   memory?: { usedJSHeapSize: number };
@@ -184,6 +110,8 @@ let pendingEntityIndex: {
   lengths: Uint32Array;
   oversizedIdCount?: number;
   malformedRecordCount?: number;
+  typeIndices?: Uint16Array;
+  typeStrings?: string[];
 } | null = null;
 let entityIndexWaiter: ((value: NonNullable<typeof pendingEntityIndex>) => void) | null = null;
 
@@ -234,6 +162,8 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       lengths: data.lengths,
       oversizedIdCount: data.oversizedIdCount,
       malformedRecordCount: data.malformedRecordCount,
+      typeIndices: data.typeIndices,
+      typeStrings: data.typeStrings,
     };
     if (entityIndexWaiter) {
       const resolve = entityIndexWaiter;
@@ -303,23 +233,23 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const scanner = wasmInit ? await trace.span('parser.wasmInit', () => wasmInit) : undefined;
     const wasmApi = scanner ? meterTypedArrayArgs(scanner, 'wasm') : undefined;
     const parser = new IfcParser();
-    const indexPublisher = new WorkerIndexPublisher(data.indexTransport === 'packed-index-v1');
+    const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
+    const sourceInput = 'kind' in source ? sourceBytesFromTransferable(source) : source;
+    const sourceByteLength = sourceInput.byteLength;
     const chooseContentKey = (store: IfcDataStore): string | null => {
       if (!fingerprintChosen) {
-        const prepassKey = readPrepassFingerprint(data.sourceFingerprint, source.byteLength);
+        const prepassKey = readPrepassFingerprint(data.sourceFingerprint, sourceByteLength);
         publishedContentKey = prepassKey ?? store.source.contentKey;
         fingerprintChosen = true;
         // Report the actual choice, not readiness observed later on the host.
-        parseLiteLog.debug(`source fingerprint: origin=${prepassKey === undefined ? 'parser' : 'prepass'} bytes=${source.byteLength}`);
+        parseLiteLog.debug(`source fingerprint: origin=${prepassKey === undefined ? 'parser' : 'prepass'} bytes=${sourceByteLength}`);
       }
       return publishedContentKey ?? null;
     };
     let georeferencing: ReturnType<typeof extractGeoreferencingOnDemand> | undefined;
-    // `source` is the SAB-backed payload — `parseColumnar` accepts
-    // `ArrayBuffer | SharedArrayBuffer` so no cast is needed.
-    const dataStore: IfcDataStore = await parser.parseColumnar(source, {
+    const dataStore: IfcDataStore = await parser.parseColumnar(sourceInput, {
       // Inside a worker, spawning another worker for scan is wasteful.
       disableWorkerScan: true,
       wasmApi,
@@ -378,7 +308,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const memory: ParserMemorySnapshot = {
       jsHeapBytes: readJsHeapBytes(),
       transportBytes,
-      sourceBytes: source.byteLength,
+      sourceBytes: sourceByteLength,
       parseTimeMs: performance.now() - startedAt,
     };
     finishParseTrace(trace, parseSpan, { entities: dataStore.entityCount });

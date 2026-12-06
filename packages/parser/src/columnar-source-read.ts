@@ -1,0 +1,174 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Adapters letting columnar parser byte readers operate directly over either a
+ * resident `Uint8Array` or a block-compressed {@link IfcSourceBytes} without
+ * materialising a 1+ GB source buffer in the parser worker.
+ */
+
+import { safeUtf8Decode } from '@ifc-lite/data';
+import { decodeIfcString } from '@ifc-lite/encoding';
+import type { EntityRef } from './types.js';
+import type { IfcSourceBytes } from './source-bytes.js';
+import type { IfcDataStore } from './columnar-parser.js';
+import { EntityExtractor } from './entity-extractor.js';
+import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
+import {
+  findQuotedAttrRange,
+  hasAttrValueAt,
+} from './columnar-parser-attributes.js';
+import { extractPropertyRelFast, extractRelFast } from './columnar-parser-relationships.js';
+
+function recordHasComment(record: Uint8Array): boolean {
+  const end = record.byteLength - 1;
+  for (let p = 0; p < end; p++) {
+    if (record[p] === 0x2f && record[p + 1] === 0x2a) return true;
+  }
+  return false;
+}
+
+export function hasAttrValueAtFromSource(
+  source: Uint8Array | IfcSourceBytes,
+  byteOffset: number,
+  byteLength: number,
+  attrIndex: number,
+): boolean {
+  if (source instanceof Uint8Array) {
+    return hasAttrValueAt(source, byteOffset, byteLength, attrIndex);
+  }
+  const rec = source.slice(byteOffset, byteOffset + byteLength);
+  return hasAttrValueAt(rec, 0, rec.byteLength, attrIndex);
+}
+
+export function extractRelFastFromSource(
+  source: Uint8Array | IfcSourceBytes,
+  byteOffset: number,
+  byteLength: number,
+  typeUpper: string,
+  schemaVersion?: IfcDataStore['schemaVersion'],
+): { relatingObject: number; relatedObjects: number[] } | null {
+  if (source instanceof Uint8Array) {
+    return extractRelFast(source, byteOffset, byteLength, typeUpper, schemaVersion);
+  }
+  const rec = source.slice(byteOffset, byteOffset + byteLength);
+  return extractRelFast(rec, 0, rec.byteLength, typeUpper, schemaVersion);
+}
+
+export function extractPropertyRelFastFromSource(
+  source: Uint8Array | IfcSourceBytes,
+  byteOffset: number,
+  byteLength: number,
+  singleRelating = false,
+): { relatedObjects: number[]; relatingDefs: number[] } | null {
+  if (source instanceof Uint8Array) {
+    return extractPropertyRelFast(source, byteOffset, byteLength, singleRelating);
+  }
+  const rec = source.slice(byteOffset, byteOffset + byteLength);
+  return extractPropertyRelFast(rec, 0, rec.byteLength, singleRelating);
+}
+
+export interface BlockedRootMetadataResult {
+  metadata: Map<number, { globalId: string; name: string | undefined }>;
+  geomHasRep: Uint8Array;
+  otherHasRep: Uint8Array;
+}
+
+/**
+ * Extract GlobalId, Name, and per-row `hasRepresentation` flags across all
+ * three buckets in ONE file-offset-sorted sweep over a non-resident
+ * {@link IfcSourceBytes} so the block cache inflates each compressed block
+ * once instead of 5x.
+ *
+ * Preserves exact contiguous bucket precedence (`geometryRefs` ->
+ * `typeObjectRefs` -> `otherRelevantRefs`, last row wins per expressId) and
+ * per-row `hasRepresentation` even when duplicate expressIds appear.
+ */
+export async function batchExtractRootMetadataFromBlockedSource(
+  source: IfcSourceBytes,
+  geometryRefs: EntityRef[],
+  typeObjectRefs: EntityRef[],
+  otherRelevantRefs: EntityRef[],
+  hasOwnRepSlot: (typeUpper: string) => boolean,
+  getTypeUpper: (type: string) => string,
+  yieldIfNeeded?: () => Promise<void>,
+): Promise<BlockedRootMetadataResult> {
+  const metadata = new Map<number, { globalId: string; name: string | undefined }>();
+  const geomLen = geometryRefs.length;
+  const typeLen = typeObjectRefs.length;
+  const otherLen = otherRelevantRefs.length;
+  const geomHasRep = new Uint8Array(geomLen);
+  const otherHasRep = new Uint8Array(otherLen);
+  const total = geomLen + typeLen + otherLen;
+  if (total === 0) return { metadata, geomHasRep, otherHasRep };
+
+  const otherStart = geomLen + typeLen;
+  const allRefs: EntityRef[] = new Array(total);
+  let k = 0;
+  for (let i = 0; i < geomLen; i++) allRefs[k++] = geometryRefs[i];
+  for (let i = 0; i < typeLen; i++) allRefs[k++] = typeObjectRefs[i];
+  for (let i = 0; i < otherLen; i++) allRefs[k++] = otherRelevantRefs[i];
+
+  // Order by file byte offset so BlockStore's LRU sweeps strictly forward once.
+  const order = new Uint32Array(total);
+  for (let i = 0; i < total; i++) order[i] = i;
+  order.sort((a, b) => allRefs[a].byteOffset - allRefs[b].byteOffset);
+
+  const winnerIndex = new Map<number, number>();
+  let fallback: EntityExtractor | undefined;
+  const CHUNK_SIZE = 2048;
+
+  for (let i = 0; i < total; i++) {
+    if (yieldIfNeeded && (i & (CHUNK_SIZE - 1)) === 0) {
+      await yieldIfNeeded();
+    }
+    const idx = order[i];
+    const ref = allRefs[idx];
+    const rec = source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
+    if (idx < geomLen) {
+      if (hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAt(rec, 0, rec.byteLength, 6)) {
+        geomHasRep[idx] = 1;
+      }
+    } else if (idx >= otherStart) {
+      if (hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAt(rec, 0, rec.byteLength, 6)) {
+        otherHasRep[idx - otherStart] = 1;
+      }
+    }
+
+    const prevWinner = winnerIndex.get(ref.expressId);
+    if (prevWinner !== undefined && prevWinner > idx) continue;
+    winnerIndex.set(ref.expressId, idx);
+
+    const schema = getRootAttrIndices(ref.type);
+    const gidIndex = schema.known ? schema.globalId : 0;
+    const nameIndex = schema.known ? schema.name : 2;
+    const gidRange = gidIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, gidIndex);
+    const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, nameIndex);
+
+    if (((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec)) {
+      const attrs = (fallback ??= new EntityExtractor(source)).extractEntity(ref)?.attributes ?? [];
+      const globalId = attrs[gidIndex];
+      const name = attrs[nameIndex];
+      metadata.set(ref.expressId, {
+        globalId: typeof globalId === 'string' ? globalId : '',
+        name: typeof name === 'string' ? name : undefined,
+      });
+      continue;
+    }
+
+    const globalId = gidRange && gidRange[1] > gidRange[0]
+      ? safeUtf8Decode(rec, gidRange[0], gidRange[1])
+      : '';
+    let name: string | undefined;
+    if (nameRange !== null) {
+      const rawName = nameRange[1] > nameRange[0]
+        ? safeUtf8Decode(rec, nameRange[0], nameRange[1])
+        : '';
+      name = rawName ? decodeIfcString(rawName.replace(/''/g, "'")) : '';
+    }
+    metadata.set(ref.expressId, { globalId, name });
+  }
+
+  return { metadata, geomHasRep, otherHasRep };
+}

@@ -31,6 +31,8 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { posthog } from '@/lib/analytics';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
@@ -78,8 +80,11 @@ const SEVERITY_STYLE: Record<Severity, { icon: typeof Info; className: string; l
   info: { icon: Info, className: 'text-muted-foreground', label: 'properties.georef.check.severity.info' },
 };
 
-/** `previous` keeps the last result on screen while an edit is re-checked, so the warning and the open list do not blink. */
-type CheckState = { status: 'running'; previous?: GeorefDiagnosis | null } | { status: 'failed' } | { status: 'done'; diagnosis: GeorefDiagnosis | null };
+/** `previous` keeps the last result on screen while an edit on the SAME `(modelId, store)` is re-checked. */
+type CheckState =
+  | { status: 'running'; modelId: string; store: IfcDataStore | null; previous?: GeorefDiagnosis | null }
+  | { status: 'failed'; modelId: string; store: IfcDataStore | null }
+  | { status: 'done'; modelId: string; store: IfcDataStore | null; diagnosis: GeorefDiagnosis | null };
 
 /** Which panel notice already explains a finding, if any. */
 function panelNotice(code: GeorefFindingCode, shown: GeorefDiagnosisSectionProps['shownInPanel']): TranslationKey | undefined {
@@ -125,22 +130,42 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     return site === undefined ? 'unedited' : JSON.stringify(site);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, view, mutationVersion]);
-  const [state, setState] = useState<CheckState>({ status: 'running' });
+  const [state, setState] = useState<CheckState>({ status: 'running', modelId, store });
   const [open, setOpen] = useState(false);
 
+  const relationshipsPending = store?.relationshipsPending ?? false;
+
   useEffect(() => {
-    if (!store) return;
+    // Defer the whole-model STEP scan until streaming/finalization settles
+    // (#9623: `loading` clears before async scene finalize completes) so georef
+    // diagnostics never stall `scene.finalize` or run on a partial store.
+    if (!store || relationshipsPending) return;
     let live = true;
-    setState((prev) => ({ status: 'running', previous: prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined }));
-    diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
-      (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
-      (error) => {
-        console.warn('[georef check] diagnosis failed', error);
-        if (live) setState({ status: 'failed' });
-      },
-    );
-    return () => { live = false; };
-  }, [store, edits, mapUnitScale, modelId, siteKey]);
+    const run = () => {
+      if (!live) return;
+      diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
+        (diagnosis) => { if (live) setState({ status: 'done', modelId, store, diagnosis }); },
+        (error) => {
+          console.warn('[georef check] diagnosis failed', error);
+          if (live) setState({ status: 'failed', modelId, store });
+        },
+      );
+    };
+    setState((prev) => {
+      const sameOwner = prev.modelId === modelId && prev.store === store;
+      const previous = sameOwner
+        ? (prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined)
+        : undefined;
+      return { status: 'running', modelId, store, previous };
+    });
+    if (isSceneSettled()) {
+      run();
+      return () => { live = false; };
+    }
+    // Run on settle OR after the settle timeout so the section never wedges on "Checking…".
+    const cancel = afterSceneSettled(() => { if (live) run(); }, () => live);
+    return () => { live = false; cancel(); };
+  }, [store, relationshipsPending, edits, mapUnitScale, modelId, siteKey]);
 
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;
@@ -156,14 +181,17 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     toast.success(t('properties.georef.check.applied'));
   }, [modelId, setGeorefFields, t]);
 
-  if (!store || (state.status === 'done' && !state.diagnosis)) return null;
-  const diagnosis = state.status === 'done' ? state.diagnosis : state.status === 'running' ? state.previous ?? null : null;
+  const currentState: CheckState = state.modelId === modelId && state.store === store
+    ? state
+    : { status: 'running', modelId, store };
+  if (!store || (currentState.status === 'done' && !currentState.diagnosis)) return null;
+  const diagnosis = currentState.status === 'done' ? currentState.diagnosis : currentState.status === 'running' ? currentState.previous ?? null : null;
   const outside = diagnosis?.items.find((item) => item.finding.code === 'OUTSIDE_CRS_AREA');
   const listed = diagnosis?.items.filter((item) => item !== outside) ?? [];
   const counts: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
   for (const item of diagnosis?.items ?? []) counts[item.finding.severity]++;
-  const summary = state.status === 'running' ? t('properties.georef.check.running')
-    : state.status === 'failed' ? t('properties.georef.check.failed')
+  const summary = currentState.status === 'running' ? t('properties.georef.check.running')
+    : currentState.status === 'failed' ? t('properties.georef.check.failed')
     : diagnosis?.items.length === 0 ? t('properties.georef.check.clean')
     : [
         counts.error && t('properties.georef.check.errors', { count: counts.error }),

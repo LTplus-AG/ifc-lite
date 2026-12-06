@@ -94,8 +94,8 @@ IFC/STEP parser producing a columnar `IfcDataStore`.
 
 ```typescript
 class IfcParser {
-  // Columnar parse (recommended). Accepts ArrayBuffer or SharedArrayBuffer.
-  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer, options?: ParseOptions): Promise<IfcDataStore>;
+  // Columnar parse (recommended). Accepts ArrayBuffer, SharedArrayBuffer, or IfcSourceBytes.
+  parseColumnar(buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes, options?: ParseOptions): Promise<IfcDataStore>;
 
   // Legacy eager parse into a ParseResult (deprecated, kept as a compatibility adapter)
   parse(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult>;

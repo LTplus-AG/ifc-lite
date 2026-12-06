@@ -132,6 +132,185 @@ describe('immutable worker index publication (#3985)', () => {
     expect(final.source).toBe(partial!.source);
     expect(final.entityIndex.byId).not.toBe(partial!.entityIndex.byId);
   });
+
+  it('publishes columns-by-type-v1 with lazy byType and packed CSR on-demand maps from pre-scanned columns', async () => {
+    const input = source();
+    const text = new TextDecoder().decode(input);
+    const ids: number[] = [];
+    const starts: number[] = [];
+    const lengths: number[] = [];
+    const typeStrings = ['IFCWALL', 'IFCPROPERTYSINGLEVALUE', 'IFCPROPERTYSET', 'IFCRELDEFINESBYPROPERTIES'];
+    const typeIndices: number[] = [];
+    for (const m of text.matchAll(/^#(\d+)=([A-Z0-9_]+)\([^;\n]*;/gm)) {
+      ids.push(Number(m[1]));
+      starts.push(m.index!);
+      lengths.push(m[0].length);
+      typeIndices.push(typeStrings.indexOf(m[2]));
+    }
+    const colStore = await new IfcParser().parseColumnar(input, {
+      disableWorkerScan: true,
+      preScannedEntityIndex: {
+        ids: Uint32Array.from(ids),
+        starts: Uint32Array.from(starts),
+        lengths: Uint32Array.from(lengths),
+        typeIndices: Uint16Array.from(typeIndices),
+        typeStrings,
+        oversizedIdCount: 0,
+        malformedRecordCount: 0,
+      },
+    });
+    const publisher = new WorkerIndexPublisher('columns-by-type-v1');
+    const receiver = new WorkerIndexReceiver();
+    const envelope = publisher.serialize(colStore, true);
+    expect('format' in envelope.payload.entityIndex && envelope.payload.entityIndex.format).toBe('columns-by-type-v1');
+    expect(envelope.payload.packedOnDemand?.property?.keys.length).toBeGreaterThan(0);
+    const payload = structuredClone(envelope.payload, { transfer: envelope.transfers });
+    const hydrated = receiver.hydrate(payload, colStore.source);
+    expect(hydrated.entityIndex.byType.has('IFCWALL')).toBe(true);
+    expect(hydrated.entityIndex.byType.get('IFCWALL')).toEqual([1]);
+    expect(hydrated.onDemandPropertyMap?.has(1)).toBe(true);
+    expect(hydrated.onDemandPropertyMap?.get(1)).toEqual([3]);
+    expect(hydrated.getProperties(1)).toEqual(store.getProperties(1));
+  });
+
+  it('keeps packed-index-v1 wire format free of packedOnDemand and retains legacy onDemand arrays', () => {
+    const publisher = new WorkerIndexPublisher('packed-index-v1');
+    const envelope = publisher.serialize(store, true);
+    expect('format' in envelope.payload.entityIndex && envelope.payload.entityIndex.format).toBe('packed-index-v1');
+    expect(envelope.payload.packedOnDemand).toBeUndefined();
+    expect(envelope.payload.onDemandPropertyMap.length).toBeGreaterThan(0);
+    const hydrated = new WorkerIndexReceiver().hydrate(structuredClone(envelope.payload), store.source);
+    expect(hydrated.getProperties(1)).toEqual(store.getProperties(1));
+  });
+
+  it('supports two-phase partial -> published-index-v1 -> complete on columns-by-type-v1 with deferred atoms', async () => {
+    const input = source();
+    const text = new TextDecoder().decode(input);
+    const ids: number[] = [];
+    const starts: number[] = [];
+    const lengths: number[] = [];
+    const typeStrings = ['IFCWALL', 'IFCPROPERTYSINGLEVALUE', 'IFCPROPERTYSET', 'IFCRELDEFINESBYPROPERTIES'];
+    const typeIndices: number[] = [];
+    for (const m of text.matchAll(/^#(\d+)=([A-Z0-9_]+)\([^;\n]*;/gm)) {
+      ids.push(Number(m[1]));
+      starts.push(m.index!);
+      lengths.push(m[0].length);
+      typeIndices.push(typeStrings.indexOf(m[2]));
+    }
+    const publisher = new WorkerIndexPublisher('columns-by-type-v1');
+    const receiver = new WorkerIndexReceiver();
+    const sourceBytes = contiguousSourceBytes(new Uint8Array(input));
+    let partial: IfcDataStore | undefined;
+    const parsed = await new IfcParser().parseColumnar(input, {
+      disableWorkerScan: true,
+      deferPropertyAtomIndex: true,
+      preScannedEntityIndex: {
+        ids: Uint32Array.from(ids),
+        starts: Uint32Array.from(starts),
+        lengths: Uint32Array.from(lengths),
+        typeIndices: Uint16Array.from(typeIndices),
+        typeStrings,
+        oversizedIdCount: 0,
+        malformedRecordCount: 0,
+      },
+      onSpatialReady: early => {
+        const envelope = publisher.serialize(early, false);
+        expect('format' in envelope.payload.entityIndex && envelope.payload.entityIndex.format).toBe('columns-by-type-v1');
+        const payload = structuredClone(envelope.payload, { transfer: envelope.transfers });
+        receiver.capturePartial(payload);
+        partial = receiver.hydrate(payload, sourceBytes);
+        publisher.publishedPartial(early);
+      },
+    });
+    const finalEnv = publisher.serialize(parsed, true);
+    expect('format' in finalEnv.payload.entityIndex && finalEnv.payload.entityIndex.format).toBe('published-index-v1');
+    expect(finalEnv.payload.packedOnDemand?.property?.keys.length).toBeGreaterThan(0);
+    const finalPayload = structuredClone(finalEnv.payload, { transfer: finalEnv.transfers });
+    const final = receiver.hydrate(finalPayload, sourceBytes);
+
+    // Mutate early hydrated store and verify complete isolation from final store.
+    partial!.entityIndex.byType.set('IFCWALL', [999]);
+    expect(final.entityIndex.byType.get('IFCWALL')).toEqual([1]);
+    expect(final.deferredEntityIndex?.has(2)).toBe(true);
+    expect(final.entityIndex.byId.has(2)).toBe(false);
+    expect(final.getProperties(1)).toEqual(store.getProperties(1));
+  });
+
+  it('rejects columns-by-type-v1 payloads with mismatched byId column lengths', () => {
+    const envelope = new WorkerIndexPublisher('columns-by-type-v1').serialize(store, true);
+    const badPayload = structuredClone(envelope.payload);
+    const cols = compactEntityIndexToColumns(store.entityIndex.byId as CompactEntityIndex);
+    badPayload.entityIndex = {
+      format: 'columns-by-type-v1',
+      byId: { ...cols, byteOffsets: new Uint32Array(0) },
+      names: ['IFCWALL'],
+    };
+    expect(() => new WorkerIndexReceiver().hydrate(badPayload, store.source)).toThrow(/column lengths/);
+  });
+
+  it('does not drop in-place edits on materialized LazyByTypeMap or LazyPackedIdListMap during publish', async () => {
+    const input = source();
+    const text = new TextDecoder().decode(input);
+    const ids: number[] = [];
+    const starts: number[] = [];
+    const lengths: number[] = [];
+    const typeStrings = ['IFCWALL', 'IFCPROPERTYSINGLEVALUE', 'IFCPROPERTYSET', 'IFCRELDEFINESBYPROPERTIES'];
+    const typeIndices: number[] = [];
+    for (const m of text.matchAll(/^#(\d+)=([A-Z0-9_]+)\([^;\n]*;/gm)) {
+      ids.push(Number(m[1]));
+      starts.push(m.index!);
+      lengths.push(m[0].length);
+      typeIndices.push(typeStrings.indexOf(m[2]));
+    }
+    const colStore = await new IfcParser().parseColumnar(input, {
+      disableWorkerScan: true,
+      preScannedEntityIndex: {
+        ids: Uint32Array.from(ids),
+        starts: Uint32Array.from(starts),
+        lengths: Uint32Array.from(lengths),
+        typeIndices: Uint16Array.from(typeIndices),
+        typeStrings,
+        oversizedIdCount: 0,
+        malformedRecordCount: 0,
+      },
+    });
+    const firstEnv = new WorkerIndexPublisher('columns-by-type-v1').serialize(colStore, true);
+    const hydrated = new WorkerIndexReceiver().hydrate(structuredClone(firstEnv.payload), colStore.source);
+    // Mutate cached arrays in place on both lazy map types.
+    hydrated.entityIndex.byType.get('IFCWALL')!.push(777);
+    hydrated.onDemandPropertyMap!.get(1)!.push(888);
+
+    const repubEnv = new WorkerIndexPublisher('columns-by-type-v1').serialize(hydrated, true);
+    expect('format' in repubEnv.payload.entityIndex && repubEnv.payload.entityIndex.format).toBe('packed-index-v1');
+    const repub = new WorkerIndexReceiver().hydrate(structuredClone(repubEnv.payload), colStore.source);
+    expect(repub.entityIndex.byType.get('IFCWALL')).toEqual([1, 777]);
+    expect(repub.onDemandPropertyMap?.get(1)).toEqual([3, 888]);
+  });
+
+  it('preserves unsorted on-demand map insertion order across worker transport and omits order when sorted', async () => {
+    const input = source();
+    const parsed = await new IfcParser().parseColumnar(input, { disableWorkerScan: true });
+    const unsortedProps = new Map<number, number[]>([[30, [100]], [10, [200]], [20, [300]]]);
+    const sortedQty = new Map<number, number[]>([[10, [1]], [20, [2]]]);
+    const storeWithUnsorted: IfcDataStore = {
+      ...parsed,
+      onDemandPropertyMap: unsortedProps,
+      onDemandQuantityMap: sortedQty,
+    };
+
+    const env = new WorkerIndexPublisher('columns-by-type-v1').serialize(storeWithUnsorted, true);
+    expect(env.payload.packedOnDemand?.property?.order).toBeDefined();
+    expect(env.payload.packedOnDemand?.quantity?.order).toBeUndefined();
+    const hydrated = new WorkerIndexReceiver().hydrate(structuredClone(env.payload, { transfer: env.transfers }), parsed.source);
+    expect([...hydrated.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
+    expect([...hydrated.onDemandQuantityMap!.keys()]).toEqual([10, 20]);
+
+    // Pristine re-publication retains exact unsorted insertion order too
+    const env2 = new WorkerIndexPublisher('columns-by-type-v1').serialize(hydrated, true);
+    const hydrated2 = new WorkerIndexReceiver().hydrate(structuredClone(env2.payload, { transfer: env2.transfers }), parsed.source);
+    expect([...hydrated2.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
+    expect(hydrated2.onDemandPropertyMap!.get(10)).toEqual([200]);
+  });
 });
 
 // Archicad Haus contains real IfcRelDefinesByProperties and property atoms;

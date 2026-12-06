@@ -147,4 +147,82 @@ describe('issue #3985 pre-scanned column preparation', () => {
     expect(store.entityIndex.byId.has(9)).toBe(true);
     expect(extractPropertiesOnDemand(store, 30)[0].properties[0].value).toBe(12.5);
   });
+
+  it('canonicalizes, validates, sorts, and zero-copy reuses SAB preScannedTypes in buildEntityColumnsFromIndex', () => {
+    const unsorted = columns(false);
+    const rawTypes = [
+      'IfcProject', 'IfcSpace', 'IfcPropertySet', 'IfcPropertySingleValue',
+      'IfcRelDefinesByProperties', 'IfcCartesianPoint', 'IFCCARTESIANPOINT', 'IfcDirection',
+    ];
+    const typeStrings = ['IfcProject', 'IfcSpace', 'IfcPropertySet', 'IfcPropertySingleValue', 'IfcRelDefinesByProperties', 'IfcCartesianPoint', 'IfcDirection'];
+    const typeIndices = Uint16Array.from(rawTypes.map((t) => typeStrings.findIndex((s) => s.toUpperCase() === t.toUpperCase())));
+
+    const out = buildEntityColumnsFromIndex(bytes, unsorted.ids, unsorted.starts, unsorted.lengths, {
+      typeIndices,
+      typeStrings,
+    });
+    expect(out.typeStrings).toEqual(typeStrings.map((s) => s.toUpperCase()));
+    expect(Array.from(out.expressIds)).toEqual([1, 7, 7, 9, 30, 40, 41, 50]);
+    const expectedRows = [
+      { id: 1, type: 'IFCPROJECT', record: records[0] },
+      { id: 7, type: 'IFCCARTESIANPOINT', record: records[5] },
+      { id: 7, type: 'IFCCARTESIANPOINT', record: records[6] },
+      { id: 9, type: 'IFCDIRECTION', record: records[7] },
+      { id: 30, type: 'IFCSPACE', record: records[1] },
+      { id: 40, type: 'IFCPROPERTYSET', record: records[2] },
+      { id: 41, type: 'IFCPROPERTYSINGLEVALUE', record: records[3] },
+      { id: 50, type: 'IFCRELDEFINESBYPROPERTIES', record: records[4] },
+    ];
+    for (let i = 0; i < expectedRows.length; i++) {
+      expect(out.expressIds[i]).toBe(expectedRows[i].id);
+      expect(out.typeStrings[out.typeIndices[i]]).toBe(expectedRows[i].type);
+      const decoded = new TextDecoder().decode(
+        bytes.subarray(out.byteOffsets[i], out.byteOffsets[i] + out.byteLengths[i]),
+      );
+      expect(decoded).toBe(expectedRows[i].record);
+    }
+
+    // Empty columns with preScannedTypes return empty typeStrings (no phantom keys)
+    const emptyOut = buildEntityColumnsFromIndex(bytes, new Uint32Array(0), new Uint32Array(0), new Uint32Array(0), {
+      typeIndices: new Uint16Array(0),
+      typeStrings: ['IfcWall'],
+    });
+    expect(emptyOut.typeStrings).toEqual([]);
+
+    // Length mismatch, empty typeStrings for non-empty index, and OOB type index fail fast
+    expect(() => buildEntityColumnsFromIndex(bytes, unsorted.ids, unsorted.starts, unsorted.lengths, {
+      typeIndices: new Uint16Array(1),
+      typeStrings,
+    })).toThrow(/type-index column-length mismatch/);
+    expect(() => buildEntityColumnsFromIndex(bytes, unsorted.ids, unsorted.starts, unsorted.lengths, {
+      typeIndices,
+      typeStrings: [],
+    })).toThrow(/typeStrings is empty/);
+    const badTypeIndices = typeIndices.slice();
+    badTypeIndices[2] = typeStrings.length;
+    expect(() => buildEntityColumnsFromIndex(bytes, unsorted.ids, unsorted.starts, unsorted.lengths, {
+      typeIndices: badTypeIndices,
+      typeStrings,
+    })).toThrow(/out-of-bounds type index/);
+
+    // Sorted whole-buffer SAB inputs are borrowed zero-copy
+    const sorted = columns(true);
+    const n = sorted.ids.length;
+    const sabIds = new Uint32Array(new SharedArrayBuffer(n * 4));
+    const sabStarts = new Uint32Array(new SharedArrayBuffer(n * 4));
+    const sabLengths = new Uint32Array(new SharedArrayBuffer(n * 4));
+    const sabTypeIndices = new Uint16Array(new SharedArrayBuffer(n * 2));
+    sabIds.set(sorted.ids);
+    sabStarts.set(sorted.starts);
+    sabLengths.set(sorted.lengths);
+    const sabOut = buildEntityColumnsFromIndex(bytes, sabIds, sabStarts, sabLengths, {
+      typeIndices: sabTypeIndices,
+      typeStrings: ['IfcWall'],
+    });
+    expect(sabOut.expressIds.buffer).toBe(sabIds.buffer);
+    expect(sabOut.byteOffsets.buffer).toBe(sabStarts.buffer);
+    expect(sabOut.byteLengths.buffer).toBe(sabLengths.buffer);
+    expect(sabOut.typeIndices.buffer).toBe(sabTypeIndices.buffer);
+    expect(sabOut.typeStrings).toEqual(['IFCWALL']);
+  });
 });

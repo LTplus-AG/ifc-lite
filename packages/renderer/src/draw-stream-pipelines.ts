@@ -48,6 +48,12 @@ export class StreamPipelines {
 
   setOnBuilt(built: () => void): void { this.onBuilt = built; }
 
+  /** True while at least one async pipeline compile is already in flight. */
+  hasPendingBuild(): boolean {
+    for (const state of this.building.values()) if (state === 'building') return true;
+    return false;
+  }
+
   /** The stream pipeline for a vertex layout and opaque draw mode, built on first use (synchronously: a live draw needs it now). */
   get(quantized: boolean, mode: OpaqueDrawMode): GPURenderPipeline {
     const slot = slotOf(quantized, mode);
@@ -79,7 +85,7 @@ export class StreamPipelines {
       const building = this.building; building.set(slot, 'building');
       const { descriptor, source } = this.describe(slot, quantized, mode);
       this.pipeline.visibility.createAsync(descriptor, source).then(
-        (p) => { if (building === this.building) { this.pipelines[slot] ??= p; this.onBuilt(); } }, // a build from before `clear` is dropped
+        (p) => { if (building === this.building) { building.delete(slot); this.pipelines[slot] ??= p; this.onBuilt(); } }, // a build from before `clear` is dropped
         (err) => { if (building !== this.building) return; building.set(slot, 'failed'); console.warn(`[DrawStream] ${descriptor.label} failed to build asynchronously:`, err); });
     }
     return pending ? false : failed ? null : true;

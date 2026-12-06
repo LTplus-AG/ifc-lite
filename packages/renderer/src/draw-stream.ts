@@ -276,7 +276,7 @@ export class DrawStream {
     // Once this mode is warm, warm the other discard mode too (once its pipelines are built off the frame: `ready`). A section
     // plane (or a translucent override) flips the opaque pass to the discarding variant, and its first frame otherwise
     // recorded or directly encoded every visible node (section toggle 38 -> 134 ms).
-    const other = { ...mode, discardFree: !mode.discardFree }, otherReady = budget > 0 ? this.pipelines.ready(other, this.layouts) : false;
+    const other = { ...mode, discardFree: !mode.discardFree }, otherReady = budget > 0 && !this.pipelines.hasPendingBuild() ? this.pipelines.ready(other, this.layouts) : false;
     if (otherReady) budget = this.warmLeaves(newBundle, other, budget, 1, stats);
     // Nothing left to record (a failed build leaves its mode to the live draw): idle until a resync, an invalidation or a new ready proxy.
     if (budget === PREWARM_PER_FRAME && otherReady !== false) this.warmModes[mi] = true;

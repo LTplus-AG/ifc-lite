@@ -29,7 +29,6 @@ import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { runGpuUpload } from './gpu-upload-guard';
 import { captureAwaitingLiveFrame, noteLiveFrameSubmitted, registerViewportCapture, viewportCaptureOwnsFrame } from '@/lib/viewport-capture';
 import { isFeatureEnabled } from '@/lib/features';
-import { isSceneSettled } from '@/lib/scene-settled';
 import { viewportRenderOptions } from './viewport-render-options';
 import { fieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { GpuFramePacer } from './gpuFramePacer';
@@ -286,7 +285,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
         // Encode cost only (FrameStats.cpuMs excludes the swap-chain wait);
         // wall time when this call produced no frame stats.
         const stats = renderer.getFrameStats();
-        if (submitted && !quantizedProbeTriggered && stats && stats.drawCalls > 0 && isSceneSettled()) {
+        if (submitted && !quantizedProbeTriggered && stats && stats.drawCalls > 0) {
           quantizedProbeTriggered = true;
           void renderer.enableQuantizedBatches().then((on) => {
             console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);

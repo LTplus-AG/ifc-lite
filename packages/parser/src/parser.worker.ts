@@ -236,7 +236,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
-    const sourceInput = source instanceof SharedArrayBuffer ? source : sourceBytesFromTransferable(source);
+    const sourceInput = 'kind' in source ? sourceBytesFromTransferable(source) : source;
     const sourceByteLength = sourceInput.byteLength;
     const chooseContentKey = (store: IfcDataStore): string | null => {
       if (!fingerprintChosen) {

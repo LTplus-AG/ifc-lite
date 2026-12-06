@@ -67,6 +67,21 @@ function assertValidPayload(p: BlockedPayload): void {
       `BlockStore: index ends at ${p.index[blockCount]} but blocks hold ${p.blocks.byteLength} bytes`,
     );
   }
+  for (let i = 0; i < blockCount; i++) {
+    const mode = p.storedMask[i];
+    if (mode > 2) {
+      throw new Error(`BlockStore: unsupported storedMask mode ${mode} at block ${i}`);
+    }
+    if (mode === 1) {
+      const expectedLen = i === blockCount - 1
+        ? p.totalLength - i * p.blockSize
+        : p.blockSize;
+      const storedLen = p.index[i + 1] - p.index[i];
+      if (storedLen !== expectedLen) {
+        throw new Error(`BlockStore: verbatim block ${i} length ${storedLen} !== expected ${expectedLen}`);
+      }
+    }
+  }
 }
 
 /** Fixed-size blocks. See the header for why 64 KiB and not 256 KiB. */
@@ -112,9 +127,9 @@ export interface BlockedPayload {
    */
   index: Uint32Array;
   /**
-   * One byte per block: 1 = stored verbatim, 0 = deflated. Incompressible
-   * blocks (already-compressed payloads embedded in a STEP file) would
-   * otherwise grow, and a store that can grow is not one you can gate on size.
+   * One byte per block: 0 = deflated, 1 = stored verbatim, 2 = LZ4 raw block.
+   * Incompressible blocks (already-compressed payloads embedded in a STEP file)
+   * stay verbatim so a block store can never grow past the source size.
    */
   storedMask: Uint8Array;
   blockSize: number;
@@ -253,75 +268,62 @@ export class BlockStore {
     }
   }
 
-  /**
-   * Bytes in `[start, end)`, as a fresh array.
-   *
-   * Always a copy, never a view: the bytes live in cache blocks that later
-   * reads may evict and hand to the pool for overwriting. A view would go
-   * stale silently, which is the worst possible failure for a byte range.
-   * Callers were already told `slice` only returns a view when `isResident`.
-   */
-  read(start: number, end: number): Uint8Array {
-    if (end <= start) return new Uint8Array(0);
-
-    const first = Math.floor(start / this.blockSize);
-    const last = Math.floor((end - 1) / this.blockSize);
-
-    // Counted BEFORE reading, while it is still knowable: once #block() has
-    // run, every block it touched is cached and the distinction is gone.
+  #recordRangeCounters(first: number, last: number): void {
+    // Counted BEFORE reading, while still knowable (before #block populates #cache).
     let served = true;
     for (let i = first; i <= last; i++) {
       if (!this.#cache.has(i)) { served = false; break; }
     }
     if (served) this.counters.hits++;
     else this.counters.misses++;
+    if (first !== last) this.counters.boundaryStitches++;
+  }
 
-    if (first === last) {
-      const block = this.#block(first);
-      const offset = start - first * this.blockSize;
-      // slice() on the cached block copies, which is what we want here.
-      return block.slice(offset, offset + (end - start));
-    }
-
-    this.counters.boundaryStitches++;
-    const out = new Uint8Array(end - start);
+  #copyBlocks(first: number, last: number, start: number, end: number, dst: Uint8Array, dstOffset: number): number {
     let written = 0;
     for (let i = first; i <= last; i++) {
       const block = this.#block(i);
       const blockStart = i * this.blockSize;
       const from = Math.max(start, blockStart) - blockStart;
-      // #blockLength, not block.byteLength: for a well-formed store they are
-      // equal, and for a malformed one trusting the payload would overflow
-      // the output with a RangeError instead of reading short.
+      // #blockLength, not block.byteLength: for a malformed payload, trusting byteLength would overflow.
       const to = Math.min(end, blockStart + this.#blockLength(i)) - blockStart;
-      out.set(block.subarray(from, to), written);
-      written += to - from;
-    }
-    return out;
-  }
-
-  /** Copy `[start, end)` into `dst` at `dstOffset` without allocating a temporary buffer. */
-  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
-    const s = Math.max(0, start);
-    const e = Math.min(this.totalLength, end);
-    if (e <= s) return 0;
-    if (dstOffset < 0 || dstOffset + (e - s) > dst.length) {
-      throw new RangeError(`BlockStore readInto destination out of bounds: dstOffset=${dstOffset}, len=${e - s}, dst=${dst.length}`);
-    }
-    const first = Math.floor(s / this.blockSize);
-    const last = Math.floor((e - 1) / this.blockSize);
-    let written = 0;
-    for (let i = first; i <= last; i++) {
-      const block = this.#block(i);
-      const blockStart = i * this.blockSize;
-      const from = Math.max(s, blockStart) - blockStart;
-      const to = Math.min(e, blockStart + this.#blockLength(i)) - blockStart;
       if (to > from) {
         dst.set(block.subarray(from, to), dstOffset + written);
         written += to - from;
       }
     }
     return written;
+  }
+
+  /** Bytes in `[start, end)`, always copied (never a view into an evictable cache block). */
+  read(start: number, end: number): Uint8Array {
+    if (end <= start) return new Uint8Array(0);
+    const first = Math.floor(start / this.blockSize);
+    const last = Math.floor((end - 1) / this.blockSize);
+    this.#recordRangeCounters(first, last);
+    if (first === last) {
+      const block = this.#block(first);
+      const offset = start - first * this.blockSize;
+      return block.slice(offset, offset + (end - start));
+    }
+    const out = new Uint8Array(end - start);
+    this.#copyBlocks(first, last, start, end, out, 0);
+    return out;
+  }
+
+  /** Copy `[start, end)` into `dst` at `dstOffset` without allocating a temporary buffer. */
+  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
+    if (Number.isNaN(start) || Number.isNaN(end)) return 0;
+    const s = Math.max(0, Math.min(this.totalLength, Math.trunc(start)));
+    const e = Math.max(s, Math.min(this.totalLength, Math.trunc(end)));
+    if (e <= s) return 0;
+    if (!Number.isInteger(dstOffset) || dstOffset < 0 || dstOffset + (e - s) > dst.length) {
+      throw new RangeError(`BlockStore readInto destination out of bounds: dstOffset=${dstOffset}, len=${e - s}, dst=${dst.length}`);
+    }
+    const first = Math.floor(s / this.blockSize);
+    const last = Math.floor((e - 1) / this.blockSize);
+    this.#recordRangeCounters(first, last);
+    return this.#copyBlocks(first, last, s, e, dst, dstOffset);
   }
 
   /**

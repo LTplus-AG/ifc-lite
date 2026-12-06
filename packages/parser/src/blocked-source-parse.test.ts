@@ -6,7 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { BlockStore } from './block-store.js';
 import { extractPropertiesOnDemand } from './columnar-parser.js';
 import { IfcParser } from './ifc-parser.js';
-import { sourceBytesFromTransferable } from './source-bytes.js';
+import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
+import { contiguousSourceBytes, sourceBytesFromTransferable } from './source-bytes.js';
+import { WorkerIndexPublisher } from './worker-index-publication.js';
+import { WorkerParser } from './worker-parser.js';
 
 const SAMPLE_IFC = `ISO-10303-21;
 HEADER;
@@ -24,8 +27,11 @@ DATA;
 #40=IFCRELAGGREGATES('0000000000000000000040',$,$,$,#1,(#10));
 #41=IFCRELAGGREGATES('0000000000000000000041',$,$,$,#10,(#20));
 #42=IFCRELAGGREGATES('0000000000000000000042',$,$,$,#20,(#30));
-#100=IFCWALL('0000000000000000000100',$,'Wall-A',$,$,$,#200,$);
-#101=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000101',$,$,$,(#100),#30);
+#100=IFCWALL('0000000000000000000100',$,'Wall''s \\X2\\00FC\\X0\\-A',$,$,$,#200,$);
+#102=IFCWALL(/* inline comment */'0000000000000000000102',$,'Commented Wall',$,$,$,$,$);
+#103=IFCWALLTYPE('0000000000000000000103',$,'TypeOverlapping',$,$,$,$,$,$,.STANDARD.);
+#103=IFCWALL('0000000000000000000103',$,'WallFirst',$,$,$,#200,$);
+#101=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000101',$,$,$,(#100,#102),#30);
 #110=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI60'),$);
 #111=IFCPROPERTYSET('0000000000000000000111',$,'Pset_WallCommon',$,(#110));
 #112=IFCRELDEFINESBYPROPERTIES('0000000000000000000112',$,$,$,(#100),#111);
@@ -52,88 +58,276 @@ function makeLz4LiteralBlock(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
+function packLz4Blocks(raw: Uint8Array, blockSize: number) {
+  const parts: Uint8Array[] = [];
+  const index: number[] = [0];
+  const storedMask: number[] = [];
+  let total = 0;
+  for (let pos = 0; pos < raw.length; pos += blockSize) {
+    const slice = raw.subarray(pos, Math.min(raw.length, pos + blockSize));
+    const encoded = makeLz4LiteralBlock(slice);
+    parts.push(encoded);
+    total += encoded.length;
+    index.push(total);
+    storedMask.push(2);
+  }
+  const blocks = new Uint8Array(total);
+  let cursor = 0;
+  for (const p of parts) { blocks.set(p, cursor); cursor += p.length; }
+  return { blocks, index: Uint32Array.from(index), storedMask: Uint8Array.from(storedMask) };
+}
+
+function buildPreScannedIndex(ifcText: string) {
+  const raw = new TextEncoder().encode(ifcText);
+  const typeStrings: string[] = [];
+  const typeMap = new Map<string, number>();
+  const rows: Array<{ id: number; start: number; length: number; typeIdx: number }> = [];
+  for (const m of ifcText.matchAll(/^#(\d+)=([A-Z0-9_]+)\([^;\n]*;/gm)) {
+    const id = Number(m[1]);
+    const kw = m[2].toUpperCase();
+    let idx = typeMap.get(kw);
+    if (idx === undefined) { idx = typeStrings.length; typeStrings.push(kw); typeMap.set(kw, idx); }
+    const start = new TextEncoder().encode(ifcText.slice(0, m.index!)).byteLength;
+    const length = new TextEncoder().encode(m[0]).byteLength;
+    rows.push({ id, start, length, typeIdx: idx });
+  }
+  return {
+    raw,
+    preScannedEntityIndex: {
+      ids: Uint32Array.from(rows.map((r) => r.id)),
+      starts: Uint32Array.from(rows.map((r) => r.start)),
+      lengths: Uint32Array.from(rows.map((r) => r.length)),
+      typeIndices: Uint16Array.from(rows.map((r) => r.typeIdx)),
+      typeStrings,
+      oversizedIdCount: 0,
+      malformedRecordCount: 0,
+    },
+  };
+}
+
 describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
-  it('produces identical entities, hierarchy, and on-demand properties as contiguous ArrayBuffer', async () => {
-    const raw = new TextEncoder().encode(SAMPLE_IFC);
-    const blockSize = 128;
-    const parts: Uint8Array[] = [];
-    const index: number[] = [0];
-    const storedMask: number[] = [];
-    let total = 0;
-    for (let pos = 0; pos < raw.length; pos += blockSize) {
-      const slice = raw.subarray(pos, Math.min(raw.length, pos + blockSize));
-      const encoded = makeLz4LiteralBlock(slice);
-      parts.push(encoded);
-      total += encoded.length;
-      index.push(total);
-      storedMask.push(2);
-    }
-    const blocks = new Uint8Array(total);
-    let cursor = 0;
-    for (const p of parts) { blocks.set(p, cursor); cursor += p.length; }
+  it('decodes LZ4 matches, overlapping RLE, varints, rejects malformed streams/payloads, and keeps BlockStore cache/readInto consistent', () => {
+    // 1. Match copy + overlapping RLE + multi-sequence + 255 varints (litLen=270, matchLen=274).
+    const lit270 = new Uint8Array(270);
+    for (let i = 0; i < lit270.length; i++) lit270[i] = 0x41 + (i % 26);
+    // Token 0xff -> litLen = 15 + 255 + 0 = 270; matchLen = 4 + 15 + 255 + 0 = 274 (offset = 1 -> RLE of last literal byte)
+    // Followed by final sequence: 4 literals "END!" (token 0x40)
+    const complexLz4 = new Uint8Array(1 + 2 + 270 + 2 + 2 + 1 + 4);
+    let p = 0;
+    complexLz4[p++] = 0xff;
+    complexLz4[p++] = 255;
+    complexLz4[p++] = 0;
+    complexLz4.set(lit270, p); p += 270;
+    complexLz4[p++] = 1; // offset low = 1 (overlapping RLE)
+    complexLz4[p++] = 0; // offset high
+    complexLz4[p++] = 255; // matchLen extra
+    complexLz4[p++] = 0;
+    complexLz4[p++] = 0x40; // 4 trailing literals
+    complexLz4.set([0x45, 0x4e, 0x44, 0x21], p);
+    const expectedComplex = new Uint8Array(270 + 274 + 4);
+    expectedComplex.set(lit270, 0);
+    expectedComplex.fill(lit270[269], 270, 270 + 274);
+    expectedComplex.set([0x45, 0x4e, 0x44, 0x21], 270 + 274);
 
-    // Verify BlockStore mode-2 read & readInto parity directly.
-    const bs = new BlockStore({
-      blocks,
-      index: Uint32Array.from(index),
-      storedMask: Uint8Array.from(storedMask),
-      blockSize,
-      totalLength: raw.length,
+    const complexStore = new BlockStore({
+      blocks: complexLz4,
+      index: Uint32Array.from([0, complexLz4.length]),
+      storedMask: Uint8Array.from([2]),
+      blockSize: expectedComplex.length,
+      totalLength: expectedComplex.length,
     });
-    expect(bs.read(0, raw.length)).toEqual(raw);
-    expect(typeof bs.readInto).toBe('function');
-    const dst = new Uint8Array(raw.length);
-    expect(bs.readInto(0, raw.length, dst, 0)).toBe(raw.length);
-    expect(dst).toEqual(raw);
-    expect(() => bs.readInto(0, 16, new Uint8Array(4), 0)).toThrow(RangeError);
+    expect(complexStore.read(0, expectedComplex.length)).toEqual(expectedComplex);
+
+    // 2. BlockStore fast-register invalidation across 1-block LRU eviction & clearCache, plus readInto bounds/counters.
+    const twoBlockRaw = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) twoBlockRaw[i] = i & 0xff;
+    const packed2 = packLz4Blocks(twoBlockRaw, 128);
+    const bs = new BlockStore({ ...packed2, blockSize: 128, totalLength: 256 }, 128);
+    const dst = new Uint8Array(256);
+    // Repeated reads on block 0 hit fast register; reading block 1 evicts block 0; re-reading block 0 inflates fresh.
+    expect(bs.readInto(0, 64, dst, 0)).toBe(64);
+    expect(bs.counters.misses).toBe(1);
+    expect(bs.readInto(0, 64, dst, 0)).toBe(64);
+    expect(bs.counters.hits).toBe(1);
+    expect(bs.readInto(128, 192, dst, 128)).toBe(64);
+    expect(bs.counters.evictions).toBe(1);
+    expect(bs.readInto(0, 64, dst, 0)).toBe(64);
+    expect(dst.subarray(0, 64)).toEqual(twoBlockRaw.subarray(0, 64));
+    expect(dst.subarray(128, 192)).toEqual(twoBlockRaw.subarray(128, 192));
+    bs.clearCache();
+    expect(bs.readInto(120.7, 136.9, dst, 0)).toBe(16);
+    expect(bs.counters.boundaryStitches).toBe(1);
+    expect(dst.subarray(0, 16)).toEqual(twoBlockRaw.subarray(120, 136));
+    expect(bs.readInto(Number.NaN, 10, dst, 0)).toBe(0);
     expect(bs.readInto(-10, 0, dst, 0)).toBe(0);
+    expect(() => bs.readInto(0, 16, new Uint8Array(4), 0)).toThrow(RangeError);
+    expect(() => bs.readInto(0, 4, dst, Number.NaN)).toThrow(RangeError);
+    expect(() => bs.readInto(0, 4, dst, 1.5)).toThrow(RangeError);
 
-    // Corrupt / short LZ4 and unsupported mode fail fast instead of leaking stale pooled bytes.
-    const badLz4 = new BlockStore({
-      blocks: Uint8Array.from([0x20, 0x41, 0x42]),
-      index: Uint32Array.from([0, 3]),
-      storedMask: Uint8Array.from([2]),
-      blockSize: 16,
-      totalLength: 10,
-    });
-    expect(() => badLz4.read(0, 10)).toThrow(/corrupt LZ4/);
-    const truncVarint = new BlockStore({
-      blocks: Uint8Array.from([0x1f, 0x41, 0x01, 0x00]),
-      index: Uint32Array.from([0, 4]),
-      storedMask: Uint8Array.from([2]),
-      blockSize: 16,
-      totalLength: 10,
-    });
-    expect(() => truncVarint.read(0, 10)).toThrow(/truncated match length/);
-    const badMode = new BlockStore({
-      blocks: new Uint8Array(10),
-      index: Uint32Array.from([0, 10]),
-      storedMask: Uint8Array.from([3]),
-      blockSize: 16,
-      totalLength: 10,
-    });
-    expect(() => badMode.read(0, 10)).toThrow(/unsupported block mode/);
+    // 3. Constructor & LZ4 corrupt-stream validation.
+    expect(() => new BlockStore({
+      blocks: new Uint8Array(10), index: Uint32Array.from([0, 10]),
+      storedMask: Uint8Array.from([3]), blockSize: 16, totalLength: 10,
+    })).toThrow(/unsupported storedMask mode/);
+    expect(() => new BlockStore({
+      blocks: new Uint8Array(8), index: Uint32Array.from([0, 8]),
+      storedMask: Uint8Array.from([1]), blockSize: 16, totalLength: 10,
+    })).toThrow(/verbatim block 0 length/);
 
+    const corruptCases: Array<[number[], number, RegExp]> = [
+      [[0x20, 0x41, 0x42], 10, /corrupt LZ4/],
+      [[0xf0, 0xff], 10, /truncated literal length/],
+      [[0x11, 0x41], 1, /trailing match length without offset/],
+      [[0x10, 0x41, 0x01], 10, /truncated match offset/],
+      [[0x10, 0x41, 0x00, 0x00], 10, /invalid match offset/],
+      [[0x10, 0x41, 0x05, 0x00], 10, /invalid match offset/],
+      [[0x1f, 0x41, 0x01, 0x00], 10, /truncated match length/],
+      [[0x14, 0x41, 0x01, 0x00], 5, /exceeds output bounds/],
+    ];
+    for (const [bytesArr, totalLen, re] of corruptCases) {
+      const bad = new BlockStore({
+        blocks: Uint8Array.from(bytesArr),
+        index: Uint32Array.from([0, bytesArr.length]),
+        storedMask: Uint8Array.from([2]),
+        blockSize: Math.max(16, totalLen),
+        totalLength: totalLen,
+      });
+      expect(() => bad.read(0, totalLen)).toThrow(re);
+    }
+  });
+
+  it('matches contiguous parse with zero materialization, duplicate IDs, inline comments, escaped names, and SAB resident IfcSourceBytes', async () => {
+    const { raw, preScannedEntityIndex } = buildPreScannedIndex(SAMPLE_IFC);
+    const packed = packLz4Blocks(raw, 128);
     const blockedSource = sourceBytesFromTransferable({
       kind: 'blocked',
-      blocks,
-      index: Uint32Array.from(index),
-      storedMask: Uint8Array.from(storedMask),
-      blockSize,
+      ...packed,
+      blockSize: 128,
       totalLength: raw.length,
       contentKey: 'test-lz4-key',
     });
+    // Assert zero materialization on the primary pre-scanned blocked path.
+    let materializeCalls = 0;
+    const noMatSource: typeof blockedSource = {
+      get byteLength() { return blockedSource.byteLength; },
+      get length() { return blockedSource.length; },
+      get isResident() { return blockedSource.isResident; },
+      get contentKey() { return blockedSource.contentKey; },
+      slice: (s, e) => blockedSource.slice(s, e),
+      decodeUtf8: (s, e) => blockedSource.decodeUtf8(s, e),
+      materialize: () => { materializeCalls++; throw new Error('blockedSource.materialize() must not be called'); },
+      withMaterialized: (fn) => { materializeCalls++; return blockedSource.withMaterialized(fn); },
+      withMaterializedAsync: (fn) => { materializeCalls++; return blockedSource.withMaterializedAsync(fn); },
+      toTransferable: () => blockedSource.toTransferable(),
+    };
 
     const parser = new IfcParser();
-    const contiguous = await parser.parseColumnar(raw.buffer.slice(0));
-    const blocked = await parser.parseColumnar(blockedSource);
+    const contiguous = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
+    const blocked = await parser.parseColumnar(noMatSource, { disableWorkerScan: true, preScannedEntityIndex });
+    expect(materializeCalls).toBe(0);
 
     expect(blocked.entityCount).toBe(contiguous.entityCount);
     expect(blocked.entities.count).toBe(contiguous.entities.count);
-    expect(blocked.entities.getName(100)).toBe('Wall-A');
-    expect(blocked.entities.getGlobalId(100)).toBe('0000000000000000000100');
+    expect(blocked.entities.getName(100)).toBe(contiguous.entities.getName(100));
+    expect(blocked.entities.getName(100)).toBe("Wall's ü-A");
+    expect(blocked.entities.getGlobalId(102)).toBe('0000000000000000000102');
+    expect(blocked.entities.getName(102)).toBe('Commented Wall');
     expect(blocked.entities.hasGeometry(100)).toBe(contiguous.entities.hasGeometry(100));
+    expect(blocked.entities.hasGeometry(102)).toBe(false);
+    // Duplicate expressId #103 across geometry + typeObject buckets preserves exact contiguous precedence & per-row flags.
+    const contigRows103: Array<[number, string, boolean]> = [];
+    const blockedRows103: Array<[number, string, boolean]> = [];
+    for (let i = 0; i < contiguous.entities.count; i++) {
+      if (contiguous.entities.expressId[i] === 103) {
+        contigRows103.push([contiguous.entities.expressId[i], contiguous.strings.get(contiguous.entities.name[i]), Boolean(contiguous.entities.flags[i] & 1)]);
+      }
+      if (blocked.entities.expressId[i] === 103) {
+        blockedRows103.push([blocked.entities.expressId[i], blocked.strings.get(blocked.entities.name[i]), Boolean(blocked.entities.flags[i] & 1)]);
+      }
+    }
+    expect(blockedRows103).toEqual(contigRows103);
     expect(blocked.spatialHierarchy?.byStorey.get(30)).toEqual(contiguous.spatialHierarchy?.byStorey.get(30));
     expect(extractPropertiesOnDemand(blocked, 100)).toEqual(extractPropertiesOnDemand(contiguous, 100));
+
+    // Resident SharedArrayBuffer-backed IfcSourceBytes unwraps cleanly to the contiguous fast path without TextDecoder SAB TypeError.
+    const sab = new SharedArrayBuffer(raw.byteLength);
+    new Uint8Array(sab).set(raw);
+    const sabSource = contiguousSourceBytes(new Uint8Array(sab), 'sab-key');
+    const fromSab = await parser.parseColumnar(sabSource, { disableWorkerScan: true, preScannedEntityIndex });
+    expect(fromSab.source).toBe(sabSource);
+    expect(fromSab.entities.getName(100)).toBe("Wall's ü-A");
+    expect(fromSab.entities.getName(102)).toBe('Commented Wall');
+  });
+
+  it('orders non-resident georeferencing property-set scans by byte offset while preserving first-wins precedence', async () => {
+    // 70 IfcPropertySet records (> 64 threshold), with #500 placed BEFORE #100 in file bytes so
+    // sorted-by-ID psetIds [100, ..., 500] is out of file order. First-wins must still pick #100!
+    const lines = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION((''),'2;1');",
+      "FILE_NAME('georef.ifc','',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC2X3'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,$);",
+      "#501=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(999.),$);",
+      "#500=IFCPROPERTYSET('0000000000000000000500',$,'ePSet_MapConversion',$,(#501));",
+    ];
+    for (let i = 0; i < 68; i++) {
+      const id = 200 + i;
+      lines.push(`#${id}=IFCPROPERTYSET('0000000000000000000${id}',$,'Pset_Filler_${i}',$,());`);
+    }
+    lines.push("#101=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(2600000.),$);");
+    lines.push("#100=IFCPROPERTYSET('0000000000000000000100',$,'ePSet_MapConversion',$,(#101));");
+    lines.push('ENDSEC;', 'END-ISO-10303-21;', '');
+
+    const text = lines.join('\n');
+    const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+    const packed = packLz4Blocks(raw, 256);
+    const blockedSource = sourceBytesFromTransferable({
+      kind: 'blocked', ...packed, blockSize: 256, totalLength: raw.length, contentKey: 'georef-key',
+    });
+
+    const parser = new IfcParser();
+    const contigStore = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
+    const blockedStore = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
+    const contigGeo = extractGeoreferencingOnDemand(contigStore);
+    const blockedGeo = extractGeoreferencingOnDemand(blockedStore);
+    expect(blockedGeo?.mapConversion?.eastings).toBe(2600000);
+    expect(blockedGeo).toEqual(contigGeo);
+  });
+
+  it('preserves worker-computed sourceContentKey on contiguous IfcSourceTransfer in WorkerParser', async () => {
+    const { raw } = buildPreScannedIndex(SAMPLE_IFC);
+    const parsed = await new IfcParser().parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true });
+    const pub = new WorkerIndexPublisher('columns-by-type-v1').serialize(parsed, true);
+    pub.payload.sourceContentKey = 'worker-precomputed-sha256';
+
+    const origWorker = globalThis.Worker;
+    class StubWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      onmessageerror: ((e: MessageEvent) => void) | null = null;
+      postMessage(msg: { type: string; id?: string }) {
+        if (msg.type === 'parse') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: { type: 'complete', id: msg.id, payload: pub.payload, memory: { workerHeapMB: 1, transportBytes: 1 } },
+            } as MessageEvent);
+          });
+        }
+      }
+      terminate() {}
+    }
+    try {
+      (globalThis as { Worker?: unknown }).Worker = StubWorker;
+      const wp = new WorkerParser({ workerUrl: 'stub://worker' });
+      const hydrated = await wp.parseColumnar({ kind: 'contiguous', bytes: raw.slice(), contentKey: null });
+      expect(hydrated.source.contentKey).toBe('worker-precomputed-sha256');
+      wp.terminate();
+    } finally {
+      (globalThis as { Worker?: unknown }).Worker = origWorker;
+    }
   });
 });

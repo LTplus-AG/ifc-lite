@@ -40,8 +40,8 @@ import {
     REL_TYPE_MAP,
     SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
+import { batchExtractGlobalIdAndName } from './columnar-parser-attributes.js';
 import {
-    batchExtractGlobalIdAndNameFromSource,
     batchExtractRootMetadataFromBlockedSource,
     extractPropertyRelFastFromSource,
     extractRelFastFromSource,
@@ -172,7 +172,12 @@ export async function parseColumnarInput(
         } = {}
     ): Promise<IfcDataStore> {
         const startTime = performance.now();
-        const byteReader: Uint8Array | IfcSourceBytes = isSourceBytes(buffer) ? buffer : new Uint8Array(buffer);
+        // Unwrap resident IfcSourceBytes onto the contiguous Uint8Array fast path
+        // (avoids per-entity slices and SAB TextDecoder hazards while keeping the
+        // original accessor for store.source below).
+        const byteReader: Uint8Array | IfcSourceBytes = isSourceBytes(buffer)
+            ? (buffer.isResident ? buffer.materialize() : buffer)
+            : new Uint8Array(buffer);
         const headerBytes = byteReader instanceof Uint8Array
             ? byteReader
             : byteReader.slice(0, Math.min(byteReader.byteLength, 256 * 1024));
@@ -323,20 +328,24 @@ export async function parseColumnarInput(
         // Geometry + type object + other relevant entities: on a blocked source,
         // read all three buckets + hasRepresentation in ONE file-offset-sorted sweep.
         options.onProgress?.({ phase: 'parsing geometry names', percent: 12 });
+        let blockedGeomHasRep: Uint8Array | undefined;
+        let blockedOtherHasRep: Uint8Array | undefined;
         if (!(byteReader instanceof Uint8Array)) {
             const merged = await batchExtractRootMetadataFromBlockedSource(
                 byteReader, geometryRefs, typeObjectRefs, otherRelevantRefs,
                 hasOwnRepresentationSlot, getTypeUpper, yieldIfNeeded,
             );
-            for (const [id, data] of merged) parsedEntityData.set(id, data);
+            for (const [id, data] of merged.metadata) parsedEntityData.set(id, data);
+            blockedGeomHasRep = merged.geomHasRep;
+            blockedOtherHasRep = merged.otherHasRep;
             logPhase('batch blocked root metadata');
         } else {
-            const geomData = await batchExtractGlobalIdAndNameFromSource(byteReader, geometryRefs, yieldIfNeeded);
+            const geomData = await batchExtractGlobalIdAndName(byteReader, geometryRefs, yieldIfNeeded);
             for (const [id, data] of geomData) parsedEntityData.set(id, data);
 
             await yieldIfNeeded();
 
-            const typeData = await batchExtractGlobalIdAndNameFromSource(byteReader, typeObjectRefs, yieldIfNeeded);
+            const typeData = await batchExtractGlobalIdAndName(byteReader, typeObjectRefs, yieldIfNeeded);
             for (const [id, data] of typeData) parsedEntityData.set(id, data);
             logPhase('batch geom GlobalId+Name');
 
@@ -347,7 +356,7 @@ export async function parseColumnarInput(
             // hierarchy / lists instead of nothing. Previously these were added to
             // the EntityTable with an empty name (parsedEntityData never covered
             // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
-            const otherData = await batchExtractGlobalIdAndNameFromSource(byteReader, otherRelevantRefs, yieldIfNeeded);
+            const otherData = await batchExtractGlobalIdAndName(byteReader, otherRelevantRefs, yieldIfNeeded);
             for (const [id, data] of otherData) parsedEntityData.set(id, data);
             logPhase('batch other-relevant GlobalId+Name');
         }
@@ -443,16 +452,16 @@ export async function parseColumnarInput(
         //
         // Deliberately three separate inline loops (spatialRefs,
         // geometryRefs, otherRelevantRefs) rather than one shared closure
-        // wrapping the `hasAttrValueAt(uint8Buffer, …)` call: a named
-        // closure that captures `uint8Buffer` shares a V8 heap context with
+        // wrapping the `hasAttrValueAtFromSource(byteReader, …)` call: a named
+        // closure that captures `byteReader` shares a V8 heap context with
         // every other closure `parseColumnarInput` defines in this same
         // scope, including the ones the returned store legitimately keeps
-        // alive (on-demand extraction) — which pulled `uint8Buffer` itself
+        // alive (on-demand extraction) — which pulled the raw source buffer
         // into that shared, long-lived context and kept the ENTIRE raw
         // source buffer reachable after `compressSourceInPlace` was meant
         // to release it (caught by
         // `test/source-compression-swap.test.ts`'s GC-liveness check, #2183).
-        // Reading `uint8Buffer` directly in a plain `for` loop body, as this
+        // Reading `byteReader` directly in a plain `for` loop body, as this
         // file already did for `geometryRefs`, never allocates that shared
         // context in the first place.
         for (const ref of spatialRefs) {
@@ -469,7 +478,8 @@ export async function parseColumnarInput(
                 false
             );
         }
-        for (const ref of geometryRefs) {
+        for (let i = 0; i < geometryRefs.length; i++) {
+            const ref = geometryRefs[i];
             const entityData = parsedEntityData.get(ref.expressId);
             entityTableBuilder.add(
                 ref.expressId,
@@ -478,8 +488,8 @@ export async function parseColumnarInput(
                 entityData?.name,
                 '', // description
                 '', // objectType
-                entityData?.hasRepresentation !== undefined
-                    ? entityData.hasRepresentation
+                blockedGeomHasRep !== undefined
+                    ? blockedGeomHasRep[i] === 1
                     : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
                         && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6)),
                 false
@@ -487,7 +497,8 @@ export async function parseColumnarInput(
         }
         addEntityBatch(typeObjectRefs, false, true);
         addEntityBatch(relationshipRefs, false, false);
-        for (const ref of otherRelevantRefs) {
+        for (let i = 0; i < otherRelevantRefs.length; i++) {
+            const ref = otherRelevantRefs[i];
             const entityData = parsedEntityData.get(ref.expressId);
             entityTableBuilder.add(
                 ref.expressId,
@@ -496,8 +507,8 @@ export async function parseColumnarInput(
                 entityData?.name,
                 '', // description
                 '', // objectType
-                entityData?.hasRepresentation !== undefined
-                    ? entityData.hasRepresentation
+                blockedOtherHasRep !== undefined
+                    ? blockedOtherHasRep[i] === 1
                     : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
                         && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6)),
                 false
@@ -577,7 +588,9 @@ export async function parseColumnarInput(
         const { onDemandPropertyMap, onDemandQuantityMap } = await indexPropertyRelationships(
             byteReader, propertyRelRefs, { propertySetIds, quantitySetIds }, relationshipGraphBuilder, new Set(typeObjectRefs.map(ref => ref.expressId)), selectionRelationshipIndex, yieldIfNeeded);
 
-        const source = byteReader instanceof Uint8Array ? contiguousSourceBytes(byteReader) : byteReader;
+        const source = isSourceBytes(buffer)
+            ? buffer
+            : contiguousSourceBytes(byteReader instanceof Uint8Array ? byteReader : byteReader.materialize());
         const entitySource = new BufferEntitySource(source, entityIndex);
         const earlyStore: IfcDataStore = {
             fileSize: buffer.byteLength,

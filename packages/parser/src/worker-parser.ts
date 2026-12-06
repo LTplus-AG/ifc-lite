@@ -173,9 +173,11 @@ export class WorkerParser {
       const hydrate = (payload: WorkerStorePayload) => {
         // #3983: the worker hashes the source before the first UI publication.
         // Retain one accessor across partial/full stores and compression swaps.
-        sourceBytes ??= source instanceof SharedArrayBuffer
+        sourceBytes ??= !('kind' in source)
           ? contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined)
-          : sourceBytesFromTransferable(source);
+          : source.kind === 'contiguous'
+            ? contiguousSourceBytes(source.bytes, source.contentKey ?? payload.sourceContentKey ?? undefined)
+            : sourceBytesFromTransferable(source);
         return indexReceiver.hydrate(payload, sourceBytes);
       };
 

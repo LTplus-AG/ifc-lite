@@ -28,7 +28,7 @@ import { getString } from './attribute-helpers.js';
  *
  * Memoized per store. When IfcMapConversion/IfcProjectedCRS claim no georeference
  * (e.g. IFC2x3 files that carry CRS in ePSet_MapConversion) the underlying
- * scan considers every IfcPropertySet to match by name. A conservative resident
+ * scan considers every IfcPropertySet to match by name. A conservative
  * byte filter skips ordinary names without decoding their property lists.
  * The viewer calls this on the load/render path (ViewportContainer's Cesium-availability check), which
  * re-runs on every streamed geometry batch, so without caching the cost is
@@ -214,7 +214,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const compactById = byId instanceof CompactEntityIndex ? byId : null;
     // Order non-resident (block-compressed) scans by byte offset when expressIds
     // are out of file order so BlockStore walks each 64 KiB block once; retain
-    // original psetIds index so last-wins precedence stays identical.
+    // original psetIds index so first-wins precedence stays identical.
     const scanOrder = (() => {
         if (source.isResident || psetIds.length <= 64) return null;
         let monotonic = true;

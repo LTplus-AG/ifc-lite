@@ -1147,65 +1147,6 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: node scripts/native-adapter-split.mjs judge
-      # Publish the final status before job-level continue-on-error can mask it.
-      - name: Record judge job status
-        id: judge-status
-        if: always()
-        env:
-          JOB_STATUS: ${{ job.status }}
-        run: printf 'status=%s\n' "$JOB_STATUS" >> "$GITHUB_OUTPUT"
-
-  # Report only (job-level continue-on-error): both layouts on this commit, per lane.
-  na-split-compare:
-    needs: [native-adapter, na-native, na-emscripten, na-wasm, na-viewer, na-browser, na-cli-parity, na-split-judge]
-    if: >-
-      !cancelled() && !contains(needs.*.result, 'cancelled') && (!inputs.bisect_sha || inputs.bisect_adapter) && (
-      inputs.batch == true ||
-      github.event_name != 'pull_request' ||
-      (contains(github.event.pull_request.labels.*.name, 'ci:native-adapter') &&
-      github.event.pull_request.draft != true &&
-      (github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')))
-    concurrency:
-      group: geometry-platform-na-split-compare-${{ !inputs.batch && github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' && !inputs.batch }}
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # Reads this run's jobs listing for the timings.
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-        with:
-          ref: ${{ inputs.bisect_sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          name: na-mono-evidence
-          path: ${{ runner.temp }}/mono
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          pattern: na-split-evidence-*
-          path: ${{ runner.temp }}/split
-      - name: Compare the single job with the split
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/native-adapter-split.mjs compare --mono "$RUNNER_TEMP/mono" --split "$RUNNER_TEMP/split" --report "$RUNNER_TEMP/na-split-compare.md"
-      - name: Upload the comparison
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: na-split-compare-report
-          path: ${{ runner.temp }}/na-split-compare.md
-          if-no-files-found: error
-          overwrite: true
 
   # The downloaded corpus, apart from the committed-fixture lane above: it is far
   # longer than that lane, and as a step inside it a timeout was indistinguishable

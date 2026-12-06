@@ -77,40 +77,46 @@ fn ray_intersects_aabb(origin: Vec3, direction: Vec3, aabb: &Aabb) -> bool {
     tmax >= 0.0
 }
 
+/// Flat node, stored in pre-order (parent before children, left subtree before
+/// right), root at index 0. A leaf holds exactly one item: `left == u32::MAX`
+/// and `item` is its index. The tree is the same as the former boxed one; only
+/// the layout changed, so queries visit nodes in the same order.
+#[derive(Clone, Copy)]
 struct Node {
     bounds: Aabb,
-    left: Option<Box<Node>>,
-    right: Option<Box<Node>>,
-    /// Item ids for a leaf node; empty for internal nodes.
-    ids: Vec<u32>,
+    left: u32,
+    right: u32,
+    item: u32,
 }
 
 /// A bounding-volume hierarchy over a set of `(id, bounds)` items.
 pub struct Bvh {
-    root: Option<Box<Node>>,
+    nodes: Vec<Node>,
     bounds: Vec<Aabb>,
     ids: Vec<u32>,
 }
 
 impl Bvh {
     /// Build a BVH from `items` of `(id, bounds)`. `id` is what queries return.
+    /// The split is the median of `compare_centers`, found by selection
+    /// (`select_nth_unstable_by`) instead of a full sort: the order is total, so
+    /// both put the same items on each side of `mid`.
     pub fn build(items: &[(u32, Aabb)]) -> Self {
         let bounds: Vec<Aabb> = items.iter().map(|&(_, b)| b).collect();
         let ids: Vec<u32> = items.iter().map(|&(id, _)| id).collect();
-        let root = if items.is_empty() {
-            None
-        } else {
+        let mut nodes = Vec::with_capacity(items.len().saturating_mul(2));
+        if !items.is_empty() {
             let mut indices: Vec<usize> = (0..items.len()).collect();
-            Some(build_node(&mut indices, &bounds))
-        };
-        Self { root, bounds, ids }
+            build_node(&mut indices, &bounds, &mut nodes);
+        }
+        Self { nodes, bounds, ids }
     }
 
     /// Return the ids of items whose bounds intersect `query`.
     pub fn query_aabb(&self, query: &Aabb) -> Vec<u32> {
         let mut results = Vec::new();
-        if let Some(root) = &self.root {
-            self.query_node(root, query, &mut results);
+        if !self.nodes.is_empty() {
+            self.query_node(0, query, &mut results);
         }
         results
     }
@@ -120,57 +126,48 @@ impl Bvh {
     /// normalisation of `direction` and its left-then-right traversal.
     pub fn raycast(&self, origin: Vec3, direction: Vec3) -> Vec<u32> {
         let mut results = Vec::new();
-        let Some(root) = &self.root else {
+        if self.nodes.is_empty() {
             return results;
-        };
+        }
         // Normalize direction. The only caller passes a vector that is already
-        // exactly unit-length, so this is the identity there — it is kept so the
-        // two BVH implementations stay line-for-line comparable.
+        // exactly unit-length, so this is the identity there.
         let len =
             (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
                 .sqrt();
         let dir = [direction[0] / len, direction[1] / len, direction[2] / len];
-        self.raycast_node(root, origin, dir, &mut results);
+        self.raycast_node(0, origin, dir, &mut results);
         results
     }
 
-    fn raycast_node(&self, node: &Node, origin: Vec3, direction: Vec3, results: &mut Vec<u32>) {
+    fn raycast_node(&self, n: u32, origin: Vec3, direction: Vec3, results: &mut Vec<u32>) {
+        let node = &self.nodes[n as usize];
         if !ray_intersects_aabb(origin, direction, &node.bounds) {
             return;
         }
-        if !node.ids.is_empty() {
-            for &idx in &node.ids {
-                if ray_intersects_aabb(origin, direction, &self.bounds[idx as usize]) {
-                    results.push(self.ids[idx as usize]);
-                }
+        if node.left == u32::MAX {
+            let idx = node.item as usize;
+            if ray_intersects_aabb(origin, direction, &self.bounds[idx]) {
+                results.push(self.ids[idx]);
             }
         } else {
-            if let Some(left) = &node.left {
-                self.raycast_node(left, origin, direction, results);
-            }
-            if let Some(right) = &node.right {
-                self.raycast_node(right, origin, direction, results);
-            }
+            self.raycast_node(node.left, origin, direction, results);
+            self.raycast_node(node.right, origin, direction, results);
         }
     }
 
-    fn query_node(&self, node: &Node, query: &Aabb, results: &mut Vec<u32>) {
+    fn query_node(&self, n: u32, query: &Aabb, results: &mut Vec<u32>) {
+        let node = &self.nodes[n as usize];
         if !node.bounds.intersects(query) {
             return;
         }
-        if !node.ids.is_empty() {
-            for &idx in &node.ids {
-                if self.bounds[idx as usize].intersects(query) {
-                    results.push(self.ids[idx as usize]);
-                }
+        if node.left == u32::MAX {
+            let idx = node.item as usize;
+            if self.bounds[idx].intersects(query) {
+                results.push(self.ids[idx]);
             }
         } else {
-            if let Some(left) = &node.left {
-                self.query_node(left, query, results);
-            }
-            if let Some(right) = &node.right {
-                self.query_node(right, query, results);
-            }
+            self.query_node(node.left, query, results);
+            self.query_node(node.right, query, results);
         }
     }
 }
@@ -218,20 +215,14 @@ fn compare_centers(bounds: &[Aabb], a: usize, b: usize, axis: usize) -> std::cmp
     }
 }
 
-fn build_node(indices: &mut [usize], bounds: &[Aabb]) -> Box<Node> {
+fn build_node(indices: &mut [usize], bounds: &[Aabb], nodes: &mut Vec<Node>) -> u32 {
+    let me = nodes.len() as u32;
     if indices.len() == 1 {
         let idx = indices[0];
-        return Box::new(Node {
-            bounds: bounds[idx],
-            left: None,
-            right: None,
-            ids: vec![idx as u32],
-        });
+        nodes.push(Node { bounds: bounds[idx], left: u32::MAX, right: u32::MAX, item: idx as u32 });
+        return me;
     }
-
     let node_bounds = compute_bounds(indices, bounds);
-
-    // Choose split axis (longest axis), matching the TS tie-breaking exactly.
     let extent = [
         node_bounds.max[0] - node_bounds.min[0],
         node_bounds.max[1] - node_bounds.min[1],
@@ -244,18 +235,16 @@ fn build_node(indices: &mut [usize], bounds: &[Aabb]) -> Box<Node> {
     } else {
         2
     };
-
-    // Sort by center along axis with the TS `compareCenters` order (#7674).
-    indices.sort_by(|&a, &b| compare_centers(bounds, a, b, axis));
-
+    // Median by selection, with the TS `compareCenters` total order (#7674).
     let mid = indices.len() / 2;
-    let (left_indices, right_indices) = indices.split_at_mut(mid);
-    Box::new(Node {
-        bounds: node_bounds,
-        left: Some(build_node(left_indices, bounds)),
-        right: Some(build_node(right_indices, bounds)),
-        ids: Vec::new(),
-    })
+    indices.select_nth_unstable_by(mid, |&a, &b| compare_centers(bounds, a, b, axis));
+    nodes.push(Node { bounds: node_bounds, left: 0, right: 0, item: 0 });
+    let (l, r) = indices.split_at_mut(mid);
+    let left = build_node(l, bounds, nodes);
+    let right = build_node(r, bounds, nodes);
+    nodes[me as usize].left = left;
+    nodes[me as usize].right = right;
+    me
 }
 
 #[cfg(test)]

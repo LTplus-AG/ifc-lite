@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** WebGPU device initialization */
-import { acquireAdapterWithTimeout, acquirePrewarmedDevice, requestDeviceForAdapter } from './adapter-request.js';
+import { acquireAdapterWithTimeout, requestDeviceForAdapter, takePrewarmedDevice } from './adapter-request.js';
 export { ADAPTER_REQUEST_TIMEOUT_MS, requestAdapterWithTimeout } from './adapter-request.js';
 import { meterGpuDevice } from './gpu-counters.js';
 
@@ -66,7 +66,8 @@ export class WebGPUDevice {
       throw new Error('WebGPU not available');
     }
 
-    const prewarmed = await acquirePrewarmedDevice(navigator.gpu);
+    const prewarmedPromise = takePrewarmedDevice(navigator.gpu);
+    const prewarmed = prewarmedPromise ? await prewarmedPromise : null;
     this.adapter = prewarmed ? prewarmed.adapter : await acquireAdapterWithTimeout(navigator.gpu);
     if (!this.adapter) {
       throw new Error('Failed to get GPU adapter');

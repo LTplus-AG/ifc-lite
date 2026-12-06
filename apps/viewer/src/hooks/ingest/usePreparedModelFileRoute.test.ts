@@ -93,4 +93,12 @@ describe('prepared model file routing #4476', () => {
     assert.ok(routed[1] instanceof GeoRasterBundle);
     assert.equal((routed[1] as GeoRasterBundle).worldFile?.name, 'ortho.pgw');
   });
+
+  it('routes a single plain .ifc synchronously on an idle queue', async () => {
+    let syncRouted = false;
+    const ifc = new File(['ISO-10303-21;'], 'house.ifc');
+    const done = prepareModelFiles([ifc], undefined, () => { syncRouted = true; });
+    assert.equal(syncRouted, true, 'single .ifc on an idle queue must route synchronously at t=0');
+    await done;
+  });
 });

@@ -29,4 +29,20 @@ describe('runOrDeferWebglRelease', () => {
     await new Promise((r) => setTimeout(r, 90));
     assert.equal(calls, 1, 'must release deterministically once loading finishes');
   });
+
+  it('does not fire mid-load if another model starts loading within the settle window', async () => {
+    useViewerStore.getState().setLoading(true);
+    let calls = 0;
+    runOrDeferWebglRelease(() => { calls++; });
+
+    useViewerStore.getState().setLoading(false);
+    await new Promise((r) => setTimeout(r, 15));
+    useViewerStore.getState().setLoading(true);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(calls, 0, 're-checks loading state before flushing WebGL during a rapid reload');
+
+    useViewerStore.getState().setLoading(false);
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(calls, 1);
+  });
 });

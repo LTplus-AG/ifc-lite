@@ -5,7 +5,12 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { beginEarlyGeometryScout } from './earlyGeometryScout.js';
+import {
+  beginEarlyGeometryScout,
+  getPrimaryLoadEpoch,
+  notifyPrimaryLoadReset,
+  takeAuthoritativeScoutReplacement,
+} from './earlyGeometryScout.js';
 
 function makeMesh(expressId: number): MeshData {
   return {
@@ -64,6 +69,15 @@ describe('beginEarlyGeometryScout', () => {
     assert.equal(result.meshes[0].expressId, 42);
     assert.equal(result.totalVertices, 3);
     assert.equal(result.totalTriangles, 1);
+    assert.equal(takeAuthoritativeScoutReplacement(), true, 'signals authoritative replacement once for W2 snapshot capture and refit');
+    assert.equal(takeAuthoritativeScoutReplacement(), false, 'replacement flag is one-shot');
     scout.cancel();
+  });
+
+  it('increments primaryLoadEpoch on reset and clears pending authoritative flags', () => {
+    const before = getPrimaryLoadEpoch();
+    notifyPrimaryLoadReset();
+    assert.equal(getPrimaryLoadEpoch(), before + 1);
+    assert.equal(takeAuthoritativeScoutReplacement(), false);
   });
 });

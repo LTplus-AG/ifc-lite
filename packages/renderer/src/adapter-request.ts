@@ -111,15 +111,13 @@ export async function requestAdapterWithTimeout(gpu: GPU, options?: GPURequestAd
   return adapter;
 }
 
-/** Internal `WebGPUDevice.init()` entry: consumes one prewarmed adapter+device pair if available. */
-export async function acquirePrewarmedDevice(gpu: GPU): Promise<{ adapter: GPUAdapter; device: GPUDevice } | null> {
+/** Internal `WebGPUDevice.init()` entry: synchronously claims a prewarmed adapter+device entry if present. */
+export function takePrewarmedDevice(gpu: GPU): Promise<{ adapter: GPUAdapter; device: GPUDevice } | null> | null {
   const entry = prewarmedDevices.get(gpu);
   if (!entry) return null;
   prewarmedDevices.delete(gpu);
   if (prewarmedAdapters.get(gpu) === entry.adapter) prewarmedAdapters.delete(gpu);
-  const device = await entry.promise;
-  if (!device || entry.lost) return null;
-  return { adapter: entry.adapter, device };
+  return entry.promise.then((device) => (!device || entry.lost ? null : { adapter: entry.adapter, device }));
 }
 
 /** Internal `WebGPUDevice.init()` entry: consumes one prewarmed probe adapter if available. */

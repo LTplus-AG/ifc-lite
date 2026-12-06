@@ -145,4 +145,39 @@ describe('draw stream pipelines', () => {
     assert.deepEqual(log.sync, [], 'no frame built a pipeline synchronously');
     ds.destroy();
   });
+
+  it('hoists StreamPipelines across dropStream, masks unused vertex layouts, and skips engage when allowEngage is false', async () => {
+    const { device, pipeline, log, finish } = rig();
+    const ds = new RendererDrawStream();
+    ds.configure(resolveDrawStreamConfig({ settleMs: 0 }));
+    const batches = cell(); // unquantized (f32) batches only
+    const inputs = { visibility: () => 'all', alpha: () => 1, colorOverrides: null, colorOverrideGen: 0, emphasize: false, xrayActive: false };
+
+    // Active load (`allowEngage = false`): never compiles or engages draw-stream pipelines.
+    ds.configure(resolveDrawStreamConfig({ settleMs: 1 }));
+    const deferred = ds.begin(device, pipeline, batches, 0, 'e', 32, inputs, DISCARD_FREE, false);
+    assert.equal(deferred.length, 2);
+    assert.equal(ds.engaged, false);
+    assert.deepEqual(log.async, [], 'zero async shader compiles while loading');
+
+    // Settled f32-only scene: compiles only the f32 pipeline (`draw-stream-3`), not the unused quantized slot (`draw-stream-7`).
+    ds.begin(device, pipeline, batches, 0, 'e', 32, inputs, DISCARD_FREE, true);
+    await new Promise((r) => setTimeout(r, 10));
+    ds.begin(device, pipeline, batches, 0, 'e', 32, inputs, DISCARD_FREE, true);
+    assert.deepEqual(log.async, ['draw-stream-3'], 'only the active vertex layout is compiled');
+    await finish();
+    ds.begin(device, pipeline, batches, 0, 'e', 32, inputs, DISCARD_FREE, true);
+    assert.equal(ds.engaged, true);
+    await finish();
+    const asyncCountAfterWarm = log.async.length;
+
+    // Revision change triggers dropStream() while unsettled, then re-settle reuses hoisted pipelines.
+    ds.begin(device, pipeline, batches, 1, 'e', 32, inputs, DISCARD_FREE, true);
+    assert.equal(ds.engaged, false, 'unsettled revision drops stream');
+    await new Promise((r) => setTimeout(r, 10));
+    ds.begin(device, pipeline, batches, 1, 'e', 32, inputs, DISCARD_FREE, true);
+    assert.equal(ds.engaged, true, 'hoisted pipelines stay ready across dropStream');
+    assert.equal(log.async.length, asyncCountAfterWarm, 'no redundant pipeline recompile after dropStream');
+    ds.destroy();
+  });
 });

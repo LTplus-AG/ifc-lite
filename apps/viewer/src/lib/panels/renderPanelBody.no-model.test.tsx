@@ -112,10 +112,10 @@ describe('renderPanelBody on an empty viewer (#6720)', () => {
     empty();
     const root = render(renderPanelBody('render', () => {}));
     assert.ok(button(root, OPEN));
-    assert.equal(button(root, 'Render mode'), undefined);
+    assert.equal(button(root, 'Render'), undefined);
 
     act(() => { useViewerStore.setState(fixtureModels(fixtureModel('render-test'))); });
-    await waitFor(() => button(root, 'Render mode') !== undefined, 'Render settings mounted');
+    await waitFor(() => button(root, 'Render') !== undefined, 'Render settings mounted');
     const reset = button(root, 'Reset all settings');
     assert.ok(reset);
     click(reset);

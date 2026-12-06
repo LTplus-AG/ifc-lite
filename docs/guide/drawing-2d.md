@@ -121,6 +121,11 @@ still split at the cut: its part below is drawn solid and its part above dashed.
 For bounded projections, `includeHiddenLines: false` excludes occluded lines
 behind the section while keeping dashed overhead outlines.
 
+An element's own parts do not hide its profile and outline edges: a window's
+sash or glazing in front of its frame leaves the frame edge solid. Those edges
+are tested against other elements only; lines with true per-edge depth are still
+hidden by their own element.
+
 ## Saved Sheet Setup
 
 The viewer remembers each model's sheet setup in this browser: paper size,
@@ -190,7 +195,7 @@ console.log(`${drawing.stats.cutLineCount} cut lines`);
 console.log(`${drawing.stats.projectionLineCount} projection lines`);
 ```
 
-With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without them a door swings `SINGLE_SWING_LEFT` at its mesh width. A door whose operation has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
+With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut lies within the door element's overall height, including a gap between the leaf and transom. A window frame requires the section cutter to find an intersection with a window mesh. A symbol replaces that element's body linework, and `exportToSVG` and `exportToDXF` draw the symbol. Pass `openings`, keyed by `makeEntityKey(modelIndex, expressId)`, with each element's `operationType`, `partitioningType`, `width` (`OverallWidth`) and host `wallThickness`; without a width the mesh extent is used. A door gets a symbol only when it states an operation that has one: a door whose operation is `NOTDEFINED`, unstated, or has no plan symbol keeps its cut body. By default, the floor-plan generator keeps the cut bodies.
 
 With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP arrow (`kind: 'stair-arrow'`) for each `IfcStairFlight` and `IfcStair` with treads below the cut whose body is drawn: none beyond the projection depth, for a flight hidden under a slab, or below the cut with `includeProjection: false`. The arrow runs up the flight's centre line over the treads the plan draws, stopping at the cut. The direction comes from the rise of the flight's own geometry, so a flight that does not rise along one straight run, such as a spiral stair, gets no arrow. An `IfcStair` whose body covers a drawn flight adds no arrow of its own. The flight body is still drawn.
 

@@ -99,7 +99,7 @@ export function BsddCard({
 }: BsddCardProps) {
   const { t, locale } = useTranslation();
   const [classInfo, setClassInfo] = useState<BsddClassInfo | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(entityType));
   // The raw failure, translated at render so it follows a locale switch that
   // lands while the request is in flight: `''` = failed without a message.
   const [error, setError] = useState<string | null>(null);
@@ -115,16 +115,16 @@ export function BsddCard({
   const setPropertiesActiveTab = useViewerStore((s) => s.setPropertiesActiveTab);
   const setPendingPropertyFocus = useViewerStore((s) => s.setPendingPropertyFocus);
 
-  // Fetch class info from bSDD when entity type changes
-  useEffect(() => {
-    let cancelled = false;
+  if (useChanged([entityType])) {
     setClassInfo(null);
     setError(null);
     setAddedKeys(new Set());
-
+    setLoading(Boolean(entityType));
+  }
+  // Fetch class info from bSDD when entity type changes
+  useEffect(() => {
     if (!entityType) return;
-
-    setLoading(true);
+    let cancelled = false;
     fetchClassInfo(entityType).then(
       (info) => {
         if (cancelled) return;

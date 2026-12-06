@@ -1,15 +1,1 @@
-{
-  "apps/viewer/src/components/extensions/ExtensionDockHost.tsx": 1,
-  "apps/viewer/src/components/extensions/ExtensionsPanel.tsx": 1,
-  "apps/viewer/src/components/extensions/PromoteToolDialog.tsx": 1,
-  "apps/viewer/src/components/viewer/ExportChangesButton.tsx": 1,
-  "apps/viewer/src/components/viewer/KeyboardShortcutsWhatsNewTab.tsx": 1,
-  "apps/viewer/src/components/viewer/MeasurementsPanel.tsx": 1,
-  "apps/viewer/src/components/viewer/PropertiesPanel.tsx": 2,
-  "apps/viewer/src/components/viewer/SearchModal.filter.tsx": 1,
-  "apps/viewer/src/components/viewer/appearance/useAppearancePanel.ts": 1,
-  "apps/viewer/src/components/viewer/chat/ByokKeyModal.tsx": 2,
-  "apps/viewer/src/components/viewer/lists/ListPanel.tsx": 1,
-  "apps/viewer/src/components/viewer/properties/BsddCard.tsx": 1,
-  "apps/viewer/src/components/viewer/property-editor-reassign-dialog.tsx": 1
-}
+{}

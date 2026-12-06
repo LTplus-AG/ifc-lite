@@ -112,10 +112,8 @@
     // 390: latest-value refs, incremental geometry caches in useMemo,
     // useRef(init).current. Deliberate here, the store pattern of the viewer.
     "react/refs": "off",
-    // 219, many real (state reset or copied from props in an effect): WARN, and
-    // scripts/check-lint-ratchets.mjs fails a per-file RISE
-    // (scripts/set-state-in-effect-baseline.json). Burn-down: #12305.
-    "react/set-state-in-effect": "warn",
+    // #12305: burned down from 219 ratcheted hits to 0 and promoted to error.
+    "react/set-state-in-effect": "error",
     // 1 each, one site (setState inside a useMemo in TaskEditCard), fixed.
     "react/set-state-in-render": "error",
     "react/void-use-memo": "error",

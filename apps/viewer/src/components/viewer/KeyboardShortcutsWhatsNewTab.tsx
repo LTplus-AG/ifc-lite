@@ -10,7 +10,8 @@
  * unchanged from before the split.
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { ChevronDown, ChevronRight, Zap, Wrench, Plus } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 
@@ -70,19 +71,15 @@ function buildTimeline(
 export function WhatsNewTab() {
   const { t } = useTranslation(); const packageChangelogs = __RELEASE_HISTORY__;
   const viewerVersion = __APP_VERSION__;
-  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() => new Set());
-
   const timeline = useMemo(
     () => buildTimeline(packageChangelogs, viewerVersion),
     [packageChangelogs, viewerVersion]
   );
-
-  // Auto-expand the first version with actual changes
-  useEffect(() => {
-    if (timeline.length > 0 && expandedVersions.size === 0) {
-      setExpandedVersions(new Set([timeline[0].version]));
-    }
-  }, [timeline]);
+  const [expandedVersions, setExpandedVersions] = useState<Set<string>>(() =>
+    timeline.length > 0 ? new Set([timeline[0].version]) : new Set());
+  if (useChanged([timeline]) && timeline.length > 0 && expandedVersions.size === 0) {
+    setExpandedVersions(new Set([timeline[0].version]));
+  }
 
   const toggleVersion = useCallback((version: string) => {
     setExpandedVersions((prev) => {

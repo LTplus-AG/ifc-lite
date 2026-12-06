@@ -17,7 +17,7 @@
  * Spec: docs/architecture/ai-customization/03-ui-surface.md §3.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   parseWhen,
   evaluateWhen,
@@ -60,12 +60,9 @@ export function ExtensionDockHost({ slot, className }: ExtensionDockHostProps) {
   );
   const visible = useFiltered(contributions, whenContext);
   const [activeId, setActiveId] = useState<string | undefined>(visible[0] ? tabId(visible[0]) : undefined);
-
-  useEffect(() => {
-    if (!visible.find((v) => tabId(v) === activeId)) {
-      setActiveId(visible[0] ? tabId(visible[0]) : undefined);
-    }
-  }, [visible, activeId]);
+  const fallbackId = visible[0] ? tabId(visible[0]) : undefined;
+  const activeStillVisible = activeId !== undefined && visible.some((item) => tabId(item) === activeId);
+  if (!activeStillVisible && activeId !== fallbackId) setActiveId(fallbackId);
 
   if (visible.length === 0) return null;
 

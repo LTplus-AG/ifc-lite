@@ -78,3 +78,38 @@ it('#12305 BsddCard clears its added marks on the first commit for another entit
   assert.ok(commits.length > 0);
   for (const commit of commits) assert.deepEqual(commit, { bar: false, addButtons: 1 });
 });
+
+it('#12305 BsddCard clears the previous class properties on the first commit when entityType changes', async () => {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer as ArrayBuffer, { disableWorkerScan: true });
+  let resolveNext!: (response: Response) => void;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response(JSON.stringify(RESPONSE), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return await new Promise<Response>((resolve) => { resolveNext = resolve; });
+  }) as typeof fetch;
+  const model = { ...fixtureModel('m1'), ifcDataStore: store, schemaVersion: 'IFC4' as const };
+  useViewerStore.setState({ ...fixtureModels(model), editEnabled: true, mutationViews: new Map([['m1', new MutablePropertyView(null, 'm1')]]) });
+  const card = (entityType: string) => (
+    <BsddCard entityType={entityType} modelId="m1" entityId={10} existingPsets={[]} existingProps={new Set<string>()} />
+  );
+
+  const ui = renderCommits(card('IfcWall'), (container) => ({
+    hasWallPset: container.textContent?.includes('Pset_WallCommon') ?? false,
+  }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+  assert.equal(ui.container.textContent?.includes('Pset_WallCommon'), true);
+
+  const commits = ui.rerender(card('IfcSlab'));
+  assert.ok(commits.length > 0);
+  assert.equal(commits[0].hasWallPset, false, 'first commit for IfcSlab must not still render Pset_WallCommon');
+
+  resolveNext?.(new Response(JSON.stringify({ ...RESPONSE, code: 'IfcSlab', name: 'IfcSlab', classProperties: [] }), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  }));
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+});

@@ -292,7 +292,7 @@ fn tapered_jambs_supply_both_host_faces_12540() {
 
 #[test]
 fn a_room_index_miss_pays_for_the_root_visit_12540() {
-    use crate::space_portal::{probe_point_indexed, PortalSide};
+    use crate::space_portal::{probe_point_indexed, PortalRefusal, PortalSide};
 
     let mesh = cuboid([0.; 3], [1.; 3]);
     let index = SpaceIndex::new(vec![(1, SpaceVolume::new(&mesh).unwrap())]);

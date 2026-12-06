@@ -7,4 +7,6 @@
 mod prepass;
 
 pub(crate) use ifc_lite_processing::style::resolve_element_style;
-pub(crate) use prepass::{combined_pre_pass, combined_pre_pass_with_index};
+#[cfg(test)]
+pub(crate) use prepass::combined_pre_pass;
+pub(crate) use prepass::combined_pre_pass_with_index;

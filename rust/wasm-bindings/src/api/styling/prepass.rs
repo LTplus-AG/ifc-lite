@@ -182,7 +182,7 @@ pub(crate) fn combined_pre_pass_with_index<'a>(
 /// chain, voids + #845 aggregate propagation) runs in the SHARED
 /// `ifc_lite_processing::prepass::resolve_prepass` — the same code the native
 /// pipeline and `buildPrePassStreaming` run.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn combined_pre_pass(content: &[u8], decoder: &mut ifc_lite_core::EntityDecoder) -> PrePassData {
     finish_pre_pass(scan_pre_pass(content, false), decoder)
 }

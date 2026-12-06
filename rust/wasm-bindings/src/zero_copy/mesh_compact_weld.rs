@@ -25,18 +25,13 @@ const MAX_COLLAPSED_AREA_FRACTION: f64 = 0.01;
 const MAX_TURNED_AREA_FRACTION: f64 = 0.05;
 /// cos² 20°, the turn `MAX_TURNED_AREA_FRACTION` counts (the renderer's `MIN_LATTICE_COS2`).
 const MIN_LATTICE_COS2: f64 = 0.883_022_221_559_489_1;
-/// Share of a mesh's triangles with an edge the lattice distorts past 25% of its length before it
-/// stays on the f32 path (the renderer's `MAX_DISTORTED_TRIANGLE_FRACTION`, #12879). Counting
-/// triangles rather than edges keeps full weight on bolt-hole and 1 mm clearance triangles (one
-/// short rim/gap edge, two long edges) without triple-counting uniformly fine hardware.
+/// Share of triangles with an edge distorted past 25% of its length (`MAX_DISTORTED_TRIANGLE_FRACTION`, #12879).
 const MAX_DISTORTED_TRIANGLE_FRACTION: f64 = 0.23;
-/// (0.25)², the squared share of its length an edge's ends may move against each other
-/// (the renderer's `MAX_EDGE_SNAP_RATIO_SQ`).
+/// (0.25)², squared edge snap distortion threshold (`MAX_EDGE_SNAP_RATIO_SQ`).
 const MAX_EDGE_SNAP_RATIO_SQ: f64 = 0.25 * 0.25;
-/// Share of a mesh's triangles with an edge distorted past 35% of its length (the renderer's
-/// `MAX_SEVERE_TRIANGLE_FRACTION`, #12879): catches 1 mm opening clearances stretched 38–95%.
+/// Share of triangles with an edge distorted past 35% (`MAX_SEVERE_TRIANGLE_FRACTION`, #12879: 1 mm clearances).
 const MAX_SEVERE_TRIANGLE_FRACTION: f64 = 0.15;
-/// (0.35)², bit-identical to JS `0.35 * 0.35` (the renderer's `MAX_SEVERE_EDGE_SNAP_RATIO_SQ`).
+/// (0.35)², squared severe edge snap distortion threshold (`MAX_SEVERE_EDGE_SNAP_RATIO_SQ`).
 const MAX_SEVERE_EDGE_SNAP_RATIO_SQ: f64 = 0.35 * 0.35;
 
 /// Low bit of a record's oct code when set: a triangle whose FIRST vertex this is orients by that
@@ -379,12 +374,20 @@ fn lattice_turn(nodes: &[[u16; 3]], [a, b, c]: [u16; 3], source: [f64; 3], sourc
     Turn::Kept
 }
 
-/// The renderer squares 0.25 and 0.35 (`quantize.ts`): the two stay bit for bit.
+/// All four distortion thresholds must stay bit-identical to `packages/renderer/src/quantize.ts`.
 #[cfg(test)]
 #[test]
-fn edge_snap_ratios_match_the_renderers() {
-    assert_eq!(MAX_EDGE_SNAP_RATIO_SQ, 0.25f64 * 0.25);
-    assert_eq!(MAX_SEVERE_EDGE_SNAP_RATIO_SQ, 0.35f64 * 0.35);
+fn distortion_thresholds_match_renderer() {
+    let ts = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/renderer/src/quantize.ts"));
+    let read = |name: &str| -> f64 {
+        let rest = ts.split_once(&format!("const {name} = ")).unwrap_or_else(|| panic!("missing {name}")).1;
+        rest.split(';').next().unwrap().trim().parse::<f64>().unwrap()
+    };
+    let (r1, r2) = (read("MAX_EDGE_SNAP_RATIO"), read("MAX_SEVERE_EDGE_SNAP_RATIO"));
+    assert_eq!(MAX_DISTORTED_TRIANGLE_FRACTION, read("MAX_DISTORTED_TRIANGLE_FRACTION"));
+    assert_eq!(MAX_EDGE_SNAP_RATIO_SQ, r1 * r1);
+    assert_eq!(MAX_SEVERE_TRIANGLE_FRACTION, read("MAX_SEVERE_TRIANGLE_FRACTION"));
+    assert_eq!(MAX_SEVERE_EDGE_SNAP_RATIO_SQ, r2 * r2);
 }
 
 /// The renderer computes `Math.cos((20 * Math.PI) / 180) ** 2` (`quantize.ts`): the two stay bit for bit.

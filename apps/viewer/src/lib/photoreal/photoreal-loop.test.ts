@@ -13,8 +13,12 @@ it('Render navigates on a denoised preview that completes mid-drag (#12386)', ()
   assert.equal(coalesceSceneUpdates, true, 'continuous camera edits must not cancel every preview denoise');
   assert.equal(preview.denoiser.schedule, 'every-sample');
   assert.equal(preview.adaptiveResolution, false, 'one resolution controller: MuTracer\'s never steps up mid-drag');
-  assert.ok(PHOTOREAL_PREVIEW_SCALE.min >= 0.35, 'the preview never drops to an unreadable resolution');
-  assert.equal(PHOTOREAL_PREVIEW_SCALE.initial, preview.resolutionScale);
+  const { initial, min, max } = PHOTOREAL_PREVIEW_SCALE;
+  assert.ok(min >= 0.35, 'the preview never drops to an unreadable resolution');
+  // Measured on an RTX 5070 Ti: half resolution holds 60 previews a second,
+  // three quarters only 30. A larger start or cap stutters the first drag.
+  assert.ok(min <= initial && initial <= max, 'the preview starts inside its range');
+  assert.ok(initial <= 0.5 && max <= 0.5625, 'the moving preview stays near the measured 60 fps ceiling');
   assert.equal(final.batchSamples, true);
   assert.equal(final.denoiser.schedule, 'progressive');
 });

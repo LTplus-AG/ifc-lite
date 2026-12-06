@@ -17,7 +17,8 @@
  * its own animation frames (PhotorealFramePeriod): GPU work in the worker
  * cannot stretch it, so a preview that is uniformly too slow never passes
  * for the display's pace. The period is never taken as shorter than a 60 Hz
- * frame: a faster display does not need a faster preview. Every
+ * frame: by design, previews aim for at most 60 a second, even on a faster
+ * display, and spend the rest of the budget on resolution. Every
  * `window` previews it compares the gaps with that period: when a quarter
  * of them miss the frame rate it steps down a notch (far slower drops in
  * proportion); when nine in ten keep it, twice in a row, it steps up a

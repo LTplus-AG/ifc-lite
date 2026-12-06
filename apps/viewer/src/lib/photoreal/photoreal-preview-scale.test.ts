@@ -63,9 +63,15 @@ it('a display slower than 60 Hz sets the preview pace (#12386)', () => {
   scale.setFramePeriod(FRAME * 2);
   present(scale, clock, FRAME * 2, 1);
   assert.deepEqual(present(scale, clock, FRAME * 2, 4 * 2), [0.5625], 'every frame of a 30 Hz display is kept');
+});
+
+it('a display faster than 60 Hz does not ask for more than 60 previews a second (#12386)', () => {
+  const clock = { now: 0 };
+  const scale = new PhotorealPreviewScale({ initial: 0.5, min: 0.35, max: 1, window: 4 });
   scale.setFramePeriod(FRAME / 2);
-  present(scale, clock, FRAME, 1 + 4);
-  assert.equal(scale.scale, 0.5625, 'a 120 Hz display does not ask for more than 60 previews a second');
+  present(scale, clock, FRAME, 1);
+  // Judged against 8.3 ms these gaps would step down; against 60 Hz they keep up.
+  assert.deepEqual(present(scale, clock, FRAME, 4 * 2), [0.5625]);
 });
 
 it('a pause in navigation is not a slow Render preview (#12386)', () => {

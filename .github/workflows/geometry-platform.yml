@@ -758,29 +758,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
-      # browser-corpus downloads these exact names. A batch call does not upload them.
-      - name: Keep the staged retained engine for the browser corpus
-        if: inputs.corpus == true || github.event_name == 'schedule'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cli-retained-engine
-          path: ${{ runner.temp }}/cli-retained-engine
-          # The engine manifest lists pkg-retained/.gitignore and .npmignore, and
-          # validateEngine rejects an inventory that differs from it. upload-artifact
-          # drops dotfiles unless told otherwise.
-          include-hidden-files: true
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
-      - name: Keep the built CLI for the browser corpus
-        if: inputs.corpus == true || github.event_name == 'schedule'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cli-dist
-          path: packages/cli/dist
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 3
       # The single job's viewer-retained step less browser.test.mjs, which needs the
       # native products and runs in na-cli-parity.
       - name: Real retained viewer
@@ -802,6 +779,33 @@ jobs:
           VITE_RETAINED_GEOMETRY= IFCLITE_RETAINED_ENGINE= pnpm build:e2e --concurrency=1
           node scripts/check-viewer-retained-free.mjs
           VITE_RETAINED_GEOMETRY= IFCLITE_RETAINED_ENGINE= pnpm exec playwright test --project=viewer-retained-default
+      # browser-corpus downloads these exact names. A batch call does not upload them.
+      # Uploaded after viewer-retained and tolerated so an upload hiccup never skips
+      # or turns the required na-viewer lane red (browser-corpus reports missing inputs).
+      - name: Keep the staged retained engine for the browser corpus
+        if: inputs.corpus == true || github.event_name == 'schedule'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-retained-engine
+          path: ${{ runner.temp }}/cli-retained-engine
+          # The engine manifest lists pkg-retained/.gitignore and .npmignore, and
+          # validateEngine rejects an inventory that differs from it. upload-artifact
+          # drops dotfiles unless told otherwise.
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+      - name: Keep the built CLI for the browser corpus
+        if: inputs.corpus == true || github.event_name == 'schedule'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-dist
+          path: packages/cli/dist
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
       - name: Keep this job's retained viewer evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1129,6 +1133,7 @@ jobs:
           merge-multiple: true
       - name: Upload retained viewer evidence
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: na-split-retained-viewer-comparison

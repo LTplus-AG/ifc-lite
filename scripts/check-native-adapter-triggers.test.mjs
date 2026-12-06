@@ -626,4 +626,31 @@ test('browser-corpus still receives the engine and the CLI dist it downloads', (
   const root = copyTree(context);
   inJob(root, 'na-viewer', '          name: cli-dist\n', '          name: na-split-cli-dist\n');
   assert.ok(audit(root).some((f) => f.includes('na-viewer must upload cli-dist')));
+  const downloaded = copyTree(context);
+  inJob(
+    downloaded,
+    'na-viewer',
+    '      - name: Keep the built CLI for the browser corpus\n        if: inputs.corpus == true || github.event_name == \'schedule\'\n        continue-on-error: true\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n',
+    '      - name: Keep the built CLI for the browser corpus\n        if: inputs.corpus == true || github.event_name == \'schedule\'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n',
+  );
+  assert.ok(audit(downloaded).some((f) => f.includes('na-viewer must upload cli-dist')));
+});
+
+test('the judge step must carry NEEDS_JSON, if: always(), and no continue-on-error on that same step', (context) => {
+  const noNeeds = copyTree(context);
+  inJob(noNeeds, 'native-adapter', '          NEEDS_JSON: ${{ toJSON(needs) }}\n', '');
+  assert.ok(audit(noNeeds).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
+
+  const exprCoe = copyTree(context);
+  inJob(exprCoe, 'native-adapter', '        if: always()\n        env:\n          NEEDS_JSON:', '        if: always()\n        continue-on-error: ${{ true }}\n        env:\n          NEEDS_JSON:');
+  assert.ok(audit(exprCoe).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
+
+  const splitStep = copyTree(context);
+  inJob(
+    splitStep,
+    'native-adapter',
+    '      - name: Require every lane job and every independent result\n        if: always()\n',
+    '      - name: Decoy status step mentioning native-adapter-split.mjs judge\n        if: always()\n        run: true\n      - name: Require every lane job and every independent result\n',
+  );
+  assert.ok(audit(splitStep).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
 });

@@ -82,12 +82,17 @@ export function createGpuTessellatedBatchedMesh(
       || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > result.indexCount) {
       throw new RangeError('GPU tessellation span index range is invalid or exceeds result.indexCount');
     }
+    const x0 = sp.boundsMin[0] + ox, y0 = sp.boundsMin[1] + oy, z0 = sp.boundsMin[2] + oz;
+    const x1 = sp.boundsMax[0] + ox, y1 = sp.boundsMax[1] + oy, z1 = sp.boundsMax[2] + oz;
+    if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0)
+      || !Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1)
+      || x0 > x1 || y0 > y1 || z0 > z1) {
+      throw new RangeError('GPU tessellation span bounds must be finite with min <= max');
+    }
     expressIds.push(sp.entityId); modelIndices.push(options.modelIndex);
     const list = spanMap.get(sp.entityId);
     if (list) list.push({ indexOffset: sp.indexOffset, indexCount: sp.indexCount });
     else spanMap.set(sp.entityId, [{ indexOffset: sp.indexOffset, indexCount: sp.indexCount }]);
-    const x0 = sp.boundsMin[0] + ox, y0 = sp.boundsMin[1] + oy, z0 = sp.boundsMin[2] + oz;
-    const x1 = sp.boundsMax[0] + ox, y1 = sp.boundsMax[1] + oy, z1 = sp.boundsMax[2] + oz;
     if (x0 < mnX) mnX = x0; if (y0 < mnY) mnY = y0; if (z0 < mnZ) mnZ = z0;
     if (x1 > mxX) mxX = x1; if (y1 > mxY) mxY = y1; if (z1 > mxZ) mxZ = z1;
   }
@@ -105,9 +110,9 @@ export function createGpuTessellatedBatchedMesh(
   } catch (error) { uniformSlot.release(); throw error; }
   const dh = options.dispatchHandle;
   if (dh?.fallbackBuffer) { dh.fallbackBuffer.destroy(); dh.fallbackBuffer = null; }
-  const bounds = Number.isFinite(mnX) ? { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] } : undefined;
+  const bounds = { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] };
   const batch: BatchedMesh = { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
-  registerGpuBatchSpanMeta(batch, options.device, spanMap);
+  registerGpuBatchSpanMeta(batch, options.device, spanMap, collectSpanEntityBounds(result.spans, options.origin));
   return batch;
 }
 

@@ -184,11 +184,13 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 303, kind: ParametricProfileKind.CircleHollow, params: [1.0, 1e-8, 36], depth: 2, transform: IDENTITY_3X4 },
       { entityId: 304, kind: ParametricProfileKind.Rectangle, params: [1, 2], depth: 2, transform: [1, 1, 0, 0, 1, 1 + 2 ** -25, 0, 0, 0, 0, 1, 0] },
       { entityId: 305, kind: ParametricProfileKind.Rectangle, params: [1e-40, 2], depth: 2, transform: IDENTITY_3X4 },
+      { entityId: 306, kind: ParametricProfileKind.Trapezium, params: [2, 1, 1, 16777216], depth: 2, transform: IDENTITY_3X4 },
     ]);
-    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10]);
+    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10, 11]);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, 0.4])?.segs, 36);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, -5]), null);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.CircleHollow, [1.0, 1e-8, 36]), null);
+    assert.equal(parametricExtrusionBudget(ParametricProfileKind.Trapezium, [2, 1, 1, 16777216]), null);
     // Conservative bounds enclose f32 shader vertices at large translations AND cancellation in WGSL dot() while staying exact for simple integer endpoints.
     const farRect = packParametricExtrusions([{ entityId: 400, kind: ParametricProfileKind.Rectangle, params: [2.008, 2], depth: 1, transform: [1, 0, 0, 100000, 0, 1, 0, 0, 0, 0, 1, 0] }]);
     assert.ok(farRect.spans[0]!.boundsMax[0] >= 100001.0078125);
@@ -386,15 +388,12 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     ]);
     scene.addGpuTessellatedBatch(b1, collectSpanEntityBounds([{ entityId: 4242, boundsMin: [-1, -2, 0], boundsMax: [1, 2, 3] }]));
     scene.addGpuTessellatedBatch(b2, collectSpanEntityBounds([{ entityId: 9999, boundsMin: [2, 0, 0], boundsMax: [3, 1, 1] }]));
-    // Partial entityBounds map omits 8803: deleting 8801 must NOT shrink batch bounds past surviving 8803.
-    scene.addGpuTessellatedBatch(bMultiNoBounds, collectSpanEntityBounds([
-      { entityId: 8801, boundsMin: [10, 0, 0], boundsMax: [12, 1, 1] },
-      { entityId: 8802, boundsMin: [14, 0, 0], boundsMax: [16, 1, 1] },
-    ]));
+    // Multi-entity batch from createGpuTessellatedBatchedMesh adopted WITHOUT optional entityBounds still registers every span's per-entity box for bounds, raycast, selectRect, and shared-batch deletion.
+    scene.addGpuTessellatedBatch(bMultiNoBounds);
     assert.equal(scene.isGpuTessellatedBatch(b1), true);
-    assert.equal(scene.getEntityBoundingBox(8803), null);
+    assert.deepEqual(scene.getEntityBoundingBox(8803), { min: { x: 18, y: 0, z: 0 }, max: { x: 20, y: 1, z: 1 } });
     assert.equal(scene.removeMeshesForEntities([8801]), 1);
-    assert.deepEqual(bMultiNoBounds.bounds, { min: [10, 0, 0], max: [20, 1, 1] });
+    assert.deepEqual(bMultiNoBounds.bounds, { min: [14, 0, 0], max: [20, 1, 1] });
     assert.notEqual(b1.id, b2.id); assert.strictEqual(scene.getBatchedMeshes(), scene.getBatchedMeshes());
     // Adding CPU mesh data invalidates CPU `boundingBoxes` but must preserve dedicated GPU entity bounds.
     scene.addMeshData({ expressId: 4242, positions: new Float32Array([-6, 0, 0, -5, 0, 0, -5, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [0.5, 0.5, 0.5, 1] });
@@ -406,6 +405,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const pm = new PickingManager(camera, scene, { canPickLanes: () => true, pick: async (...a: unknown[]) => { sawLanes = Boolean(a[11]); return { expressId: 4242 }; } } as unknown as Picker, canvas, () => { throw new Error('unexpected CPU hydration'); });
     assert.equal((await pm.pick(100, 100))?.expressId, 4242); assert.equal(sawLanes, true);
     assert.equal(scene.raycast({ x: 2.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 9999);
+    assert.equal(scene.raycast({ x: 19, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 8803);
     const camGpu = new Camera(); camGpu.setPosition(2.5, 0.5, 5); camGpu.setTarget(2.5, 0.5, 0);
     const pmGpuOnly = new PickingManager(camGpu, scene, { canPickLanes: () => false, pick: async () => null } as unknown as Picker, canvas, () => { throw new Error('unexpected CPU hydration'); });
     assert.equal((await pmGpuOnly.pick(100, 100))?.expressId, 9999);

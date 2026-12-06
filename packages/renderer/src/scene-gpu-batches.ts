@@ -10,18 +10,20 @@ import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 interface GpuBatchSpanMeta {
   device: GPUDevice;
   spans: Map<number, { indexOffset: number; indexCount: number }[]>;
+  bounds: ReadonlyMap<number, BoundingBox>;
 }
 
 const ZERO_INDICES = new Uint32Array(16384);
 const batchSpanMeta = new WeakMap<BatchedMesh, GpuBatchSpanMeta>();
 
-/** Internal hook called by `createGpuTessellatedBatchedMesh` to register per-entity GPU index spans. */
+/** Internal hook called by `createGpuTessellatedBatchedMesh` to register per-entity GPU index spans and analytical bounds. */
 export function registerGpuBatchSpanMeta(
   batch: BatchedMesh,
   device: GPUDevice,
   spans: Map<number, { indexOffset: number; indexCount: number }[]>,
+  bounds: ReadonlyMap<number, BoundingBox>,
 ): void {
-  batchSpanMeta.set(batch, { device, spans });
+  batchSpanMeta.set(batch, { device, spans, bounds });
 }
 
 function zeroIndexSpan(device: GPUDevice, buffer: GPUBuffer, indexOffset: number, indexCount: number): void {
@@ -105,13 +107,13 @@ export class SceneGpuBatches {
     translations?.registerDrawable(batch, translationModel);
     this.batches.push(batch);
     this.batchSet.add(batch);
+    const meta = batchSpanMeta.get(batch);
     const boxMap = new Map<number, BoundingBox>();
-    if (bounds && bounds.size > 0) {
-      for (const [id, box] of bounds) {
-        if (!distinctIds.has(id)) continue;
-        boxMap.set(id, cloneBox(box, dx, dy, dz));
-      }
-    } else if (batch.bounds && distinctIds.size === 1) {
+    for (const id of distinctIds) {
+      const box = bounds?.get(id) ?? meta?.bounds.get(id);
+      if (box) boxMap.set(id, cloneBox(box, dx, dy, dz));
+    }
+    if (boxMap.size === 0 && batch.bounds && distinctIds.size === 1) {
       const id = batch.expressIds[0]!;
       boxMap.set(id, {
         min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },

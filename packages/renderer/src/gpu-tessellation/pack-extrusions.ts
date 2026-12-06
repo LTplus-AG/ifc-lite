@@ -108,9 +108,18 @@ export function parametricExtrusionBudget(
       const s = resolveSegs(p2);
       return f32Pos(p0) && f32Pos(p1) && s !== null ? solid(s, p0, p1, s) : null;
     }
-    case ParametricProfileKind.Trapezium:
-      return f32Pos(p0) && f32Pos(p1) && f32Pos(p2) && f32Finite(p3)
-        ? solid(4, (Math.max(p0, p3 + p1) - Math.min(0, p3)) * 0.5, p2 * 0.5) : null;
+    case ParametricProfileKind.Trapezium: {
+      if (!f32Pos(p0) || !f32Pos(p1) || !f32Pos(p2) || !f32Finite(p3)) return null;
+      const f0 = Math.fround(p0), f1 = Math.fround(p1), f2 = Math.fround(p2), f3 = Math.fround(p3);
+      const topRight = Math.fround(f3 + f1);
+      const cx = Math.fround(Math.fround(Math.min(0, f3) + Math.max(f0, topRight)) * 0.5);
+      const c0x = Math.fround(-cx), c1x = Math.fround(f0 - cx);
+      const c2x = Math.fround(topRight - cx), c3x = Math.fround(f3 - cx);
+      const hy = Math.fround(f2 * 0.5);
+      if (!Number.isFinite(topRight) || !Number.isFinite(cx)
+        || !(Math.fround(c1x - c0x) > 1e-12) || !(Math.fround(c2x - c3x) > 1e-12) || !(hy > 0)) return null;
+      return solid(4, Math.max(Math.abs(c0x), Math.abs(c1x), Math.abs(c2x), Math.abs(c3x)), hy);
+    }
     default:
       return null;
   }

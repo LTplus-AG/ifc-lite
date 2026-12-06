@@ -39,8 +39,6 @@ END-ISO-10303-21;
 `;
 
 describe('convertCommand', () => {
-  let stderrSpy: ReturnType<typeof vi.spyOn>;
-  let stdoutSpy: ReturnType<typeof vi.spyOn>;
   let stdoutBuf: string;
   let stderrBuf: string;
   const tempDirs: string[] = [];
@@ -52,7 +50,7 @@ describe('convertCommand', () => {
 
   function captureStdout() {
     stdoutBuf = '';
-    stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
       stdoutBuf += chunk;
       return true;
     }) as typeof process.stdout.write);
@@ -60,7 +58,7 @@ describe('convertCommand', () => {
 
   function captureStderr() {
     stderrBuf = '';
-    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
       stderrBuf += chunk;
       return true;
     }) as typeof process.stderr.write);
@@ -302,6 +300,49 @@ END-ISO-10303-21;`);
     it('reports an empty warnings list in --json when there is nothing to warn about', async () => {
       await run(MODEL, 'IFC4', ['--json']);
       expect(JSON.parse(stdoutBuf).warnings).toEqual([]);
+    });
+  });
+
+  describe('IFC4 <-> IFC5 (IFCX) conversion', () => {
+    it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
+      const { dir } = await makeInput();
+      const ifc4Src = join(dir, 'in-ifc4.ifc');
+      const ifc4Content = MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));");
+      await writeFile(ifc4Src, ifc4Content);
+
+      const ifcxOut = join(dir, 'model.ifcx');
+      captureStdout();
+      captureStderr();
+      await convertCommand([ifc4Src, '--schema', 'IFC5', '--out', ifcxOut, '--json']);
+      const toIfcxReport = JSON.parse(stdoutBuf);
+      expect(toIfcxReport).toMatchObject({ file: ifcxOut, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
+      const ifcxText = await readFile(ifcxOut, 'utf-8');
+      expect(toIfcxReport.fileSize).toBe(Buffer.byteLength(ifcxText, 'utf-8'));
+      const ifcxDoc = JSON.parse(ifcxText) as { header: { ifcxVersion: string }; data: unknown[] };
+      expect(ifcxDoc.header.ifcxVersion).toContain('ifcx');
+
+      const backIfc4 = join(dir, 'back-ifc4.ifc');
+      captureStdout();
+      captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC4', '--out', backIfc4, '--json']);
+      const backReport = JSON.parse(stdoutBuf);
+      expect(backReport).toMatchObject({ file: backIfc4, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+      const backText = await readFile(backIfc4, 'utf-8');
+      expect(backText).toBe(ifc4Content.replace(/^(#\d+)=\s+/gm, '$1='));
+
+      const downgraded = join(dir, 'downgraded-ifc2x3.ifc');
+      captureStdout();
+      captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC2X3', '--out', downgraded, '--json']);
+      const downReport = JSON.parse(stdoutBuf);
+      expect(downReport).toMatchObject({ file: downgraded, sourceSchema: 'IFC5', targetSchema: 'IFC2X3' });
+      expect(await readFile(downgraded, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
+
+      const sameIfcx = join(dir, 'same.ifcx');
+      captureStdout();
+      captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
+      expect(await readFile(sameIfcx, 'utf-8')).toBe(ifcxText);
     });
   });
 });

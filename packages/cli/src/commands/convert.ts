@@ -10,14 +10,26 @@
  */
 
 import { writeFile } from 'node:fs/promises';
-import { loadIfcFile } from '../loader.js';
+import { readModelInput } from '../model-input.js';
+import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
-import { StepExporter, analyzeConversionLoss, type IfcSchemaVersion } from '@ifc-lite/export';
+import { detectFormat } from '@ifc-lite/ifcx';
+import {
+  Ifc5Exporter,
+  StepExporter,
+  analyzeConversionLoss,
+  exportIfcxToStep,
+  type IfcSchemaVersion,
+} from '@ifc-lite/export';
 
 const VALID_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'];
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
 const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
 
 export async function convertCommand(args: string[]): Promise<void> {
   const [filePath] = positionals(args, CONVERT_VALUE_FLAGS);
@@ -33,20 +45,75 @@ export async function convertCommand(args: string[]): Promise<void> {
   if (!outPath) fatal('--out is required for convert command');
 
   const jsonOutput = hasFlag(args, '--json');
-
-  process.stderr.write(`Loading ${filePath}...\n`);
-  const store = await loadIfcFile(filePath);
-  const sourceSchema = (store.schemaVersion ?? 'IFC4') as IfcSchemaVersion;
   const targetSchemaVersion = targetSchema.toUpperCase() as IfcSchemaVersion;
 
-  process.stderr.write(`Converting ${sourceSchema} → ${targetSchemaVersion}...\n`);
+  process.stderr.write(`Loading ${filePath}...\n`);
+  const input = await readModelInput(filePath);
+  const format = detectFormat(toArrayBuffer(input.bytes));
+
+  let stepBytes = input.bytes;
+  let sourceSchema: IfcSchemaVersion | undefined;
+
+  if (format === 'ifcx') {
+    if (targetSchemaVersion === 'IFC5') {
+      // Validate IFCX structure before preserving the authored IFCX bytes verbatim.
+      let parsed: { header?: { ifcxVersion?: string }; data?: unknown };
+      try {
+        parsed = JSON.parse(Buffer.from(input.bytes).toString('utf-8')) as {
+          header?: { ifcxVersion?: string };
+          data?: unknown;
+        };
+      } catch (err) {
+        fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!parsed?.header?.ifcxVersion?.toLowerCase().includes('ifcx') || !Array.isArray(parsed.data)) {
+        fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or data array.`);
+      }
+      await writeFile(outPath, input.bytes);
+      emitResult(outPath, 'IFC5', 'IFC5', input.bytes.byteLength, [], [], jsonOutput);
+      return;
+    }
+
+    process.stderr.write(`Converting IFC5 (IFCX) → ${targetSchemaVersion}...\n`);
+    let reconstructed;
+    try {
+      reconstructed = exportIfcxToStep(input.bytes);
+    } catch (err) {
+      fatal(`Cannot convert ${filePath} to ${targetSchemaVersion}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (reconstructed.targetSchema === targetSchemaVersion) {
+      await writeFile(outPath, reconstructed.content);
+      emitResult(outPath, 'IFC5', targetSchemaVersion, reconstructed.content.byteLength, [], reconstructed.stats.warnings, jsonOutput);
+      return;
+    }
+    stepBytes = reconstructed.content;
+    sourceSchema = reconstructed.targetSchema;
+  }
+
+  const store = await loadIfcBytes(stepBytes, input.label);
+  const resolvedSource = sourceSchema ?? (store.schemaVersion ?? 'IFC4') as IfcSchemaVersion;
+
+  if (targetSchemaVersion === 'IFC5') {
+    process.stderr.write(`Converting ${resolvedSource} → IFC5 (IFCX)...\n`);
+    const result = new Ifc5Exporter(store).export({
+      preserveStep: true,
+      includeGeometry: false,
+      prettyPrint: stepBytes.byteLength < 4_000_000,
+    });
+    const content = Buffer.from(result.content, 'utf-8');
+    await writeFile(outPath, content);
+    emitResult(outPath, resolvedSource, 'IFC5', content.byteLength, [], [], jsonOutput);
+    return;
+  }
+
+  process.stderr.write(`Converting ${resolvedSource} → ${targetSchemaVersion}...\n`);
 
   // Computed before attempting the export (#4206): a store-level classification
   // of what every entity TYPE present will become, so a type this schema pair
   // cannot represent at all is reported by name and express id instead of
   // surfacing as an uncaught exception from the middle of `exportToStep` —
   // `analyzeConversionLoss` never throws and always covers the whole file.
-  const lossReport = analyzeConversionLoss(store, sourceSchema, targetSchemaVersion);
+  const lossReport = analyzeConversionLoss(store, resolvedSource, targetSchemaVersion);
   for (const line of lossReport.describe()) process.stderr.write(`  ${line}\n`);
 
   if (lossReport.hasBlocking) {
@@ -66,25 +133,38 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   await writeFile(outPath, content);
 
+  emitResult(
+    outPath,
+    format === 'ifcx' ? 'IFC5' : resolvedSource,
+    targetSchemaVersion,
+    content.byteLength,
+    lossReport.entries.map((e) => ({
+      type: e.sourceType,
+      targetType: e.targetType,
+      kind: e.kind,
+      count: e.count,
+      expressIds: e.expressIds,
+      droppedAttributes: e.droppedAttributes,
+      recordGroups: e.recordGroups,
+    })),
+    warnings,
+    jsonOutput,
+  );
+}
+
+function emitResult(
+  outPath: string,
+  sourceSchema: IfcSchemaVersion,
+  targetSchema: IfcSchemaVersion,
+  fileSize: number,
+  lossReport: unknown[],
+  warnings: string[],
+  jsonOutput: boolean,
+): void {
   if (jsonOutput) {
-    printJson({
-      file: outPath,
-      sourceSchema,
-      targetSchema: targetSchemaVersion,
-      fileSize: content.byteLength,
-      lossReport: lossReport.entries.map((e) => ({
-        type: e.sourceType,
-        targetType: e.targetType,
-        kind: e.kind,
-        count: e.count,
-        expressIds: e.expressIds,
-        droppedAttributes: e.droppedAttributes,
-        recordGroups: e.recordGroups,
-      })),
-      warnings,
-    });
+    printJson({ file: outPath, sourceSchema, targetSchema, fileSize, lossReport, warnings });
   } else {
-    process.stderr.write(`Converted to ${outPath} (${targetSchemaVersion})\n`);
+    process.stderr.write(`Converted to ${outPath} (${targetSchema})\n`);
     for (const warning of warnings) process.stderr.write(`Warning: ${warning}\n`);
   }
 }

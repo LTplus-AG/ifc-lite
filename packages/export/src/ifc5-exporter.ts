@@ -30,6 +30,7 @@ import { writePsetProperties, type PropertyCollision, type PsetPropertySinks } f
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope, type Ifc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 
 // ============================================================================
 // Types
@@ -73,6 +74,8 @@ export interface Ifc5ExportOptions {
    * single-model room exports. GlobalIds outside the prefix are untouched.
    */
   stripPathPrefix?: string;
+  /** Preserve lossless STEP provenance under inline-schema `ifclite::step::*` attributes (default: false). */
+  preserveStep?: boolean;
 }
 
 /** Result of IFC5 export */
@@ -219,7 +222,7 @@ export class Ifc5Exporter {
     // Collect nodes
     const nodes: IfcxNodeOutput[] = [];
     /** expressIds that actually became nodes — the root node may only point at these. */
-    const emittedIds = new Set<number>();
+    const emittedNodes = new Map<number, IfcxNodeOutput>();
     let propertyCount = 0;
     let meshCount = 0;
     const sinks: PsetPropertySinks = { unrepresentedPropertySets: [], propertyCollisions: [] };
@@ -320,7 +323,7 @@ export class Ifc5Exporter {
       if (Object.keys(attributes).length > 0) node.attributes = attributes;
 
       nodes.push(node);
-      emittedIds.add(expressId);
+      emittedNodes.set(expressId, node);
     }
 
     // Add a document root node that contains the project (IFCX convention).
@@ -344,7 +347,7 @@ export class Ifc5Exporter {
     // collide with each other or with it.
     for (const id of this.rootedByFiltering) {
       if (id === projectExpressId) continue;
-      if (!emittedIds.has(id)) continue;
+      if (!emittedNodes.has(id)) continue;
       const uuid = this.entityUuids.get(id);
       if (!uuid) continue;
       rootChildren[this.childNames.get(id) || `e${id}`] = uuid;
@@ -358,6 +361,8 @@ export class Ifc5Exporter {
     }
 
     nodes.push(...appearance.images);
+    const stepSchemas = options.preserveStep
+      ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes) : {};
 
     // Determine required imports by scanning which attribute namespaces are used
     const imports = collectRequiredImports(nodes);
@@ -372,7 +377,7 @@ export class Ifc5Exporter {
         timestamp: new Date().toISOString(),
       },
       imports,
-      schemas: appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {},
+      schemas: { ...(appearance.images.length ? IFCX_APPEARANCE_SCHEMAS : {}), ...stepSchemas },
       data: nodes,
     };
 
@@ -386,7 +391,7 @@ export class Ifc5Exporter {
         nodeCount: nodes.length,
         propertyCount,
         meshCount,
-        fileSize: new TextEncoder().encode(content).length,
+        fileSize: utf8ByteLength(content),
         skippedCount: sinks.unrepresentedPropertySets.length,
         unrepresentedPropertySets: sinks.unrepresentedPropertySets,
         propertyCollisions: sinks.propertyCollisions,

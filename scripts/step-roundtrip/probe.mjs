@@ -87,21 +87,39 @@ async function probe() {
   if (store.schemaVersion === 'IFC4') {
     try {
       const { Ifc5Exporter } = await load('export', 'ifc5-exporter');
-      const { content } = new Ifc5Exporter(store).export({ onlyTreeEntities: false, onlyKnownProperties: false });
-      ifc4ViaIfcx = await reverseAttempt(parser, new TextEncoder().encode(content));
+      const { exportIfcxToStep } = await load('export', 'ifcx-to-step');
+      const { parseIfcx } = await load('ifcx');
+      const start = performance.now();
+      const { content } = new Ifc5Exporter(store).export({
+        preserveStep: true,
+        includeGeometry: false,
+        prettyPrint: false,
+      });
+      const ifcxBytes = new TextEncoder().encode(content);
+      const ifcxBuf = ifcxBytes.buffer.slice(ifcxBytes.byteOffset, ifcxBytes.byteOffset + ifcxBytes.byteLength);
+      const parsedIfcx = await parseIfcx(ifcxBuf);
+      const reconstructed = exportIfcxToStep(ifcxBytes);
+      const roundtripMs = performance.now() - start;
+      ifc4ViaIfcx = {
+        ...compareStep(source, reconstructed.content, { allowRenumbering: false }),
+        ifcxEntityCount: parsedIfcx.entityCount,
+        ifcxBytes: ifcxBytes.byteLength,
+        roundtripMs,
+      };
     } catch (error) {
-      ifc4ViaIfcx = fail('IFCX writer threw', error);
+      ifc4ViaIfcx = fail('IFC4->IFCX->IFC4 roundtrip threw', error);
     }
   }
   return { schema: store.schemaVersion, save, property, ifc4ViaIfcx };
 }
 
-async function reverseAttempt(parser, bytes) {
+async function reverseAttempt(_parser, bytes) {
   try {
-    await parser.validateStepInput(bytes, 'IFCX intermediate');
-    return blocked('IFCX input requires a STEP reconstruction route');
+    const { exportIfcxToStep } = await load('export', 'ifcx-to-step');
+    exportIfcxToStep(bytes);
+    return blocked('IFCX reverse comparison pending');
   } catch (error) {
-    return { ...blocked('CLI convert loader only accepts STEP'), detail: error.message };
+    return { ...blocked('native IFCX->IFC4 converter not yet implemented'), detail: error.message };
   }
 }
 

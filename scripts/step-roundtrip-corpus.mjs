@@ -33,7 +33,7 @@ for (const path of values.file ?? []) {
   if (!fixtures.some((fixture) => fixture.path === path)) throw new Error(`Unknown round-trip fixture: ${path}`);
 }
 const selected = values.file ? fixtures.filter(({ path }) => values.file.includes(path)) : fixtures;
-for (const name of ['encoding', 'parser', 'export', 'mutations', 'data']) {
+for (const name of ['encoding', 'parser', 'export', 'mutations', 'data', 'ifcx']) {
   if (!existsSync(join(workspace, 'packages', name, 'dist/index.js'))) {
     throw new Error(`Missing ${name} build under ${workspace}. Run pnpm build --filter=@ifc-lite/export.`);
   }

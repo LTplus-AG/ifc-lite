@@ -146,7 +146,7 @@ describe('DeferredRuntimeProviders', () => {
       sender.postMessage(req2);
       await new Promise((r) => setTimeout(r, 20));
       assert.equal(loads, 1);
-      assert.deepEqual(received, [], 'host not listening before chunk resolves');
+      assert.equal(received.length, 0, 'host not listening before chunk resolves');
       gate.resolve({ ViewerRuntimeBoot: makeFakeBoot(fakeHandles(), (msg) => received.push(msg)) });
       await waitFor(() => received.length === 2, 'both buffered SdkRequests replayed locally under StrictMode');
       assert.deepEqual(received, [req1, req2]);

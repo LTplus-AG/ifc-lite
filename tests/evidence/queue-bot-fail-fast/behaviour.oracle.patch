@@ -1,0 +1,13 @@
+diff --git b/apps/queue-bot/src/core/plan-fail-fast.ts a/apps/queue-bot/src/core/plan-fail-fast.ts
+index 9c821175470..6c702ff9162 100644
+--- b/apps/queue-bot/src/core/plan-fail-fast.ts
++++ a/apps/queue-bot/src/core/plan-fail-fast.ts
+@@ -91,7 +91,7 @@ export function handleEarlyFailure(ctx: PlanContext, b: BatchMemory): FailureOut
+   if (prior) return 'keep';
+ 
+   const cls = classifyBatch(early.failed, ctx.policy);
+-  if (cls.class === 'pr') return 'keep';
++  if (cls.class === 'pr') return ejectCulprit(ctx, b, early, key, cls, note);
+   // A job whose log excerpt was not read this tick (per-tick budget) may classify
+   // differently once read: wait for it rather than open a decision on no evidence.
+   if (early.failed.some((j) => j.logError?.stage === 'not-read')) return 'keep';

@@ -31,3 +31,12 @@ export function globToRegExp(glob: string): RegExp {
 export function matchesAny(path: string, globs: readonly string[]): boolean {
   return globs.some((g) => globToRegExp(g).test(path));
 }
+
+/**
+ * Job-name pattern for policy `queue_ref.fail_fast_jobs`: `*` matches any run
+ * of characters (job names hold `/`, e.g. `Node tests (shard 1/4)` or a called
+ * workflow's `Caller / job`), everything else is literal.
+ */
+export function jobNameMatches(name: string, patterns: readonly string[]): boolean {
+  return patterns.some((p) => new RegExp(`^${p.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(name));
+}

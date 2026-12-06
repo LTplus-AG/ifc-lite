@@ -17,7 +17,8 @@
  * - `rerunFailed`: not repeated (a second rerun request could start the jobs
  *   twice); recorded as done with an unknown outcome.
  * - Everything else is idempotent or harmless to repeat (deleting a ref,
- *   posting a `Queue` check, recording an event), so it runs again. An eject
+ *   cancelling a discarded batch's runs, posting a `Queue` check, recording
+ *   an event), so it runs again. An eject
  *   or alert comment can at worst appear twice.
  */
 

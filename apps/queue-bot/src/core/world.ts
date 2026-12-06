@@ -185,6 +185,7 @@ export type Action =
   | { kind: 'rerunFailed'; runId: number }
   | { kind: 'eject'; pr: number; reason: EjectReason; evidence: string }
   | { kind: 'deleteRef'; name: string }
+  | { kind: 'cancelRuns'; batchId: string; ref: string; sha: string } // a discarded batch's unfinished runs on `ref` at `sha`; best-effort
   | { kind: 'queueCheck'; pr: number; headSha: string; status: QueueCheckStatus; title: string; summary: string }
   | {
       kind: 'requestDecision';
@@ -215,7 +216,7 @@ export type ActionKind = Action['kind'];
 export type MutatingAction = Extract<
   Action,
   {
-    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'pause' | 'resume' | 'startTrain' | 'label';
+    kind: 'buildBatch' | 'mergeEntry' | 'rerunFailed' | 'eject' | 'deleteRef' | 'cancelRuns' | 'pause' | 'resume' | 'startTrain' | 'label';
   }
 >;
 

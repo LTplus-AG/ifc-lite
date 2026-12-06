@@ -618,4 +618,63 @@ describe('readWorld', () => {
     ]);
     expect(jobs.find((j) => j.name === 'Lint')?.logError).toEqual({ stage: 'not-read', status: null });
   });
+
+  it("spends log excerpts on the bottom batch's failed fail-fast job before an upper stacked batch's failed required jobs", async () => {
+    const { gh, client } = harness();
+    const tip1 = sha('tip1');
+    const tip2 = sha('tip2');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, {
+      queueRefs: [
+        { name: 'queue/main/b-0001', sha: tip1 },
+        { name: 'queue/main/b-0002', sha: tip2 },
+      ],
+      policy: { status: 200, body: withFailFast },
+    });
+    gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
+      const headSha = new URL(req.url).searchParams.get('head_sha');
+      if (headSha === tip1) {
+        return { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip1, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } };
+      }
+      return { status: 200, body: { workflow_runs: [{ id: 32, head_sha: tip2, head_branch: 'queue/main/b-0002', run_attempt: 1, status: 'completed' }] } };
+    });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    const reqNames = POLICY.queueRef.requiredChecks;
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(905, 'Perf ratchet ceilings')] },
+    });
+    gh.on('GET', `${API}/actions/runs/32/attempts/1/jobs`, {
+      status: 200,
+      body: {
+        jobs: [
+          failed(11, reqNames[0]),
+          failed(12, reqNames[1] ?? reqNames[0]),
+          failed(13, reqNames[2] ?? reqNames[0]),
+        ],
+      },
+    });
+    for (const id of [11, 12, 13, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push(
+      {
+        id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+        entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t5'), merged: false }],
+        refSha: tip1, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      },
+      {
+        id: 'b-0002', ref: 'queue/main/b-0002', baseSha: tip1, status: 'testing',
+        entries: [{ pr: 6, headSha: sha('h6'), tree: sha('t6'), merged: false }],
+        refSha: tip2, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      },
+    );
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const run31 = r.world.runs.find((x) => x.runId === 31);
+    const run32 = r.world.runs.find((x) => x.runId === 32);
+    expect(run31?.jobs[0]?.logExcerpt).toBe('log 905');
+    expect(run32?.jobs.filter((j) => j.logExcerpt !== undefined)).toHaveLength(2);
+    expect(run32?.jobs[2]?.logError).toEqual({ stage: 'not-read', status: null });
+  });
 });

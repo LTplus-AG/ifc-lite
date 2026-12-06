@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { expandAppearanceCorners, type Renderer } from '@ifc-lite/renderer';
+import { expandAppearanceCorners, type Renderer } from '@ifc-lite/renderer/core';
 import { useViewerStore } from '@/store';
 import type { AppearanceSnapshot } from './snapshot';
 import type { AppearancePlanner } from './planner-worker-client';

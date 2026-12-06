@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useState, useEffect } from 'react';
-import { requestAdapterWithTimeout } from '@ifc-lite/renderer';
+import { requestAdapterWithTimeout } from '@ifc-lite/renderer/core';
 
 /**
  * Why WebGPU is unavailable, grouped by the remedy that actually applies —

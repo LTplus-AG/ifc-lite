@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { hostsOtherEntities } from '@ifc-lite/renderer';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { meshGeometryCounts } from '@/lib/released-mesh-provenance';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import type { FederatedModel, PreAlignmentSnapshot } from '../types.js';

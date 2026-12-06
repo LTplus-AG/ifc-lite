@@ -12,7 +12,7 @@
  */
 
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
-import { materializeShardOccurrences } from '@ifc-lite/renderer';
+import { materializeShardOccurrences } from '@ifc-lite/renderer/core';
 import type { ReadOptions } from '@/lib/geometry-backing/backing-reader';
 import type { ModelGeometryBacking } from '@/lib/geometry-backing/geometry-backing-registry';
 

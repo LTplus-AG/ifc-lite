@@ -12,7 +12,7 @@
  * the GPU resources cleanly.
  */
 
-import type { Renderer } from '@ifc-lite/renderer';
+import '@ifc-lite/renderer'; import type { Renderer } from '@ifc-lite/renderer';
 import {
   accumulateClassificationCounts,
   classificationCountEntries,

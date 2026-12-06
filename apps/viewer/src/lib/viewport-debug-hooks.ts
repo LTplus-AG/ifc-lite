@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { readPerfFlag } from './perf/flags.js';
 import { sceneIdentityEnabled, tappedSceneSnapshots, resetSceneIdentityTap } from './perf/sceneIdentityTap.js';
-import { appearanceSourceTriangle, MathUtils, type Renderer } from '@ifc-lite/renderer';
+import { appearanceSourceTriangle, MathUtils, type Renderer } from '@ifc-lite/renderer/core';
 import type { MeshData } from '@ifc-lite/geometry';
 import { compactHydrationStats } from '@ifc-lite/geometry/compact';
 import { getPointCloudScanSample } from '@/hooks/ingest/pointCloudScanCache';

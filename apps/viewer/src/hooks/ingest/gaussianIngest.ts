@@ -10,7 +10,7 @@ import { createSyntheticDataStore, type IfcDataStore } from '@ifc-lite/parser';
 import {
   gaussianRowsFromAttributes, normalizeGaussianAttributes, type GaussianRowSource, type GaussianSplatApi, type GaussianSplatHandle,
   type NormalizedGaussianAttributes,
-} from '@ifc-lite/renderer';
+} from '@ifc-lite/renderer/core';
 import { createCoordinateInfo } from '../../utils/localParsingUtils.js';
 import { modelIndices } from '../../lib/model-placement/model-indices.js';
 import type { GaussianDecoded } from './gaussianDecoded.js';

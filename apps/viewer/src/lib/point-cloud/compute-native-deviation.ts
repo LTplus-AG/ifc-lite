@@ -22,6 +22,7 @@ export async function computeNativeDeviation(renderer: Pick<Renderer, 'computeDe
   const placement = placementSnapshot(useViewerStore.getState());
   const t0 = performance.now();
   noteDeviationWrite(renderer);
+  await import('@ifc-lite/renderer');
   const result = await renderer.computeDeviations({ maxRange: clipRange });
   if (!placementSnapshotIsCurrent(placement, useViewerStore.getState())) throw new NativeDeviationError('deviationPanel.positionsChangedError');
   if (result.pointsProcessed === 0) throw new NativeDeviationError('deviationPanel.noPointsError');

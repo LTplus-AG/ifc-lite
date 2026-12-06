@@ -3,6 +3,7 @@
   "version": "0.2.1",
   "description": "Headless check of a georeferenced building model against a surface-runoff hazard map (Swiss BAFU provider included)",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

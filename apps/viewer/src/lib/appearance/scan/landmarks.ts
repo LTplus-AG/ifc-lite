@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { refuseCaptureHeldPick } from '@/lib/viewport-capture';
-import { Raycaster, type Renderer, type Intersection } from '@ifc-lite/renderer';
+import { Raycaster, type Renderer, type Intersection } from '@ifc-lite/renderer/core';
 import type { MeshData } from '@ifc-lite/geometry';
 import { resolveEntityRef, resolveGlobalId, useViewerStore } from '@/store';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';

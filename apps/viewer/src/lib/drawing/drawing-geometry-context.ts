@@ -12,7 +12,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
-import { federationRegistry } from '@ifc-lite/renderer';
+import { federationRegistry } from '@ifc-lite/renderer/core';
 import { useViewerStore, type EntityRef, type ViewerState } from '@/store';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { modelIndices } from '@/lib/model-placement/model-indices';

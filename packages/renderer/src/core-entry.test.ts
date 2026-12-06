@@ -83,12 +83,17 @@ describe('@ifc-lite/renderer/core', () => {
         }
         assert.strictEqual(typeof core.Renderer, 'function');
         assert.strictEqual(typeof core.Picker, 'function');
+        assert.strictEqual(typeof core.isRenderablePointCloud, 'function');
+        assert.strictEqual(typeof core.loadCompactPages, 'function');
     });
+
+    let coreRendererBeforeRoot: InstanceType<CoreModule['Renderer']>;
 
     it('rejects point-cloud and deviation calls with a pointer to the root entry', async () => {
         assert.ok(coreLoaded, 'the core entry (./core.js) did not load');
         const canvas = { width: 8, height: 8, getBoundingClientRect: () => ({ width: 8, height: 8 }) } as unknown as HTMLCanvasElement;
         const renderer = new core.Renderer(canvas);
+        coreRendererBeforeRoot = renderer;
         const unavailable = /not included in @ifc-lite\/renderer\/core/;
         assert.throws(() => renderer.setPointClouds([]), unavailable);
         assert.throws(() => renderer.addPointClouds([]), unavailable);
@@ -110,5 +115,11 @@ describe('@ifc-lite/renderer/core', () => {
         assert.strictEqual(root.Renderer, core.Renderer, 'both entries publish one Renderer class');
         const renderer = new root.Renderer({ width: 8, height: 8, getBoundingClientRect: () => ({ width: 8, height: 8 }) } as unknown as HTMLCanvasElement);
         assert.throws(() => renderer.setPointClouds([]), /Renderer not initialized/);
+        // A Renderer constructed before the root entry was dynamically imported
+        // also picks up point-cloud and deviation support lazily.
+        assert.throws(() => coreRendererBeforeRoot.setPointClouds([]), /Renderer not initialized/);
+        await assert.rejects(coreRendererBeforeRoot.computeDeviations(), (err: unknown) =>
+            err instanceof Error && !/not included in @ifc-lite\/renderer\/core/.test(err.message),
+        );
     });
 });

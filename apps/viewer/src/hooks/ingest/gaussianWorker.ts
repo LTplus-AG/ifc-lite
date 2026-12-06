@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { normalizeGaussianAttributes, type GaussianRowSource, type NormalizedGaussianAttributes } from '@ifc-lite/renderer';
+import { normalizeGaussianAttributes, type GaussianRowSource, type NormalizedGaussianAttributes } from '@ifc-lite/renderer/core';
 import type { GaussianDecoded } from './gaussianDecoded.js';
 import { GAUSSIAN_STREAM_ROWS, type GaussianCaptureSummary, type GaussianDecodeReply, type GaussianDecodeRequest } from './gaussianDecodeSession.js';
 

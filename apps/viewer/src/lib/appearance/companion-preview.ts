@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { sameCompanionParts, type Renderer } from '@ifc-lite/renderer';
+import { sameCompanionParts, type Renderer } from '@ifc-lite/renderer/core';
 import { useViewerStore, type ViewerState } from '@/store';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
 import type { AppearancePlan } from './planner-types';

@@ -23,7 +23,7 @@
 
 import { encodeInstancedShard, type EntityWorldAabb, type InstancedShardTemplateInput, type InstancedShardInstanceInput } from '@ifc-lite/geometry';
 import type { MeshData as ServerMeshData, SharedShape, SharedShapeOccurrence } from '@ifc-lite/server-client';
-import { OPAQUE_ALPHA_CUTOFF } from '@ifc-lite/renderer';
+import { OPAQUE_ALPHA_CUTOFF } from '@ifc-lite/renderer/core';
 import { isClassToggledType } from '../store/typeVisibilityFilter.js';
 import { MAX_VALID_COORD, type Bounds3D } from './localParsingUtils.js';
 

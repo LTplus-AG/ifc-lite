@@ -17,6 +17,7 @@
       "@ifc-lite/geometry/world-frame": ["../../packages/geometry/src/world-frame"],
       "@ifc-lite/geometry/rtc-rebase": ["../../packages/geometry/src/rtc-rebase"],
       "@ifc-lite/geometry/remesh": ["../../packages/geometry/src/remesh"],
+      "@ifc-lite/renderer/core": ["../../packages/renderer/src/core"],
       "@ifc-lite/renderer": ["../../packages/renderer/src"],
       "@ifc-lite/query": ["../../packages/query/src"],
       "@ifc-lite/spatial": ["../../packages/spatial/src"],

@@ -8,7 +8,7 @@
  */
 
 import { useEffect, type MutableRefObject } from 'react';
-import { isEntityVisible, type Renderer } from '@ifc-lite/renderer';
+import { isEntityVisible, type Renderer } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import { useViewerStore, type SectionPlane } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';

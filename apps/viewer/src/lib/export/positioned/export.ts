@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { createDecodeWorkerSource } from '@ifc-lite/pointcloud';
-import { positionedGaussianChunks } from '@ifc-lite/renderer';
+import { positionedGaussianChunks } from '@ifc-lite/renderer/core';
 import { decodeGaussianInWorker } from '@/hooks/ingest/gaussianWorker';
 import { restoreGaussianOrigin, type positionedExportSnapshot } from './frame';
 import { PositionedPly } from './ply';

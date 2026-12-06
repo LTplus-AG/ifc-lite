@@ -41,7 +41,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { isEntityVisible } from '@ifc-lite/renderer';
+import { isEntityVisible } from '@ifc-lite/renderer/core';
 import { effectiveIsolatedIds } from '@/lib/effective-isolation';
 import { isMeshTypeVisible, type RetypedClasses, type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 

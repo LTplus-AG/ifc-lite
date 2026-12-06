@@ -10,7 +10,7 @@ import {
   type DrawStreamConfig,
   type DrawStreamOverrides,
   type Renderer,
-} from '@ifc-lite/renderer';
+} from '@ifc-lite/renderer/core';
 import { isHugeGeometryEnabled } from './hugeGeometryConfig.js';
 
 /** What the huge-geometry umbrella adds to the draw stream: shared arenas and far-field HLOD (no frame budget). */

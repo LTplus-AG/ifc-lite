@@ -99,9 +99,9 @@ export class PhotorealSession {
       },
     );
     this.worker = worker;
-    // A failed collect throws below; the caller disposes, so this must not
-    // also surface as an unhandled rejection.
-    worker.ready.catch(() => {});
+    worker.ready.catch(() => {
+      // swallow-ok: a failed collect throws below and the caller disposes; `await worker.ready` reports startup failure
+    });
     let scene = await this.scene.collectInitial();
     if (!scene) return;
     let collectMs = performance.now() - startedAt;

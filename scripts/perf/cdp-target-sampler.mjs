@@ -56,7 +56,7 @@ export async function startCdpTargetSampler({
   const peaks = {
     targetsUsedBytes: 0, targetsBackingBytes: 0, targetsUsedPlusBackingBytes: 0,
     gpuBytes: 0, rendererCpuBytes: 0, combinedUsedBackingPlusGpuBytes: 0,
-    osPrivateBytes: 0, osWorkingSetBytes: 0, maxConcurrentTargets: 0,
+    osPrivateBytes: 0, osPssBytes: 0, osWorkingSetBytes: 0, maxConcurrentTargets: 0,
     maxConcurrentWorkers: 0, peakTimestampMs: 0, peakBreakdown: null,
   };
   let lastSample = null;
@@ -252,7 +252,8 @@ export async function startCdpTargetSampler({
       gpuSceneMiB: +(gpuSceneBytes / MiB).toFixed(1), gpuRenderTargetMiB: +(gpuRenderTargetBytes / MiB).toFixed(1),
       gpuMiB: +(gpuBytes / MiB).toFixed(1), rendererCpuMiB: +(rendererCpuBytes / MiB).toFixed(1),
       combinedMiB: +(combined / MiB).toFixed(1),
-      osPrivateMiB: osMem ? +(osMem.totalBytes / MiB).toFixed(1) : null,
+      osPrivateMiB: osMem ? +(osMem.privateBytes / MiB).toFixed(1) : null,
+      osPssMiB: osMem?.pssBytes != null ? +(osMem.pssBytes / MiB).toFixed(1) : null,
       osWorkingSetMiB: osMem ? +(osMem.workingSetBytes / MiB).toFixed(1) : null,
       targets: targetSnapshots, gpuBreakdown: gpuRes?.gpu ?? null,
     };
@@ -270,7 +271,8 @@ export async function startCdpTargetSampler({
     if (usedPlusBacking > peaks.targetsUsedPlusBackingBytes) peaks.targetsUsedPlusBackingBytes = usedPlusBacking;
     if (gpuBytes > peaks.gpuBytes) peaks.gpuBytes = gpuBytes;
     if (rendererCpuBytes > peaks.rendererCpuBytes) peaks.rendererCpuBytes = rendererCpuBytes;
-    if (osMem && osMem.totalBytes > peaks.osPrivateBytes) peaks.osPrivateBytes = osMem.totalBytes;
+    if (osMem && osMem.privateBytes > peaks.osPrivateBytes) peaks.osPrivateBytes = osMem.privateBytes;
+    if (osMem?.pssBytes != null && osMem.pssBytes > peaks.osPssBytes) peaks.osPssBytes = osMem.pssBytes;
     if (osMem && osMem.workingSetBytes > peaks.osWorkingSetBytes) peaks.osWorkingSetBytes = osMem.workingSetBytes;
     if (targetSnapshots.length > peaks.maxConcurrentTargets) peaks.maxConcurrentTargets = targetSnapshots.length;
     if (workerCount > peaks.maxConcurrentWorkers) peaks.maxConcurrentWorkers = workerCount;
@@ -370,6 +372,7 @@ export async function startCdpTargetSampler({
           gpuMiB: +(peaks.gpuBytes / MiB).toFixed(1), rendererCpuMiB: +(peaks.rendererCpuBytes / MiB).toFixed(1),
           combinedUsedBackingPlusGpuMiB: +(peaks.combinedUsedBackingPlusGpuBytes / MiB).toFixed(1),
           osPrivateMiB: peaks.osPrivateBytes ? +(peaks.osPrivateBytes / MiB).toFixed(1) : null,
+          osPssMiB: peaks.osPssBytes ? +(peaks.osPssBytes / MiB).toFixed(1) : null,
           osWorkingSetMiB: peaks.osWorkingSetBytes ? +(peaks.osWorkingSetBytes / MiB).toFixed(1) : null,
           maxConcurrentTargets: peaks.maxConcurrentTargets, maxConcurrentWorkers: peaks.maxConcurrentWorkers,
           peakTimestampMs: peaks.peakTimestampMs, peakBreakdown: peaks.peakBreakdown,

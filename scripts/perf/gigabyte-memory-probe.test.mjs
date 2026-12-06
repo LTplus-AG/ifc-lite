@@ -147,9 +147,13 @@ describe('gigabyte-memory-probe helpers', () => {
     }
   });
 
-  it('collects transitive Chrome descendant PIDs for Linux OS process-tree memory accounting', async () => {
+  it('collects transitive Chrome descendant PIDs, matches --user-data-dir/--remote-debugging-port, and parses smaps_rollup Private vs PSS vs RSS', async () => {
     assert.ok(existsSync(OS_MEM_PATH), 'os-process-memory.mjs must exist');
-    const { collectDescendantPids } = await import(pathToFileURL(OS_MEM_PATH).href);
+    const {
+      cmdlineMatchesChromeTarget,
+      collectDescendantPids,
+      parseSmapsRollupBytes,
+    } = await import(pathToFileURL(OS_MEM_PATH).href);
 
     const parentMap = new Map([
       [100, 1],   // browser root
@@ -161,6 +165,25 @@ describe('gigabyte-memory-probe helpers', () => {
     ]);
     const tree = collectDescendantPids([100], parentMap).sort((a, b) => a - b);
     assert.deepEqual(tree, [100, 101, 102, 103, 104]);
+
+    // Exact argument-boundary matching for both --user-data-dir and --remote-debugging-port (Linux --cdp-url).
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--remote-debugging-port=9222\0--headless', { cdpPort: '9222' }), true);
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--remote-debugging-port=92220\0--headless', { cdpPort: '9222' }), false);
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--user-data-dir=/tmp/prof\0--headless', { profileDir: '/tmp/prof' }), true);
+    assert.equal(cmdlineMatchesChromeTarget('chrome\0--user-data-dir=/tmp/prof2\0--headless', { profileDir: '/tmp/prof' }), false);
+
+    // Private bytes = Private_Clean + Private_Dirty (distinct from Pss and Rss).
+    const rollup = [
+      'Rss:                8000 kB',
+      'Pss:                3000 kB',
+      'Private_Clean:       200 kB',
+      'Private_Dirty:      1800 kB',
+    ].join('\n');
+    assert.deepEqual(parseSmapsRollupBytes(rollup), {
+      privateBytes: 2000 * 1024,
+      pssBytes: 3000 * 1024,
+      workingSetBytes: 8000 * 1024,
+    });
   });
 
   it('inspects VERIFY_PROPERTIES without triggering lazy cache map getters and falls back to getProperties', async () => {

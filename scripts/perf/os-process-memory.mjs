@@ -6,10 +6,11 @@
  * Cross-platform OS process-tree memory sampler for Chrome (captures WASM
  * linear memory and SharedArrayBuffers that V8 Runtime.getHeapUsage omits).
  *
- * - On Linux (local Playwright Chromium): matches root browser PIDs carrying
- *   `--user-data-dir=<profileDir>`, walks descendant PIDs via `/proc/<pid>/stat`
- *   PPID closure so zygote/renderer/gpu-process/utility children are included,
- *   and sums `/proc/<pid>/smaps_rollup` PSS and RSS.
+ * - On Linux (local Playwright Chromium or `--cdp-url`): matches root browser
+ *   PIDs carrying `--user-data-dir=<profileDir>` or `--remote-debugging-port=<port>`,
+ *   walks descendant PIDs via `/proc/<pid>/stat` PPID closure so zygote/renderer/
+ *   gpu-process/utility children are included, and sums `/proc/<pid>/smaps_rollup`
+ *   Private (`Private_Clean + Private_Dirty`), PSS, and RSS.
  * - On WSL or native Windows driving Chrome over CDP: runs one persistent
  *   PowerShell helper that tracks the Chrome/chrome-headless-shell tree matching
  *   `--remote-debugging-port=<port>` and streams `PrivateMemorySize64` /
@@ -37,8 +38,7 @@ export function collectDescendantPids(roots, parentByPid) {
   return [...tree];
 }
 
-function cmdlineHasUserDataDir(cmd, profileDir) {
-  const needle = `--user-data-dir=${profileDir}`;
+function cmdlineHasArg(cmd, needle) {
   let idx = cmd.indexOf(needle);
   while (idx !== -1) {
     const prev = idx === 0 ? '\0' : cmd[idx - 1];
@@ -49,8 +49,32 @@ function cmdlineHasUserDataDir(cmd, profileDir) {
   return false;
 }
 
-export function listLinuxChromeTree(profileDir) {
-  if (!profileDir) return [];
+export function cmdlineMatchesChromeTarget(cmd, target) {
+  if (!cmd) return false;
+  if (typeof target === 'string') return cmdlineHasArg(cmd, `--user-data-dir=${target}`);
+  if (target?.profileDir && cmdlineHasArg(cmd, `--user-data-dir=${target.profileDir}`)) return true;
+  if (target?.cdpPort && cmdlineHasArg(cmd, `--remote-debugging-port=${target.cdpPort}`)) return true;
+  return false;
+}
+
+/** Parse `/proc/<pid>/smaps_rollup` into true private bytes (`Private_Clean + Private_Dirty`), PSS, and RSS. */
+export function parseSmapsRollupBytes(rollup) {
+  const privateCleanKb = Number(/^Private_Clean:\s+(\d+)/m.exec(rollup)?.[1] ?? 0);
+  const privateDirtyKb = Number(/^Private_Dirty:\s+(\d+)/m.exec(rollup)?.[1] ?? 0);
+  const pssKb = Number(/^Pss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0);
+  const rssKb = Number(/^Rss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0);
+  return {
+    privateBytes: (privateCleanKb + privateDirtyKb) * 1024,
+    pssBytes: pssKb * 1024,
+    workingSetBytes: rssKb * 1024,
+  };
+}
+
+export function listLinuxChromeTree(target) {
+  const hasTarget = typeof target === 'string'
+    ? target.length > 0
+    : Boolean(target?.profileDir || target?.cdpPort);
+  if (!hasTarget) return [];
   let entries;
   try {
     entries = readdirSync('/proc');
@@ -65,7 +89,7 @@ export function listLinuxChromeTree(profileDir) {
     const pid = Number(name);
     try {
       const cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8');
-      if (cmdlineHasUserDataDir(cmd, profileDir)) roots.push(pid);
+      if (cmdlineMatchesChromeTarget(cmd, target)) roots.push(pid);
     } catch {
       // swallow-ok: transient /proc entry exited between readdir and read
     }
@@ -84,11 +108,12 @@ export function listLinuxChromeTree(profileDir) {
   return roots.length > 0 ? collectDescendantPids(roots, parentByPid) : [];
 }
 
-function readLinuxPssAndRss(profileDir) {
-  if (!profileDir || process.platform !== 'linux') return null;
-  const pids = listLinuxChromeTree(profileDir);
+function readLinuxChromeMemory(target) {
+  if (process.platform !== 'linux') return null;
+  const pids = listLinuxChromeTree(target);
   if (!pids.length) return null;
   const byType = {};
+  let totalPrivateBytes = 0;
   let totalPssBytes = 0;
   let totalRssBytes = 0;
   let readableCount = 0;
@@ -108,17 +133,18 @@ function readLinuxPssAndRss(profileDir) {
       // swallow-ok: process exited or kernel denied smaps_rollup
       continue;
     }
-    const pssBytes = Number(/^Pss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
-    const rssBytes = Number(/^Rss:\s+(\d+)/m.exec(rollup)?.[1] ?? 0) * 1024;
-    byType[type] = (byType[type] ?? 0) + pssBytes;
+    const { privateBytes, pssBytes, workingSetBytes } = parseSmapsRollupBytes(rollup);
+    byType[type] = (byType[type] ?? 0) + privateBytes;
+    totalPrivateBytes += privateBytes;
     totalPssBytes += pssBytes;
-    totalRssBytes += rssBytes;
+    totalRssBytes += workingSetBytes;
     readableCount++;
   }
   if (readableCount === 0) return null;
   return {
-    kind: 'linux-pss',
-    totalBytes: totalPssBytes,
+    kind: 'linux-proc',
+    privateBytes: totalPrivateBytes,
+    pssBytes: totalPssBytes,
     workingSetBytes: totalRssBytes,
     procCount: readableCount,
     byType,
@@ -142,20 +168,27 @@ function parseCdpPort(cdpHttpUrl) {
  */
 export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, intervalMs = 250 }) {
   const safeIntervalMs = Number.isFinite(intervalMs) ? Math.max(100, Math.round(intervalMs)) : 500;
-
-  if (profileDir && process.platform === 'linux') {
-    let latest = readLinuxPssAndRss(profileDir);
-    const timer = setInterval(() => { latest = readLinuxPssAndRss(profileDir) ?? latest; }, safeIntervalMs);
-    return {
-      latest: () => latest,
-      // Background timer already tracks /proc on `safeIntervalMs`; avoid double-scanning on every CDP tick.
-      sampleNow: () => latest,
-      stop: () => { clearInterval(timer); },
-    };
-  }
-
   const cdpPort = parseCdpPort(cdpHttpUrl);
   const psExe = process.platform === 'win32' ? 'powershell.exe' : (existsSync(WSL_PS) ? WSL_PS : null);
+
+  if (process.platform === 'linux') {
+    const linuxTarget = profileDir ? { profileDir } : (cdpPort ? { cdpPort } : null);
+    if (linuxTarget) {
+      const initial = readLinuxChromeMemory(linuxTarget);
+      // Use Linux /proc whenever profileDir was passed, on native Linux (no PowerShell), or if a local Linux Chrome matches cdpPort.
+      if (profileDir || !psExe || initial !== null) {
+        let latest = initial;
+        const timer = setInterval(() => { latest = readLinuxChromeMemory(linuxTarget) ?? latest; }, safeIntervalMs);
+        return {
+          latest: () => latest,
+          // Background timer already tracks /proc on `safeIntervalMs`; avoid double-scanning on every CDP tick.
+          sampleNow: () => latest,
+          stop: () => { clearInterval(timer); },
+        };
+      }
+    }
+  }
+
   if (!cdpPort || !psExe) {
     return { latest: () => null, sampleNow: () => null, stop: () => {} };
   }
@@ -228,7 +261,7 @@ while ($true) {
     const ws = Number(parts[1]);
     const procCount = Number(parts[2]);
     if (Number.isFinite(priv) && Number.isFinite(ws)) {
-      latest = { kind: 'win-chrome', totalBytes: priv, workingSetBytes: ws, procCount };
+      latest = { kind: 'win-chrome', privateBytes: priv, pssBytes: null, workingSetBytes: ws, procCount };
     }
   });
 

@@ -288,6 +288,7 @@ export async function runGigabyteProbe(opts) {
   if (result.loaded) {
     if (!(result.memory?.peaks?.maxConcurrentWorkers > 0)) telemetryFailures.push('no worker targets observed');
     if (!(result.memory?.peaks?.gpuMiB > 0)) telemetryFailures.push('no GPU memory stats observed');
+    if (!(result.memory?.peaks?.osPrivateMiB > 0)) telemetryFailures.push('no OS process-tree memory samples observed');
   }
   if (telemetryFailures.length > 0) {
     result.telemetryFailures = telemetryFailures;
